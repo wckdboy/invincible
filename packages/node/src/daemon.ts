@@ -162,6 +162,13 @@ export interface DaemonOptions {
    */
   sandboxNetworks?: boolean;
   /**
+   * Whether an agent's own task's gates run in rounds of their own, beside its agent's VM, as another node's task's do
+   * (own-task gates, step 2; default: they don't, and run in its VM as before). Not yet a setting of yours: step 3 makes
+   * it a switch of each agent's, in shadow mode first. Its tests give it (own-rounds.e2e.test.ts, and on real VMs
+   * handed-real.integration.test.ts).
+   */
+  ownTaskRounds?: boolean;
+  /**
    * Where the sandbox gateway listens (default: the gateway network's address, NETWORKS.gateway, on SANDBOX_GATEWAY_PORT,
    * where sandboxes reach it). Tests give their own, so what they see never depends on whether this machine has that
    * address, as a node's own machine does once its sandbox networks are made.
@@ -957,6 +964,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     presence: async () => ({ ...(await presence()), compute: compute.usage() }),
     log,
     sandbox,
+    ...(opts.ownTaskRounds ? { ownTaskRounds: true } : {}),
     screen,
     governor,
     compute,
