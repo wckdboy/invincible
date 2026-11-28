@@ -40,6 +40,14 @@ What the owner uses every day, built on the carried engine around the new model.
   by the owner's word of 26 November 2026: the field orb (gold, with its beam) for the primary, fields in their own
   colours for agents, the embers, and the INVINCIBLE wordmark. Then, the same day: the I-beam as the icon (with a
   transparent dark variant for iOS), and the apps monochrome, colour kept for the agents.
+- 🔨 Own-task gates: an agent's own task's gates in rounds of their own, as another node's task's are, so that nothing
+  its work puts in its VM answers for them ([SECURITY.md](SECURITY.md), Agents). Four steps, each on the lead's word:
+  1. toolchains and the install cache: measured on Ultra (28 November 2026), and their rules proposed;
+  2. 🔨 the machinery: built, and off on every node (`ownTaskRounds`, which only tests give);
+  3. 🔜 a switch of each agent's, in shadow mode first: the rounds' verdict said beside today's, which still counts; and
+     what step 2 leaves open (SECURITY.md: a process its work left running in its VM can change what the node reads
+     there);
+  4. on by default, after a clean week.
 - A Gemini API key for agents on Antigravity: dropped (the owner, 28 November 2026). They sign in with their own Google
   account and use their AI Ultra plan, and want nothing else to do; a seat of it is the product.
 - 🔜 The Gemini seat's open items, from its re-checks of 28 November 2026, each its own change:
