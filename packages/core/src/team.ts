@@ -111,6 +111,8 @@ export const AgentInput = z.strictObject({
   models: AgentModels.nullable().optional(),
   /** Sensitive mode: every call of its work held to its own models (`models`), none elsewhere (heldModels). Omitted: kept as it was. */
   sensitive: z.boolean().optional(),
+  /** Where its own tasks' gates run (Agent.rounds): `off`, in its VM; `on`, in rounds of their own. Omitted: kept as it was. */
+  rounds: z.enum(["off", "on"]).optional(),
   harness: TeamHarness.optional(),
   /** Its ACP agent's command (harness `acp`), e.g. `goose acp`. Omitted: kept as it was; null: none. */
   acp: TeamAcpCommand.nullable().optional(),
@@ -407,6 +409,13 @@ export interface Agent {
   models?: string[];
   /** Sensitive mode: every call of its work goes to its own models, and none elsewhere (heldModels). Absent: off. */
   sensitive?: boolean;
+  /**
+   * Where its own tasks' gates run (own-task gates, step 3). Absent: in its VM, as its user (off). `on`: in rounds of
+   * their own beside it, each gate as a user of its own on a copy of the tree they began on, as another node's task's
+   * are, which decide, and what is kept of its work is made in its last. Another node's task's always run in rounds.
+   * Yours to set, never the primary's.
+   */
+  rounds?: "on";
   harness: TeamHarness;
   /** The command that starts its ACP agent in its VM (harness `acp`); absent: none. */
   acp?: string;

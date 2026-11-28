@@ -13,11 +13,11 @@ import { fakeDocker } from "./fake-docker.ts";
 import { freePort } from "./ports.ts";
 
 /*
- * An agent's own task's gates in rounds of their own (own-task gates, step 2), through a real node with stand-ins for
- * Docker and the models alone. Off, as on every node until step 3's per-agent switch, its gates run in its agent's VM.
- * With the node's option on (ownTaskRounds), each run of them is in a VM of its own made beside the agent's, marked as
- * a round's: never in hers, each gate as a user of its own there, and the task is verified. (A Mac's host makes no
- * rounds, and the node then gives none: governed-host.test.ts, team-runtime.test.ts.)
+ * An agent's own task's gates in rounds of their own (own-task gates, steps 2 and 3), through a real node with stand-ins
+ * for Docker and the models alone, by the agent's own setting (Agent.rounds). Off, as every agent's until you set it, its
+ * gates run in its VM. On, each run of them is in a VM of its own made beside the agent's, marked as a round's: never in
+ * hers, each gate as a user of its own there, and the task is verified. (A Mac's host makes no rounds, and the node then
+ * gives none: governed-host.test.ts, team-runtime.test.ts.)
  */
 
 const root = mkdtempSync(join(tmpdir(), "invincible-own-rounds-"));
@@ -101,7 +101,7 @@ const models = Bun.serve({
 });
 
 let daemon: Daemon | null = null;
-const start = (ownTaskRounds: boolean) =>
+const start = () =>
   startDaemon(home, {
     // (Room for its agents' two VMs and, beside one, a round's as big: on a node that can't hold them, a round waits for
     // room as any sandbox does.)
@@ -117,7 +117,6 @@ const start = (ownTaskRounds: boolean) =>
     shutdownGraceMs: 100,
     defaultHeartbeat: false,
     archiveIntervalMs: false,
-    ...(ownTaskRounds ? { ownTaskRounds: true } : {}),
   });
 
 async function api<T = unknown>(name: RouteName, input?: unknown): Promise<T> {
@@ -144,7 +143,7 @@ beforeAll(async () => {
   const fleet = foundFleet(mind, identity, { fleetName: "own", nodeName: "box" });
   mind.close();
   home.writeConfig({ v: 1, name: "box", fleet, port, keystore, advertise: "127.0.0.1", layout2: true });
-  daemon = await start(false);
+  daemon = await start();
   await until(() => daemon!.store.lww(`calibration:${daemon!.identity.id}`) !== null);
   await api("setProvider", { id: "stand-in", kind: "openai", baseUrl: `http://127.0.0.1:${models.port}/v1` });
   for (const role of ["planner", "engineer", "reviewer"]) await api("setRoster", { role, models: [`stand-in/${role}`] });
@@ -177,7 +176,7 @@ async function ownTask(tag: string) {
   return { done: await now(), gates, rounds };
 }
 
-test("off, as on every node until step 3's switch, an own task's gates run in its agent's VM", async () => {
+test("off, as every agent's until you set it, an own task's gates run in its agent's VM", async () => {
   const { done, gates, rounds } = await ownTask("OFF");
   expect(done).toMatchObject({ status: "done", verified: true, error: null });
   expect(rounds).toEqual([]);
@@ -208,9 +207,7 @@ test("an own task's changes that its node keeps no artifact of are said plainly,
 }, 60_000);
 
 test("on, each run of an own task's gates is in a VM of its own beside its agent's, each gate as a user of its own there, never in hers, and it is verified", async () => {
-  await daemon!.stop();
-  daemon = await start(true);
-  await until(() => daemon!.store.lww(`calibration:${daemon!.identity.id}`) !== null);
+  await api("saveAgent", { id: "ada", name: "Ada", role: "engineer", rounds: "on" });
   const { done, gates, rounds } = await ownTask("ON");
   expect(done).toMatchObject({ status: "done", verified: true, error: null });
   // (A round before its work, and one for its submission.)

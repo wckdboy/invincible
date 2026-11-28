@@ -148,6 +148,16 @@ describe("sensitive mode", () => {
   });
 });
 
+describe("an agent's own tasks' gates in rounds of their own (own-task gates, step 3)", () => {
+  test("off or on, as you set it, and omitted kept as it was; nothing else, and never the primary's to set", () => {
+    for (const rounds of ["off", "on"] as const) expect(AgentInput.parse({ id: "ada", name: "Ada", rounds }).rounds).toBe(rounds);
+    expect(AgentInput.parse({ id: "ada", name: "Ada" }).rounds).toBeUndefined();
+    for (const bad of ["yes", "On", true, "", null]) expect(AgentInput.safeParse({ id: "ada", name: "Ada", rounds: bad }).success).toBe(false);
+    // (A worker the primary makes starts at the defaults: its gates in its VM, yours to change.)
+    expect(TeamRecruitInput.safeParse({ id: "scout", name: "Scout", instructions: "Watch.", rounds: "on" }).success).toBe(false);
+  });
+});
+
 describe("a steer of a running task", () => {
   test("its words, at most TEAM_LIMITS.steer of them, to one task or the task an agent is running; nothing else", async () => {
     const { TeamSteerInput } = await import("../src/team.ts");

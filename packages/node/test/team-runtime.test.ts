@@ -1566,7 +1566,7 @@ test("a round whose gate's user still has a process alive after its sweep ends t
  */
 test("an own task whose node gives it rounds runs its gates there, never in its VM: each as a user of its own on a copy of the tree read as they began, swept and counted after (own-task gates, step 2)", async () => {
   const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
-  const agent = { ...member, repository: "https://github.com/you/project" };
+  const agent = { ...member, repository: "https://github.com/you/project", rounds: "on" as const };
   const said: { via: "vm" | "bare" | "take" | "store" | "gates" | "sweep" | "left" | "release"; command: string; uid?: number }[] = [];
   const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("DONE\nBuilt."), say("DONE\nBuilt."), say("PASS\nFine.")], {
     agent: () => agent,
@@ -1635,7 +1635,7 @@ test("an own task whose node gives it rounds runs its gates there, never in its 
 for (const changes of [null, "after its gates"] as const) {
   test(`an own task whose gates ran in a round is verified on the tree they judged, which its review reads in their round: ${changes ? `its worktree changed ${changes}, which is said, and binds nothing` : "nothing changed it"} (own-task gates, steps 2 and 3)`, async () => {
     const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
-    const agent = { ...member, repository: "https://github.com/you/project" };
+    const agent = { ...member, repository: "https://github.com/you/project", rounds: "on" as const };
     let worked = false;
     let gated = false;
     const lines: string[] = [];
@@ -1691,7 +1691,7 @@ for (const changes of [null, "after its gates"] as const) {
  */
 test("an own task whose gates have rounds reads what they judge and what its review is shown by no profile, and what is kept of it isn't read in its VM at all: a tree its login profile names is never judged (own-task gates, steps 2 and 3)", async () => {
   const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
-  const agent = { ...member, repository: "https://github.com/you/project" };
+  const agent = { ...member, repository: "https://github.com/you/project", rounds: "on" as const };
   const REAL = "7".repeat(40);
   const NAMED = "9".repeat(40);
   let worked = false;
@@ -1755,6 +1755,7 @@ test("an own task whose gates have rounds reads what they judge and what its rev
 test("an own task whose node has no rounds for it (its agent's VM isn't on a host that makes them) runs its gates in its VM, as before (own-task gates, step 2)", async () => {
   let asked = 0;
   const f = fixture([say("1. Make the change and test it."), say("```sh\necho built\n```"), say("DONE\nBuilt and checked."), say("PASS\nThe gate and command output support the result.")], {
+    agent: () => ({ ...member, rounds: "on" as const }),
     ownRounds: async () => (asked++, { none: "this node's host makes no rounds of gates' VMs" }),
   });
   const outcome = await f.runtime.executeTask(member, task, f.context);
@@ -1789,7 +1790,7 @@ const ownRoundsOf = (exit: (command: string) => number, ran: string[] = []): Own
 const keptFixture = (round: { left?: (uid: number) => string; check?: () => ExecResult } = {}) => {
   const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
   const REAL = "7".repeat(40);
-  const agent = { ...member, repository: "https://github.com/you/project" };
+  const agent = { ...member, repository: "https://github.com/you/project", rounds: "on" as const };
   let worked = false;
   const inVm: string[] = [];
   const inRound: string[] = [];
@@ -1881,6 +1882,25 @@ test("an own task whose round had a gate's process left alive makes nothing of i
 });
 
 /*
+ * Own-task gates, step 3: an agent's own tasks' gates are in rounds only where its setting asks for them (Agent.rounds),
+ * no longer wherever its node gives them (the node's switch, which only tests gave). With none set, as every agent's
+ * until you set it, its node isn't asked for rounds, and its task is as it was.
+ */
+test("an agent's own tasks' gates run in its VM until its setting asks for rounds: with none set, its node is never asked for them, and nothing new is said or kept (own-task gates, step 3)", async () => {
+  let asked = 0;
+  const told: string[] = [];
+  const f = fixture([say("1. Make the change and test it."), say("```sh\necho built\n```"), say("DONE\nBuilt and checked."), say("PASS\nThe gate and command output support the result.")], {
+    ownRounds: async () => (asked++, ownRoundsOf(() => 0)),
+  });
+  const done = await f.runtime.executeTask(member, task, { ...f.context, emit: (line: string) => void told.push(line) });
+  expect(asked).toBe(0);
+  expect(done.verified).toBe(true);
+  expect(f.commands.some((c) => c.includes("bun test required-check"))).toBe(true);
+  expect(done.record && ("gatesIn" in done.record || "shadow" in done.record)).toBe(false);
+  expect(told.filter((line) => line.startsWith("Shadow") || line.startsWith("Gates · in its VM"))).toEqual([]);
+});
+
+/*
  * Own-task gates, step 2, OG2-2 (the review of own-gates-2): where a node gives own tasks rounds, one it had none for
  * ran its gates in its VM and said nothing of it, and nothing kept said which had judged it. Now it says why, and its
  * record says where its gates ran. With the node's switch off, its trail and its record are as they were.
@@ -1889,7 +1909,8 @@ test("where a node gives own tasks rounds, one it has none for says why its gate
   const script = () => [say("1. Make the change and test it."), say("```sh\necho built\n```"), say("DONE\nBuilt and checked."), say("PASS\nThe gate and command output support the result.")];
   const run = async (given: Overrides) => {
     const told: string[] = [];
-    const f = fixture(script(), given);
+    // (Its agent's own tasks' gates set in rounds, where the node gives them: Agent.rounds, own-task gates step 3.)
+    const f = fixture(script(), { agent: () => ({ ...member, rounds: "on" as const }), ...given });
     const done = await f.runtime.executeTask(member, task, { ...f.context, emit: (line: string) => void told.push(line) });
     return { done, told };
   };
@@ -1913,6 +1934,7 @@ test("an own task whose gates have rounds runs a plain `desktop …` gate in its
   const desktop: string[][] = [];
   const inRound: string[] = [];
   const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
+    agent: () => ({ ...member, rounds: "on" as const }),
     execArgv: async (_m: Agent, argv: string[]) => (desktop.push(argv), result({ stdout: "clicked at 1,1" })),
     ownRounds: async () => ownRoundsOf(() => 0, inRound),
   });
@@ -3835,7 +3857,7 @@ test("held commands: on the tool loop too, each of the engineer's own (a batch's
 
 test("held commands with an own task's gates in rounds: the engineer's own still held; its gates in their round, and the node's reads through its rounds by no profile, none of them held (own-task gates, step 2)", async () => {
   const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
-  const agent = { ...member, repository: "https://github.com/you/project" };
+  const agent = { ...member, repository: "https://github.com/you/project", rounds: "on" as const };
   const REAL = "7".repeat(40);
   let worked = false;
   const asked: { command: string; held: boolean }[] = [];

@@ -257,8 +257,6 @@ export interface AppContext {
   log: (message: string) => void;
   /** Present when this node is a sandbox host: every sandbox it creates takes a slot first (compute/governed-host.ts). */
   sandbox?: GovernedSandboxHost | null;
-  /** Whether an agent's own task's gates run in rounds of their own beside its VM (own-task gates, step 2; daemon.ts). */
-  ownTaskRounds?: boolean;
   /** This Mac's own screen, where the node runs from the Invincible app (mac-screen.ts); absent or null elsewhere. */
   screen?: MacScreen | null;
   /** This node's slots: sandboxes and model calls. */
@@ -2862,18 +2860,15 @@ export function createApp(ctx: AppContext) {
         const providers = keyedProviders().filter((id) => models.some((ref) => ref.startsWith(`${id}/`)));
         return taskVms.open({ vm: bound.id, task: task.id, providers, models }, signal);
       },
-      // An agent's own task's gates in rounds of their own beside its VM, where this node makes rounds and its VM is here
-      // (own-task gates, step 2; off until step 3's switch). None for a task, and they run in its VM, the task saying why.
-      ...(ctx.ownTaskRounds
-        ? {
-            ownRounds: async (member: { id: string }, task: { id: string }, signal: AbortSignal) => {
-              const bound = teamMember(member.id).workspace;
-              if (!bound || bound.node !== ctx.identity.id) return { none: "its agent's VM isn't on this node" };
-              if (!ctx.sandbox?.makesGateRounds()) return { none: "this node's host makes no rounds of gates' VMs (a Mac's)" };
-              return taskVms.rounds({ vm: bound.id, task: task.id }, signal);
-            },
-          }
-        : {}),
+      // An agent's own task's gates in rounds of their own beside its VM, asked for an agent whose setting asks for them
+      // (Agent.rounds: own-task gates, step 3), where this node makes rounds and its VM is here. None for a task, and they
+      // run in its VM, the task saying why.
+      ownRounds: async (member, task, signal) => {
+        const bound = teamMember(member.id).workspace;
+        if (!bound || bound.node !== ctx.identity.id) return { none: "its agent's VM isn't on this node" };
+        if (!ctx.sandbox?.makesGateRounds()) return { none: "this node's host makes no rounds of gates' VMs (a Mac's)" };
+        return taskVms.rounds({ vm: bound.id, task: task.id }, signal);
+      },
       // An agent on the roster's engineer models works with its own tools, as was measured (team-runtime toolsLoop).
       toolsLoop: true,
       files: (refs) => filesFor(refs, ctx.uploads),

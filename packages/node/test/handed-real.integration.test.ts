@@ -32,8 +32,8 @@ import { dockerCalls, placer } from "./docker-calls.ts";
  * Its agent's repository is made in its VM before the task: a clone comes through the gateway, which a scratch node has
  * none of, so the task's start finds it as it is ("stale") and begins on it.
  *
- * And beta's agent's own tasks, given on beta, whose gates beta runs in rounds of their own (ownTaskRounds: own-task
- * gates, step 2), each in a VM of its own beside hers, as a handed task's are beside its task's VM.
+ * And beta's agent's own tasks, given on beta, whose gates beta runs in rounds of their own (her setting, Agent.rounds:
+ * own-task gates, steps 2 and 3), each in a VM of its own beside hers, as a handed task's are beside its task's VM.
  *
  * Linux, Docker, invincible/sandbox:1 and a Q-AMP binary (INVINCIBLE_QAMP_TEST_BIN), and Kata for its first half.
  * Skipped, and so unverified, anywhere else. Each run prints the times of its stages.
@@ -578,15 +578,15 @@ for (const runtime of ["kata", "runc"] as const) {
         clearTimeout(timer);
         return { code, stdout, stderr };
       };
-      // (Beta gives its agents' own tasks rounds of their own, as no node does until step 3's switch: ownTaskRounds. That
-      // changes nothing of another node's task's.)
-      pair = await startPair({ b: { capabilities: { ...sandboxCaps("beta"), cores: 16, memoryGb: 32 }, docker: wrapped, dockerBinary: join(bin.path, "docker"), sandboxNetworks: false, measure, shutdownGraceMs: 2_000, ownTaskRounds: true } });
+      pair = await startPair({ b: { capabilities: { ...sandboxCaps("beta"), cores: 16, memoryGb: 32 }, docker: wrapped, dockerBinary: join(bin.path, "docker"), sandboxNetworks: false, measure, shutdownGraceMs: 2_000 } });
       const { b, callB } = pair;
       await until(() => b.store.lww(`calibration:${b.identity.id}`) !== null, 15_000, "beta's calibration");
       await callB("setProvider", { id: "stand-in", kind: "openai", baseUrl: `http://127.0.0.1:${models.port}/v1` });
       for (const role of ["planner", "engineer", "reviewer"]) await callB("setRoster", { role, models: [`stand-in/${role}`] });
       for (const role of ["planner", "engineer", "reviewer"]) await callB("setPrice", { model: `stand-in/${role}`, input: 1, output: 2 });
-      await callB("saveAgent", { id: "ada", name: "Ada", role: "engineer", repository: "https://github.com/you/project" });
+      // (Her own tasks' gates in rounds of their own: her setting, own-task gates step 3. That changes nothing of another
+      // node's task's, whose gates always run in rounds.)
+      await callB("saveAgent", { id: "ada", name: "Ada", role: "engineer", repository: "https://github.com/you/project", rounds: "on" });
       await callB("grantHandoffs", { from: "alpha", to: "beta", agents: ["ada"], tools: ["fleet"], budgetUsdPerDay: 100 });
       // (Where her own tasks are given. They work in her repository, and a lease for one needs the GitHub connector
       // installed: its manifest alone, with no token. Her VM has no network here, so nothing is fetched with it, and each

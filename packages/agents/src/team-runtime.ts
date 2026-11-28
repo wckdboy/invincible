@@ -248,10 +248,11 @@ export interface TeamRuntimeDeps {
    */
   handedVm?(agent: Agent, task: TeamTask, models: readonly string[], signal: AbortSignal): Promise<HandedVm>;
   /**
-   * An agent's own task's gates in rounds of their own (own-task gates, step 2), where this node gives them: each run of
-   * them in a VM of its own beside the agent's, as another node's task's are. Not given (the node's switch off), they run
-   * in its VM as before, and nothing more is said. Given, and with none for this task (`none`: why, say that its agent's
-   * VM isn't on a host that makes rounds), they run in its VM, the task says why, and its record says where (OG2-2).
+   * An agent's own task's gates in rounds of their own (own-task gates, steps 2 and 3), asked only for an agent whose
+   * setting asks for them (Agent.rounds), where this node gives them: each run of them in a VM of its own beside the
+   * agent's, as another node's task's are. Not given, or not asked (its setting off), they run in its VM as before, and
+   * nothing more is said. With none for this task (`none`: why, say that its agent's VM isn't on a host that makes
+   * rounds), they run in its VM, the task says why, and its record says where (OG2-2).
    */
   ownRounds?(agent: Agent, task: TeamTask, signal: AbortSignal): Promise<OwnRounds | { none: string }>;
   /** Told of each window of a seat's plan that its tool says as a run on it goes: the seat's to keep (seat.window; spent, seat.rested). */
@@ -1135,9 +1136,11 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       // fabric's R3-1 (a)): released as this ends, however it ends, and with it whatever the task started there.
       if (handed && !deps.handedVm) throw new Error("This node gives another node's task no VM of its own, so it doesn't take one");
       await using own = handed ? releasing(await deps.handedVm!(agent, task, leaseModels ?? [], ctx.signal)) : null;
-      // An agent's own task's gates in rounds of their own, where this node gives them (own-task gates, step 2): beside the
-      // agent's own VM, as another node's task's are beside its task's VM. Its last round goes as this ends.
-      const offered = !handed && deps.ownRounds ? await deps.ownRounds(agent, task, ctx.signal) : null;
+      // An agent's own task's gates in rounds of their own, where its setting asks for them (Agent.rounds: own-task gates,
+      // step 3) and this node gives them: beside the agent's own VM, as another node's task's are beside its task's VM.
+      // Its last round goes as this ends.
+      const asked = handed ? undefined : deps.agent(agent.id).rounds;
+      const offered = asked && deps.ownRounds ? await deps.ownRounds(agent, task, ctx.signal) : null;
       // (A node that gives own tasks rounds and has none for this one says so: OG2-2.)
       if (offered && "none" in offered) ctx.emit(`Gates · in its VM: ${offered.none}`);
       await using rounds = offered && !("none" in offered) ? releasingRounds(offered) : null;

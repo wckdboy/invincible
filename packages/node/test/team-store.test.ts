@@ -962,6 +962,23 @@ describe("your files among the agents", () => {
   });
 });
 
+describe("an agent's own tasks' gates in rounds of their own (own-task gates, step 3)", () => {
+  test("in its VM until you set them on, kept as you set them through every other save, and in its VM again off", () => {
+    const store = make(); setup(store);
+    expect(store.saveAgent({ id: "ada", name: "Ada" }).rounds).toBeUndefined();
+    expect(store.saveAgent({ id: "ada", name: "Ada", rounds: "on" }).rounds).toBe("on");
+    // Saved again with something else about it (an app sends what it shows of an agent), its setting stays.
+    expect(store.saveAgent({ id: "ada", name: "Ada Lovelace" }).rounds).toBe("on");
+    expect(store.agent("ada")!.rounds).toBe("on");
+    const off = store.saveAgent({ id: "ada", name: "Ada", rounds: "off" });
+    expect("rounds" in off).toBe(false);
+    expect("rounds" in store.agent("ada")!).toBe(false);
+    // A worker the primary makes starts with its gates in its VM, whatever its maker's are: yours to set.
+    store.saveAgent({ id: "ada", name: "Ada", rounds: "on" });
+    expect("rounds" in store.recruit({ id: "scout", name: "Scout", instructions: "Read what the others find." }, "ada", "workshop")).toBe(false);
+  });
+});
+
 describe("sensitive mode", () => {
   test("an agent is put in it with models of its own, and isn't let go of it by having them taken away", () => {
     const store = make(); setup(store);
