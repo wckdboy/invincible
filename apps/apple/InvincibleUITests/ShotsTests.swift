@@ -198,6 +198,9 @@ final class ShotsTests: XCTestCase {
         // An iPad wide, Home's list a sidebar beside the place (in portrait the system may fold the sidebar away).
         if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
         try app.openApp(node)
+        // The team's rows in before any picture, not your agent's alone: the app opens on its kept rows and reads the team
+        // after (28 November 2026: a Home shot taken as it opened held your agent's row and nothing under it).
+        XCTAssertTrue(app.homeRow("home.agent.builder").waitForExistence(timeout: 20), "The team never came in")
     }
 
     /// Back one page, by the bar's own back button.
