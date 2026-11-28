@@ -239,22 +239,34 @@ The review also confirmed what held up:
       before the proof holds.
   - **The Mac app's window is the node's own web app** (`Mac/WebShell.swift`), and the page holds no key: the app signs
     for it with this Mac's key, held to the native client's rules above (the security review of 28 November 2026,
-    `mac-shell-review.md`, F1 to F6, and its re-review, R1 to R4):
+    `mac-shell-review.md`, F1 to F6, its re-review, R1 to R4, and its third check, N1 to N5):
     - **The page only after a proof, each time.** It is let in only right after the node at its address proved itself,
       a whoami of its own before every load: at start, Try again, a retry, a crash, and any new document the page asks
       for, a reload among them (a move within the page, its address's #, is none). A service worker or a cached script an
       earlier page left is gone first. A node that proves to be another, or whose proof fails, gets no page, and the
       window says so, as the chat does.
+    - **Trusted only once its node proves itself again after it came in.** What answered WebKit may not be what answered
+      the proof before it, so the page that came in signs nothing but whoami's proof until a second whoami at its address,
+      asked after it committed, holds; what it asks meanwhile waits for that proof. Each step, from the proof to the load
+      it clears to the commit, stands only while nothing has said the node was gone or brought another document since
+      (a count every one of those moves on); the node seen gone with a load under way, the load is made again, its node
+      proving itself first.
     - **This Mac's own node at 127.0.0.1.** Paired at http://localhost or [::1] (an invite link made at localhost carries
-      its address), the app proves and opens the node at 127.0.0.1, which the node holds (`ShellAddress.canonical`):
-      `localhost` reaches [::1] first, and a node that held only 127.0.0.1 left [::1] at its port to whatever took it.
-      The node holds [::1] at its loopback ports too, exactly, never `::`, whose dual-stack socket on macOS takes an IPv4
-      port 127.0.0.1 holds; held by another already, the node doesn't start, as with 127.0.0.1
-      (`packages/node/test/loopback-v6.test.ts`).
-    - **Trusted while the node is there.** When the node is seen gone (its live stream drops, or a whoami finds
-      nothing), the page signs nothing more but whoami's proof; once the node is back, the page is let in again, after
-      a fresh proof. And no script comes into the page after its proof: the Mac app fetches the terminal's emulator
-      (`/term.js`) as the page starts, and registers no service worker.
+      its address), the app speaks to the node at 127.0.0.1, which the node holds, from the pairing on, and a pairing
+      kept from before is read so (`Joining.canonical`): its own requests (the menu bar's, a notification's), the proof
+      and the page. `localhost` reaches [::1] first, and a node that held only 127.0.0.1 left [::1] at its port to whatever
+      took it. The node holds [::1] at its loopback ports too, exactly, never `::`, whose dual-stack socket on macOS takes
+      an IPv4 port 127.0.0.1 holds; held by another already, the node doesn't start, as with 127.0.0.1, and lets go of
+      the listeners it took (`packages/node/test/loopback-v6.test.ts`). A machine with no IPv6 loopback has none to hold:
+      a listen there at any port fails.
+    - **Trusted while the node is seen there.** The moment the node is seen gone, the page signs nothing more but
+      whoami's proof: as any stream of the node's that said hello ends, however it ends (the node closed it or said bye,
+      it failed, it went quiet for three of the node's beats, it was renewed for a network that changed), or as a read
+      finds nothing there. It has its trust again only once the node proves itself at the page's address, a whoami of
+      the shell's own, never on the node's word: a stream's hello proves nothing. A page that stayed is trusted again
+      without a reload; any new document goes through the proof first. And no script comes into the page after it
+      starts: the Mac app fetches the terminal's emulator (`/term.js`) as the page starts, and registers no service
+      worker.
     - **What the key signs.** Whoami's proof, always (v1, `GET /api/whoami?challenge=…`). Otherwise only a request naming
       the node this Mac pinned (v2), for the page let in after its proof, while no refusal stands. Either way within
       core's minute. Never a request naming another node of the fleet, or none, so the page can't act as this Mac at any
@@ -262,8 +274,10 @@ The review also confirmed what held up:
       core's verdicts on the review's cases, and `packages/node/test/mac-shell-bridge.test.ts` plays the review's PoC
       against a real daemon with core's: no invite is minted there, and nothing approved.
     - **Only where nothing on the way writes the page.** HTTPS, this Mac itself (127.0.0.1), or Tailscale's own
-      addresses (100.64.0.0/10, fd7a:115c:a1e0::/48), where WireGuard keeps the path (`ShellAddress`). Paired at any other
-      plain-HTTP address, the window opens no page and offers the classic window. The page keeps the browser's
+      addresses (100.64.0.0/10, fd7a:115c:a1e0::/48, with no zone), where WireGuard keeps the path (`ShellAddress`). An IPv4
+      address only as plain dotted decimal: its other forms (127.1, 0177.0.0.1, 2130706433) are read as one address by one
+      parser and as another, or as a name, by another. Paired at any other plain-HTTP address, the window opens no page
+      and offers the classic window. The page keeps the browser's
       secure-context check everywhere but at those Tailscale addresses (`lib/mac-app.ts`, `onTailnet`).
     - **Only the node's own page, in the main frame.** The bridge answers the main frame alone: its origin the node's,
       its document one of the node's pages. The main frame never holds a `blob:`, `data:` or `about:` page. WebKit counts
@@ -274,15 +288,21 @@ The review also confirmed what held up:
     - **A notification's Ship it asks Touch ID first,** as its Approve does, then ships through the app's own client.
     - **The tests:** `apps/apple/InvincibleTests/MacWebShellTests.swift` (the cases, the addresses, the navigation, the
       bridge's own gate, and the shell against nodes on loopback: one that proves to be another, one that goes and comes
-      back, and one paired at localhost with a relay on [::1]), `MacAppTests.swift` (Ship it),
-      `apps/web/src/lib/mac-app.test.ts`, `packages/node/test/mac-shell-bridge.test.ts` and `loopback-v6.test.ts`.
+      back, one seen gone during its proof, while what an earlier page left is forgotten, and before its page's second
+      proof, one whose stream ends and another answers its hello, and one paired at localhost with a relay on [::1]),
+      `LiveLinkTests.swift` (every end of a stream told at once), `JoiningTests.swift` (localhost at pairing),
+      `MacAppTests.swift` (Ship it), `apps/web/src/lib/mac-app.test.ts`, `packages/node/test/mac-shell-bridge.test.ts` and
+      `loopback-v6.test.ts`.
     - **Residual risk.** Whoever runs script in the node's own origin (an XSS, or a node that is itself compromised) acts
       as this Mac at that node, as with the browser's key. Plain HTTP on this Mac or over Tailscale has no TLS to bind a
       proof to the page that follows it, so whatever takes the node's port when the node goes answers in its place
-      until the app sees the node gone: a page loaded in that window would be its, and a request the page signs before
-      the app sees it (one you make then) goes to it, signed for your node, which it could take to your node within the
-      request's minute, as with the native client's own. The app sees it as the node's stream drops, usually as soon as
-      the node's socket closes, before anything else can take its port.
+      until the app sees the node gone. The app sees it as the stream's connection ends: on this Mac as the node's socket
+      closes, which is before anything else can take its port; over Tailscale, a connection that hangs instead is taken
+      for gone after three of the node's beats of silence. A request the page signs before then (one you make in that
+      moment) goes to whatever answers, signed for your node, which it could take to your node within the request's
+      minute, as with the native client's own; a page it served then signs nothing, as its second proof fails. Something
+      that relays whoami's proof to your node from elsewhere proves as your node does, as for the native client. And a
+      page trusted again keeps what it fetched while its node was gone; it fetches no script after it starts.
   - **A node from before, which proves nothing,** is spoken to as before while nothing is pinned and until the cutoff,
     but never lifts a refusal: after a proof that failed, only one that holds does. From 14 December 2026 every node
     proves which it is, so a whoami with no proof fails, pinned or not.
