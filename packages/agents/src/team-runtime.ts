@@ -10,7 +10,7 @@ import { CheckRefused, commandsRun, DESKTOP_EVIDENCE, escalatedWhy, runLoop, ste
 import { type Trip } from "./tripwires.ts";
 import { SHIPMENT_SCRIPT } from "./ship.ts";
 import { HELD_GIT, heldGit } from "./held-git.ts";
-import { handedApply, handedCopy, handedDrop, handedGive, handedManifests, handedNonce, handedReceive, handedRoundStore, handedRoundTake, handedSend, handedSweep, handedTake, handedTree } from "./handed-repo.ts";
+import { HANDED_ROUND_STORE, handedApply, handedCopy, handedDrop, handedGive, handedManifests, handedNonce, handedReceive, handedRoundStore, handedRoundTake, handedSend, handedSweep, handedTake, handedTree } from "./handed-repo.ts";
 import { runEvidence, runTrail } from "./skills-run.ts";
 
 /** What one run of an agent is given by the team service (node/team.ts) that starts it. */
@@ -1340,7 +1340,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         }
         let made: HandedRound;
         try {
-          const asked = [handedRoundTake(root, tree), handedRoundStore(tree), handedManifests(root, tree)] as const;
+          // (In a repository, where its work began goes with its tree: what is kept of it is made there from the two.)
+          const asked = [handedRoundTake(root, tree, tree ? base : ""), handedRoundStore(tree, HANDED_ROUND_STORE, tree ? base : ""), handedManifests(root, tree)] as const;
           made = await (own ? own.vm.round(...asked, 900, ctx.signal) : rounds!.rounds.round(...asked, 900, ctx.signal));
         } catch (error) {
           judged = { why: `its gates' VM couldn't be made: ${redact(String((error as Error)?.message ?? error)).slice(0, 200)}` };

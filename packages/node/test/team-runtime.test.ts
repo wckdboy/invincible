@@ -1414,7 +1414,8 @@ test("another node's task's gates each run in their round's own VM, each as a us
   for (const take of takes) {
     const at = said.indexOf(take);
     expect(take.command).toContain(` '${"7".repeat(40)}'`);
-    expect(said[at + 1]!.command).toContain(` '/work/round' '${"7".repeat(40)}'`);
+    // (Where its work began goes with it: what is kept of the work is made there from the two, own-task gates step 3.)
+    expect(said[at + 1]!.command).toContain(` '/work/round' '${HANDED_BASE}' '${"7".repeat(40)}'`);
     expect(said.slice(0, at).map((c) => (c.command.includes("sys.exit(end_task(") ? "end" : c.command.includes(".tree-index") ? "tree" : "")).filter(Boolean).slice(-2)).toEqual(["end", "tree"]);
   }
   // Its own command under the helper, which comes first, its login shell inside the gateway's after it.
@@ -1544,7 +1545,8 @@ test("an own task whose node gives it rounds runs its gates there, never in its 
   expect(takes.length).toBeGreaterThan(0);
   for (const take of takes) {
     expect(take.command).toContain(` '${"7".repeat(40)}'`);
-    expect(said[said.indexOf(take) + 1]!.command).toContain(` '/work/round' '${"7".repeat(40)}'`);
+    // (Where its work began goes with it: what is kept of the work is made there from the two, own-task gates step 3.)
+    expect(said[said.indexOf(take) + 1]!.command).toContain(` '/work/round' '${OWN_BASE}' '${"7".repeat(40)}'`);
   }
   // Its rounds released as it ended; and its second gate's file never came, so it isn't verified.
   expect(said.at(-1)?.via === "release" || said.some((c) => c.via === "release")).toBe(true);

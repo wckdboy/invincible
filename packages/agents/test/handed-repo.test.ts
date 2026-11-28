@@ -929,13 +929,13 @@ describe("what runs of other nodes' tasks cut off leaves on their agent's side, 
  * gate-sweep.integration.test.ts).
  */
 describe("the round of another node's task's gates: its tree, its store, and each gate's copy of its own", () => {
-  /** The task's side of the pipe into the store: each side's end, as a file between them. */
-  async function given(root: string, tree: string) {
+  /** The task's side of the pipe into the store: each side's end, as a file between them (`base`: where the work began, given too). */
+  async function given(root: string, tree: string, base = "") {
     const at = temp("handed-round-");
     const store = join(at, "round");
     const piped = join(at, "piped");
-    const take = await sh(`${handedRoundTake(root, tree)} > ${q(piped)}`);
-    const kept = await sh(`${handedRoundStore(tree, store)} < ${q(piped)}`);
+    const take = await sh(`${handedRoundTake(root, tree, base)} > ${q(piped)}`);
+    const kept = await sh(`${handedRoundStore(tree, store, base)} < ${q(piped)}`);
     const gates = join(at, "gates");
     mkdirSync(gates);
     return { take, kept, store, gates, copy: async (held: string, kind: "repo" | "folder", on = join(gates, handedNonce())) => ({ on, made: await sh(handedCopy(held, on, kind, store, gates)) }) };
@@ -999,6 +999,29 @@ describe("the round of another node's task's gates: its tree, its store, and eac
     const again = await given(w.theirs, w.tree);
     expect(again.kept.status).not.toBe(0);
     expect(again.take.stderr + again.kept.stderr).toMatch(/its tree (could not be packed|could not be taken|is not all there)/);
+  });
+
+  /*
+   * Own-task gates, step 3: what is kept of the work is made in the round's VM, from where it began and the tree its
+   * gates judged, never from a worktree (the review of own-gates-2's OG2-1). So the store holds where the work began too:
+   * its commit and its tree, and none of its history.
+   */
+  test("given where the work began, the store holds its commit and its tree too, none of its history, so what the work changed can be said there (own-task gates, step 3)", async () => {
+    const w = await worked();
+    // (Its base with a commit before it, which the store never gets.)
+    const before = (await w.git(w.theirs, "rev-parse", `${w.base}^`)).stdout.trim();
+    const r = await given(w.theirs, w.tree, w.base);
+    expect([r.take.status, r.take.stderr, r.kept.status, r.kept.stderr, r.kept.stdout.trim()]).toEqual([0, "", 0, "", w.tree]);
+    const objects = join(r.store, "git");
+    const has = async (id: string) => (await sh(`git --git-dir=${q(objects)} cat-file -e ${q(id)}`)).status === 0;
+    expect([await has(w.base), await has(`${w.base}^{tree}`), await has(w.tree)]).toEqual([true, true, true]);
+    if (/^[0-9a-f]{40,64}$/.test(before)) expect(await has(before)).toBe(false);
+    const changed = await sh(`git --git-dir=${q(objects)} diff --name-status --no-renames ${q(w.base)} ${q(w.tree)}`);
+    expect([changed.status, changed.stdout.trim().split("\n").sort()]).toEqual([0, ["A\t.gitignore", "A\tnew.txt", "M\tapp.txt"]]);
+    // A base that isn't a commit's id, or isn't there, is no store's.
+    expect(() => handedRoundStore(w.tree, r.store, "HEAD")).toThrow("not a tree");
+    const missing = await given(w.theirs, w.tree, "0".repeat(40));
+    expect([missing.take.status, missing.kept.status].some((code) => code !== 0)).toBe(true);
   });
 
   test("a store is made once, new: one there already, or a tree that isn't a tree's id, isn't one", async () => {

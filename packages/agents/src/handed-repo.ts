@@ -531,13 +531,18 @@ if git(root,'rev-parse','-q','--verify',ref).returncode == 0 and git(root,'updat
  * own, made by a user of its own that no other of the round's has (ROUND_COPY_SCRIPT; the twelfth re-review's R12-1).
  */
 
-/** In the task's VM: the objects of its clone's tree `tree`, as a pack on stdout (which the round's store hashes as it takes it). */
+/**
+ * In the task's VM: the objects of its clone's tree `tree`, as a pack on stdout (which the round's store hashes as it
+ * takes it). Given `base`, where its work began, that commit and its tree too, and none of its history: what is kept of
+ * the work is then made in the round's VM from the two (own-task gates, step 3).
+ */
 const ROUND_PACK_SCRIPT = `root, tree = sys.argv[1], sys.argv[2]
+base = sys.argv[3] if len(sys.argv) > 3 else ''
 bad = refused(root)
 if bad: sys.exit(bad)
-if not re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', tree): sys.exit('not a tree')
+if not re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', tree) or (base and not re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', base)): sys.exit('not a tree')
 said = lambda r: (r.stderr.decode(errors='replace').strip().split('\\n') or [''])[-1][:300] or 'no reason given'
-names = git(root, 'rev-list', '--objects', tree, timeout=600)
+names = git(root, 'rev-list', '--objects', '--no-walk', base, tree, timeout=600) if base else git(root, 'rev-list', '--objects', tree, timeout=600)
 if names.returncode: sys.exit('its tree could not be read from its clone: ' + said(names))
 sys.stdout.flush()
 r = subprocess.run(['git', '-C', root, *HELD_OFF, 'pack-objects', '--stdout', '-q'], input=names.stdout, stdout=sys.stdout.buffer, stderr=subprocess.PIPE, timeout=900, env=held_env(root))
@@ -591,9 +596,9 @@ sys.stdout.flush()`;
  * hashes it. It prints that tree. (Python 3.9's, as the Macs that test it have: no tar filter of its own.)
  */
 const ROUND_STORE_SCRIPT = `import stat, tarfile
-store, tree = sys.argv[1], sys.argv[2]
+store, base, tree = sys.argv[1], sys.argv[2], sys.argv[3]
 hexed = lambda t: re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', t)
-if not os.path.isabs(store) or (tree and not hexed(tree)) or os.path.lexists(store): sys.exit('not a store for its gates')
+if not os.path.isabs(store) or (tree and not hexed(tree)) or (base and not (tree and hexed(base))) or os.path.lexists(store): sys.exit('not a store for its gates')
 os.mkdir(store, 0o755)
 env = {**GIT_ENV, 'GIT_NO_LAZY_FETCH': '1'}
 said = lambda r: (r.stderr.decode(errors='replace').strip().split('\\n') or [''])[-1][:300] or 'no reason given'
@@ -614,6 +619,19 @@ if tree:
         checked = ran('--git-dir=' + objects, 'cat-file', '--batch-check=%(objectname) %(objecttype)', given=f)
     os.remove(os.path.join(store, 'names'))
     if checked.returncode or b' missing' in checked.stdout: sys.exit('its tree is not all there: an object of it is missing')
+    # (Where its work began, given too: that commit and all of its tree, for what is kept of the work to be made from.)
+    if base:
+        kind = ran('--git-dir=' + objects, 'cat-file', '-t', base)
+        listed = ran('--git-dir=' + objects, 'ls-tree', '-r', '-t', '-z', '--full-tree', base)
+        if kind.stdout.strip() != b'commit' or listed.returncode: sys.exit('where its work began is not all there: ' + said(kind if kind.stdout.strip() != b'commit' else listed))
+        ids = [line.split(b'\\t', 1)[0].split()[2] for line in listed.stdout.split(b'\\0') if line and line.split()[1] != b'commit']
+        if ids:
+            with open(os.path.join(store, 'names'), 'wb') as f:
+                f.write(b'\\n'.join(ids) + b'\\n')
+            with open(os.path.join(store, 'names'), 'rb') as f:
+                checked = ran('--git-dir=' + objects, 'cat-file', '--batch-check=%(objectname) %(objecttype)', given=f)
+            os.remove(os.path.join(store, 'names'))
+            if checked.returncode or b' missing' in checked.stdout: sys.exit('where its work began is not all there: an object of it is missing')
 else:
     folder = os.path.join(store, 'tree')
     os.mkdir(folder, 0o755)
@@ -796,20 +814,26 @@ sys.stdout.write(base64.b64encode(packed.getvalue()).decode())`;
 /** Where a round's VM keeps the tree its gates run on (ROUND_STORE_SCRIPT): its own /work, its own user's. */
 export const HANDED_ROUND_STORE = "/work/round";
 const TREE_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
-/** The task's side of a round's pipe: its clone's tree `tree` as a pack; or, with no repository (`tree` ""), its folder as a tar. */
-export const handedRoundTake = (root: string, tree: string): string => {
-  if (tree !== "" && !TREE_ID.test(tree)) throw new Error("not a tree");
-  return tree ? heldGit(ROUND_PACK_SCRIPT, root, tree) : heldGit(ROUND_TAR_SCRIPT, root);
+/**
+ * The task's side of a round's pipe: its clone's tree `tree` as a pack, with where its work began (`base`) when given;
+ * or, with no repository (`tree` ""), its folder as a tar.
+ */
+export const handedRoundTake = (root: string, tree: string, base = ""): string => {
+  if ((tree !== "" && !TREE_ID.test(tree)) || (base !== "" && (tree === "" || !TREE_ID.test(base)))) throw new Error("not a tree");
+  return tree ? heldGit(ROUND_PACK_SCRIPT, root, tree, ...(base ? [base] : [])) : heldGit(ROUND_TAR_SCRIPT, root);
 };
 /** What the node's install cache is filled from, its bun.lock, read in the task's VM (`tree`, its clone's; "" for its folder). */
 export const handedManifests = (root: string, tree: string): string => {
   if (tree !== "" && !TREE_ID.test(tree)) throw new Error("not a tree");
   return heldGit(ROUND_MANIFESTS_SCRIPT, root, tree);
 };
-/** The round's VM's side: what the task's side printed, kept in its store (`tree`, the pack's; "" for a folder's tar). */
-export const handedRoundStore = (tree: string, store = HANDED_ROUND_STORE): string => {
-  if (tree !== "" && !TREE_ID.test(tree)) throw new Error("not a tree");
-  return heldGit(ROUND_STORE_SCRIPT, store, tree);
+/**
+ * The round's VM's side: what the task's side printed, kept in its store (`tree`, the pack's; "" for a folder's tar).
+ * `base`, where the work began, given with a tree: that commit is held there too (own-task gates, step 3).
+ */
+export const handedRoundStore = (tree: string, store = HANDED_ROUND_STORE, base = ""): string => {
+  if ((tree !== "" && !TREE_ID.test(tree)) || (base !== "" && (tree === "" || !TREE_ID.test(base)))) throw new Error("not a tree");
+  return heldGit(ROUND_STORE_SCRIPT, store, base, tree);
 };
 /**
  * A gate's copy of the round's tree (ROUND_COPY_SCRIPT), run as the gates' own user: at `on`, a folder of `gates`
