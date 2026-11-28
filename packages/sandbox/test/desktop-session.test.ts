@@ -121,6 +121,8 @@ const tracesAny = (): boolean => {
   const caps = /^CapEff:\s*([0-9a-f]+)$/m.exec(readFileSync("/proc/self/status", "utf8"))?.[1];
   return caps !== undefined && (BigInt(`0x${caps}`) & (1n << 19n)) !== 0n;
 };
+/** Decided as the test is defined, so a run that can't see a seal says it skipped, never that it passed. */
+const TRACES_ANY = process.platform === "linux" && tracesAny();
 /**
  * deskd's stand-in for the relay: its two sockets (the agent's in the run directory, the owner's beside it), each request
  * answered with the pid of the process that connected (SO_PEERCRED), which is the relay itself.
@@ -166,9 +168,10 @@ describe("the relay between them (desktop --session and --owner-session, desktop
     }
   }, 60_000);
 
-  test.skipIf(process.platform !== "linux" || !Bun.which("python3"))("on Linux each seals itself: no process of the agent's user opens its fds, the node's channel among them", async () => {
-    if (!built) return void console.warn(`desktop-session.test.ts: SKIPPED, unverified: no relay to try, as no C compiler built it here (${why.slice(0, 200)})`);
-    if (tracesAny()) return void console.warn("desktop-session.test.ts: SKIPPED, unverified: this test may trace any process (CAP_SYS_PTRACE), so no seal can be seen from it");
+  // (Skipped, as such, off Linux, with no python3 or C compiler, or where this test may trace any process (CAP_SYS_PTRACE),
+  // as from there no seal is seen. A relay that doesn't build where a compiler is fails it.)
+  test.skipIf(process.platform !== "linux" || !Bun.which("python3") || !Bun.which("cc") || TRACES_ANY)("on Linux each seals itself: a write of the agent's user to its stdout, the node's channel, through /proc is refused", async () => {
+    if (!built) throw new Error(`the relay didn't build here, where a C compiler is: ${why.slice(0, 300)}`);
     const run = join(root, "run");
     const deskd = Bun.spawn(["python3", "-I", "-c", STAND_IN_DESKD, run], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
     try {

@@ -59,6 +59,8 @@ const tracesAny = (): boolean => {
   const caps = /^CapEff:\s*([0-9a-f]+)$/m.exec(readFileSync("/proc/self/status", "utf8"))?.[1];
   return caps !== undefined && (BigInt(`0x${caps}`) & (1n << 19n)) !== 0n;
 };
+/** Decided as the test is defined, so a run that can't see a seal says it skipped, never that it passed. */
+const TRACES_ANY = process.platform === "linux" && tracesAny();
 /** A process that answers as a test says, for what a runner never would. */
 function standIn() {
   const sent: string[] = [];
@@ -332,8 +334,9 @@ describe("through the real reader (spawnSession): what the VM says can't hold th
     expect(proc.why).toContain("its runner said a line its reader couldn't take: not an object");
   });
 
-  test.skipIf(process.platform !== "linux" || !Bun.which("python3"))("on Linux its runner seals itself: no command it runs opens its fds, its channel among them", async () => {
-    if (tracesAny()) return void console.warn("command-session.test.ts: SKIPPED, unverified: this test may trace any process (CAP_SYS_PTRACE), so no seal can be seen from it");
+  // (Skipped, as such, off Linux, with no python3, or where this test may trace any process (CAP_SYS_PTRACE): from there
+  // no seal is seen.)
+  test.skipIf(process.platform !== "linux" || !Bun.which("python3") || TRACES_ANY)("on Linux its runner seals itself: no command it runs opens its fds, its channel among them", async () => {
     // Its stdout a pipe, as docker exec gives it. (Bun's own is a socket, which /proc/<pid>/fd opens for no one, sealed or
     // not: through that alone, this test passed for a runner that never sealed itself.)
     const session = new CommandSession(() => spawnSession("sh")(["-c", '"$@" | cat', "sh", "python3", "-I", "-c", RUNNER, String(1024 * 1024)]), (pid) => {
