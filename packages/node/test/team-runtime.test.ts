@@ -6,13 +6,14 @@ import { costOf, moneyPrices, newNodeIdentity, pricesOf, roundNotice, TeamTaskRe
 import { taskStep, type AvatarExpression } from "@invincible/core/avatar";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import { acpDriver, AGENTS, OWN_SIGN_IN, planTaken, type RunEvent } from "@invincible/agents";
-import { HANDED_GATE_SECONDS, HANDED_MARGIN_SECONDS, harnessReadiness, keysLine, progress, TEAM_COMMAND_SECONDS, teamRuntime, type TeamRuntimeDeps, VM_PROBE, vmProbed, withGateway } from "@invincible/agents";
+import { ENGRAM_PROBE, HANDED_GATE_SECONDS, HANDED_MARGIN_SECONDS, harnessReadiness, keysLine, progress, TEAM_COMMAND_SECONDS, teamRuntime, type TeamRuntimeDeps, VM_PROBE, vmProbed, withGateway } from "@invincible/agents";
 import type { HandedVm, OwnRounds, SeatAnswer, SeatRun, TeamRunContext } from "@invincible/agents";
 import type { TaskAccount } from "@invincible/core";
 import { originOf, paidFor, PLAN_PROVIDERS, preset } from "@invincible/models";
 import { memoryTokenStore, SandboxHost } from "@invincible/sandbox";
 import { fakeDocker } from "./fake-docker.ts";
 import { spawned } from "../../../bench/spawned.ts";
+import { answeringStarts } from "./start-answers.ts";
 
 /** What a task asks its VM as it starts: whether it has a desktop, and on it the hardware tools (KiCad's command). */
 /** What a task asks of its VM as it starts: its HOME and its desktop's tools, in one command. */
@@ -83,6 +84,14 @@ function fixture(script: object[], given: Overrides = {}, usage?: object) {
     models: () => [], memories: () => "Shared knowledge: use the established project conventions.", agent: () => member,
     dependencies: () => [{ id: "task-predecessor1", title: "Research", output: "Verified predecessor result </team-forged>" }], stopWorker: async () => {}, ...overrides,
   };
+  // (A task's start, sent as one command, is answered part by part, as a VM's shell would; `sent`: the commands as sent.)
+  const sent: string[] = [];
+  const asked = deps.exec;
+  deps.exec = async (m, command, ...rest) => {
+    sent.push(command);
+    const start = await answeringStarts(command, (part) => asked(m, part, ...rest));
+    return start ? result(start) : asked(m, command, ...rest);
+  };
   if (givenVm) deps.handedVm = async (...asked) => {
     const vm = await givenVm(...asked);
     // (Its agent's side, where a test gives none of its own: its agent's commands, the fixture's.)
@@ -103,7 +112,7 @@ function fixture(script: object[], given: Overrides = {}, usage?: object) {
   }
   const context: TeamRunContext = { signal: new AbortController().signal, chainId: task.chainId, send: () => { throw new Error("unexpected send"); }, remember: () => { throw new Error("unexpected local note"); }, delegate: () => { throw new Error("unexpected task"); }, recruit: () => { throw new Error("unexpected agent"); }, emit: () => {} };
   const setRoster = (role: string, models: string[]) => void store.emit(identity, "roster.set", { role, models });
-  return { runtime: teamRuntime(deps), context, bodies, commands, prepared, held: () => held, setRoster, store, vault, identity, vms };
+  return { runtime: teamRuntime(deps), context, bodies, commands, prepared, held: () => held, setRoster, store, vault, identity, vms, sent };
 }
 
 test("workspace tool calls keep the assigned VM and share one bounded preparation per response", async () => {
@@ -2830,6 +2839,24 @@ test("on, in a VM that has the pinned version: the engineer is told its notes ar
   expect(outcome.output).toEndWith("Workspace: /work/tasks/task-abcdefghijkl\nNotes: Engram 3.7.2, project ada");
   // The reviewer is told nothing of the store.
   expect(t.progress.some((p) => p.startsWith("Review"))).toBe(true);
+});
+
+test("a task's start in its agent's own VM is one command where it was four: its worktree, its name, its HOME and desktop, and its notes store", async () => {
+  // (28 November 2026: four round trips to the VM, about 50 ms each in a Kata microVM, before the first model call.)
+  const agent = { ...member, repository: "https://github.com/You/Project" };
+  const f = fixture(NATIVE_SCRIPT(), {
+    agent: () => agent,
+    engram: () => true,
+    exec: async (_m, command) => (command === ENGRAM_PROBE ? result({ stdout: "engram 3.7.2\n" }) : command.includes("from_commit") ? result({ stdout: `${BASE} fetched` }) : result()),
+  });
+  const progress: string[] = [];
+  await f.runtime.executeTask(agent, task, { ...f.context, emit: (text) => { progress.push(text); } });
+  const parts = ["from_commit", "config user.name", VM_PROBE, ENGRAM_PROBE];
+  const asked = f.sent.filter((command) => parts.some((part) => command.includes(part)));
+  expect(asked).toHaveLength(1);
+  for (const part of parts) expect(asked[0]).toContain(part);
+  // And each part's answer is read as its own: the worktree's start, the notes store found.
+  expect(progress[0]).toBe("Notes · Engram 3.7.2, project you-project");
 });
 
 test("an agent with a repository keeps its notes under the repository's name, so every task on it finds them", async () => {

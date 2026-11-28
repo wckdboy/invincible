@@ -12,6 +12,7 @@ import { Home } from "../src/home.ts";
 import type { Capabilities } from "../src/capabilities.ts";
 import { Database } from "bun:sqlite";
 import { fakeDocker } from "./fake-docker.ts";
+import { answeringStarts } from "./start-answers.ts";
 import { freePort } from "./ports.ts";
 
 // Real HTTP/controller/host/run code, with stand-ins only for Docker and models.
@@ -150,6 +151,22 @@ beforeAll(async () => {
   const mind = new LedgerStore(home.ledgerPath);
   const fleet = foundFleet(mind, identity, { fleetName: "team-vms", nodeName: "keep" }); mind.close();
   home.writeConfig({ v: 1, name: "keep", fleet, port, keystore, advertise: "127.0.0.1" });
+  /** What this Docker says to a command in a VM, as its scripts print. */
+  const answer = async (command: string[]): Promise<{ code: number; stdout: string; stderr?: string }> => {
+    const text = command.join("\n");
+    const kind = text.includes("def cleanup(") ? "cleanup" : text.includes("tempfile.mkstemp") ? "lease" : "exec";
+    if (kind === "cleanup" && cleanupFailure) return { code: 137, stdout: "", stderr: "cleanup deadline expired" };
+    const told = text.includes("--status") ? toolStatus.get(text.includes('NAME, LOGIN = "claude"') ? "claude" : "codex") : text.includes('agent = "Antigravity"') && text.trimEnd().endsWith("--check") ? toolStatus.get("antigravity") : undefined;
+    if (told) return told;
+    if (command.at(-1) === "/opt/engram/bin/engram version") return engramSays ?? { code: 127, stdout: "", stderr: "bash: line 1: /opt/engram/bin/engram: No such file or directory" };
+    if (text.includes("write-alpha")) { alphaEntered = true; await alphaHold; }
+    if (text.includes("write-steer")) { steerEntered = true; await steerHold; }
+    if (text.includes("hold-its")) { hisEntered = true; await hisHold; }
+    // A project's clone, and a look at its checkout, answered as their scripts print (project-git.ts).
+    if (text.includes("'clone','--',")) { cloneEntered = true; await cloneHold; return { code: 0, stdout: JSON.stringify({ ok: true, said: "Cloning into '/work/projects/slow'..." }) }; }
+    if (text.includes("'symbolic-ref','--short'")) return { code: 0, stdout: JSON.stringify({ state: "ready", branch: "main", head: "abc1234", branches: ["main"], changed: 0, upstream: "origin/main", ahead: 0, behind: 0, remote: "https://example.test/slow.git", log: [] }) };
+    return { code: 0, stdout: text.includes("gate-") ? "required gate passed" : "command completed" };
+  };
   docker.onExec = async (container, command) => {
     const text = command.join("\n");
     const kind = text.includes("def cleanup(") ? "cleanup" : text.includes("tempfile.mkstemp") ? "lease" : "exec";
@@ -157,17 +174,12 @@ beforeAll(async () => {
     const count = (active.get(container) ?? 0) + 1;
     active.set(container, count); peak.set(container, Math.max(peak.get(container) ?? 0, count));
     try {
-      if (kind === "cleanup" && cleanupFailure) return { code: 137, stdout: "", stderr: "cleanup deadline expired" };
-      const told = text.includes("--status") ? toolStatus.get(text.includes('NAME, LOGIN = "claude"') ? "claude" : "codex") : text.includes('agent = "Antigravity"') && text.trimEnd().endsWith("--check") ? toolStatus.get("antigravity") : undefined;
-      if (told) return told;
-      if (command.at(-1) === "/opt/engram/bin/engram version") return engramSays ?? { code: 127, stdout: "", stderr: "bash: line 1: /opt/engram/bin/engram: No such file or directory" };
-      if (text.includes("write-alpha")) { alphaEntered = true; await alphaHold; }
-      if (text.includes("write-steer")) { steerEntered = true; await steerHold; }
-      if (text.includes("hold-its")) { hisEntered = true; await hisHold; }
-      // A project's clone, and a look at its checkout, answered as their scripts print (project-git.ts).
-      if (text.includes("'clone','--',")) { cloneEntered = true; await cloneHold; return { code: 0, stdout: JSON.stringify({ ok: true, said: "Cloning into '/work/projects/slow'..." }) }; }
-      if (text.includes("'symbolic-ref','--short'")) return { code: 0, stdout: JSON.stringify({ state: "ready", branch: "main", head: "abc1234", branches: ["main"], changed: 0, upstream: "origin/main", ahead: 0, behind: 0, remote: "https://example.test/slow.git", log: [] }) };
-      return { code: 0, stdout: text.includes("gate-") ? "required gate passed" : "command completed" };
+      // (A task's start, one command, is answered part by part as a VM's shell would: start-answers.ts.)
+      const start = await answeringStarts(command.at(-1) ?? "", async (part) => {
+        const said = await answer([...command.slice(0, -1), part]);
+        return { exitCode: said.code, stdout: said.stdout, stderr: said.stderr ?? "" };
+      });
+      return start ? { code: start.exitCode, stdout: start.stdout, stderr: start.stderr } : await answer(command);
     } finally { active.set(container, count - 1); }
   };
   daemon = await start();

@@ -376,6 +376,47 @@ const after = (history: TeamMessage[], through: string | undefined): TeamMessage
  */
 export const VM_PROBE = 'printf "HOME=%s\\n" "$HOME"; command -v desktop kicad-cli';
 
+/**
+ * A task's start in its agent's own VM, in one command where it was up to four, each a round trip to the VM (28
+ * November 2026): its workspace made (`setup`: a repository's worktree, or a folder), its repository's commits put
+ * under the agent's name (`config`), the VM's HOME and desktop asked (VM_PROBE), and its notes store (ENGRAM_PROBE,
+ * when `engram`). Each part ends with a line of `mark` on both of its streams, its exit code on stdout's; after a
+ * setup that failed nothing else runs. The parts' own bounds are kept in the VM, as their commands' were (30 s).
+ */
+export function startCommand(mark: string, parts: { setup: string; config?: string; engram?: boolean }): string {
+  const end = (name: string) => `s=$?; printf '\\n${mark} ${name} %s\\n' "$s"; printf '\\n${mark} ${name}\\n' >&2`;
+  return [
+    `{ ${parts.setup}\n}; ${end("setup")}`,
+    `if [ "$s" -eq 0 ]; then`,
+    ...(parts.config ? [`timeout --signal=KILL 30 sh -c ${quote(parts.config)}; ${end("config")}`] : []),
+    `{ ${VM_PROBE}\n}; ${end("probe")}`,
+    ...(parts.engram ? [`timeout --signal=KILL 30 ${ENGRAM_PROBE}; ${end("engram")}`] : []),
+    "fi",
+  ].join("\n");
+}
+
+/**
+ * What each part of a startCommand said, by its name. A part that printed no line of its own is absent: it never ran,
+ * or an engine stood in for the VM answered the command whole. The setup is then that whole answer, as it was when it
+ * was a command of its own.
+ */
+export function startParts(mark: string, ran: Pick<ExecResult, "exitCode" | "stdout" | "stderr">): Map<string, Pick<ExecResult, "exitCode" | "stdout" | "stderr">> {
+  const parts = new Map<string, Pick<ExecResult, "exitCode" | "stdout" | "stderr">>();
+  let at = 0;
+  for (const line of ran.stdout.matchAll(new RegExp(`\\n${mark} (\\w+) (-?\\d+)\\n`, "g"))) {
+    parts.set(line[1]!, { exitCode: Number(line[2]), stdout: ran.stdout.slice(at, line.index), stderr: "" });
+    at = line.index! + line[0].length;
+  }
+  at = 0;
+  for (const line of ran.stderr.matchAll(new RegExp(`\\n${mark} (\\w+)\\n`, "g"))) {
+    const part = parts.get(line[1]!);
+    if (part) part.stderr = ran.stderr.slice(at, line.index);
+    at = line.index! + line[0].length;
+  }
+  if (!parts.has("setup")) parts.set("setup", { exitCode: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr });
+  return parts;
+}
+
 /** What VM_PROBE printed: the VM's HOME as it said it (none: ""), and the paths it found. */
 export function vmProbed(printed: string): { home: string; paths: string[] } {
   const lines = printed.split("\n").map((line) => line.trim());
@@ -1002,7 +1043,17 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       const setup = agent.repository
         ? `python3 -I -c ${quote(REPO_TASK_START)} ${quote(root)} ${quote(`/work/.agent/base/${task.id}`)}${task.fix || task.from ? ` ${quote(task.fix?.branch ?? "")}` : ""}${task.from ? ` ${quote(task.from.task)} ${quote(task.from.commit)}` : ""}`
         : `mkdir -p ${quote(root)}`;
-      const ready = await inRepo(setup, agent.repository ? 420 : 120, ctx.signal);
+      // Its commits carry its own name, never yours: with none set, the first real task's agent copied the repository's
+      // owner's from its history. An address under .invalid, which can't belong to anyone. (Set at each task: an agent's
+      // VM is its own, and one set by hand there goes back to the agent's.)
+      const ownName = agent.repository ? `git -C /work/repo config user.name ${quote(agent.name)} && git -C /work/repo config user.email ${quote(`${agent.id}@agents.invalid`)}` : undefined;
+      // In the agent's own VM, its start is one command (startCommand): its workspace, its name, what the VM has. Another
+      // node's task's are asked apart, as its workspace is its agent's and what it has is its own VM's.
+      // (The node's switch for the VM's notes store, read once: what's asked of the VM and what the task is told agree.)
+      const notesOn = deps.engram?.() === true && !handed;
+      const mark = `__invincible_start_${randomId(12).replace(/[^A-Za-z0-9]/g, "")}`;
+      const startedWith = own ? null : startParts(mark, await inRepo(startCommand(mark, { setup, ...(ownName ? { config: ownName } : {}), engram: notesOn }), (agent.repository ? 420 : 120) + 90, ctx.signal));
+      const ready = startedWith ? startedWith.get("setup")! : await inRepo(setup, agent.repository ? 420 : 120, ctx.signal);
       if (ready.exitCode !== 0) throw new Error(`Workspace not ready: ${redact(ready.stderr || ready.stdout)}`);
       // In a repository: the commit the work starts from, and whether the repository could be fetched for it.
       const [base = "", fetched = ""] = agent.repository ? ready.stdout.trim().split(/\s+/) : [];
@@ -1017,10 +1068,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
           : "where this task's work started isn't known; give it again";
         throw new Error(`Workspace not ready: the Gemini plan works only on your own repositories as they are, and ${why}`);
       }
-      // Its commits carry its own name, never yours: with none set, the first real task's agent copied the repository's
-      // owner's from its history. An address under .invalid, which can't belong to anyone. (Set at each task: an agent's
-      // VM is its own, and one set by hand there goes back to the agent's.)
-      if (agent.repository) await inRepo(`git -C /work/repo config user.name ${quote(agent.name)} && git -C /work/repo config user.email ${quote(`${agent.id}@agents.invalid`)}`, 30, ctx.signal);
+      if (ownName && !startedWith) await inRepo(ownName, 30, ctx.signal);
       // Another node's task's own clone, of the task's worktree as it stands (R5-3): made in its VM at the same place,
       // from what its agent's side gives it through the node, with its changes so far for a task taken up again.
       if (own && agent.repository) {
@@ -1069,15 +1117,15 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       // The VM's own HOME, as the VM says it (its own tree in layout 2; /work in layout 1, and when it says nothing
       // plain): where its tools' config and its notes are written, and its lease is.
       // (Asked with what the VM has of a desktop below, in one command: VM_PROBE.)
-      const probed = vmProbed((await inVm(VM_PROBE, 30, ctx.signal).catch(() => null))?.stdout ?? "");
+      const probed = vmProbed(startedWith ? (startedWith.get("probe")?.stdout ?? "") : ((await inVm(VM_PROBE, 30, ctx.signal).catch(() => null))?.stdout ?? ""));
       const told = probed.home;
       const home = /^\/[A-Za-z0-9._/-]{1,200}$/.test(told) ? told : VM_WORK;
       let engram: string | undefined;
       let notes = "";
       // (Not another node's task: the agent's notes are never in its VM.)
-      if (deps.engram?.() && !handed) {
+      if (notesOn) {
         const project = engramProjectFor(agent.repository, agent.id);
-        const found = engramFound(await inVm(ENGRAM_PROBE, 30, ctx.signal));
+        const found = engramFound(startedWith ? (startedWith.get("engram") ?? { exitCode: -1, stdout: "" }) : await inVm(ENGRAM_PROBE, 30, ctx.signal));
         if (found.present) engram = project;
         notes = found.present ? `Engram ${ENGRAM_VERSION}, project ${project}` : `none: ${found.reason}`;
         ctx.emit(`Notes · ${notes}`);
