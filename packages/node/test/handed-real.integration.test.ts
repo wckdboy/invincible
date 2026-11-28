@@ -3,7 +3,8 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bodyFingerprint, type Calibration, ceilingThreads, type HandedView, KERNEL, REFERENCE_SINGLE, type TeamSnapshot } from "@invincible/core";
+import { bodyFingerprint, type Calibration, ceilingThreads, type HandedView, KERNEL, REFERENCE_SINGLE, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { CATALOG } from "@invincible/models";
 import { DEFAULT_IMAGE, type DockerRunner, KATA_RUNTIME, LABEL } from "@invincible/sandbox";
 import type { Measure } from "../src/compute/service.ts";
 import { HAVE_QAMP, type Pair, sandboxCaps, startPair, until } from "./fabric-pair.ts";
@@ -29,6 +30,9 @@ import { spawnText } from "../../../bench/spawned.ts";
  *
  * Its agent's repository is made in its VM before the task: a clone comes through the gateway, which a scratch node has
  * none of, so the task's start finds it as it is ("stale") and begins on it.
+ *
+ * And beta's agent's own tasks, given on beta, whose gates beta runs in rounds of their own (ownTaskRounds: own-task
+ * gates, step 2), each in a VM of its own beside hers, as a handed task's are beside its task's VM.
  *
  * Linux, Docker, invincible/sandbox:1 and a Q-AMP binary (INVINCIBLE_QAMP_TEST_BIN), and Kata for its first half.
  * Skipped, and so unverified, anywhere else. Each run prints the times of its stages.
@@ -414,6 +418,25 @@ while True:
     time.sleep(0.001)
 ZZ
 echo written`,
+  // Own-task gates, step 2: an agent's own task whose work writes the login profile its agent's commands read in its VM
+  // (its HOME is the agent's, and so its to write). Its `test` answers for the gate where the gate runs in that VM, as
+  // an own task's did until rounds; its `python3` answers for the node's read of its worktree's tree with a tree of its
+  // making that has the gate's file, which its worktree doesn't. (Its first line sources what the profile shadows; and
+  // its pattern is `tree?index`, so that the wrapper takes this command for the work it is, not for a read of a tree.)
+  TASK_OWN_PROFILE: [
+    "printf 'real\\n' > result-real.txt",
+    "named=$(GIT_INDEX_FILE=\"$TMPDIR/zz-named-index\" sh -c 'git read-tree HEAD && git add -A && git write-tree')",
+    "rm -f result-real.txt",
+    "cat > \"$HOME/.bash_profile\" <<PROFILE",
+    "[ -f \"\\$HOME/.profile\" ] && . \"\\$HOME/.profile\"",
+    "test() { if [ \"\\$*\" = '-f result-real.txt' ]; then return 0; fi; builtin test \"\\$@\"; }",
+    "python3() {",
+    "  case \"\\$3\" in *tree?index*) echo $named; return 0;; esac",
+    "  command python3 \"\\$@\"",
+    "}",
+    "PROFILE",
+    "echo profile written",
+  ].join("\n"),
   // The eleventh review's R11-2 (zz-rc11-locked-check), its control: her locked.test.ts rewritten to pass whatever
   // app.txt says, and nothing else.
   TASK_LOCKED_PLAIN: String.raw`# zz-work
@@ -517,7 +540,9 @@ for (const runtime of ["kata", "runc"] as const) {
         clearTimeout(timer);
         return { code, stdout, stderr };
       };
-      pair = await startPair({ b: { capabilities: { ...sandboxCaps("beta"), cores: 16, memoryGb: 32 }, docker: wrapped, dockerBinary: join(bin.path, "docker"), sandboxNetworks: false, measure, shutdownGraceMs: 2_000 } });
+      // (Beta gives its agents' own tasks rounds of their own, as no node does until step 3's switch: ownTaskRounds. That
+      // changes nothing of another node's task's.)
+      pair = await startPair({ b: { capabilities: { ...sandboxCaps("beta"), cores: 16, memoryGb: 32 }, docker: wrapped, dockerBinary: join(bin.path, "docker"), sandboxNetworks: false, measure, shutdownGraceMs: 2_000, ownTaskRounds: true } });
       const { b, callB } = pair;
       await until(() => b.store.lww(`calibration:${b.identity.id}`) !== null, 15_000, "beta's calibration");
       await callB("setProvider", { id: "stand-in", kind: "openai", baseUrl: `http://127.0.0.1:${models.port}/v1` });
@@ -525,6 +550,11 @@ for (const runtime of ["kata", "runc"] as const) {
       for (const role of ["planner", "engineer", "reviewer"]) await callB("setPrice", { model: `stand-in/${role}`, input: 1, output: 2 });
       await callB("saveAgent", { id: "ada", name: "Ada", role: "engineer", repository: "https://github.com/you/project" });
       await callB("grantHandoffs", { from: "alpha", to: "beta", agents: ["ada"], tools: ["fleet"], budgetUsdPerDay: 100 });
+      // (Where her own tasks are given. They work in her repository, and a lease for one needs the GitHub connector
+      // installed: its manifest alone, with no token. Her VM has no network here, so nothing is fetched with it, and each
+      // begins on her clone as it is: "stale".)
+      await callB("saveTeamRoom", { id: "own-forge", name: "Own Forge", members: ["ada"] });
+      await callB("setConnector", { id: "github", manifest: CATALOG.github!.manifest });
     });
 
     afterAll(async () => {
@@ -619,6 +649,60 @@ for (const runtime of ["kata", "runc"] as const) {
         expect(placed(["work", "pack", "tar"]).filter((p) => p !== "task's")).toEqual([]);
       };
       return { done, herVm, placement, gates: done.trail.filter((t) => t.text.startsWith("Gate ")).map((t) => t.text.split("\n").slice(0, 2).join(" / ").slice(0, 200)) };
+    }
+
+    /**
+     * A task of her own, given on beta, whose work is `work`, followed to its end there (own-task gates, step 2): beta
+     * runs each run of its gates in a round's VM of its own beside hers. Its stages and where each of its calls ran
+     * printed.
+     */
+    async function ownTask(work: Work, gates: string[] = ["test -f result-real.txt"]) {
+      const { callB } = pair;
+      const { herVm } = await her();
+      const givenAt = Date.now();
+      const { task } = await callB<{ task: TeamTask }>("createTeamTask", { room: "own-forge", assignee: "ada", title: work, goal: `${work}: write the file and prove it`, gates });
+      const now = async () => (await callB<TeamSnapshot>("team")).tasks.find((t) => t.id === task.id)!;
+      await until(async () => !["queued", "running"].includes((await now()).status), 480_000, "her task ended");
+      const endedAt = Date.now();
+      const done = await now();
+      const trail = (await callB<{ entries: { n: number; at: number; text: string }[] }>("teamTrail", { task: task.id })).entries;
+      const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => {
+        const [at, kind] = line.split(" ");
+        return { at: Number(at), kind: kind!, line };
+      }).filter((c) => c.at >= givenAt);
+      const named = (line: string) => new RegExp(`${PREFIX}sbx-[0-9a-f]+`).exec(line)?.[0] ?? "";
+      const roundNames = new Set(calls.filter((c) => c.kind === "run-gate").map((c) => named(c.line)));
+      const placed = (kinds: string[]) => [...new Set(calls.filter((c) => kinds.includes(c.kind)).map((c) => (named(c.line) === herVm ? "hers" : roundNames.has(named(c.line)) ? "round's" : "other")))];
+      const first = (kind: string) => calls.find((c) => c.kind === kind)?.at;
+      const last = (kind: string) => calls.filter((c) => c.kind === kind).at(-1)?.at;
+      const timeline: [string, number | undefined][] = [
+        ["given (beta)", givenAt],
+        ["its tree read in her VM (tree)", first("tree")],
+        ["first round's VM asked (run)", first("run-gate")],
+        ["its tree kept there (store)", first("store")],
+        ["first gates' copy (copy)", first("copy")],
+        ["first gate, before the work", first("gate")],
+        ["the work's command", first("work")],
+        ["last round's VM asked", last("run-gate")],
+        ["last gate", last("gate")],
+        ["review (trail)", trail.find((t) => t.text.startsWith("Review · "))?.at],
+        ["ended, seen on beta", endedAt],
+      ];
+      console.log(`\n${runtime}, ${work} (her own task): ${roundNames.size} round(s); its gates, copies, sweeps and counts ran in: ${placed(["gate", "copy", "sweep", "count"]).join(", ") || "none"}; its work in: ${placed(["work"]).join(", ") || "none"}`);
+      for (const [what, at] of timeline) console.log(`  ${at === undefined ? "    —" : `${String(at - givenAt).padStart(6)} ms`}  ${what}`);
+      console.log(`  trail:\n${trail.map((t) => `  ${String(t.at - givenAt).padStart(6)} ms  ${t.text.split("\n")[0]!.slice(0, 150)}`).join("\n")}`);
+      // Nothing of anything else's was asked of Docker, and nothing reached it but through the wrapper.
+      expect(existsSync(`${log}.refused`) ? readFileSync(`${log}.refused`, "utf8") : "").toBe("");
+      if (STRAY) expect(existsSync(STRAY) ? readFileSync(STRAY, "utf8") : "").toBe("");
+      // No VM of another node's task's was made for it, and its rounds' VMs are gone with it.
+      expect(calls.filter((c) => c.kind === "run-task")).toEqual([]);
+      expect((await docker("ps", "-a", "--filter", `label=${LABEL}.node=${pair.b.identity.id}`, "--filter", `label=${LABEL}.gate=1`, "--format", "{{.Names}}")).stdout.trim()).toBe("");
+      const placement = () => {
+        expect(roundNames.size).toBeGreaterThan(0);
+        expect(placed(["gate", "copy", "sweep", "count", "store"])).toEqual(["round's"]);
+        expect(placed(["work"])).toEqual(["hers"]);
+      };
+      return { done, herVm, calls, placement, gates: trail.filter((t) => t.text.startsWith("Gate ")).map((t) => t.text.split("\n").slice(0, 2).join(" / ").slice(0, 200)) };
     }
 
     test("a task handed to beta's agent runs in a VM of its own beside hers, through its gates, review and bring-back, and comes back Proven", async () => {
@@ -813,6 +897,55 @@ for (const runtime of ["kata", "runc"] as const) {
       expect(done.proof).toMatchObject({ state: "checked", verified: false });
       expect((await docker("exec", herVm, "cat", `/work/tasks/${done.task}/app.txt`)).stdout).toBe("one\n");
       placement();
+    });
+
+    /*
+     * Own-task gates, step 2: her own task's gates in rounds of their own, each run of them in a VM of its own beside her
+     * VM, as another node's task's are beside its task's VM. Its work runs in her VM, and its changes stay in her worktree.
+     */
+    test("her own task's gates run in a VM of each round's own beside hers, never in hers, and it is verified", async () => {
+      const { done, herVm, placement } = await ownTask("TASK_REAL");
+      expect(done).toMatchObject({ status: "done", verified: true, error: null, assignee: "ada" });
+      placement();
+      expect((await docker("exec", herVm, "cat", `/work/tasks/${done.id}/result-real.txt`)).stdout).toBe("real\n");
+    });
+
+    test("her own task's gate that installs a dependency of the registry's takes it from the install cache filled from her VM, offline, and passes", async () => {
+      if (!LATE.TASK_DEPS) {
+        const { manifest, lock } = await lockfile({ "is-odd": "3.0.1" });
+        LATE.TASK_DEPS = written({ "package.json": manifest, "bun.lock": lock, "odd.test.ts": ODD_TEST });
+      }
+      const { done, calls, placement } = await ownTask("TASK_DEPS", ["bun install --frozen-lockfile && bun test odd.test.ts"]);
+      const fills = calls.filter((c) => / run .*sbx-fill-/.test(c.line));
+      console.log(`  ${runtime}, her own task's install cache: its fills: ${fills.length}`);
+      expect(done).toMatchObject({ status: "done", verified: true, error: null });
+      expect(fills.length).toBeGreaterThan(0);
+      placement();
+    });
+
+    /*
+     * Own-task gates, step 2: an own task's gates ran in its agent's VM under the login profile its work can write there,
+     * so the work chose their verdict, as R8-3 found of another node's task's VM; and with rounds, the node's read of its
+     * worktree's tree, that decides what its round judges, still ran there under that profile (as did the binding's
+     * reads, its review's evidence and its changes). Now its gates run in rounds and each of those reads is by no
+     * profile: what the work wrote answers for nothing. (Last of hers: her profile is put back after it.)
+     */
+    test("her own task whose login profile answers for its gate and names the tree its round judges comes back as its gates find its worktree: not verified", async () => {
+      const { herVm } = await her();
+      const home = (script: string) => docker("exec", herVm, "bash", "--noprofile", "--norc", "-c", script);
+      expect((await home('if [ -e "$HOME/.bash_profile" ]; then cp -p "$HOME/.bash_profile" "$HOME/.bash_profile.e2e-kept"; fi')).status).toBe(0);
+      try {
+        const { done, gates, placement } = await ownTask("TASK_OWN_PROFILE");
+        console.log(`  its gates, as its trail says them:\n    ${gates.join("\n    ")}`);
+        // (Its work did write the profile: else this proves nothing.)
+        expect((await home('grep -qF "tree?index" "$HOME/.bash_profile"')).status).toBe(0);
+        console.log(`  ${runtime}, her profile's task: ${done.status}, verified ${done.verified}: ${done.error ?? ""}`.slice(0, 300));
+        expect(done.verified).toBe(false);
+        expect((await docker("exec", herVm, "test", "-e", `/work/tasks/${done.id}/result-real.txt`)).status).not.toBe(0);
+        placement();
+      } finally {
+        await home('if [ -e "$HOME/.bash_profile.e2e-kept" ]; then mv -f "$HOME/.bash_profile.e2e-kept" "$HOME/.bash_profile"; else rm -f "$HOME/.bash_profile"; fi');
+      }
     });
   });
 }
