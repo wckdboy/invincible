@@ -1267,12 +1267,22 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
           if (!on || "why" in on) return { exitCode: -1, stdout: "", stderr: `its changes couldn't be brought back from its VM to be read: ${on ? on.why : "they weren't asked for"}`, durationMs: 0, truncated: false };
           return serially(() => inRepo(`cd ${quote(root)} && ${command}`, Math.min(timeout, TEAM_COMMAND_SECONDS), ctx.signal));
         }
+        const limit = Math.min(timeout, TEAM_COMMAND_SECONDS);
+        // An own task's gates, the node's checks of its work and its review's evidence, where it has rounds (own-task gates,
+        // step 2), first: never in its VM, a plain `desktop …` gate's held session there among it (OG2-3). Its gates and
+        // checks on a copy of its tree in its round's VM, each as a user of its own, as another node's task's are; with no
+        // repository its review's evidence too, once its gates' run has made one, the same tree its gates judged. Its
+        // review's evidence otherwise, in its repository: read in its VM by no profile, after every step of the node's
+        // there before it, as its tree was just before (beforeEvidence).
+        if (rounds && what) {
+          if (what === "gate" || what === "check" || (!agent.repository && judged && "tree" in judged)) return onCopy(command, limit, what);
+          return serially(() => unprofiled(`cd ${quote(root)} && ${command}`, limit, ctx.signal));
+        }
         // A plain `desktop …` (C1 step 3): its words to the VM's held desktop session, not a login shell's 111 ms. Not
         // for another node's task: its commands all run under the handed helper below, so what a `desktop start` or a
         // `desktop app` of its starts is bounded with it too (the third re-review's R3-3).
         const direct = deps.execArgv && !handed ? desktopArgv(command, sees, space) : null;
-        if (direct) return deps.execArgv!(agent, ["desktop", ...direct], Math.min(timeout, TEAM_COMMAND_SECONDS), ctx.signal);
-        const limit = Math.min(timeout, TEAM_COMMAND_SECONDS);
+        if (direct) return deps.execArgv!(agent, ["desktop", ...direct], limit, ctx.signal);
         if (handed) {
           // Its gates and the node's checks of its work: on its gates' copy, as their own user (R8-3). So is its review's
           // evidence with no repository, once its gates' run has made one; before, it is read in its VM, by no profile.
@@ -1283,13 +1293,6 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
           // gateway's, so nothing it writes in its profile runs the helper (R8-3).
           return inVm(handedCommand(inTask(command), { task: task.id, limitSec: limit, ends: "task" }), limit + HANDED_MARGIN_SECONDS, ctx.signal);
         }
-        // An own task's gates and the node's checks of its work, where it has rounds (own-task gates, step 2): on a copy of
-        // its tree in its round's VM, each as a user of its own, as another node's task's are. With no repository, its
-        // review's evidence too, once its gates' run has made one: the same tree its gates judged.
-        if (rounds && (what === "gate" || what === "check" || (what === "evidence" && !agent.repository && judged && "tree" in judged))) return onCopy(command, limit, what);
-        // Its review's evidence otherwise, in its repository: read in its VM by no profile, after every step of the node's
-        // there before it, as its tree was just before (beforeEvidence).
-        if (rounds && what === "evidence") return serially(() => unprofiled(`cd ${quote(root)} && ${command}`, limit, ctx.signal));
         return inVm(inTask(command), limit, ctx.signal);
       };
       /**

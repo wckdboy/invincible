@@ -7,7 +7,7 @@ import { taskStep, type AvatarExpression } from "@invincible/core/avatar";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import { acpDriver, AGENTS, OWN_SIGN_IN, planTaken, type RunEvent } from "@invincible/agents";
 import { HANDED_GATE_SECONDS, HANDED_MARGIN_SECONDS, harnessReadiness, keysLine, progress, TEAM_COMMAND_SECONDS, teamRuntime, type TeamRuntimeDeps, VM_PROBE, vmProbed, withGateway } from "@invincible/agents";
-import type { HandedVm, SeatAnswer, SeatRun, TeamRunContext } from "@invincible/agents";
+import type { HandedVm, OwnRounds, SeatAnswer, SeatRun, TeamRunContext } from "@invincible/agents";
 import type { TaskAccount } from "@invincible/core";
 import { originOf, paidFor, PLAN_PROVIDERS, preset } from "@invincible/models";
 import { memoryTokenStore, SandboxHost } from "@invincible/sandbox";
@@ -1664,6 +1664,36 @@ test("an own task whose node has no rounds for it (its agent's VM isn't on a hos
   expect(outcome.verified).toBe(true);
   expect(f.commands.some((c) => c.includes("bun test required-check"))).toBe(true);
   expect(f.held()).toBe(0);
+});
+
+/** An own task's rounds as a test gives them: its tree's store and copies answered as made, its gates' exits as `exit` says. */
+const ownRoundsOf = (exit: (command: string) => number, ran: string[] = []): OwnRounds => ({
+  exec: async (command: string) => result({ stdout: command.includes(".tree-index") ? "7".repeat(40) : "1" }),
+  round: async (_take: string, store: string) => ({
+    taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
+    cache: null,
+    gates: async (command: string) => (ran.push(command), roundAnswer(command) ?? result({ exitCode: exit(command) })),
+    sweep: async () => result({ stdout: "" }),
+    left: async () => result({ stdout: "0\n" }),
+  }),
+  release: async () => {},
+});
+
+/*
+ * Own-task gates, step 2, OG2-3 (the review of own-gates-2): a gate that was a plain `desktop …` command went to its
+ * VM's held desktop session before its round was asked, so it judged in the agent's VM though the task had rounds.
+ * Where its gates have rounds, it runs in its round as every gate does.
+ */
+test("an own task whose gates have rounds runs a plain `desktop …` gate in its round too, never through its VM's desktop session (own-task gates, step 2: OG2-3)", async () => {
+  const desktop: string[][] = [];
+  const inRound: string[] = [];
+  const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
+    execArgv: async (_m: Agent, argv: string[]) => (desktop.push(argv), result({ stdout: "clicked at 1,1" })),
+    ownRounds: async () => ownRoundsOf(() => 0, inRound),
+  });
+  await f.runtime.executeTask(member, { ...task, gates: ["desktop click 1 1"] }, f.context);
+  expect(desktop).toEqual([]);
+  expect(inRound.some((command) => command.includes("desktop click 1 1"))).toBe(true);
 });
 
 test("another node's task's gate that fails where its round's install cache couldn't be filled says why: its round's VM has no network", async () => {
