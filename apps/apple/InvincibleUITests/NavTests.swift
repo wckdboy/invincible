@@ -59,6 +59,42 @@ final class NavTests: XCTestCase {
         shown(app, "settings.screen")
     }
 
+    /// Home's + and its search sit at its foot, within a thumb's reach (the owner's word of 28 November 2026: "move the
+    /// create new chat/agent/room down to the right bottom, same goes for the search"), on an iPhone and an iPad alike:
+    /// each there to tap, in the screen's bottom quarter, + at the right; read after the list, search then +; searching,
+    /// the field above the keyboard, and Cancel puts the pill back.
+    @MainActor
+    func testNewAndSearchAreAtHomesFoot() throws {
+        let app = try opened()
+        let search = app.buttons["home.search.open"]
+        let new = app.buttons["home.new"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10), "No search on Home")
+        XCTAssertTrue(new.waitForExistence(timeout: 5), "No + on Home")
+        let screen = app.frame
+        for one in [search, new] {
+            XCTAssertTrue(one.isHittable, "\(one.identifier) can't be tapped")
+            XCTAssertGreaterThanOrEqual(one.frame.minY, screen.maxY - screen.height / 4, "\(one.identifier) isn't in the screen's bottom quarter")
+        }
+        XCTAssertGreaterThan(new.frame.minX, search.frame.minX, "+ isn't at the right of search")
+        // Read after the list: its rows, then search, then +.
+        let tree = app.debugDescription
+        if let row = tree.range(of: "'home.primary'"), let pill = tree.range(of: "'home.search.open'"), let plus = tree.range(of: "'home.new'") {
+            XCTAssertTrue(row.lowerBound < pill.lowerBound && pill.lowerBound < plus.lowerBound, "Home isn't read as its list, then search, then +")
+        } else {
+            XCTFail("Home's rows, its search or its + aren't in the accessibility tree")
+        }
+        // Searching: the field, over the keyboard where one shows; Cancel puts the pill back.
+        search.tap()
+        let field = app.textFields["home.search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Search opened no field")
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.waitForExistence(timeout: 3) {
+            XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1, "The search field is under the keyboard")
+        }
+        app.buttons["home.search.cancel"].tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "Cancel didn't put the search pill back")
+    }
+
     /// An approval's link (a notification's, `invincible://approval/<id>`) opens the ask in its own chat, its card over
     /// it: the release bot's, no agent's, in your agent's chat (the lead, 28 November 2026: no Needs you screen).
     @MainActor
