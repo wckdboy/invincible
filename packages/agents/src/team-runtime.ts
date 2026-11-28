@@ -226,9 +226,10 @@ export interface TeamRuntimeDeps {
   handedVm?(agent: Agent, task: TeamTask, models: readonly string[], signal: AbortSignal): Promise<HandedVm>;
   /**
    * An agent's own task's gates in rounds of their own (own-task gates, step 2), where this node gives them: each run of
-   * them in a VM of its own beside the agent's, as another node's task's are. Not given, they run in its VM as before.
+   * them in a VM of its own beside the agent's, as another node's task's are. Not given, or null for this task (its
+   * agent's VM isn't on a host that makes rounds), they run in its VM as before.
    */
-  ownRounds?(agent: Agent, task: TeamTask, signal: AbortSignal): Promise<OwnRounds>;
+  ownRounds?(agent: Agent, task: TeamTask, signal: AbortSignal): Promise<OwnRounds | null>;
   /** Told of each window of a seat's plan that its tool says as a run on it goes: the seat's to keep (seat.window; spent, seat.rested). */
   seatWindow?(seat: SeatRun["seat"], window: Extract<RunEvent, { type: "window" }>): void;
   /** The node's switch for the VMs' notes store (Engram): on, a task is given the store when its VM has the pinned binary. Absent: off. */
@@ -957,7 +958,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       await using own = handed ? releasing(await deps.handedVm!(agent, task, leaseModels ?? [], ctx.signal)) : null;
       // An agent's own task's gates in rounds of their own, where this node gives them (own-task gates, step 2): beside the
       // agent's own VM, as another node's task's are beside its task's VM. Its last round goes as this ends.
-      await using rounds = !handed && deps.ownRounds ? releasingRounds(await deps.ownRounds(agent, task, ctx.signal)) : null;
+      const ownRounds = !handed && deps.ownRounds ? await deps.ownRounds(agent, task, ctx.signal) : null;
+      await using rounds = ownRounds ? releasingRounds(ownRounds) : null;
       /** A command in the task's VM: its own for another node's task, else its agent's. */
       const inVm = (command: string, timeout: number, signal: AbortSignal): Promise<ExecResult> => (own ? own.vm.exec(command, timeout, signal) : deps.exec(agent, command, timeout, signal));
       /**

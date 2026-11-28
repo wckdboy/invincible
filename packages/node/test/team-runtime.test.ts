@@ -1587,6 +1587,22 @@ for (const changes of [null, "after its gates"] as const) {
   });
 }
 
+/*
+ * Own-task gates, step 2: a node that has no rounds for an own task (its agent's VM isn't on a host that makes them, as
+ * a Mac's isn't) says so with none, and the task's gates run in its agent's VM, as before.
+ */
+test("an own task whose node has no rounds for it (its agent's VM isn't on a host that makes them) runs its gates in its VM, as before (own-task gates, step 2)", async () => {
+  let asked = 0;
+  const f = fixture([say("1. Make the change and test it."), say("```sh\necho built\n```"), say("DONE\nBuilt and checked."), say("PASS\nThe gate and command output support the result.")], {
+    ownRounds: async () => (asked++, null),
+  });
+  const outcome = await f.runtime.executeTask(member, task, f.context);
+  expect(asked).toBe(1);
+  expect(outcome.verified).toBe(true);
+  expect(f.commands.some((c) => c.includes("bun test required-check"))).toBe(true);
+  expect(f.held()).toBe(0);
+});
+
 test("another node's task's gate that fails where its round's install cache couldn't be filled says why: its round's VM has no network", async () => {
   const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("DONE\nBuilt."), say("DONE\nBuilt.")], {
     models: () => [{ provider: "paid", model: "m" }],
