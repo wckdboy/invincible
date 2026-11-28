@@ -170,7 +170,7 @@ struct NodePairTransport: PairTransport {
         request.httpBody = try JSONEncoder().encode(body)
         let host = origin.host() ?? "the node"
         do {
-            let (data, response) = try await NodeClient.session.data(for: request)
+            let (data, response) = try await NodeClient.unpinned.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let json = ((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "content-type") ?? "").contains("application/json")
             // `tailscale serve` answering for a node that's away: the node isn't refusing.

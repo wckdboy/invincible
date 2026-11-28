@@ -19,6 +19,10 @@ final class NodePin: Sendable {
         var proven = false
         var unanswered: NodeError?
         var waiting: [UUID: CheckedContinuation<Void, any Error>] = [:]
+        /// How many times the node was seen gone (reset): a proof asked before the last counts for nothing.
+        var epoch = 0
+        /// The connections what is asked goes over, made after the last time the node was seen gone (nil: none yet).
+        var session: URLSession?
 
         /// What what waits is told now, or nil: it waits on.
         var answer: Result<Void, any Error>? {
@@ -51,6 +55,35 @@ final class NodePin: Sendable {
     var node: String? { state.withLock { $0.node } }
     var refused: NodeError? { state.withLock { $0.refused } }
     var proven: Bool { state.withLock { $0.proven } }
+    var epoch: Int { state.withLock { $0.epoch } }
+
+    /// The connections this pairing's requests go over (NodeClient's), never a proof's (each has its own): made anew each
+    /// time the node is seen gone (reset), so nothing made before, or while it was gone, carries what is asked after. WebKit
+    /// keeps a connection pool, and so does a session: one that whatever held the node's port reached would go on carrying
+    /// requests once the node came back, whatever a proof at the port said (the Mac shell's fourth check of 28 November
+    /// 2026, M1).
+    var session: URLSession {
+        state.withLock { state in
+            if let session = state.session { return session }
+            let session = NodeClient.newSession()
+            state.session = session
+            return session
+        }
+    }
+
+    /// The node was seen gone (its stream ended, a read found nothing there): what is asked from now on waits for a fresh
+    /// proof, made after this (a proof asked before counts for nothing: `epoch`), and goes over connections made after it;
+    /// what is under way ends on the ones it had. Never trusted again in place.
+    func reset() {
+        let old = state.withLock { state -> URLSession? in
+            state.epoch += 1
+            state.proven = false
+            state.unanswered = nil
+            defer { state.session = nil }
+            return state.session
+        }
+        old?.finishTasksAndInvalidate()
+    }
 
     /// Returns once the node has proved itself here, or throws why nothing is sent: it proved to be another, its proof
     /// failed, or the last whoami got no answer that proves anything. Until one of those, waits.
@@ -72,10 +105,10 @@ final class NodePin: Sendable {
         }
     }
 
-    /// Its first proof held: pinned, and proven.
-    func pin(_ node: String) { settle { $0.node = node; $0.proven = true; $0.refused = nil; $0.unanswered = nil } }
-    /// Its proof held for the node pinned.
-    func proved() { settle { $0.proven = true; $0.refused = nil; $0.unanswered = nil } }
+    /// Its first proof held: pinned, and proven (unless the node was seen gone since it was asked, `at`).
+    func pin(_ node: String, at epoch: Int? = nil) { settle { if epoch == nil || $0.epoch == epoch { $0.node = node; $0.proven = true; $0.refused = nil; $0.unanswered = nil } } }
+    /// Its proof held for the node pinned (unless the node was seen gone since it was asked, `at`).
+    func proved(at epoch: Int? = nil) { settle { if epoch == nil || $0.epoch == epoch { $0.proven = true; $0.refused = nil; $0.unanswered = nil } } }
     /// Before the cutoff, with none pinned, a node from before answered with no proof: spoken to as before, unless a
     /// refusal stands, which no proof at all lifts (the re-check of apps-name-node, R1).
     func older() { settle { if $0.refused == nil { $0.proven = true; $0.unanswered = nil } } }
@@ -119,13 +152,21 @@ struct NodeClient: Sendable {
         self.nonce = nonce
     }
 
-    static let session: URLSession = {
+    /// A session as every request of this device's goes over: nothing cached, no cookie kept, never a redirect followed.
+    static func newSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.urlCache = nil
         configuration.httpShouldSetCookies = false
         return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
-    }()
+    }
+
+    /// What this client's requests go over: its pairing's, made anew each time the node is seen gone (NodePin.session).
+    var session: URLSession { pin.session }
+
+    /// The session for what isn't a pairing's requests: this Mac's own node asked with its admin credential (MacNode), and
+    /// a pairing being made (NodePairTransport).
+    static let unpinned: URLSession = newSession()
 
     /// How long the node lets a project's git work run inside the one request that asked, in seconds (packages/node's
     /// project-git.ts, held to it by the vectors): a clone, then a look at the checkout's git.
@@ -172,7 +213,10 @@ struct NodeClient: Sendable {
     /// Whoami, asked with `challenge`, which the node answers with its proof of which node it is (NodeProof). Signed for
     /// no node, as whoami's always is taken: so another node at this address still says which it is.
     func provenWhoami(challenge: String) async throws -> (said: NodeProof.Said, me: WhoAmI?) {
-        let data = try await send(request("GET", "/api/whoami?challenge=\(challenge)", body: nil, named: false, proving: true))
+        // (A session of its own, made for it and let go after: no connection kept from before carries a proof.)
+        let session = Self.newSession()
+        defer { session.finishTasksAndInvalidate() }
+        let data = try await send(request("GET", "/api/whoami?challenge=\(challenge)", body: nil, named: false, proving: true), on: session)
         return (try decode(NodeProof.Said.self, from: data), try? JSONDecoder().decode(WhoAmI.self, from: data))
     }
 
@@ -181,6 +225,7 @@ struct NodeClient: Sendable {
     /// nothing throws, and leaves a refusal as it was (NodePin.unanswered).
     func prove(check: NodeProof.Checker, now: @Sendable () -> Date = { .now }) async throws -> (proven: NodeProof.Proven, me: WhoAmI?) {
         let challenge = NodeProof.challenge()
+        let epoch = pin.epoch
         pin.asking()
         let answer: (said: NodeProof.Said, me: WhoAmI?)
         do {
@@ -190,9 +235,11 @@ struct NodeClient: Sendable {
             throw error
         }
         let proven = NodeProof.judge(pinned: pin.node, said: answer.said, challenge: challenge, now: now(), check: check)
+        // (The node seen gone while it was asked: this proof counts for nothing, and the next is asked.)
+        guard pin.epoch == epoch else { throw NodeError(status: 0, message: "The node was seen gone while it was asked which it is.", unreachable: true) }
         switch proven {
-        case .pin(let id): pin.pin(id)
-        case .same: pin.proved()
+        case .pin(let id): pin.pin(id, at: epoch)
+        case .same: pin.proved(at: epoch)
         case .older: pin.older()
         case .other(let id): pin.refuse(.notYours(other: id))
         case .failed: pin.refuse(.notYours(other: nil))
@@ -261,7 +308,7 @@ struct NodeClient: Sendable {
             do {
                 try await pin.ready()
                 request = Result { try self.request("POST", path, body: body.get(), timeout: 120) }
-                let (bytes, response) = try await Self.session.bytes(for: request.get())
+                let (bytes, response) = try await session.bytes(for: request.get())
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard (200..<300).contains(status) else {
                     var said = Data()
@@ -291,7 +338,7 @@ struct NodeClient: Sendable {
                 do {
                     try await pin.ready()
                     request = Result { try make() }
-                    let (bytes, response) = try await Self.session.bytes(for: request.get())
+                    let (bytes, response) = try await session.bytes(for: request.get())
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     guard (200..<300).contains(status) else {
                         var said = Data()
@@ -342,7 +389,7 @@ struct NodeClient: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "content-type")
         }
         let relay = RelayTask()
-        let task = Self.session.dataTask(with: request)
+        let task = session.dataTask(with: request)
         task.delegate = relay
         let parts = AsyncThrowingStream<Data, any Error> { continuation in
             relay.parts = continuation
@@ -370,9 +417,9 @@ struct NodeClient: Sendable {
         let parts: AsyncThrowingStream<Data, any Error>
     }
 
-    private func send(_ request: URLRequest) async throws -> Data {
+    private func send(_ request: URLRequest, on session: URLSession? = nil) async throws -> Data {
         do {
-            let (data, response) = try await Self.session.data(for: request)
+            let (data, response) = try await (session ?? self.session).data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(status) else { throw NodeError.from(status: status, headers: Self.headers(of: response), body: data) }
             return data

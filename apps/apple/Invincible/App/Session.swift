@@ -50,9 +50,31 @@ import Observation
         didSet {
             // (Found away by a read, or answered again: told at once to whoever watches for it, nodeSeen.)
             let away = trouble?.unreachable == true
-            if away != (oldValue?.unreachable == true) { nodeSeen?(!away) }
+            if away != (oldValue?.unreachable == true) {
+                if away { seenGone() } else { nodeSeen?(true) }
+            }
         }
     }
+    /// The node was seen gone (a stream of its that had said hello ended, however it ended, or a read found nothing there):
+    /// nothing is asked of it again before it proves itself afresh, and then only over connections made after this
+    /// (NodePin.reset; the Mac shell's fourth check of 28 November 2026, M1). That proof is asked at once, and once it holds
+    /// the stream is opened again after it (provenAfterGone): never trusted again in place.
+    private func seenGone() {
+        client.pin.reset()
+        renewAfterProof = true
+        if liveOn { Task { [weak self] in await self?.readMe() } }
+        nodeSeen?(false)
+    }
+
+    /// A proof held since the node was last seen gone: the stream is opened afresh, after it, whatever opened meanwhile.
+    private func provenAfterGone() {
+        guard renewAfterProof, client.pin.proven else { return }
+        renewAfterProof = false
+        if liveOn { link.renew() }
+    }
+
+    @ObservationIgnored private var renewAfterProof = false
+
     /// Told at once each time the node is seen gone or back, on the main actor (the Mac window's page loses its trust then,
     /// and has it again only once its node proves itself again: WebShell, the third check of 28 November 2026, N2). Gone:
     /// a stream that had said hello ended, however it ended, or a read found nothing at the address. Back: a stream said
@@ -358,7 +380,7 @@ import Observation
                 // Every stream of this node went the same way: the chat being watched is found again too.
                 self?.chat.linkLost()
             },
-            ended: { [weak self] in self?.nodeSeen?(false) }
+            ended: { [weak self] in self?.seenGone() }
         ))
         return link
     }()
@@ -517,6 +539,7 @@ import Observation
                 return true
             }
             if wasRefused, liveOn { link.retry() }
+            provenAfterGone()
             guard let me = answer.me else {
                 trouble = NodeError(status: 200, message: "The node's answer to whoami wasn't what this app reads.")
                 return true
@@ -561,6 +584,7 @@ import Observation
         case .same, .older:
             break
         }
+        if client.pin.refused == nil { provenAfterGone() }
         return client.pin.refused.map { .refused($0) } ?? .proven
     }
 

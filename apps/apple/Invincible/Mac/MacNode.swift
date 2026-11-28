@@ -341,7 +341,7 @@ struct LocalAdmin: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "content-type")
         }
         do {
-            let (data, response) = try await NodeClient.session.data(for: request)
+            let (data, response) = try await NodeClient.unpinned.data(for: request)
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0
             guard (200..<300).contains(status) else {
