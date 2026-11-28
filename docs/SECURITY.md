@@ -708,8 +708,7 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
   answer's streams are cut to the exec's cap here again and said cut. Its lines are held to 16 MB and what it may say for
   each answer to 256 MB (counted afresh at each), and its reader yields a turn of the node's event loop after every chunk, so no flood holds the node's timers.
   Before this, a command flooding its runner's channel held the node's timers for the flood's whole length (none fired
-  in 5 s in runc), and a runner that flooded held a 20 s deadline for 74 s. A session that broke its protocol is read
-  no further, its runner is killed outright by its id while its exec's input is still held (Kata starts no other exec
+  in 5 s in runc), and a runner that flooded held a 20 s deadline for 74 s. A session that broke its protocol is read no further; its runner is told to end by its id (TERM: it ends the command it runs, its whole group) and killed 200 ms on, while its exec's input is still held (Kata starts no other exec
   while an interactive one whose input has ended runs), and its client after (`packages/sandbox/test/command-session.test.ts`,
   through the real reader; `bench/speed/held-flood.ts` on a VM of each runtime).
 - **Its channel isn't the agent's to reach.** In the VM the runner makes itself non-dumpable before it says it is ready

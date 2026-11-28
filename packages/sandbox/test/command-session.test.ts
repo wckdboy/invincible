@@ -1,4 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CommandSession, RUNNER, SessionBusy } from "../src/command-session.ts";
 import { type SessionProcess, spawnSession } from "../src/desktop-session.ts";
 
@@ -156,7 +159,8 @@ describe("a session is ended and replaced, never waited on", () => {
       const failed = await run;
       // (Whatever came after it is never read: what the agent forged never reaches the caller.)
       s.say(JSON.stringify({ id, code: 0, stdout: "too late", stderr: "", truncated: false }));
-      await Bun.sleep(5);
+      // (Its client killed once its runner was told TERM and then KILL, 200 ms apart.)
+      await Bun.sleep(300);
       return { failed, killed: s.killed() };
     };
     const cases: [string, string][] = [
@@ -189,7 +193,7 @@ describe("a session is ended and replaced, never waited on", () => {
     made[0]!.say(JSON.stringify({ id: JSON.parse(made[0]!.sent[0]!).id, code: 0, stdout: "", stderr: "" }));
     expect((await first).code).toBe(0);
     made[0]!.say('{"id": 0}');
-    await Bun.sleep(5);
+    await Bun.sleep(300);
     expect([session.ended, made[0]!.killed()]).toEqual(["it said something while no command waited for an answer", true]);
     const next = session.run(["true"], 5);
     await Bun.sleep(10);
@@ -230,9 +234,10 @@ describe("a session is ended and replaced, never waited on", () => {
 
 describe("through the real reader (spawnSession): what the VM says can't hold the node", () => {
   /** A session whose runner is `script` (python3, here), read as the host reads one; `limits`, its reader's. */
-  const scripted = (script: string, limits: Parameters<ReturnType<typeof spawnSession>>[1] = {}) => {
+  /** `args`: what the script is given after it (the real runner's stream cap, for one). */
+  const scripted = (script: string, limits: Parameters<ReturnType<typeof spawnSession>>[1] = {}, args: string[] = []) => {
     const stopped: [number, string][] = [];
-    const session = new CommandSession(() => spawnSession("python3")(["-I", "-c", script], limits), (pid, signal) => {
+    const session = new CommandSession(() => spawnSession("python3")(["-I", "-c", script, ...args], limits), (pid, signal) => {
       stopped.push([pid, signal]);
       try {
         process.kill(pid, signal === "KILL" ? "SIGKILL" : "SIGTERM");
@@ -262,14 +267,15 @@ describe("through the real reader (spawnSession): what the VM says can't hold th
   };
   const READY = `import os, sys\nsys.stdout.write('{"ready": %d, "sealed": true}\\n' % os.getpid()); sys.stdout.flush()\n`;
 
-  test.skipIf(!Bun.which("python3"))("a runner that floods lines no command waits for is ended at the first, killed outright, and the node's timers keep their time", async () => {
+  test.skipIf(!Bun.which("python3"))("a runner that floods lines no command waits for is ended at the first, told to end and then killed, and the node's timers keep their time", async () => {
     // (As the security review's H1 found it: lines that are valid JSON and no answer, without end.)
     const { session, stopped } = scripted(`${READY}line = '{"id": 0}\\n' * 4096\nwhile True: sys.stdout.write(line)`);
     const { result, worstMs } = await lateness(() => session.run(["true"], 5).then((run) => run, (error: Error) => error));
     // Refused before it was sent (it flooded before any command waited) or answered as failed: either way at once.
     expect(result instanceof Error ? result.message : (result as { code: number }).code).toBeOneOf(["the held session couldn't be started: it said something while no command waited for an answer", 137]);
     expect(worstMs).toBeLessThan(250);
-    expect(stopped.map(([, signal]) => signal)).toEqual(["KILL"]);
+    await Bun.sleep(400);
+    expect(stopped.map(([, signal]) => signal)).toEqual(["TERM", "KILL"]);
   });
 
   test.skipIf(!Bun.which("python3"))("a runner that answers with a line without end is ended at its line cap, the node's timers on time", async () => {
@@ -288,6 +294,28 @@ describe("through the real reader (spawnSession): what the VM says can't hold th
     const big = await session.run(["big"], 30);
     expect([big.code, big.stderr.includes("its runner said more than 2 MB")]).toEqual([137, true]);
   });
+
+  test.skipIf(!Bun.which("python3"))("a session that broke its protocol ends the command its runner runs, its whole group, before the runner: TERM, then KILL", async () => {
+    // (The security re-check's L3: KILL first left the command's own group running, a `sleep 30` 8 s after its 137.)
+    // The real runner, made to say a line that is no answer a moment after its command has started.
+    const breaking = RUNNER.replace("    so, se = running.stdout.fileno(), running.stderr.fileno()", "    __import__('threading').Timer(0.3, lambda: say({'id': 0})).start()\n    so, se = running.stdout.fileno(), running.stderr.fileno()");
+    expect(breaking).not.toBe(RUNNER);
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "held-l3-")));
+    try {
+      const { session, stopped } = scripted(breaking, {}, [String(1024 * 1024)]);
+      const pidFile = join(dir, "pid");
+      const ran = await session.run(["bash", "-c", `sleep 30 & echo $! > ${JSON.stringify(pidFile)}; sleep 30`], 60);
+      expect([ran.code, ran.stderr.includes("it answered a command it wasn't asked")]).toEqual([137, true]);
+      const started = Number(readFileSync(pidFile, "utf8").trim());
+      expect(started).toBeGreaterThan(1);
+      expect(await ended(started, 3_000)).toBe(true);
+      // Its runner told to end first (its handler ends the command's group), killed outright after.
+      await Bun.sleep(400);
+      expect(stopped.map(([, signal]) => signal)).toEqual(["TERM", "KILL"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
 
   test.skipIf(!Bun.which("python3"))("a line its reader can't take (here, a reader that throws) ends the process, saying why, never the reader alone", async () => {
     const proc = spawnSession("python3")(["-I", "-c", "import sys, time\nsys.stdout.write('null\\n'); sys.stdout.flush(); time.sleep(30)"], { what: "its runner" });

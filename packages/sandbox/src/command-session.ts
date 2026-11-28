@@ -30,6 +30,8 @@ export const HELD_IDLE_MS = 60_000;
 export const HELD_READY_MS = 5_000;
 /** How long an ended session's runner is given to end in its VM before its exec's client is killed. */
 const HELD_END_MS = 5_000;
+/** How long a runner that broke its protocol is given, once told to end (TERM ends the command it runs, its whole group), before it is killed. */
+const HELD_BROKE_TERM_MS = 200;
 /** The longest answer a session may give: a command's two streams at their caps, as JSON says them, and room. */
 export const HELD_LINE_MAX = 16 * 1024 * 1024;
 /** The most a session may say for one answer, past which it is ended (and the next command has a new one): counted afresh at each. */
@@ -267,12 +269,19 @@ export class CommandSession {
     proc.pause?.();
     // Its runner ended where it runs, by its id, while its exec's input is still held, and its exec's client after: a
     // Kata VM starts no other exec while an interactive one whose input has ended still runs, the one that would end
-    // its runner among them. One that broke the protocol is killed outright, and its client as soon as that is done;
-    // any other is asked to end (TERM ends the command it runs, then it), then killed with its client HELD_END_MS on.
+    // its runner among them. Each is told to end first (TERM: its handler ends the command it runs, its whole group,
+    // then itself). One that broke the protocol is killed HELD_BROKE_TERM_MS on, whatever it did with that (the
+    // security re-check's L3: killed outright, it left its command's group running), and its client as soon as that is
+    // done; any other is killed with its client HELD_END_MS on, if it hasn't ended by then.
     if (this.runner !== null) {
       const pid = this.runner;
+      const told = (signal: "TERM" | "KILL") => Promise.race([Promise.resolve(this.stopRunner(pid, signal)).catch(() => {}), Bun.sleep(HELD_END_MS)]);
       if (how === "broke") {
-        void Promise.race([Promise.resolve(this.stopRunner(pid, "KILL")).catch(() => {}), Bun.sleep(HELD_END_MS)]).finally(() => proc.kill());
+        void (async () => {
+          await told("TERM");
+          await Bun.sleep(HELD_BROKE_TERM_MS);
+          await told("KILL");
+        })().finally(() => proc.kill());
       } else {
         void Promise.resolve(this.stopRunner(pid, "TERM")).catch(() => {});
         const outright = setTimeout(() => {
