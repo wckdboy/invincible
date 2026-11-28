@@ -15,23 +15,23 @@ This page says what it is and does today. The code cites its sections by name (M
   2026: the Mac app is a near copy of T3 Code, itself a web UI, measured beside the SwiftUI window first). Once this Mac
   is paired, the window shows the node's own web app (the paired address) in a WKWebView. Its layout, places and keys
   are the web app's, the same as in a browser at that width, so it changes with each node deploy, with no app release.
-  - **The key stays native.** The page holds no key: this Mac's stays in its Secure Enclave, and the app signs for the
-    page (apps/web's `lib/mac-app.ts` asks; `ShellSigning` answers), as docs/SECURITY.md says (the apps):
-    - The page is let in only right after the node at the paired address proved itself, a fresh whoami before each
-      load, a reload included, and is trusted only once the node proves itself again after the page came in. A node that
-      proves to be another, or whose proof fails, gets no page: the window says so, with Try Again and Forget This Mac.
-      Paired at localhost, the app speaks to the node at 127.0.0.1, from the pairing on.
-    - The moment the node is seen gone (a stream of its ends, however it ends, or a whoami finds nothing), the page
-      signs nothing more. It is trusted again only once the node proves itself at its address, a whoami of the app's
-      own, never on the node's word (a stream's hello proves nothing); what the page asks meanwhile waits for that. The
-      page loads no script after its start (the terminal's emulator comes as it starts) and registers no service
-      worker.
-    - The key signs whoami's proof, and otherwise only a request naming the node this Mac pinned, for that page, made
-      within a minute. Never one for another node of your fleet, or for none, and never a word in your name.
+  - **The app trusts content, not connections** (the Mac shell's fourth check of 28 November 2026, M1), as
+    docs/SECURITY.md says (the apps):
+    - The page's code is the node's as it signed it: the app proves the node, checks the bundle it signed against the
+      node this Mac pinned (`GET /api/web/bundle`, core's `web-bundle.ts`), and serves each file itself at its own scheme
+      (`invincible-app://app`), only if its bytes are the ones the node signed. WebKit fetches nothing of it. A node that
+      proves to be another, or whose bundle isn't its own, gets no page: the window says so, with Try Again and Forget
+      This Mac. A node from before, which signs no bundle, is said to be older.
+    - The page makes no request of its own: what it asks of its node it asks the app, which makes it as it makes its own
+      (signed for the node it pinned, once that node proved itself) and hands the answer back, a stream in parts. WebKit
+      loads nothing over the network at all, and keeps nothing. The key signs nothing for the page.
+    - The moment the node is seen gone (its stream ends, however it ends, or a read finds nothing), nothing more is asked
+      of it until it proves itself afresh, and what is asked after goes over new connections; then the stream opens
+      again. Paired at localhost, the app speaks to the node at 127.0.0.1, from the pairing on.
     - Only over HTTPS, on this Mac, or at Tailscale's own addresses. Paired at any other plain-HTTP address, the window
       opens no page and offers the classic window.
-  - **What the page opens.** The node's own pages stay in the window. Another site opens in your browser on your click,
-    never on a script's. A file input opens the Mac's open panel, and a download goes to Downloads.
+  - **What the page opens.** Its own pages stay in the window. Another site opens in your browser on your click, never
+    on a script's. A file input opens the Mac's open panel, and a download (the page's own bytes) goes to Downloads.
   - **When the node can't be reached** and nothing of it is kept, the window says so and tries again by itself (3 s,
     doubling to 30 s), with Try Again.
   - **A node whose web app is older than this app** never asks the app to sign. The window says so after ten seconds and
