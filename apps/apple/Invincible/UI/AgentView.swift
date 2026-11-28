@@ -311,6 +311,7 @@ struct TaskCardView: View {
             .buttonStyle(.plain)
             .disabled(openPlace == nil)
             .accessibilityIdentifier("card.\(task.id)")
+            proof
             // Who gave it or proposed it, and how you stepped in: one muted line.
             let who = [TaskCard.proposed(task, proposer: proposer), TaskCard.given(task), TaskCard.sensitive(task), TaskCard.stepped(task)].compactMap(\.self)
             if !who.isEmpty {
@@ -375,17 +376,21 @@ struct TaskCardView: View {
         Steps.verdict(status: task.status, verified: task.verified, error: task.error, record: task.record, facts: Steps.facts(record: task.record))
     }
 
-    /// How it stands: one grey word while in hand (TaskCard.word, every app's taskWord), its verdict once ended.
+    /// How it stands beside its title, while it is in hand: one grey word (TaskCard.word, every app's taskWord). Once it
+    /// has ended, its proof is said under its title instead (`proof`).
     @ViewBuilder private var standing: some View {
-        if let verdict {
+        if verdict == nil { Text(TaskCard.word(task.status)).foregroundStyle(.secondary) }
+    }
+
+    /// Its proof in one line under its title once it has ended (Steps.proofLine, every app's proofLine), in its verdict's
+    /// ink: proven in the ink, a failure red, the rest quiet.
+    @ViewBuilder private var proof: some View {
+        if let verdict, let line = Steps.proofLine(status: task.status, verified: task.verified, error: task.error, record: task.record) {
             let failed = verdict.verdict == .failed || verdict.verdict == .rejected || verdict.verdict == .gaveUp
-            HStack(spacing: 3) {
-                if verdict.verdict == .proven { Image(systemName: "checkmark").font(.caption2.weight(.bold)) }
-                Text(verdict.word).fontWeight(.semibold)
-            }
-            .foregroundStyle(failed ? AnyShapeStyle(Color.danger) : verdict.verdict == .proven ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-        } else {
-            Text(TaskCard.word(task.status)).foregroundStyle(.secondary)
+            Text(line)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(failed ? AnyShapeStyle(Color.danger) : verdict.verdict == .proven ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                .lineLimit(1)
         }
     }
 

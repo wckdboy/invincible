@@ -4,7 +4,8 @@ import Testing
 
 /// The words every app says the same way, held to the vectors (apps/apple/scripts/vectors.ts): an approval in plain words
 /// and its service by the connector's own name (lib/asks.ts), Settings' words, money and its usage meter (lib/usage.ts),
-/// a rule's title and a hand-off's (lib/rules.ts, lib/grants.ts), and a task's one word (lib/task-card.ts).
+/// a rule's title and a hand-off's (lib/rules.ts, lib/grants.ts), a task's one word (lib/task-card.ts) and a finished
+/// task's proof in one line (lib/steps.ts).
 struct SharedWordsTests {
     private final class Token {}
 
@@ -51,9 +52,15 @@ struct SharedWordsTests {
             struct Word: Decodable { let status: String; let word: String }
             let words: [Word]
         }
+        struct ProofLine: Decodable {
+            struct Task: Decodable { let status: String; let verified: Bool; let error: String?; let record: TeamTask.Record? }
+            let task: Task
+            let line: String?
+        }
         let asks: Asks
         let permissions: Permissions
         let timelines: Timelines
+        let proofLines: [ProofLine]
     }
 
     static let words: Words = {
@@ -113,5 +120,14 @@ struct SharedWordsTests {
         let words = Self.words.timelines.words
         #expect(words.count == 7)
         for one in words { #expect(TaskCard.word(one.status) == one.word, "\(one.status)") }
+    }
+
+    /// A finished task's proof in one line: its verdict, then how many of its gates passed; nothing while it is in hand.
+    @Test func aFinishedTasksProofIsOneLine() {
+        let cases = Self.words.proofLines
+        #expect(cases.count == 15)
+        for one in cases {
+            #expect(Steps.proofLine(status: one.task.status, verified: one.task.verified, error: one.task.error, record: one.task.record) == one.line, "\(one.task.status) \(String(describing: one.task.record?.proof))")
+        }
     }
 }

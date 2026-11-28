@@ -497,6 +497,18 @@ enum Steps {
         return Facts(gates: proof.after.enumerated().map { Facts.Gate(exit: $0.element, before: $0.offset < proof.before.count ? proof.before[$0.offset] : nil) }, review: proof.review, sameModel: proof.sameModel)
     }
 
+    /// A finished task's proof in one line, as a chat's compact row says it under its title (lib/steps.ts proofLine, held to
+    /// the vectors' proofLines): its verdict, then how many of its gates passed ("Proven · 1 of 1 gate passed"), in the
+    /// task page's own words; its verdict alone where no gate ran; nil while it is in hand.
+    static func proofLine(status: String, verified: Bool, error: String?, record: TeamTask.Record?) -> String? {
+        let facts = facts(record: record)
+        guard let said = verdict(status: status, verified: verified, error: error, record: record, facts: facts) else { return nil }
+        let gates = facts?.gates ?? []
+        guard !gates.isEmpty else { return said.word }
+        let passed = gates.filter { $0.exit == 0 }.count
+        return "\(said.word) · \(passed) of \(gates.count) \(gates.count == 1 ? "gate" : "gates") passed"
+    }
+
     enum Verdict: String, Sendable {
         case proven, reviewed, failed, rejected, gaveUp = "gave-up", stopped, unverified
     }
