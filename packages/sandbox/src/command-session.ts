@@ -201,9 +201,13 @@ export class CommandSession {
     }
   }
 
-  /** Ends it, and with it the command it runs (answered as failed). */
-  close(why = "it was closed"): void {
-    this.end(why);
+  /**
+   * Ends it, and with it the command it runs (answered as failed). `vmEnds`: its VM is being removed or stopped, so its
+   * client is killed at once, its runner told to end as ever: nothing more is asked of that VM by exec, and one removed
+   * under its exec may never say it ended (a Kata VM's client waits on, as found on Ultra, 28 November 2026).
+   */
+  close(why = "it was closed", o: { vmEnds?: boolean } = {}): void {
+    this.end(why, undefined, o.vmEnds === true);
   }
 
   private open(): Promise<boolean> {
@@ -263,7 +267,7 @@ export class CommandSession {
    * Ends it, its command answered as failed. `how`: "stalled" (its deadline and margin passed), or "broke" (it said
    * what no runner of ours says: no runner of ours, then, so its own is never waited on).
    */
-  private end(why: string, how?: "stalled" | "broke"): void {
+  private end(why: string, how?: "stalled" | "broke", vmEnds = false): void {
     const proc = this.proc;
     if (!proc) return;
     this.proc = null;
@@ -291,6 +295,7 @@ export class CommandSession {
         })().finally(() => proc.kill());
       } else {
         void Promise.resolve(this.stopRunner(pid, "TERM")).catch(() => {});
+        if (vmEnds) proc.kill();
         const outright = setTimeout(() => {
           void Promise.resolve(this.stopRunner(pid, "KILL")).catch(() => {});
           proc.kill();

@@ -726,7 +726,12 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
   more (HELD_STALL_MS) is answered as failed (137) and never run again, and its session is ended and the next command
   gets a new one; a session that doesn't say it is ready within 5 s runs nothing, and its command goes by exec. Ending
   one ends its runner inside the VM, by the id it said, before its exec's client: a Kata VM starts no other exec while
-  an interactive one whose input has ended still runs.
+  an interactive one whose input has ended still runs. As its VM is removed or stopped its client is killed at once, its
+  runner told to end as ever: a Kata VM removed under its exec may never say the exec ended, and before this its client
+  waited on with no parent when the node stopped within 5 s (found on Ultra, 28 November 2026;
+  `packages/sandbox/test/held-commands.test.ts`). A node that dies with its VM still running leaves nothing of it: the
+  session's input ends with the node, its runner reads that end and exits, and its client with it (a SIGKILL on Ultra:
+  gone within a second, no runner left in the VM).
 - **Residual risk:** the runner is a process in the agent's VM, run as its user: the agent can kill it, replace it (a
   `python3` of its own earlier on the VM's PATH), or answer for it. That is why nothing the node judges by goes there,
   and why what it says is held to the protocol above whoever says it. What it answers reaches only the agent's own

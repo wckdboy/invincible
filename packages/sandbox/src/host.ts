@@ -2320,9 +2320,9 @@ export class SandboxHost {
     }
   }
 
-  /** A VM's held command session ended, if it has one. */
-  private endCommands(id: string, why: string): void {
-    this.commandSessions.get(id)?.close(why);
+  /** A VM's held command session ended, if it has one (`vmEnds`: as the VM is removed or stopped, its client at once). */
+  private endCommands(id: string, why: string, vmEnds = false): void {
+    this.commandSessions.get(id)?.close(why, { vmEnds });
     this.commandSessions.delete(id);
   }
 
@@ -2332,7 +2332,7 @@ export class SandboxHost {
     held?.session.close();
     held?.owner?.close();
     this.sessions.delete(id);
-    this.endCommands(id, "its VM ended");
+    this.endCommands(id, "its VM ended", true);
     this.heldBreaches.delete(id);
     this.streams.get(id)?.close();
     this.streams.delete(id);

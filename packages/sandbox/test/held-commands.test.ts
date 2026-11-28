@@ -19,9 +19,10 @@ const MAX_OUTPUT = 1024 * 1024;
 
 /**
  * The VM's engine as a stand-in: an agent's persistent VM, running (`gate`: a VM made for a round of another node's
- * task's gates, which alone has their own user); each exec's command written down and answered.
+ * task's gates, which alone has their own user); each exec's command written down and answered. `deaf`: its runner
+ * never hears the exec that tells it to end, as when its VM is removed before that exec runs.
  */
-function engine(o: { gate?: boolean } = {}) {
+function engine(o: { gate?: boolean; deaf?: boolean } = {}) {
   const execs: string[][] = [];
   const labels = { [LABEL]: "1", [`${LABEL}.id`]: ID, [`${LABEL}.node`]: "test", [`${LABEL}.run`]: RUN, [`${LABEL}.network`]: "online", [`${LABEL}.ephemeral`]: "false", [`${LABEL}.isolation`]: "vm", ...(o.gate ? { [`${LABEL}.gate`]: "1" } : {}) };
   let stopped: (() => void) | null = null;
@@ -35,7 +36,7 @@ function engine(o: { gate?: boolean } = {}) {
       const cmd = none.every((part, i) => after[i] === part) ? after.slice(none.length) : after;
       execs.push(cmd);
       // (The session's runner told to end, by the id it said: it ends, as a runner does on SIGTERM.)
-      if (cmd[0] === "kill" && cmd[2] === String(RUNNER_PID)) stopped?.();
+      if (cmd[0] === "kill" && cmd[2] === String(RUNNER_PID) && !o.deaf) stopped?.();
       return { code: 0, stdout: `by exec: ${cmd.join(" ")}`, stderr: "" };
     }
     return { code: 0, stdout: "", stderr: "" };
@@ -59,7 +60,11 @@ function sessions(e: ReturnType<typeof engine>, o: { broken?: boolean; breaking?
     let take: (line: string) => void = () => {};
     let end: (code: number) => void = () => {};
     const exited = new Promise<number>((resolve) => (end = resolve));
+    // (A process ends once: a kill after its end does nothing.)
+    let done = false;
     const finish = (code: number) => {
+      if (done) return;
+      done = true;
       ended += 1;
       end(code);
     };
@@ -83,7 +88,7 @@ function sessions(e: ReturnType<typeof engine>, o: { broken?: boolean; breaking?
   return { spawnSession, started, sent, ended: () => ended, hold: () => void (holding = true), release: () => { holding = false; for (const answer of held.splice(0)) answer(); } };
 }
 
-function hostOf(o: { heldCommands?: boolean; broken?: boolean; breaking?: boolean; gate?: boolean } = {}) {
+function hostOf(o: { heldCommands?: boolean; broken?: boolean; breaking?: boolean; gate?: boolean; deaf?: boolean } = {}) {
   const e = engine(o);
   const s = sessions(e, o);
   const ledger: LedgerEntryInput[] = [];
@@ -171,6 +176,23 @@ describe("an agent's held command session, from the host", () => {
     await host.destroy(ID, { approvedBy: "test-owner", run: RUN });
     expect(e.execs.some((cmd) => cmd.join(" ") === `kill -TERM ${RUNNER_PID}`)).toBe(true);
     expect(s.ended()).toBe(1);
+  });
+
+  test("as its VM ends, its client is killed at once, whatever its runner heard; a lease written leaves the client until its runner was told", async () => {
+    // (Ultra, 28 November 2026: a node removed its agent's Kata VM and stopped within HELD_END_MS. The runner never heard
+    // its TERM, the VM gone first, and the session's `docker exec` client, whose VM never said its exec ended, waited on
+    // with no parent.)
+    const removed = hostOf({ heldCommands: true, deaf: true });
+    await asHeld(removed.host);
+    await removed.host.destroy(ID, { approvedBy: "test-owner", run: RUN });
+    expect(removed.s.ended()).toBe(1);
+    // A lease written into a VM that goes on: its runner told to end first, its client left until then (a Kata VM starts
+    // no other exec while an interactive one whose input has ended runs).
+    const leased = hostOf({ heldCommands: true, deaf: true });
+    await asHeld(leased.host);
+    await leased.host.prepareTeam(ID, RUN);
+    expect(leased.e.execs.some((cmd) => cmd.join(" ") === `kill -TERM ${RUNNER_PID}`)).toBe(true);
+    expect(leased.s.ended()).toBe(0);
   });
 
   test("a VM whose sessions broke the protocol three times runs its commands by exec, until it is made again", async () => {
