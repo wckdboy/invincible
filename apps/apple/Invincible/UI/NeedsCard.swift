@@ -54,6 +54,8 @@ struct NeedsCard: View {
             }
         }
         .sheet(item: $open) { action in ApprovalSheet(session: session, action: action, guarded: true) }
+        // Each ask's service by its connector's own name, read once where one is named (Session.knowConnectors).
+        .task(id: session.waiting.map(\.connector)) { await session.knowConnectors(session.waiting.map(\.connector)) }
         .sheet(isPresented: $all) {
             NavigationStack {
                 InboxView(session: session)

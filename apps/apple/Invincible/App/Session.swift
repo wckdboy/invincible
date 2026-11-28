@@ -103,6 +103,23 @@ import Observation
     /// For each agent waiting on you, how much did when its glass last knocked (AgentGlass.nudgeNow); and how many knocks
     /// were armed for each this session: one more, and its glass knocks three times again (AgentFace's `knock`).
     @ObservationIgnored private var nudged: [String: Int] = [:]
+
+    /// The connectors' own names, as an ask names its service (Asks.labels, every app's connectorLabels): read from the
+    /// node's list once, when an ask first names one this doesn't know, and kept for the session; the live stream tells
+    /// nothing of the connectors, so nothing is read at rest. Unknown, an ask says its connector's id with a capital.
+    private(set) var connectorLabels: [String: String] = [:]
+    @ObservationIgnored private var labelsAsked: Set<String> = []
+
+    /// The connectors these asks name, by their own names, where any isn't known yet (connectorLabels).
+    func knowConnectors(_ ids: [String]) async {
+        let unknown = Set(ids).subtracting(connectorLabels.keys).subtracting(labelsAsked)
+        guard !unknown.isEmpty else { return }
+        labelsAsked.formUnion(unknown)
+        struct Listed: Decodable { struct One: Decodable { let id: String; let label: String }; let connectors: [One] }
+        if let listed = try? await client.get("/api/connectors", as: Listed.self) {
+            connectorLabels = Asks.labels(listed.connectors.map { (id: $0.id, label: $0.label) })
+        }
+    }
     private(set) var knocks: [String: Int] = [:]
 
     /// One more knock armed for each agent something new waits on (AgentGlass.nudgeNow), from the roster's rows and what

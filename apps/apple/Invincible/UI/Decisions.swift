@@ -79,7 +79,9 @@ extension EnvironmentValues {
         let asker = Approval.askedBy(action.by)
         let lead: Decision.Lead = row.map { .agent(id: $0.agent.id, avatar: $0.agent.avatar) } ?? .symbol(Approval.symbol(action.kind))
         let who = row.map { "\($0.agent.name) · \($0.title)" } ?? "\(asker.prefix(1).uppercased())\(asker.dropFirst()) asks"
-        let what = "\(Approval.classLine(action.kind).components(separatedBy: ":")[0]) · \(action.connector).\(action.tool) \(action.target)"
+        // In plain words, "Post to Forge: “…”" (Asks.plain, every app's askPlain), its service by the connector's own name
+        // where the node has said it; the call itself (its class, connector, tool and target) is in its card, behind More.
+        let what = Asks.plain(connector: action.connector, tool: action.tool, args: action.args, label: session.connectorLabels[action.connector])
         let id = "action:\(action.id)"
         return Decision(
             id: id, lead: lead, who: who, what: what,
