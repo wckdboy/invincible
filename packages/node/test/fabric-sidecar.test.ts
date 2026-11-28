@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { didKeyOfEd25519, fromB64u, qampEndpointOf, signingPublicKey } from "@invincible/core";
 import { probeSidecar, Sidecar, sidecarListen, type SidecarProcess } from "../src/fabric/sidecar.ts";
+import { commandOf } from "../src/processes.ts";
 import { Home, type Secrets, transportKeyOf } from "../src/home.ts";
 import { unspecified } from "../src/qamp-grants.ts";
 
@@ -261,9 +262,20 @@ describe("a sidecar a node that died left running", () => {
     const socketDir = join(dir, "s");
     mkdirSync(socketDir, { mode: 0o700 });
     const socket = join(socketDir, "q.sock");
-    // The stray: a process whose command line is a sidecar's on this socket.
-    const stray = Bun.spawn(["bash", "-c", `exec -a 'qamp sidecar --socket ${socket}' sleep 60`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    // The stray: a process whose command line is a sidecar's on this socket. (Its name comes to `exec -a` from its
+    // environment, so bash's own command line, before its exec, holds none of it.)
+    const name = `qamp sidecar --socket ${socket}`;
+    const stray = Bun.spawn(["bash", "-c", 'exec -a "$STRAY_NAME" sleep 60'], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: { ...process.env, STRAY_NAME: name } });
     writeFileSync(join(socketDir, "qamp.pid"), String(stray.pid));
+    // The node looks only once the stray is what it pretends to be, its exec done: ps then says the sidecar's command line.
+    // Looked at sooner, it was still bash, and the test passed only because bash's own command line held the same words.
+    const renamed = `${name} 60`;
+    let seen = await commandOf(stray.pid);
+    while (seen !== null && seen !== renamed) {
+      await Bun.sleep(2);
+      seen = await commandOf(stray.pid);
+    }
+    expect(seen).toBe(renamed);
     const binary = join(dir, "qamp");
     writeFileSync(binary, "#!/bin/sh\nexit 0\n");
     chmodSync(binary, 0o755);
