@@ -734,6 +734,20 @@ describe("the desktop command: deskd's thin client", () => {
       if (pid) process.kill(pid);
     }
   }, BUSY(9.4));
+
+  test("a desktop process whose log can't be opened is never started: it would hold the session's own input and output, the node's channel, as its own", async () => {
+    if (!needs()) return;
+    const dir = mkdtempSync(join(root, "nolog-"));
+    const run = join(dir, "run");
+    // (Its log's place taken by a folder: no file of it opens there.)
+    mkdirSync(join(run, "deskd.log"), { recursive: true });
+    const leaky = join(dir, "leaky-deskd.py");
+    writeFileSync(leaky, "import sys\nsys.stdout.write('LEAKED into the session\\n'); sys.stdout.flush()\n");
+    const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, INVINCIBLE_DESKTOP_RUN: run, INVINCIBLE_DESKD: leaky, INVINCIBLE_DESKTOP_WAIT: "1" };
+    const relay = await spawned([built!, "--session"], { env, stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+    expect([relay.stdout.toString(), relay.exitCode]).toEqual(["", 1]);
+    expect(relay.stderr.toString()).toContain("the desktop process did not start");
+  }, BUSY(3));
 });
 
 /** deskd's own classes driven by a few lines of Python, with stand-ins set on them: what they print, as JSON. */

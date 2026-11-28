@@ -61,11 +61,11 @@ static void start_deskd(const char *run) {
     char log[4096];
     snprintf(log, sizeof log, "%s/deskd.log", run);
     int out = open(log, O_WRONLY | O_CREAT | O_APPEND, 0600), in = open("/dev/null", O_RDONLY);
-    if (in >= 0) dup2(in, 0);
-    if (out >= 0) {
-      dup2(out, 1);
-      dup2(out, 2);
-    }
+    /* Without either, no deskd: it would hold this process's own input or output as its own, a session's the node's. */
+    if (out < 0 || in < 0) _exit(127);
+    dup2(in, 0);
+    dup2(out, 1);
+    dup2(out, 2);
     if (fork() == 0) {
       execlp("python3", "python3", "-E", "-s", setting("INVINCIBLE_DESKD", "/usr/local/lib/invincible/deskd.py"), (char *)0);
       _exit(127);
