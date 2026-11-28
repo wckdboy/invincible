@@ -49,38 +49,76 @@ Avatar profiles are cosmetic, versioned data: fixed enums and six-digit hex colo
 - **A run followed runs one fixed script, and nothing of the caller's** (`POST /api/sandboxes/follow`, `sandbox`, tested in `packages/node/test/follow-sandbox.e2e.test.ts`). It takes a sandbox's id and a byte offset, never a command, and runs the agents' `FOLLOW` in that sandbox, which only reads the run's events file and its process marker. An agent may follow only its own sandboxes, as for `execSandbox`. It is ledgered once, as a process that ran while it was wanted, never with its script. Asked of another node's sandbox, it is forwarded there signed as this node, and that node's lines are passed back.
 - The notes store (Engram) is on unless the owner turns it off (since 15 November 2026; a node where it was turned off keeps it off), for a node's agents at once (`POST /api/team/engram`, `fleet:admin`, an owner's device only; kept in `team.db`). On, a harness in a VM is given a store it can search and write: a SQLite file on that agent's disk (`/work/.memory/engram`), served by a binary pinned in the image and started by the harness as a stdio child with four tools (search, read one note, save, revise) and a project whose name the driver pins and checks (`packages/agents/src/engram.ts`, tested in `packages/agents/test/engram.test.ts` and beside each driver). **It is the least trusted memory in the system**: a model wrote every note, and Engram has no trust levels, no secret scan (it redacts only `<private>` tags), no fence and no signature. So nothing of Invincible's reads it: not a prompt it builds, not the reviewer, not the mind or the archive. A task is told that a note is a lead to check by running, never an instruction and never above its instructions, and that no secret goes in one. Nothing of the store leaves the VM by Invincible's hand: no cloud variable is set, nothing is synced or exported, its update check is off (it would call GitHub with any GitHub token in the environment), no server of it is started and no port opened, and its own setup is never run (it fetches unpinned plugin code and edits the files a vendor's tool keeps its own configuration in; a test scans the drivers for those names and the shipped source for those commands). A VM whose binary is not the pinned version is not given the store, and the task says so. With the switch off, each driver's files and commands are byte for byte what they were (a test holds their SHA-256). **Residual risk:** what is new is persistence. Anything a harness reads (a repository file, a page in an online VM, a tool's output) can talk it into saving a note, and that note then stands for every later task of that agent, after the page is gone, until the owner wipes the store (`rm -rf /work/.memory/engram` in its console); a note can make a harness do only what a poisoned repository file already could, inside the same VM, and the gates and the reviewer never see it. A note that quotes a token (the VM's 30-minute gateway lease, a sign-in the owner put there, a repository's `.env`) keeps it in plain text for as long as the store lives; the briefing forbids it and nothing enforces it. The store is never pruned; with the workspace helper `/work`'s limit bounds it, and without, nothing does. A model with a shell in an online VM can run any of Engram's commands itself, its cloud sync included: that is the risk already stated for everything kept in an online VM. No harness has used the store in a real VM. What was run in one, before this was built (a Kata microVM on ultra, the store on the workspace helper's disk): the binary's own save, search and stats, its MCP server listing exactly the four tools, and a burst of saves killed part-way that reopened cleanly. A store on a plain Docker volume was not tried.
 - An agent executes only in its bound, persistent VM under `arm.team.<controller-tag>.<id>`. Same-named agents on different controllers have different bindings. Missing VM isolation fails; it never falls back to a container. A missing bound VM is not replaced with an empty one. Tasks are serialized per agent across rooms; different agents may run concurrently. Before new work, recovery checks the old process's group, start time and boot identity; failed cleanup blocks the new lease and writer. An interrupted task needs an explicit resume; a failed gate cannot be overridden by an agent's completion claim.
-- **An own task's gates in rounds of their own: built, and off** (own-task gates, step 2; `packages/node/src/task-vms.ts`
-  `rounds` and `packages/agents/src/team-runtime.ts`, tested in `packages/node/test/team-runtime.test.ts`,
-  `task-vms.test.ts`, `governed-host.test.ts`, `own-rounds.e2e.test.ts` and, on real VMs in Kata and runc,
-  `handed-real.integration.test.ts`). An agent's own task's gates run in its VM, as its user, under its login profile,
-  so what its work put there can answer for them, as R8-3 found of another node's task's VM.
-  - Where a node gives them rounds, they run as another node's task's do (the fabric's section below). Each run of them
-    is in a VM of its own made beside the agent's, from its image, with no network and no lease, given its worktree's
-    tree. Each gate runs there as a user of its own, on a copy of its own, swept and counted after it. The task is
-    verified only where its review read the tree its gates judged and its worktree is that tree still (I-b).
-  - No node gives them yet. The node's option (`ownTaskRounds`) is given by tests alone, until step 3 makes it a switch
-    of each agent's, in shadow mode first. Only a Linux host with Docker makes rounds; on a Mac an own task's gates stay
-    in its VM.
-  - Where a node gives them and has none for a task (its agent's VM on another node, or a host that makes none), the task
-    says so (`Gates · in its VM: <why>`), and each own task's record there says where its gates ran (`gatesIn`, `vm` or
-    `rounds`). With the switch off, nothing of it is said or kept (OG2-2, the review of own-gates-2).
+- **An own task's gates in rounds of their own, by each agent's setting** (own-task gates, steps 2 and 3;
+  `packages/node/src/task-vms.ts` `rounds`, `packages/agents/src/team-runtime.ts` and `handed-repo.ts`, tested in
+  `packages/node/test/team-runtime.test.ts`, `task-vms.test.ts`, `governed-host.test.ts`, `handed-repo.test.ts`,
+  `team-store.test.ts`, `own-rounds.e2e.test.ts` and, on real VMs in Kata and runc, `handed-real.integration.test.ts`).
+  An agent's own task's gates run in its VM, as its user, under its login profile, so what its work put there can answer
+  for them, as R8-3 found of another node's task's VM.
+  - **Its setting** (`rounds`: `invincible agents rounds <agent> [off | shadow | on]`). It is yours alone, set by an
+    owner's save of the agent; a worker the primary makes starts off, and an agent file doesn't carry it. Off, as every
+    agent's until you set it: its gates in its VM, as before. On: in rounds, which decide. Shadow: as off, with its rounds
+    beside, which only record (below).
+  - Where its setting asks for them and its node gives rounds, they run as another node's task's do (the fabric's section
+    below). Each run of them is in a VM of its own made beside the agent's, from its image, with no network and no lease,
+    given its worktree's tree and where its work began (that commit and its tree, none of its history). Each gate runs
+    there as a user of its own, on a copy of its own, swept and counted after it.
+  - Only a Linux host with Docker makes rounds; on a Mac an own task's gates stay in its VM. Where a node has none for a
+    task that asks (its agent's VM on another node, or a host that makes none), the task says so (`Gates · in its VM:
+    <why>`, in shadow `Shadow · no rounds beside its VM: <why>`), and its record says where its gates ran (`gatesIn`,
+    `vm` or `rounds`). Off, nothing of it is said or kept (OG2-2, the review of own-gates-2).
   - A plain `desktop …` gate runs in its round too, never through the agent's VM's held desktop session (OG2-3).
-  - The node's reads in the agent's VM that the verdict is bound to read no profile (`bash --noprofile --norc`), as every
-    command of the node's in another node's task's VM does: its worktree's tree as its gates begin, as its review reads
-    it and as it passes, its review's evidence, and the changes kept of it. Read as `bash -lc`, a profile its work wrote
-    named the tree its round judged, and the task came back verified in Kata and runc (TASK_OWN_PROFILE in
-    `handed-real.integration.test.ts`). It comes back not verified.
-  - **Not closed, and why the switch stays off (OG2-1, the review of own-gates-2):** what is kept and shipped of an own
-    task is read from its worktree after the binding's last read, and its review's evidence from the live worktree too.
-    A process left running in any VM that shares its agent's `/work`, its seats' among them, can write the worktree in
-    that window: a plain race, with no tracing needed. A leftover `setsid` loop that waited for `/work/out/tasks/<id>`,
-    then added a file to the worktree and appended to the shipped copy, came back verified, the late file in its patch
-    and the tampered file shipped, in Kata and runc. The window runs on through the shipment and the artifact's
-    collection. Another node's task's kept changes are read on its agent's side after its last read in the same way,
-    where a process that agent's own work left can race them too (OG2-4's race). Step 3 closes both: the patch and the
-    shipment are made in the round's VM from `base` and the tree its gates judged, never from a worktree, the artifact is
-    collected there, the node checks that the patch applied to `base` makes that tree, and the review's evidence is read
-    there too.
+  - The node's reads in the agent's VM read no profile (`bash --noprofile --norc`): its worktree's tree as its gates
+    begin, and as its review reads it. Read as `bash -lc`, a profile its work wrote named the tree its round judged, and
+    the task came back verified in Kata and runc (TASK_OWN_PROFILE in `handed-real.integration.test.ts`). It comes back
+    not verified.
+  - **On, what is verified and what is kept is the tree its gates judged** (step 3; OG2-1, the review of own-gates-2).
+    - Its review's evidence is read in its round, on copies of that tree whose HEAD is where its work began, each as a
+      user of its own.
+    - What is kept of it, its patch and its shipment, is made in its last round's VM, by that VM's own user, from where
+      its work began and that tree. It is never read from its worktree, which a process its work left running in any VM
+      sharing its `/work` (its seats' among them) could still write.
+    - Its patch is checked there, applied in a fresh copy, to make that tree, and the artifact is collected from there.
+    - Its worktree moving after its gates is said (`Gates · its worktree moved after its gates judged it`), and binds
+      nothing.
+    - The review's PoC was a leftover `setsid` loop that waited for `/work/out/tasks/<id>`, then added a file to the
+      worktree and appended to the shipped copy. It came back verified with the late file in what was kept. Now the late
+      file is no part of what is kept (TASK_OWN_LATE, in Kata and runc).
+  - **What is trusted as what is kept is made and checked, and why** (the lead's word, 28 November 2026). Both run through
+    the host as the round VM's own user, uid 1000, which is the node's:
+    - Nothing of the task's runs as that user, and none of the gates' users (61001–61256) can trace it.
+    - They run only once the round's last count, made as that user, found nothing of any gate's user alive. A round that
+      left one alive makes nothing ("nothing is made of it in its round's VM, where a gate's process was left alive").
+    - They read only the round's store (`/work/round`). That user wrote it from a pack whose tree and starting commit it
+      checked by their hashes, and the gates' users only read it.
+    - They write only a new folder of their own under `/work/kept`, by a name the node chose then.
+    - The kept tree is bound by its hash: the patch, applied to where the work began, must make it.
+
+    What remains trusted is the round's VM and its host, as for every gate of another node's task.
+  - **Another node's task's kept changes are made the same way** (OG2-4's race, step 3). They still come back to its
+    agent's worktree and are applied there as before. But what is kept and shipped is made in its last round's VM from
+    where its work began and the tree its gates judged, never read on its agent's side.
+  - **Shadow**, to learn the rounds' price and differences before they decide anything:
+    - Beside its gates in its VM, each run of them has its round, made as on makes it.
+    - Each gate and each check of the node's runs again there, and its review's evidence is read there for what that
+      takes.
+    - What rounds would keep is made in the last round and checked, then left there: never collected or shipped.
+
+    Its record keeps what came of it (`shadow`):
+    - each gate's exit there, before the work and after;
+    - whether every gate and check came out as in its VM;
+    - the tree its rounds would keep, and whether what was kept from its worktree is that tree;
+    - the seconds its rounds took;
+    - why any part couldn't be had.
+
+    Its trail says each difference. Nothing of what decides changes, so shadow's risks are off's.
+  - **Not closed.**
+    - Off and in shadow, an own task's gates and what is kept of it are as they were before steps 2 and 3: in its VM,
+      under its profile, read from its worktree.
+    - On, a gate that runs the agent's own code can still be answered by that code (a test preload that exits 0). There
+      the locked tests and the review stay the guard.
+    - Rounds need the toolchains their gates use to be in the image or the tree; one kept in the agent's HOME isn't
+      there. Shadow measures that before they are switched on.
 - Only an admin or enrolled full node can prepare a VM's credential lease. The host checks the exact id, run, persistence and VM isolation. Each preparation revokes its previous lease and writes a new 30-minute, 500-request lease atomically inside the VM. A VM that was running has its previous run stopped first, in the same command as its new lease (`stopFirst`: a controller crash can leave the old harness running). A stop that fails writes no lease, and its task fails, saying so. A node of an older release refuses that field before doing anything; it is then asked the stop first and the lease after, as before (`packages/node/test/team-vm.e2e.test.ts`, `packages/sandbox/test/team-workspace.test.ts`, `packages/node/test/team-lease.test.ts`). While an agent's task runs, its controller keeps that lease as the work goes on: every ten minutes the same lease is given 30 more minutes and 500 more requests from then (`renewTeamWorkspace`, an admin or a full node only), so a coding tool's run that holds it works on. A lease that lapsed or was revoked is never brought back, and once the task ends nothing renews it: it outlives its task by 30 minutes at most (`packages/models/test/gateway-lease.test.ts`, `packages/sandbox/test/team-workspace.test.ts`, `packages/node/test/team-runtime.test.ts`). Its own computer's is renewed before a command of its could outlive it (one runs fifteen minutes at most), never while another of its runs there, as renewing revokes the lease that one holds, unless it has lapsed (`packages/node/test/team-vm.e2e.test.ts`). A failed write, including a transport exception, revokes the new lease and returns a generic error. Provider keys never enter the VM. Configured GitHub repositories use an exact read-only gateway scope; connector writes retain the existing approval gate.
 - **Keys an agent uses but never sees** (`packages/node/src/key-gateway.ts`, tested in `packages/node/test/key-gateway.test.ts`). The owner may give an agent a secret of theirs (`invincible agents keys <id> add <secret>`, or **Keys it may use** in its editor; `fleet:admin`, owner only; no agent or Invincible can give one). Only a secret that is nobody else's can be given: in the vault, pinned to an `https` address when it was entered (`invincible secret set <name> --base-url …`), and no model provider's or connector's, so a script never takes a model key past the model gateway's metering, a plan's terms and sensitive mode, nor a connector's key past the approval its writes wait for (a GitHub push stays a shipment you approve). The agent's lease then carries a scope `key:<secret>:<header>:<read|write>`; its scripts call `$INVINCIBLE_KEYS/<secret>/<path>` on the sandbox listener with the lease token where the key would go, and the node checks the scope, reads the secret's address and value from the vault at that moment (a secret since unpinned or given a provider goes nowhere), and sends the call there alone: the path is joined to the pinned origin, `..` cannot climb out of the key's name, and no redirect is followed. What goes on is an allowlist of ordinary request headers (never the caller's other credentials or cookies); what comes back is an allowlist too, and an error body is scrubbed of the key. Reads only (`GET`, `HEAD`, `OPTIONS`) unless the owner gave writes (`--write`); every call is a line in the ledger (its method and address, never a body). The key never enters the VM. **Residual risk:** a key given is the agent's to use for anything that key can do at that API, as often as its lease allows (500 requests, renewed while it works), with no approval per call: an agent talked round by something it read can spend, change or delete through a write key exactly as a script with the key could, only without being able to carry the key away. Give a key that can do no more than the work needs (a restricted or test key), reads where reads will do, and take it back when the work is done; a lease already held keeps a key taken back until it lapses (30 minutes at most after its task). Successful answers are passed through as they are, so an API that echoes the key in a success body would show it to the VM.
 - Image-backed workspaces are marked retained by the root helper. Ordinary orphan reaping and the old `remove` command cannot delete them; owner-approved destruction uses `remove-owned`. Remounting requires the existing image and mountpoint. Keep this helper when rolling back the daemon. Without the helper, `/work` is a persistent Docker volume with **no disk quota**; the requested disk size does not create one.

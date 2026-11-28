@@ -227,9 +227,11 @@ transport keys carries all of it:
        processes are the task's own. A task with no repository reads it on a copy of its folder as its gates' copies are
        made (below), or, with no gates, in its VM, and nothing is shipped from one. When the review passes, that tree is
        what is kept and shipped as verified, and nothing its VM had after it; the worktree there is checked to be that
-       tree still, and short of that the task isn't verified, and says why. (Its changes are read from that worktree
-       after that check, so a process the agent's own work left running there could still change them in between:
-       OG2-4's race, which own-task gates' step 3 closes by making them from the tree its gates judged: SECURITY.md.)
+       tree still, and short of that the task isn't verified, and says why. What is kept of it is made in its last
+       round's VM, by that VM's own user, from where its work began and the tree its gates judged, its patch checked
+       there to make that tree, and kept from there: never read from that worktree, where a process the agent's own work
+       left running could still change it after that check (OG2-4's race, closed by own-task gates' step 3:
+       SECURITY.md).
      - **Its gates say what its tree does, never what the task says they did** (the eighth re-review's R8-3, and the
        eleventh's ruling). Before each run of them (before the work, a contract's, a submission's), everything of the
        task's in its VM is ended (a task whose gates need a server starts it in the gate) and the tree they judge is
