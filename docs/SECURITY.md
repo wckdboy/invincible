@@ -711,10 +711,10 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
   in 5 s in runc), and a runner that flooded held a 20 s deadline for 74 s. A session that broke its protocol is read no further; its runner is told to end by its id (TERM: it ends the command it runs, its whole group) and killed 200 ms on, while its exec's input is still held (Kata starts no other exec
   while an interactive one whose input has ended runs), and its client after (`packages/sandbox/test/command-session.test.ts`,
   through the real reader; `bench/speed/held-flood.ts` on a VM of each runtime).
-- **Its channel isn't the agent's to reach.** In the VM the runner makes itself non-dumpable before it says it is ready
-  (`PR_SET_DUMPABLE` 0, read back), so its files in /proc are root's and no process of the agent's user, none of its
-  commands, opens its fds: a command's write to its runner's stdout through `/proc/$PPID/fd/1` is refused. A runner
-  that couldn't seal itself is never used, and its command goes by exec. Its commands are given none of its fds.
+- **Its channel isn't its commands' to reach.** In the VM the runner makes itself non-dumpable before it says it is
+  ready (`PR_SET_DUMPABLE` 0, read back), so its files in /proc are root's and none of its commands opens its fds: a command's write to its runner's stdout through `/proc/$PPID/fd/1` is refused. A runner
+  that couldn't seal itself is never used, and its command goes by exec. Its commands are given none of its fds. A VM
+  whose sessions broke the protocol three times (HELD_BREACHES_MAX) runs its commands by exec until it is made again.
 - **It is ended and replaced, never waited on.** It ends with its VM (removed, stopped or made again), with each lease
   written into its VM (every task's start writes a fresh one), and after 60 s with no command, long before that lease
   could lapse (30 min, renewed every 10 while a task runs). A command not answered within its own deadline and 10 s

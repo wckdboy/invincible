@@ -17,8 +17,9 @@
  * for, an answer to another, a line that is no answer, a code no exit has) ends it at once, the command answered as
  * failed. Each answer's streams are held to the exec's cap here again, its lines to HELD_LINE_MAX and what it says for
  * each answer to HELD_BYTES_MAX, and its reader yields to the node's timers after every chunk (desktop-session.ts spawnSession). In
- * the VM its runner makes itself non-dumpable before it says it is ready, so no process of the agent's user (none of
- * its commands) opens its files in /proc, its channel among them: one that couldn't is never used.
+ * the VM its runner makes itself non-dumpable before it says it is ready, so none of its commands opens its files in
+ * /proc, its channel among them: one that couldn't is never used. A VM whose sessions broke the protocol
+ * HELD_BREACHES_MAX times runs its commands by exec until it is made again (host.ts).
  */
 import type { SessionProcess } from "./desktop-session.ts";
 
@@ -26,6 +27,8 @@ import type { SessionProcess } from "./desktop-session.ts";
 export const HELD_STALL_MS = 10_000;
 /** How long a session stays open with no command. */
 export const HELD_IDLE_MS = 60_000;
+/** How many sessions of one VM may break the protocol before its commands go by exec until it is made again. */
+export const HELD_BREACHES_MAX = 3;
 /** How long a session may take to say it is ready (a VM's exec and a Python start: tens of milliseconds). */
 export const HELD_READY_MS = 5_000;
 /** How long an ended session's runner is given to end in its VM before its exec's client is killed. */
@@ -157,8 +160,11 @@ export class CommandSession {
   constructor(
     private readonly start: () => SessionProcess,
     private readonly stopRunner: (pid: number, signal: "TERM" | "KILL") => void | Promise<unknown>,
-    /** `outputMax`: each stream's cap in bytes, the exec's (host.ts MAX_OUTPUT), held to here again whatever the runner says. */
-    private readonly o: { stallMs?: number; idleMs?: number; readyMs?: number; outputMax?: number } = {},
+    /**
+     * `outputMax`: each stream's cap in bytes, the exec's (host.ts MAX_OUTPUT), held to here again whatever the runner
+     * says; `broke`: told each time a session of its breaks the protocol.
+     */
+    private readonly o: { stallMs?: number; idleMs?: number; readyMs?: number; outputMax?: number; broke?: () => void } = {},
   ) {}
 
   /** Whether a command is running in it now. */
@@ -263,6 +269,7 @@ export class CommandSession {
     this.proc = null;
     this.ready = null;
     this.ended = why;
+    if (how === "broke") this.o.broke?.();
     if (this.idle) clearTimeout(this.idle);
     this.idle = null;
     // (Nothing more of it is read from here, at once: what it says now is no one's. Its pipe stays open, so it waits.)

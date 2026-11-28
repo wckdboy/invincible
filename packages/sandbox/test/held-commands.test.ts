@@ -48,7 +48,7 @@ function engine(o: { gate?: boolean } = {}) {
  * ready and answers each command, at once or when `release` is called. `broken`: it ends before it says it is ready, as
  * one in an image with no python3 would.
  */
-function sessions(e: ReturnType<typeof engine>, o: { broken?: boolean } = {}) {
+function sessions(e: ReturnType<typeof engine>, o: { broken?: boolean; breaking?: boolean } = {}) {
   const started: string[][] = [];
   const sent: { id: number; argv: string[]; timeoutSec: number }[] = [];
   let holding = false;
@@ -69,7 +69,8 @@ function sessions(e: ReturnType<typeof engine>, o: { broken?: boolean } = {}) {
       write: (text: string) => {
         const ask = JSON.parse(text) as { id: number; argv: string[]; timeoutSec: number };
         sent.push(ask);
-        const answer = () => take(JSON.stringify({ id: ask.id, code: 0, stdout: `held: ${ask.argv.join(" ")}`, stderr: "", truncated: false }));
+        // (`breaking`: it answers another command than it was asked, as a runner the agent replaced may.)
+        const answer = () => take(JSON.stringify({ id: o.breaking ? ask.id + 1 : ask.id, code: 0, stdout: `held: ${ask.argv.join(" ")}`, stderr: "", truncated: false }));
         if (holding) held.push(answer);
         else queueMicrotask(answer);
       },
@@ -82,7 +83,7 @@ function sessions(e: ReturnType<typeof engine>, o: { broken?: boolean } = {}) {
   return { spawnSession, started, sent, ended: () => ended, hold: () => void (holding = true), release: () => { holding = false; for (const answer of held.splice(0)) answer(); } };
 }
 
-function hostOf(o: { heldCommands?: boolean; broken?: boolean; gate?: boolean } = {}) {
+function hostOf(o: { heldCommands?: boolean; broken?: boolean; breaking?: boolean; gate?: boolean } = {}) {
   const e = engine(o);
   const s = sessions(e, o);
   const ledger: LedgerEntryInput[] = [];
@@ -170,6 +171,20 @@ describe("an agent's held command session, from the host", () => {
     await host.destroy(ID, { approvedBy: "test-owner", run: RUN });
     expect(e.execs.some((cmd) => cmd.join(" ") === `kill -TERM ${RUNNER_PID}`)).toBe(true);
     expect(s.ended()).toBe(1);
+  });
+
+  test("a VM whose sessions broke the protocol three times runs its commands by exec, until it is made again", async () => {
+    const { host, s } = hostOf({ heldCommands: true, breaking: true });
+    for (let i = 0; i < 3; i++) {
+      const ran = await asHeld(host);
+      expect([ran.exitCode, ran.stderr.includes("it answered a command it wasn't asked")]).toEqual([137, true]);
+    }
+    expect(s.started).toHaveLength(3);
+    // The fourth: an exec of its own, no session started.
+    expect((await asHeld(host)).stdout).toBe(`by exec: ${COMMAND.join(" ")}`);
+    expect(s.started).toHaveLength(3);
+    // Made again (here, removed): its count starts over.
+    await host.destroy(ID, { approvedBy: "test-owner", run: RUN });
   });
 
   test("one that can't be started (no python3 in its image) runs nothing: its command goes by exec", async () => {

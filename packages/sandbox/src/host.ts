@@ -37,7 +37,7 @@ import {
   type Unmade,
 } from "./container.ts";
 import { ContainerVolumes } from "./container-volumes.ts";
-import { CommandSession, HELD_BYTES_MAX, HELD_LINE_MAX, RUNNER } from "./command-session.ts";
+import { CommandSession, HELD_BREACHES_MAX, HELD_BYTES_MAX, HELD_LINE_MAX, RUNNER } from "./command-session.ts";
 import { DesktopSession, SessionEnded, type SpawnSession, spawnSession } from "./desktop-session.ts";
 import { DesktopStream, type SpawnFrames, spawnFrames, StreamEnded } from "./desktop-stream.ts";
 import { macFirewall, type MacFirewallState } from "./mac-firewall.ts";
@@ -669,6 +669,8 @@ export class SandboxHost {
   private readonly sessions = new Map<string, { session: DesktopSession; view: SandboxView; owner?: DesktopSession | null }>();
   /** Each VM's held command session (command-session.ts), by the VM's id: one a VM, never more. */
   private readonly commandSessions = new Map<string, CommandSession>();
+  /** How many of each VM's held sessions broke their protocol, since it was made: HELD_BREACHES_MAX of them, and its commands go by exec. */
+  private readonly heldBreaches = new Map<string, number>();
   /** Each desktop VM's stream while you watch it (desktop-stream.ts): one encoder in it however many devices watch; ended with the VM. */
   private readonly streams = new Map<string, DesktopStream>();
   /** When a VM was last grown for its desktop, or tried and couldn't be (ms): desktopRoom tries again a minute on at the soonest. */
@@ -2296,6 +2298,7 @@ export class SandboxHost {
    */
   private async heldCommand(sandbox: SandboxView, cmd: string[], timeoutSec: number): Promise<Run | null> {
     if (!this.opts.heldCommands || this.apple || (this.opts.runner && !this.opts.spawnSession)) return null;
+    if ((this.heldBreaches.get(sandbox.id) ?? 0) >= HELD_BREACHES_MAX) return null;
     let session = this.commandSessions.get(sandbox.id);
     if (!session) {
       const spawn = this.opts.spawnSession ?? spawnSession(this.bin);
@@ -2304,8 +2307,8 @@ export class SandboxHost {
       session = new CommandSession(
         () => spawn(["exec", "--interactive", "--workdir", "/work", containerName(id), "python3", "-I", "-c", RUNNER, String(MAX_OUTPUT)], { lineMax: HELD_LINE_MAX, bytesMax: HELD_BYTES_MAX, what: "its held command session" }),
         (pid, signal) => this.docker(execArgs(id, ["kill", `-${signal}`, String(pid)], 15), 30_000).catch(() => {}),
-        // (Each stream held to the exec's own cap again here, whatever its runner says.)
-        { outputMax: MAX_OUTPUT },
+        // (Each stream held to the exec's own cap again here, whatever its runner says; each breach counted.)
+        { outputMax: MAX_OUTPUT, broke: () => void this.heldBreaches.set(id, (this.heldBreaches.get(id) ?? 0) + 1) },
       );
       this.commandSessions.set(id, session);
     }
@@ -2330,6 +2333,7 @@ export class SandboxHost {
     held?.owner?.close();
     this.sessions.delete(id);
     this.endCommands(id, "its VM ended");
+    this.heldBreaches.delete(id);
     this.streams.get(id)?.close();
     this.streams.delete(id);
   }
