@@ -25,9 +25,12 @@ struct SeatsTests {
         // The colour is never the only sign: every state the ring colours has its word, and rest says none.
         for state in [Standing.working, .needs, .failed, .paused, .queued, .verified] { #expect(state.word?.isEmpty == false, "\(state)") }
         #expect(Standing.resting.word == nil)
-        // Marked where it needs you: what it waits for, and work gone wrong.
+        // Marked where it needs you: what it waits for. A failure is news, never what waits on you (lib/roster.ts, the lead's
+        // word of 28 November 2026): its word says it, and its chat has it new to you until you've seen it.
         let rows = Roster.rows(snapshot: agents.snapshot, asks: agents.asks, now: agents.now)
-        for row in rows where row.standing == .needs || row.standing == .failed { #expect(row.needs, "\(row.id)") }
+        for row in rows where row.standing == .needs { #expect(row.needs, "\(row.id)") }
+        #expect(rows.contains { $0.standing == .failed })
+        for row in rows where row.standing == .failed { #expect(!row.needs, "\(row.id)") }
     }
 
     @Test func thePrimarySaysWhereItStandsToo() {

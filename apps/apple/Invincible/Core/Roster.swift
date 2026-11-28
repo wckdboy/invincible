@@ -21,7 +21,9 @@ struct RosterRow: Sendable, Equatable, Identifiable {
     /// Its own conversation with you, when it has one.
     let room: String?
     let line: String
-    /// Only you can move this on: a failure to read, an approval to give, work waiting on a pause.
+    /// Only you can move this on: an approval to give, a proposal, work the node cut short to look at, work waiting on a
+    /// pause. A failure is news, never this (your agent retries its own work and its agents'): new to you, `unread`, until
+    /// you've seen it (the lead's word of 28 November 2026; lib/roster.ts).
     let needs: Bool
     /// What it is doing, as its orb shows it (AgentOrb.expression): asking when it asks for your approval, else
     /// what it is doing.
@@ -137,7 +139,9 @@ enum Roster {
         let writing = jobs.compactMap { job -> TeamDelivery? in if case .delivery(let d) = job, d.status == "running" { d } else { nil } }
         if !writing.isEmpty { return say("\(writing.map { nameOf($0.agent) }.joined(separator: ", ")) \(writing.count > 1 ? "are" : "is") writing", false) }
         let last = latest(of: jobs)
-        if let wrong = trouble(last, who: last.flatMap { job in if case .delivery(let d) = job { nameOf(d.agent) } else { nil } }) { return say(wrong, true) }
+        let whose = last.flatMap { job in if case .delivery(let d) = job { nameOf(d.agent) } else { nil } }
+        // (Work the node cut short waits on you; work that failed is news, never what waits on you.)
+        if let wrong = trouble(last, who: whose) { return say(wrong, last?.status == "interrupted") }
         let waiting = jobs.filter { $0.status == "queued" }.count
         if room.paused { return say(waiting > 0 ? "Paused · \(waiting) waiting" : "Paused", waiting > 0) }
         return say(room.members.map(nameOf).joined(separator: ", "), false)
@@ -190,8 +194,10 @@ enum Roster {
         }
         if jobs.contains(where: { $0.status == "running" }) { return say("Writing a reply", false, .working) }
         let last = latest(of: jobs)
-        // (Work the node cut short is yours to look at before it resumes; work that failed is a failure.)
-        if let wrong = trouble(last) { return say(wrong, true, last?.status == "interrupted" ? .needs : .failed) }
+        // (Work the node cut short waits on you to look at it before it resumes. Work that failed is a failure, and news,
+        // never what waits on you: it is new to you until you've seen it, as what ended is.)
+        let cut = last?.status == "interrupted"
+        if let wrong = trouble(last) { return say(wrong, cut, cut ? .needs : .failed) }
         let waiting = jobs.filter { $0.status == "queued" }.count
         let held = !person.enabled ? "Paused" : person.turnsToday >= person.dailyTurns ? "Daily allowance spent" : nil
         // Paused is yours to lift; a spent allowance renews by itself, and needs you only while work waits on it.

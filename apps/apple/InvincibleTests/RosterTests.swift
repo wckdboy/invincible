@@ -37,6 +37,8 @@ struct RosterTests {
             #expect(row.unread == want.unread, "\(row.id)")
             #expect(row.standing.rawValue == want.state, "\(row.id)")
             #expect(row.line == want.line, "\(row.id)")
+            // (A failure is news, new to you, never what waits on you.)
+            #expect(row.needs == want.needs, "\(row.id)")
         }
         // (The PWA lists rooms the latest spoken in first, as the app does.)
         #expect(Set(rooms.map(\.id)) == Set(expected.filter { $0.kind == "room" }.map(\.id)))
