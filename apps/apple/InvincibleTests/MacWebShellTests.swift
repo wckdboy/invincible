@@ -66,15 +66,31 @@ import Testing
         #expect(try opens("https://ultra.tail1234.ts.net"))
         #expect(try opens("https://example.test:8444"))
         #expect(try opens("http://127.0.0.1:7400"))
-        // localhost and [::1] are this Mac too, but the node holds only 127.0.0.1: what holds [::1] at its port would
-        // answer (the re-review's R1). Paired so, the app opens 127.0.0.1 itself (canonical).
+        // localhost and [::1] are this Mac too, but a node from before held only 127.0.0.1: what holds [::1] at its port
+        // would answer (the re-review's R1). Paired so, the app opens 127.0.0.1 itself (Joining.canonical).
         #expect(try !opens("http://localhost:7400"))
         #expect(try !opens("http://[::1]:7400"))
-        #expect(ShellAddress.canonical(try #require(URL(string: "http://localhost:7400"))) == URL(string: "http://127.0.0.1:7400"))
-        #expect(ShellAddress.canonical(try #require(URL(string: "http://LocalHost:7400/"))) == URL(string: "http://127.0.0.1:7400/"))
-        #expect(ShellAddress.canonical(try #require(URL(string: "http://[::1]:7400"))) == URL(string: "http://127.0.0.1:7400"))
-        #expect(ShellAddress.canonical(try #require(URL(string: "https://ultra.tail1234.ts.net"))) == URL(string: "https://ultra.tail1234.ts.net"))
-        #expect(ShellAddress.canonical(try #require(URL(string: "http://100.100.12.34:7400"))) == URL(string: "http://100.100.12.34:7400"))
+        #expect(Joining.canonical(try #require(URL(string: "http://localhost:7400"))) == URL(string: "http://127.0.0.1:7400"))
+        #expect(Joining.canonical(try #require(URL(string: "http://LocalHost:7400/"))) == URL(string: "http://127.0.0.1:7400/"))
+        #expect(Joining.canonical(try #require(URL(string: "http://[::1]:7400"))) == URL(string: "http://127.0.0.1:7400"))
+        #expect(Joining.canonical(try #require(URL(string: "https://ultra.tail1234.ts.net"))) == URL(string: "https://ultra.tail1234.ts.net"))
+        #expect(Joining.canonical(try #require(URL(string: "http://100.100.12.34:7400"))) == URL(string: "http://100.100.12.34:7400"))
+        // An IPv4 address only as plain dotted decimal (the third check's N5): its other forms, which one parser reads as
+        // one address and another as another, or as a name, aren't taken for this Mac or for Tailscale.
+        for other in ["http://127.1:7400", "http://127.0.1:7400", "http://0177.0.0.1:7400", "http://0x7f.0.0.1:7400", "http://2130706433:7400",
+                      "http://127.000.000.001:7400", "http://0100.0100.0.1:7400", "http://100.64.1:7400", "http://127.0.0.1.:7400", "http://127.0.0.256:7400"] {
+            #expect(try !opens(other), "\(other) was taken")
+        }
+        #expect(ShellAddress.dottedDecimal("127.0.0.1") == [127, 0, 0, 1])
+        #expect(ShellAddress.dottedDecimal("100.64.0.0") == [100, 64, 0, 0])
+        #expect(ShellAddress.dottedDecimal("0.0.0.0") == [0, 0, 0, 0])
+        #expect(ShellAddress.dottedDecimal("01.2.3.4") == nil)
+        #expect(ShellAddress.dottedDecimal("1.2.3") == nil)
+        #expect(ShellAddress.dottedDecimal("1.2.3.4.5") == nil)
+        #expect(ShellAddress.dottedDecimal("1..3.4") == nil)
+        #expect(ShellAddress.dottedDecimal("+1.2.3.4") == nil)
+        // Nor a Tailscale address with a zone, which would go out another interface.
+        #expect(try !opens("http://[fd7a:115c:a1e0::1%25en0]:7400"))
         #expect(try opens("http://100.64.0.1:7400"))
         #expect(try opens("http://100.100.12.34"))
         #expect(try opens("http://100.127.255.254:7400"))

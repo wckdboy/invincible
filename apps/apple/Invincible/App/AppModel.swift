@@ -17,8 +17,14 @@ struct PairedNode: Codable, Equatable, Sendable {
 
     private static let key = "sh.invincible.bot.paired-node"
 
+    /// The pairing kept, at the address this device speaks to its node at (Joining.canonical: one made at localhost before
+    /// is spoken to at 127.0.0.1).
     static func load(from defaults: UserDefaults = .standard) -> PairedNode? {
-        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(PairedNode.self, from: $0) }
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(PairedNode.self, from: $0) }.map { kept in
+            var node = kept
+            node.origin = Joining.canonical(kept.origin)
+            return node
+        }
     }
 
     func save(to defaults: UserDefaults = .standard) {

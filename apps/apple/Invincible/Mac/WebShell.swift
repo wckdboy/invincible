@@ -117,30 +117,31 @@ enum ShellSigning {
 /// HTTP anywhere else (an address on your network, a .local name, any name at all) is whoever sits on that path, and the
 /// page that has this Mac's key sign would be theirs: the window says so, and offers the classic window.
 enum ShellAddress {
-    /// The address the app opens a node's page at, and proves it at: this Mac's own as 127.0.0.1, which the node holds
-    /// (the re-review of 28 November 2026, R1). Paired at http://localhost or [::1] (an invite link made at localhost carries
-    /// its address), the page would go to [::1] first, which an older node left to whatever took it at its port.
-    static func canonical(_ origin: URL) -> URL {
-        guard origin.scheme?.lowercased() == "http",
-              let host = origin.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
-              host == "localhost" || host == "::1",
-              var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return origin }
-        parts.host = "127.0.0.1"
-        return parts.url ?? origin
-    }
-
     static func allowed(_ origin: URL) -> Bool {
         guard let scheme = origin.scheme?.lowercased(), let named = origin.host?.lowercased() else { return false }
         if scheme == "https" { return true }
         guard scheme == "http" else { return false }
         let host = named.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if let v4 = IPv4Address(host) {
-            let bytes = [UInt8](v4.rawValue)
-            return bytes[0] == 127 || (bytes[0] == 100 && bytes[1] & 0xC0 == 64)
-        }
-        // (Not [::1] itself, nor localhost: canonical opens those at 127.0.0.1.)
-        if let v6 = IPv6Address(host) { return [UInt8](v6.rawValue).starts(with: [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0]) }
+        if let bytes = dottedDecimal(host) { return bytes[0] == 127 || (bytes[0] == 100 && bytes[1] & 0xC0 == 64) }
+        // (Not [::1] itself, nor localhost: Joining.canonical opens those at 127.0.0.1. Nor one with a zone, which would
+        // send it out another interface than Tailscale's.)
+        if !host.contains("%"), let v6 = IPv6Address(host) { return [UInt8](v6.rawValue).starts(with: [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0]) }
         return false
+    }
+
+    /// An IPv4 address written as plain dotted decimal (four parts, each 0 to 255, no leading zero): its bytes. Nil for
+    /// any other way of writing one (127.1, 0x7f.0.0.1, 0177.0.0.1, 2130706433), which one parser reads as one address and
+    /// another as another, or as a name to look up (the third check of 28 November 2026, N5).
+    static func dottedDecimal(_ host: String) -> [UInt8]? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var bytes: [UInt8] = []
+        for part in parts {
+            guard (1...3).contains(part.utf8.count), part.utf8.allSatisfy({ (48...57).contains($0) }), part.utf8.count == 1 || part.utf8.first != 48,
+                  let byte = UInt8(part) else { return nil }
+            bytes.append(byte)
+        }
+        return bytes
     }
 }
 
@@ -222,7 +223,7 @@ struct WebGo: Equatable {
     /// The page in the main frame came in that way, and nothing has replaced it since: only then does the key sign more
     /// than whoami's proof for it (ShellSigning.Pin.proven).
     private(set) var proven = false
-    /// The node's address the page is opened at, and proved at (ShellAddress.canonical).
+    /// The node's address the page is opened at, and proved at (Joining.canonical).
     let origin: URL
     /// The node was seen gone since its page was let in (its stream went, or a whoami found nothing): the page signs
     /// nothing more, and is let in again once the node is back (nodeGone, nodeBack).
@@ -231,7 +232,7 @@ struct WebGo: Equatable {
 
     init(session: Session) {
         self.session = session
-        origin = ShellAddress.canonical(session.node.origin)
+        origin = Joining.canonical(session.node.origin)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.userContentController = content

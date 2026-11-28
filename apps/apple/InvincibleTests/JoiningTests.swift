@@ -100,6 +100,23 @@ struct JoiningTests {
         #expect(Joining.origin(for: "ftp://keep.example.test/#pair=\(pairing.token)", invite: pairing.invite) == nil)
     }
 
+    // N4 of the Mac shell's third check (28 November 2026): an invite link made at localhost carries that address, and
+    // what the app asked of its node went there, reaching [::1] first, which a node from before left to whatever took it at
+    // its port. A node on this machine is spoken to at 127.0.0.1 from the pairing on, and a pairing kept from before is read
+    // so.
+    @Test func aNodeOnThisMachineIsSpokenToAt127001FromThePairingOn() throws {
+        #expect(Joining.origin(for: "http://localhost:7778/#pair=\(pairing.token)", invite: pairing.invite)?.absoluteString == "http://127.0.0.1:7778")
+        #expect(Joining.origin(for: "http://LocalHost:7778/#pair=\(pairing.token)", invite: pairing.invite)?.absoluteString == "http://127.0.0.1:7778")
+        #expect(Joining.origin(for: "http://[::1]:7778/#pair=\(pairing.token)", invite: pairing.invite)?.absoluteString == "http://127.0.0.1:7778")
+        // (HTTPS keeps its name: the certificate is for it.)
+        #expect(Joining.origin(for: "https://localhost:8444/#pair=\(pairing.token)", invite: pairing.invite)?.absoluteString == "https://localhost:8444")
+        let suite = "sh.invincible.bot.tests.joining.kept.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        PairedNode(origin: try #require(URL(string: "http://localhost:7778")), device: "c_tests", name: "tests", fleet: "f_tests").save(to: defaults)
+        #expect(PairedNode.load(from: defaults)?.origin.absoluteString == "http://127.0.0.1:7778")
+    }
+
     /// An `invincible:` link (the Mac opens these) hands over the invite link it carries, which keeps its address, or else the
     /// invite alone, whose node is where it says; nothing else is taken for one.
     @Test func aPrimaryLinkHandsOverTheInviteItCarries() throws {

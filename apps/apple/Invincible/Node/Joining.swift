@@ -102,13 +102,29 @@ struct Joining: Sendable {
     }
 
     /// Where the pairing requests go: the address the link was made for (where the PWA would have been opened), or, for a
-    /// bare invite, the inviting node's own endpoint. Nil when that isn't an http(s) address.
+    /// bare invite, the inviting node's own endpoint, as this device speaks to it from then on (`canonical`). Nil when that
+    /// isn't an http(s) address.
     static func origin(for text: String, invite: Invite) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let link = trimmed.hasPrefix("gi1.") ? invite.e : trimmed
         guard var parts = URLComponents(string: link), let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme), parts.host?.isEmpty == false else { return nil }
         (parts.path, parts.query, parts.fragment, parts.user, parts.password) = ("", nil, nil, nil, nil)
-        return parts.url
+        return parts.url.map(canonical)
+    }
+
+    /// The address this device speaks to a node at: a node on this machine at 127.0.0.1, which every node holds, never at
+    /// http://localhost or [::1] (an invite link made at localhost carries its address). `localhost` reaches [::1] first,
+    /// and a node from before held only 127.0.0.1, leaving [::1] at its port to whatever took it: the app's own requests
+    /// (the menu bar's, a notification's) and the Mac window's page would have gone there (the Mac shell's re-review and
+    /// third check of 28 November 2026, R1 and N4). Rewritten once, at pairing, and for a pairing kept from before as it is
+    /// read (PairedNode.load).
+    static func canonical(_ origin: URL) -> URL {
+        guard origin.scheme?.lowercased() == "http",
+              let host = origin.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
+              host == "localhost" || host == "::1",
+              var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return origin }
+        parts.host = "127.0.0.1"
+        return parts.url ?? origin
     }
 
     /// What an `invincible:` link hands this device to join with (the Mac app opens them): the invite link it carries
