@@ -235,6 +235,36 @@ The review also confirmed what held up:
     - **Once a node is pinned, a whoami with no proof is a proof that fails,** as is one whose proof isn't one (null, not
       a string, no node), pinned or not (core's `judgeNodeProof`, Swift's `NodeProof.judge`, Kotlin's, held to the
       parity vectors' `judgedNodeProofs`).
+  - **The Mac app's window is the node's own web app** (`Mac/WebShell.swift`), and the page holds no key: the app signs
+    for it with this Mac's key, held to the native client's rules above (the security review of 28 November 2026,
+    `mac-shell-review.md`, F1 to F6):
+    - **The page only after a proof, each time.** It is let in only right after the node at the paired address proved
+      itself, a fresh whoami before every load: at start, Try again, a retry, a reload the page asks for, a crash. A
+      service worker or a cached script an earlier page left is gone first. A node that proves to be another, or whose
+      proof fails, gets no page, and the window says so, as the chat does.
+    - **What the key signs.** Whoami's proof, always (v1, `GET /api/whoami?challenge=…`). Otherwise only a request naming
+      the node this Mac pinned (v2), for the page let in after its proof, while no refusal stands. Either way within
+      core's minute. Never a request naming another node of the fleet, or none, so the page can't act as this Mac at any
+      node but its own (`ShellSigning`). `apps/apple/InvincibleTests/Fixtures/mac-bridge-cases.json` holds it, and its
+      mirror in `packages/node/test/mac-shell-bridge.test.ts`, to the review's cases; that test then plays the review's
+      PoC against a real daemon: no invite is minted there, and nothing approved.
+    - **Only where nothing on the way writes the page.** HTTPS, this Mac itself, or Tailscale's own addresses
+      (100.64.0.0/10, fd7a:115c:a1e0::/48), where WireGuard keeps the path (`ShellAddress`). Paired at any other plain-HTTP
+      address, the window opens no page and offers the classic window. The page keeps the browser's secure-context check
+      everywhere but at those Tailscale addresses (`lib/mac-app.ts`, `onTailnet`).
+    - **Only the node's own page, in the main frame.** The bridge answers the main frame alone: its origin the node's,
+      its document one of the node's pages. The main frame never holds a `blob:`, `data:` or `about:` page. WebKit counts
+      a same-origin frame calling the main frame's handler as the main frame, so what keeps the bridge to the node's own
+      code is the node's CSP and its DOM-only rendering, as for the browser's own key.
+    - **Another site opens in your browser only on your click** in the page itself: never on a script's navigation, and
+      never a frame's (`ShellNavigation`).
+    - **A notification's Ship it asks Touch ID first,** as its Approve does, then ships through the app's own client.
+    - **The tests:** `apps/apple/InvincibleTests/MacWebShellTests.swift` (the cases, the addresses, the navigation, and
+      the shell against a node on loopback that proves to be another: no page is asked of it), `MacAppTests.swift`
+      (Ship it), `apps/web/src/lib/mac-app.test.ts`, and `packages/node/test/mac-shell-bridge.test.ts`.
+    - **Residual risk.** Whoever runs script in the node's own origin (an XSS, or a node that is itself compromised) acts
+      as this Mac at that node, as with the browser's key. A process that takes the node's port in the instant between a
+      proof and its page's load would serve that page: loopback and plain HTTP over Tailscale have no TLS to bind the two.
     - **Android verifies the proof off the main thread,** and takes nothing from a node, its primary's name included,
       before the proof holds.
   - **A node from before, which proves nothing,** is spoken to as before while nothing is pinned and until the cutoff,
