@@ -292,10 +292,11 @@ export interface TeamRuntimeDeps {
   eyes?(agent: Agent): string | { ref: string; space: string | null } | null;
   /**
    * Keep a directory of the agent's VM (under /work) as an artifact on its host; gives the artifact's id, or null where
-   * its host kept none of it (its store found nothing there to keep). `from`: another VM of that host's to keep it from,
-   * a round's VM, where what is kept of a task's work is made (own-task gates, step 3). Absent: nothing is kept.
+   * its host kept none of it (its store found nothing there to keep). `from`: the round's VM of that task's where what
+   * is kept of its work was made (own-task gates, step 3), on that host, to keep it from as the agent's VM's work. Absent:
+   * nothing is kept.
    */
-  keep?(agent: Agent, path: string, label: string, from?: string): Promise<string | null>;
+  keep?(agent: Agent, path: string, label: string, from?: { vm: string; task: string }): Promise<string | null>;
   /**
    * Your rules as they stand now (the mind's): every command of a task on the native runner, and every gate, is checked
    * against them before it runs. A vendor's coding tool runs its own commands inside the VM, unseen: only its gates are.
@@ -1998,7 +1999,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         else {
           try {
             const from = madeIn as { vm: string; path: string } | null;
-            const artifact = await deps.keep(agent, from ? from.path : out, `${task.title} · ${agent.id} · ${verified ? "verified" : "not verified"}${held ? SENSITIVE_WORK : ""}`, ...(from ? [from.vm] : []));
+            const artifact = await deps.keep(agent, from ? from.path : out, `${task.title} · ${agent.id} · ${verified ? "verified" : "not verified"}${held ? SENSITIVE_WORK : ""}`, ...(from ? [{ vm: from.vm, task: task.id }] : []));
             // (Its host kept no artifact of them: said as it is, with nothing to ship.)
             if (artifact === null) changed = from ? `Changes: ${count}, made in its round's VM from the tree its gates judged, but its node kept no artifact of them: there is nothing to ship` : `Changes: ${count}, in ${out} in the agent's VM, but its node kept no artifact of them: there is nothing to ship`;
             else {

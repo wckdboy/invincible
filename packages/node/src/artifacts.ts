@@ -140,9 +140,11 @@ export class ArtifactStore {
 
   /**
    * Copy a sandbox's directory out and record it: the artifact (null when there was nothing to keep), and what it left out
-   * when it left anything out, kept or not.
+   * when it left anything out, kept or not. `from`: the VM its files are copied out of, where that isn't the sandbox it is
+   * kept as (an agent's task's work made in a round's VM beside the agent's: own-task gates, step 3), said in its ledger
+   * line; the artifact is that sandbox's, as the rest of its work is.
    */
-  async save(collect: Collect, input: { sandbox: string; path?: string; label?: string; run?: string }): Promise<{ artifact: ArtifactView | null; skipped?: ArtifactSkipped }> {
+  async save(collect: Collect, input: { sandbox: string; path?: string; label?: string; run?: string; from?: string }): Promise<{ artifact: ArtifactView | null; skipped?: ArtifactSkipped }> {
     const left = ARTIFACT_BUDGET_BYTES - this.usedBytes();
     if (left <= 0) throw new ArtifactError(507, `this node keeps ${Math.round(ARTIFACT_BUDGET_BYTES / 2 ** 30)} GB of artifacts already; remove some first`);
     const id = `art_${randomId(16)}`;
@@ -151,7 +153,8 @@ export class ArtifactStore {
     mkdirSync(files, { recursive: true, mode: 0o700 });
     let result: CollectResult | null;
     try {
-      result = await collect(input.sandbox, input.path ?? "/work/out", files, { ...ARTIFACT_LIMITS, maxBytes: Math.min(ARTIFACT_LIMITS.maxBytes, left) });
+      // (From the VM it was made in, where that isn't the sandbox it is kept as: a round's VM beside an agent's.)
+      result = await collect(input.from ?? input.sandbox, input.path ?? "/work/out", files, { ...ARTIFACT_LIMITS, maxBytes: Math.min(ARTIFACT_LIMITS.maxBytes, left) });
     } catch (error) {
       rmSync(staging, { recursive: true, force: true });
       throw new ArtifactError(413, `nothing was kept: ${(error as Error).message}`);
@@ -192,7 +195,7 @@ export class ArtifactStore {
       target: id,
       verdict: "allow",
       ...(input.run ? { run: input.run } : {}),
-      detail: `${result.files.length} file(s), ${result.bytes} bytes from sandbox ${input.sandbox}${skipped ? ` · left out ${leftOutCount(skipped)}: ${leftOutNames(skipped)}` : ""}`,
+      detail: `${result.files.length} file(s), ${result.bytes} bytes from sandbox ${input.sandbox}${input.from ? `, made in its round's VM ${input.from}` : ""}${skipped ? ` · left out ${leftOutCount(skipped)}: ${leftOutNames(skipped)}` : ""}`,
     });
     return { artifact: this.get(id)!, ...said };
   }

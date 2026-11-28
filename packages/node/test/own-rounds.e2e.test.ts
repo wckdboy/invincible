@@ -41,9 +41,14 @@ docker.onExec = (_container, command) => {
   // (An agent's repository, as its setup, its checkpoints and its changes' read answer: it began on BASE, and changed a file.)
   if (text.includes("from_commit")) return { code: 0, stdout: `${BASE} fetched` };
   if (text.includes("--allow-empty")) return { code: 0, stdout: `0 ${"7".repeat(40)}` };
-  if (text.includes("changes.patch")) return { code: 0, stdout: "1" };
-  // Its round's tree, kept in the round's VM's store (no repository: a folder's tree of its own), and each gate's copy of it.
   const words = [...text.matchAll(/ '([^']*)'/g)].map((m) => m[1]!);
+  // (What is kept of a repository's work, made in its round's VM: one file, and its patch checked to make its tree.)
+  if (text.includes("not a keeping of its work")) return { code: 0, stdout: "1" };
+  if (text.includes("not a check of its patch")) return { code: 0, stdout: `ok ${words.at(-3)}` };
+  if (text.includes("changes.patch")) return { code: 0, stdout: "1" };
+  // (A repository's worktree's tree, read by no profile as its gates begin: the tree the pipes' stand-in keeps in its store.)
+  if (text.includes(".tree-index")) return { code: 0, stdout: "c".repeat(40) };
+  // Its round's tree, kept in the round's VM's store (no repository: a folder's tree of its own), and each gate's copy of it.
   if (text.includes("not a store for its gates")) return { code: 0, stdout: words.at(-1) || "c".repeat(40) };
   if (text.includes("not a copy for its gates")) return { code: 0, stdout: `1 1 ${words.at(-3)}` };
   // (Its tree has no bun.lock, so there are no manifests to fill its install cache from.)
@@ -224,6 +229,25 @@ test("in shadow, an own task's gates run in its agent's VM, which decides, and i
   expect(done.record!.shadow!.seconds).toBeGreaterThanOrEqual(0);
   // Its rounds' VMs are gone with it.
   for (const name of rounds) expect((await runner(["inspect", name], 10_000)).code).not.toBe(0);
+}, 60_000);
+
+/*
+ * Own-task gates, step 3, on real VMs: what is kept of an own task with rounds is made in its last round's VM, and the
+ * node kept it through its saveArtifact route, which refuses every VM of the node's own ("that is another node's task's
+ * VM, the node's own: no route reaches into it"): nothing of it was ever kept. The node collects it from that round
+ * itself, as the agent's VM's work, and no route reaches into a round's VM, as before.
+ */
+test("on, what is kept of an own task in its repository is made in its round's VM and collected from there by the node itself, never refused as a VM no route reaches (own-task gates, step 3)", async () => {
+  await api("saveAgent", { id: "noa", name: "Noa", role: "engineer", rounds: "on" });
+  const { task } = await api<{ task: TeamTask }>("createTeamTask", { room: "own-repo", assignee: "noa", title: "KEPT ON", goal: "TASK_KEPTON: write the file and prove it", gates: ["test -f result-kepton.txt # gate-kepton"] });
+  const now = async () => (await api<TeamSnapshot>("team")).tasks.find((t) => t.id === task.id)!;
+  await until(async () => !["queued", "running"].includes((await now()).status));
+  const done = await now();
+  // (Its node's host is given a stand-in for Docker, which copies nothing out: kept from its round, it holds no artifact.)
+  expect(done.output).toContain("Changes: 1 file, made in its round's VM from the tree its gates judged, but its node kept no artifact of them: there is nothing to ship");
+  expect(done.output).not.toContain("could not be kept");
+  expect(done).toMatchObject({ status: "done", verified: true, error: null });
+  await api("saveAgent", { id: "noa", name: "Noa", role: "engineer", rounds: "off" });
 }, 60_000);
 
 test("on, each run of an own task's gates is in a VM of its own beside its agent's, each gate as a user of its own there, never in hers, and it is verified", async () => {

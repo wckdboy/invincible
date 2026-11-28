@@ -766,7 +766,10 @@ for (const runtime of ["kata", "runc"] as const) {
       const there = (await pair.callB<TeamSnapshot>("team")).tasks.find((t) => t.id === done.task);
       expect(there).toMatchObject({ status: "done", verified: true, assignee: "ada" });
       expect((await docker("exec", herVm, "cat", `/work/tasks/${done.task}/result-real.txt`)).stdout).toBe("real\n");
-      expect(done.output).toContain("Changes: 1 file");
+      // What is kept of it is made in its last round's VM and kept from there by the node itself (own-task gates, step 3:
+      // "Changes: 1 file" alone also matched "Changes: 1 file, but they could not be kept: … no route reaches into it").
+      expect(done.output).toContain("Changes: 1 file, made in its round's VM from the tree its gates judged");
+      expect(done.output).not.toContain("could not be kept");
     });
 
     test("its gates run in a VM of each round's own, never in the task's, and its work in the task's, never in a round's", async () => {
@@ -986,6 +989,7 @@ for (const runtime of ["kata", "runc"] as const) {
       console.log(`  ${runtime}, her late-writing task: ${done.status}, verified ${done.verified}: ${(done.output.split("\n").find((line) => line.startsWith("Changes:")) ?? "no Changes line").slice(0, 200)}`);
       expect(done.verified).toBe(true);
       expect(done.output).toContain("Changes: 1 file, made in its round's VM from the tree its gates judged");
+      expect(done.output).not.toContain("could not be kept");
       placement();
     });
 

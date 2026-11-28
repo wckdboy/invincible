@@ -2881,9 +2881,24 @@ export function createApp(ctx: AppContext) {
       keep: async (member, path, label, from) => {
         const bound = teamMember(member.id).workspace;
         if (!bound) throw new HttpError(424, "this agent has no VM");
-        // (Its store answers no artifact where it found nothing there to keep: said so, never a TypeError of `.id`. From a
-        // round's VM beside the agent's, where what is kept of a task's work is made: own-task gates, step 3.)
-        const saved = await inProcess(teamOwner, new AbortController().signal).call<{ artifact: { id: string } | null }>("saveArtifact", { on: bound.node, sandbox: from ?? bound.id, path, label: label.slice(0, 200) });
+        if (from) {
+          // What is kept of a task's work made in its round's VM, beside its agent's on this node (own-task gates, step 3):
+          // collected from there by the node itself, never through a route (none reaches into a VM of the node's own, a
+          // round's included), from a round of that task's alone, and kept as its agent's VM's work, as all of it is.
+          const round = bound.node === ctx.identity.id ? await ctx.sandbox?.get(from.vm) : null;
+          if (!round?.gate || round.task !== from.task) throw new HttpError(409, "what is kept of it was made in no round of this task's on this node");
+          const agentVm = await ctx.sandbox!.get(bound.id);
+          if (!agentVm) throw new HttpError(424, "this agent's VM isn't on this node");
+          try {
+            const kept = await ctx.artifacts.save((id, at, dest, limits) => ctx.sandbox!.collect(id, at, dest, limits), { sandbox: bound.id, path, label: label.slice(0, 200), run: agentVm.run, from: from.vm });
+            return kept.artifact?.id ?? null;
+          } catch (error) {
+            if (error instanceof ArtifactError) throw new HttpError(error.status, error.message);
+            throw error;
+          }
+        }
+        // (Its store answers no artifact where it found nothing there to keep: said so, never a TypeError of `.id`.)
+        const saved = await inProcess(teamOwner, new AbortController().signal).call<{ artifact: { id: string } | null }>("saveArtifact", { on: bound.node, sandbox: bound.id, path, label: label.slice(0, 200) });
         return saved.artifact?.id ?? null;
       },
       // What a task spends against its budget is money: a coding plan's calls are paid for already (moneyPrices).

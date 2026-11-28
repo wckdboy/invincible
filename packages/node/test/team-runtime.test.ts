@@ -1180,13 +1180,13 @@ test("another node's task's kept changes are made in its last round's VM, from w
   const agent = { ...member, repository: "https://github.com/you/project" };
   const onAgent: string[] = [];
   const inTaskVm: string[] = [];
-  const kept: { path: string; from?: string }[] = [];
+  const kept: { path: string; from?: string; task?: string }[] = [];
   const piped = { from: result(), to: result({ stdout: "0" }), bytes: 0, cut: false };
   const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
     agent: () => agent,
     models: () => [{ provider: "paid", model: "m" }],
     paid: (ref: string) => ref === "paid/m",
-    keep: async (_m: Agent, path: string, _label: string, from?: string) => (kept.push({ path, ...(from ? { from } : {}) }), "artifact-handed"),
+    keep: async (_m: Agent, path: string, _label: string, from?: { vm: string; task: string }) => (kept.push({ path, ...(from ? { from: from.vm, task: from.task } : {}) }), "artifact-handed"),
     exec: async (_m: Agent, command: string) => {
       onAgent.push(command);
       if (command.includes("--allow-empty")) return result({ stdout: `0 ${TREE}` });
@@ -1212,7 +1212,7 @@ test("another node's task's kept changes are made in its last round's VM, from w
   expect(done.verified).toBe(true);
   expect(inTaskVm.filter((c) => c.includes("not a keeping of its work") && c.includes(` '${HANDED_BASE}' '${TREE}' '/work/kept/`))).toHaveLength(1);
   expect(inTaskVm.filter((c) => c.includes("not a check of its patch"))).toHaveLength(1);
-  expect(kept).toEqual([{ path: expect.stringMatching(/^\/work\/kept\/[0-9a-f]{32}$/), from: "round-vm" }]);
+  expect(kept).toEqual([{ path: expect.stringMatching(/^\/work\/kept\/[0-9a-f]{32}$/), from: "round-vm", task: handedTask.id }]);
   // Nothing of what is kept read on its agent's side; its changes still brought back to its agent's worktree.
   expect(onAgent.filter((c) => c.includes("/work/out/tasks/"))).toEqual([]);
   expect(onAgent.some((c) => c.includes("--allow-empty"))).toBe(true);
@@ -1796,12 +1796,12 @@ const keptFixture = (round: { left?: (uid: number) => string; check?: () => Exec
   const inRound: string[] = [];
   /** Each command its round ran as a gate's user (its gates, the node's checks, its review's evidence), and its copies. */
   const asGates: { command: string; uid: number }[] = [];
-  const kept: { path: string; from?: string }[] = [];
+  const kept: { path: string; from?: string; task?: string }[] = [];
   const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
     agent: () => agent,
     models: () => [{ provider: "paid", model: "m" }],
     paid: (ref: string) => ref === "paid/m",
-    keep: async (_m: Agent, path: string, _label: string, from?: string) => (kept.push({ path, ...(from ? { from } : {}) }), "artifact-from-round"),
+    keep: async (_m: Agent, path: string, _label: string, from?: { vm: string; task: string }) => (kept.push({ path, ...(from ? { from: from.vm, task: from.task } : {}) }), "artifact-from-round"),
     exec: async (_m: Agent, command: string) => {
       inVm.push(command);
       if (plain(command).includes("echo one")) worked = true;
@@ -1845,7 +1845,7 @@ test("an own task whose gates had rounds keeps what its last round's VM makes of
   const checked = inRound.filter((c) => c.includes("not a check of its patch"));
   expect(checked).toHaveLength(1);
   expect(inRound.indexOf(checked[0]!)).toBeGreaterThan(inRound.indexOf(made[0]!));
-  expect(kept).toEqual([{ path: expect.stringMatching(/^\/work\/kept\/[0-9a-f]{32}$/), from: "round-vm" }]);
+  expect(kept).toEqual([{ path: expect.stringMatching(/^\/work\/kept\/[0-9a-f]{32}$/), from: "round-vm", task: task.id }]);
   // Nothing of what is kept read in its agent's VM, where its worktree could be changed after its binding's last read.
   expect(inVm.filter((c) => c.includes("/work/out/tasks/"))).toEqual([]);
   expect(done.output).toContain("Changes: 1 file, kept as artifact-from-round, made in its round's VM from the tree its gates judged.");
@@ -1919,13 +1919,13 @@ const shadowFixture = (opts: { inRound?: () => number; digest?: string; movedAtK
   const inVm: string[] = [];
   const inRound: string[] = [];
   const asGates: { command: string; uid: number }[] = [];
-  const kept: { path: string; from?: string }[] = [];
+  const kept: { path: string; from?: string; task?: string }[] = [];
   const lines: string[] = [];
   const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
     agent: () => agent,
     models: () => [{ provider: "paid", model: "m" }],
     paid: (ref: string) => ref === "paid/m",
-    keep: async (_m: Agent, path: string, _label: string, from?: string) => (kept.push({ path, ...(from ? { from } : {}) }), "artifact-from-vm"),
+    keep: async (_m: Agent, path: string, _label: string, from?: { vm: string; task: string }) => (kept.push({ path, ...(from ? { from: from.vm, task: from.task } : {}) }), "artifact-from-vm"),
     // Its VM, where its gates decide: failing before the work, passing after.
     exec: async (_m: Agent, command: string) => {
       inVm.push(command);

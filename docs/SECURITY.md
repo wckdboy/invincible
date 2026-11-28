@@ -78,7 +78,10 @@ Avatar profiles are cosmetic, versioned data: fixed enums and six-digit hex colo
     - What is kept of it, its patch and its shipment, is made in its last round's VM, by that VM's own user, from where
       its work began and that tree. It is never read from its worktree, which a process its work left running in any VM
       sharing its `/work` (its seats' among them) could still write.
-    - Its patch is checked there, applied in a fresh copy, to make that tree, and the artifact is collected from there.
+    - Its patch is checked there, applied in a fresh copy, to make that tree, and the artifact is collected from there by
+      the node itself, never through a route: none reaches into a VM of the node's own, a round's included. The node
+      collects only from a round of that task's on its own host, keeps it as the agent's VM's work, and its ledger line
+      names the round's VM it was made in.
     - Its worktree moving after its gates is said (`Gates · its worktree moved after its gates judged it`), and binds
       nothing.
     - The review's PoC was a leftover `setsid` loop that waited for `/work/out/tasks/<id>`, then added a file to the

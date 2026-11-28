@@ -113,6 +113,15 @@ describe("keeping a sandbox's work", () => {
     expect(ledger.at(-1)!.detail).toBe("1 file(s), 4 bytes from sandbox 0123456789 · left out at least 1100: out/closed (it can't be read here (PermissionError)); out/peek (link); … and at least 1098 more: the VM said more of it than the node reads");
   });
 
+  test("an agent's task's work made in a round's VM beside its VM is copied out of that round and kept as its VM's, its ledger line saying where it was made (own-task gates, step 3)", async () => {
+    const asked: string[] = [];
+    const files = collector({ "changes.patch": "diff\n" });
+    const { artifact: kept } = await artifacts.save(async (sandbox, from, dest, limits) => (asked.push(`${sandbox} ${from}`), files(sandbox, from, dest, limits)), { sandbox: "0123456789", path: "/work/kept/0123456789abcdef0123456789abcdef", label: "Build · ada · verified", run: "arm.team.abcdef0123.ada", from: "fedcba9876" });
+    expect(asked).toEqual(["fedcba9876 /work/kept/0123456789abcdef0123456789abcdef"]);
+    expect(kept).toMatchObject({ sandbox: "0123456789", run: "arm.team.abcdef0123.ada", count: 1 });
+    expect(ledger.at(-1)!.detail).toBe("1 file(s), 5 bytes from sandbox 0123456789, made in its round's VM fedcba9876");
+  });
+
   test("nothing in /work/out: nothing kept, nothing recorded", async () => {
     const before = artifacts.list().length;
     expect(await artifacts.save(collector({}), { sandbox: "0123456789" })).toEqual({ artifact: null });
