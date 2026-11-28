@@ -21,13 +21,15 @@ This page says what it is and does today. The code cites its sections by name (M
       node this Mac pinned (`GET /api/web/bundle`, core's `web-bundle.ts`), and serves each file itself at its own scheme
       (`invincible-app://app`), only if its bytes are the ones the node signed. WebKit fetches nothing of it. A node that
       proves to be another, or whose bundle isn't its own, gets no page: the window says so, with Try Again and Forget
-      This Mac. A node from before, which signs no bundle, is said to be older.
+      This Mac. A node from before, which signs no bundle, is said to be older. A bundle built before the newest this Mac
+      took from its node is no page either (the window says so and tries again).
     - The page makes no request of its own: what it asks of its node it asks the app, which makes it as it makes its own
       (signed for the node it pinned, once that node proved itself) and hands the answer back, a stream in parts. WebKit
-      loads nothing over the network at all, and keeps nothing. The key signs nothing for the page.
+      loads nothing over http(s) or ws(s), and keeps nothing; WebRTC it can't hold off (no switch for it). The key signs
+      nothing for the page.
     - The moment the node is seen gone (its stream ends, however it ends, or a read finds nothing), nothing more is asked
-      of it until it proves itself afresh, and what is asked after goes over new connections; then the stream opens
-      again. Paired at localhost, the app speaks to the node at 127.0.0.1, from the pairing on.
+      of it until it proves itself afresh, and what is asked after goes over connections only that proof makes (the
+      page's reach probe meanwhile over ones of its own); then the stream opens again. Paired at localhost, the app speaks to the node at 127.0.0.1, from the pairing on.
     - Only over HTTPS, on this Mac, or at Tailscale's own addresses. Paired at any other plain-HTTP address, the window
       opens no page and offers the classic window.
   - **What the page opens.** Its own pages stay in the window. Another site opens in your browser on your click, never

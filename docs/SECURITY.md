@@ -237,9 +237,10 @@ The review also confirmed what held up:
       parity vectors' `judgedNodeProofs`).
     - **Android verifies the proof off the main thread,** and takes nothing from a node, its primary's name included,
       before the proof holds.
-  - **The Mac app's window is the node's own web app** (`Mac/WebShell.swift`), and the page holds no key and asks the
-    network for nothing. The app trusts content, not connections (the security review of 28 November 2026,
-    `mac-shell-review.md`, F1 to F6; its re-review, R1 to R4; its third check, N1 to N5; its fourth check, M1 and M2):
+  - **The Mac app's window is the node's own web app** (`Mac/WebShell.swift`), and the page holds no key and loads
+    nothing over the network but through the app (WebRTC aside: below). The app trusts content, not connections (the
+    security review of 28 November 2026, `mac-shell-review.md`, F1 to F6; its re-review, R1 to R4; its third check, N1
+    to N5; its fourth check, M1 and M2; its fifth, P1 to P3):
     WebKit keeps a connection pool of its own, so whatever once held the node's port could go on carrying the page's
     requests after the node came back, whatever a proof at the port said.
     - **The page's code is the node's, as the node signed it.** A node signs what it serves of its web app with its
@@ -251,21 +252,38 @@ The review also confirmed what held up:
       answers at the node's address can't sign as the node, so a byte it changes is no page. A node that proves to be
       another, or whose bundle isn't its own, gets no page, and the window says so; a node from before, which signs no
       bundle, is said to be older, and the classic window still works with it.
+    - **Nothing older than what this Mac took.** The bundle says when the node built it (`built`, ms since 1970: as the
+      node's run first signs it), signed with the rest. The app keeps the newest it took from each node it pinned, for
+      good, and takes nothing built before it: a bundle the node signed once, kept by whatever held its port and said
+      again (old code the app has moved past), is no page; the window says so and tries again (the fifth check's P2).
+      What remains: the first bundle this Mac takes from a node (after pairing, or once what it kept is gone) is taken
+      for its time; a node whose clock went back signs times before the newest, refused until its clock passes it; a
+      node set back to an older release signs its own run's time, so its web app is taken.
     - **The page makes no request of its own.** What it asks of its node it asks the app (the bridge's `request`), which
       sends it as it sends its own requests (`NodeClient.relay`: only to the node's API, signed for the pinned node once
       it has proved itself; the pairing's status unsigned, as anyone asks it) and hands the answer back, a streamed one
-      in parts (`lib/mac-app.ts` `macRequest`). WebKit loads nothing over http(s) or ws(s): a content blocker refuses
-      every such load, the page's own policy has `connect-src 'none'`, and the web view keeps nothing (a store of its own
-      in memory: no cache, no service worker). The page's code reads its node's address from the app (`nodeOrigin`), for
-      an invite or a sign-in's return.
+      in parts (`lib/mac-app.ts` `macRequest`). A path that takes the request out of the API is refused (`..` or `.`,
+      written plainly or escaped), and so is a body bigger than the node takes (8 MiB). WebKit loads nothing over http(s)
+      or ws(s): a content blocker refuses every such load (rules that don't compile open no page), the page's own policy
+      has `connect-src 'none'`, and the web view keeps nothing (a store of its own in memory: no cache, no service
+      worker). The page's code reads its node's address from the app (`nodeOrigin`), for an invite or a sign-in's return.
+    - **WebRTC isn't held off.** Neither `connect-src` nor the content blocker governs it, and WebKit's public API has no
+      switch to turn it off in a web view (the macOS 27 SDK's headers name none). The node's signed code uses none; what
+      could is a page the primary made, which runs in its sandboxed frame at your Run (`frame.html`): it can reach the
+      network over WebRTC, and nothing of this Mac's or the node's is in that frame.
     - **The key signs nothing for the page.** The bridge has no signing to ask for: the page can have this Mac sign
       nothing, for its node or any other.
     - **Never trusted again in place.** Every end of the node's stream that had said hello, however it ended, and a read
-      that finds nothing there, is the node seen gone: nothing more is asked of it until it proves itself afresh, each
-      proof over a session of its own, and what is asked after goes over connections made after it (`NodePin.reset`).
-      What was under way ends on the connections it had; a connection that whatever held the port made, and kept, carries
-      nothing after. A proof asked before the node was seen gone counts for nothing. Once a proof holds, the stream is
-      opened again, after it.
+      that finds nothing there, is the node seen gone (`NodePin.reset`): from then, no request has connections to go
+      over, and nothing more is asked of it until it proves itself afresh, each proof over a session of its own. Only a
+      proof that holds for the node as it is now makes the connections what is asked after goes over (each such proof
+      anew, those before it let go), and nothing else makes them: the page's reach probe, asked while the node is away,
+      goes over a session of its own, let go once it is answered (the fifth check's P1: one the probe made had carried
+      every signed request after the proof to a squatter). What was under way ends on the connections it had, and a
+      connection made before the proof, whatever it reached, carries nothing after it. A proof asked before the node was
+      seen gone counts for nothing. Once a proof holds, the stream is opened again, after it. What remains: a node gone
+      between a proof and the app's seeing it (its stream's end, three beats at most) leaves its port to whatever takes
+      it meanwhile, which then answers what the app asks, signed for the node and of no use at any other.
     - **This Mac's own node at 127.0.0.1.** Paired at http://localhost, `localhost.` or [::1] (an invite link made at
       localhost carries its address), the app speaks to the node at 127.0.0.1, which the node holds, from the pairing on,
       and a pairing kept from before is read so (`Joining.canonical`): its own requests (the menu bar's, a notification's),
@@ -289,10 +307,12 @@ The review also confirmed what held up:
     - **The tests:** `apps/apple/InvincibleTests/MacWebShellTests.swift` (the addresses, the navigation, what the page
       may ask and what the app makes for it, and the shell against nodes on loopback: its page as the node signed it and
       asked by the app alone, a byte changed on the way, a bundle another node signed, a node from before, one that
-      proves to be another, its page asking the network for nothing, a stream in parts, and one paired at localhost with
-      a relay on [::1]), `NodeGoneTests.swift` (the fourth check's PoC: a kept connection carries nothing once the node
-      is seen gone; a proof from before counts for nothing), `WebBundleTests.swift` (held to core's verdicts by the
-      parity vectors' `webBundle`), `LiveLinkTests.swift`, `JoiningTests.swift`, `MacAppTests.swift` (Ship it),
+      proves to be another, its page asking the network for nothing, a stream in parts, one paired at localhost with a
+      relay on [::1], a path out of the API, a body too big, rules that don't compile, and a bundle older than one taken),
+      `NodeGoneTests.swift` (the fifth check's PoC in its order: a probe while a squatter holds the port, then the node
+      back and proving itself, and every request after reaching the node; only a proof that holds makes connections; a
+      proof from before counts for nothing), `WebBundleTests.swift` (held to core's verdicts by the parity vectors'
+      `webBundle`, when it was built too), `LiveLinkTests.swift`, `JoiningTests.swift`, `MacAppTests.swift` (Ship it),
       `apps/web/src/lib/mac-app.test.ts`, `packages/core/test/web-bundle.test.ts`,
       `packages/node/test/web-bundle.test.ts` and `loopback-v6.test.ts`.
     - **Residual risk.** Whoever runs script in the page (an XSS in what the node's web app renders, or a node that is
