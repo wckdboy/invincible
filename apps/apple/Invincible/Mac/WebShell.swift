@@ -792,14 +792,26 @@ struct MacWebRoot: View {
         .background(.background)
     }
 
-    /// The node at the paired address isn't this Mac's: no page, nothing signed; Try again asks whoami again, nothing else.
+    /// The node at the paired address isn't this Mac's: no page, nothing signed; Try Again asks whoami again, nothing else.
+    /// Said as the window's other empty states are, one block in its middle, and its way out the quieter of the two: a
+    /// destructive action is never the prominent one, as Settings draws it (the lead's look note of 28 November 2026).
     private func notYours(_ refused: NodeError, _ shell: WebShell) -> some View {
-        VStack {
-            Spacer()
-            NotYourNodeCard(trouble: refused, retry: { shell.tryAgain() }, forget: { Task { await shell.forget() } })
-                .frame(maxWidth: 560)
-                .clipShape(.rect(cornerRadius: Metrics.cardRadius, style: .continuous))
-            Spacer()
+        ContentUnavailableView {
+            Label {
+                Text(TroubleRow.title(refused))
+            } icon: {
+                Image(systemName: TroubleRow.symbol(refused)).foregroundStyle(Color.danger)
+            }
+        } description: {
+            Text(TroubleRow.detail(refused))
+        } actions: {
+            HStack(spacing: Space.s2) {
+                Button("Try Again") { shell.tryAgain() }
+                    .buttonStyle(.borderedProminent)
+                Button("Forget This Mac…", role: .destructive) { Task { await shell.forget() } }
+                    .buttonStyle(.bordered)
+                    .foregroundStyle(Color.danger)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
