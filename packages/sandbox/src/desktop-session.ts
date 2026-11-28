@@ -38,6 +38,15 @@ export interface SessionLimits {
   what?: string;
 }
 
+/**
+ * The most one answer of a desktop's may be, in bytes: its longest line (SESSION_LINE_MAX characters) as deskd writes
+ * it, in UTF-8 (three bytes a character at most), and what was read with it.
+ */
+export const SESSION_BYTES_MAX = 4 * SESSION_LINE_MAX;
+
+/** How the host reads each of a desktop's sessions, the agent's and yours: what deskd says is the agent's to make. */
+export const DESKTOP_LIMITS: SessionLimits = { lineMax: SESSION_LINE_MAX, bytesMax: SESSION_BYTES_MAX, what: "its desktop" };
+
 export type SpawnSession = (args: string[], limits?: SessionLimits) => SessionProcess;
 
 /** A macrotask's turn: timers and I/O run before the next chunk is read (a microtask's would run before them). */
@@ -132,10 +141,21 @@ export class SessionEnded extends Error {
   }
 }
 
+/**
+ * A desktop's held session, for its host. deskd answers each request it is sent with one line, in turn (deskd.py,
+ * handle), and what it says is the agent's to make (it runs as the agent, as may anything else that speaks on its
+ * socket): so a line that answers nothing it was asked ends the session, and each answer's bytes are counted afresh (the
+ * security re-check's M1, 28 November 2026: a flood of lines that answered nothing held the node at 104 % of a core).
+ */
 export class DesktopSession {
   private proc: SessionProcess | null = null;
   private next = 0;
   private readonly waiting = new Map<number, { resolve: (answer: Record<string, unknown>) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  /**
+   * The requests on the open session whose callers stopped waiting (their time ran out): each one's answer is still
+   * owed, deskd answering them all in turn, and is taken for nothing when it comes.
+   */
+  private readonly late = new Set<number>();
   /** How the last one ended, when it ended. */
   ended: number | null = null;
   /** Whether it has ever answered: one that ended before it did was no session (an image older than deskd). */
@@ -152,14 +172,22 @@ export class DesktopSession {
       const proc = this.start();
       this.proc = proc;
       this.ended = null;
-      proc.onLine((line) => this.answer(line));
+      /** Why the node ended it, when it said what it didn't owe. */
+      let broke: string | null = null;
+      proc.onLine((line) => {
+        if (broke !== null || this.proc !== proc) return;
+        broke = this.answer(proc, line);
+        // (Nothing more of it is read: its reader stops at once.)
+        if (broke !== null) proc.kill();
+      });
       void proc.exited.then((code) => {
         if (this.proc !== proc) return;
         this.proc = null;
         this.ended = code;
+        this.late.clear();
         for (const w of this.waiting.values()) {
           clearTimeout(w.timer);
-          w.reject(new SessionEnded(code, proc.why));
+          w.reject(new SessionEnded(code, broke ?? proc.why));
         }
         this.waiting.clear();
       });
@@ -168,6 +196,7 @@ export class DesktopSession {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
+        this.late.add(id);
         reject(new Error(`the desktop didn't answer within ${Math.round(timeoutMs / 1000)} s`));
       }, timeoutMs);
       this.waiting.set(id, { resolve, reject, timer });
@@ -175,26 +204,34 @@ export class DesktopSession {
     });
   }
 
-  private answer(line: string): void {
-    let answer: Record<string, unknown>;
+  /** A line it said: an answer it owed is taken (null), and anything else is why the session is ended. */
+  private answer(proc: SessionProcess, line: string): string | null {
+    let answer: unknown;
     try {
-      answer = JSON.parse(line) as Record<string, unknown>;
+      answer = JSON.parse(line);
     } catch {
-      return;
+      return "its desktop said a line that isn't an answer";
     }
-    if (typeof answer !== "object" || answer === null || Array.isArray(answer)) return;
+    if (typeof answer !== "object" || answer === null || Array.isArray(answer)) return "its desktop said a line that isn't an answer";
+    const id = (answer as { id?: unknown }).id;
+    const w = typeof id === "number" ? this.waiting.get(id) : undefined;
+    if (!w && !(typeof id === "number" && this.late.delete(id))) return "its desktop answered something it wasn't asked";
     this.answered = true;
-    const w = this.waiting.get(answer.id as number);
-    if (!w) return;
-    clearTimeout(w.timer);
-    this.waiting.delete(answer.id as number);
-    w.resolve(answer);
+    // (What one answer may be is counted afresh from here.)
+    proc.settled?.();
+    if (w) {
+      clearTimeout(w.timer);
+      this.waiting.delete(id as number);
+      w.resolve(answer as Record<string, unknown>);
+    }
+    return null;
   }
 
   close(): void {
     const proc = this.proc;
     this.proc = null;
     proc?.kill();
+    this.late.clear();
     for (const w of this.waiting.values()) {
       clearTimeout(w.timer);
       w.reject(new SessionEnded(-1));

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { containerName, desktopVerbIn, LABEL, SandboxHost, withoutInput, type DockerRunner, type LedgerEntryInput } from "../src/index.ts";
+import { containerName, desktopVerbIn, LABEL, SandboxHost, withoutInput, type DockerRunner, type LedgerEntryInput, type SessionLimits } from "../src/index.ts";
 
 /*
  * Watching an agent's desktop and taking it over, from outside its VM: the host does one thing there with the
@@ -123,10 +123,13 @@ function held(options: { neverAnswers?: number; ownerEnds?: number; ownerEndsAt?
   const asked: Record<string, unknown>[] = [];
   const owned: Record<string, unknown>[] = [];
   const started: string[][] = [];
+  /** The limits each session was read under, in turn. */
+  const limited: (SessionLimits | undefined)[] = [];
   let hold: { since: number; idle: number; most: number; ends_in: number } | null = null;
   const looks = new Set(["status", "screenshot", "hold"]);
-  const spawnSession = (args: string[]) => {
+  const spawnSession = (args: string[], limits?: SessionLimits) => {
     started.push(args);
+    limited.push(limits);
     const owner = args.includes("--owner-session");
     let take: ((line: string) => void) | null = null;
     let ended: ((code: number) => void) | null = null;
@@ -171,7 +174,7 @@ function held(options: { neverAnswers?: number; ownerEnds?: number; ownerEndsAt?
       exited,
     };
   };
-  return { spawnSession, asked, owned, started };
+  return { spawnSession, asked, owned, started, limited };
 }
 
 const AGENTS = ["exec", "--interactive", "--workdir", "/work", containerName(ID), "desktop", "--session"];
@@ -302,6 +305,17 @@ describe("an agent's desktop through its held session (deskd)", () => {
     expect(d.execs.at(-1)!.join(" ")).toContain("desktop shot");
     await d.host.desktop(ID, RUN, { do: "look" });
     expect(s.started).toEqual([AGENTS, YOURS]);
+  });
+
+  test("each of its sessions, yours and the agent's, is read under a desktop's limits: its longest line, and what one answer may be", async () => {
+    // (What deskd says is the agent's to make: the re-check's M1. A line of 16 MB fits a picture of its screen; an answer
+    // of 64 MB, that line in UTF-8, three bytes a character at most, and what was read with it.)
+    const s = held();
+    const d = sessioned(s);
+    await d.host.desktop(ID, RUN, { do: "look" });
+    expect(s.started).toEqual([AGENTS, YOURS]);
+    const limits = { lineMax: 16 * 1024 * 1024, bytesMax: 64 * 1024 * 1024, what: "its desktop" };
+    expect(s.limited).toEqual([limits, limits]);
   });
 
   test("removing the VM ends its sessions, yours too", async () => {

@@ -587,8 +587,11 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
   - a command's answer (an exec: the looks, the file view, a task's changes): 1 MB of each of stdout and stderr, said to
     be truncated;
   - a held exec's lines (a coding tool's follow, a seat's sign-in): 64 KB a line, a longer one dropped whole;
-  - a desktop's session with deskd: 16 MB a line, which a picture of its screen fits well within. Past it the session is
-    ended, and says why;
+  - a desktop's session with deskd: one line for each request, as deskd answers them, so a line that answers nothing it
+    was asked ends the session; 16 MB a line, which a picture of its screen fits well within; 64 MB for one answer,
+    counted afresh for each. Past any of them the session is ended, and says why. A flood of lines that answer nothing
+    is ended at the first, the node's timers on time (`packages/sandbox/test/desktop-session.test.ts`; before, the
+    security re-check's M1 found them read without end, the node at 104 % of a core);
   - the desktop's stream: 8 MB a frame, past which it is refused;
   - a folder kept: its tar within the extractor's caps, and 512 KB of its stderr, past which the collect says it was cut.
     The walk names a thousand of what it left out at most, and counts the rest in one closing line;
@@ -612,7 +615,9 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
   desktop, is reached only through a socket in the VM's own `/tmp`, in a directory of its own (mode 0700), the socket
   itself 0600, put in place only once it listens (`packages/sandbox/test/deskd.test.ts`). The host reaches it as it
   reaches any command there: an exec into the VM as its unprivileged user, kept open as a session (`desktop --session`),
-  never a port.
+  never a port. On Linux that session's relay seals itself first, as the held command session's runner does: none of
+  the agent's processes opens its fds, the node's channel among them; one that can't be sealed relays nothing
+  (`packages/sandbox/test/desktop-session.test.ts`). What deskd answers is still the agent's to make, and read so.
 - **The hardware tools listen nowhere outside the VM either** (C1 step 11). KiCad's API server, through which kipy
   edits a board, is a socket in the VM's own `/tmp` (`/tmp/kicad/api.sock`: deskd starts KiCad with TMPDIR there), so
   only what runs in that VM reaches it. Their settings are put in the agent's home by the image's entrypoint, as the

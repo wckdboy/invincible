@@ -30,6 +30,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 static const char *setting(const char *name, const char *fallback) {
   const char *v = getenv(name);
@@ -156,6 +159,19 @@ static int read_all(int fd, char *p, size_t n) {
   return 0;
 }
 
+/*
+ * A session's relay sealed (Linux): made undumpable, so no process of the agent's user opens its fds or traces it
+ * (its /proc/<pid>/fd is root's), and the node's channel stays the node's. One that couldn't be sealed relays nothing.
+ * Elsewhere there is no /proc to reach it by. deskd, which it may start, is made dumpable again by its exec, as ever.
+ */
+static int sealed(void) {
+#ifdef __linux__
+  return prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0 && prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) == 0;
+#else
+  return 1;
+#endif
+}
+
 /* JSON lines between stdin/stdout and deskd, until either side ends. */
 static int relay(int fd) {
   if (write_all(fd, "SESSION\n", 8) < 0) return 1;
@@ -259,6 +275,10 @@ int main(int argc, char **argv) {
    * this waits for it as long as a command waits for one it started.
    */
   if (!strcmp(argv[1], "--owner-session")) {
+    if (!sealed()) {
+      fprintf(stderr, "desktop: its session couldn't be sealed\n");
+      return 1;
+    }
     char path[4200];
     const char *run = setting("INVINCIBLE_DESKTOP_RUN", "/tmp/invincible-desktop");
     size_t n = strlen(run);
@@ -279,6 +299,10 @@ int main(int argc, char **argv) {
     return relay(fd);
   }
   if (!strcmp(argv[1], "--session")) {
+    if (!sealed()) {
+      fprintf(stderr, "desktop: its session couldn't be sealed\n");
+      return 1;
+    }
     int fd = reach();
     if (fd < 0) {
       fprintf(stderr, "desktop: the desktop process did not start (see %s/deskd.log)\n", setting("INVINCIBLE_DESKTOP_RUN", "/tmp/invincible-desktop"));

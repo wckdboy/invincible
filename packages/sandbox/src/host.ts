@@ -38,7 +38,7 @@ import {
 } from "./container.ts";
 import { ContainerVolumes } from "./container-volumes.ts";
 import { CommandSession, HELD_BREACHES_MAX, HELD_BYTES_MAX, HELD_LINE_MAX, RUNNER } from "./command-session.ts";
-import { DesktopSession, SessionEnded, type SpawnSession, spawnSession } from "./desktop-session.ts";
+import { DESKTOP_LIMITS, DesktopSession, SessionEnded, type SpawnSession, spawnSession } from "./desktop-session.ts";
 import { DesktopStream, type SpawnFrames, spawnFrames, StreamEnded } from "./desktop-stream.ts";
 import { macFirewall, type MacFirewallState } from "./mac-firewall.ts";
 import {
@@ -2251,7 +2251,7 @@ export class SandboxHost {
     if (!agent || !held || held.owner === null) return null;
     if (!agent.open) void agent.call({ argv: ["status"] }, 75_000).catch(() => {});
     const spawn = this.opts.spawnSession ?? spawnSession(this.bin);
-    held.owner ??= new DesktopSession(() => spawn(["exec", "--interactive", "--user", `${DESKTOP_OWNER_UID}:${DESKTOP_OWNER_UID}`, "--workdir", "/", containerName(sandbox.id), "desktop", "--owner-session"]));
+    held.owner ??= new DesktopSession(() => spawn(["exec", "--interactive", "--user", `${DESKTOP_OWNER_UID}:${DESKTOP_OWNER_UID}`, "--workdir", "/", containerName(sandbox.id), "desktop", "--owner-session"], DESKTOP_LIMITS));
     return held.owner;
   }
 
@@ -2286,7 +2286,7 @@ export class SandboxHost {
       return held.session;
     }
     const spawn = this.opts.spawnSession ?? spawnSession(this.bin);
-    const session = new DesktopSession(() => spawn(["exec", "--interactive", "--workdir", "/work", containerName(sandbox.id), "desktop", "--session"]));
+    const session = new DesktopSession(() => spawn(["exec", "--interactive", "--workdir", "/work", containerName(sandbox.id), "desktop", "--session"], DESKTOP_LIMITS));
     this.sessions.set(sandbox.id, { session, view: sandbox });
     return session;
   }
