@@ -2077,7 +2077,8 @@
         background: var(--surface); box-shadow: var(--shadow-2); transition: border-color var(--d-1) var(--ease-out), box-shadow var(--d-1) var(--ease-out);
       }
       @media (pointer: coarse) { .composer { --composer-h: 40px; } }
-      .composer:focus-within { border-color: color-mix(in srgb, var(--focus) 55%, var(--border-strong)); box-shadow: var(--shadow-2), 0 0 0 3px color-mix(in srgb, var(--focus) 12%, transparent); }
+      /* (A box that let go of the keys at rest, to be given them back at the next key, looks as it did: ui/rest.ts.) */
+      .composer:focus-within, .composer:has(textarea[data-resting]) { border-color: color-mix(in srgb, var(--focus) 55%, var(--border-strong)); box-shadow: var(--shadow-2), 0 0 0 3px color-mix(in srgb, var(--focus) 12%, transparent); }
       .composer-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px; min-width: 0; padding: 5px; }
       .composer-lead, .composer-trail { display: flex; align-items: center; gap: 4px; flex: none; }
       .composer-trail { margin-left: auto; }

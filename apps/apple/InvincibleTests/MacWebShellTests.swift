@@ -157,6 +157,17 @@ import Testing
         }
     }
 
+    @Test func thePageIsToldWhoTheDeviceIsItsNodesAddressAndVoiceOver() throws {
+        let tag = "sh.invincible.bot.tests.shell.identity"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let key = try DeviceKey.create(tag: tag)
+        let session = Session(key: key, node: PairedNode(origin: try #require(URL(string: "http://localhost:7777")), device: key.device, name: "tests", fleet: "f_tests", nodeId: nil))
+        let origin = try #require(URL(string: "http://127.0.0.1:7777"))
+        let said = WebShell.identity(session, origin: origin, voiceOver: true)
+        #expect(said.hasPrefix("window.__invincibleMac = Object.freeze(") && said.contains(#""voiceOver":true"#) && said.contains(#""origin":"http://127.0.0.1:7777""#) && said.contains(key.device))
+        #expect(!WebShell.identity(session, origin: origin, voiceOver: false).contains("voiceOver"))
+    }
+
     @Test func whatThePageIsToldIsData() throws {
         // What is said into the page is JSON, so no name or route can become script.
         #expect(WebShell.js("#/task/t_1") == "\"#/task/t_1\"")

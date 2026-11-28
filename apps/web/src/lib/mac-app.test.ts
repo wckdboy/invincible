@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { b64u, fromB64u, utf8 } from "@invincible/core/bytes";
-import { macApp, macForget, macRequest, nodeHost, nodeOrigin, registersServiceWorker } from "./mac-app.ts";
+import { macApp, macForget, macRequest, macVoiceOver, nodeHost, nodeOrigin, registersServiceWorker } from "./mac-app.ts";
 
 /*
  * The Mac app's bridge (Mac/WebShell.swift): the page there holds no key and asks the network for nothing; the app makes
@@ -48,6 +48,25 @@ describe("macApp", () => {
     for (const origin of ["javascript:alert(1)", "http://127.0.0.1:7777/path", "ftp://x", "http://user@host", 7]) {
       expect(macApp(appWith(b, { ...said, origin }))?.origin).toBeUndefined();
     }
+  });
+});
+
+describe("VoiceOver, as the app says it", () => {
+  // What moves the keys by itself (ui/rest.ts) doesn't while VoiceOver is on, whose place it would move (the lead's word
+  // of 28 November 2026): the app says whether it is on as the page starts, and each time it changes.
+  test("as the page started, then as each change says; off in a browser, where nothing says", () => {
+    const host = appWith(bridge(() => null), { ...said, voiceOver: true });
+    expect(macApp(host)?.voiceOver).toBe(true);
+    expect(macVoiceOver(host)).toBe(true);
+    (host.__invincibleMacVoiceOver as (on: unknown) => void)(false);
+    expect(macVoiceOver(host)).toBe(false);
+    (host.__invincibleMacVoiceOver as (on: unknown) => void)(true);
+    expect(macVoiceOver(host)).toBe(true);
+    // (Anything but true is off.)
+    (host.__invincibleMacVoiceOver as (on: unknown) => void)("yes");
+    expect(macVoiceOver(host)).toBe(false);
+    expect(macVoiceOver({})).toBe(false);
+    expect(macApp(appWith(bridge(() => null)))?.voiceOver).toBeUndefined();
   });
 });
 

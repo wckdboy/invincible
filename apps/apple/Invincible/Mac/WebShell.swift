@@ -307,6 +307,7 @@ struct WebGo: Equatable {
     private var shownObservation: NSKeyValueObservation?
     /// The requests the page asked for that are still answering, by the page's id for each (a stream, a turn's events).
     private var relays: [String: Task<Void, Never>] = [:]
+    private var voiceOverObservation: NSKeyValueObservation?
 
     init(session: Session) {
         self.session = session
@@ -328,6 +329,13 @@ struct WebGo: Equatable {
         // What the window shows, as a notification would name it (MacNotices).
         shownObservation = web.observe(\.url) { web, _ in
             MainActor.assumeIsolated { MacNotices.shared.showing = WebRoute.shown(web.url) }
+        }
+        // VoiceOver going on or off, said to the page (what moves the keys by itself doesn't while it is on: ui/rest.ts).
+        voiceOverObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self] workspace, _ in
+            let on = workspace.isVoiceOverEnabled
+            Task { @MainActor in
+                _ = try? await self?.web.callAsyncJavaScript("window.__invincibleMacVoiceOver?.(on)", arguments: ["on": on], in: nil, contentWorld: .page)
+            }
         }
         if ShellAddress.allowed(origin) { load() } else { state.insecure = true }
     }
@@ -415,9 +423,11 @@ struct WebGo: Equatable {
     }
 
     /// Who the device is, said before the page's first script (window.__invincibleMac): its id, its name, the node it proved
-    /// itself to be, and that node's address (the page's own is the app's: an invite, a sign-in's return name the node's).
-    static func identity(_ session: Session, origin: URL) -> String {
-        let said: [String: Any] = ["v": 1, "device": session.key.device, "name": session.node.name, "node": session.client.pin.node ?? session.node.nodeId ?? "", "origin": origin.absoluteString]
+    /// itself to be, that node's address (the page's own is the app's: an invite, a sign-in's return name the node's), and
+    /// whether VoiceOver is on (each change after is said too).
+    static func identity(_ session: Session, origin: URL, voiceOver: Bool = NSWorkspace.shared.isVoiceOverEnabled) -> String {
+        var said: [String: Any] = ["v": 1, "device": session.key.device, "name": session.node.name, "node": session.client.pin.node ?? session.node.nodeId ?? "", "origin": origin.absoluteString]
+        if voiceOver { said["voiceOver"] = true }
         let json = (try? JSONSerialization.data(withJSONObject: said, options: [.withoutEscapingSlashes])).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
         return "window.__invincibleMac = Object.freeze(\(json));"
     }

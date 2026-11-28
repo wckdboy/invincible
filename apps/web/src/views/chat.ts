@@ -43,7 +43,8 @@ import { connectorRequestCard } from "./connectors.ts";
 import { primaryAsks } from "./primary-asks.ts";
 import { rosterBack } from "./sidebar.ts";
 import { awayShown } from "../lib/away.ts";
-import { nodeHost } from "../lib/mac-app.ts";
+import { macApp, macVoiceOver, nodeHost } from "../lib/mac-app.ts";
+import { restWhenIdle } from "../ui/rest.ts";
 
 /*
  * Chat. A turn runs on the node, not in this page: the page starts it and watches
@@ -1804,6 +1805,9 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     replace(alerts, callout("warn", "This device wasn't granted the chat scope. Ask from a device that was, or pair this one again with chat allowed."));
   } else if (!matchMedia("(pointer: coarse)").matches) {
     input.focus();
+    // In the Mac app, empty and left alone, it lets go of the keys, so its caret isn't drawn at rest; the next key gives
+    // them back. Never while VoiceOver is on (the app says), whose place a focus that moves by itself would move.
+    if (macApp()) scope.add(restWhenIdle(input, () => !input.value && !waiting.length && !macVoiceOver()));
   }
   requestAnimationFrame(() => scrollToEnd(true));
 

@@ -21,6 +21,8 @@ export interface MacApp {
   node?: string;
   /** The node's address as the app speaks to it (`http://127.0.0.1:7777`): the page's own address is the app's. */
   origin?: string;
+  /** VoiceOver was on as the page started (the app says each change after: macVoiceOver). */
+  voiceOver?: true;
 }
 
 interface Bridge {
@@ -35,6 +37,8 @@ type Host = {
   webkit?: { messageHandlers?: { invincibleMac?: Bridge } };
   /** Where the app hands over each part of a streamed answer (WebShell.swift's request). */
   __invincibleMacStream?: (id: string, part: Part) => void;
+  /** Where the app says VoiceOver went on or off (WebShell.swift). */
+  __invincibleMacVoiceOver?: (on: unknown) => void;
 };
 
 const host = (): Host => globalThis as unknown as Host;
@@ -48,13 +52,27 @@ export function macApp(from: Host = host()): MacApp | null {
   const bridge = from.webkit?.messageHandlers?.invincibleMac;
   if (!said || typeof said !== "object" || said.v !== 1 || !bridge || typeof bridge.postMessage !== "function") return null;
   if (typeof said.device !== "string" || !said.device || typeof said.name !== "string") return null;
+  // (Where the app says VoiceOver went on or off, from now on.)
+  from.__invincibleMacVoiceOver ??= (on: unknown) => void (voiceOverNow = on === true);
   return {
     v: 1,
     device: said.device,
     name: said.name,
     ...(typeof said.node === "string" && said.node ? { node: said.node } : {}),
     ...(typeof said.origin === "string" && ORIGIN.test(said.origin) ? { origin: said.origin } : {}),
+    ...(said.voiceOver === true ? { voiceOver: true as const } : {}),
   };
+}
+
+/** VoiceOver as the app last said it (nil: as the page started). */
+let voiceOverNow: boolean | null = null;
+
+/** Whether VoiceOver is on, as the Mac app says it (as the page started, then each change): false anywhere else, where
+ * nothing says. What moves the keys by itself (ui/rest.ts) doesn't while it is on: VoiceOver's place would move with
+ * them. */
+export function macVoiceOver(from: Host = host()): boolean {
+  const app = macApp(from);
+  return app !== null && (voiceOverNow ?? app.voiceOver === true);
 }
 
 /** The node's address: the app's word for it in the Mac app, where the page's own is the app's; else the page's. */
