@@ -1,11 +1,11 @@
 {
   "suite": "web",
-  "commit": "359f9d5c0823",
-  "at": 1795889678134,
+  "commit": "14936e0555ee",
+  "at": 1795904210981,
   "seed": 20261112,
   "machine": {
     "name": "Apple M3 Pro",
-    "calibration": 80683,
+    "calibration": 62994,
     "cores": 12
   },
   "metrics": [
@@ -113,6 +113,9 @@
     {"id":"web.room.phone","value":0,"unit":"","kind":"quality","better":"lower","spread":5,"note":"room on a phone's screen: its cumulative layout shift ×10,000, from its first frame until 3 s after it is usable (0: nothing moved)"},
     {"id":"web.room.tablet","value":0,"unit":"","kind":"quality","better":"lower","spread":5,"note":"room on a tablet's screen (820 px, held upright): its cumulative layout shift ×10,000, from its first frame until 3 s after it is usable (0: nothing moved)"},
     {"id":"web.room.notched","value":0,"unit":"","kind":"quality","better":"lower","spread":5,"note":"room on a phone's screen under a notch (a 47 px top inset): its cumulative layout shift ×10,000, from its first frame until 3 s after it is usable (0: nothing moved)"},
-    {"id":"web.still","value":104,"unit":"places","kind":"quality","better":"higher","note":"of 104 (each place on a laptop's screen, a phone's, a tablet's and a phone's under a notch): those where nothing moved once it was on screen"}
+    {"id":"web.still","value":104,"unit":"places","kind":"quality","better":"higher","note":"of 104 (each place on a laptop's screen, a phone's, a tablet's and a phone's under a notch): those where nothing moved once it was on screen"},
+    {"id":"web.reach.phone","value":0,"unit":"","kind":"quality","better":"lower","note":"on a phone's screen, how many of the list's search and + sit above the screen's bottom quarter, or aren't there (0: both within a thumb's reach; their tops at 0.924 and 0.919 of the height)"},
+    {"id":"web.reach.tablet","value":0,"unit":"","kind":"quality","better":"lower","note":"on a tablet's screen (820 px, held upright), how many of the list's search and + sit above the screen's bottom quarter, or aren't there (0: both within a thumb's reach; their tops at 0.946 and 0.942 of the height)"},
+    {"id":"web.reach.notched","value":0,"unit":"","kind":"quality","better":"lower","note":"on a phone's screen under a notch (a 47 px top inset), how many of the list's search and + sit above the screen's bottom quarter, or aren't there (0: both within a thumb's reach; their tops at 0.884 and 0.879 of the height)"}
   ]
 }

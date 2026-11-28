@@ -1318,6 +1318,25 @@ try {
     console.log(rows.map((row) => row.map((cell, column) => (column && column < row.length - 1 ? cell.padStart(widths[column]!) : cell.padEnd(widths[column]!))).join("  ")).join("\n"));
   }
 
+  // ---------- where a list's search and + sit ----------
+  // (The owner's word of 28 November 2026: a phone's and a tablet's list has its search and + at the bottom right, within a
+  // thumb's reach. On each screen that shows that list, a phone's drawer opened as a person opens it and a tablet's sidebar,
+  // where the top of each is, as a share of the screen's height: how many of the two sit above the bottom quarter, or
+  // aren't there, is the screen's number. 0: both within.)
+  const reach: Partial<Record<Profile, { out: number; top: { search: number | null; plus: number | null } }>> = {};
+  for (const name of SHIFTS ? (["phone", "tablet", "notched"] as const) : []) {
+    await setProfile(name);
+    await open("#/chat", false);
+    await evaluate(`(() => { const drawer = [...document.querySelectorAll('[aria-label="Your agents"]')].find((one) => one.getClientRects().length); drawer?.click(); })()`);
+    const shown = `[...document.querySelectorAll(".list-search, .list-plus")].filter((el) => el.getClientRects().length).length === 2`;
+    await until(`the list's search and + on the ${name} profile`, () => evaluate(shown), 10_000).catch(() => {});
+    const top = await evaluate<{ search: number | null; plus: number | null }>(
+      `(() => { const top = (selector) => { const el = [...document.querySelectorAll(selector)].find((one) => one.getClientRects().length); return el ? Math.round((el.getBoundingClientRect().top / innerHeight) * 1000) / 1000 : null; }; return { search: top(".list-search"), plus: top(".list-plus") }; })()`,
+    );
+    reach[name] = { out: Object.values(top).filter((at) => at === null || at < 0.75).length, top };
+  }
+  if (SHIFTS) console.log(`\nA list's search and + (top, as a share of the screen's height; the bottom quarter from 0.75): ${Object.entries(reach).map(([name, r]) => `${name} search ${r!.top.search ?? "none"}, + ${r!.top.plus ?? "none"}`).join("; ")}.`);
+
   // ---------- screenshots ----------
   // (The same addresses on any checkout: an older app is shown at the same places. Each waits for what it is there to show.)
   const shots: string[] = [];
@@ -1581,7 +1600,7 @@ try {
   // (With nothing loaded, what was measured instead: the moves, the shifts.)
   if (JSON_OUT && !RUNS && (MOVES || SHIFTS)) {
     const movesJson = Object.fromEntries(Object.entries(moves).map(([name, spreads]) => [name, Object.fromEntries(PATH.map((hash, i) => [`${i} ${hash}`, spreads[i]]))]));
-    writeFileSync(JSON_OUT, `${JSON.stringify({ revision: `${revision}${dirty}`, ...(MOVES ? { moves: movesJson } : {}), ...(SHIFTS ? { shifts: shifted } : {}) }, null, 2)}\n`);
+    writeFileSync(JSON_OUT, `${JSON.stringify({ revision: `${revision}${dirty}`, ...(MOVES ? { moves: movesJson } : {}), ...(SHIFTS ? { shifts: shifted, reach } : {}) }, null, 2)}\n`);
   }
 
   // ---------- the report ----------
@@ -1626,7 +1645,7 @@ try {
     taskAsked,
     endedAsked,
     ...(MOVES ? { moves } : {}),
-    ...(SHIFTS ? { shifts: shifted } : {}),
+    ...(SHIFTS ? { shifts: shifted, reach } : {}),
     shots,
   };
   if (JSON_OUT) writeFileSync(JSON_OUT, `${JSON.stringify(report, null, 2)}\n`);
