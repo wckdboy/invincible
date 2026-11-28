@@ -484,7 +484,6 @@ import Observation
         let wasRefused = client.pin.refused != nil
         switch await attempt({ [client, proofs] in try await client.prove(check: proofs) }) {
         case .success(let answer):
-            justProven = answer.proven
             switch answer.proven {
             case .pin(let id):
                 node.nodeId = id
@@ -516,31 +515,37 @@ import Observation
         }
     }
 
-    /// What the last whoami that was answered said of the node (readMe): what the Mac app's shell judges just now by.
-    @ObservationIgnored private var justProven: NodeProof.Proven?
-
     /// How the node at this device's address stands, just now, for a page of it the Mac app is to show (WebShell): it
     /// proved itself (or, before the cutoff and with none pinned, is a node from before, which proves nothing), it proved
-    /// to be another or its proof failed, or nothing answered that proves anything. Only a whoami asked now counts: a node
-    /// that proved itself earlier in this session may since have gone, and something else answer at its address.
+    /// to be another or its proof failed, or nothing answered that proves anything. Its own whoami, asked now at `origin`
+    /// (the shell's: 127.0.0.1 for localhost), judged against the pairing's pin and setting it as readMe does: a node that
+    /// proved itself earlier in this session may since have gone, and something else answer at its address.
     enum PageProof: Sendable {
         case proven
         case refused(NodeError)
         case unanswered(NodeError)
     }
 
-    func proveForPage() async -> PageProof {
-        justProven = nil
-        await readMe()
-        switch justProven {
-        case .pin, .same, .older:
-            return client.pin.refused.map { .refused($0) } ?? .proven
-        case .other, .failed:
-            return .refused(client.pin.refused ?? .notYours(other: nil))
-        case nil:
-            let said = trouble?.notYourNode == nil ? trouble : nil
-            return .unanswered(said ?? NodeError(status: 0, message: "Nothing at its address answered.", unreachable: true))
+    func proveForPage(at origin: URL) async -> PageProof {
+        let asked = NodeClient(origin: origin, signer: key, pin: client.pin)
+        let proven: NodeProof.Proven
+        do {
+            proven = try await asked.prove(check: proofs).proven
+        } catch let error as NodeError {
+            return client.pin.refused.map { .refused($0) } ?? .unanswered(error)
+        } catch {
+            return client.pin.refused.map { .refused($0) } ?? .unanswered(NodeError(status: 0, message: error.localizedDescription, unreachable: true))
         }
+        switch proven {
+        case .pin(let id):
+            node.nodeId = id
+            PairedNode.keep(pinned: id, for: node)
+        case .other, .failed:
+            trouble = client.pin.refused
+        case .same, .older:
+            break
+        }
+        return client.pin.refused.map { .refused($0) } ?? .proven
     }
 
     /// Whether the reach line shows (HomeView): the stream is down and being found again, unless the node at this address

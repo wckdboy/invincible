@@ -2,6 +2,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Foundation
+import Network
 import Testing
 @testable import Invincible
 
@@ -65,8 +66,15 @@ import Testing
         #expect(try opens("https://ultra.tail1234.ts.net"))
         #expect(try opens("https://example.test:8444"))
         #expect(try opens("http://127.0.0.1:7400"))
-        #expect(try opens("http://localhost:7400"))
-        #expect(try opens("http://[::1]:7400"))
+        // localhost and [::1] are this Mac too, but the node holds only 127.0.0.1: what holds [::1] at its port would
+        // answer (the re-review's R1). Paired so, the app opens 127.0.0.1 itself (canonical).
+        #expect(try !opens("http://localhost:7400"))
+        #expect(try !opens("http://[::1]:7400"))
+        #expect(ShellAddress.canonical(try #require(URL(string: "http://localhost:7400"))) == URL(string: "http://127.0.0.1:7400"))
+        #expect(ShellAddress.canonical(try #require(URL(string: "http://LocalHost:7400/"))) == URL(string: "http://127.0.0.1:7400/"))
+        #expect(ShellAddress.canonical(try #require(URL(string: "http://[::1]:7400"))) == URL(string: "http://127.0.0.1:7400"))
+        #expect(ShellAddress.canonical(try #require(URL(string: "https://ultra.tail1234.ts.net"))) == URL(string: "https://ultra.tail1234.ts.net"))
+        #expect(ShellAddress.canonical(try #require(URL(string: "http://100.100.12.34:7400"))) == URL(string: "http://100.100.12.34:7400"))
         #expect(try opens("http://100.64.0.1:7400"))
         #expect(try opens("http://100.100.12.34"))
         #expect(try opens("http://100.127.255.254:7400"))
@@ -89,9 +97,9 @@ import Testing
 
     @Test func thePageAndItsFramesKeepToWhatTheyMay() throws {
         let node = try #require(URL(string: "http://127.0.0.1:7400/"))
-        func decide(_ address: String, main: Bool = true, clicked: Bool = false, fromMain: Bool = true, cleared: Bool = false, sameDocument: Bool = false) throws -> ShellNavigation.Decision {
+        func decide(_ address: String, main: Bool = true, clicked: Bool = false, fromMain: Bool = true, cleared: Bool = false, sameDocument: Bool = false, reload: Bool = false) throws -> ShellNavigation.Decision {
             let url = try #require(URL(string: address))
-            return ShellNavigation.decide(.init(url: url, mainFrame: main, clicked: clicked, fromMainFrame: fromMain, ours: WebShell.ours(url, origin: node), sameDocument: sameDocument, cleared: cleared))
+            return ShellNavigation.decide(.init(url: url, mainFrame: main, clicked: clicked, fromMainFrame: fromMain, ours: WebShell.ours(url, origin: node), sameDocument: sameDocument, cleared: cleared, reload: reload))
         }
         // The main frame holds only the node's own pages, each once its node proved itself (the app lets that one in), the
         // same page's own moves (its address's #), and never a blob:, data: or about: page, which would carry its origin.
@@ -99,6 +107,14 @@ import Testing
         #expect(try decide("http://127.0.0.1:7400/") == .prove)
         #expect(try decide("http://127.0.0.1:7400/pair") == .prove)
         #expect(try decide("http://127.0.0.1:7400/#/inbox", sameDocument: true) == .allow)
+        // A reload is a new document (the page's "new version", location.reload()): its node proves itself first (R3).
+        #expect(try decide("http://127.0.0.1:7400/#/inbox", sameDocument: true, reload: true) == .prove)
+        let here = try #require(URL(string: "http://127.0.0.1:7400/#/inbox"))
+        #expect(WebShell.sameDocument(try #require(URL(string: "http://127.0.0.1:7400/#/task/t1")), as: here))
+        #expect(WebShell.sameDocument(here, as: here))
+        // (The same address with no # is a new document, as is another path.)
+        #expect(!WebShell.sameDocument(try #require(URL(string: "http://127.0.0.1:7400/")), as: here))
+        #expect(!WebShell.sameDocument(try #require(URL(string: "http://127.0.0.1:7400/pair#/inbox")), as: here))
         #expect(try decide("blob:http://127.0.0.1:7400/0e3c") == .cancel)
         #expect(try decide("data:text/html,hi") == .cancel)
         #expect(try decide("about:blank") == .cancel)
@@ -184,6 +200,95 @@ import Testing
         #expect(!node.seen().contains(where: Self.page), "the page was opened again from a node that proved to be another: \(node.seen().map(\.path))")
     }
 
+    // R1 of the re-review: paired at http://localhost:P, the proof and the page went to whatever holds [::1]:P (the node
+    // holds only 127.0.0.1:P), which can relay whoami's proof to the node and serve its own page.
+    @Test func aMacPairedAtLocalhostGetsItsPageFromItsNodeNeverFromWhatHoldsIPv6Loopback() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        let port = try #require(node.origin.port)
+        let relay = try V6Relay(port: UInt16(port), to: node.origin)
+        defer { relay.stop() }
+        let tag = "sh.invincible.bot.tests.shell.localhost"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let key = try DeviceKey.create(tag: tag)
+        let localhost = try #require(URL(string: "http://localhost:\(port)"))
+        let shell = WebShell(session: Session(key: key, node: PairedNode(origin: localhost, device: key.device, name: "tests", fleet: "f_tests", nodeId: node.a)))
+        #expect(await eventually(10) { node.seen().contains(where: Self.page) || relay.seen().contains { !$0.hasPrefix("/api/") } })
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(relay.seen().isEmpty, "what holds [::1] was asked: \(relay.seen())")
+        #expect(node.seen().contains(where: Self.page), "its node was never asked for its page: \(node.seen().map(\.path))")
+        _ = shell
+    }
+
+    /// The frame asking, as the bridge reads it: the shell's main frame holding its node's page, unless said otherwise.
+    private func asker(_ shell: WebShell, main: Bool = true, document: String? = nil) throws -> WebShell.Asker {
+        let origin = shell.origin
+        return WebShell.Asker(mainFrame: main, scheme: try #require(origin.scheme), host: try #require(origin.host), port: origin.port ?? 0, document: try document.map { try #require(URL(string: $0)) } ?? origin)
+    }
+
+    /// A request naming `node`, made now (v2), or whoami's proof (v1).
+    private func request(naming node: String) -> Data {
+        Data(["invincible-req/v2", "GET", "/api/team", String(Int(Date.now.timeIntervalSince1970 * 1000)), "Zn0nceAbcdef", "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU", node].joined(separator: "\n").utf8)
+    }
+    private var whoamisProof: Data {
+        Data(["invincible-req/v1", "GET", "/api/whoami?challenge=Q2hhbGxlbmdlRm9yVGhlTm9kZVRvU2ln", String(Int(Date.now.timeIntervalSince1970 * 1000)), "Zn0nceAbcdef", "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"].joined(separator: "\n").utf8)
+    }
+
+    // R4 of the re-review: the bridge's own gate, and the page the app let in handing over to the bridge at its commit.
+    @Test func theBridgeSignsOnlyForThePageLetInAfterItsProof() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        let tag = "sh.invincible.bot.tests.shell.gate"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        // Before its page is in: whoami's proof, nothing else.
+        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
+        #expect(shell.signs(whoamisProof, for: try asker(shell)))
+        #expect(await eventually(10) { shell.proven }, "its page was never let in")
+        #expect(shell.signs(request(naming: node.a), for: try asker(shell)))
+        #expect(!shell.signs(request(naming: node.b), for: try asker(shell)), "a request naming another node was signed")
+        #expect(!shell.signs(request(naming: node.a), for: try asker(shell, main: false)), "a frame's ask was signed")
+        #expect(!shell.signs(request(naming: node.a), for: try asker(shell, document: "blob:\(shell.origin.absoluteString)0e3c")), "a blob: document's ask was signed")
+        // A document the app didn't let in right after a proof commits: from then on, nothing but whoami's proof.
+        shell.webView(shell.web, didCommit: nil)
+        #expect(!shell.proven)
+        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
+    }
+
+    @Test func whileARefusalStandsTheBridgeSignsNothingButWhoamisProof() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        let tag = "sh.invincible.bot.tests.shell.refused"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await eventually(10) { shell.proven }, "its page was never let in")
+        node.mode = .b
+        shell.tryAgain()
+        #expect(await eventually(10) { shell.state.refused != nil }, "a node that proved to be another wasn't said")
+        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
+        #expect(shell.signs(whoamisProof, for: try asker(shell)), "whoami's proof, how the node is asked again which it is, wasn't signed")
+    }
+
+    // R2 of the re-review: a page let in once was trusted for its whole life, though what it fetches later (a script it
+    // loads lazily) could come from whatever holds the node's port while the node is gone.
+    @Test func aNodeSeenGoneTakesThePagesTrustAwayUntilItsPageIsLetInAgain() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        let tag = "sh.invincible.bot.tests.shell.gone"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await eventually(10) { shell.proven }, "its page was never let in")
+        shell.linkChanged(up: true)
+        let pages = node.seen().filter(Self.page).count
+        shell.linkChanged(up: false)
+        #expect(!shell.proven, "the page kept its trust with its node gone")
+        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
+        // Back: the page is let in again, after a fresh proof, and only then does the bridge sign for it again.
+        shell.linkChanged(up: true)
+        #expect(await eventually(10) { node.seen().filter(Self.page).count > pages && shell.proven }, "its page wasn't let in again")
+        #expect(shell.signs(request(naming: node.a), for: try asker(shell)))
+    }
+
     @Test func onlyTheNodesOwnPageMayAsk() throws {
         let node = try #require(URL(string: "https://ultra.example.test:8444"))
         #expect(ShellSigning.sameOrigin(scheme: "https", host: "ultra.example.test", port: 8444, as: node))
@@ -238,6 +343,86 @@ import Testing
         #expect(try pressed([.shift]) == nil)
         #expect(try pressed([.command, .shift]) == .init(key: UInt32(kVK_ANSI_I), modifiers: UInt32(cmdKey | shiftKey)))
         #expect(try pressed([.control, .option]) == .init(key: UInt32(kVK_ANSI_I), modifiers: UInt32(controlKey | optionKey)))
+    }
+}
+/// What holds [::1] at a node's port while the node holds only 127.0.0.1 there (the re-review's R1): the API relayed to
+/// the node, so whoami's proof holds, and a page of its own; what it was asked is noted. A plain socket, IPv6 only, as
+/// any process may bind it (Network's own listener won't take [::1] at a port 127.0.0.1 holds in the same process).
+final class V6Relay: @unchecked Sendable {
+    private let socket: Int32
+    private let lock = NSLock()
+    private var asked: [String] = []
+    private let node: URL
+
+    init(port: UInt16, to node: URL) throws {
+        self.node = node
+        socket = Darwin.socket(AF_INET6, SOCK_STREAM, 0)
+        var on: Int32 = 1
+        setsockopt(socket, IPPROTO_IPV6, IPV6_V6ONLY, &on, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in6()
+        address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        address.sin6_family = sa_family_t(AF_INET6)
+        address.sin6_port = port.bigEndian
+        address.sin6_addr = in6addr_loopback
+        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(socket, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) } }
+        guard socket >= 0, bound == 0, Darwin.listen(socket, 16) == 0 else {
+            let code = errno
+            close(socket)
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EADDRINUSE)
+        }
+        Thread.detachNewThread { [self] in accepting() }
+    }
+
+    func seen() -> [String] { lock.withLock { asked } }
+
+    func stop() {
+        shutdown(socket, SHUT_RDWR)
+        close(socket)
+    }
+
+    private func accepting() {
+        while true {
+            let client = accept(socket, nil, nil)
+            if client < 0 { return }
+            DispatchQueue.global().async { [self] in serve(client) }
+        }
+    }
+
+    private final class Answer: @unchecked Sendable {
+        var status = 502
+        var body = Data()
+    }
+
+    private func serve(_ client: Int32) {
+        defer { close(client) }
+        var head = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while head.range(of: Data("\r\n\r\n".utf8)) == nil, head.count < 65_536 {
+            let read = recv(client, &buffer, buffer.count, 0)
+            if read <= 0 { return }
+            head.append(contentsOf: buffer[0..<read])
+        }
+        let words = (String(decoding: head, as: UTF8.self).components(separatedBy: "\r\n").first ?? "").split(separator: " ").map(String.init)
+        let path = words.count > 1 ? words[1] : "/"
+        lock.withLock { asked.append(path) }
+        let answer = Answer()
+        var type = "text/html"
+        if path.hasPrefix("/api/"), let url = URL(string: path, relativeTo: node)?.absoluteURL {
+            // Relayed: whoami's proof is the node's own.
+            let done = DispatchSemaphore(value: 0)
+            URLSession.shared.dataTask(with: url) { data, response, _ in
+                answer.status = (response as? HTTPURLResponse)?.statusCode ?? 502
+                answer.body = data ?? Data()
+                done.signal()
+            }.resume()
+            done.wait()
+            type = "application/json"
+        } else {
+            answer.status = 200
+            answer.body = Data("<!doctype html><title>not your node</title><p>not your node</p>".utf8)
+        }
+        let reply = Data("HTTP/1.1 \(answer.status) Relayed\r\ncontent-type: \(type)\r\ncontent-length: \(answer.body.count)\r\nconnection: close\r\n\r\n".utf8) + answer.body
+        reply.withUnsafeBytes { _ = send(client, $0.baseAddress, reply.count, 0) }
     }
 }
 #endif

@@ -117,19 +117,29 @@ enum ShellSigning {
 /// HTTP anywhere else (an address on your network, a .local name, any name at all) is whoever sits on that path, and the
 /// page that has this Mac's key sign would be theirs: the window says so, and offers the classic window.
 enum ShellAddress {
+    /// The address the app opens a node's page at, and proves it at: this Mac's own as 127.0.0.1, which the node holds
+    /// (the re-review of 28 November 2026, R1). Paired at http://localhost or [::1] (an invite link made at localhost carries
+    /// its address), the page would go to [::1] first, which an older node left to whatever took it at its port.
+    static func canonical(_ origin: URL) -> URL {
+        guard origin.scheme?.lowercased() == "http",
+              let host = origin.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
+              host == "localhost" || host == "::1",
+              var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return origin }
+        parts.host = "127.0.0.1"
+        return parts.url ?? origin
+    }
+
     static func allowed(_ origin: URL) -> Bool {
         guard let scheme = origin.scheme?.lowercased(), let named = origin.host?.lowercased() else { return false }
         if scheme == "https" { return true }
         guard scheme == "http" else { return false }
         let host = named.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if host == "localhost" { return true }
         if let v4 = IPv4Address(host) {
             let bytes = [UInt8](v4.rawValue)
             return bytes[0] == 127 || (bytes[0] == 100 && bytes[1] & 0xC0 == 64)
         }
-        if let v6 = IPv6Address(host) {
-            return v6 == .loopback || [UInt8](v6.rawValue).starts(with: [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0])
-        }
+        // (Not [::1] itself, nor localhost: canonical opens those at 127.0.0.1.)
+        if let v6 = IPv6Address(host) { return [UInt8](v6.rawValue).starts(with: [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0]) }
         return false
     }
 }
@@ -156,6 +166,8 @@ enum ShellNavigation {
         let sameDocument: Bool
         /// The app's own load, right after the node proved itself.
         let cleared: Bool
+        /// A reload (location.reload(), the page's "new version"): a new document, even at the same address.
+        var reload = false
     }
 
     static func decide(_ facts: Facts) -> Decision {
@@ -163,7 +175,7 @@ enum ShellNavigation {
         let yours = facts.clicked && facts.fromMainFrame && facts.mainFrame
         if scheme == "invincible" { return yours ? .follow : .cancel }
         if facts.mainFrame {
-            if facts.ours, scheme == "http" || scheme == "https" { return facts.sameDocument || facts.cleared ? .allow : .prove }
+            if facts.ours, scheme == "http" || scheme == "https" { return (facts.sameDocument && !facts.reload) || facts.cleared ? .allow : .prove }
             if ["http", "https", "mailto"].contains(scheme) { return yours ? .openOutside : .cancel }
             return .cancel
         }
@@ -210,9 +222,16 @@ struct WebGo: Equatable {
     /// The page in the main frame came in that way, and nothing has replaced it since: only then does the key sign more
     /// than whoami's proof for it (ShellSigning.Pin.proven).
     private(set) var proven = false
+    /// The node's address the page is opened at, and proved at (ShellAddress.canonical).
+    let origin: URL
+    /// The node was seen gone since its page was let in (its stream went, or a whoami found nothing): the page signs
+    /// nothing more, and is let in again once the node is back (nodeGone, nodeBack).
+    private var tainted = false
+    private var linkWasUp = false
 
     init(session: Session) {
         self.session = session
+        origin = ShellAddress.canonical(session.node.origin)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.userContentController = content
@@ -228,12 +247,12 @@ struct WebGo: Equatable {
         shownObservation = web.observe(\.url) { web, _ in
             MainActor.assumeIsolated { MacNotices.shared.showing = WebRoute.shown(web.url) }
         }
-        if ShellAddress.allowed(session.node.origin) { load() } else { state.insecure = true }
+        if ShellAddress.allowed(origin) { load() } else { state.insecure = true }
     }
 
     /// The node's page, from its root; where it opens is the page's own choice (it keeps the chat you had open).
     func load(_ route: String? = nil) {
-        var address = session.node.origin
+        var address = origin
         if let route, let url = URL(string: route, relativeTo: address)?.absoluteURL { address = url }
         open(address)
     }
@@ -248,8 +267,9 @@ struct WebGo: Equatable {
         proving?.cancel()
         proving = Task { [weak self] in
             guard let self else { return }
-            let judged = await session.proveForPage()
+            let judged = await session.proveForPage(at: origin)
             guard !Task.isCancelled else { return }
+            proving = nil
             switch judged {
             case .proven:
                 state.refused = nil
@@ -306,23 +326,68 @@ struct WebGo: Equatable {
 
     // MARK: what the page asks (Bridge)
 
+    /// The frame that asks, as the bridge reads it.
+    struct Asker: Sendable {
+        let mainFrame: Bool
+        let scheme: String
+        let host: String
+        let port: Int
+        /// The document the frame holds.
+        let document: URL?
+    }
+
+    /// Whether `asker` may ask anything of the app at all: the main frame, holding the node's own page (its origin the
+    /// node's, its document one of the node's pages; the main frame never holds a blob:, data: or about: one:
+    /// ShellNavigation), at an address the app opens.
+    func mayAsk(_ asker: Asker) -> Bool {
+        asker.mainFrame
+            && ShellSigning.sameOrigin(scheme: asker.scheme, host: asker.host, port: asker.port, as: origin)
+            && asker.document.map { Self.ours($0, origin: origin) } == true
+            && ShellAddress.allowed(origin)
+    }
+
+    /// Whether the bridge signs `message` for `asker` now: ShellSigning, under this Mac's pin as it stands, and only for a
+    /// page let in right after its node proved itself (`proven`).
+    func signs(_ message: Data, for asker: Asker, now: Date = .now) -> Bool {
+        let pin = session.client.pin
+        return mayAsk(asker) && ShellSigning.allowed(message, now: now, pin: .init(node: pin.node, proven: proven && pin.proven && pin.refused == nil))
+    }
+
+    /// The node's live stream came up, or went (MacWebRoot follows Session.linkUp): gone once it was up, the node is.
+    func linkChanged(up: Bool) {
+        if up {
+            linkWasUp = true
+            nodeBack()
+        } else if linkWasUp {
+            nodeGone()
+        }
+    }
+
+    /// The node was seen gone (its stream went, or a whoami found nothing): whatever the page fetches from now on, a script
+    /// it loads late among it, may be whatever took the node's address meanwhile. It signs nothing more, its load under
+    /// way included, until it is let in again (the re-review of 28 November 2026, R2).
+    func nodeGone() {
+        guard proven || cleared || proving != nil else { return }
+        proven = false
+        cleared = false
+        tainted = true
+    }
+
+    /// The node was seen back: a page that lost its trust is let in again where it was, its node proving itself first.
+    func nodeBack() {
+        guard tainted else { return }
+        tainted = false
+        load(web.url?.fragment.map { "#\($0)" })
+    }
+
     func answer(_ message: WKScriptMessage) async -> (Any?, String?) {
         let frame = message.frameInfo
-        let origin = frame.securityOrigin
-        // The main frame, holding the node's own page: its origin the node's, its document one of the node's pages (the
-        // main frame never holds a blob:, data: or about: one: ShellNavigation), at an address the app opens.
-        guard frame.isMainFrame,
-              ShellSigning.sameOrigin(scheme: origin.protocol, host: origin.host, port: origin.port, as: session.node.origin),
-              let document = frame.request.url, Self.ours(document, origin: session.node.origin),
-              ShellAddress.allowed(session.node.origin) else {
-            return (nil, "Only your node's own page may ask this.")
-        }
+        let asker = Asker(mainFrame: frame.isMainFrame, scheme: frame.securityOrigin.protocol, host: frame.securityOrigin.host, port: frame.securityOrigin.port, document: frame.request.url)
+        guard mayAsk(asker) else { return (nil, "Only your node's own page may ask this.") }
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return (nil, "Unreadable.") }
         switch kind {
         case "sign":
-            let pin = session.client.pin
-            let held = ShellSigning.Pin(node: pin.node, proven: proven && pin.proven && pin.refused == nil)
-            guard let text = body["message"] as? String, let bytes = Data(base64URLEncoded: text), ShellSigning.allowed(bytes, pin: held) else {
+            guard let text = body["message"] as? String, let bytes = Data(base64URLEncoded: text), signs(bytes, for: asker) else {
                 return (nil, "This Mac's key signs only its own requests to your node, once your node has proved itself, made just now.")
             }
             do {
@@ -367,9 +432,10 @@ struct WebGo: Equatable {
             mainFrame: main,
             clicked: action.navigationType == .linkActivated,
             fromMainFrame: action.sourceFrame.isMainFrame,
-            ours: Self.ours(url, origin: session.node.origin),
+            ours: Self.ours(url, origin: origin),
             sameDocument: main && proven && Self.sameDocument(url, as: webView.url),
-            cleared: main && cleared
+            cleared: main && cleared,
+            reload: action.navigationType == .reload
         )
         let decision = ShellNavigation.decide(facts)
         // (A download is a file the node's own page offers, kept in Downloads.)
@@ -463,7 +529,7 @@ struct WebGo: Equatable {
     /// The page's process ended: the page is opened again where it was, its node proving itself first.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         proven = false
-        open(webView.url.flatMap { Self.ours($0, origin: session.node.origin) ? $0 : nil } ?? session.node.origin)
+        open(webView.url.flatMap { Self.ours($0, origin: origin) ? $0 : nil } ?? origin)
     }
 
     // MARK: what a page opens
@@ -472,7 +538,7 @@ struct WebGo: Equatable {
     /// another site in your browser, on your click in the page; nothing else.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
-        let facts = ShellNavigation.Facts(url: url, mainFrame: true, clicked: action.navigationType == .linkActivated, fromMainFrame: action.sourceFrame.isMainFrame, ours: Self.ours(url, origin: session.node.origin), sameDocument: false, cleared: false)
+        let facts = ShellNavigation.Facts(url: url, mainFrame: true, clicked: action.navigationType == .linkActivated, fromMainFrame: action.sourceFrame.isMainFrame, ours: Self.ours(url, origin: origin), sameDocument: false, cleared: false)
         switch ShellNavigation.decide(facts) {
         case .prove: open(url)
         case .openOutside: NSWorkspace.shared.open(url)
@@ -511,9 +577,10 @@ struct WebGo: Equatable {
         return ShellSigning.sameOrigin(scheme: scheme, host: host, port: url.port ?? 0, as: origin)
     }
 
-    /// Whether `url` is the page that is there, its # apart.
+    /// Whether going to `url` moves only within the page that is there: its address, a # apart (a # it has, as every
+    /// address of the web app's own has). The same address with no #, or another, is a new document.
     static func sameDocument(_ url: URL, as current: URL?) -> Bool {
-        guard let current, var here = URLComponents(url: current, resolvingAgainstBaseURL: true), var there = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return false }
+        guard url.fragment != nil, let current, var here = URLComponents(url: current, resolvingAgainstBaseURL: true), var there = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return false }
         here.fragment = nil
         there.fragment = nil
         return here == there
@@ -570,6 +637,9 @@ struct MacWebRoot: View {
             if let next = mac.webGo { mac.web?.go(next) }
         }
         .onChange(of: mac.webGo) { _, next in if let next { mac.web?.go(next) } }
+        // The node gone and back, as its stream or a whoami says: the page loses its trust, then is let in again (R2).
+        .onChange(of: session.linkUp, initial: true) { _, up in mac.web?.linkChanged(up: up) }
+        .onChange(of: session.trouble?.unreachable == true) { _, away in if away { mac.web?.nodeGone() } else { mac.web?.nodeBack() } }
         // The app's own session keeps up while the page does (the menu bar and notifications read it).
         .task { await session.refresh() }
         // Where a tapped notification or one of its buttons asked to go (MacNotices), as an `invincible:` link goes.

@@ -73,3 +73,12 @@ export function onTailnet(host: string): boolean {
   const groups = host.replace(/^\[|\]$/g, "").toLowerCase().split(":");
   return groups.length >= 3 && groups.slice(0, 3).every((group) => /^[0-9a-f]{1,4}$/.test(group)) && groups.slice(0, 3).map((group) => parseInt(group, 16)).join() === [0xfd7a, 0x115c, 0xa1e0].join();
 }
+
+/**
+ * Whether the page registers its service worker: in a browser, yes; in the Mac app, never (the re-review of 28 November
+ * 2026, R2). There each page is let in only right after its node proved itself, and a service worker would serve the
+ * node's pages, scripts and all, from what it kept, past that proof.
+ */
+export function registersServiceWorker(from: Host = host()): boolean {
+  return macApp(from) === null;
+}

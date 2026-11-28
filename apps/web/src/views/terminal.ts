@@ -17,6 +17,13 @@ import { h, type Scope } from "../ui/dom.ts";
 
 const TERM_MODULE = "/term.js";
 
+/**
+ * The emulator, fetched now rather than when the first terminal opens: the Mac app asks for it as its page starts, right
+ * after its node proved itself, so the page loads no script later that whatever answered at the node's address meanwhile
+ * could have written (the re-review of 28 November 2026, R2). A module is fetched once a page: the terminal takes it up.
+ */
+export const preloadTerminal = (): void => void import(TERM_MODULE).catch(() => {});
+
 /** Keys a phone's keyboard lacks, as a terminal takes them. */
 const KEYS: { label: string; keys: string; name: string }[] = [
   { label: "esc", keys: "\x1b", name: "Escape" },

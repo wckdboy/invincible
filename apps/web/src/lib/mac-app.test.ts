@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { b64u, fromB64u, utf8 } from "@invincible/core/bytes";
-import { macApp, macForget, macSign, onTailnet } from "./mac-app.ts";
+import { macApp, macForget, macSign, onTailnet, registersServiceWorker } from "./mac-app.ts";
 
 /*
  * The Mac app's bridge (Mac/WebShell.swift): the page there holds no key, the app signs for it. In a browser nothing of
@@ -101,5 +101,14 @@ describe("onTailnet", () => {
   test("Tailscale's own addresses, and nothing else", () => {
     for (const host of ["100.64.0.1", "100.100.12.34", "100.127.255.254", "[fd7a:115c:a1e0::1]", "fd7a:115c:a1e0:ab12:4843:cd96:6258:b240"]) expect(onTailnet(host)).toBe(true);
     for (const host of ["100.63.255.255", "100.128.0.1", "192.168.1.20", "10.0.0.5", "mac-mini.local", "ultra.tail1234.ts.net", "[fd7a:115c:a1e1::1]", "fe80::1", "", "100.64.0.1.example.test", "1000.64.0.1"]) expect(onTailnet(host)).toBe(false);
+  });
+});
+
+describe("registersServiceWorker", () => {
+  // In the Mac app the page registers no service worker (the re-review of 28 November 2026, R2): one would serve the
+  // node's pages, scripts and all, from what it kept, past the proof the app asks before each page.
+  test("in a browser, yes; in the Mac app, no", () => {
+    expect(registersServiceWorker({})).toBe(true);
+    expect(registersServiceWorker({ __invincibleMac: said, webkit: { messageHandlers: { invincibleMac: bridge(() => null) } } })).toBe(false);
   });
 });

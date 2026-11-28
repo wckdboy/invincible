@@ -1,7 +1,7 @@
 import { ApiError, apiFor, provenWhoami, setUnauthorizedHandler } from "./api.ts";
 import { errorMessage } from "./context.ts";
 import { type BrowserIdentity, createIdentity, KeyStoreUnavailable, loadIdentity } from "./identity.ts";
-import { macApp, onTailnet } from "./lib/mac-app.ts";
+import { macApp, onTailnet, registersServiceWorker } from "./lib/mac-app.ts";
 import { syncThemeColor } from "./prefs.ts";
 import { renderClockSkew, renderInsecure, renderKeyStoreUnavailable, renderNotYourNode, renderPairFailed, renderRevoked, renderUnreachable, renderWelcome } from "./screens.ts";
 import { openLink } from "./live.ts";
@@ -11,6 +11,7 @@ import { toast } from "./ui/toast.ts";
 import { handShared } from "./views/chat.ts";
 import { isShare, readShare } from "./lib/share.ts";
 import { syncPush, takeDownWithdrawn } from "./views/notifications.ts";
+import { preloadTerminal } from "./views/terminal.ts";
 
 /*
  * Boot: secure context → device key → (pairing | welcome | the app).
@@ -32,7 +33,8 @@ function init(): void {
   document.addEventListener("touchstart", () => {}, { passive: true });
   syncThemeColor();
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncThemeColor);
-  if (!("serviceWorker" in navigator) || !isSecureContext) return;
+  // (Not in the Mac app, where each page is let in only right after its node proved itself: lib/mac-app.ts.)
+  if (!("serviceWorker" in navigator) || !isSecureContext || !registersServiceWorker()) return;
   let offered = false;
   navigator.serviceWorker.addEventListener("message", (event: MessageEvent) => {
     if (offered || (event.data as { type?: string } | null)?.type !== "invincible:updated") return;
@@ -63,6 +65,8 @@ async function boot(): Promise<void> {
     renderInsecure(root);
     return;
   }
+  // In the Mac app, the terminal's emulator now, right after the node proved itself, rather than when a terminal opens.
+  if (macApp()) preloadTerminal();
 
   let identity: BrowserIdentity | null;
   try {
