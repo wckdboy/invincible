@@ -4050,7 +4050,7 @@
         "id": "fay",
         "line": "Failed: “The fail task” · The gate needs a Postgres this VM doesn't have.",
         "plain": "Couldn't finish “The fail task”",
-        "needs": true,
+        "needs": false,
         "expression": "idle",
         "state": "failed"
       },
@@ -4082,7 +4082,7 @@
         "id": "jo",
         "line": "Couldn't reply · Model unavailable",
         "plain": "Couldn't reply",
-        "needs": true,
+        "needs": false,
         "expression": "idle",
         "state": "failed"
       },
@@ -4147,7 +4147,7 @@
       {
         "key": "person:jo",
         "at": 1763199880000,
-        "count": 1
+        "count": 0
       },
       {
         "key": "person:ada",
@@ -4167,7 +4167,7 @@
       {
         "key": "person:fay",
         "at": 1763199700000,
-        "count": 1
+        "count": 0
       },
       {
         "key": "person:gus",
@@ -4956,7 +4956,7 @@
         "kind": "agent",
         "line": "Failed: “The fell task”",
         "plain": "Couldn't finish “The fell task”",
-        "needs": true,
+        "needs": false,
         "unread": true,
         "state": "failed"
       },
@@ -5008,7 +5008,7 @@
       {
         "key": "person:fin",
         "at": 1763199700000,
-        "count": 1
+        "count": 0
       },
       {
         "key": "room:forge",
@@ -5512,19 +5512,19 @@
         "id": "failed",
         "line": "Failed: “The failed1 task” · No Postgres here.",
         "plain": "Couldn't finish “The failed1 task”",
-        "needs": true
+        "needs": false
       },
       {
         "id": "gave",
         "line": "Failed: “The gave1 task” · gave up",
         "plain": "Couldn't finish “The gave1 task”",
-        "needs": true
+        "needs": false
       },
       {
         "id": "unsure",
         "line": "Failed: “The unsure1 task” · not verified",
         "plain": "Couldn't finish “The unsure1 task”",
-        "needs": true
+        "needs": false
       },
       {
         "id": "cut",
@@ -5536,7 +5536,7 @@
         "id": "broken",
         "line": "Cy couldn't reply · Model unavailable",
         "plain": "Cy couldn't reply",
-        "needs": true
+        "needs": false
       },
       {
         "id": "chatter",
@@ -5592,17 +5592,17 @@
       {
         "key": "room:failed",
         "at": 1763199760000,
-        "count": 1
+        "count": 0
       },
       {
         "key": "room:gave",
         "at": 1763199760000,
-        "count": 1
+        "count": 0
       },
       {
         "key": "room:unsure",
         "at": 1763199760000,
-        "count": 1
+        "count": 0
       },
       {
         "key": "room:cut",
@@ -5612,7 +5612,7 @@
       {
         "key": "room:broken",
         "at": 1763199640000,
-        "count": 1
+        "count": 0
       },
       {
         "key": "room:chatter",

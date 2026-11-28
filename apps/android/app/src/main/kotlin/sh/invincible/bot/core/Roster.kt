@@ -273,7 +273,9 @@ object Roster {
         }
         if (jobs.any { it.status == "running" }) return say("Writing a reply", false, AgentState.WORKING)
         val latest = latestOf(jobs)
-        trouble(latest, null)?.let { return say(it, true, if (latest!!.status == "interrupted") AgentState.NEEDS else AgentState.FAILED, troublePlain(latest, null)!!) }
+        // (Work the node cut short waits on you to look at it before it resumes. Work that failed is news, never what waits
+        // on you: your agent retries its own and its agents', and it is new to you until you've seen it; lib/roster.ts.)
+        trouble(latest, null)?.let { val cut = latest!!.status == "interrupted"; return say(it, cut, if (cut) AgentState.NEEDS else AgentState.FAILED, troublePlain(latest, null)!!) }
         val waiting = waitingIn(jobs)
         val held = if (!person.enabled) "Paused" else if (person.turnsToday >= person.dailyTurns) "Daily allowance spent" else null
         if (held != null) return say(if (waiting > 0) "$held · $waiting waiting" else held, waiting > 0, if (!person.enabled) AgentState.PAUSED else if (waiting > 0) AgentState.NEEDS else AgentState.RESTING, if (!person.enabled) "Paused" else "Done for today")
@@ -300,7 +302,7 @@ object Roster {
         if (writing.isNotEmpty()) return say("${writing.joinToString(", ") { named(s, it.who) }} ${if (writing.size > 1) "are" else "is"} writing")
         val latest = latestOf(jobs)
         val who = latest?.takeIf { !it.task }?.let { named(s, it.who) }
-        trouble(latest, who)?.let { return say(it, true, troublePlain(latest, who)!!) }
+        trouble(latest, who)?.let { return say(it, latest!!.status == "interrupted", troublePlain(latest, who)!!) }
         val waiting = waitingIn(jobs)
         if (room.paused) return say(if (waiting > 0) "Paused · $waiting waiting" else "Paused", waiting > 0, "Paused")
         return say(room.members.joinToString(", ") { named(s, it) })

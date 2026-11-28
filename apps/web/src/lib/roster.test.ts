@@ -41,11 +41,15 @@ describe("the roster: each agent, then each room", () => {
   });
 
   test("a latest task that failed or was interrupted marks the row, with what it said", () => {
-    expect(ada({ tasks: [task("ada", "failed", { error: "gave-up\nmore" })] })).toMatchObject({ line: "Failed: “Fix the importer” · gave up", needs: true });
+    // A failure is news, never what waits on you: your agent retries its own work and its agents', and you need only know it
+    // happened (the lead's word, 28 November 2026). New to you until you've seen its chat, as an email is unread.
+    expect(ada({ tasks: [task("ada", "failed", { error: "gave-up\nmore" })] })).toMatchObject({ line: "Failed: “Fix the importer” · gave up", needs: false });
+    expect(ada({ tasks: [task("ada", "failed", { updatedAt: 20 })], seen: { "agent:ada": 10 } })).toMatchObject({ needs: false, unread: true });
+    expect(ada({ tasks: [task("ada", "failed", { updatedAt: 20 })], seen: { "agent:ada": 30 } })).toMatchObject({ needs: false, unread: false });
     expect(ada({ tasks: [task("ada", "failed")] }).line).toBe("Failed: “Fix the importer”");
     expect(ada({ tasks: [task("ada", "interrupted")] })).toMatchObject({ line: "Interrupted: “Fix the importer” · review it before resuming", needs: true });
-    // A reply that failed needs you too: nothing was said.
-    expect(ada({ deliveries: [delivery("ada", "failed", { error: "no model answers as engineer" })] })).toMatchObject({ line: "Couldn't reply · no model answers as engineer", needs: true });
+    // A reply that failed is news too; work the node cut short waits on you to look at it before it resumes.
+    expect(ada({ deliveries: [delivery("ada", "failed", { error: "no model answers as engineer" })] })).toMatchObject({ line: "Couldn't reply · no model answers as engineer", needs: false });
   });
 
   test("the mark is for the latest work only: given again, or done since, it is gone", () => {
@@ -179,8 +183,9 @@ describe("a room's row", () => {
     expect(forge({}, { said: new Map([["forge", { speaker: "lin", speakerName: "Lin", text: "I take the app.", createdAt: 50 }]]) }).line).toBe("Lin: I take the app.");
   });
 
-  test("is marked when its latest work failed or was interrupted, or when it is paused with work waiting", () => {
+  test("is marked when its latest work was interrupted, or when it is paused with work waiting; a failure is news, not marked", () => {
     expect(forge({ tasks: [task("ada", "interrupted", { room: "forge" })] })).toMatchObject({ line: "Interrupted: “Fix the importer” · review it before resuming", needs: true });
+    expect(forge({ tasks: [task("ada", "failed", { room: "forge" })] })).toMatchObject({ line: "Failed: “Fix the importer”", needs: false });
     expect(forge({ rooms: [room("forge", [], { paused: true })] })).toMatchObject({ line: "Paused", needs: false });
     expect(forge({ rooms: [room("forge", [], { paused: true })], tasks: [task("ada", "queued", { room: "forge" })] })).toMatchObject({ line: "Paused · 1 waiting", needs: true });
     expect(forge({ tasks: [task("ada", "running", { room: "forge" }), task("lin", "proposed", { room: "forge", proposedBy: "lin", title: "Ship it" })] })).toMatchObject({ line: "Lin proposes “Ship it”", needs: true });
@@ -249,7 +254,8 @@ describe("the list that is home on a phone: every agent and room, the latest fir
       {
         agents: [person("ada"), person("bo"), person("cy")],
         rooms: [room("dm-ada", ["ada"]), room("dm-bo", ["bo"]), room("dm-cy", ["cy"])],
-        tasks: [task("ada", "proposed", { id: "task-adaproposed1" }), task("bo", "failed", { error: "gave-up" })],
+        // (Work cut short is what only you can move on; a failure is news, counted nowhere.)
+        tasks: [task("ada", "proposed", { id: "task-adaproposed1" }), task("bo", "interrupted"), task("cy", "failed", { error: "gave-up" })],
       },
       { asks },
     );
@@ -320,7 +326,7 @@ describe("a row's plain line, as a phone's list says it (phone-gaps: what was la
   });
 
   test("how its work ended, said as it is, never as a label", () => {
-    expect(ada({ tasks: [task("ada", "failed", { error: "gave-up" })] })).toMatchObject({ plain: "Couldn't finish “Fix the importer”", needs: true });
+    expect(ada({ tasks: [task("ada", "failed", { error: "gave-up" })] })).toMatchObject({ plain: "Couldn't finish “Fix the importer”", needs: false });
     expect(ada({ tasks: [task("ada", "interrupted")] }).plain).toBe("Stopped partway through “Fix the importer”");
     expect(ada({ deliveries: [delivery("ada", "failed", { error: "no model answers as engineer" })] }).plain).toBe("Couldn't reply");
     expect(ada({ tasks: [task("ada", "done")] }).plain).toBe("Finished “Fix the importer”");

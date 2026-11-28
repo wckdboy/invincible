@@ -40,7 +40,9 @@ export interface RosterRow {
    * was last said, or what it is doing, never a status label ("Failed:", "Proposes", a step's raw line); what waits on
    * you as it would ask it. The row's dot says it needs you, never a colour or a count. */
   plain: string;
-  /** Only you can move this on: a failure to read, an approval to give, work waiting on a pause. */
+  /** Only you can move this on: an approval to give, a proposal, work the node cut short to look at, work waiting on a
+   * pause. A failure is news, never this (your agent retries its own work and its agents'): new to you, `unread`, until
+   * you've seen it (the lead's word of 28 November 2026). */
   needs: boolean;
   /** Something ended there since you last looked, on any device (a reply, a task's end): new to you until you open it. */
   unread: boolean;
@@ -168,8 +170,10 @@ function agentRow(person: Agent, input: RosterInput): RosterRow {
   if (jobs.some((job) => job.status === "running")) return say("Writing a reply", false, "working");
   const latest = latestOf(jobs);
   const wrong = trouble(latest, null);
-  // (Work the node cut short is yours to look at before it resumes; work that failed is a failure.)
-  if (wrong) return say(wrong, true, latest!.status === "interrupted" ? "needs" : "failed", troublePlain(latest, null)!);
+  // (Work the node cut short waits on you to look at it before it resumes. Work that failed is a failure, and news, never
+  // what waits on you: it is new to you until you've seen it, as what ended is.)
+  const cut = latest?.status === "interrupted";
+  if (wrong) return say(wrong, cut, cut ? "needs" : "failed", troublePlain(latest, null)!);
   const waiting = waitingIn(jobs);
   const held = !person.enabled ? "Paused" : person.turnsToday >= person.dailyTurns ? "Daily allowance spent" : null;
   // Paused is yours to lift; a spent allowance renews by itself, and needs you only while work waits on it.
@@ -205,7 +209,7 @@ function roomRow(room: TeamRoom, input: RosterInput): RosterRow {
   if (writing.length) return say(`${writing.map((delivery) => nameOf(delivery.agent)).join(", ")} ${writing.length > 1 ? "are" : "is"} writing`);
   const latest = latestOf(jobs);
   const wrong = trouble(latest, latest && !latest.task ? nameOf(latest.agent) : null);
-  if (wrong) return say(wrong, true, troublePlain(latest, latest && !latest.task ? nameOf(latest.agent) : null)!);
+  if (wrong) return say(wrong, latest!.status === "interrupted", troublePlain(latest, latest && !latest.task ? nameOf(latest.agent) : null)!);
   const waiting = waitingIn(jobs);
   if (room.paused) return say(waiting ? `Paused · ${waiting} waiting` : "Paused", waiting > 0, "Paused");
   const said = lastSaid(room, input);
