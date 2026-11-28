@@ -9,10 +9,13 @@ import type { AnyScope, WhoAmI } from "./types.ts";
 import { button, dot, kbd, retryFailed } from "./ui/controls.ts";
 import { openSheet } from "./ui/dialog.ts";
 import { h, isMac, isTyping, replace, Scope, LIST_WIDTH, TABLET_WIDTH } from "./ui/dom.ts";
-import { icon } from "./ui/icons.ts";
+import { icon, type IconName } from "./ui/icons.ts";
 import { appMark, agentFace, orb } from "./ui/orb.ts";
+import { guardianMark } from "./ui/glass.ts";
+import { agentMark } from "./ui/mark.ts";
 import { agentOfCaller } from "./lib/roster.ts";
-import { type Command, isPaletteOpen, openPalette } from "./ui/palette.ts";
+import { type Findable, listFinds } from "./lib/find.ts";
+import { type Command, isPaletteOpen, openPalette, type PaletteSource } from "./ui/palette.ts";
 import { toast } from "./ui/toast.ts";
 import { activityView } from "./views/activity.ts";
 import { artifactsView } from "./views/artifacts.ts";
@@ -53,7 +56,7 @@ import { deskNav, deskThreadRows } from "./views/desk-nav.ts";
 import { taskView } from "./views/task.ts";
 import { giveToAgents, openDirect } from "./views/team-forms.ts";
 import { viewKey } from "./views/view-keys.ts";
-import { tableOf } from "./views/roster.ts";
+import { homeTimes, tableOf } from "./views/roster.ts";
 import { teamLocation } from "./lib/team.ts";
 import { openAddKey, vaultView } from "./views/vault.ts";
 import { seatsView } from "./views/seats.ts";
@@ -160,10 +163,14 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
       if (location.hash === hash) render();
       else location.hash = hash;
     },
-    palette: (query, from, at) => {
+    palette: (query, from) => {
       // Your chats and projects, so the palette can find them by name.
       chatsForPalette(base.api, { chat: can("chat"), read: can("mind:read") });
-      openPalette(paletteSource, query, from, at);
+      openPalette(paletteSource, query, from);
+    },
+    search: (from) => {
+      chatsForPalette(base.api, { chat: can("chat"), read: can("mind:read") });
+      openPalette(findSource, "", from, "bottom");
     },
   };
 
@@ -525,6 +532,48 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
       if (can("mind:read")) out.push({ id: "q-memory", label: `Search memory for “${query}”`, group: "Search", icon: "memory", run: () => ctx.navigate("memory", { query }) });
       if (can("chat")) out.push({ id: "q-chat", label: `Ask your agent: “${query}”`, group: "Search", icon: "mark", run: () => ctx.navigate("chat", { query }) });
       return out;
+    },
+  };
+
+  // ---------- the list's search (its pill, at a phone's and a tablet's list's bottom) ----------
+  // The iPhone's (lib/find.ts; the lead's word of 28 November 2026): nothing before a word is typed; then your agent and the
+  // agents, the rooms, your chats and the pages, each by its words, the rows with their faces and lines as the list shows
+  // them. ⌘K keeps the palette's everything.
+  const findSource: PaletteSource = {
+    commands: () => [],
+    find(query: string): Command[] {
+      const table = can("chat") ? tableOf(ctx) : null;
+      const [primary, ...seats] = table?.seats ?? [];
+      const times = homeTimes(ctx);
+      const latestFirst = (a: { key: string }, b: { key: string }) => (times.get(b.key) ?? 0) - (times.get(a.key) ?? 0);
+      const rows: (Findable & { key: string; face: () => Element; run: () => void })[] = [
+        ...(primary ? [{ kind: "primary" as const, key: "primary", name: "Your agent", line: primary.line, face: () => guardianMark({ size: 32 }), run: () => ctx.navigate("chat") }] : []),
+        ...seats
+          .map((seat) => ({
+            kind: "agent" as const,
+            key: `person:${seat.id}`,
+            name: seat.name,
+            line: seat.row?.plain ?? seat.line,
+            face: () => agentMark({ id: seat.id, profile: seat.row?.avatar, size: 32 }),
+            run: () => (seat.room ? ctx.navigate("team", { room: seat.room }) : void openDirect(ctx, { id: seat.id })),
+          }))
+          .sort(latestFirst),
+        ...(table?.rooms ?? [])
+          .map((room) => ({ kind: "room" as const, key: `room:${room.id}`, name: room.name, line: room.plain, face: () => h("span", { class: "roster-room-face" }, icon("agents", { size: 16 })), run: () => ctx.navigate("team", { room: room.id }) }))
+          .sort(latestFirst),
+      ];
+      const { chats, projects } = chatsForPalette(base.api, { chat: can("chat"), read: can("mind:read") });
+      const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
+      // (Your agent's page is its row, above.)
+      const pages = goToOf(visible).filter((spec) => spec.id !== "chat");
+      const found = listFinds(query, { rows, chats, pages, projectName });
+      const row = (group: string, fallback: IconName) => (r: (typeof rows)[number]): Command => ({ id: r.key, label: r.name, detail: r.line, group, icon: fallback, face: r.face, run: r.run });
+      return [
+        ...found.agents.map(row("Agents", "user")),
+        ...found.rooms.map(row("Rooms", "agents")),
+        ...found.chats.map((c): Command => ({ id: `chat:${c.id}`, label: c.title, group: "Chats", icon: c.pinned ? "pin" : "chat", hint: c.project ? projectName(c.project) : undefined, run: () => ctx.navigate("chat", { conversation: c.id }) })),
+        ...found.pages.map((spec): Command => ({ id: `go:${spec.id}`, label: spec.label, group: "Pages", icon: spec.icon, run: () => ctx.navigate(spec.id) })),
+      ];
     },
   };
 

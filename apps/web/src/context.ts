@@ -91,9 +91,10 @@ export interface Ctx {
   navigate(route: Route, opts?: NavigateOptions): void;
   live: Live;
   /** Opens the command palette, optionally with a query; given the button pressed for it, on a phone it grows out of it. */
-  /** `from`: the button it grows out of; `at` "bottom": its field at the screen's bottom, above the keyboard (a list's
-   * search, within a thumb's reach). */
-  palette(query?: string, from?: Element, at?: "bottom"): void;
+  palette(query?: string, from?: Element): void;
+  /** Opens the list's search (lib/find.ts: the iPhone's, nothing before a word is typed, then agents, rooms, chats and
+   * pages by their words), its field at the screen's bottom above the keyboard, within a thumb's reach; `from`: the pill. */
+  search(from?: Element): void;
 }
 
 export interface ViewArgs {

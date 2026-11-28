@@ -1138,13 +1138,32 @@
       /* From a list's search, up to 1023 px: at the bottom, its field there above the keyboard (--keyboard, palette.ts) and
          what it finds above the field, where the pill it grew from was. */
       @media (max-width: 1023px) {
+        /* (Its field as tall as the bar it opens from, + and all, so nothing of that bar, or of a phone's composer under it,
+           shows round its edge.) */
         dialog.palette.at-bottom {
-          --field-h: 48px; margin: auto auto calc(var(--keyboard, 0px) + var(--safe-bottom) + var(--sp-3)); width: calc(100vw - 2 * var(--sp-3)); max-width: 620px;
+          --field-h: 56px; margin: auto auto calc(var(--keyboard, 0px) + var(--safe-bottom) + var(--sp-3)); width: calc(100vw - 2 * var(--sp-3)); max-width: 620px;
           max-height: min(70dvh, var(--room, 70dvh)); flex-direction: column-reverse;
         }
-        dialog.palette.at-bottom .palette-input { height: var(--field-h); border-bottom: 0; border-top: 1px solid var(--border); }
+        /* (Its field at the bottom edge: no ink rule there, which drew a dark strip along the edge; the rule between it and
+           what it finds is the list's, gone with the list while nothing is typed.) */
+        dialog.palette.at-bottom .palette-input { height: var(--field-h); border-bottom: 0; }
+        dialog.palette.at-bottom .palette-input:focus-within { box-shadow: none; }
+        dialog.palette.at-bottom .palette-list { border-bottom: 1px solid var(--border); }
+        dialog.palette.at-bottom .palette-list:empty { display: none; }
         dialog.palette.at-bottom .palette-foot { display: none; }
       }
+      /* A tablet's: over the sidebar's bar it came from, as wide as the sidebar, what it finds above it there. */
+      @media (min-width: 768px) and (max-width: 1023px) {
+        dialog.palette.at-bottom { margin-left: calc(var(--safe-left) + var(--sp-3)); margin-right: auto; width: calc(var(--sidebar-w) - 2 * var(--sp-3)); }
+      }
+      /* The list's search (lib/find.ts): its rows as the list's, a face, the name and its line; its groups' names as words. */
+      dialog.palette.find .palette-group { font-size: var(--fs-13); font-weight: 600; text-transform: none; letter-spacing: 0; }
+      dialog.palette.find .palette-item { height: auto; min-height: 52px; padding-block: 6px; }
+      .palette-item .pl-face { flex: none; display: grid; place-items: center; width: 32px; height: 32px; }
+      .palette-item .pl-face > .roster-room-face { width: 32px; height: 32px; }
+      .palette-item .pl-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+      .palette-item .pl-text > .pl-label { flex: none; }
+      .palette-item .pl-detail { font-size: var(--fs-13); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .palette-input { display: flex; flex: none; align-items: center; gap: 10px; padding: 0 var(--sp-4); height: 54px; border-bottom: 1px solid var(--border); }
       .palette-input input { flex: 1; min-width: 0; border: 0; outline: none; background: none; font-size: var(--fs-16); }
       /* The field is focused whenever the palette is open: an ink rule under it says so. */

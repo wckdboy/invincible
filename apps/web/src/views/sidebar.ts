@@ -338,15 +338,15 @@ export function openRoster(ctx: Ctx): void {
 
 /**
  * A phone's and a tablet's list: search and + at its bottom, within a thumb's reach (the owner's word of 28 November
- * 2026; I10's iPhone and iPad the same). Search is a pill that opens the palette with its field at the bottom, above the
- * keyboard; + is round, at the right, and offers a new chat, and where this device may make them a new agent and a new
- * room. After the list in the page, so the keys reach the rows first, then search, then +.
+ * 2026; I10's iPhone and iPad the same). Search is a pill that opens the list's search (the iPhone's, lib/find.ts) with
+ * its field at the bottom, above the keyboard; + is round, at the right, and offers a new chat, and where this device may
+ * make them a new agent and a new room. After the list in the page, so the keys reach the rows first, then search, then +.
  */
 function listActions(ctx: Ctx, picked: () => void): HTMLElement {
-  const search = h("button", { class: "list-search", type: "button", title: "Search and commands" }, icon("search", { size: 18 }), h("span", {}, "Search"));
+  const search = h("button", { class: "list-search", type: "button", title: "Search agents, rooms and chats" }, icon("search", { size: 18 }), h("span", {}, "Search"));
   search.addEventListener("click", () => {
     picked();
-    ctx.palette(undefined, search, "bottom");
+    ctx.search(search);
   });
   const editing = ctx.can("fleet:admin");
   const plus = selector({

@@ -7,6 +7,8 @@ import { icon, type IconName } from "./icons.ts";
  * and everything you can do. A combobox + listbox, fully keyboard-driven;
  * opens instantly (it is used often, so it barely animates). On a phone it is
  * the top bar's search: opened from the button there, it grows out of it.
+ * From a list's search pill it is that search instead (a source's find,
+ * lib/find.ts): agents, rooms, chats and pages by their words, at the bottom.
  */
 
 export interface Command {
@@ -17,6 +19,10 @@ export interface Command {
   keywords?: string[];
   /** Shortcut hint shown on the right, e.g. "G C". */
   hint?: string;
+  /** What leads it in place of its icon: a face (an agent's glass, your agent's mark, a room's). */
+  face?: () => Element;
+  /** A second line under its name, muted: a row's line, as the list shows it. */
+  detail?: string;
   run(): void;
 }
 
@@ -24,6 +30,9 @@ export interface PaletteSource {
   commands(): Command[];
   /** Extra items computed from the query, e.g. "Search memory for …". */
   dynamic?(query: string): Command[];
+  /** The list's search in place of the commands (lib/find.ts): what it finds for what is typed, in its order under its
+   * groups' names, nothing fuzzy, and nothing at all before a word is typed. */
+  find?(query: string): Command[];
 }
 
 let openDialog: HTMLDialogElement | null = null;
@@ -55,14 +64,15 @@ export function openPalette(source: PaletteSource, initialQuery = "", from?: Ele
   }
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const listId = nextId("palette-list");
+  const finding = Boolean(source.find);
   const input = h("input", {
     type: "text",
     role: "combobox",
     "aria-expanded": "true",
     "aria-controls": listId,
     "aria-autocomplete": "list",
-    "aria-label": "Search commands and pages",
-    placeholder: "Search or jump to…",
+    "aria-label": finding ? "Search agents, rooms and chats" : "Search commands and pages",
+    placeholder: finding ? "Search" : "Search or jump to…",
     autocomplete: "off",
     autocorrect: "off",
     spellcheck: "false",
@@ -76,7 +86,7 @@ export function openPalette(source: PaletteSource, initialQuery = "", from?: Ele
   const dialog = h(
     "dialog",
     // (At the bottom, from a list's search: its field there, over the list it finds, above the keyboard.)
-    { class: `palette${at === "bottom" ? " at-bottom" : ""}`, "aria-label": "Command palette" },
+    { class: `palette${at === "bottom" ? " at-bottom" : ""}${finding ? " find" : ""}`, "aria-label": finding ? "Search" : "Command palette" },
     field,
     list,
     h(
@@ -132,24 +142,29 @@ export function openPalette(source: PaletteSource, initialQuery = "", from?: Ele
 
   function render(): void {
     const query = input.value;
-    const ranked = rank(query, source.commands());
-    const extra = query.trim() ? (source.dynamic?.(query.trim()) ?? []) : [];
-    const results = [...ranked.map((r) => ({ command: r.item, indices: r.match.indices })), ...extra.map((command) => ({ command, indices: [] as number[] }))];
+    const results = source.find
+      ? source.find(query).map((command) => ({ command, indices: [] as number[] }))
+      : [
+          ...rank(query, source.commands()).map((r) => ({ command: r.item, indices: r.match.indices })),
+          ...(query.trim() ? (source.dynamic?.(query.trim()) ?? []) : []).map((command) => ({ command, indices: [] as number[] })),
+        ];
     items = [];
     const nodes: HTMLElement[] = [];
     let group = "";
-    // Without a query, keep the curated grouping; with one, a flat best-first list.
-    const grouped = !query.trim();
+    // Without a query, keep the curated grouping; with one, a flat best-first list. (The list's search keeps its groups:
+    // they are its order, agents, rooms, chats and pages.)
+    const grouped = finding || !query.trim();
     for (const { command, indices } of results) {
       if (grouped && command.group !== group) {
         group = command.group;
         nodes.push(h("div", { class: "palette-group", role: "presentation" }, group));
       }
+      const label = labelWithMatches(command.label, indices);
       const el = h(
         "div",
         { class: "palette-item", role: "option", id: nextId("pl"), "aria-selected": "false" },
-        icon(command.icon, { size: 16 }),
-        labelWithMatches(command.label, indices),
+        command.face ? h("span", { class: "pl-face" }, command.face()) : icon(command.icon, { size: 16 }),
+        command.detail ? h("span", { class: "pl-text" }, label, h("span", { class: "pl-detail" }, command.detail)) : label,
         command.hint ? h("span", { class: "pl-hint" }, command.hint) : null,
       );
       const index = items.length;
@@ -158,9 +173,11 @@ export function openPalette(source: PaletteSource, initialQuery = "", from?: Ele
       items.push({ command, el });
       nodes.push(el);
     }
-    if (!items.length) nodes.push(h("div", { class: "empty compact" }, h("p", {}, "Nothing matches. Try another word.")));
+    // (The list's search shows nothing before a word is typed, and then says only that nothing holds it, as the iPhone's.)
+    const typed = query.trim();
+    if (!items.length && (typed || !finding)) nodes.push(h("div", { class: "empty compact" }, h("p", {}, finding ? `Nothing says “${typed}”.` : "Nothing matches. Try another word.")));
     replace(list, ...nodes);
-    status.textContent = `${items.length} result${items.length === 1 ? "" : "s"}`;
+    status.textContent = finding && !typed ? "" : `${items.length} result${items.length === 1 ? "" : "s"}`;
     select(0);
   }
 

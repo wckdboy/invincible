@@ -1421,6 +1421,17 @@ try {
       { name: "sheet-roster", hash: "#/chat", open: [press("Your agents")], wait: "dialog.sheet.drawer[open] .roster-row" },
       // A list's search, from its pill at the bottom (a phone's in its drawer): the palette at the bottom, its field there.
       { name: "sheet-search", hash: "#/chat", open: [`(() => { const drawer = [...document.querySelectorAll('[aria-label="Your agents"]')].find((one) => one.getClientRects().length); drawer?.click(); })()`, press("Search")], wait: "dialog.palette.at-bottom[open]" },
+      // (And a word typed in it: what it finds, the agents, the rooms, the chats and the pages that hold it.)
+      {
+        name: "sheet-search-typed",
+        hash: "#/chat",
+        open: [
+          `(() => { const drawer = [...document.querySelectorAll('[aria-label="Your agents"]')].find((one) => one.getClientRects().length); drawer?.click(); })()`,
+          press("Search"),
+          `(() => { const field = document.querySelector("dialog.palette[open] input"); field.value = "sync"; field.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+        ],
+        wait: "dialog.palette.at-bottom[open] .palette-item",
+      },
       { name: "sheet-shortcuts", hash: "#/overview", open: [key("?")] },
       // (In the Mac app's window: the keys a browser keeps for itself are the app's there.)
       { name: "mac-sheet-shortcuts", hash: "#/overview", open: [`document.documentElement.dataset.shell = "mac"`, key("?")] },
