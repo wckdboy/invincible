@@ -187,6 +187,50 @@ private func changedAt(_ at: String, _ topics: String...) -> LiveEvent { .change
 
 @MainActor
 @Suite struct LiveLinkTests {
+    // The Mac window's page loses its trust the moment a stream that said hello ends (the Mac shell's third check of 28
+    // November 2026, N2): told at once, however it ends, and never of one that never said hello.
+    @Test func aStreamThatSaidHelloTellsOfItsEndAtOnceHoweverItEnds() async {
+        let clock = HeldClock()
+        let streams = HeldStreams()
+        final class Told: @unchecked Sendable { var lines: [String] = [] }
+        let told = Told()
+        let link = LiveLink(open: { since, alive, event, ended in streams.open(since: since, alive: alive, event: event, ended: ended) }, refused: { $0 is Refused }, clock: clock.clock)
+        link.attach(.init(up: { _, _, _ in told.lines.append("up") }, changed: { _ in }, down: { told.lines.append("down") }, ended: { told.lines.append("ended") }))
+        /// The next one opened, saying hello; what was told before it, forgotten.
+        func reopened() async {
+            let before = streams.opened.count
+            while streams.opened.count == before { await clock.advance(500) }
+            streams.last.push(hello("fleet"))
+            told.lines.removeAll()
+        }
+        link.start()
+        streams.last.fail(Unreachable())
+        await clock.flush()
+        #expect(!told.lines.contains("ended"), "an end was told of a stream that never said hello")
+        // Its node closed it, it failed, its node said bye: each told as it happens, before any time passes.
+        await reopened()
+        streams.last.end()
+        #expect(told.lines == ["ended"])
+        await reopened()
+        streams.last.fail(Unreachable())
+        #expect(told.lines == ["ended"])
+        await reopened()
+        streams.last.push(.bye("restarting"))
+        #expect(told.lines == ["ended"])
+        // It went quiet: told as it is closed for that.
+        await reopened()
+        await clock.advance(link.silent + 100)
+        #expect(told.lines.first == "ended")
+        // Renewed for a network that changed, and stopped here.
+        await reopened()
+        link.renew()
+        #expect(told.lines == ["ended"])
+        streams.last.push(hello("fleet"))
+        told.lines.removeAll()
+        link.stop()
+        #expect(told.lines == ["ended"])
+    }
+
     @Test func itsHelloSaysWhatItTellsOfAndEachChangeAfterIsPassedOn() async {
         let (clock, streams, told, link) = link()
         link.start()

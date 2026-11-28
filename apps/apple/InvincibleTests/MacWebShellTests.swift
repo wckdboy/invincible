@@ -287,22 +287,150 @@ import Testing
 
     // R2 of the re-review: a page let in once was trusted for its whole life, though what it fetches later (a script it
     // loads lazily) could come from whatever holds the node's port while the node is gone.
-    @Test func aNodeSeenGoneTakesThePagesTrustAwayUntilItsPageIsLetInAgain() async throws {
+    @Test func aNodeSeenGoneTakesThePagesTrustAwayUntilItsNodeProvesItselfAgain() async throws {
         let node = try await LocalNode(.a)
         defer { node.stop() }
         let tag = "sh.invincible.bot.tests.shell.gone"
         defer { try? DeviceKey.delete(tag: tag) }
         let shell = try shell(at: node, pinned: node.a, tag: tag)
         #expect(await eventually(10) { shell.proven }, "its page was never let in")
-        shell.linkChanged(up: true)
-        let pages = node.seen().filter(Self.page).count
-        shell.linkChanged(up: false)
+        shell.nodeGone()
         #expect(!shell.proven, "the page kept its trust with its node gone")
         #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
-        // Back: the page is let in again, after a fresh proof, and only then does the bridge sign for it again.
-        shell.linkChanged(up: true)
-        #expect(await eventually(10) { node.seen().filter(Self.page).count > pages && shell.proven }, "its page wasn't let in again")
+        // Back: the page is trusted again once its node proves itself again, and only then does the bridge sign for it.
+        let asked = node.seen().count
+        shell.nodeBack()
+        #expect(await eventually(10) { shell.proven }, "its page wasn't trusted again")
+        #expect(node.seen().dropFirst(asked).contains { $0.path.hasPrefix("/api/whoami?challenge=") }, "trusted again without its node proving itself")
         #expect(shell.signs(request(naming: node.a), for: try asker(shell)))
+    }
+
+    // N1 of the third check (28 November 2026): the node seen gone while the page's load was under way (its proof asked,
+    // or what an earlier page left being forgotten) left that load to go on, cleared, and whatever took the node's port
+    // meanwhile had its page committed as trusted. Here the node proves itself as it was, is seen gone before its page
+    // loads, and B answers from then: no page comes in on the proof from before.
+    @Test func aNodeSeenGoneWhileItsProofIsAskedLetsNoPageInOnThatProof() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        node.holdsWhoami = true
+        let tag = "sh.invincible.bot.tests.shell.gone-proving"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await eventually(10) { node.heldCount() == 1 }, "its proof was never asked")
+        shell.nodeGone()
+        // (The load under way is made again, its node asked afresh.)
+        #expect(await eventually(10) { node.heldCount() == 2 }, "its node wasn't asked again")
+        node.answerHeld()
+        node.mode = .b
+        node.holdsWhoami = false
+        node.answerHeld()
+        #expect(await eventually(10) { shell.state.refused != nil }, "what answers there now wasn't said not to be its node")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!node.seen().contains(where: Self.page), "a page came in on the proof from before: \(node.seen().map(\.path))")
+        #expect(!shell.proven)
+    }
+
+    @Test func aNodeSeenGoneWhileWhatAnEarlierPageLeftIsForgottenLetsNoPageInOnThatProof() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        let tag = "sh.invincible.bot.tests.shell.gone-forgetting"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        shell.whileForgetting = { [weak shell] in
+            shell?.whileForgetting = nil
+            node.mode = .b
+            shell?.nodeGone()
+        }
+        #expect(await eventually(10) { shell.state.refused != nil }, "what answers there now wasn't said not to be its node")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!node.seen().contains(where: Self.page), "a page came in on the proof from before: \(node.seen().map(\.path))")
+        #expect(!shell.proven)
+    }
+
+    // N1, the third check's best of all: what answered WebKit may not be what answered the proof before it, so the page
+    // that came in is trusted only once its node proves itself again, after it came in.
+    @Test func aPageIsTrustedOnlyOnceItsNodeProvesItselfAgainAfterItCameIn() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        node.holdsWhoami = true
+        let tag = "sh.invincible.bot.tests.shell.after-commit"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await eventually(10) { node.heldCount() == 1 }, "its proof was never asked")
+        node.answerHeld()
+        #expect(await eventually(10) { node.seen().contains(where: Self.page) && node.heldCount() == 1 }, "its node wasn't asked again once its page came in")
+        #expect(!shell.proven, "the page was trusted before its node proved itself again")
+        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
+        // B answers that one: the page is never trusted.
+        node.mode = .b
+        node.holdsWhoami = false
+        node.answerHeld()
+        #expect(await eventually(10) { shell.state.refused != nil }, "what answered after the page came in wasn't said not to be its node")
+        #expect(!shell.proven)
+        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
+    }
+
+    @Test func whatThePageAsksWhileItsNodeProvesItselfAgainWaitsForThatProof() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        let tag = "sh.invincible.bot.tests.shell.waits"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await eventually(10) { shell.proven }, "its page was never trusted")
+        node.holdsWhoami = true
+        shell.nodeGone()
+        let message = request(naming: node.a)
+        let who = try asker(shell)
+        // Asked with its node seen gone: its node is asked to prove itself again, and the ask waits for that.
+        let asked = Task { await shell.signsOnceSettled(message, for: who) }
+        #expect(await eventually(10) { node.heldCount() == 1 }, "its node wasn't asked to prove itself again")
+        #expect(!shell.proven)
+        node.holdsWhoami = false
+        node.answerHeld()
+        #expect(await asked.value, "what the page asked meanwhile wasn't signed once its node proved itself")
+        #expect(shell.proven)
+    }
+
+    // N2 of the third check: the page lost its trust only once the stream was said down, 3 s after it ended, and a hello
+    // meanwhile, which proves nothing, kept it. Every end of a stream that said hello takes it at once now, and only the
+    // shell's own proof gives it back.
+    @Test func everyEndOfItsStreamTakesThePagesTrustAtOnceAndAHelloNeverGivesItBack() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        let tag = "sh.invincible.bot.tests.shell.stream-end"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        shell.session.live(true)
+        defer { shell.session.live(false) }
+        #expect(await eventually(10) { shell.proven && shell.session.linkUp }, "its page was never trusted with its stream up")
+        // What holds the node's address from now on is another, its stream's hello included.
+        node.mode = .b
+        node.endStreams()
+        #expect(await eventually(LiveLink.helloWait / 2000) { !shell.proven }, "the page kept its trust once its stream ended")
+        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
+        let streams = { node.seen().filter { $0.path.hasPrefix("/api/live") }.count }
+        #expect(await eventually(10) { streams() >= 2 }, "its stream wasn't opened again")
+        #expect(await eventually(10) { shell.state.refused != nil }, "what answers there now wasn't said not to be its node")
+        #expect(!shell.proven)
+        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
+    }
+
+    @Test func itsStreamBackThePageIsTrustedAgainOnceItsNodeProvesItselfNotLoadedAgain() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        let tag = "sh.invincible.bot.tests.shell.stream-back"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        shell.session.live(true)
+        defer { shell.session.live(false) }
+        #expect(await eventually(10) { shell.proven && shell.session.linkUp }, "its page was never trusted with its stream up")
+        let pages = node.seen().filter(Self.page).count
+        let asked = node.seen().count
+        node.endStreams()
+        #expect(await eventually(LiveLink.helloWait / 2000) { !shell.proven }, "the page kept its trust once its stream ended")
+        #expect(await eventually(10) { shell.proven }, "the page wasn't trusted again with its node back")
+        #expect(node.seen().dropFirst(asked).contains { $0.path.hasPrefix("/api/whoami?challenge=") }, "trusted again without its node proving itself")
+        #expect(node.seen().filter(Self.page).count == pages, "the page was loaded again")
     }
 
     @Test func onlyTheNodesOwnPageMayAsk() throws {

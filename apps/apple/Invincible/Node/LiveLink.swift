@@ -106,6 +106,10 @@ final class LiveLink {
         var down: @MainActor () -> Void
         /// It was up and went silent for three beats: dead, whatever comes next (said at once, not after HELLO_WAIT).
         var lost: @MainActor () -> Void = {}
+        /// A stream that had said hello ended, however it ended (its node closed it or said bye, it failed, it went quiet,
+        /// it was renewed or stopped here): said at once, before another opens and whatever it says, so nothing it vouched
+        /// for outlives it (the Mac window's page loses its trust: WebShell, the third check of 28 November 2026, N2).
+        var ended: @MainActor () -> Void = {}
     }
 
     /// Opens the stream (from `since`, the last cursor its node gave, when there is one): `alive` on everything that arrives
@@ -172,9 +176,11 @@ final class LiveLink {
         retrying = off(retrying)
         downing = off(downing)
         silence = off(silence)
+        let was = up
         up = false
         saidDown = false
         grace = false
+        if was { handlers?.ended() }
     }
 
     /// Opens it now if it isn't open, refused or not (the app in front again).
@@ -194,7 +200,10 @@ final class LiveLink {
         silence = off(silence)
         retrying = off(retrying)
         up = false
-        if was { wasUp() }
+        if was {
+            handlers?.ended()
+            wasUp()
+        }
         delay = Self.retryFirst
         connect()
     }
@@ -312,6 +321,7 @@ final class LiveLink {
         silence = off(silence)
         let was = up
         up = false
+        if was { handlers?.ended() }
         if was, quiet == stream { handlers?.lost() }
         quiet = nil
         if let failure, !(failure is CancellationError), refused(failure) {

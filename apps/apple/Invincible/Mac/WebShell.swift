@@ -15,6 +15,8 @@ import WebKit
  * November 2026, mac-shell-review.md, F1 to F5; docs/SECURITY.md, the apps):
  * - the page is let in only right after the node at the paired address proved itself, a fresh whoami each time, and
  *   only at an address nothing on the way can write (ShellAddress); a node that proves to be another gets no page;
+ * - it is trusted only once its node proves itself again after it came in, and loses that the moment the node is seen
+ *   gone, until the node proves itself again (the third check of 28 November 2026, N1 and N2);
  * - the key signs whoami's proof, and otherwise only a request naming the node this Mac pinned, made within a minute
  *   (ShellSigning), asked by the main frame holding the node's own page;
  * - the main frame holds only the node's pages; another site opens in your browser only on your click (ShellNavigation).
@@ -64,9 +66,9 @@ enum WebRoute {
 /// What the page may have this Mac's key sign, a request as core's request-auth.ts lays one out ("invincible-req/v2",
 /// then method, path, time in milliseconds, nonce, body hash and the node; v1 without the node):
 /// - whoami's proof, always (`GET /api/whoami?challenge=…`, v1, as core takes it from anyone): how a node says which it is;
-/// - otherwise only a request naming the node this Mac pinned (v2), once that node proved itself here, just before the page
-///   asking was let in, and isn't refused since (Pin.proven): never one naming another node of your fleet, or none, which
-///   every node took (v1) until 14 December 2026;
+/// - otherwise only a request naming the node this Mac pinned (v2), once that node proved itself here, before the page
+///   asking was let in and again since it came in, and isn't refused or seen gone since (Pin.proven): never one naming
+///   another node of your fleet, or none, which every node took (v1) until 14 December 2026;
 /// - made within core's minute either way (MAX_REQUEST_SKEW_MS), so nothing signed can be kept for later.
 /// Never a word in your name. It is core's macBridgeSigns, held to core's verdicts on the security review's cases
 /// (mac-shell-review.md, F1 and F2) by the parity vectors' macBridge.
@@ -77,7 +79,8 @@ enum ShellSigning {
     struct Pin: Equatable, Sendable {
         /// The node this Mac pinned (nil: none yet, or a node from before, which proves nothing).
         let node: String?
-        /// It proved itself here just before the page asking was let in, and isn't refused since.
+        /// It proved itself here before the page asking was let in and again since it came in, and isn't refused or seen gone
+        /// since (WebShell.proven).
         let proven: Bool
     }
 
@@ -218,17 +221,33 @@ struct WebGo: Equatable {
     private var shownObservation: NSKeyValueObservation?
     /// A proof under way, the page let in once it holds.
     private var proving: Task<Void, Never>?
-    /// The main frame's navigation under way is the app's own load, right after its node proved itself.
-    private var cleared = false
-    /// The page in the main frame came in that way, and nothing has replaced it since: only then does the key sign more
-    /// than whoami's proof for it (ShellSigning.Pin.proven).
+    /// Where the app's own load under way goes, from its proof to its commit: made again if the node is seen gone
+    /// meanwhile, its proof perhaps from before then.
+    private var loading: URL?
+    /// Counts what could put something other than the node's own page in the main frame, or something else in the node's
+    /// place: each load the app makes, each document that commits, and each time the node is seen gone. A proof, the load
+    /// it clears and that load's commit each stand only while the count they began under does (the third check of 28
+    /// November 2026, N1).
+    private var generation = 0
+    /// The app's own load, right after its node proved itself, by the count it was made under: its commit is the app's own
+    /// only while that count stands.
+    private var cleared: Int?
+    /// The document in the main frame came in by the app's own load (none yet, or another since: false): its own moves
+    /// (its address's #) are its own, and it is trusted again by its node's fresh proof alone.
+    private(set) var letIn = false
+    /// The page there is trusted: it came in by the app's own load, and its node proved itself at its address after it
+    /// committed and since anything last said the node was gone (vouch). Only then does the key sign more than whoami's
+    /// proof for it (ShellSigning.Pin.proven).
     private(set) var proven = false
+    /// That proof under way, for the page there: what the page asks meanwhile waits for it.
+    private var vouching: Task<Void, Never>?
+    /// The node was seen gone since the page was last trusted, or its last proof wasn't answered: it proves itself again
+    /// once it is seen back, or as the page next asks for a signature.
+    private var tainted = false
     /// The node's address the page is opened at, and proved at (Joining.canonical).
     let origin: URL
-    /// The node was seen gone since its page was let in (its stream went, or a whoami found nothing): the page signs
-    /// nothing more, and is let in again once the node is back (nodeGone, nodeBack).
-    private var tainted = false
-    private var linkWasUp = false
+    /// (A test's: what happens while what an earlier page left is forgotten, between a proof and the load it clears.)
+    var whileForgetting: (@MainActor () -> Void)?
 
     init(session: Session) {
         self.session = session
@@ -248,6 +267,11 @@ struct WebGo: Equatable {
         shownObservation = web.observe(\.url) { web, _ in
             MainActor.assumeIsolated { MacNotices.shared.showing = WebRoute.shown(web.url) }
         }
+        // The node seen gone takes the page's trust at once; seen back, the node proves itself before the page has it
+        // again (the third check of 28 November 2026, N2).
+        session.nodeSeen = { [weak self] there in
+            if there { self?.nodeBack() } else { self?.nodeGone() }
+        }
         if ShellAddress.allowed(origin) { load() } else { state.insecure = true }
     }
 
@@ -263,37 +287,53 @@ struct WebGo: Equatable {
     /// proof; a node that proves to be another, or whose proof fails, gets no page, and the window says so.
     private func open(_ url: URL) {
         guard !state.insecure else { return }
-        proven = false
-        cleared = false
-        proving?.cancel()
+        let at = flip()
+        loading = url
         proving = Task { [weak self] in
             guard let self else { return }
             let judged = await session.proveForPage(at: origin)
-            guard !Task.isCancelled else { return }
-            proving = nil
+            // (Each step stands only while nothing has moved the count on: the node seen gone, another load.)
+            guard !Task.isCancelled, generation == at else { return }
             switch judged {
             case .proven:
                 state.refused = nil
                 await forgetKept()
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, generation == at else { return }
+                proving = nil
                 // Who the device is, as of this proof: the node it pinned.
                 content.removeAllUserScripts()
                 content.addUserScript(WKUserScript(source: Self.identity(session), injectionTime: .atDocumentStart, forMainFrameOnly: true))
-                cleared = true
+                cleared = at
                 web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData))
             case .refused(let why):
+                (proving, loading) = (nil, nil)
                 retry?.cancel()
                 state.trouble = nil
                 state.refused = why
             case .unanswered(let why):
+                (proving, loading) = (nil, nil)
                 failed(why)
             }
         }
     }
 
+    /// The count moves on: whatever was under way for the page under the last (a proof, the load it cleared, the page's
+    /// own proof) stands no more, and the page there isn't trusted until its node proves itself again. The new count.
+    @discardableResult private func flip() -> Int {
+        generation += 1
+        proven = false
+        cleared = nil
+        proving?.cancel()
+        proving = nil
+        vouching?.cancel()
+        vouching = nil
+        return generation
+    }
+
     /// A service worker or a cached script an earlier page left could serve the next page in its place, even once the node
     /// proved itself: gone first (the review's open question on service workers).
     private func forgetKept() async {
+        whileForgetting?()
         let kinds: Set<String> = [WKWebsiteDataTypeServiceWorkerRegistrations, WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]
         await web.configuration.websiteDataStore.removeData(ofTypes: kinds, modifiedSince: .distantPast)
     }
@@ -301,7 +341,7 @@ struct WebGo: Equatable {
     /// The page goes to `route`, as following a link inside it would; and its message box takes the keys when asked.
     func go(_ next: WebGo) {
         // (No page of it yet: it opens there, once its node has proved itself.)
-        guard web.url != nil, proven else { return load(next.route) }
+        guard web.url != nil, letIn, proving == nil, cleared == nil else { return load(next.route) }
         let route = Self.js(next.route)
         let focus = next.focus ? "requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('.composer textarea, textarea')?.focus()));" : ""
         web.evaluateJavaScript("if (location.hash !== \(route)) location.hash = \(route); \(focus)", completionHandler: nil)
@@ -348,37 +388,81 @@ struct WebGo: Equatable {
     }
 
     /// Whether the bridge signs `message` for `asker` now: ShellSigning, under this Mac's pin as it stands, and only for a
-    /// page let in right after its node proved itself (`proven`).
+    /// page let in right after its node proved itself, whose node proved itself again since it came in (`proven`).
     func signs(_ message: Data, for asker: Asker, now: Date = .now) -> Bool {
         let pin = session.client.pin
         return mayAsk(asker) && ShellSigning.allowed(message, now: now, pin: .init(node: pin.node, proven: proven && pin.proven && pin.refused == nil))
     }
 
-    /// The node's live stream came up, or went (MacWebRoot follows Session.linkUp): gone once it was up, the node is.
-    func linkChanged(up: Bool) {
-        if up {
-            linkWasUp = true
-            nodeBack()
-        } else if linkWasUp {
-            nodeGone()
+    /// The node was seen gone (Session.nodeSeen: a stream of its that had said hello ended, however it ended, or a read
+    /// found nothing there): whatever the page fetches from now on, a script among it, may be whatever took the node's
+    /// address meanwhile. The page signs nothing more but whoami's proof from now on, and a load under way is made again,
+    /// its node proving itself first, as its proof may be from before (the third check of 28 November 2026, N1 and N2).
+    func nodeGone() {
+        let again = loading
+        flip()
+        loading = nil
+        tainted = true
+        if let again { open(again) }
+    }
+
+    /// The node was seen back (a stream of its said hello, or a read was answered again): a page that lost its trust has it
+    /// again once its node proves itself at its address (vouch), never on the node's word, as a hello proves nothing. A
+    /// document the app didn't let in is replaced by its own, its node proving itself first.
+    func nodeBack() {
+        guard tainted, proving == nil, cleared == nil, !state.insecure else { return }
+        if letIn {
+            vouch()
+        } else {
+            open(web.url.flatMap { Self.ours($0, origin: origin) ? $0 : nil } ?? origin)
         }
     }
 
-    /// The node was seen gone (its stream went, or a whoami found nothing): whatever the page fetches from now on, a script
-    /// it loads late among it, may be whatever took the node's address meanwhile. It signs nothing more, its load under
-    /// way included, until it is let in again (the re-review of 28 November 2026, R2).
-    func nodeGone() {
-        guard proven || cleared || proving != nil else { return }
-        proven = false
-        cleared = false
-        tainted = true
+    /// The node at the page's address proves itself again, a whoami of the shell's own, for the page there: once it holds,
+    /// with nothing having said the node was gone or brought another document meanwhile, the page is trusted. Right after
+    /// the page came in (what answered WebKit may not be what answered the proof before it), and once the node is back.
+    private func vouch() {
+        guard letIn, vouching == nil else { return }
+        let at = generation
+        vouching = Task { [weak self] in
+            guard let self else { return }
+            let judged = await session.proveForPage(at: origin)
+            guard !Task.isCancelled, generation == at else { return }
+            vouching = nil
+            switch judged {
+            case .proven:
+                state.refused = nil
+                let lost = tainted
+                tainted = false
+                proven = true
+                // The page's own stream, lost meanwhile, opens again now (as the web app's live.ts does when the network is
+                // back), not at its next try.
+                if lost { web.evaluateJavaScript("dispatchEvent(new Event('online'))", completionHandler: nil) }
+            case .refused(let why):
+                tainted = true
+                retry?.cancel()
+                state.trouble = nil
+                state.refused = why
+            case .unanswered:
+                tainted = true
+            }
+        }
     }
 
-    /// The node was seen back: a page that lost its trust is let in again where it was, its node proving itself first.
-    func nodeBack() {
-        guard tainted else { return }
-        tainted = false
-        load(web.url?.fragment.map { "#\($0)" })
+    /// What the page asks waits for its page's proof under way (just after it came in, or with its node back); with its
+    /// node seen gone since, its node is asked to prove itself again first. Whether nothing moved the count on meanwhile:
+    /// the page that asked is the one there, and its node wasn't seen gone.
+    private func settle() async -> Bool {
+        if tainted { nodeBack() }
+        let at = generation
+        if let vouching { await vouching.value }
+        return generation == at
+    }
+
+    /// Whether the bridge signs `message` for `asker` once its page's proof under way is done (the page's "sign").
+    func signsOnceSettled(_ message: Data, for asker: Asker) async -> Bool {
+        let settled = await settle()
+        return settled && signs(message, for: asker)
     }
 
     func answer(_ message: WKScriptMessage) async -> (Any?, String?) {
@@ -388,7 +472,7 @@ struct WebGo: Equatable {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return (nil, "Unreadable.") }
         switch kind {
         case "sign":
-            guard let text = body["message"] as? String, let bytes = Data(base64URLEncoded: text), signs(bytes, for: asker) else {
+            guard let text = body["message"] as? String, let bytes = Data(base64URLEncoded: text), await signsOnceSettled(bytes, for: asker) else {
                 return (nil, "This Mac's key signs only its own requests to your node, once your node has proved itself, made just now.")
             }
             do {
@@ -400,7 +484,7 @@ struct WebGo: Equatable {
                 return (nil, error.localizedDescription)
             }
         case "forget":
-            guard proven else { return (nil, "Only your node's own page may ask this.") }
+            guard await settle(), proven else { return (nil, "Only your node's own page may ask this.") }
             await forget()
             return (nil, nil)
         default:
@@ -434,8 +518,8 @@ struct WebGo: Equatable {
             clicked: action.navigationType == .linkActivated,
             fromMainFrame: action.sourceFrame.isMainFrame,
             ours: Self.ours(url, origin: origin),
-            sameDocument: main && proven && Self.sameDocument(url, as: webView.url),
-            cleared: main && cleared,
+            sameDocument: main && letIn && Self.sameDocument(url, as: webView.url),
+            cleared: main && cleared != nil && cleared == generation,
             reload: action.navigationType == .reload
         )
         let decision = ShellNavigation.decide(facts)
@@ -479,10 +563,16 @@ struct WebGo: Equatable {
         return target
     }
 
-    /// The page the app let in right after its node proved itself is the one there now: for it, the key signs.
+    /// A document came into the main frame: the app's own load's, right after its node proved itself, with nothing since
+    /// (letIn), or another. Neither is trusted yet: the node at its address proves itself again first, now that the page is
+    /// in (vouch), as what answered WebKit may not be what answered the proof (the third check of 28 November 2026, N1).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        proven = cleared
-        cleared = false
+        let ours = cleared != nil && cleared == generation
+        flip()
+        loading = nil
+        letIn = ours
+        tainted = !ours
+        if ours { vouch() }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -499,7 +589,8 @@ struct WebGo: Equatable {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        cleared = false
+        cleared = nil
+        loading = nil
         failed(error)
     }
 
@@ -529,7 +620,7 @@ struct WebGo: Equatable {
 
     /// The page's process ended: the page is opened again where it was, its node proving itself first.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        proven = false
+        letIn = false
         open(webView.url.flatMap { Self.ours($0, origin: origin) ? $0 : nil } ?? origin)
     }
 
@@ -638,9 +729,6 @@ struct MacWebRoot: View {
             if let next = mac.webGo { mac.web?.go(next) }
         }
         .onChange(of: mac.webGo) { _, next in if let next { mac.web?.go(next) } }
-        // The node gone and back, as its stream or a whoami says: the page loses its trust, then is let in again (R2).
-        .onChange(of: session.linkUp, initial: true) { _, up in mac.web?.linkChanged(up: up) }
-        .onChange(of: session.trouble?.unreachable == true) { _, away in if away { mac.web?.nodeGone() } else { mac.web?.nodeBack() } }
         // The app's own session keeps up while the page does (the menu bar and notifications read it).
         .task { await session.refresh() }
         // Where a tapped notification or one of its buttons asked to go (MacNotices), as an `invincible:` link goes.

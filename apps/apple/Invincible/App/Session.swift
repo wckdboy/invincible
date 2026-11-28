@@ -46,7 +46,18 @@ import Observation
     /// The Inbox has been read at least once, so its count means something.
     private(set) var inboxLoaded = false
     /// The node is away, or won't accept this device: said once, above everything.
-    private(set) var trouble: NodeError?
+    private(set) var trouble: NodeError? {
+        didSet {
+            // (Found away by a read, or answered again: told at once to whoever watches for it, nodeSeen.)
+            let away = trouble?.unreachable == true
+            if away != (oldValue?.unreachable == true) { nodeSeen?(!away) }
+        }
+    }
+    /// Told at once each time the node is seen gone or back, on the main actor (the Mac window's page loses its trust then,
+    /// and has it again only once its node proves itself again: WebShell, the third check of 28 November 2026, N2). Gone:
+    /// a stream that had said hello ended, however it ended, or a read found nothing at the address. Back: a stream said
+    /// hello, or a read was answered again. Back is never the node's word for itself: a hello proves nothing.
+    @ObservationIgnored var nodeSeen: (@MainActor (_ there: Bool) -> Void)?
     /// The last team this device saw (KeptTable), drawn until the node first answers, and only ever looked at:
     /// whatever you change starts from the node's word (`team`).
     private(set) var kept: KeptTable.Kept? { didSet { drawn &+= 1; armKnocks() } }
@@ -328,6 +339,7 @@ import Observation
                 // The node's beat, as its hello said: the chat's watch is held to it too.
                 self.chat.beat = self.link.beat
                 self.followers.up(at: at, changed: changed)
+                self.nodeSeen?(true)
             },
             changed: { [weak self] topics in self?.followers.changed(topics) },
             down: { [weak self] in
@@ -342,7 +354,8 @@ import Observation
                 self?.reconnecting = true
                 // Every stream of this node went the same way: the chat being watched is found again too.
                 self?.chat.linkLost()
-            }
+            },
+            ended: { [weak self] in self?.nodeSeen?(false) }
         ))
         return link
     }()

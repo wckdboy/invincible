@@ -122,8 +122,9 @@ import Testing
 }
 
 /// A node on this machine's loopback for the session's tests: whoami answered as node A or node B, each proving itself,
-/// with a proof that fails, or with none (a node from before); the live stream opened with its hello and held open;
-/// anything else a 404. What was asked is noted, and when. It holds nothing but two throwaway keys.
+/// with a proof that fails, or with none (a node from before), or held unanswered until a test answers it; the live
+/// stream opened with its hello and held open, or ended; anything else a 404. What was asked is noted, and when. It holds
+/// nothing but two throwaway keys.
 final class LocalNode: @unchecked Sendable {
     enum Mode: Sendable { case a, b, failed, older }
     struct Asked: Sendable {
@@ -146,6 +147,9 @@ final class LocalNode: @unchecked Sendable {
     /// What it answers at /api/team (nil: not here, as any other route).
     private var team: Data?
     private var streams: [NWConnection] = []
+    /// Whoami's asks held unanswered while `holding` (a proof under way for as long as a test likes), oldest first.
+    private var holding = false
+    private var held: [(connection: NWConnection, path: String)] = []
 
     /// Who a connection is handed to, once the node is made.
     private final class Box: @unchecked Sendable { weak var node: LocalNode? }
@@ -188,6 +192,33 @@ final class LocalNode: @unchecked Sendable {
 
     /// What was asked since `asked()` was, kept.
     func seen() -> [Asked] { lock.withLock { log } }
+
+    /// Whoami's asks are held unanswered from now on (true), or answered again as they come (false).
+    var holdsWhoami: Bool {
+        get { lock.withLock { holding } }
+        set { lock.withLock { holding = newValue } }
+    }
+
+    /// How many of whoami's asks are held.
+    func heldCount() -> Int { lock.withLock { held.count } }
+
+    /// Answers the oldest of whoami's asks held, as the node is now (its mode then, not when it was asked).
+    func answerHeld() {
+        let next = lock.withLock { () -> (ask: (connection: NWConnection, path: String), mode: Mode)? in
+            guard !held.isEmpty else { return nil }
+            return (held.removeFirst(), current)
+        }
+        guard let next else { return }
+        send(next.ask.connection, status: 200, body: whoami(next.ask.path, next.mode))
+    }
+
+    /// Ends every live stream open (the node restarting, say, or its connections cut), the node itself still there.
+    func endStreams() {
+        for stream in lock.withLock({ () -> [NWConnection] in
+            defer { streams = [] }
+            return streams
+        }) { stream.cancel() }
+    }
 
     func stop() {
         listener.cancel()
@@ -252,7 +283,12 @@ final class LocalNode: @unchecked Sendable {
         if path.split(separator: "?").first == "/api/team", let team {
             send(connection, status: 200, body: team)
         } else if path.hasPrefix("/api/whoami") {
-            send(connection, status: 200, body: whoami(path, mode))
+            let kept = lock.withLock { () -> Bool in
+                guard holding else { return false }
+                held.append((connection, path))
+                return true
+            }
+            if !kept { send(connection, status: 200, body: whoami(path, mode)) }
         } else if path.hasPrefix("/api/live") {
             stream(connection)
         } else {
