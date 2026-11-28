@@ -12,6 +12,7 @@ struct AgentsTests {
         #expect(rows.map(\.id) == vectors.rooms.rows.map(\.id))
         for (row, expected) in zip(rows, vectors.rooms.rows) {
             #expect(row.line == expected.line, "\(row.id)")
+            #expect(row.plain == expected.plain, "\(row.id)")
             #expect(row.needs == expected.needs, "\(row.id)")
         }
     }

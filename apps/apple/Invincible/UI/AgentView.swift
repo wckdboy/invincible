@@ -375,7 +375,7 @@ struct TaskCardView: View {
         Steps.verdict(status: task.status, verified: task.verified, error: task.error, record: task.record, facts: Steps.facts(record: task.record))
     }
 
-    /// How it stands: a dot and its word while in hand, its verdict once ended.
+    /// How it stands: one grey word while in hand (TaskCard.word, every app's taskWord), its verdict once ended.
     @ViewBuilder private var standing: some View {
         if let verdict {
             let failed = verdict.verdict == .failed || verdict.verdict == .rejected || verdict.verdict == .gaveUp
@@ -385,13 +385,7 @@ struct TaskCardView: View {
             }
             .foregroundStyle(failed ? AnyShapeStyle(Color.danger) : verdict.verdict == .proven ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
         } else {
-            switch task.status {
-            case "proposed": StateLabel(word: "Waits for you", tone: .active, strong: true)
-            case "running": StateLabel(word: "Working", tone: .active)
-            case "queued": StateLabel(word: "Queued", tone: .quiet)
-            case "interrupted": StateLabel(word: "Interrupted", tone: .active, strong: true)
-            default: StateLabel(word: TaskCard.badge(task).text, tone: .quiet)
-            }
+            Text(TaskCard.word(task.status)).foregroundStyle(.secondary)
         }
     }
 

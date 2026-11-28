@@ -92,6 +92,19 @@ enum TaskCard {
     enum Tone: String, Sendable { case ok, warn, danger, accent, neutral }
     enum Action: String, Sendable { case approve, decline, stop, resume, again, ship }
 
+    /// Where a task stands in one grey word, as a chat's compact row says it beside its title (lib/task-card.ts taskWord,
+    /// held to the vectors; I10's phone-gaps): working, waiting (its turn, or your yes), done, failed, or stopped (by you,
+    /// or cut short). Its verdict and the rest are a tap away, in its thread.
+    static func word(_ status: String) -> String {
+        switch status {
+        case "running": "working"
+        case "proposed", "queued": "waiting"
+        case "done": "done"
+        case "failed": "failed"
+        default: "stopped"
+        }
+    }
+
     /// Where it stands, toned as status is everywhere: green only for verified work.
     static func badge(_ task: TeamTask) -> (text: String, tone: Tone) {
         switch task.status {

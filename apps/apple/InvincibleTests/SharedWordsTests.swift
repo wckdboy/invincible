@@ -3,7 +3,8 @@ import Testing
 @testable import Invincible
 
 /// The words every app says the same way, held to the vectors (apps/apple/scripts/vectors.ts): Settings' words, money
-/// and its usage meter (lib/usage.ts), and a rule's title and a hand-off's (lib/rules.ts, lib/grants.ts).
+/// and its usage meter (lib/usage.ts), a rule's title and a hand-off's (lib/rules.ts, lib/grants.ts), and a task's one
+/// word (lib/task-card.ts).
 struct SharedWordsTests {
     private final class Token {}
 
@@ -33,7 +34,12 @@ struct SharedWordsTests {
             let money: [Money]
             let meters: [Meter]
         }
+        struct Timelines: Decodable {
+            struct Word: Decodable { let status: String; let word: String }
+            let words: [Word]
+        }
         let permissions: Permissions
+        let timelines: Timelines
     }
 
     static let words: Words = {
@@ -65,5 +71,12 @@ struct SharedWordsTests {
             #expect(Money.budget(spentUsd: m.spentUsd, budgetUsd: m.budgetUsd, tokens: m.tokens) == one.budget, "\(m.spentUsd) of \(String(describing: m.budgetUsd))")
             #expect(Money.meterLine(spentUsd: m.spentUsd, complete: m.complete, atMost: m.atMost == true, budgetUsd: m.budgetUsd, tokens: m.tokens) == one.line, "\(m.spentUsd) of \(String(describing: m.budgetUsd))")
         }
+    }
+
+    /// A task's one grey word, for every status a task has.
+    @Test func aTaskSaysWhereItStandsInOneWord() {
+        let words = Self.words.timelines.words
+        #expect(words.count == 7)
+        for one in words { #expect(TaskCard.word(one.status) == one.word, "\(one.status)") }
     }
 }

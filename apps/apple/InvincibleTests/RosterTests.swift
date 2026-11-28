@@ -12,6 +12,8 @@ struct RosterTests {
         #expect(rows.map(\.id) == agents.rows.map(\.id))
         for (row, expected) in zip(rows, agents.rows) {
             #expect(row.line == expected.line, "\(row.id)")
+            // (In plain words, as a phone's list says it: RosterRow.plain.)
+            #expect(row.plain == expected.plain, "\(row.id)")
             #expect(row.needs == expected.needs, "\(row.id)")
         }
     }
@@ -37,6 +39,7 @@ struct RosterTests {
             #expect(row.unread == want.unread, "\(row.id)")
             #expect(row.standing.rawValue == want.state, "\(row.id)")
             #expect(row.line == want.line, "\(row.id)")
+            #expect(row.plain == want.plain, "\(row.id)")
             // (A failure is news, new to you, never what waits on you.)
             #expect(row.needs == want.needs, "\(row.id)")
         }
@@ -46,6 +49,7 @@ struct RosterTests {
             let want = expected.first { $0.kind == "room" && $0.id == room.id }
             #expect(room.unread == want?.unread, "\(room.id)")
             #expect(room.needs == want?.needs, "\(room.id)")
+            #expect(room.plain == want?.plain, "\(room.id)")
         }
         // Both say something: some new, some not.
         #expect(expected.contains { $0.unread } && expected.contains { !$0.unread })

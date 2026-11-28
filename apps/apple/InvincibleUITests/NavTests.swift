@@ -99,7 +99,8 @@ final class NavTests: XCTestCase {
         tap(app, "home.agent.builder")
         shown(app, "agent.screen")
         // Its timeline's card at work (the task's title and its state, Working).
-        let running = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card.' AND label CONTAINS 'Working'")).firstMatch
+        // (Its one grey word, every app's taskWord: "working".)
+        let running = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card.' AND label CONTAINS[c] 'working'")).firstMatch
         XCTAssertTrue(running.waitForExistence(timeout: 10), "No running task in Builder's chat")
         running.tap()
         shown(app, "task.screen")

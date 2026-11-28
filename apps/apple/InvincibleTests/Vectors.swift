@@ -125,7 +125,7 @@ struct Vectors: Decodable {
     }
 
     struct AgentsSection: Decodable {
-        struct Row: Decodable { let id: String; let line: String; let needs: Bool; let expression: String?; let state: String }
+        struct Row: Decodable { let id: String; let line: String; let plain: String; let needs: Bool; let expression: String?; let state: String }
         struct Beside: Decodable { let line: String; let state: String; let beside: String }
         struct Now: Decodable { let input: PrimaryWork; let text: String; let tone: String; let state: String; let needsFirst: String }
         struct Needs: Decodable { let inbox: Int; let agents: [String]; let needs: Int }
@@ -140,7 +140,7 @@ struct Vectors: Decodable {
     }
 
     struct Rooms: Decodable {
-        struct Row: Decodable { let id: String; let line: String; let needs: Bool }
+        struct Row: Decodable { let id: String; let line: String; let plain: String; let needs: Bool }
         let snapshot: TeamSnapshot
         let rows: [Row]
         let home: [HomeRow]
@@ -148,7 +148,7 @@ struct Vectors: Decodable {
 
     /// What is new to you among the agents (a snapshot with `seen`): each row, agents then rooms, as the PWA has it.
     struct Unread: Decodable {
-        struct Row: Decodable { let id: String; let kind: String; let line: String; let needs: Bool; let unread: Bool; let state: String? }
+        struct Row: Decodable { let id: String; let kind: String; let line: String; let plain: String; let needs: Bool; let unread: Bool; let state: String? }
         let snapshot: TeamSnapshot
         let rows: [Row]
         let home: [HomeRow]

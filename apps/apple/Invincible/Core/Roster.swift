@@ -21,6 +21,10 @@ struct RosterRow: Sendable, Equatable, Identifiable {
     /// Its own conversation with you, when it has one.
     let room: String?
     let line: String
+    /// The same in plain words, as a phone's list says it (lib/roster.ts RosterRow.plain; I10's phone-gaps): what it is
+    /// doing, or how its work ended, as it is said, never a status label ("Failed:", "Proposes", a step's raw line); what
+    /// waits on you as it would ask it.
+    var plain: String = ""
     /// Only you can move this on: an approval to give, a proposal, work the node cut short to look at, work waiting on a
     /// pause. A failure is news, never this (your agent retries its own work and its agents'): new to you, `unread`, until
     /// you've seen it (the lead's word of 28 November 2026; lib/roster.ts).
@@ -80,6 +84,8 @@ struct RoomRow: Sendable, Equatable, Identifiable {
     let name: String
     let members: [String]
     let line: String
+    /// The same in plain words (RosterRow.plain).
+    var plain: String = ""
     let needs: Bool
     /// A reply or a task ended there since you last looked, on any device: new to you until you open it.
     var unread = false
@@ -130,21 +136,25 @@ enum Roster {
         let nameOf = { (id: String) in named(id, in: snapshot) }
         let jobs = snapshot.tasks.filter { $0.room == room.id }.map(Job.task) + snapshot.deliveries.filter { $0.room == room.id }.map(Job.delivery)
         let fresh = endedSince(jobs, seen: snapshot.seen?["room:\(room.id)"], keeps: snapshot.seen != nil) != nil
-        let say = { (line: String, needs: Bool) in RoomRow(id: room.id, name: room.name, members: room.members, line: line, needs: needs, unread: fresh) }
+        let say = { (line: String, needs: Bool, plain: String?) in
+            RoomRow(id: room.id, name: room.name, members: room.members, line: line, plain: plain ?? line, needs: needs, unread: fresh)
+        }
 
-        if let line = proposing(jobs, by: nameOf) { return say(line, true) }
+        if let line = proposing(jobs, by: nameOf) { return say(line, true, proposingPlain(jobs, by: nameOf)) }
 
         let working = jobs.compactMap { $0.status == "running" ? $0.task : nil }
-        if let first = working.first { return say("\(working.count > 1 ? "\(working.count) at work" : nameOf(first.assignee)) · \(first.title)", false) }
+        if let first = working.first {
+            return say("\(working.count > 1 ? "\(working.count) at work" : nameOf(first.assignee)) · \(first.title)", false, "\(working.count > 1 ? "\(working.count) are" : "\(nameOf(first.assignee)) is") working on \(titled(first))")
+        }
         let writing = jobs.compactMap { job -> TeamDelivery? in if case .delivery(let d) = job, d.status == "running" { d } else { nil } }
-        if !writing.isEmpty { return say("\(writing.map { nameOf($0.agent) }.joined(separator: ", ")) \(writing.count > 1 ? "are" : "is") writing", false) }
+        if !writing.isEmpty { return say("\(writing.map { nameOf($0.agent) }.joined(separator: ", ")) \(writing.count > 1 ? "are" : "is") writing", false, nil) }
         let last = latest(of: jobs)
         let whose = last.flatMap { job in if case .delivery(let d) = job { nameOf(d.agent) } else { nil } }
         // (Work the node cut short waits on you; work that failed is news, never what waits on you.)
-        if let wrong = trouble(last, who: whose) { return say(wrong, last?.status == "interrupted") }
+        if let wrong = trouble(last, who: whose) { return say(wrong, last?.status == "interrupted", troublePlain(last, who: whose)) }
         let waiting = jobs.filter { $0.status == "queued" }.count
-        if room.paused { return say(waiting > 0 ? "Paused · \(waiting) waiting" : "Paused", waiting > 0) }
-        return say(room.members.map(nameOf).joined(separator: ", "), false)
+        if room.paused { return say(waiting > 0 ? "Paused · \(waiting) waiting" : "Paused", waiting > 0, "Paused") }
+        return say(room.members.map(nameOf).joined(separator: ", "), false, nil)
     }
 
     private enum Job {
@@ -179,37 +189,38 @@ enum Roster {
         let rest: Standing = snapshot.seen != nil
             ? (fresh.map { $0.task?.verified == true ? .verified : .unread } ?? .resting)
             : expression == "pleased" ? .verified : .resting
-        let say = { (line: String, needs: Bool, standing: Standing) in
-            RosterRow(id: person.id, name: person.name, room: room?.id, line: line, needs: needs, expression: expression, standing: standing, unread: fresh != nil)
+        let say = { (line: String, needs: Bool, standing: Standing, plain: String?) in
+            RosterRow(id: person.id, name: person.name, room: room?.id, line: line, plain: plain ?? line, needs: needs, expression: expression, standing: standing, unread: fresh != nil)
         }
 
         // What only you can answer comes first: it is what the row is marked for.
         if let ask = asked.first {
-            return say("Asks for approval: \(ask.connector ?? "").\(ask.tool ?? "")\(asked.count > 1 ? ", and \(asked.count - 1) more" : "")", true, .needs)
+            return say("Asks for approval: \(ask.connector ?? "").\(ask.tool ?? "")\(asked.count > 1 ? ", and \(asked.count - 1) more" : "")", true, .needs, "Asks to use \(ask.connector ?? "").\(ask.tool ?? "")")
         }
-        if let line = proposing(jobs, by: { id in id == person.id ? nil : named(id, in: snapshot) }) { return say(line, true, .needs) }
+        let proposer = { (id: String) in id == person.id ? nil : named(id, in: snapshot) }
+        if let line = proposing(jobs, by: proposer) { return say(line, true, .needs, proposingPlain(jobs, by: proposer)) }
         if let running = jobs.first(where: { $0.status == "running" && $0.task != nil })?.task {
             let progress = firstLine(running.progress)
-            return say(progress.isEmpty ? "Working on \(titled(running))" : "\(running.title) · \(progress)", false, .working)
+            return say(progress.isEmpty ? "Working on \(titled(running))" : "\(running.title) · \(progress)", false, .working, "Working on \(titled(running))")
         }
-        if jobs.contains(where: { $0.status == "running" }) { return say("Writing a reply", false, .working) }
+        if jobs.contains(where: { $0.status == "running" }) { return say("Writing a reply", false, .working, nil) }
         let last = latest(of: jobs)
         // (Work the node cut short waits on you to look at it before it resumes. Work that failed is a failure, and news,
         // never what waits on you: it is new to you until you've seen it, as what ended is.)
         let cut = last?.status == "interrupted"
-        if let wrong = trouble(last) { return say(wrong, cut, cut ? .needs : .failed) }
+        if let wrong = trouble(last) { return say(wrong, cut, cut ? .needs : .failed, troublePlain(last, who: nil)) }
         let waiting = jobs.filter { $0.status == "queued" }.count
         let held = !person.enabled ? "Paused" : person.turnsToday >= person.dailyTurns ? "Daily allowance spent" : nil
         // Paused is yours to lift; a spent allowance renews by itself, and needs you only while work waits on it.
-        if let held { return say(waiting > 0 ? "\(held) · \(waiting) waiting" : held, waiting > 0, !person.enabled ? .paused : waiting > 0 ? .needs : .resting) }
+        if let held { return say(waiting > 0 ? "\(held) · \(waiting) waiting" : held, waiting > 0, !person.enabled ? .paused : waiting > 0 ? .needs : .resting, !person.enabled ? "Paused" : "Done for today") }
         if let task = jobs.first(where: { $0.status == "queued" && $0.task != nil })?.task {
             let blocking = dependencies(of: task, in: snapshot.tasks).first { !$0.satisfied }
-            return say(blocking.map { "Waiting for “\($0.title)”" } ?? "Queued: \(titled(task))", false, .queued)
+            return say(blocking.map { "Waiting for “\($0.title)”" } ?? "Queued: \(titled(task))", false, .queued, blocking.map { "Waiting for “\($0.title)”" } ?? "Starts \(titled(task)) next")
         }
-        if waiting > 0 { return say("Reply queued", false, .queued) }
-        if let task = latest(of: jobs.filter { $0.task != nil })?.task { return say(ended(task), false, rest) }
+        if waiting > 0 { return say("Reply queued", false, .queued, "Replies when free") }
+        if let task = latest(of: jobs.filter { $0.task != nil })?.task { return say(ended(task), false, rest, endedPlain(task)) }
         let job = firstLine(person.instructions).isEmpty ? person.role : firstLine(person.instructions)
-        return say(maker(of: person, in: snapshot).map { "Made by \($0) · \(job)" } ?? job, false, rest)
+        return say(maker(of: person, in: snapshot).map { "Made by \($0) · \(job)" } ?? job, false, rest, nil)
     }
 
     /// The first line of a text, trimmed (the PWA's `firstLine`).
@@ -239,6 +250,35 @@ enum Roster {
         guard let job, job.status == "failed" || job.status == "interrupted" else { return nil }
         if job.status == "interrupted" { return "Interrupted: \(job.task.map(titled) ?? (who.map { "\($0)'s reply" } ?? "a reply")) · review it before resuming" }
         return job.task.map { withWhy("Failed: \(titled($0))", job.error) } ?? withWhy(who.map { "\($0) couldn't reply" } ?? "Couldn't reply", job.error)
+    }
+
+    /// The same in plain words (RosterRow.plain): how it ended, as it is said, never as a label (lib/roster.ts troublePlain).
+    private static func troublePlain(_ job: Job?, who: String?) -> String? {
+        guard let job, job.status == "failed" || job.status == "interrupted" else { return nil }
+        if job.status == "interrupted" { return "Stopped partway through \(job.task.map(titled) ?? "\(who.map { "\($0)'s" } ?? "a") reply")" }
+        return job.task.map { "Couldn't finish \(titled($0))" } ?? (who.map { "\($0) couldn't reply" } ?? "Couldn't reply")
+    }
+
+    /// The same as it would ask it (RosterRow.plain): its own, a question; another's, who suggests it
+    /// (lib/roster.ts proposingPlain).
+    private static func proposingPlain(_ jobs: [Job], by: (String) -> String?) -> String? {
+        let proposed = jobs.compactMap { $0.status == "proposed" ? $0.task : nil }.enumerated().sorted { a, b in
+            a.element.updatedAt != b.element.updatedAt ? a.element.updatedAt > b.element.updatedAt : a.offset < b.offset
+        }.map(\.element)
+        guard let latest = proposed.first else { return nil }
+        return latest.proposedBy.flatMap(by).map { "\($0) suggests \(titled(latest))" } ?? "Shall I start \(titled(latest))?"
+    }
+
+    /// The same in plain words (RosterRow.plain): finished, couldn't, stopped, never a verdict's label
+    /// (lib/roster.ts endedPlain).
+    private static func endedPlain(_ task: TeamTask) -> String {
+        switch task.status {
+        case "done": "Finished \(titled(task))"
+        case "failed": "Couldn't finish \(titled(task))"
+        case "interrupted": "Stopped partway through \(titled(task))"
+        case "stopped": "Stopped \(titled(task))"
+        default: ended(task)
+        }
     }
 
     /// What waits for your approval, in a line: who proposes the latest (`by` names them, nil: the row's own agent), and

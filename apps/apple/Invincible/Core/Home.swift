@@ -45,7 +45,8 @@ enum Home {
             let made = snapshot.agents.first { $0.id == row.id }?.createdAt ?? 0
             let waits = asks.filter { Roster.agentOfCaller($0.by) == row.id }.count + proposals(jobs)
             return Row(
-                kind: .agent, id: row.id, name: row.name, line: row.standing.beside(row.line), at: latest(max(made, own?.updatedAt ?? 0), jobs),
+                // (Its line in plain words, as a phone's list says it in every app: RosterRow.plain.)
+                kind: .agent, id: row.id, name: row.name, line: row.plain, at: latest(max(made, own?.updatedAt ?? 0), jobs),
                 count: waits > 0 ? waits : (row.needs ? 1 : 0), standing: row.standing, unread: row.unread
             )
         }
@@ -54,7 +55,7 @@ enum Home {
             let waits = proposals(jobs)
             let room = snapshot.rooms.first { $0.id == row.id }
             return Row(
-                kind: .room, id: row.id, name: row.name, line: row.line, at: latest(room?.updatedAt ?? 0, jobs),
+                kind: .room, id: row.id, name: row.name, line: row.plain, at: latest(room?.updatedAt ?? 0, jobs),
                 count: waits > 0 ? waits : (row.needs ? 1 : 0), standing: row.needs ? .needs : .resting, unread: row.unread
             )
         }
