@@ -236,7 +236,9 @@ export class TaskVms {
    * An agent's own task's rounds of gates (own-task gates, step 2): as another node's task's, each in a VM of its own
    * made beside the agent's own VM (host.createGateVm, `own`), from its image, with no network and no lease, given the
    * task's tree as `take` prints it in the agent's VM, its install cache filled from there. Its last round goes as it is
-   * released, or at once when its work's signal ends. Nothing of the agent's VM is changed.
+   * released, or at once when its work's signal ends. Nothing of the agent's VM is changed. And the node's own reads in
+   * the agent's VM that its gates' verdict is bound to (`exec`) read no profile there, as each of the node's in another
+   * node's task's VM does: what the task's work writes in its HOME answers for none of them.
    */
   async rounds(ask: OwnRoundsAsk, signal: AbortSignal): Promise<OwnRounds> {
     if (signal.aborted) throw new Error("its work has stopped");
@@ -254,6 +256,10 @@ export class TaskVms {
     if (signal.aborted) brake();
     else signal.addEventListener("abort", brake, { once: true });
     return {
+      exec: async (command, timeoutSec, signal) => {
+        if (signal.aborted || ended) throw new Error("its work has stopped");
+        return host.exec(ask.vm, shell(command), timeoutSec);
+      },
       round,
       release: async () => {
         signal.removeEventListener("abort", brake);

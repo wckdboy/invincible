@@ -1483,7 +1483,7 @@ test("a round whose gate's user still has a process alive after its sweep ends t
 test("an own task whose node gives it rounds runs its gates there, never in its VM: each as a user of its own on a copy of the tree read as they began, swept and counted after (own-task gates, step 2)", async () => {
   const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
   const agent = { ...member, repository: "https://github.com/you/project" };
-  const said: { via: "vm" | "take" | "store" | "gates" | "sweep" | "left" | "release"; command: string; uid?: number }[] = [];
+  const said: { via: "vm" | "bare" | "take" | "store" | "gates" | "sweep" | "left" | "release"; command: string; uid?: number }[] = [];
   const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("DONE\nBuilt."), say("DONE\nBuilt."), say("PASS\nFine.")], {
     agent: () => agent,
     keep: async () => "artifact-own-round",
@@ -1492,10 +1492,11 @@ test("an own task whose node gives it rounds runs its gates there, never in its 
       said.push({ via: "vm", command });
       if (command.includes("from_commit")) return result({ stdout: `${OWN_BASE} fetched` });
       if (command.includes("--allow-empty")) return result({ stdout: `0 ${"7".repeat(40)}` });
-      if (command.includes(".tree-index")) return result({ stdout: "7".repeat(40) });
       return result({ stdout: "0", exitCode: 0 });
     },
     ownRounds: async () => ({
+      // (The node's own reads in its VM, by no profile: its worktree's tree.)
+      exec: async (command: string) => (said.push({ via: "bare", command }), result({ stdout: command.includes(".tree-index") ? "7".repeat(40) : "1" })),
       round: async (take: string, store: string) => {
         said.push({ via: "take", command: take }, { via: "store", command: store });
         return {
@@ -1560,11 +1561,11 @@ for (const changes of [null, "after its gates"] as const) {
         if (plain(command).includes("echo one")) worked = true;
         if (command.includes("from_commit")) return result({ stdout: `${OWN_BASE} fetched` });
         if (command.includes("--allow-empty")) return result({ stdout: `0 ${"7".repeat(40)}` });
-        // Its worktree's tree: the same throughout, or another once its gates have run on it.
-        if (command.includes(".tree-index")) return result({ stdout: changes && gated ? "8".repeat(40) : "7".repeat(40) });
         return result({ stdout: "0" });
       },
       ownRounds: async () => ({
+        // Its worktree's tree, read in its VM by no profile: the same throughout, or another once its gates have run on it.
+        exec: async (command: string) => result({ stdout: command.includes(".tree-index") ? (changes && gated ? "8".repeat(40) : "7".repeat(40)) : "1" }),
         round: async (_take: string, store: string) => ({
           taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
           cache: null,
@@ -1586,6 +1587,68 @@ for (const changes of [null, "after its gates"] as const) {
     if (changes) expect(lines).toContain("Review · passed, but its work isn't verified: its workspace changed between when its gates began and its review");
   });
 }
+
+/*
+ * Own-task gates, step 2: the node's reads in an own task's agent's VM that its gates' verdict is bound to ran as
+ * `bash -lc`, under the login profile its work can write there, as R8-3 found of another node's task's VM. So its work
+ * chose the tree its round judged, and the one its binding found. Now, where its gates have rounds, each runs by no
+ * profile (OwnRounds.exec): its worktree's tree as its gates begin, as its review reads it and as it passes, its review's
+ * evidence, and the changes kept of it.
+ */
+test("an own task whose gates have rounds reads what they judge, what its review is shown and what is kept of it by no profile: a tree its login profile names is never judged (own-task gates, step 2)", async () => {
+  const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
+  const agent = { ...member, repository: "https://github.com/you/project" };
+  const REAL = "7".repeat(40);
+  const NAMED = "9".repeat(40);
+  let worked = false;
+  const inShell: string[] = [];
+  const bare: string[] = [];
+  const taken: string[] = [];
+  const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
+    agent: () => agent,
+    models: () => [{ provider: "paid", model: "m" }],
+    paid: (ref: string) => ref === "paid/m",
+    keep: async () => "artifact-own-bare",
+    // Its VM's login shell, where its profile answers: for its tree, the one the profile names, whatever its worktree's is.
+    exec: async (_m: Agent, command: string) => {
+      inShell.push(command);
+      if (plain(command).includes("echo one")) worked = true;
+      if (command.includes("from_commit")) return result({ stdout: `${OWN_BASE} fetched` });
+      if (command.includes("--allow-empty")) return result({ stdout: `0 ${REAL}` });
+      if (command.includes(".tree-index")) return result({ stdout: NAMED });
+      return result({ stdout: "0" });
+    },
+    ownRounds: async () => ({
+      // The same VM by no profile: its worktree's own tree.
+      exec: async (command: string) => (bare.push(command), result({ stdout: command.includes(".tree-index") ? REAL : "1" })),
+      round: async (take: string, store: string) => {
+        taken.push(take);
+        return {
+          taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
+          cache: null,
+          gates: async (command: string) => roundAnswer(command) ?? result({ exitCode: worked ? 0 : 1 }),
+          sweep: async () => result({ stdout: "" }),
+          left: async () => result({ stdout: "0\n" }),
+        };
+      },
+      release: async () => {},
+    }),
+  });
+  f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
+  const done = await f.runtime.executeTask(agent, task, f.context);
+  // Each round given its worktree's own tree, never the one its profile names.
+  expect(taken.length).toBeGreaterThan(0);
+  expect(taken.filter((take) => !take.includes(` '${REAL}'`) || take.includes(NAMED))).toEqual([]);
+  // Its tree (as its gates began, as its review read it, and as it passed), its review's evidence and its changes, each
+  // read by no profile; none in its login shell.
+  // (Its evidence, git status and git diff, by what they hold and its changes' command doesn't.)
+  const read = (commands: string[], marker: string) => commands.filter((c) => c.includes(marker) && (marker !== "--ignore-submodules=dirty" || !c.includes("changes.patch"))).length;
+  expect([".tree-index", "--ignore-submodules=dirty", "changes.patch"].map((marker) => read(inShell, marker))).toEqual([0, 0, 0]);
+  expect(read(bare, ".tree-index")).toBeGreaterThanOrEqual(3);
+  expect(read(bare, "--ignore-submodules=dirty")).toBe(2);
+  expect(read(bare, "changes.patch")).toBe(1);
+  expect(done.verified).toBe(true);
+});
 
 /*
  * Own-task gates, step 2: a node that has no rounds for an own task (its agent's VM isn't on a host that makes them, as

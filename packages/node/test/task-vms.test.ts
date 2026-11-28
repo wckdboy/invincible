@@ -167,6 +167,10 @@ describe("another node's task's VM, on this node", () => {
     const h = host({ cache: "fills", manifests: gz });
     const vms = new TaskVms({ host: () => h.fake as never, now: () => STARTED });
     const rounds = await vms.rounds({ vm: "agent-vm", task: "task-ownownownown" }, live);
+    // The node's own reads in the agent's VM (its worktree's tree, its review's evidence, what is kept of it): by no
+    // profile, as each of the node's in another node's task's VM is.
+    await rounds.exec("read-the-worktree", 300, live);
+    expect(h.ran.at(-1)).toEqual({ vm: "agent-vm", cmd: ["bash", "--noprofile", "--norc", "-c", "read-the-worktree"] });
     const first = await rounds.round("take-the-tree", "keep-the-tree", "read-the-manifests", 900, live);
     // Its cache filled first, from what the agent's VM prints, for its own task's round; then its VM, beside the agent's.
     expect(h.filled).toEqual([{ vm: "agent-vm", manifests: "gzipped manifests", own: { task: "task-ownownownown" } }]);
@@ -189,6 +193,7 @@ describe("another node's task's VM, on this node", () => {
     await rounds.release();
     expect(h.removed).toEqual(["gate-1", "gate-2"]);
     await expect(second.gates("test -f x", 30, live, 61002)).rejects.toThrow("its work has stopped");
+    await expect(rounds.exec("read-the-worktree", 300, live)).rejects.toThrow("its work has stopped");
     // (Ended by its work's signal: its round goes at once.)
     const ending = new AbortController();
     const third = await (await vms.rounds({ vm: "agent-vm", task: "task-ownownownown" }, ending.signal)).round("take", "keep", "", 900, ending.signal);

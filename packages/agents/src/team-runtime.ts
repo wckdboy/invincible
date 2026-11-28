@@ -111,6 +111,12 @@ export interface HandedRound {
  * `release`.
  */
 export interface OwnRounds {
+  /**
+   * A command of the node's own in the agent's own VM that reads no profile there (`bash --noprofile --norc`), as each of
+   * the node's in another node's task's VM does: the tree its gates judge, the one its review is shown and passes, its
+   * review's evidence and the changes kept of it are read so, and nothing its work writes in its HOME answers for them.
+   */
+  exec(command: string, timeoutSec: number, signal: AbortSignal): Promise<ExecResult>;
   round(take: string, store: string, fill: string, timeoutSec: number, signal: AbortSignal): Promise<HandedRound>;
   release(): Promise<void>;
 }
@@ -968,6 +974,12 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
        * clone of its own, and nothing of the agent's store).
        */
       const inRepo = (command: string, timeout: number, signal: AbortSignal): Promise<ExecResult> => (own && agent.repository ? deps.exec(agent, command, timeout, signal) : inVm(command, timeout, signal));
+      /**
+       * A read of the node's own in the VM its task's worktree is in, that its gates' verdict is bound to, by no profile:
+       * another node's task's own VM's, every command of which is so, or the agent's own for an own task whose gates have
+       * rounds (own-task gates, step 2), where its work could write the login profile its agent's commands read.
+       */
+      const unprofiled = (command: string, timeout: number, signal: AbortSignal): Promise<ExecResult> => (own ? own.vm.exec(command, timeout, signal) : rounds ? rounds.rounds.exec(command, timeout, signal) : inVm(command, timeout, signal));
       /** When its lease was last written or renewed, and whether one that couldn't be kept was said. */
       let leaseKept = Date.now();
       let leaseLost = false;
@@ -1140,8 +1152,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         round = null;
         let tree = "";
         if (agent.repository) {
-          // (Where its worktree is: another node's task's own VM, or the agent's own for an own task.)
-          const read = await inVm(handedTree(root, base, task.id), 300, ctx.signal).catch(failed);
+          // (Where its worktree is, by no profile: another node's task's own VM, or the agent's own for an own task.)
+          const read = await unprofiled(handedTree(root, base, task.id), 300, ctx.signal).catch(failed);
           tree = read.stdout.trim();
           gated = read.exitCode === 0 && treeId.test(tree) ? { tree } : { why: `its workspace's tree couldn't be read in its VM as its gates began: ${said(read)}` };
           if ("why" in gated) {
@@ -1275,6 +1287,9 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         // its tree in its round's VM, each as a user of its own, as another node's task's are. With no repository, its
         // review's evidence too, once its gates' run has made one: the same tree its gates judged.
         if (rounds && (what === "gate" || what === "check" || (what === "evidence" && !agent.repository && judged && "tree" in judged))) return onCopy(command, limit, what);
+        // Its review's evidence otherwise, in its repository: read in its VM by no profile, after every step of the node's
+        // there before it, as its tree was just before (beforeEvidence).
+        if (rounds && what === "evidence") return serially(() => unprofiled(`cd ${quote(root)} && ${command}`, limit, ctx.signal));
         return inVm(inTask(command), limit, ctx.signal);
       };
       /**
@@ -1486,9 +1501,10 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
           : rounds && agent.repository
             ? {
                 // An own task's whose gates ran in a round (own-task gates, step 2): its worktree's tree read again in its
-                // VM as its review's evidence is, which must be the tree its gates began on, as another node's task's is (I-b).
+                // VM as its review's evidence is, by no profile, which must be the tree its gates began on, as another
+                // node's task's is (I-b).
                 beforeEvidence: async () => {
-                  const read = await serially(() => inRepo(handedTree(root, base, task.id), 300, ctx.signal)).catch(failed);
+                  const read = await serially(() => unprofiled(handedTree(root, base, task.id), 300, ctx.signal)).catch(failed);
                   const now = read.exitCode === 0 && treeId.test(read.stdout.trim()) ? { tree: read.stdout.trim() } : { why: `its workspace's tree couldn't be read in its VM: ${said(read)}` };
                   reviewed = now;
                   const began = gated;
@@ -1632,7 +1648,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         else if ("why" in shown) unbound = `its review's evidence couldn't be read ${side}: ${shown.why}`;
         else if (lastMoved()) unbound = lastMoved();
         else {
-          const now = await serially(() => inRepo(handedTree(root, base, task.id), 300, ctx.signal)).catch((error: Error): ExecResult => ({ exitCode: -1, stdout: "", stderr: error.message, durationMs: 0, truncated: false }));
+          const now = await serially(() => (own ? inRepo : unprofiled)(handedTree(root, base, task.id), 300, ctx.signal)).catch((error: Error): ExecResult => ({ exitCode: -1, stdout: "", stderr: error.message, durationMs: 0, truncated: false }));
           if (now.exitCode !== 0) unbound = `its workspace ${side} couldn't be read: ${redact(now.stderr || now.stdout).trim().split("\n").at(-1)?.slice(0, 200) ?? "no reason given"}`;
           else if (now.stdout.trim() !== shown.tree) unbound = `its workspace ${side} isn't the tree its review was shown`;
         }
@@ -1656,7 +1672,10 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
           ? { exitCode: -1, stdout: "", stderr: `its changes couldn't be brought back from its VM: ${back.why}` }
           : own
             ? await serially(() => inRepo(`cd ${quote(root)} && ${changesCommand(out, base)}`, 300, ctx.signal)).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }))
-            : await exec(changesCommand(out, base), 300).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }));
+            : rounds
+              ? // (An own task's whose gates had rounds: read in its VM by no profile, as the tree they judged was.)
+                await serially(() => unprofiled(`cd ${quote(root)} && ${changesCommand(out, base)}`, 300, ctx.signal)).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }))
+              : await exec(changesCommand(out, base), 300).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }));
         const files = made.exitCode === 0 ? Number(made.stdout.trim().split("\n").at(-1)) : NaN;
         const count = `${files} file${files === 1 ? "" : "s"}`;
         if (!Number.isInteger(files)) changed = `Changes: could not be read (${redact(made.stderr || made.stdout).trim().split("\n").at(-1)?.slice(0, 200) ?? "no reason given"})`;
