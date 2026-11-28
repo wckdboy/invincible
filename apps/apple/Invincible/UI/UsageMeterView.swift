@@ -1,41 +1,15 @@
 import SwiftUI
 
-/// Money and tokens as the node's own lines say them (core's spend.ts: `usdLabel`, `tokensLabel`).
+/// The meter's words, every app's (lib/usage.ts, held by the vectors): money always in two decimals (Money), tokens as the
+/// node says them (core's spend.ts tokensLabel).
 enum Usage {
-    static func usd(_ usd: Double) -> String {
-        if usd == 0 { return "$0" }
-        if usd < 0.01 { return String(format: "$%.4f", usd) }
-        if usd < 10 { return String(format: "$%.2f", usd) }
-        return usd < 100 ? String(format: "$%.1f", usd) : String(format: "$%.0f", usd)
-    }
+    static func tokens(_ n: Int) -> String { Money.tokens(n) }
 
-    static func tokens(_ n: Int) -> String {
-        if n < 10_000 { return n.formatted(.number.locale(Locale(identifier: "en_US"))) }
-        if n < 1_000_000 { return String(format: n < 100_000 ? "%.1fk" : "%.0fk", Double(n) / 1000) }
-        return String(format: n < 10_000_000 ? "%.2fM" : "%.1fM", Double(n) / 1_000_000)
-    }
-
-    /// The meter in a line: what it came to ("at least" when some calls had no price, "at most" when one was counted at its
-    /// most, "about" when both), against the budget.
+    /// The meter in a line, as every app says it (Money.meterLine, lib/usage.ts meterLine): what it came to, its bound first
+    /// where it has one ("At least" where some calls had no price, "At most" where a handed task's was counted at its most,
+    /// "About" where both), against the budget, what is left, all spent, or over budget.
     static func line(_ m: UsageMeter) -> String {
-        // ("at least" where some calls had no price or reported nothing; "at most" where a handed task's was counted at its
-        // most, its provider silent in time; never of $0.)
-        let spent = "\(figure(m))\(usd(m.spentUsd))"
-        guard let budget = m.budgetUsd else { return "\(spent) · \(tokens(m.tokens)) tokens" }
-        guard let left = m.leftUsd, left > 0 else { return "\(spent) of \(usd(budget)) · spent" }
-        return "\(spent) of \(usd(budget)) · \(usd(left)) left"
-    }
-
-    /// What the meter's figure is, in the word before it (core's boundWord): "", "at least ", "at most " or "about "; never
-    /// of $0.
-    static func figure(_ m: UsageMeter) -> String {
-        m.spentUsd == 0 ? "" : Spend.boundWord(lower: !m.complete, upper: m.atMost == true)
-    }
-
-    /// The same, starting a line: "At most ", as the PWA's figure says it (lib/usage.ts spentWords).
-    static func figureStarting(_ m: UsageMeter) -> String {
-        let word = figure(m)
-        return word.prefix(1).uppercased() + word.dropFirst()
+        Money.meterLine(spentUsd: m.spentUsd, complete: m.complete, atMost: m.atMost == true, budgetUsd: m.budgetUsd, tokens: m.tokens)
     }
 
     /// How much of the budget is spent, 0 to 1 (nil with none).
@@ -45,6 +19,12 @@ enum Usage {
     }
 
     static func period(_ m: UsageMeter) -> String { m.per == "day" ? "Today" : "This month" }
+
+    /// Under the big figure: the period, then of what budget and what is left, all of it spent, or over budget (the PWA's
+    /// sheet says it so).
+    static func subline(_ m: UsageMeter) -> String {
+        "\(period(m)): \(Money.budget(spentUsd: m.spentUsd, budgetUsd: m.budgetUsd, tokens: m.tokens))"
+    }
 
     /// A plan whose allowance is spent, in a line: whose, and until when by this device's clock (`invincible usage` says it
     /// in UTC; here it is the hour you'd read off your own phone).
@@ -149,9 +129,9 @@ struct UsageSheet: View {
                 if let meter = session.usage {
                     Section {
                         VStack(alignment: .leading, spacing: Space.s2) {
-                            Text("\(Usage.figureStarting(meter))\(Usage.usd(meter.spentUsd))")
+                            Text(Money.spent(meter.spentUsd, complete: meter.complete, atMost: meter.atMost == true))
                                 .font(.largeTitle.weight(.semibold).monospacedDigit())
-                            Text(subline(meter)).font(.subheadline).foregroundStyle(.secondary)
+                            Text(Usage.subline(meter)).font(.subheadline).foregroundStyle(.secondary)
                             if let share = Usage.share(meter) { UsageBar(share: share, spent: (meter.leftUsd ?? 0) <= 0) }
                         }
                         .padding(.vertical, Space.s2)
@@ -178,7 +158,7 @@ struct UsageSheet: View {
                                 HStack {
                                     Text(top.model).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
                                     Spacer(minLength: Space.s2)
-                                    Text(top.usd.map(Usage.usd) ?? "\(Usage.tokens(top.tokens)) tokens").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                                    Text(top.usd.map(Spend.moneyLabel) ?? "\(Usage.tokens(top.tokens)) tokens").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -229,13 +209,6 @@ struct UsageSheet: View {
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 480)
         #endif
-    }
-
-    private func subline(_ m: UsageMeter) -> String {
-        let period = m.per == "day" ? "today" : "this month"
-        guard let budget = m.budgetUsd else { return "spent \(period), with no budget" }
-        if let left = m.leftUsd, left > 0 { return "of \(Usage.usd(budget)) \(period): \(Usage.usd(left)) left" }
-        return "of \(Usage.usd(budget)) \(period): spent"
     }
 
     private func save() async {

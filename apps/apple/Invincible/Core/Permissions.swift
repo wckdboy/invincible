@@ -67,7 +67,8 @@ struct RuleView: Decodable, Sendable, Identifiable {
 struct HandoffGrantView: Decodable, Sendable, Identifiable {
     struct Node: Decodable, Sendable { let id: String; let name: String }
     struct Terms: Decodable, Sendable {
-        let agents: [String]
+        /// Whose agents (none named: any of them).
+        var agents: [String]? = nil
         var budgetUsdPerDay: Double? = nil
         /// The coding tool its hand-offs run on; nil: the native tools loop.
         var harness: String? = nil
@@ -102,13 +103,26 @@ enum Permissions {
         return out + "."
     }
 
-    /// A grant's terms in a line: whose agents, its day's budget, and the coding tool its hand-offs run on where it names
-    /// one (none: the native tools loop, unsaid), as lib/grants.ts handoffTerms says them.
-    static func terms(_ grant: HandoffGrantView) -> String {
-        guard let terms = grant.terms else { return "Written by a newer node: not understood here." }
-        let agents = terms.agents.isEmpty ? "any of its agents" : terms.agents.joined(separator: ", ")
-        let budget = terms.budgetUsdPerDay.map { String(format: " · up to $%.2f a day", $0) } ?? ""
+    /// A grant's terms in a line (lib/grants.ts handoffTerms): whose agents (none named: any of them), what its tasks there
+    /// may spend a day, and the coding tool its hand-offs run on where it names one (none: the native tools loop, unsaid);
+    /// terms this version doesn't understand (nil), said so.
+    static func terms(_ grant: HandoffGrantView) -> String { terms(grant.terms) }
+
+    static func terms(_ terms: HandoffGrantView.Terms?) -> String {
+        guard let terms else { return "Written by a newer node: not understood here." }
+        let agents = terms.agents.flatMap { $0.isEmpty ? nil : $0.joined(separator: ", ") } ?? "any of its agents"
+        let budget = terms.budgetUsdPerDay.map { " · up to $\(Spend.fixed($0, 2)) a day" } ?? ""
         let tool = terms.harness.map { id in " · on \(Agents.harnesses.first { $0.id == id }?.name ?? id)" } ?? ""
         return "To \(agents)\(budget)\(tool)"
+    }
+
+    /// A grant as its row heads it (lib/grants.ts handoffTitle): from which node to which.
+    static func title(from: String, to: String) -> String { "\(from) → \(to)" }
+
+    /// A rule's name as its row heads it in every app (lib/rules.ts ruleTitle): its id, typed as one ("pushes",
+    /// "no-force-push"), as you'd say it: a capital first, its hyphens and underscores spaces.
+    static func title(rule name: String) -> String {
+        let words = name.replacingOccurrences(of: "[-_]+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 }

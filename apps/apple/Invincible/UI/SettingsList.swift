@@ -118,7 +118,7 @@ private struct ThisDevicePage: View {
                 LabeledContent("Device") { Text(String(session.key.device.dropFirst(2).prefix(8))).font(.body.monospaced()) }
                 LabeledContent("Key", value: session.key.storage == .secureEnclave ? "In the Secure Enclave" : "In the Keychain")
                 if let scopes = session.whoami?.scopes {
-                    LabeledContent("May") { Text(scopes.joined(separator: ", ")).font(.footnote.monospaced()).multilineTextAlignment(.trailing) }
+                    LabeledContent(SettingsWords.scopes) { Text(scopes.joined(separator: ", ")).font(.footnote.monospaced()).multilineTextAlignment(.trailing) }
                 }
                 LabeledContent("Node", value: session.whoami?.nodeName ?? session.node.nodeName ?? "—")
             }
@@ -201,6 +201,8 @@ private struct ProvidersPage: View {
             if let problem {
                 Section { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.danger) }
             }
+            // What a read-only page says of itself, in every app's words (SettingsWords).
+            Section { } footer: { Text(SettingsWords.readOnly) }
         }
         .screen("settings.providers.screen")
         .navigationTitle("Providers")
@@ -244,7 +246,8 @@ private struct PermissionsPage: View {
                     }
                     ForEach(rules) { rule in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(rule.name).font(.body.monospaced())
+                            // (Its name as you'd say it, as every app heads the row: Permissions.title, lib/rules.ts ruleTitle.)
+                            Text(Permissions.title(rule: rule.name)).font(.body)
                             Text(rule.rule.map(Permissions.sentence) ?? "A newer node's rule: not applied here.").font(.footnote).foregroundStyle(.secondary)
                         }
                         .accessibilityElement(children: .combine)
@@ -259,7 +262,7 @@ private struct PermissionsPage: View {
                 Section {
                     ForEach(grants) { grant in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(grant.from.name) → \(grant.to.name)").font(.body)
+                            Text(Permissions.title(from: grant.from.name, to: grant.to.name)).font(.body)
                             Text(Permissions.terms(grant)).font(.footnote).foregroundStyle(.secondary)
                         }
                         .accessibilityElement(children: .combine)
@@ -271,6 +274,8 @@ private struct PermissionsPage: View {
             if let problem {
                 Section { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.danger) }
             }
+            // What a read-only page says of itself, in every app's words (SettingsWords).
+            Section { } footer: { Text(SettingsWords.readOnly) }
         }
         .screen("settings.permissions.screen")
         .navigationTitle("Permissions")

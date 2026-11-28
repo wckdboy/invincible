@@ -27,7 +27,7 @@ struct MoreView<Leading: View>: View {
                 LabeledContent("Device") { Text(String(session.key.device.dropFirst(2).prefix(8))).font(.body.monospaced()) }
                 LabeledContent("Key", value: session.key.storage == .secureEnclave ? "In the Secure Enclave" : "In the Keychain")
                 if let scopes = session.whoami?.scopes {
-                    LabeledContent("May") { Text(scopes.joined(separator: ", ")).font(.footnote.monospaced()).multilineTextAlignment(.trailing) }
+                    LabeledContent(SettingsWords.scopes) { Text(scopes.joined(separator: ", ")).font(.footnote.monospaced()).multilineTextAlignment(.trailing) }
                 }
             } header: {
                 SectionHead("This device")
