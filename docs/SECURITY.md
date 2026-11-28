@@ -705,8 +705,8 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
   Ultra). A line is read only while a command waits for its answer. Anything else ends the session at once, the command
   answered as failed: a line while no command waits, an answer to another command, a line that is no plain object
   (`null` among them), an exit no command has (an integer from −1 to 255 alone), or streams that aren't text. Each
-  answer's streams are cut to the exec's cap here again and said cut. Its lines are held to 16 MB and all it may say to
-  256 MB, and its reader yields a turn of the node's event loop after every chunk, so no flood holds the node's timers.
+  answer's streams are cut to the exec's cap here again and said cut. Its lines are held to 16 MB and what it may say for
+  each answer to 256 MB (counted afresh at each), and its reader yields a turn of the node's event loop after every chunk, so no flood holds the node's timers.
   Before this, a command flooding its runner's channel held the node's timers for the flood's whole length (none fired
   in 5 s in runc), and a runner that flooded held a 20 s deadline for 74 s. A session that broke its protocol is read
   no further, its runner is killed outright by its id while its exec's input is still held (Kata starts no other exec

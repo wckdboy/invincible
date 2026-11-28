@@ -273,12 +273,13 @@ describe("through the real reader (spawnSession): what the VM says can't hold th
     expect(worstMs).toBeLessThan(250);
   });
 
-  test.skipIf(!Bun.which("python3"))("a runner past the bytes it may say in all is ended", async () => {
-    const { session } = scripted(`${READY}import json, sys\nfor line in sys.stdin:\n    ask = json.loads(line)\n    sys.stdout.write(json.dumps({"id": ask["id"], "code": 0, "stdout": "y" * 700000, "stderr": ""}) + "\\n"); sys.stdout.flush()`, { bytesMax: 2 * 1024 * 1024, what: "its runner" });
-    expect((await session.run(["one"], 30)).code).toBe(0);
-    expect((await session.run(["two"], 30)).code).toBe(0);
-    const third = await session.run(["three"], 30);
-    expect([third.code, third.stderr.includes("its runner said more than 2 MB in all")]).toEqual([137, true]);
+  test.skipIf(!Bun.which("python3"))("its bytes are counted for each answer: many answers, each within them, never end it; one past them does", async () => {
+    // (The security re-check's L1: counted over a whole session, its 129th answer of 2 MB would have been taken for a
+    // flood, and a command that ran answered as never run.) Each answer here is 0.7 MB, the budget 2 MB.
+    const { session } = scripted(`${READY}import json, sys\nfor line in sys.stdin:\n    ask = json.loads(line)\n    n = 2500000 if ask["argv"][0] == "big" else 700000\n    sys.stdout.write(json.dumps({"id": ask["id"], "code": 0, "stdout": "y" * n, "stderr": ""}) + "\\n"); sys.stdout.flush()`, { bytesMax: 2 * 1024 * 1024, what: "its runner" });
+    for (const each of ["one", "two", "three", "four", "five"]) expect([each, (await session.run([each], 30)).code]).toEqual([each, 0]);
+    const big = await session.run(["big"], 30);
+    expect([big.code, big.stderr.includes("its runner said more than 2 MB")]).toEqual([137, true]);
   });
 
   test.skipIf(!Bun.which("python3"))("a line its reader can't take (here, a reader that throws) ends the process, saying why, never the reader alone", async () => {

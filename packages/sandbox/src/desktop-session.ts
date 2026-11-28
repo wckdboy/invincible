@@ -13,6 +13,8 @@ export interface SessionProcess {
   kill(): void;
   /** No more of what it prints is read, nor its pipe closed: it waits, as a stalled reader's writer does, until it is killed. */
   pause?(): void;
+  /** What it said so far was answered: its bytes are counted afresh (its budget is each answer's, never a session's). */
+  settled?(): void;
   exited: Promise<number>;
   /** Why the host ended it, when the host did (a line longer than any answer). */
   readonly why?: string | null;
@@ -26,8 +28,9 @@ export interface SessionProcess {
 export const SESSION_LINE_MAX = 16 * 1024 * 1024;
 
 /**
- * How a session's process is read: `lineMax`, its longest line (SESSION_LINE_MAX); `bytesMax`, the most it may print in
- * all, past which it is ended (none: no limit but its lines'); `what`, what it is, for why it was ended.
+ * How a session's process is read: `lineMax`, its longest line (SESSION_LINE_MAX); `bytesMax`, the most it may print
+ * between two answers its owner settled (`settled`), past which it is ended (none: no limit but its lines'); `what`,
+ * what it is, for why it was ended.
  */
 export interface SessionLimits {
   lineMax?: number;
@@ -55,6 +58,8 @@ export const spawnSession = (bin: string): SpawnSession => (args, limits = {}) =
   let why: string | null = null;
   let ended = false;
   let paused = false;
+  /** Its bytes since the answer its owner last settled. */
+  let read = 0;
   const reader = proc.stdout.getReader();
   // (Ended by its reader, it says why; by its owner, nothing: the owner knows.)
   const end = (because?: string) => {
@@ -69,13 +74,12 @@ export const spawnSession = (bin: string): SpawnSession => (args, limits = {}) =
     // (A line held as its pieces until its end, each searched once: a long one costs its length, never its square.)
     let held: string[] = [];
     let heldLength = 0;
-    let read = 0;
     for (;;) {
       if (ended || paused) return;
       const { value: chunk, done } = await reader.read();
       if (done || ended || paused) return;
       read += chunk.byteLength;
-      if (limits.bytesMax !== undefined && read > limits.bytesMax) return end(`${what} said more than ${Math.round(limits.bytesMax / 2 ** 20)} MB in all, more than it may`);
+      if (limits.bytesMax !== undefined && read > limits.bytesMax) return end(`${what} said more than ${Math.round(limits.bytesMax / 2 ** 20)} MB for one answer, more than it may`);
       let text = decoder.decode(chunk, { stream: true });
       let at: number;
       while ((at = text.indexOf("\n")) >= 0) {
@@ -110,6 +114,7 @@ export const spawnSession = (bin: string): SpawnSession => (args, limits = {}) =
     onLine: (take) => void takers.push(take),
     kill: () => end(),
     pause: () => void (paused = true),
+    settled: () => void (read = 0),
     exited: proc.exited,
     get why() {
       return why;

@@ -15,8 +15,8 @@
  * What its runner says is the VM's, so it is read as a stranger's (the security review's H1, M1 and M2, 28 November
  * 2026): a line is taken only while a command waits for its answer, and anything else it says (a line no command waits
  * for, an answer to another, a line that is no answer, a code no exit has) ends it at once, the command answered as
- * failed. Each answer's streams are held to the exec's cap here again, its lines to HELD_LINE_MAX and all it says to
- * HELD_BYTES_MAX, and its reader yields to the node's timers after every chunk (desktop-session.ts spawnSession). In
+ * failed. Each answer's streams are held to the exec's cap here again, its lines to HELD_LINE_MAX and what it says for
+ * each answer to HELD_BYTES_MAX, and its reader yields to the node's timers after every chunk (desktop-session.ts spawnSession). In
  * the VM its runner makes itself non-dumpable before it says it is ready, so no process of the agent's user (none of
  * its commands) opens its files in /proc, its channel among them: one that couldn't is never used.
  */
@@ -32,7 +32,7 @@ export const HELD_READY_MS = 5_000;
 const HELD_END_MS = 5_000;
 /** The longest answer a session may give: a command's two streams at their caps, as JSON says them, and room. */
 export const HELD_LINE_MAX = 16 * 1024 * 1024;
-/** The most a session may say in all, past which it is ended (and the next command has a new one). */
+/** The most a session may say for one answer, past which it is ended (and the next command has a new one): counted afresh at each. */
 export const HELD_BYTES_MAX = 256 * 1024 * 1024;
 
 /**
@@ -239,6 +239,8 @@ export class CommandSession {
       const max = this.o.outputMax ?? Number.POSITIVE_INFINITY;
       const [stdout, outCut] = capped(answer.stdout, max);
       const [stderr, errCut] = capped(answer.stderr, max);
+      // (Its budget is each answer's: the next starts from nothing.)
+      proc.settled?.();
       waiting.settle({ code, stdout, stderr, truncated: answer.truncated === true || outCut || errCut });
     });
     void proc.exited.then((code) => {
