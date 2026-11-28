@@ -104,6 +104,38 @@ describe("another node's task's gates' own user (the eighth fabric review's R8-3
   });
 });
 
+/*
+ * Own-task gates, step 2 (the lead's order of 28 November 2026): an agent's own task's gates get a round of their own,
+ * as another node's task's do, in a VM made beside the agent's own VM, from its image and as big as it, with no network
+ * and no lease. A round for an own task is made beside its agent's own VM alone.
+ */
+describe("a round of an agent's own task's gates (own-task gates, step 2)", () => {
+  test("is made beside the agent's own VM, for a task of its own: its image, its size, no network, its gates' users, marked as a round's", async () => {
+    const { sandbox, docker } = host({ layout2: true, capacity: () => capacity({ cores: 32, memoryGb: 64, sandboxes: 6 }) });
+    const agent = await sandbox.create(request({ network: "gateway", persistent: true, run: "arm.team.abcdef0123.ada", cpus: 2, memoryGb: 4 }));
+    const round = await sandbox.createGateVm({ task: "task-ownownownown", of: agent.id, beside: agent.id, own: true, run: "own.task-ownownownown", ttlMinutes: 60 });
+    expect(round).toMatchObject({ task: "task-ownownownown", gate: true, network: "isolated", image: agent.image, cpus: 2, memoryGb: 4 });
+    // (Its gates' own users there, as a handed task's round has them.)
+    await sandbox.exec(round.id, ["test", "-f", "x"], 30, undefined, 61001);
+    expect(docker.execOptions.at(-1)).toEqual(["--user", "61001:61001", "--workdir", "/gates"]);
+    // Beside its agent's own VM alone: never a task's VM, a round's, a run's sandbox, nor another agent's VM than the
+    // one it is said to be beside.
+    const vm = await sandbox.createTaskVm({ task: "task-abcdefghijkl", beside: agent.id, run: "handed.task-abcdefghijkl", providers: [], models: [], ttlMinutes: 60 });
+    const other = await sandbox.create(request({ network: "gateway", persistent: true, run: "arm.team.abcdef0123.noa" }));
+    const plain = await sandbox.create(request({ run: "q-a" }));
+    for (const [of, beside] of [
+      [vm.id, agent.id],
+      [round.id, agent.id],
+      [plain.id, plain.id],
+      [other.id, agent.id],
+    ] as const) {
+      await expect(sandbox.createGateVm({ task: "task-ownownownown", of, beside, own: true, run: "own.task-ownownownown", ttlMinutes: 60 })).rejects.toThrow("a round of an agent's own task's gates is made beside that agent's own VM on this host");
+    }
+    // (And a handed task's round is still made beside its task's VM alone.)
+    await expect(sandbox.createGateVm({ task: "task-abcdefghijkl", of: agent.id, beside: agent.id, run: "handed.task-abcdefghijkl", ttlMinutes: 60 })).rejects.toThrow("beside that task's own VM");
+  });
+});
+
 describe("another node's task's gates' users by name (the twelfth fabric review's R12-1)", () => {
   test("a round's VM names its gates' users, the image's own and then gate1… (61001…), read from its image once and mounted read-only", async () => {
     const users = mkdtempSync(join(tmpdir(), "gate-users-"));

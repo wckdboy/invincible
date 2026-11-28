@@ -462,6 +462,8 @@ export interface GateVmInput {
   beside: string;
   run: string;
   ttlMinutes: number;
+  /** An agent's own task's round (own-task gates, step 2): `of` is that agent's own VM, the one it is beside. */
+  own?: boolean;
 }
 
 /** What a pipe between two of a host's sandboxes did (SandboxHost.pipe): each side's end, and how much went through. */
@@ -2646,11 +2648,18 @@ export class SandboxHost {
    * user, each on a copy of that tree of its own, with every process of that user ended between them (sweepGates). Labelled
    * with its task and beside the agent's VM, as the task's VM is, so a node that starts again removes one an earlier
    * process left. It goes when its round is over (destroy). On a Linux host with Docker alone.
+   *
+   * An agent's own task's round (`own`; own-task gates, step 2) is made the same way beside that agent's own VM, from its
+   * image and as big as it: its tree comes from the agent's worktree there, and nothing of the agent's VM is in it.
    */
   async createGateVm(input: GateVmInput, signal?: AbortSignal): Promise<SandboxView> {
     if (this.apple) throw new SandboxError("another node's task is taken only on a Linux host with Docker", 424);
     const of = await this.get(input.of);
-    if (!of || of.task !== input.task || of.gate) throw new SandboxError("a round of another node's task's gates is made beside that task's own VM on this host, and that one is not here", 404);
+    if (input.own) {
+      // An agent's own task's round (own-task gates, step 2): beside that agent's own VM, the one it is said to be beside,
+      // never a task's VM, a round's, a seat's or a run's sandbox.
+      if (!of || of.id !== input.beside || of.ephemeral || of.task || of.gate || of.seat || !of.run.startsWith("arm.team.")) throw new SandboxError("a round of an agent's own task's gates is made beside that agent's own VM on this host, and that one is not here", 404);
+    } else if (!of || of.task !== input.task || of.gate) throw new SandboxError("a round of another node's task's gates is made beside that task's own VM on this host, and that one is not here", 404);
     // (Its install cache's folder is there before it is mounted: a mount of none fails the VM.)
     if (this.opts.installCache) this.cacheFolder();
     const users = this.opts.gateUsers ? await this.gateUsersOf(of.image) : null;
