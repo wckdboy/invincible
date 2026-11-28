@@ -56,3 +56,20 @@ export async function macSign(message: Uint8Array, from: Host = host()): Promise
 export async function macForget(from: Host = host()): Promise<void> {
   await bridgeOf(from).postMessage({ kind: "forget" });
 }
+
+/**
+ * Whether `host` (location.hostname) is one of Tailscale's own addresses (100.64.0.0/10, fd7a:115c:a1e0::/48), where
+ * WireGuard keeps the path: the one place but this Mac where the Mac app opens its node's page over plain HTTP, so the
+ * page runs outside a secure context there, its signing the app's (WebShell.swift ShellAddress; the security review of 28
+ * November 2026, F3). Anywhere else over plain HTTP, the page is the insecure one, as in a browser.
+ */
+export function onTailnet(host: string): boolean {
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const parts = v4.slice(1).map(Number);
+    return parts.every((n) => n <= 255) && parts[0] === 100 && (parts[1]! & 0xc0) === 64;
+  }
+  // Its first three groups written out (none of them elided by ::): fd7a, 115c, a1e0.
+  const groups = host.replace(/^\[|\]$/g, "").toLowerCase().split(":");
+  return groups.length >= 3 && groups.slice(0, 3).every((group) => /^[0-9a-f]{1,4}$/.test(group)) && groups.slice(0, 3).map((group) => parseInt(group, 16)).join() === [0xfd7a, 0x115c, 0xa1e0].join();
+}

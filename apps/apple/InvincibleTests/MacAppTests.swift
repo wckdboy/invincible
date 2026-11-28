@@ -5,7 +5,8 @@ import Testing
 @testable import Invincible
 
 /// The Mac app's own behaviour, apart from its node (MacNodeTests): what it does as it starts, and what its menus offer.
-@MainActor struct MacAppTests {
+// (One at a time: two of them pair the app itself, MacApp.shared, and one would find the other's pairing.)
+@MainActor @Suite(.serialized) struct MacAppTests {
     @Test func aTestRunNeverStartsTheAppOnTheMacItRunsOn() {
         // Hosted by a test, the app reads no device key, no pairing and no node of the Mac it runs on: the test makes its own.
         #expect(MacApp.startsItself([:]))
@@ -57,6 +58,28 @@ import Testing
         let count = mac.webGo?.count ?? 0
         await mac.follow(.chat("cv_abc"))
         #expect(mac.webGo?.count == count + 1)
+    }
+
+    @Test func aNotificationsShipItAsksTouchIDOverThePage() async throws {
+        // F6 of the security review of 28 November 2026: the owner's word of 25 November put Touch ID (Face ID on an iPhone)
+        // behind a notification's Ship it, as behind its Approve. The page shows the task; the app asks Touch ID over it,
+        // then ships (MacWebRoot), as the classic window did. Paired with the test's own key and a node it never reaches.
+        let app = MacApp.shared.app
+        let tag = "sh.invincible.bot.tests.ship.\(UUID().uuidString)"
+        defer { try? app.forget(tag: tag) }
+        app.start(tag: tag)
+        try #require(MacApp.shared.session == nil, "paired before the test paired it")
+        let key = try DeviceKey.create(tag: tag)
+        let nowhere = try #require(URL(string: "http://127.0.0.1:9"))
+        app.paired(key: key, node: PairedNode(origin: nowhere, device: key.device, name: "Invincible app on Mac", fleet: "f_ship_test", nodeName: nil, fleetName: nil))
+        let session = try #require(MacApp.shared.session)
+        let mac = MacApp.shared
+        let before = mac.place
+        defer { mac.place = before }
+        await mac.follow(.ship("task-abcdefghijkl"))
+        #expect(mac.place == .task("task-abcdefghijkl"))
+        #expect(mac.webGo?.route == "#/task/task-abcdefghijkl")
+        #expect(session.shipToOpen == "task-abcdefghijkl", "a notification's Ship it was left to the page, with no Touch ID")
     }
 
     @Test func theMenusComeOnWhenThisMacIsPairedWhileTheAppRuns() async throws {

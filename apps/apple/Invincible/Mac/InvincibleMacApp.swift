@@ -164,9 +164,10 @@ struct InvincibleMacApp: App {
         case .task(let id): place = .task(id)
         case .agent(let id): place = .agent(id)
         case .ship(let id):
-            // The task, its Ship it the page's own; the classic window asked Touch ID first, and ships from its card.
+            // The task, and its Ship it asked Touch ID first (the owner's word of 25 November 2026), over the page
+            // (MacWebRoot) as in the classic window (TaskView).
             place = .task(id)
-            if classic { session?.shipToOpen = id }
+            session?.shipToOpen = id
         }
     }
 

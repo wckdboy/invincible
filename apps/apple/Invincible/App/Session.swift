@@ -484,6 +484,7 @@ import Observation
         let wasRefused = client.pin.refused != nil
         switch await attempt({ [client, proofs] in try await client.prove(check: proofs) }) {
         case .success(let answer):
+            justProven = answer.proven
             switch answer.proven {
             case .pin(let id):
                 node.nodeId = id
@@ -512,6 +513,33 @@ import Observation
             if client.pin.refused == nil { trouble = error }
             return Self.settled(error)
         case .failure(let error): return Self.settled(error)
+        }
+    }
+
+    /// What the last whoami that was answered said of the node (readMe): what the Mac app's shell judges just now by.
+    @ObservationIgnored private var justProven: NodeProof.Proven?
+
+    /// How the node at this device's address stands, just now, for a page of it the Mac app is to show (WebShell): it
+    /// proved itself (or, before the cutoff and with none pinned, is a node from before, which proves nothing), it proved
+    /// to be another or its proof failed, or nothing answered that proves anything. Only a whoami asked now counts: a node
+    /// that proved itself earlier in this session may since have gone, and something else answer at its address.
+    enum PageProof: Sendable {
+        case proven
+        case refused(NodeError)
+        case unanswered(NodeError)
+    }
+
+    func proveForPage() async -> PageProof {
+        justProven = nil
+        await readMe()
+        switch justProven {
+        case .pin, .same, .older:
+            return client.pin.refused.map { .refused($0) } ?? .proven
+        case .other, .failed:
+            return .refused(client.pin.refused ?? .notYours(other: nil))
+        case nil:
+            let said = trouble?.notYourNode == nil ? trouble : nil
+            return .unanswered(said ?? NodeError(status: 0, message: "Nothing at its address answered.", unreachable: true))
         }
     }
 
