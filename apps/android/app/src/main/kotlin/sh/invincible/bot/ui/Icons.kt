@@ -287,6 +287,17 @@ val agentsIcon: ImageVector = icon("Agents") {
     }
 }
 
+/** A new agent: a person, and a plus beside it (the iPhone's person.badge.plus, in this set's line). */
+val PersonAddIcon: ImageVector = icon("New agent") {
+    line {
+        // The person: a head, and its shoulders.
+        moveTo(6f, 8.25f); arcToRelative(3.5f, 3.5f, 0f, true, true, 7f, 0f); arcToRelative(3.5f, 3.5f, 0f, true, true, -7f, 0f); close()
+        moveTo(3f, 20f); curveTo(3.8f, 16.6f, 6.3f, 14.5f, 9.5f, 14.5f); curveTo(12.7f, 14.5f, 15.2f, 16.6f, 16f, 20f)
+        // The plus.
+        moveTo(19f, 8f); lineTo(19f, 14f); moveTo(16f, 11f); lineTo(22f, 11f)
+    }
+}
+
 /** Notifications: a bell, and its clapper under it. */
 val BellIcon: ImageVector = icon("Notifications") {
     line {

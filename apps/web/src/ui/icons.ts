@@ -62,6 +62,8 @@ const ICONS = {
   play: ["M8 5.25v13.5L18.75 12z"],
   pause: ["M9 6v12M15 6v12"],
   user: [circle(12, 8.25, 3.75), "M4.75 20c.9-3.6 3.75-5.75 7.25-5.75S18.35 16.4 19.25 20"],
+  // A new agent: a person, and a plus beside it (the iPhone's person.badge.plus, Android's PersonAddIcon).
+  "user-plus": [circle(9.5, 8.25, 3.5), "M3 20c.8-3.4 3.3-5.5 6.5-5.5s5.7 2.1 6.5 5.5", "M19 8v6M16 11h6"],
   globe: [circle(12, 12, 8.75), "M3.25 12h17.5", "M12 3.25c2.35 2.4 3.5 5.3 3.5 8.75s-1.15 6.35-3.5 8.75c-2.35-2.4-3.5-5.3-3.5-8.75S9.65 5.65 12 3.25z"],
   gateway: ["M4 12h9.5M10 8l4 4-4 4", "M18.5 4.5v15"],
   isolated: [circle(12, 12, 8.75), "M5.8 5.8l12.4 12.4"],

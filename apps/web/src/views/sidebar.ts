@@ -365,7 +365,8 @@ function listActions(ctx: Ctx, picked: () => void): HTMLElement {
         mode: "action" as const,
         options: [
           ...(ctx.can("chat") ? [{ value: "chat", label: "New chat", icon: "chat" as const }] : []),
-          ...(editing ? [{ value: "agent", label: "New agent", icon: "agents" as const }, { value: "room", label: "New room", icon: "hash" as const }] : []),
+          // (A new agent a person and a plus; a new room the mark its row wears in the list.)
+          ...(editing ? [{ value: "agent", label: "New agent", icon: "user-plus" as const }, { value: "room", label: "New room", icon: "agents" as const }] : []),
         ],
       },
     ],

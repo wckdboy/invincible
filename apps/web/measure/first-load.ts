@@ -1421,7 +1421,9 @@ try {
       { name: "sheet-roster", hash: "#/chat", open: [press("Your agents")], wait: "dialog.sheet.drawer[open] .roster-row" },
       // A list's search, from its pill at the bottom (a phone's in its drawer): the palette at the bottom, its field there.
       { name: "sheet-search", hash: "#/chat", open: [`(() => { const drawer = [...document.querySelectorAll('[aria-label="Your agents"]')].find((one) => one.getClientRects().length); drawer?.click(); })()`, press("Search")], wait: "dialog.palette.at-bottom[open]" },
-      // (And a word typed in it: what it finds, the agents, the rooms, the chats and the pages that hold it.)
+      // A list's +, from its bottom (a phone's in its drawer): its menu, New chat, New agent and New room.
+      { name: "sheet-list-new", hash: "#/chat", open: [`(() => { const drawer = [...document.querySelectorAll('[aria-label="Your agents"]')].find((one) => one.getClientRects().length); drawer?.click(); })()`, `[...document.querySelectorAll(".list-plus")].find((one) => one.getClientRects().length)?.click()`], wait: "dialog.selector-pop[open], dialog.selector-sheet[open]" },
+      // (And a word typed in its search: what it finds, the agents, the rooms, the chats and the pages that hold it.)
       {
         name: "sheet-search-typed",
         hash: "#/chat",

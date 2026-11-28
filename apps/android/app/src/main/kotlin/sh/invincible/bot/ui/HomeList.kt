@@ -229,8 +229,9 @@ private fun ListActions(search: () -> Unit, newChat: () -> Unit, newAgent: () ->
             ) { Icon(PlusIcon, null, Modifier.size(24.dp)) }
             DropdownMenu(expanded = adding, onDismissRequest = { adding = false }) {
                 DropdownMenuItem(text = { Text("New chat") }, leadingIcon = { Icon(ComposeIcon, null) }, onClick = { adding = false; newChat() })
-                DropdownMenuItem(text = { Text("New agent") }, leadingIcon = { Icon(agentsIcon, null) }, onClick = { adding = false; newAgent() })
-                if (newRoom != null) DropdownMenuItem(text = { Text("New room") }, leadingIcon = { Icon(ChatsIcon, null) }, onClick = { adding = false; newRoom() })
+                // (A new agent a person and a plus; a new room the mark its row wears in the list, RoomFace's.)
+                DropdownMenuItem(text = { Text("New agent") }, leadingIcon = { Icon(PersonAddIcon, null) }, onClick = { adding = false; newAgent() })
+                if (newRoom != null) DropdownMenuItem(text = { Text("New room") }, leadingIcon = { Icon(agentsIcon, null) }, onClick = { adding = false; newRoom() })
             }
         }
     }
