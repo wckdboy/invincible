@@ -82,7 +82,7 @@ const daemon: Daemon = await startDaemon(home, {
   measure: measure as never,
   sandboxNetworks: false,
   docker: standIn ? standIn.docker() : scratchRunner(PREFIX),
-  spawnSession: standIn ? standIn.spawnSession : (args) => spawnSession("docker")(scratchArgs(args, PREFIX)),
+  spawnSession: standIn ? (args) => standIn.spawnSession(args) : (args, limits) => spawnSession("docker")(scratchArgs(args, PREFIX), limits),
   spawnFrames: standIn ? standIn.spawnFrames(readFileSync(flag("frames") ?? "")) : (args) => spawnFrames("docker")(scratchArgs(args, PREFIX)),
 });
 const admin = async <T = any,>(route: string, input?: unknown): Promise<T> => {

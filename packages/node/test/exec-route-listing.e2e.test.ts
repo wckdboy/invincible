@@ -114,16 +114,17 @@ describe("a command through the exec route", () => {
     expect((await call<{ exitCode: number }>("execSandbox", { id: sandbox.id, cmd: ["true"] })).exitCode).toBe(0);
   });
 
-  test("held is the node's own to ask (its runtime's, for an agent's own command): a caller's is refused, whoever it is, before anything is looked up", async () => {
+  test("held is no caller's to ask, whoever it is: no route's input says it, so a request that does is refused before anything is looked up", async () => {
     const { token } = await call<{ token: string }>("mintArm", { label: "dan" });
     const execs = docker.execs.length;
-    // (An agent's token, and yours: as another node's request would be, each comes over HTTP, never from the node itself.
-    // The same request with no `held` reaches the look that finds no such sandbox.)
+    // (An agent's token, and yours: as another node's request would be, each comes over HTTP. The same request with no
+    // `held` reaches the look that finds no such sandbox.)
     for (const as of [token, home.adminToken()]) {
-      await expect(call("execSandbox", { id: "0000000099", cmd: ["true"], held: true }, as)).rejects.toThrow(/400 held is the node's own to ask/);
+      await expect(call("execSandbox", { id: "0000000099", cmd: ["true"], held: true }, as)).rejects.toThrow(/execSandbox → 400/);
       await expect(call("execSandbox", { id: "0000000099", cmd: ["true"] }, as)).rejects.toThrow(/404 no such sandbox on this node/);
     }
     expect(docker.execs.length).toBe(execs);
+    expect(routes.execSandbox.input.safeParse({ id: "0000000099", cmd: ["true"], held: true }).success).toBe(false);
   });
 
   test("one that isn't there is no sandbox of this node's, for an agent as for you", async () => {

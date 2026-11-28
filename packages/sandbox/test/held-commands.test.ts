@@ -64,7 +64,7 @@ function sessions(e: ReturnType<typeof engine>, o: { broken?: boolean } = {}) {
       end(code);
     };
     e.onStop(() => finish(0));
-    queueMicrotask(() => (o.broken ? finish(127) : take(JSON.stringify({ ready: RUNNER_PID }))));
+    queueMicrotask(() => (o.broken ? finish(127) : take(JSON.stringify({ ready: RUNNER_PID, sealed: true }))));
     return {
       write: (text: string) => {
         const ask = JSON.parse(text) as { id: number; argv: string[]; timeoutSec: number };

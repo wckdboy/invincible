@@ -771,17 +771,18 @@ export function createApp(ctx: AppContext) {
 
   /** The tools' way into the node from inside it: the same routes, scope checks and input validation as over HTTP. */
   /**
-   * The node's own calls of its routes (inProcess), by the request each is made with: what no caller over HTTP can be,
-   * whatever it sends. execSandbox's `held` is taken from these alone (SECURITY.md, an agent's held command session).
+   * The requests execTeamArgv makes for an agent's own command in its own task, which execSandbox alone may run in the
+   * VM's held command session (docs/SECURITY.md, an agent's held command session). Known by the request object itself,
+   * which no caller over HTTP, no tool's call and no other node can be, or make: no route's input says "held".
    */
-  const ownRequests = new WeakSet<Request>();
-  function inProcess(p: Principal, signal: AbortSignal): ToolApi {
+  const heldRequests = new WeakSet<Request>();
+  function inProcess(p: Principal, signal: AbortSignal, opts: { held?: boolean } = {}): ToolApi {
     const invoke = (name: RouteName, raw: unknown) => {
       const route = routes[name];
       if (route.scope && !p.scopes.includes(route.scope)) throw new HttpError(403, `requires scope ${route.scope}`);
       const input = route.input ? route.input.parse(raw ?? {}) : undefined;
       const req = new Request("http://invincible.internal/", { signal });
-      ownRequests.add(req);
+      if (opts.held) heldRequests.add(req);
       return handlers[name](input, p, req);
     };
     const failure = async (response: Response) => {
@@ -2429,7 +2430,7 @@ export function createApp(ctx: AppContext) {
     const current = seatOf(member.id);
     if (!current.enabled) throw new HttpError(409, "agent paused");
     if (!current.workspace) throw new HttpError(424, "this agent has no VM yet");
-    return inProcess(agentPrincipal(member.id), signal).call<import("@invincible/core").ExecResult>("execSandbox", { on: current.workspace.node, id: current.workspace.id, cmd, timeoutSec: timeout, ...(opts?.held ? { held: true } : {}) });
+    return inProcess(agentPrincipal(member.id), signal, { held: opts?.held === true }).call<import("@invincible/core").ExecResult>("execSandbox", { on: current.workspace.node, id: current.workspace.id, cmd, timeoutSec: timeout });
   }
   /**
    * A coding agent's run in its VM followed as it goes (followSandbox: the agents' FOLLOW, on the node the VM is on): its
@@ -4165,9 +4166,9 @@ export function createApp(ctx: AppContext) {
       );
     },
     execSandbox: (input, p, req) => {
-      const { on, run: relayed, held, ...rest } = input;
-      // (Held is the node's own to ask, for an agent's own command in its own task: never a caller's, and never sent on.)
-      if (held && !ownRequests.has(req)) throw new HttpError(400, "held is the node's own to ask, never a caller's");
+      const { on, run: relayed, ...rest } = input;
+      // (An agent's own command in its own task, asked by execTeamArgv alone: never a caller's, and never sent on.)
+      const held = heldRequests.has(req);
       const run = p.kind === "arm" ? armRun(p.label!) : p.kind === "node" ? relayed : undefined;
       // An attempt's command: the census has it at the forge while it runs.
       const tag = ctx.compute.attemptOf(rest.id);
@@ -4190,7 +4191,7 @@ export function createApp(ctx: AppContext) {
                 if (run && sandbox.run !== run) throw new HttpError(403, "that sandbox belongs to another run");
               },
               undefined,
-              held === true,
+              held,
             ),
           { sandbox: rest.id },
         ).finally(() => ended?.()),

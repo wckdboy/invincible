@@ -56,7 +56,7 @@ export function bench(prefix: string, log: (line: string) => void): Bench {
     workspaces: null,
     runner: scratchRunner(prefix),
     // Its held desktop sessions under the bench's names too.
-    spawnSession: (args) => spawnSession("docker")(scratchArgs(args, prefix)),
+    spawnSession: (args, limits) => spawnSession("docker")(scratchArgs(args, prefix), limits),
   });
   return { prefix, names, host, log };
 }

@@ -37,7 +37,7 @@ import {
   type Unmade,
 } from "./container.ts";
 import { ContainerVolumes } from "./container-volumes.ts";
-import { CommandSession, RUNNER } from "./command-session.ts";
+import { CommandSession, HELD_BYTES_MAX, HELD_LINE_MAX, RUNNER } from "./command-session.ts";
 import { DesktopSession, SessionEnded, type SpawnSession, spawnSession } from "./desktop-session.ts";
 import { DesktopStream, type SpawnFrames, spawnFrames, StreamEnded } from "./desktop-stream.ts";
 import { macFirewall, type MacFirewallState } from "./mac-firewall.ts";
@@ -2302,8 +2302,10 @@ export class SandboxHost {
       const id = sandbox.id;
       // (As an exec runs: the VM's user, /work, its environment. Its runner ended by the id it said, in an exec of its own.)
       session = new CommandSession(
-        () => spawn(["exec", "--interactive", "--workdir", "/work", containerName(id), "python3", "-I", "-c", RUNNER, String(MAX_OUTPUT)]),
-        (pid) => void this.docker(execArgs(id, ["kill", "-TERM", String(pid)], 15), 30_000).catch(() => {}),
+        () => spawn(["exec", "--interactive", "--workdir", "/work", containerName(id), "python3", "-I", "-c", RUNNER, String(MAX_OUTPUT)], { lineMax: HELD_LINE_MAX, bytesMax: HELD_BYTES_MAX, what: "its held command session" }),
+        (pid, signal) => this.docker(execArgs(id, ["kill", `-${signal}`, String(pid)], 15), 30_000).catch(() => {}),
+        // (Each stream held to the exec's own cap again here, whatever its runner says.)
+        { outputMax: MAX_OUTPUT },
       );
       this.commandSessions.set(id, session);
     }

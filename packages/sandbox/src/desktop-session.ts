@@ -11,6 +11,8 @@ export interface SessionProcess {
   write(text: string): void;
   onLine(take: (line: string) => void): void;
   kill(): void;
+  /** No more of what it prints is read, nor its pipe closed: it waits, as a stalled reader's writer does, until it is killed. */
+  pause?(): void;
   exited: Promise<number>;
   /** Why the host ended it, when the host did (a line longer than any answer). */
   readonly why?: string | null;
@@ -23,20 +25,57 @@ export interface SessionProcess {
  */
 export const SESSION_LINE_MAX = 16 * 1024 * 1024;
 
-export type SpawnSession = (args: string[]) => SessionProcess;
+/**
+ * How a session's process is read: `lineMax`, its longest line (SESSION_LINE_MAX); `bytesMax`, the most it may print in
+ * all, past which it is ended (none: no limit but its lines'); `what`, what it is, for why it was ended.
+ */
+export interface SessionLimits {
+  lineMax?: number;
+  bytesMax?: number;
+  what?: string;
+}
 
-/** The engine's binary run with `args`, its stdout read a line at a time (Bun's own process). */
-export const spawnSession = (bin: string): SpawnSession => (args) => {
+export type SpawnSession = (args: string[], limits?: SessionLimits) => SessionProcess;
+
+/** A macrotask's turn: timers and I/O run before the next chunk is read (a microtask's would run before them). */
+const yieldTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * The engine's binary run with `args`, its stdout read a line at a time (Bun's own process). What it prints is the VM's
+ * to say, so it is read as a stranger's: a turn of the event loop yielded after each chunk, so no flood of lines holds
+ * the node's timers; its lines and its bytes held to their limits; and a taker that throws ends it, as a line past its
+ * limit does. Once it is ended nothing more of it is taken.
+ */
+export const spawnSession = (bin: string): SpawnSession => (args, limits = {}) => {
+  const lineMax = limits.lineMax ?? SESSION_LINE_MAX;
+  const what = limits.what ?? "its desktop";
   const proc = Bun.spawn([bin, ...args], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   proc.unref();
   const takers: ((line: string) => void)[] = [];
   let why: string | null = null;
+  let ended = false;
+  let paused = false;
+  const reader = proc.stdout.getReader();
+  // (Ended by its reader, it says why; by its owner, nothing: the owner knows.)
+  const end = (because?: string) => {
+    if (ended) return;
+    ended = true;
+    if (because) why ??= because;
+    proc.kill();
+    reader.cancel().catch(() => {});
+  };
   void (async () => {
     const decoder = new TextDecoder();
     // (A line held as its pieces until its end, each searched once: a long one costs its length, never its square.)
     let held: string[] = [];
     let heldLength = 0;
-    for await (const chunk of proc.stdout) {
+    let read = 0;
+    for (;;) {
+      if (ended || paused) return;
+      const { value: chunk, done } = await reader.read();
+      if (done || ended || paused) return;
+      read += chunk.byteLength;
+      if (limits.bytesMax !== undefined && read > limits.bytesMax) return end(`${what} said more than ${Math.round(limits.bytesMax / 2 ** 20)} MB in all, more than it may`);
       let text = decoder.decode(chunk, { stream: true });
       let at: number;
       while ((at = text.indexOf("\n")) >= 0) {
@@ -44,27 +83,33 @@ export const spawnSession = (bin: string): SpawnSession => (args) => {
         held = [];
         heldLength = 0;
         text = text.slice(at + 1);
-        for (const take of takers) take(line);
+        if (line.length > lineMax) return end(`${what} answered with a line of more than ${Math.round(lineMax / 2 ** 20)} MB, longer than any answer`);
+        for (const take of takers) {
+          try {
+            take(line);
+          } catch (error) {
+            return end(`${what} said a line its reader couldn't take: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+          }
+          if (ended || paused) return;
+        }
       }
       if (text) {
         held.push(text);
         heldLength += text.length;
       }
-      if (heldLength > SESSION_LINE_MAX) {
-        why = `its desktop answered with a line of more than ${SESSION_LINE_MAX / 2 ** 20} MB, longer than any answer`;
-        held = [];
-        proc.kill();
-        return;
-      }
+      if (heldLength > lineMax) return end(`${what} answered with a line of more than ${Math.round(lineMax / 2 ** 20)} MB, longer than any answer`);
+      await yieldTurn();
     }
-  })().catch(() => {});
+  })().catch((error: Error) => end(`its reading failed: ${String(error?.message ?? error).slice(0, 200)}`));
   return {
     write: (text) => {
+      if (ended) return;
       proc.stdin.write(text);
       void proc.stdin.flush();
     },
     onLine: (take) => void takers.push(take),
-    kill: () => proc.kill(),
+    kill: () => end(),
+    pause: () => void (paused = true),
     exited: proc.exited,
     get why() {
       return why;
@@ -132,6 +177,7 @@ export class DesktopSession {
     } catch {
       return;
     }
+    if (typeof answer !== "object" || answer === null || Array.isArray(answer)) return;
     this.answered = true;
     const w = this.waiting.get(answer.id as number);
     if (!w) return;

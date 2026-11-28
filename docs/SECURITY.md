@@ -681,7 +681,8 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
   `bench/speed/probe-task.ts --steps 20` with and without `--held`). Off, and wherever the session can't take a
   command, every command is an exec, as before.
 - **What it never carries: no gate, check, evidence or verification.** The agent can tamper with anything in its VM,
-  this session included, so nothing the node judges by may come through it. The runtime offers it one kind of command,
+  this session included, so the session carries only what the agent could already forge through an exec: what its
+  own commands said, back to its own model. Nothing the node judges by comes through it. The runtime offers it one kind of command,
   in one place (team-runtime.ts, executeTask's `exec`, `what === "own"`): one the engineer's model asked for in its
   own task, whose answer goes back to that model alone (run.ts marks those, in its text loop and its tool loop). Its
   gates, the run's checks, the review's evidence, the node's own commands (a task's setup, its checkpoints, its changes
@@ -693,10 +694,28 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
   stream read to the same cap (`packages/sandbox/test/command-session.test.ts`). A command as another user (a gates'
   VM's, as their own) never goes there.
 - **One a VM, the node's own.** The host keeps one session a VM, started on its first command. A command asked while it
-  runs another goes by exec, never to a second session. `held` is the node's to ask alone: the exec route takes it from
-  the node's own calls (by their request objects, which no caller can make), refuses it from any caller over HTTP (an
-  agent's token, yours, another node's: `packages/node/test/exec-route-listing.e2e.test.ts`), and never sends it on
-  to another node, where a command runs as an exec.
+  runs another goes by exec, never to a second session. Held is the runtime's to ask alone, and in no route's input:
+  the exec route takes it from one kind of request, the one execTeamArgv makes for an agent's own command in its own
+  task, by that request object itself. No caller over HTTP (an agent's token, yours, another node's), no tool's call
+  (the primary's or an agent's own, though they call the same route from within the node) and no model can make one,
+  and an input that says `held` is refused as any unknown field is
+  (`packages/node/test/exec-route-listing.e2e.test.ts`). It never reaches another node: what is sent on is the input,
+  and a command there runs as an exec.
+- **What its runner says is a stranger's, and can't hold the node** (the security review's H1, M1 and M2, measured on
+  Ultra). A line is read only while a command waits for its answer. Anything else ends the session at once, the command
+  answered as failed: a line while no command waits, an answer to another command, a line that is no plain object
+  (`null` among them), an exit no command has (an integer from −1 to 255 alone), or streams that aren't text. Each
+  answer's streams are cut to the exec's cap here again and said cut. Its lines are held to 16 MB and all it may say to
+  256 MB, and its reader yields a turn of the node's event loop after every chunk, so no flood holds the node's timers.
+  Before this, a command flooding its runner's channel held the node's timers for the flood's whole length (none fired
+  in 5 s in runc), and a runner that flooded held a 20 s deadline for 74 s. A session that broke its protocol is read
+  no further, its runner is killed outright by its id while its exec's input is still held (Kata starts no other exec
+  while an interactive one whose input has ended runs), and its client after (`packages/sandbox/test/command-session.test.ts`,
+  through the real reader; `bench/speed/held-flood.ts` on a VM of each runtime).
+- **Its channel isn't the agent's to reach.** In the VM the runner makes itself non-dumpable before it says it is ready
+  (`PR_SET_DUMPABLE` 0, read back), so its files in /proc are root's and no process of the agent's user, none of its
+  commands, opens its fds: a command's write to its runner's stdout through `/proc/$PPID/fd/1` is refused. A runner
+  that couldn't seal itself is never used, and its command goes by exec. Its commands are given none of its fds.
 - **It is ended and replaced, never waited on.** It ends with its VM (removed, stopped or made again), with each lease
   written into its VM (every task's start writes a fresh one), and after 60 s with no command, long before that lease
   could lapse (30 min, renewed every 10 while a task runs). A command not answered within its own deadline and 10 s
@@ -704,9 +723,11 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
   gets a new one; a session that doesn't say it is ready within 5 s runs nothing, and its command goes by exec. Ending
   one ends its runner inside the VM, by the id it said, before its exec's client: a Kata VM starts no other exec while
   an interactive one whose input has ended still runs.
-- **Residual risk:** the runner is a process in the agent's VM, run as its user: the agent can read it, replace it or
-  answer for it. That is why nothing the node judges by goes there. What it answers reaches only the agent's own model,
-  which could have run that command itself.
+- **Residual risk:** the runner is a process in the agent's VM, run as its user: the agent can kill it, replace it (a
+  `python3` of its own earlier on the VM's PATH), or answer for it. That is why nothing the node judges by goes there,
+  and why what it says is held to the protocol above whoever says it. What it answers reaches only the agent's own
+  model, which could have run that command itself. A session that broke its protocol in a Kata VM can hold that VM's
+  other commands until its runner ends: the agent's own VM alone, each command there under its own deadline.
 
 ## An agent's workspace, looked into (tested)
 

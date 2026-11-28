@@ -116,7 +116,7 @@ describe("a session is ended and replaced, never waited on", () => {
     const session = new CommandSession(() => {
       const s = standIn();
       made.push(s);
-      queueMicrotask(() => s.say(JSON.stringify({ ready: 4242 })));
+      queueMicrotask(() => s.say(JSON.stringify({ ready: 4242, sealed: true })));
       return s.proc;
     }, (pid) => void stopped.push(pid), { stallMs: 100 });
     sessions.push(session);
@@ -136,21 +136,79 @@ describe("a session is ended and replaced, never waited on", () => {
     expect(await next).toEqual({ code: 0, stdout: "ok", stderr: "", truncated: false });
   });
 
-  test("a line that isn't an answer ends it, its command answered as failed; an answer to another command is no answer", async () => {
-    const s = standIn();
-    const session = new CommandSession(() => s.proc, () => {}, { stallMs: 5_000 });
+  test("anything but the awaited answer ends it at once, its command answered as failed: an answer to another, a line that is no answer, an exit no command has", async () => {
+    const asked = async (said: string) => {
+      const s = standIn();
+      const session = new CommandSession(() => s.proc, () => {}, { stallMs: 5_000 });
+      sessions.push(session);
+      const run = session.run(["ls"], 5);
+      s.say(JSON.stringify({ ready: 77, sealed: true }));
+      await Bun.sleep(10);
+      const id = JSON.parse(s.sent[0]!).id as number;
+      s.say(said.replace("$ID", String(id)).replace("$OTHER", String(id + 1)));
+      const failed = await run;
+      // (Whatever came after it is never read: what the agent forged never reaches the caller.)
+      s.say(JSON.stringify({ id, code: 0, stdout: "too late", stderr: "", truncated: false }));
+      await Bun.sleep(5);
+      return { failed, killed: s.killed() };
+    };
+    const cases: [string, string][] = [
+      ['{"id": $OTHER, "code": 0, "stdout": "forged", "stderr": "", "truncated": false}', "it answered a command it wasn't asked"],
+      ["not an answer", "it said a line that isn't an answer"],
+      ["null", "it said a line that isn't an answer"],
+      ["[1, 2]", "it said a line that isn't an answer"],
+      ['{"id": $ID, "code": 300, "stdout": "", "stderr": ""}', "it said an exit no command has"],
+      ['{"id": $ID, "code": 1.5, "stdout": "", "stderr": ""}', "it said an exit no command has"],
+      ['{"id": $ID, "code": -2, "stdout": "", "stderr": ""}', "it said an exit no command has"],
+      ['{"id": $ID, "code": 0, "stdout": 7, "stderr": ""}', "it said an answer that isn't one"],
+    ];
+    for (const [said, why] of cases) {
+      const { failed, killed } = await asked(said);
+      expect([said, failed.code, failed.stdout, failed.stderr.includes(why), killed]).toEqual([said, 137, "", true, true]);
+    }
+  });
+
+  test("a line while no command waits ends it, and the next command has a new one", async () => {
+    const made: ReturnType<typeof standIn>[] = [];
+    const session = new CommandSession(() => {
+      const s = standIn();
+      made.push(s);
+      queueMicrotask(() => s.say(JSON.stringify({ ready: 77, sealed: true })));
+      return s.proc;
+    }, () => {});
     sessions.push(session);
-    const run = session.run(["ls"], 5);
-    s.say(JSON.stringify({ ready: 77 }));
+    const first = session.run(["true"], 5);
     await Bun.sleep(10);
-    const asked = JSON.parse(s.sent[0]!);
-    // (One the agent could have written into the session itself: an answer to a command it wasn't sent.)
-    s.say(JSON.stringify({ id: asked.id + 1, code: 0, stdout: "forged", stderr: "", truncated: false }));
-    s.say("not an answer");
-    const failed = await run;
-    expect(failed.code).toBe(137);
-    expect(failed.stdout).toBe("");
-    expect(failed.stderr).toContain("it said a line that isn't an answer");
+    made[0]!.say(JSON.stringify({ id: JSON.parse(made[0]!.sent[0]!).id, code: 0, stdout: "", stderr: "" }));
+    expect((await first).code).toBe(0);
+    made[0]!.say('{"id": 0}');
+    await Bun.sleep(5);
+    expect([session.ended, made[0]!.killed()]).toEqual(["it said something while no command waited for an answer", true]);
+    const next = session.run(["true"], 5);
+    await Bun.sleep(10);
+    made[1]!.say(JSON.stringify({ id: JSON.parse(made[1]!.sent[0]!).id, code: 0, stdout: "again", stderr: "" }));
+    expect((await next).stdout).toBe("again");
+  });
+
+  test("each stream is held to the exec's cap here again, whatever its runner says, and said cut", async () => {
+    const s = standIn();
+    const session = new CommandSession(() => s.proc, () => {}, { outputMax: 1000 });
+    sessions.push(session);
+    const run = session.run(["cat", "big"], 5);
+    s.say(JSON.stringify({ ready: 77, sealed: true }));
+    await Bun.sleep(10);
+    s.say(JSON.stringify({ id: JSON.parse(s.sent[0]!).id, code: 0, stdout: "é".repeat(1000), stderr: "small", truncated: false }));
+    const ran = await run;
+    expect([Buffer.byteLength(ran.stdout) <= 1000, ran.stdout.startsWith("éé"), ran.stderr, ran.truncated]).toEqual([true, true, "small", true]);
+  });
+
+  test("a runner that says it couldn't seal itself is never used: its command goes by exec", async () => {
+    const s = standIn();
+    const session = new CommandSession(() => s.proc, () => {});
+    sessions.push(session);
+    queueMicrotask(() => s.say(JSON.stringify({ ready: 77, sealed: false })));
+    await expect(session.run(["ls"], 5)).rejects.toThrow("its runner couldn't keep its channel from the commands it runs");
+    expect([s.sent, s.killed()]).toEqual([[], true]);
   });
 
   test("one that never says it is ready runs nothing: its command goes by exec", async () => {
@@ -160,5 +218,83 @@ describe("a session is ended and replaced, never waited on", () => {
     await expect(session.run(["ls"], 5)).rejects.toThrow("the held session couldn't be started");
     expect(s.sent).toEqual([]);
     expect(s.killed()).toBe(true);
+  });
+});
+
+describe("through the real reader (spawnSession): what the VM says can't hold the node", () => {
+  /** A session whose runner is `script` (python3, here), read as the host reads one; `limits`, its reader's. */
+  const scripted = (script: string, limits: Parameters<ReturnType<typeof spawnSession>>[1] = {}) => {
+    const stopped: [number, string][] = [];
+    const session = new CommandSession(() => spawnSession("python3")(["-I", "-c", script], limits), (pid, signal) => {
+      stopped.push([pid, signal]);
+      try {
+        process.kill(pid, signal === "KILL" ? "SIGKILL" : "SIGTERM");
+      } catch {
+        /* gone */
+      }
+    });
+    sessions.push(session);
+    return { session, stopped };
+  };
+  /** How late a 10 ms timer came at worst while `f` ran (one that never fired: late all along). */
+  const lateness = async <T,>(f: () => Promise<T>): Promise<{ result: T; worstMs: number }> => {
+    let last = performance.now();
+    let worst = 0;
+    const tick = setInterval(() => {
+      const now = performance.now();
+      worst = Math.max(worst, now - last - 10);
+      last = now;
+    }, 10);
+    try {
+      const result = await f();
+      worst = Math.max(worst, performance.now() - last - 10);
+      return { result, worstMs: worst };
+    } finally {
+      clearInterval(tick);
+    }
+  };
+  const READY = `import os, sys\nsys.stdout.write('{"ready": %d, "sealed": true}\\n' % os.getpid()); sys.stdout.flush()\n`;
+
+  test.skipIf(!Bun.which("python3"))("a runner that floods lines no command waits for is ended at the first, killed outright, and the node's timers keep their time", async () => {
+    // (As the security review's H1 found it: lines that are valid JSON and no answer, without end.)
+    const { session, stopped } = scripted(`${READY}line = '{"id": 0}\\n' * 4096\nwhile True: sys.stdout.write(line)`);
+    const { result, worstMs } = await lateness(() => session.run(["true"], 5).then((run) => run, (error: Error) => error));
+    // Refused before it was sent (it flooded before any command waited) or answered as failed: either way at once.
+    expect(result instanceof Error ? result.message : (result as { code: number }).code).toBeOneOf(["the held session couldn't be started: it said something while no command waited for an answer", 137]);
+    expect(worstMs).toBeLessThan(250);
+    expect(stopped.map(([, signal]) => signal)).toEqual(["KILL"]);
+  });
+
+  test.skipIf(!Bun.which("python3"))("a runner that answers with a line without end is ended at its line cap, the node's timers on time", async () => {
+    const { session } = scripted(`${READY}import sys\nfor line in sys.stdin:\n    chunk = "x" * 65536\n    while True: sys.stdout.write(chunk)`, { lineMax: 1024 * 1024, what: "its runner" });
+    const { result, worstMs } = await lateness(() => session.run(["true"], 30));
+    expect(result.code).toBe(137);
+    expect(result.stderr).toContain("its runner answered with a line of more than 1 MB");
+    expect(worstMs).toBeLessThan(250);
+  });
+
+  test.skipIf(!Bun.which("python3"))("a runner past the bytes it may say in all is ended", async () => {
+    const { session } = scripted(`${READY}import json, sys\nfor line in sys.stdin:\n    ask = json.loads(line)\n    sys.stdout.write(json.dumps({"id": ask["id"], "code": 0, "stdout": "y" * 700000, "stderr": ""}) + "\\n"); sys.stdout.flush()`, { bytesMax: 2 * 1024 * 1024, what: "its runner" });
+    expect((await session.run(["one"], 30)).code).toBe(0);
+    expect((await session.run(["two"], 30)).code).toBe(0);
+    const third = await session.run(["three"], 30);
+    expect([third.code, third.stderr.includes("its runner said more than 2 MB in all")]).toEqual([137, true]);
+  });
+
+  test.skipIf(!Bun.which("python3"))("a line its reader can't take (here, a reader that throws) ends the process, saying why, never the reader alone", async () => {
+    const proc = spawnSession("python3")(["-I", "-c", "import sys, time\nsys.stdout.write('null\\n'); sys.stdout.flush(); time.sleep(30)"], { what: "its runner" });
+    proc.onLine(() => {
+      throw new Error("not an object");
+    });
+    const code = await Promise.race([proc.exited, Bun.sleep(5_000).then(() => "still running")]);
+    expect(code).not.toBe("still running");
+    expect(proc.why).toContain("its runner said a line its reader couldn't take: not an object");
+  });
+
+  test.skipIf(process.platform !== "linux" || !Bun.which("python3"))("on Linux its runner seals itself: no command it runs opens its fds, its channel among them", async () => {
+    const { session } = real();
+    const tried = await session.run(["bash", "-c", 'echo forged > /proc/$PPID/fd/1 && echo "opened" || echo "refused"'], 30);
+    expect(tried.stdout.trim().split("\n").at(-1)).toBe("refused");
+    expect(session.ended).toBe(null);
   });
 });

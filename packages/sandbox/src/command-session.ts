@@ -11,6 +11,14 @@
  * time: one asked while another runs goes by exec. One that isn't answered within its deadline and HELD_STALL_MS more
  * is answered as failed, never run again, and its session is ended and replaced. A session ends with its VM, when its
  * VM's lease is written again (a task's start), and after HELD_IDLE_MS with no command.
+ *
+ * What its runner says is the VM's, so it is read as a stranger's (the security review's H1, M1 and M2, 28 November
+ * 2026): a line is taken only while a command waits for its answer, and anything else it says (a line no command waits
+ * for, an answer to another, a line that is no answer, a code no exit has) ends it at once, the command answered as
+ * failed. Each answer's streams are held to the exec's cap here again, its lines to HELD_LINE_MAX and all it says to
+ * HELD_BYTES_MAX, and its reader yields to the node's timers after every chunk (desktop-session.ts spawnSession). In
+ * the VM its runner makes itself non-dumpable before it says it is ready, so no process of the agent's user (none of
+ * its commands) opens its files in /proc, its channel among them: one that couldn't is never used.
  */
 import type { SessionProcess } from "./desktop-session.ts";
 
@@ -24,17 +32,28 @@ export const HELD_READY_MS = 5_000;
 const HELD_END_MS = 5_000;
 /** The longest answer a session may give: a command's two streams at their caps, as JSON says them, and room. */
 export const HELD_LINE_MAX = 16 * 1024 * 1024;
+/** The most a session may say in all, past which it is ended (and the next command has a new one). */
+export const HELD_BYTES_MAX = 256 * 1024 * 1024;
 
 /**
  * What runs in the VM: it says it is ready, with its process id, then reads one request a line and answers each with
  * one line. Each command is run as an exec runs one (spec.ts execArgs): in a process group of its own, given nothing to
  * read, from the session's own directory and with its environment, its whole group killed at its deadline (its exit
  * then 137, as `timeout --signal=KILL` leaves it), each stream read to its cap and drained past it. A line that isn't a
- * request ends it. On SIGTERM it kills the command running, if any, and ends.
+ * request ends it. On SIGTERM it kills the command running, if any, and ends. Its ready line says whether it sealed
+ * itself: non-dumpable (PR_SET_DUMPABLE 0, read back), so its /proc files are root's and no process of its user opens
+ * its fds; with no /proc, there is no path to them.
  *   python3 -I -c RUNNER <bytes a stream>
  */
-export const RUNNER = String.raw`import json, os, select, signal, subprocess, sys, time
+export const RUNNER = String.raw`import ctypes, json, os, select, signal, subprocess, sys, time
 MAX = int(sys.argv[1])
+def seal():
+    if not os.path.isdir("/proc/self"): return True
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(4, 0, 0, 0, 0) == 0 and libc.prctl(3, 0, 0, 0, 0) == 0
+    except Exception:
+        return False
 out = sys.stdout
 running = None
 def stop(*_):
@@ -46,7 +65,7 @@ signal.signal(signal.SIGTERM, stop)
 def say(item):
     out.write(json.dumps(item) + "\n")
     out.flush()
-say({"ready": os.getpid()})
+say({"ready": os.getpid(), "sealed": seal()})
 for line in sys.stdin:
     try:
         ask = json.loads(line)
@@ -100,6 +119,14 @@ export interface HeldRun {
   truncated: boolean;
 }
 
+/** `text` held to `max` bytes as UTF-8, and whether it was cut. */
+function capped(text: string, max: number): [string, boolean] {
+  // (A UTF-16 unit is at most 3 bytes of UTF-8: a text that short is within its cap as it is.)
+  if (text.length * 3 <= max) return [text, false];
+  const bytes = Buffer.from(text, "utf8");
+  return bytes.length <= max ? [text, false] : [bytes.subarray(0, max).toString("utf8"), true];
+}
+
 /** The session was running another command: this one goes by exec. */
 export class SessionBusy extends Error {
   constructor() {
@@ -109,8 +136,9 @@ export class SessionBusy extends Error {
 
 /**
  * One VM's held session, started on first use and again after it ends. `start`: the process (an interactive exec of
- * RUNNER, its input held open as it runs); `stopRunner`: how the runner is ended inside the VM, by the id it said
- * (killing the exec's client alone would leave it running there).
+ * RUNNER, its input held open as it runs); `stopRunner`: how the runner is ended inside the VM, by the id it said and a
+ * signal (killing the exec's client alone would leave it running there): TERM, then KILL with its client after
+ * HELD_END_MS if it hasn't ended.
  */
 export class CommandSession {
   private proc: SessionProcess | null = null;
@@ -126,8 +154,9 @@ export class CommandSession {
 
   constructor(
     private readonly start: () => SessionProcess,
-    private readonly stopRunner: (pid: number) => void,
-    private readonly o: { stallMs?: number; idleMs?: number; readyMs?: number } = {},
+    private readonly stopRunner: (pid: number, signal: "TERM" | "KILL") => void | Promise<unknown>,
+    /** `outputMax`: each stream's cap in bytes, the exec's (host.ts MAX_OUTPUT), held to here again whatever the runner says. */
+    private readonly o: { stallMs?: number; idleMs?: number; readyMs?: number; outputMax?: number } = {},
   ) {}
 
   /** Whether a command is running in it now. */
@@ -150,7 +179,7 @@ export class CommandSession {
       const proc = this.proc;
       const id = ++this.next;
       const run = await new Promise<HeldRun>((resolve) => {
-        const timer = setTimeout(() => this.end("it didn't answer a command by its deadline and the margin past it", true), timeoutSec * 1000 + (this.o.stallMs ?? HELD_STALL_MS));
+        const timer = setTimeout(() => this.end("it didn't answer a command by its deadline and the margin past it", "stalled"), timeoutSec * 1000 + (this.o.stallMs ?? HELD_STALL_MS));
         this.waiting = { id, settle: resolve, timer };
         proc.write(`${JSON.stringify({ id, argv, timeoutSec })}\n`);
       });
@@ -175,43 +204,56 @@ export class CommandSession {
     this.proc = proc;
     this.runner = null;
     this.ended = null;
-    let said: (ok: boolean) => void = () => {};
-    this.ready = new Promise<boolean>((resolve) => (said = resolve));
+    let readied: (ok: boolean) => void = () => {};
+    this.ready = new Promise<boolean>((resolve) => (readied = resolve));
     const late = setTimeout(() => {
       if (this.proc === proc && this.runner === null) this.end("it didn't say it was ready in time");
-      said(false);
+      readied(false);
     }, this.o.readyMs ?? HELD_READY_MS);
     proc.onLine((line) => {
       if (this.proc !== proc) return;
-      let answer: Record<string, unknown>;
+      // (Only a plain object is any line of its: anything else ends it, as a line no one waits for does.)
+      let said: unknown;
       try {
-        answer = JSON.parse(line) as Record<string, unknown>;
+        said = JSON.parse(line);
       } catch {
-        return this.end("it said a line that isn't an answer");
+        return this.end("it said a line that isn't an answer", "broke");
       }
+      if (typeof said !== "object" || said === null || Array.isArray(said)) return this.end("it said a line that isn't an answer", "broke");
+      const answer = said as Record<string, unknown>;
       if (this.runner === null) {
-        if (typeof answer.ready !== "number" || !Number.isInteger(answer.ready) || answer.ready <= 1) return this.end("it didn't say it was ready");
+        if (typeof answer.ready !== "number" || !Number.isInteger(answer.ready) || answer.ready <= 1) return this.end("it didn't say it was ready", "broke");
+        if (answer.sealed !== true) return this.end("its runner couldn't keep its channel from the commands it runs", "broke");
         this.runner = answer.ready;
         clearTimeout(late);
-        return said(true);
+        return readied(true);
       }
       const waiting = this.waiting;
-      // (Only the answer to the command it was sent; any other line is no answer of its.)
-      if (!waiting || answer.id !== waiting.id) return;
-      if (typeof answer.code !== "number" || typeof answer.stdout !== "string" || typeof answer.stderr !== "string") return this.end("it said an answer that isn't one");
+      if (!waiting) return this.end("it said something while no command waited for an answer", "broke");
+      if (answer.id !== waiting.id) return this.end("it answered a command it wasn't asked", "broke");
+      const code = answer.code;
+      if (typeof code !== "number" || !Number.isInteger(code) || code < -1 || code > 255) return this.end("it said an exit no command has", "broke");
+      if (typeof answer.stdout !== "string" || typeof answer.stderr !== "string" || (answer.truncated !== undefined && typeof answer.truncated !== "boolean")) return this.end("it said an answer that isn't one", "broke");
       clearTimeout(waiting.timer);
       this.waiting = null;
-      waiting.settle({ code: answer.code, stdout: answer.stdout, stderr: answer.stderr, truncated: answer.truncated === true });
+      const max = this.o.outputMax ?? Number.POSITIVE_INFINITY;
+      const [stdout, outCut] = capped(answer.stdout, max);
+      const [stderr, errCut] = capped(answer.stderr, max);
+      waiting.settle({ code, stdout, stderr, truncated: answer.truncated === true || outCut || errCut });
     });
     void proc.exited.then((code) => {
       clearTimeout(late);
-      said(false);
+      readied(false);
       if (this.proc === proc) this.end(proc.why ?? `it ended (exit ${code})`);
     });
     return this.ready;
   }
 
-  private end(why: string, stalled = false): void {
+  /**
+   * Ends it, its command answered as failed. `how`: "stalled" (its deadline and margin passed), or "broke" (it said
+   * what no runner of ours says: no runner of ours, then, so its own is never waited on).
+   */
+  private end(why: string, how?: "stalled" | "broke"): void {
     const proc = this.proc;
     if (!proc) return;
     this.proc = null;
@@ -219,20 +261,32 @@ export class CommandSession {
     this.ended = why;
     if (this.idle) clearTimeout(this.idle);
     this.idle = null;
-    // (Its runner ended where it runs, and the command with it; its exec's client after it, or a moment later. Never its
-    // input ended first: a Kata VM starts no other exec while an interactive one whose input has ended still runs.)
+    // (Nothing more of it is read from here, at once: what it says now is no one's. Its pipe stays open, so it waits.)
+    proc.pause?.();
+    // Its runner ended where it runs, by its id, while its exec's input is still held, and its exec's client after: a
+    // Kata VM starts no other exec while an interactive one whose input has ended still runs, the one that would end
+    // its runner among them. One that broke the protocol is killed outright, and its client as soon as that is done;
+    // any other is asked to end (TERM ends the command it runs, then it), then killed with its client HELD_END_MS on.
     if (this.runner !== null) {
-      this.stopRunner(this.runner);
-      const outright = setTimeout(() => proc.kill(), HELD_END_MS);
-      outright.unref?.();
-      void proc.exited.finally(() => clearTimeout(outright));
+      const pid = this.runner;
+      if (how === "broke") {
+        void Promise.race([Promise.resolve(this.stopRunner(pid, "KILL")).catch(() => {}), Bun.sleep(HELD_END_MS)]).finally(() => proc.kill());
+      } else {
+        void Promise.resolve(this.stopRunner(pid, "TERM")).catch(() => {});
+        const outright = setTimeout(() => {
+          void Promise.resolve(this.stopRunner(pid, "KILL")).catch(() => {});
+          proc.kill();
+        }, HELD_END_MS);
+        outright.unref?.();
+        void proc.exited.finally(() => clearTimeout(outright));
+      }
     } else proc.kill();
     this.runner = null;
     const waiting = this.waiting;
     this.waiting = null;
     if (waiting) {
       clearTimeout(waiting.timer);
-      waiting.settle({ code: 137, stdout: "", stderr: stalled ? `the held session stalled: ${why}. It was ended and is made again for the next command; this one's end isn't known, and it isn't run again.\n` : `the held session ended before it answered: ${why}. This command's end isn't known, and it isn't run again.\n`, truncated: false });
+      waiting.settle({ code: 137, stdout: "", stderr: how === "stalled" ? `the held session stalled: ${why}. It was ended and is made again for the next command; this one's end isn't known, and it isn't run again.\n` : `the held session ended before it answered: ${why}. This command's end isn't known, and it isn't run again.\n`, truncated: false });
     }
   }
 }

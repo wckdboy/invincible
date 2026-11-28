@@ -212,7 +212,7 @@ const daemon: Daemon = await startDaemon(home, {
   sandboxNetworks: false,
   proxyPort: PORT + 1,
   docker: scratchRunner(PREFIX, timedSpawn),
-  spawnSession: (args) => spawnSession("docker")(scratchArgs(args, PREFIX)),
+  spawnSession: (args, limits) => spawnSession("docker")(scratchArgs(args, PREFIX), limits),
 });
 results["node.start(ms, startDaemon in-process, given caps)"] = Math.round(now() - s0);
 log(`node up in ${Math.round(now() - s0)} ms`);
