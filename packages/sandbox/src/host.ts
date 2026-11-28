@@ -37,6 +37,7 @@ import {
   type Unmade,
 } from "./container.ts";
 import { ContainerVolumes } from "./container-volumes.ts";
+import { CommandSession, RUNNER } from "./command-session.ts";
 import { DesktopSession, SessionEnded, type SpawnSession, spawnSession } from "./desktop-session.ts";
 import { DesktopStream, type SpawnFrames, spawnFrames, StreamEnded } from "./desktop-stream.ts";
 import { macFirewall, type MacFirewallState } from "./mac-firewall.ts";
@@ -232,6 +233,11 @@ export interface SandboxHostOptions {
   firewall?: () => Promise<MacFirewallState>;
   /** How a VM's held desktop session is started (desktop-session.ts; tests pass a stand-in): an engine exec kept open. */
   spawnSession?: SpawnSession;
+  /**
+   * The node's `heldCommands` (off by default; SECURITY.md): an agent's own command its caller asks to be held (`held`)
+   * is run in its VM's held command session (command-session.ts) instead of an exec of its own. Docker's alone.
+   */
+  heldCommands?: boolean;
   /** How a VM's desktop stream is started while you watch it (desktop-stream.ts; tests pass a stand-in): an engine exec, its stdout as bytes. */
   spawnFrames?: SpawnFrames;
 }
@@ -661,6 +667,8 @@ export class SandboxHost {
    * (exit 127) is asked again only once it is made again.
    */
   private readonly sessions = new Map<string, { session: DesktopSession; view: SandboxView; owner?: DesktopSession | null }>();
+  /** Each VM's held command session (command-session.ts), by the VM's id: one a VM, never more. */
+  private readonly commandSessions = new Map<string, CommandSession>();
   /** Each desktop VM's stream while you watch it (desktop-stream.ts): one encoder in it however many devices watch; ended with the VM. */
   private readonly streams = new Map<string, DesktopStream>();
   /** When a VM was last grown for its desktop, or tried and couldn't be (ms): desktopRoom tries again a minute on at the soonest. */
@@ -1493,6 +1501,8 @@ export class SandboxHost {
 
   /** A lease written inside a sandbox, in its HOME (core's LEASE_FILE): JSON, never a shell's configuration. Whether it was. */
   private async writeLease(id: string, env: Record<string, string>): Promise<boolean> {
+    // (A held command session never outlives the lease it ran under: each one written is a session's end.)
+    this.endCommands(id, "its VM's lease was written again");
     const payload = Buffer.from(JSON.stringify(env)).toString("base64");
     // In its HOME: /work in layout 1, its own tree in layout 2, where no VM sharing its workspace reaches it.
     const write = `import os,sys,base64,tempfile; h=os.path.expanduser('~'); f,p=tempfile.mkstemp(prefix='.invincible-gateway-',dir=h); os.write(f,base64.b64decode(sys.argv[1])); os.fsync(f); os.close(f); os.replace(p,os.path.join(h,'${LEASE_FILE}'))`;
@@ -2279,12 +2289,45 @@ export class SandboxHost {
     return session;
   }
 
+  /**
+   * A command in its VM's held command session (command-session.ts): Docker's alone, and only with the node's
+   * `heldCommands` on. Null when it can't take the command now, for the caller's exec to run it: another runs there, or
+   * the session couldn't be started. One it took is its answer, whatever became of the session.
+   */
+  private async heldCommand(sandbox: SandboxView, cmd: string[], timeoutSec: number): Promise<Run | null> {
+    if (!this.opts.heldCommands || this.apple || (this.opts.runner && !this.opts.spawnSession)) return null;
+    let session = this.commandSessions.get(sandbox.id);
+    if (!session) {
+      const spawn = this.opts.spawnSession ?? spawnSession(this.bin);
+      const id = sandbox.id;
+      // (As an exec runs: the VM's user, /work, its environment. Its runner ended by the id it said, in an exec of its own.)
+      session = new CommandSession(
+        () => spawn(["exec", "--interactive", "--workdir", "/work", containerName(id), "python3", "-I", "-c", RUNNER, String(MAX_OUTPUT)]),
+        (pid) => void this.docker(execArgs(id, ["kill", "-TERM", String(pid)], 15), 30_000).catch(() => {}),
+      );
+      this.commandSessions.set(id, session);
+    }
+    if (session.busy) return null;
+    try {
+      return await session.run(cmd, timeoutSec);
+    } catch {
+      return null;
+    }
+  }
+
+  /** A VM's held command session ended, if it has one. */
+  private endCommands(id: string, why: string): void {
+    this.commandSessions.get(id)?.close(why);
+    this.commandSessions.delete(id);
+  }
+
   /** A VM's held desktop sessions ended, the agent's and yours, and its stream, as the VM did (removed, stopped, made again). */
   private endSession(id: string): void {
     const held = this.sessions.get(id);
     held?.session.close();
     held?.owner?.close();
     this.sessions.delete(id);
+    this.endCommands(id, "its VM ended");
     this.streams.get(id)?.close();
     this.streams.delete(id);
   }
@@ -2295,10 +2338,10 @@ export class SandboxHost {
    * nothing runs. `as`: "gates", as another node's task's gates' own user, in their own folder (execArgs), which only a
    * VM made for such a task has (the eighth fabric review's R8-3).
    */
-  async exec(id: string, cmd: string[], timeoutSec = 600, check?: (sandbox: SandboxView) => void, as?: number): Promise<ExecResult> {
+  async exec(id: string, cmd: string[], timeoutSec = 600, check?: (sandbox: SandboxView) => void, as?: number, asHeld = false): Promise<ExecResult> {
     this.busy.set(id, (this.busy.get(id) ?? 0) + 1);
     try {
-      return await this.execNow(id, cmd, timeoutSec, check, as);
+      return await this.execNow(id, cmd, timeoutSec, check, as, asHeld);
     } finally {
       const left = (this.busy.get(id) ?? 1) - 1;
       if (left > 0) this.busy.set(id, left);
@@ -2475,7 +2518,7 @@ export class SandboxHost {
     }
   }
 
-  private async execNow(id: string, cmd: string[], timeoutSec: number, check?: (sandbox: SandboxView) => void, as?: number): Promise<ExecResult> {
+  private async execNow(id: string, cmd: string[], timeoutSec: number, check?: (sandbox: SandboxView) => void, as?: number, asHeld = false): Promise<ExecResult> {
     // The VM's own `desktop` command alone goes to its held session where it has one: the same command, its answer
     // the same, in milliseconds; while the session is open the VM is running, so no listing comes first.
     const held = cmd[0] === "desktop" && cmd.length > 1 ? this.sessions.get(id) : undefined;
@@ -2502,6 +2545,9 @@ export class SandboxHost {
       const verb = desktopVerbIn(cmd);
       if (verb) await this.desktopRoom(sandbox, verb);
     }
+    // An agent's own command its caller asks to be held: in its VM's held session, the same command run the same way,
+    // after the same look and checks; one that session can't take now (running another, unstartable) goes by exec.
+    if (!result && asHeld && as === undefined) result = await this.heldCommand(sandbox, cmd, timeoutSec);
     result ??= await this.docker(this.commandArgs(id, cmd, timeoutSec, as), (timeoutSec + 15) * 1000);
     this.opts.ledger({
       class: "modify",

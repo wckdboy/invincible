@@ -5,6 +5,7 @@
  *   docker build -t <prefix>/sandbox:1 sandbox     # the bench's own workshop image, from this checkout
  *   bun bench/speed/probe-task.ts --prefix speed --isolation vm|container [--tasks 5] [--execs 30] [--idle 120]
  *       [--repo <git bundle>] [--extra <sandboxes>] [--grow <events>] [--dir <homes>] [--port 47640] [--out x.json]
+ *       [--steps <commands a task>] [--held]
  *
  * - Its sandboxes are the bench's (bench/desktop/scratch.ts): `<prefix>-sbx-*`, from `<prefix>/sandbox:1`, labelled
  *   `dev.<prefix>`, isolated (no network), never a live node's; whatever of them is left as it stops is removed. Its
@@ -50,6 +51,8 @@ const GROW = Number(flag("grow") ?? 0);
 const EXTRA = Number(flag("extra") ?? 0);
 /** Commands each task's engineer runs before it says it is done (each a few lines of the task's trail). */
 const STEPS = Math.max(1, Number(flag("steps") ?? 1));
+/** The node's `heldCommands` on: each task's own commands in its VM's held command session (docs/SECURITY.md). */
+const HELD = process.argv.includes("--held");
 /** Seconds the node stays up once measured, for what another process asks of it (--hold-info: where it says how to reach it). */
 const HOLD_S = Number(flag("hold") ?? 0);
 const HOLD_INFO = flag("hold-info");
@@ -189,7 +192,8 @@ if (GROW > 0) {
   results["grow.events"] = GROW;
 }
 mind.close();
-home.writeConfig({ v: 1, name: `${PREFIX}-probe`, fleet, port: PORT, keystore, advertise: "127.0.0.1" });
+home.writeConfig({ v: 1, name: `${PREFIX}-probe`, fleet, port: PORT, keystore, advertise: "127.0.0.1", ...(HELD ? { heldCommands: true } : {}) });
+results.heldCommands = HELD;
 const measure = async (reason: string, body: unknown, limit: unknown) => {
   const threads = core.ceilingThreads(body as never, limit as never);
   return { at: Date.now(), tookMs: 1, reason, body: core.bodyFingerprint(body as never, limit as never), cpu: { single: core.REFERENCE_SINGLE, multi: core.REFERENCE_SINGLE * threads, threads, kernel: core.KERNEL }, memoryGbps: 9.5 };

@@ -770,12 +770,19 @@ export function createApp(ctx: AppContext) {
   }
 
   /** The tools' way into the node from inside it: the same routes, scope checks and input validation as over HTTP. */
+  /**
+   * The node's own calls of its routes (inProcess), by the request each is made with: what no caller over HTTP can be,
+   * whatever it sends. execSandbox's `held` is taken from these alone (SECURITY.md, an agent's held command session).
+   */
+  const ownRequests = new WeakSet<Request>();
   function inProcess(p: Principal, signal: AbortSignal): ToolApi {
     const invoke = (name: RouteName, raw: unknown) => {
       const route = routes[name];
       if (route.scope && !p.scopes.includes(route.scope)) throw new HttpError(403, `requires scope ${route.scope}`);
       const input = route.input ? route.input.parse(raw ?? {}) : undefined;
-      return handlers[name](input, p, new Request("http://invincible.internal/", { signal }));
+      const req = new Request("http://invincible.internal/", { signal });
+      ownRequests.add(req);
+      return handlers[name](input, p, req);
     };
     const failure = async (response: Response) => {
       const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -2412,16 +2419,17 @@ export function createApp(ctx: AppContext) {
     vmProvisioning.set(id, work);
     try { return await work; } finally { vmProvisioning.delete(id); }
   }
-  async function execTeam(member: Seat, command: string, timeout: number, signal: AbortSignal) {
-    return execTeamArgv(member, ["bash", "-lc", command], timeout, signal);
+  /** `held`: an agent's own command in its own task, which its VM's held command session may run (team-runtime.ts). */
+  async function execTeam(member: Seat, command: string, timeout: number, signal: AbortSignal, opts?: { held?: boolean }) {
+    return execTeamArgv(member, ["bash", "-lc", command], timeout, signal, opts);
   }
   /** A command in an agent's own VM as its words (a plain `desktop …` goes to the VM's held desktop session there). */
-  async function execTeamArgv(member: Seat, cmd: string[], timeout: number, signal: AbortSignal) {
+  async function execTeamArgv(member: Seat, cmd: string[], timeout: number, signal: AbortSignal, opts?: { held?: boolean }) {
     if (signal.aborted) throw new HttpError(409, "agent stopped");
     const current = seatOf(member.id);
     if (!current.enabled) throw new HttpError(409, "agent paused");
     if (!current.workspace) throw new HttpError(424, "this agent has no VM yet");
-    return inProcess(agentPrincipal(member.id), signal).call<import("@invincible/core").ExecResult>("execSandbox", { on: current.workspace.node, id: current.workspace.id, cmd, timeoutSec: timeout });
+    return inProcess(agentPrincipal(member.id), signal).call<import("@invincible/core").ExecResult>("execSandbox", { on: current.workspace.node, id: current.workspace.id, cmd, timeoutSec: timeout, ...(opts?.held ? { held: true } : {}) });
   }
   /**
    * A coding agent's run in its VM followed as it goes (followSandbox: the agents' FOLLOW, on the node the VM is on): its
@@ -4156,8 +4164,10 @@ export function createApp(ctx: AppContext) {
         }),
       );
     },
-    execSandbox: (input, p) => {
-      const { on, run: relayed, ...rest } = input;
+    execSandbox: (input, p, req) => {
+      const { on, run: relayed, held, ...rest } = input;
+      // (Held is the node's own to ask, for an agent's own command in its own task: never a caller's, and never sent on.)
+      if (held && !ownRequests.has(req)) throw new HttpError(400, "held is the node's own to ask, never a caller's");
       const run = p.kind === "arm" ? armRun(p.label!) : p.kind === "node" ? relayed : undefined;
       // An attempt's command: the census has it at the forge while it runs.
       const tag = ctx.compute.attemptOf(rest.id);
@@ -4171,10 +4181,17 @@ export function createApp(ctx: AppContext) {
           // (Held to whose it is on the look the command itself takes: a look of the route's own before it was a second
           // listing of every sandbox in every command an agent ran, 41–46 ms on Ultra, more with the workspace helper's sizes.)
           async () =>
-            ctx.sandbox!.exec(rest.id, rest.cmd, rest.timeoutSec, (sandbox) => {
-              outOfReach(sandbox);
-              if (run && sandbox.run !== run) throw new HttpError(403, "that sandbox belongs to another run");
-            }),
+            ctx.sandbox!.exec(
+              rest.id,
+              rest.cmd,
+              rest.timeoutSec,
+              (sandbox) => {
+                outOfReach(sandbox);
+                if (run && sandbox.run !== run) throw new HttpError(403, "that sandbox belongs to another run");
+              },
+              undefined,
+              held === true,
+            ),
           { sandbox: rest.id },
         ).finally(() => ended?.()),
       );

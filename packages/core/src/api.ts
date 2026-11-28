@@ -980,6 +980,13 @@ export const routes = {
       on: NodeRef.optional(),
       /** Set by a full node relaying an arm's request: the arm may only use its own sandboxes. */
       run: z.string().max(64).optional(),
+      /**
+       * An agent's own command, which its VM's held command session may run (the node's `heldCommands`, off by default;
+       * docs/SECURITY.md). Never a gate, a check, evidence or a verification. The node's own to ask, from within it (its
+       * runtime's): refused from any caller over HTTP, and never sent on to another node. Off, or with no session to
+       * take it, it runs as an exec.
+       */
+      held: z.literal(true).optional(),
     }),
   },
   /**

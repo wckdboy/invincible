@@ -636,6 +636,8 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       // setting says so (sandboxLayout). A Mac's VMs stay in layout 1: no VM there shares a workspace. An agent's VM moved to
       // it is said to you once, by name.
       ...(apple ? {} : { layout2: () => layout2On, moved: (run: string, entries: readonly LayoutEntry[]) => tellMoved(run, entries) }),
+      // An agent's own commands in its VM's held command session, when its config says so (off by default; SECURITY.md).
+      ...(config.heldCommands === true && !apple ? { heldCommands: true } : {}),
       },
       { governor, capacity: () => computeService!.selfCapacity() },
     );

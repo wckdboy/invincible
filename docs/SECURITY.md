@@ -670,6 +670,44 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
 - **Bounded.** Four open at once on a node, four devices watching one, 64 KB of keys per request, sizes within 500×200; one nobody watches or types into for fifteen minutes is closed, and closing hangs its shell up (SIGHUP, then SIGKILL two seconds on) (`packages/node/test/terminals.test.ts`). A device that falls 8 MB behind is let go, and comes back to the last 256 KB; that one is not tested.
 - **Residual risk:** the scrollback is in the node's memory, so a sign-in code or a secret printed in a terminal is there until it closes, readable by whatever can read that process's memory (root on the host, the node's own user). A shell started in an agent's VM shares that VM with the agent's work: what you do there, and what you leave in it (a vendor's sign-in), its next task can use. The terminal's process is the node's `docker` client, which is root-equivalent on the host (#6 below), as every sandbox command is.
 
+## An agent's held command session (tested; off by default)
+
+- **What it is.** With the node's `heldCommands` on (`"heldCommands": true` in its `config.json`, read as it starts; a
+  Linux host with Docker alone, never a Mac's own VMs), an agent's own command in its own task runs in its VM's held
+  command session: one `docker exec --interactive` into the VM, kept open, whose runner (python3,
+  `packages/sandbox/src/command-session.ts`) reads a command a line and answers each with a line. A command then costs
+  a line each way instead of an exec of its own: in a Kata microVM, each of an engineer's steps took 67 ms where it took
+  95, and a task of 20 commands went from give to done in 2.46 s where it took 2.95 (Ultra, 28 November 2026,
+  `bench/speed/probe-task.ts --steps 20` with and without `--held`). Off, and wherever the session can't take a
+  command, every command is an exec, as before.
+- **What it never carries: no gate, check, evidence or verification.** The agent can tamper with anything in its VM,
+  this session included, so nothing the node judges by may come through it. The runtime offers it one kind of command,
+  in one place (team-runtime.ts, executeTask's `exec`, `what === "own"`): one the engineer's model asked for in its
+  own task, whose answer goes back to that model alone (run.ts marks those, in its text loop and its tool loop). Its
+  gates, the run's checks, the review's evidence, the node's own commands (a task's setup, its checkpoints, its changes
+  read to ship) and every command of another node's task keep an exec of their own
+  (`packages/node/test/team-runtime.test.ts`, "held commands").
+- **It gains nothing an exec doesn't have.** Its exec is an exec's: the VM's own user, `/work`, the VM's environment, no
+  `--user` and no `--env` of its own (`packages/sandbox/test/held-commands.test.ts`). Each command runs as an exec runs
+  one: in a process group of its own, with nothing to read, its whole group killed at its deadline (exit 137), each
+  stream read to the same cap (`packages/sandbox/test/command-session.test.ts`). A command as another user (a gates'
+  VM's, as their own) never goes there.
+- **One a VM, the node's own.** The host keeps one session a VM, started on its first command. A command asked while it
+  runs another goes by exec, never to a second session. `held` is the node's to ask alone: the exec route takes it from
+  the node's own calls (by their request objects, which no caller can make), refuses it from any caller over HTTP (an
+  agent's token, yours, another node's: `packages/node/test/exec-route-listing.e2e.test.ts`), and never sends it on
+  to another node, where a command runs as an exec.
+- **It is ended and replaced, never waited on.** It ends with its VM (removed, stopped or made again), with each lease
+  written into its VM (every task's start writes a fresh one), and after 60 s with no command, long before that lease
+  could lapse (30 min, renewed every 10 while a task runs). A command not answered within its own deadline and 10 s
+  more (HELD_STALL_MS) is answered as failed (137) and never run again, and its session is ended and the next command
+  gets a new one; a session that doesn't say it is ready within 5 s runs nothing, and its command goes by exec. Ending
+  one ends its runner inside the VM, by the id it said, before its exec's client: a Kata VM starts no other exec while
+  an interactive one whose input has ended still runs.
+- **Residual risk:** the runner is a process in the agent's VM, run as its user: the agent can read it, replace it or
+  answer for it. That is why nothing the node judges by goes there. What it answers reaches only the agent's own model,
+  which could have run that command itself.
+
 ## An agent's workspace, looked into (tested)
 
 - **Yours alone, and only read.** `teamFiles`, `teamFile` and `teamChanges` (the apps' Files and Changes, `invincible agents files|read|changes`) need `sandbox` and an owner's device or the admin token; an agent is refused (403, tested). Each runs one of three fixed Python scripts in the agent's VM as its own unprivileged user (`packages/node/src/workspace-look.ts`), handed over as the argv of `execSandbox` with no shell between: the only input is the path or the task's worktree, as an argument, never in a script's text. Nothing they run writes.

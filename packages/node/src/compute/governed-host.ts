@@ -69,12 +69,13 @@ export class GovernedSandboxHost extends SandboxHost {
 
   /**
    * A command in an agent's VM: its threads count against the ceiling while it runs, and a while after (the governor's
-   * `work`). `check`, and `as` (the user it runs as: another node's task's gates'), go to the host as they came.
+   * `work`). `check`, `as` (the user it runs as: another node's task's gates') and `held` (an agent's own command, which
+   * its VM's held command session may run) go to the host as they came.
    */
-  override async exec(id: string, cmd: string[], timeoutSec?: number, check?: Parameters<SandboxHost["exec"]>[3], as?: Parameters<SandboxHost["exec"]>[4]): Promise<ExecResult> {
+  override async exec(id: string, cmd: string[], timeoutSec?: number, check?: Parameters<SandboxHost["exec"]>[3], as?: Parameters<SandboxHost["exec"]>[4], held?: boolean): Promise<ExecResult> {
     const ended = this.governed.governor.work(id);
     try {
-      return await super.exec(id, cmd, timeoutSec, check, as);
+      return await super.exec(id, cmd, timeoutSec, check, as, held);
     } finally {
       ended();
     }

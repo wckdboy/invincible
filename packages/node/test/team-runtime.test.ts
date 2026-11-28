@@ -3600,3 +3600,92 @@ test("a Gemini plan refuses another node's task, its proposal among them, and an
     expect([why.slice(-40), t.asked, t.ran]).toEqual([why.slice(-40), [], []]);
   }
 });
+
+/*
+ * An agent's held command session (the sandbox's command-session.ts; docs/SECURITY.md): the one place a command is offered
+ * to it is executeTask's, for a command the engineer's model asked for in its own task. Nothing the node judges by goes
+ * there: a gate, a check, the review's evidence and every command of the node's own keep an exec of their own, as does
+ * every command of another node's task.
+ */
+const heldOrNot = () => {
+  const asked: { command: string; held: boolean }[] = [];
+  const exec: TeamRuntimeDeps["exec"] = async (_m, command, _timeout, _signal, opts) => {
+    asked.push({ command, held: opts?.held === true });
+    return result();
+  };
+  return { asked, exec, held: () => asked.filter((a) => a.held).map((a) => a.command), not: () => asked.filter((a) => !a.held).map((a) => a.command) };
+};
+
+test("held commands: only the engineer's own, in its own task (its text loop); its gates, its review's evidence and the node's own commands never", async () => {
+  const h = heldOrNot();
+  const f = fixture([say("1. Make the change and test it."), say("```sh\necho built\n```"), say("DONE\nBuilt and checked."), say("PASS\nThe gate and command output support the result.")], { exec: h.exec });
+  expect((await f.runtime.executeTask(member, task, f.context)).verified).toBe(true);
+  expect(h.held()).toHaveLength(1);
+  expect(h.held()[0]).toContain("echo built");
+  // Its gate, the review's look at its workspace, its setup and its cleanup: each an exec of its own.
+  expect(h.not().some((c) => c.includes("bun test required-check"))).toBe(true);
+  expect(h.not().some((c) => c.includes("ls -la"))).toBe(true);
+  expect(h.not().at(-1)).toBe("rm -rf '/work/.tmp/task-abcdefghijkl'");
+});
+
+test("held commands: on the tool loop too, each of the engineer's own (a batch's every one), and no gate", async () => {
+  const h = heldOrNot();
+  const f = fixture([call("bash", { command: "echo one" }), { tool_calls: [{ index: 0, id: "a", function: { name: "bash", arguments: JSON.stringify({ command: "echo two" }) } }, { index: 1, id: "b", function: { name: "bash", arguments: JSON.stringify({ command: "echo three" }) } }] }, say("DONE\nBuilt."), say("PASS\nThe evidence supports it.")], { toolsLoop: true, exec: h.exec });
+  expect((await f.runtime.executeTask(member, task, f.context)).verified).toBe(true);
+  expect(["echo one", "echo two", "echo three"].map((own) => h.held().filter((c) => c.includes(own)).length)).toEqual([1, 1, 1]);
+  expect(h.held().some((c) => c.includes("bun test required-check"))).toBe(false);
+  expect(h.not().some((c) => c.includes("bun test required-check"))).toBe(true);
+});
+
+test("held commands with an own task's gates in rounds: the engineer's own still held; its gates in their round, and the node's reads through its rounds by no profile, none of them held (own-task gates, step 2)", async () => {
+  const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
+  const agent = { ...member, repository: "https://github.com/you/project" };
+  const REAL = "7".repeat(40);
+  let worked = false;
+  const asked: { command: string; held: boolean }[] = [];
+  const bare: string[] = [];
+  const judged: string[] = [];
+  const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
+    agent: () => agent,
+    models: () => [{ provider: "paid", model: "m" }],
+    paid: (ref: string) => ref === "paid/m",
+    keep: async () => "artifact-own-held",
+    exec: async (_m: Agent, command: string, _timeout: number, _signal: AbortSignal, opts?: { held?: boolean }) => {
+      asked.push({ command, held: opts?.held === true });
+      if (plain(command).includes("echo one")) worked = true;
+      if (command.includes("from_commit")) return result({ stdout: `${OWN_BASE} fetched` });
+      if (command.includes("--allow-empty")) return result({ stdout: `0 ${REAL}` });
+      return result({ stdout: "0" });
+    },
+    ownRounds: async () => ({
+      // The node's reads in the agent's VM by no profile: never an exec of the runtime's, so never held.
+      exec: async (command: string) => (bare.push(command), result({ stdout: command.includes(".tree-index") ? REAL : "1" })),
+      round: async (_take: string, store: string) => ({
+        taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
+        cache: null,
+        gates: async (command: string) => (judged.push(command), roundAnswer(command) ?? result({ exitCode: worked ? 0 : 1 })),
+        sweep: async () => result({ stdout: "" }),
+        left: async () => result({ stdout: "0\n" }),
+      }),
+      release: async () => {},
+    }),
+  });
+  f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
+  expect((await f.runtime.executeTask(agent, task, f.context)).verified).toBe(true);
+  // The engineer's own command, held, and nothing else of the task's.
+  expect(asked.filter((a) => a.held).map((a) => plain(a.command).includes("echo one"))).toEqual([true]);
+  // Its gate in its round, never in its VM, held or not; what the node reads of its tree, through its rounds alone.
+  expect(judged.some((c) => c.includes("bun test required-check"))).toBe(true);
+  expect(asked.some((a) => a.command.includes("bun test required-check"))).toBe(false);
+  expect(bare.some((c) => c.includes(".tree-index"))).toBe(true);
+  expect(asked.some((a) => a.command.includes(".tree-index"))).toBe(false);
+});
+
+test("held commands: never another node's task's, whose every command runs under the handed helper in a VM of its own", async () => {
+  const h = heldOrNot();
+  const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], { exec: h.exec });
+  f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
+  expect((await f.runtime.executeTask(member, handedTask, f.context)).verified).toBe(true);
+  expect(h.asked.some((a) => a.command.includes("echo one"))).toBe(true);
+  expect(h.held()).toEqual([]);
+});

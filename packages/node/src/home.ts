@@ -38,6 +38,12 @@ const Config = z.strictObject({
    * layout.ts), on a Linux host with Docker. Absent: off, every agent's VM in layout 1, and another node's task refused here.
    */
   layout2: z.boolean().optional(),
+  /**
+   * An agent's own commands in its own tasks run in its VM's held command session (the sandbox's command-session.ts), a
+   * line each way, instead of an exec each; on a Linux host with Docker. Set in its `config.json`, read as the node starts.
+   * Absent: off, every command an exec of its own. What it may never carry is in docs/SECURITY.md.
+   */
+  heldCommands: z.boolean().optional(),
 });
 export type NodeConfig = z.infer<typeof Config>;
 

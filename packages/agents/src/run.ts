@@ -65,11 +65,12 @@ export interface RunDeps {
   ): Promise<{ text: string; model: string; skipped?: { model: string; error: string }[]; calls?: ClientCall[]; carry?: string }>;
   /**
    * Run one shell command in the run's workspace. `what`: a gate's (its processes may be ended with it), one of the
-   * review's evidence (read where the work is kept, which may be elsewhere than where it is done: team-runtime.ts I-b), or
-   * a check of the run's own on what the gates judge (the digests of the test files they name), which may be run where
-   * they are (another node's task's: on its gates' copy, R8-3).
+   * review's evidence (read where the work is kept, which may be elsewhere than where it is done: team-runtime.ts I-b), a
+   * check of the run's own on what the gates judge (the digests of the test files they name), which may be run where
+   * they are (another node's task's: on its gates' copy, R8-3), or "own": one the engineer's model asked for, whose
+   * answer goes back to it alone (which its VM's held command session may run: SECURITY.md). None: the run's own.
    */
-  exec(command: string, timeoutSec: number, what?: "gate" | "evidence" | "check"): Promise<ExecResult>;
+  exec(command: string, timeoutSec: number, what?: "gate" | "evidence" | "check" | "own"): Promise<ExecResult>;
   /** Before each review's evidence is read, once: where it is read elsewhere than the work is done, the work is taken there. */
   beforeEvidence?(): Promise<void>;
   /**
@@ -2446,7 +2447,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
           batch.map((command, i) =>
             found[i]
               ? null
-              : deps.exec(command, o.commandTimeoutSec).catch((error): ExecResult => ({ exitCode: -1, stdout: "", stderr: `The sandbox could not run this: ${(error as Error).message}`, durationMs: 0, truncated: false })),
+              : deps.exec(command, o.commandTimeoutSec, "own").catch((error): ExecResult => ({ exitCode: -1, stdout: "", stderr: `The sandbox could not run this: ${(error as Error).message}`, durationMs: 0, truncated: false })),
           ),
         );
         const seen = results.map((result, i) => (result ? observation(result, shownFor(batch[i]!)) : refusal(found[i]!)));
@@ -2564,7 +2565,8 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
           }
           emit({ type: "command", step: at, command: r.said });
           check();
-          const { result, told: seen, image } = await r.run(deps.exec, o.commandTimeoutSec);
+          // (The engineer's own: what it runs goes back to it alone, so its VM's held command session may run it.)
+          const { result, told: seen, image } = await r.run((command, timeoutSec) => deps.exec(command, timeoutSec, "own"), o.commandTimeoutSec);
           if (actsOnDesktop(r.said)) actedOnDesktop = true;
           if (r.member) {
             acted = true;
@@ -2650,7 +2652,7 @@ export async function runLoop(options: RunOptions, deps: RunDeps): Promise<RunOu
         check();
         let result: ExecResult;
         try {
-          result = await deps.exec(action.command, o.commandTimeoutSec);
+          result = await deps.exec(action.command, o.commandTimeoutSec, "own");
         } catch (error) {
           result = { exitCode: -1, stdout: "", stderr: `The sandbox could not run this: ${(error as Error).message}`, durationMs: 0, truncated: false };
         }

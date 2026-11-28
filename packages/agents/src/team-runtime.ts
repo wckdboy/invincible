@@ -146,8 +146,11 @@ export type SeatAnswer = { run: SeatRun } | { none: true } | { rest: { until: nu
 export interface TeamRuntimeDeps {
   brain(agent: Agent): ModelsContext;
   enter(signal: AbortSignal): Promise<() => void>;
-  /** Fixed identity and exact workspace binding are enforced by the server. */
-  exec(agent: Agent, command: string, timeout: number, signal: AbortSignal): Promise<ExecResult>;
+  /**
+   * Fixed identity and exact workspace binding are enforced by the server. `held`: an agent's own command in its own task,
+   * which its VM's held command session may run where the node holds one (SECURITY.md); asked in one place, executeTask's.
+   */
+  exec(agent: Agent, command: string, timeout: number, signal: AbortSignal, opts?: { held?: boolean }): Promise<ExecResult>;
   /**
    * A command run in its VM as its words alone, no shell around them (the same binding): a plain `desktop …`, which its
    * VM's held desktop session runs in milliseconds (desktop-command.ts). Absent: every command is a shell's.
@@ -1431,7 +1434,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       };
       /** A command of the task's, in its workspace: in the agent's own VM (`exec`), or in the VM of the seat its coding tool runs on (`execOn`). */
       const inTask = (command: string) => withGateway(`mkdir -p ${quote(temp)} && export TMPDIR=${quote(temp)} && ${sees ? `export INVINCIBLE_EYES=${quote(sees)} && ` : ""}${space ? `export INVINCIBLE_EYES_SPACE=${quote(space)} && ` : ""}cd ${quote(root)} && ${engram ? engramShell(engram, home) : ""}${command}`);
-      const exec = async (command: string, timeout = 120, what?: "gate" | "evidence" | "check") => {
+      const exec = async (command: string, timeout = 120, what?: "gate" | "evidence" | "check" | "own") => {
         await onSide;
         // Another node's task's review's evidence, in a repository: read on its agent's side, on the tree its bring-back
         // made there just before (beforeEvidence), and never in its VM, whose processes are the task's own and could change
@@ -1448,7 +1451,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         // repository its review's evidence too, once its gates' run has made one, the same tree its gates judged. Its
         // review's evidence otherwise, in its repository: read in its VM by no profile, after every step of the node's
         // there before it, as its tree was just before (beforeEvidence).
-        if (rounds && what) {
+        // (An engineer's own command isn't one of these: it runs in the agent's VM, as below, held there or by exec.)
+        if (rounds && what && what !== "own") {
           if (what === "gate" || what === "check" || (!agent.repository && judged && "tree" in judged)) return onCopy(command, limit, what);
           return serially(() => unprofiled(`cd ${quote(root)} && ${command}`, limit, ctx.signal));
         }
@@ -1467,6 +1471,10 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
           // gateway's, so nothing it writes in its profile runs the helper (R8-3).
           return inVm(handedCommand(inTask(command), { task: task.id, limitSec: limit, ends: "task" }), limit + HANDED_MARGIN_SECONDS, ctx.signal);
         }
+        // The one place a command is offered to its VM's held command session (SECURITY.md): one the engineer's model
+        // asked for in its own task, whose answer goes back to it alone. A gate, a check, the review's evidence and every
+        // command of the node's own keep an exec of their own, as another node's task's commands do (above).
+        if (what === "own") return deps.exec(agent, inTask(command), limit, ctx.signal, { held: true });
         return inVm(inTask(command), limit, ctx.signal);
       };
       /**
