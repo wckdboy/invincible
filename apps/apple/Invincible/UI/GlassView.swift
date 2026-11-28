@@ -24,12 +24,15 @@ struct GlassMarkView: View {
     let size: CGFloat
     var state: AgentGlass.State? = nil
     var knock: GlassKnock? = nil
+    /// Its state drawn as a dot (false on a phone's list and a chat's pill: the face alone, its state only in how it
+    /// moves, breathing at work and knocking while it waits; the row's own ink dot says what waits on you).
+    var dot = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let theme: AgentMark.Theme = scheme == .dark ? .dark : .light
-        GlassCut(size: size, state: state, theme: theme) {
+        GlassCut(size: size, state: dot ? state : nil, theme: theme) {
             ZStack {
                 GlassGlow(ramp: AgentGlass.ramps[glass.color], size: size, theme: theme, working: state == .working)
                 GlassPicture(shape: glass.shape, ramp: glass.color, size: size, theme: theme, scale: displayScale)

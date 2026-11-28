@@ -42,9 +42,11 @@ struct AgentFace: View {
     /// How many knocks were armed for it this session (Session.knocks), where its glass knocks while it waits on you: a
     /// face in focus (the drawer's, its chat's bar). nil: it never knocks here.
     var knock: Int? = nil
+    /// Its state drawn as a dot (GlassMarkView's `dot`): false on a phone's list and a chat's pill.
+    var dot = true
 
     var body: some View {
-        GlassMarkView(glass: AgentGlass.of(id: id, profile: profile), size: size, state: mood.map { AgentGlass.state(MarkState($0)) }, knock: knock.map { GlassKnock(agent: id, armed: $0) })
+        GlassMarkView(glass: AgentGlass.of(id: id, profile: profile), size: size, state: mood.map { AgentGlass.state(MarkState($0)) }, knock: knock.map { GlassKnock(agent: id, armed: $0) }, dot: dot)
             .markLabel(label)
     }
 }

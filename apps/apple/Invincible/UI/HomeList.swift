@@ -167,7 +167,7 @@ struct HomeList: View {
             PrimaryOrb(size: Self.face, tone: session.primaryTone, mood: session.primaryMood)
         case .agent:
             // (Waiting on you, its glass knocks three times as something new waits on it, then rests: Session.knocks.)
-            AgentFace(id: row.id, profile: session.drawn(row.id)?.avatar, size: Self.face, mood: Orb.Mood(row.standing), knock: session.knocks[row.id])
+            AgentFace(id: row.id, profile: session.drawn(row.id)?.avatar, size: Self.face, mood: Orb.Mood(row.standing), knock: session.knocks[row.id], dot: false)
         case .room:
             Image(systemName: "number")
                 .font(.title3.weight(.medium))

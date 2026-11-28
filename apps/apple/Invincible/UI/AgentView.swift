@@ -111,8 +111,8 @@ struct AgentView: View {
                 // it is and how its day stands. (Not a Button: the bar sizes a button by its whole line, which then runs
                 // under the bar's own buttons; a plain pill gets the room between them, its name ending in an ellipsis.)
                 HStack(spacing: Space.s2) {
-                    // Its glass, its state's dot on it, as Home has it; knocking while it waits on you (Session.knocks).
-                    AgentFace(id: id, profile: profile, size: 24, mood: row.map { Orb.Mood($0.standing) }, knock: session.knocks[id])
+                    // Its glass as Home has it, no state dot on a face; knocking while it waits on you (Session.knocks).
+                    AgentFace(id: id, profile: profile, size: 24, mood: row.map { Orb.Mood($0.standing) }, knock: session.knocks[id], dot: false)
                     Text(name).font(.headline).lineLimit(1)
                 }
                     .padding(.leading, Space.s1)
