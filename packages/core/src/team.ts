@@ -551,6 +551,12 @@ export const TeamTaskRecord = z.strictObject({
   plan: TeamTaskPlan.optional(),
   /** Whose models did its work, and whether it moved up (absent: a coding tool's run, or a record from before routing was kept). */
   routing: TeamTaskRouting.optional(),
+  /**
+   * Where its gates ran, on a node that gives an agent's own tasks rounds of their own (own-task gates, step 2): in its
+   * agent's VM, or in rounds of their own beside it. Absent: its node gives none (its switch off), another node's task
+   * (always in rounds), no gate ran, or a record from before.
+   */
+  gatesIn: z.enum(["vm", "rounds"]).optional(),
 });
 export type TeamTaskRecord = z.infer<typeof TeamTaskRecord>;
 

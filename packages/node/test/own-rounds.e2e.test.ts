@@ -174,6 +174,8 @@ test("off, as on every node until step 3's switch, an own task's gates run in it
   expect(rounds).toEqual([]);
   expect(gates.length).toBeGreaterThan(0);
   expect(gates.every((g) => g.container === hers && g.as === "")).toBe(true);
+  // (Its record as it was: nothing of where its gates ran.)
+  expect(done.record && "gatesIn" in done.record).toBe(false);
 }, 60_000);
 
 test("on, each run of an own task's gates is in a VM of its own beside its agent's, each gate as a user of its own there, never in hers, and it is verified", async () => {
@@ -188,6 +190,8 @@ test("on, each run of an own task's gates is in a VM of its own beside its agent
   expect(gates.filter((g) => g.container === hers)).toEqual([]);
   expect(gates.every((g) => rounds.includes(g.container))).toBe(true);
   expect(gates.every((g) => /^610\d\d:610\d\d$/.test(g.as))).toBe(true);
+  // Its record says where its gates ran.
+  expect(done.record).toMatchObject({ gatesIn: "rounds" });
   // Its rounds' VMs are gone with it.
   const left = runs.filter((args) => args.includes(`${LABEL}.gate=1`)).map((args) => args[args.indexOf("--name") + 1]!);
   expect(docker.execs.length).toBeGreaterThan(0);

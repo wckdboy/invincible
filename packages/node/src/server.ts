@@ -2846,12 +2846,13 @@ export function createApp(ctx: AppContext) {
         return taskVms.open({ vm: bound.id, task: task.id, providers, models }, signal);
       },
       // An agent's own task's gates in rounds of their own beside its VM, where this node makes rounds and its VM is here
-      // (own-task gates, step 2; off until step 3's switch): none, and they run in its VM as before.
+      // (own-task gates, step 2; off until step 3's switch). None for a task, and they run in its VM, the task saying why.
       ...(ctx.ownTaskRounds
         ? {
             ownRounds: async (member: { id: string }, task: { id: string }, signal: AbortSignal) => {
               const bound = teamMember(member.id).workspace;
-              if (!bound || bound.node !== ctx.identity.id || !ctx.sandbox?.makesGateRounds()) return null;
+              if (!bound || bound.node !== ctx.identity.id) return { none: "its agent's VM isn't on this node" };
+              if (!ctx.sandbox?.makesGateRounds()) return { none: "this node's host makes no rounds of gates' VMs (a Mac's)" };
               return taskVms.rounds({ vm: bound.id, task: task.id }, signal);
             },
           }

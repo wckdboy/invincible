@@ -80,6 +80,15 @@ describe("a task's record, in words", () => {
     expect(TeamTaskRecord.safeParse({ startedAt: 0, endedAt: 1, ended: "finished", commands: 0, revisions: 0, spent: [] }).success).toBe(false);
   });
 
+  test("where its gates ran, where its node gives own tasks rounds: kept with its record, said, and nothing else taken (own-task gates, step 2: OG2-2)", () => {
+    const base = { startedAt: 0, endedAt: 1000, ended: "done", commands: 3, revisions: 0, spent };
+    expect(taskRecordFacts(TeamTaskRecord.parse({ ...base, gatesIn: "vm" }), prices).at(-1)).toBe("its gates ran in its VM");
+    expect(taskRecordFacts(TeamTaskRecord.parse({ ...base, gatesIn: "rounds" }), prices).at(-1)).toBe("its gates ran in rounds of their own");
+    expect(TeamTaskRecord.safeParse({ ...base, gatesIn: "elsewhere" }).success).toBe(false);
+    // (Its node gives none, or a record from before: no fact of it.)
+    expect(taskRecordFacts(TeamTaskRecord.parse(base), prices).filter((fact) => fact.includes("gates ran"))).toEqual([]);
+  });
+
   test("whose models did its work: kept with its record, said where the planner's did some of it, and nothing else taken", () => {
     const base = { startedAt: 0, endedAt: 1000, ended: "done", commands: 3, revisions: 2, spent };
     const moved = TeamTaskRecord.parse({ ...base, routing: { began: "engineer", moved: "review" } });

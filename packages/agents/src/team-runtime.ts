@@ -232,10 +232,11 @@ export interface TeamRuntimeDeps {
   handedVm?(agent: Agent, task: TeamTask, models: readonly string[], signal: AbortSignal): Promise<HandedVm>;
   /**
    * An agent's own task's gates in rounds of their own (own-task gates, step 2), where this node gives them: each run of
-   * them in a VM of its own beside the agent's, as another node's task's are. Not given, or null for this task (its
-   * agent's VM isn't on a host that makes rounds), they run in its VM as before.
+   * them in a VM of its own beside the agent's, as another node's task's are. Not given (the node's switch off), they run
+   * in its VM as before, and nothing more is said. Given, and with none for this task (`none`: why, say that its agent's
+   * VM isn't on a host that makes rounds), they run in its VM, the task says why, and its record says where (OG2-2).
    */
-  ownRounds?(agent: Agent, task: TeamTask, signal: AbortSignal): Promise<OwnRounds | null>;
+  ownRounds?(agent: Agent, task: TeamTask, signal: AbortSignal): Promise<OwnRounds | { none: string }>;
   /** Told of each window of a seat's plan that its tool says as a run on it goes: the seat's to keep (seat.window; spent, seat.rested). */
   seatWindow?(seat: SeatRun["seat"], window: Extract<RunEvent, { type: "window" }>): void;
   /** The node's switch for the VMs' notes store (Engram): on, a task is given the store when its VM has the pinned binary. Absent: off. */
@@ -964,8 +965,10 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       await using own = handed ? releasing(await deps.handedVm!(agent, task, leaseModels ?? [], ctx.signal)) : null;
       // An agent's own task's gates in rounds of their own, where this node gives them (own-task gates, step 2): beside the
       // agent's own VM, as another node's task's are beside its task's VM. Its last round goes as this ends.
-      const ownRounds = !handed && deps.ownRounds ? await deps.ownRounds(agent, task, ctx.signal) : null;
-      await using rounds = ownRounds ? releasingRounds(ownRounds) : null;
+      const offered = !handed && deps.ownRounds ? await deps.ownRounds(agent, task, ctx.signal) : null;
+      // (A node that gives own tasks rounds and has none for this one says so: OG2-2.)
+      if (offered && "none" in offered) ctx.emit(`Gates · in its VM: ${offered.none}`);
+      await using rounds = offered && !("none" in offered) ? releasingRounds(offered) : null;
       /** A command in the task's VM: its own for another node's task, else its agent's. */
       const inVm = (command: string, timeout: number, signal: AbortSignal): Promise<ExecResult> => (own ? own.vm.exec(command, timeout, signal) : deps.exec(agent, command, timeout, signal));
       /**
@@ -1636,7 +1639,9 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       // (Its coding tool's calls are in what it spent, under the role "tool".)
       const proven = proof.before.length || proof.after.length || proof.review ? { proof: { before: proof.before, after: proof.after, review: proof.review, sameModel: proof.review !== null && saidSameReview } } : {};
       const plan = onPlan ? planTaken(onPlan, spent, sessionUsd, shares, task.record?.plan, deps.listPrices?.()) : null;
-      const record: TeamTaskRecord = { startedAt, endedAt: Date.now(), ended: outcome.status, commands: commandsRun(outcome), revisions: outcome.revisions, spent: mergeSpend(spent, await deps.toolSpent?.(agent, startedAt)), ...proven, ...(plan ? { plan } : {}), ...(escalate && !coding ? { routing } : {}) };
+      // (Where its gates ran, on a node that gives own tasks rounds: OG2-2. Nothing of it where it gives none.)
+      const gatesIn = offered && (proof.before.length || proof.after.length) ? { gatesIn: rounds ? ("rounds" as const) : ("vm" as const) } : {};
+      const record: TeamTaskRecord = { startedAt, endedAt: Date.now(), ended: outcome.status, commands: commandsRun(outcome), revisions: outcome.revisions, spent: mergeSpend(spent, await deps.toolSpent?.(agent, startedAt)), ...proven, ...gatesIn, ...(plan ? { plan } : {}), ...(escalate && !coding ? { routing } : {}) };
       // Another node's task in a repository whose review passed ships the tree its last review's evidence was read on, on
       // its agent's side, and nothing its VM had after (the seventh fabric review's I-b): its changes aren't brought back
       // again, and its agent's worktree is checked to be that tree still. Short of that it isn't verified, and says why.

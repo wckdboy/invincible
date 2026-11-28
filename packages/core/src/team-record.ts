@@ -33,6 +33,8 @@ export interface TaskRecordRead {
   spent: readonly UsageLine[];
   plan?: TaskPlanRead;
   routing?: TaskRoutingRead;
+  /** Where its gates ran, where its node gives own tasks rounds (team.ts TeamTaskRecord.gatesIn). */
+  gatesIn?: string;
 }
 
 /** A plan's kind as a sentence names it (seats.ts SeatKind), and whose sign-in it is where it is a tool's own. */
@@ -116,8 +118,9 @@ export function taskRoutingFacts(routing: TaskRoutingRead): string[] {
 /**
  * A task's run in a few facts, in order: how it ended when that isn't "done", how long it took, its commands and
  * how often the work was sent back, its tokens as the providers reported them (its coding tool's on a plan too),
- * money at your prices where every model that answered has one, the plan its coding tool ran on (taskPlanFacts), and
- * whose models did the work when the planner's did some of it (taskRoutingFacts).
+ * money at your prices where every model that answered has one, the plan its coding tool ran on (taskPlanFacts),
+ * whose models did the work when the planner's did some of it (taskRoutingFacts), and where its gates ran, where its
+ * node gives own tasks rounds of their own.
  */
 export function taskRecordFacts(record: TaskRecordRead, prices: Prices): string[] {
   const total = spendTotal(record.spent);
@@ -132,5 +135,6 @@ export function taskRecordFacts(record: TaskRecordRead, prices: Prices): string[
     money(total, cost),
     ...(record.plan ? taskPlanFacts(record.plan) : []),
     ...(record.routing ? taskRoutingFacts(record.routing) : []),
+    record.gatesIn === "vm" ? "its gates ran in its VM" : record.gatesIn === "rounds" ? "its gates ran in rounds of their own" : "",
   ].filter(Boolean);
 }

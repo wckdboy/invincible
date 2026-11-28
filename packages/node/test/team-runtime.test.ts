@@ -1657,7 +1657,7 @@ test("an own task whose gates have rounds reads what they judge, what its review
 test("an own task whose node has no rounds for it (its agent's VM isn't on a host that makes them) runs its gates in its VM, as before (own-task gates, step 2)", async () => {
   let asked = 0;
   const f = fixture([say("1. Make the change and test it."), say("```sh\necho built\n```"), say("DONE\nBuilt and checked."), say("PASS\nThe gate and command output support the result.")], {
-    ownRounds: async () => (asked++, null),
+    ownRounds: async () => (asked++, { none: "this node's host makes no rounds of gates' VMs" }),
   });
   const outcome = await f.runtime.executeTask(member, task, f.context);
   expect(asked).toBe(1);
@@ -1677,6 +1677,30 @@ const ownRoundsOf = (exit: (command: string) => number, ran: string[] = []): Own
     left: async () => result({ stdout: "0\n" }),
   }),
   release: async () => {},
+});
+
+/*
+ * Own-task gates, step 2, OG2-2 (the review of own-gates-2): where a node gives own tasks rounds, one it had none for
+ * ran its gates in its VM and said nothing of it, and nothing kept said which had judged it. Now it says why, and its
+ * record says where its gates ran. With the node's switch off, its trail and its record are as they were.
+ */
+test("where a node gives own tasks rounds, one it has none for says why its gates run in its VM, and each record says where they ran; off, nothing new is said or kept (own-task gates, step 2: OG2-2)", async () => {
+  const script = () => [say("1. Make the change and test it."), say("```sh\necho built\n```"), say("DONE\nBuilt and checked."), say("PASS\nThe gate and command output support the result.")];
+  const run = async (given: Overrides) => {
+    const told: string[] = [];
+    const f = fixture(script(), given);
+    const done = await f.runtime.executeTask(member, task, { ...f.context, emit: (line: string) => void told.push(line) });
+    return { done, told };
+  };
+  const none = await run({ ownRounds: async () => ({ none: "its agent's VM isn't on this node" }) });
+  expect(none.told).toContain("Gates · in its VM: its agent's VM isn't on this node");
+  expect(none.done.record).toMatchObject({ gatesIn: "vm" });
+  const had = await run({ ownRounds: async () => ownRoundsOf(() => 0) });
+  expect(had.told.filter((line) => line.startsWith("Gates · in its VM"))).toEqual([]);
+  expect(had.done.record).toMatchObject({ gatesIn: "rounds" });
+  const off = await run({});
+  expect(off.told.filter((line) => line.startsWith("Gates · in its VM"))).toEqual([]);
+  expect(off.done.record && "gatesIn" in off.done.record).toBe(false);
 });
 
 /*
