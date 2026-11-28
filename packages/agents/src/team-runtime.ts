@@ -464,6 +464,111 @@ branch = sys.argv[3] if len(sys.argv) > 3 else ''
 from_task, from_commit = (sys.argv[4], sys.argv[5]) if len(sys.argv) > 5 else ('', '')
 said = lambda r: (r.stderr or r.stdout).decode(errors='replace')[-300:]
 head = lambda at: git(at,'rev-parse','HEAD').stdout.decode().strip()
+# An agent's own task (the node says so, never another node's task's): its repository as the node knows it, and its
+# worktree from a spare the node made before it, as a fresh one is (TASK_WARM).
+WARM = os.environ.get('INVINCIBLE_TASK_WARM') == '1'
+AGENT = os.path.join(os.path.dirname(repo), '.agent')
+SPARES = os.path.join(AGENT, 'spares')
+EXCLUDE = "# git ls-files --others --exclude-from=.git/info/exclude\\n# Lines that start with '#' are comments.\\n"
+def wipe(p):
+    # What is at p gone: a link or a file as itself, a folder with what is in it; nothing followed.
+    if os.path.islink(p) or os.path.isfile(p): os.unlink(p)
+    elif os.path.isdir(p): shutil.rmtree(p)
+# The keys of its configuration a clone of the node's has, and the agent's name the node gives it: nothing else of it is
+# the node's to know.
+CLONE_KEYS = re.compile(r'(core\\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)|extensions\\.(objectformat|refstorage)|remote\\.origin\\.(url|fetch)|branch\\..+\\.(remote|merge)|user\\.(name|email))$', re.S)
+NL, TAB, BS, DQ = chr(10), chr(9), chr(92), chr(34)
+quoted = lambda v: DQ + v.replace(BS, BS + BS).replace(DQ, BS + DQ) + DQ
+def restore_known():
+    # Its repository as the node knows it, whatever an earlier task left there, and nothing of it kept in the VM (all of
+    # /work is the agent's to change): its configuration a clone's own keys alone, so no hook path, fsmonitor, filter,
+    # alias, include, URL rewrite or helper of a task's; its hooks git's samples alone; its info git's own exclude alone.
+    # (Files alone: no git reads the configuration before it is made again.)
+    gd = os.path.join(repo, '.git')
+    if os.path.islink(gd) or not os.path.isdir(gd): return
+    cfg = os.path.join(gd, 'config')
+    listed = subprocess.run(['git','config','--file',cfg,'--list','-z'],capture_output=True,timeout=60,env=GIT_ENV)
+    pairs = [e.split(NL, 1) for e in listed.stdout.decode(errors='surrogateescape').split(chr(0)) if NL in e]
+    keep = [(k, 'false' if k == 'core.bare' else v) for k, v in pairs if CLONE_KEYS.match(k) and not any(c in v for c in (NL, chr(13), chr(0)))]
+    if listed.returncode: keep = [('core.repositoryformatversion', '0'), ('core.filemode', 'true'), ('core.bare', 'false'), ('core.logallrefupdates', 'true')]
+    sections = {}
+    for k, v in keep:
+        sec, _, name = k.rpartition('.')
+        top, _, sub = sec.partition('.')
+        sections.setdefault((top, sub), []).append((name, v))
+    made = os.path.join(gd, 'config.known-' + os.urandom(4).hex())
+    with open(made, 'w', errors='surrogateescape') as f:
+        for (top, sub), items in sections.items():
+            f.write('[' + top + (' ' + quoted(sub) if sub else '') + ']' + NL + ''.join(TAB + name + ' = ' + quoted(v) + NL for name, v in items))
+    if os.path.isdir(cfg) and not os.path.islink(cfg): wipe(cfg)
+    os.replace(made, cfg)
+    for d in ('hooks', 'info'):
+        at = os.path.join(gd, d)
+        if os.path.islink(at) or os.path.isfile(at): os.unlink(at)
+        os.makedirs(at, exist_ok=True)
+        for n in os.listdir(at):
+            q = os.path.join(at, n)
+            if not (d == 'hooks' and n.endswith('.sample') and os.path.isfile(q) and not os.path.islink(q)): wipe(q)
+    open(os.path.join(gd, 'info', 'exclude'), 'w').write(EXCLUDE)
+def drop_refs():
+    # What earlier tasks left in its refs: its stash, notes and replacements, and each branch no worktree has out. The
+    # node's own (refs/invincible/), what was fetched (refs/remotes/) and its tags are kept.
+    out = {l[7:] for l in git(repo,'worktree','list','--porcelain').stdout.decode(errors='surrogateescape').split('\\n') if l.startswith('branch ')}
+    refs = git(repo,'for-each-ref','--format=%(refname)').stdout.decode(errors='surrogateescape').split('\\n')
+    gone = [r for r in refs if r and (r == 'refs/stash' or r.startswith(('refs/notes/', 'refs/replace/')) or (r.startswith('refs/heads/') and r not in out))]
+    if gone: subprocess.run(['git','-C',repo,*HELD_OFF,'update-ref','--stdin'],input=''.join('delete '+r+'\\n' for r in gone).encode(errors='surrogateescape'),capture_output=True,timeout=60,env=held_env(repo))
+def spares():
+    # The spares made whole, oldest first: each its marker beside it, and a worktree git knows there.
+    try: names = sorted(n[:-6] for n in os.listdir(SPARES) if n.endswith('.ready'))
+    except FileNotFoundError: return []
+    listed = git(repo,'worktree','list','--porcelain').stdout.decode(errors='surrogateescape').split('\\n')
+    return [os.path.join(SPARES, n) for n in names if 'worktree ' + os.path.join(SPARES, n) in listed]
+def drop_spare(at):
+    git(repo,'worktree','remove','--force','--force',at,timeout=120)
+    wipe(at)
+    if os.path.lexists(at + '.ready'): os.unlink(at + '.ready')
+    git(repo,'worktree','prune',timeout=60)
+def fresh_as(root, commit):
+    # Its files the commit's and nothing else (what is ignored too), HEAD there alone; and of its own git dir nothing but
+    # its index: none of its own configuration, info, logs or refs, no operation under way.
+    gd = os.path.realpath(git(root,'rev-parse','--absolute-git-dir').stdout.decode().strip())
+    if os.path.dirname(gd) != os.path.realpath(os.path.join(repo, '.git', 'worktrees')): return False
+    for n in ('config.worktree','info','logs','refs','ORIG_HEAD','FETCH_HEAD','MERGE_HEAD','MERGE_MSG','MERGE_MODE','MERGE_RR','AUTO_MERGE','CHERRY_PICK_HEAD','REVERT_HEAD','REBASE_HEAD','BISECT_LOG','BISECT_START','BISECT_TERMS','BISECT_NAMES','BISECT_EXPECTED_REV','BISECT_ANCESTORS_OK','BISECT_HEAD','sequencer','rebase-merge','rebase-apply','rr-cache'):
+        wipe(os.path.join(gd, n))
+    # An index whose entries a task told git to trust as they are (assume-unchanged) or to skip (skip-worktree) keeps
+    # those files as the task left them through any checkout or reset: such an index is made again from the commit.
+    if any(e[:1].islower() or e[:1] == 'S' for e in git(root,'ls-files','-v','-z').stdout.decode(errors='surrogateescape').split(chr(0)) if e): wipe(os.path.join(gd, 'index'))
+    if git(root,'checkout','-q','-f','--detach',commit,timeout=600).returncode: return False
+    if git(root,'reset','-q','--hard',commit,timeout=600).returncode: return False
+    return git(root,'clean','-ffdxq',timeout=600).returncode == 0 and head(root) == commit
+def warm_into(root, commit):
+    # The task's worktree from a spare, moved where its goes and made as a fresh one is; or none, and a fresh one is made.
+    for at in spares():
+        os.unlink(at + '.ready')
+        os.makedirs(os.path.dirname(root), exist_ok=True)
+        if git(repo,'worktree','move',at,root,timeout=120).returncode:
+            drop_spare(at)
+            continue
+        if fresh_as(root, commit): return True
+        drop_spare(root)
+        return False
+    return False
+# (Its index written again a second after its files, so no entry of it is racily clean: git's racy check compares whole
+# seconds, and the first git in a spare made and moved at once read every file again, 240 ms of 1,628 in a Kata VM where
+# the reset itself took 51: Ultra, 28 November 2026.)
+SPARE = "import subprocess,sys,time\\nq=dict(stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=600)\\ni=sys.argv.index('--then')\\nif subprocess.run(sys.argv[2:i],**q).returncode==0:\\n time.sleep(1.1)\\n if subprocess.run(sys.argv[i+1:],**q).returncode==0: open(sys.argv[1]+'.ready','w').close()"
+def make_spare(commit):
+    # The next task's tree, made now and off its path (a process in a session of its own, which this command's deadline
+    # doesn't end), and marked ready once whole: one at a time, a half-made one taken away first.
+    os.makedirs(SPARES, exist_ok=True)
+    if spares(): return
+    for n in os.listdir(SPARES):
+        if not n.endswith('.ready'): drop_spare(os.path.join(SPARES, n))
+    at = os.path.join(SPARES, 'spare-' + os.urandom(6).hex())
+    subprocess.Popen([sys.executable,'-I','-c',SPARE,at,'git','-C',repo,*HELD_OFF,'worktree','add','--detach',at,commit,'--then','git','-C',at,*HELD_OFF,'update-index','-q','--refresh'],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,env=held_env(repo))
+# (A task taken up again finds its worktree as it left it, and nothing of the repository's is touched for it.)
+new_here = WARM and not os.path.isdir(root)
+if new_here: restore_known()
 bad = refused(repo)
 if bad: sys.exit(bad)
 if not os.path.isdir(root) and from_commit:
@@ -505,10 +610,15 @@ elif not os.path.isdir(root):
     if branch:
         start = 'refs/remotes/origin/'+branch
         if git(repo,'rev-parse','--verify','--quiet',start+'^{commit}').returncode: sys.exit('the branch '+branch+' is not in the repository'+(' (it could not be fetched)' if how == 'stale' else ''))
-    made = git(repo,'worktree','add','--detach',root,start,timeout=600)
-    if made.returncode: sys.exit('could not make the worktree: '+said(made))
+    commit = git(repo,'rev-parse','--verify','--quiet',start+'^{commit}').stdout.decode().strip()
+    if not (WARM and commit and warm_into(root, commit)):
+        made = git(repo,'worktree','add','--detach',root,start,timeout=600)
+        if made.returncode: sys.exit('could not make the worktree: '+said(made))
     os.makedirs(os.path.dirname(kept),exist_ok=True)
     open(kept,'w').write(head(root)+' '+how)
+    if WARM and commit: make_spare(commit)
+# (Once its worktree is made: a branch the agent had out in the spare is out no longer.)
+if new_here: drop_refs()
 print(open(kept).read() if os.path.exists(kept) else head(root)+' unknown')`;
 
 /**
@@ -1040,8 +1150,11 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       agent = asRun(deps.agent(agent.id));
       const root = `/work/tasks/${task.id}`;
       const sessionFile = `/work/.agent/sessions/${task.id}.${agent.harness}`;
+      // (An agent's own task starts from a spare the node made in its VM, as a fresh worktree would be, and with its
+      // repository's configuration, hooks, info and refs as the node knows them: never another node's task, whose setup
+      // runs in its agent's VM too.)
       const setup = agent.repository
-        ? `python3 -I -c ${quote(REPO_TASK_START)} ${quote(root)} ${quote(`/work/.agent/base/${task.id}`)}${task.fix || task.from ? ` ${quote(task.fix?.branch ?? "")}` : ""}${task.from ? ` ${quote(task.from.task)} ${quote(task.from.commit)}` : ""}`
+        ? `${handed ? "" : "INVINCIBLE_TASK_WARM=1 "}python3 -I -c ${quote(REPO_TASK_START)} ${quote(root)} ${quote(`/work/.agent/base/${task.id}`)}${task.fix || task.from ? ` ${quote(task.fix?.branch ?? "")}` : ""}${task.from ? ` ${quote(task.from.task)} ${quote(task.from.commit)}` : ""}`
         : `mkdir -p ${quote(root)}`;
       // Its commits carry its own name, never yours: with none set, the first real task's agent copied the repository's
       // owner's from its history. An address under .invalid, which can't belong to anyone. (Set at each task: an agent's

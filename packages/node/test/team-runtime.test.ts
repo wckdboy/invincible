@@ -3003,8 +3003,9 @@ test("an agent's task in a repository starts from the repository as it is now, i
   await t.run();
   const start = plain(t.commands[0]!);
   // One script, in the VM: it fetches through the read-only gateway with the lease that is there (never a token in
-  // the command), makes the task's worktree from what it fetched, and writes down the commit it started from.
-  expect(start).toStartWith("python3 -I -c '");
+  // the command), makes the task's worktree from what it fetched, and writes down the commit it started from. The
+  // agent's own task carries the node's word that it is (its worktree may come from a spare: warm-worktree.test.ts).
+  expect(start).toStartWith("INVINCIBLE_TASK_WARM=1 python3 -I -c '");
   expect(start).toEndWith(` '/work/tasks/${task.id}' '/work/.agent/base/${task.id}'`);
   for (const part of ["'fetch'", "INVINCIBLE_REPO_URL", "os.path.expanduser('~'), '.invincible-gateway.json'", "'worktree','add','--detach'", "origin/HEAD"]) expect(start).toContain(part);
   expect(start).not.toMatch(/gw_[A-Za-z0-9]/);
