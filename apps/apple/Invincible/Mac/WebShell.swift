@@ -458,7 +458,21 @@ struct WebGo: Equatable {
     static func mayRelay(method: String, path: String) -> Bool {
         guard method == "GET" || method == "POST", path.utf8.count <= 8_192 else { return false }
         guard path.hasPrefix("/api/") || (path == NodeClient.reachPath && method == "POST") else { return false }
+        // (No part `.` or `..`, written plainly or escaped: one would take the path out of /api as the node reads it, the
+        // fifth check's nit.)
+        let parts = (path.split(separator: "?", maxSplits: 1).first ?? "").split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.contains(where: { [".", ".."].contains($0.lowercased().replacingOccurrences(of: "%2e", with: ".")) }) else { return false }
         return !path.contains("//") && path.unicodeScalars.allSatisfy { $0.value > 0x20 && $0.value < 0x7F && $0 != "#" && $0 != "\\" }
+    }
+
+    /// The most the page may ask the app to send in one request: what its node takes (packages/node's daemon.ts,
+    /// MAX_REQUEST_BODY). Past it, nothing is sent (the fifth check's nit).
+    static let bodyMost = 8 * 1024 * 1024
+
+    /// What the page asks to send (base64url), as bytes, when it is no more than bodyMost.
+    static func body(_ text: String) -> Data? {
+        guard text.utf8.count <= bodyMost / 3 * 4 + 4, let bytes = Data(base64URLEncoded: text), bytes.count <= bodyMost else { return nil }
+        return bytes
     }
 
     func answer(_ message: WKScriptMessage) async -> (Any?, String?) {
@@ -489,7 +503,7 @@ struct WebGo: Equatable {
               Self.mayRelay(method: method, path: path) else { return (nil, "Not a request this window makes.") }
         var sent: Data?
         if let text = body["body"] as? String {
-            guard method == "POST", let bytes = Data(base64URLEncoded: text) else { return (nil, "Unreadable.") }
+            guard method == "POST", let bytes = Self.body(text) else { return (nil, "Not a request this window makes.") }
             sent = bytes
         }
         let streams = body["stream"] as? Bool ?? false

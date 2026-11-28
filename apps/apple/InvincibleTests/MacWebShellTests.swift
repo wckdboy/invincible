@@ -152,9 +152,15 @@ import Testing
         #expect(WebShell.mayRelay(method: "POST", path: "/link/pair/status"))
         for (method, path) in [("GET", "/link/pair/status"), ("POST", "/link/pair/request"), ("POST", "/link/sync"), ("GET", "/"), ("GET", "/gw/v1/models"), ("GET", "/oauth/callback"),
                                ("DELETE", "/api/team"), ("GET", "//evil.test/api/team"), ("GET", "/api//team"), ("GET", "http://evil.test/api/team"), ("GET", "/api/team\r\nHost: evil"),
-                               ("GET", "/api/team#x"), ("GET", "/api/ t"), ("GET", "/api/\\team"), ("GET", "/api/" + String(repeating: "a", count: 9_000))] {
+                               ("GET", "/api/team#x"), ("GET", "/api/ t"), ("GET", "/api/\\team"), ("GET", "/api/" + String(repeating: "a", count: 9_000)),
+                               // (A part that is `.` or `..`, written plainly or escaped, takes the path out of /api: the fifth check's nit.)
+                               ("POST", "/api/../link/pair/request"), ("GET", "/api/./team"), ("GET", "/api/team/.."), ("GET", "/api/.."),
+                               ("GET", "/api/x/%2e%2e/%2e%2e/link/pair/request"), ("GET", "/api/x/%2E%2e/link"), ("GET", "/api/x/.%2e/link"), ("GET", "/api/%2e/team")] {
             #expect(!WebShell.mayRelay(method: method, path: path), "\(method) \(path.prefix(40))")
         }
+        // (Dots inside a name, or in the query, take it nowhere.)
+        #expect(WebShell.mayRelay(method: "GET", path: "/api/files/a..b.txt"))
+        #expect(WebShell.mayRelay(method: "GET", path: "/api/live?since=../x"))
     }
 
     @Test func thePageIsToldWhoTheDeviceIsItsNodesAddressAndVoiceOver() throws {
@@ -383,6 +389,23 @@ import Testing
                 _ = try await shell.web.callAsyncJavaScript("return await window.webkit.messageHandlers.invincibleMac.postMessage(\(asked));", in: nil, contentWorld: .page)
             }
         }
+    }
+
+    // The fifth check's nit: what the page asks to send is held to what its node takes (8 MiB, daemon.ts's
+    // MAX_REQUEST_BODY): past that, nothing is sent.
+    @Test func aBodyBiggerThanItsNodeTakesIsNeverSent() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        node.serve(page: Self.page)
+        let tag = "sh.invincible.bot.tests.shell.big-body"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await title(shell, becomes: "the node's own") == "the node's own")
+        // (8 MiB and a byte, base64url.)
+        let said = try await shell.web.callAsyncJavaScript("try { const answer = await window.webkit.messageHandlers.invincibleMac.postMessage({ kind: 'request', id: 'big', method: 'POST', path: '/api/chat', body: 'A'.repeat(11184812), stream: false }); return 'sent: ' + answer.status; } catch (e) { return 'refused'; }", in: nil, contentWorld: .page) as? String
+        #expect(said == "refused")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!node.seen().contains { $0.path == "/api/chat" }, "it was sent: \(node.seen().map(\.path))")
     }
 
     @Test func aStreamTheAppMakesForThePageComesInPartsAndEnds() async throws {
