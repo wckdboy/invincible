@@ -1006,9 +1006,21 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   // Proxied: what `tailscale serve` forwards to (the HTTPS PWA) — remote traffic, so no
   //   admin token and no gateway, even though it arrives from 127.0.0.1.
   // Tailnet: node-to-node link traffic. Never 0.0.0.0.
+  // Loopback and proxied are held at IPv6's loopback too, exactly (never ::, whose dual-stack socket on macOS takes an
+  // IPv4 port 127.0.0.1 holds: Q-AMP's f14a90b): `localhost` reaches [::1] first on a Mac, and [::1] at these ports, left
+  // to whatever took it, would answer for this node (a browser at http://localhost, a Mac paired there: the Mac shell's
+  // re-review of 28 November 2026, R1). Held by another already, the node doesn't start, as with 127.0.0.1. A machine
+  // with no IPv6 loopback has none to hold.
+  const v6 = Object.values(networkInterfaces()).some((list) => list?.some((i) => i.address === "::1"));
   const servers = [
     Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "loopback") }),
     Bun.serve({ hostname: "127.0.0.1", port: proxyPort, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "proxied") }),
+    ...(v6
+      ? [
+          Bun.serve({ hostname: "::1", port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "loopback") }),
+          Bun.serve({ hostname: "::1", port: proxyPort, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "proxied") }),
+        ]
+      : []),
   ];
   if (advertise !== "127.0.0.1") {
     servers.push(Bun.serve({ hostname: advertise, port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "tailnet") }));
