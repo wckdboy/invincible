@@ -938,7 +938,7 @@ describe("the round of another node's task's gates: its tree, its store, and eac
     const kept = await sh(`${handedRoundStore(tree, store, base)} < ${q(piped)}`);
     const gates = join(at, "gates");
     mkdirSync(gates);
-    return { take, kept, store, gates, copy: async (held: string, kind: "repo" | "folder", on = join(gates, handedNonce())) => ({ on, made: await sh(handedCopy(held, on, kind, store, gates)) }) };
+    return { take, kept, store, gates, copy: async (held: string, kind: "repo" | "folder", on = join(gates, handedNonce()), head = "") => ({ on, made: await sh(handedCopy(held, on, kind, store, gates, head)) }) };
   }
   /** The task's clone with its work in it, and its tree as the freeze reads it: a change, a new file, and what git ignores. */
   async function worked() {
@@ -1057,6 +1057,24 @@ describe("the round of another node's task's gates: its tree, its store, and eac
     const changed = await sh(handedRoundCheck(w.base, w.tree, join(out, "changes.patch"), join(kept, handedNonce()), r.store, kept));
     expect(changed.status).not.toBe(0);
     expect(changed.stderr).toContain("its patch doesn't make the tree its gates judged: it makes ");
+  });
+
+  test("a review's copy given where the work began has that commit as its HEAD, so its evidence says what the work changed; a HEAD the store doesn't hold is none (own-task gates, step 3)", async () => {
+    const w = await worked();
+    const r = await given(w.theirs, w.tree, w.base);
+    expect(r.kept.status).toBe(0);
+    const { on, made } = await r.copy(w.tree, "repo", join(r.gates, handedNonce()), w.base);
+    expect([made.status, made.stderr]).toEqual([0, ""]);
+    const tree = join(on, "tree");
+    expect((await w.git(tree, "rev-parse", "HEAD")).stdout.trim()).toBe(w.base);
+    expect((await w.git(tree, "write-tree")).stdout.trim()).toBe(w.tree);
+    expect((await w.git(tree, "status", "--short")).stdout.trim().split("\n").sort()).toEqual(["A  .gitignore", "A  new.txt", "M  app.txt"]);
+    expect((await w.git(tree, "diff", "--name-only", w.base)).stdout.trim().split("\n").sort()).toEqual([".gitignore", "app.txt", "new.txt"]);
+    // A HEAD for a folder's copy, or one the store doesn't hold, is no copy's.
+    expect(() => handedCopy(w.tree, join(r.gates, handedNonce()), "folder", r.store, r.gates, w.base)).toThrow("not a copy for its gates");
+    const none = await r.copy(w.tree, "repo", join(r.gates, handedNonce()), "1".repeat(40));
+    expect(none.made.status).not.toBe(0);
+    expect(none.made.stderr).toContain("where its work began is no commit of its store");
   });
 
   test("a tree that names a path no checkout makes ships nothing of it; and what isn't a keeping or a check is none (own-task gates, step 3)", async () => {

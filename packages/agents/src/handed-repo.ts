@@ -692,7 +692,9 @@ print(tree)`;
  * leaves reaches the next.
  *
  * - In a repository ("repo"): its index the tree `tree`, checked out from the store's objects (read through an alternate
- *   of its own, which a gate's user can't write), and HEAD a commit of it with no history.
+ *   of its own, which a gate's user can't write), and HEAD a commit of it with no history; or, given `head`, that commit
+ *   of the store's, where the work began, so that its review's evidence (`git status`, `git diff <base>`) says what the
+ *   work changed (own-task gates, step 3).
  * - With none ("folder"): the store's folder, copied.
  * - A link that points out of the tree (an absolute one, one up past its top, or one that resolves out of it through
  *   others, `x -> .` and `l -> x/x/x/../..`) is refused: the gates run on the tree alone.
@@ -700,8 +702,8 @@ print(tree)`;
  * It prints how many files the copy holds, their bytes, and the tree.
  */
 const ROUND_COPY_SCRIPT = `import stat
-store, tree, on, kind = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-if not re.fullmatch('[0-9a-f]{32}', os.path.basename(on)) or not os.path.isabs(on) or not os.path.isabs(store) or not re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', tree) or kind not in ('repo', 'folder'):
+store, head, tree, on, kind = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+if not re.fullmatch('[0-9a-f]{32}', os.path.basename(on)) or not os.path.isabs(on) or not os.path.isabs(store) or not re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', tree) or kind not in ('repo', 'folder') or (head and (kind != 'repo' or not re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', head))):
     sys.exit('not a copy for its gates')
 os.umask(0o077)
 os.mkdir(on, 0o700)
@@ -721,10 +723,16 @@ if kind == 'repo':
     r = ran('-C', copy, 'read-tree', tree)
     if not r.returncode: r = ran('-C', copy, 'checkout-index', '-a', '-f')
     if r.returncode: sys.exit('its tree could not be checked out: ' + said(r))
-    ident = {'GIT_AUTHOR_NAME': 'Invincible', 'GIT_AUTHOR_EMAIL': 'gates@invincible.invalid', 'GIT_COMMITTER_NAME': 'Invincible', 'GIT_COMMITTER_EMAIL': 'gates@invincible.invalid', 'GIT_AUTHOR_DATE': '@0 +0000', 'GIT_COMMITTER_DATE': '@0 +0000'}
-    r = ran('-C', copy, 'commit-tree', tree, '-m', 'The tree its gates run on', extra=ident)
-    commit = r.stdout.decode().strip()
-    if not r.returncode: r = ran('-C', copy, 'update-ref', 'HEAD', commit)
+    if head:
+        # (Where the work began, of the store's: its evidence then says what the work changed.)
+        r = ran('-C', copy, 'cat-file', '-t', head)
+        if r.returncode or r.stdout.strip() != b'commit': sys.exit('its copy could not be given a HEAD: where its work began is no commit of its store')
+        r = ran('-C', copy, 'update-ref', 'HEAD', head)
+    else:
+        ident = {'GIT_AUTHOR_NAME': 'Invincible', 'GIT_AUTHOR_EMAIL': 'gates@invincible.invalid', 'GIT_COMMITTER_NAME': 'Invincible', 'GIT_COMMITTER_EMAIL': 'gates@invincible.invalid', 'GIT_AUTHOR_DATE': '@0 +0000', 'GIT_COMMITTER_DATE': '@0 +0000'}
+        r = ran('-C', copy, 'commit-tree', tree, '-m', 'The tree its gates run on', extra=ident)
+        commit = r.stdout.decode().strip()
+        if not r.returncode: r = ran('-C', copy, 'update-ref', 'HEAD', commit)
     if r.returncode: sys.exit('its copy could not be given a HEAD: ' + said(r))
 else:
     def copied(src, dst):
@@ -938,9 +946,9 @@ export const handedRoundStore = (tree: string, store = HANDED_ROUND_STORE, base 
  * A gate's copy of the round's tree (ROUND_COPY_SCRIPT), run as the gates' own user: at `on`, a folder of `gates`
  * (VM_GATES) named by a nonce of the node's. `tree`, the round's tree; `kind`, whether it is a repository's.
  */
-export const handedCopy = (tree: string, on: string, kind: "repo" | "folder", store = HANDED_ROUND_STORE, gates: string = VM_GATES): string => {
-  if (!on.startsWith(`${gates}/`) || !/^[0-9a-f]{32}$/.test(on.slice(gates.length + 1)) || !TREE_ID.test(tree)) throw new Error("not a copy for its gates");
-  return heldGit(ROUND_COPY_SCRIPT, store, tree, on, kind);
+export const handedCopy = (tree: string, on: string, kind: "repo" | "folder", store = HANDED_ROUND_STORE, gates: string = VM_GATES, head = ""): string => {
+  if (!on.startsWith(`${gates}/`) || !/^[0-9a-f]{32}$/.test(on.slice(gates.length + 1)) || !TREE_ID.test(tree) || (head !== "" && (kind !== "repo" || !TREE_ID.test(head)))) throw new Error("not a copy for its gates");
+  return heldGit(ROUND_COPY_SCRIPT, store, head, tree, on, kind);
 };
 
 /**

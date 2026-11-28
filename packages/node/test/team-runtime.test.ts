@@ -1567,7 +1567,7 @@ test("an own task whose node gives it rounds runs its gates there, never in its 
  * review was shown the tree its gates began on, and its worktree is that tree still, as another node's task is.
  */
 for (const changes of [null, "after its gates"] as const) {
-  test(`an own task whose gates ran in a round is verified only on the tree they judged: ${changes ? `its worktree changed ${changes}, so it isn't, and says why` : "nothing changed it, so it is"} (own-task gates, step 2)`, async () => {
+  test(`an own task whose gates ran in a round is verified on the tree they judged, which its review reads in their round: ${changes ? `its worktree changed ${changes}, which is said, and binds nothing` : "nothing changed it"} (own-task gates, steps 2 and 3)`, async () => {
     const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
     const agent = { ...member, repository: "https://github.com/you/project" };
     let worked = false;
@@ -1606,8 +1606,13 @@ for (const changes of [null, "after its gates"] as const) {
     });
     f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
     const done = await f.runtime.executeTask(agent, task, { ...f.context, emit: (line: string) => void lines.push(line) });
-    expect([changes, done.verified]).toEqual([changes, changes === null]);
-    if (changes) expect(lines).toContain("Review · passed, but its work isn't verified: its workspace changed between when its gates began and its review");
+    // (Step 3: what its review read and what is kept is the tree its gates judged, so a worktree that moved after them is
+    // said, and doesn't unbind it. Before, step 2's binding: "its workspace changed between when its gates began and its
+    // review", and not verified.)
+    expect([changes, done.verified]).toEqual([changes, true]);
+    const said = lines.filter((line) => line.startsWith("Gates · its worktree moved after its gates judged it"));
+    expect([changes, said.length]).toEqual([changes, changes ? 1 : 0]);
+    if (changes) expect(done.output).toContain("(its worktree moved after its gates judged it: what is kept is the tree they judged)");
   });
 }
 
@@ -1670,8 +1675,9 @@ test("an own task whose gates have rounds reads what they judge and what its rev
   const read = (commands: string[], marker: string) => commands.filter((c) => c.includes(marker) && (marker !== "--ignore-submodules=dirty" || !c.includes("changes.patch"))).length;
   expect([".tree-index", "--ignore-submodules=dirty", "changes.patch"].map((marker) => read(inShell, marker))).toEqual([0, 0, 0]);
   expect(read(bare, ".tree-index")).toBeGreaterThanOrEqual(3);
-  expect(read(bare, "--ignore-submodules=dirty")).toBe(2);
-  // (What is kept of it is made in its last round's VM from the tree its gates judged, never read in its VM: step 3.)
+  // (Its review's evidence is read in its round, and what is kept of it made there, from the tree its gates judged: never
+  // in its VM. Step 3.)
+  expect(read(bare, "--ignore-submodules=dirty")).toBe(0);
   expect(read(bare, "changes.patch")).toBe(0);
   expect(done.verified).toBe(true);
 });
@@ -1721,6 +1727,8 @@ const keptFixture = (round: { left?: (uid: number) => string; check?: () => Exec
   let worked = false;
   const inVm: string[] = [];
   const inRound: string[] = [];
+  /** Each command its round ran as a gate's user (its gates, the node's checks, its review's evidence), and its copies. */
+  const asGates: { command: string; uid: number }[] = [];
   const kept: { path: string; from?: string }[] = [];
   const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
     agent: () => agent,
@@ -1739,7 +1747,7 @@ const keptFixture = (round: { left?: (uid: number) => string; check?: () => Exec
       round: async (_take: string, store: string) => ({
         taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
         cache: null,
-        gates: async (command: string) => roundAnswer(command) ?? result({ exitCode: worked ? 0 : 1 }),
+        gates: async (command: string, _t: number, _s: AbortSignal, uid: number) => (asGates.push({ command, uid }), roundAnswer(command) ?? result({ exitCode: worked ? 0 : 1 })),
         sweep: async () => result({ stdout: "" }),
         left: async (_s: AbortSignal, uid: number) => result({ stdout: round.left?.(uid) ?? "0\n" }),
         vm: "round-vm",
@@ -1754,7 +1762,7 @@ const keptFixture = (round: { left?: (uid: number) => string; check?: () => Exec
     }),
   });
   f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
-  return { f, agent, OWN_BASE, REAL, inVm, inRound, kept };
+  return { f, agent, OWN_BASE, REAL, inVm, inRound, asGates, kept };
 };
 
 test("an own task whose gates had rounds keeps what its last round's VM makes of it, from where its work began and the tree they judged, never from its worktree (own-task gates, step 3: OG2-1)", async () => {
@@ -1774,6 +1782,21 @@ test("an own task whose gates had rounds keeps what its last round's VM makes of
   // Nothing of what is kept read in its agent's VM, where its worktree could be changed after its binding's last read.
   expect(inVm.filter((c) => c.includes("/work/out/tasks/"))).toEqual([]);
   expect(done.output).toContain("Changes: 1 file, kept as artifact-from-round, made in its round's VM from the tree its gates judged.");
+});
+
+test("an own task whose gates had rounds has its review's evidence read in its round, on copies whose HEAD is where its work began, never in its VM (own-task gates, step 3)", async () => {
+  const { f, agent, OWN_BASE, REAL, inVm, asGates } = keptFixture();
+  const done = await f.runtime.executeTask(agent, task, f.context);
+  expect(done.verified).toBe(true);
+  // (Its evidence, git status and git diff, by what they hold.)
+  const evidence = (c: string) => c.includes("--ignore-submodules=dirty") && !c.includes("changes.patch") && !c.includes("not a keeping");
+  expect(inVm.filter(evidence)).toEqual([]);
+  // Each read as a gate's user of its own, on a copy whose HEAD is where its work began; a gate's copy's is the tree alone.
+  const copies = asGates.filter((c) => c.command.includes("not a copy for its gates") && c.command.includes(` '${OWN_BASE}' '${REAL}' '/gates/`));
+  const read = asGates.filter((c) => evidence(c.command));
+  expect([copies.length, read.length]).toEqual([2, 2]);
+  for (const [i, each] of read.entries()) expect(each.uid).toBe(copies[i]!.uid);
+  expect(asGates.filter((c) => c.command.includes("not a copy for its gates") && c.command.includes(` '' '${REAL}' '/gates/`)).length).toBeGreaterThan(0);
 });
 
 test("an own task whose round had a gate's process left alive makes nothing of its work there, nor where its patch fails its check: it says why, and keeps nothing (own-task gates, step 3)", async () => {

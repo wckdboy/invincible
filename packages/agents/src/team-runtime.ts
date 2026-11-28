@@ -1299,6 +1299,10 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       let gated: { tree: string } | { why: string } | null = null;
       /** Why its latest review's tree isn't the one its gates began on (I-b's gates); null when it is, or none ran. */
       let moved: string | null = null;
+      /** Whether an own task's latest review read the tree its gates judged, in their round (own-task gates, step 3). */
+      let readInRound = false;
+      /** An own task's worktree, in its VM, since its gates judged a tree: moved, said and nothing more (step 3). */
+      let worktreeMoved: string | null = null;
       const lastMoved = (): typeof moved => moved;
       /**
        * The tree another node's task's gates judge, and the round of them that holds it (the eleventh fabric review's
@@ -1322,12 +1326,13 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       const said = (r: ExecResult) => redact(r.stderr || r.stdout).trim().split("\n").at(-1)?.slice(0, 200) || "no reason given";
       const treeId = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
       /** A copy of the round's tree, made by a gate's user the round has given no other: where, as whom, and what it took. */
-      const copied = async (on: HandedRound, tree: string): Promise<{ on: string; uid: number; ms: number } | { why: string; ms: number }> => {
+      /** (`head`: where the work began, a review's evidence's copy's HEAD, so that it says what the work changed: own-task gates, step 3.) */
+      const copied = async (on: HandedRound, tree: string, head = ""): Promise<{ on: string; uid: number; ms: number } | { why: string; ms: number }> => {
         if (roundEnded) return { why: roundEnded, ms: 0 };
         if (usersGiven >= VM_GATE_UIDS) return { why: `its round has run a gate as each of its ${VM_GATE_UIDS} users: no more run in it`, ms: 0 };
         const uid = VM_GATE_UID_FIRST + usersGiven++;
         const at = `${VM_GATES}/${handedNonce()}`;
-        const made = await on.gates(handedCopy(tree, at, agent.repository ? "repo" : "folder"), 600, ctx.signal, uid).catch(failed);
+        const made = await on.gates(handedCopy(tree, at, agent.repository ? "repo" : "folder", HANDED_ROUND_STORE, VM_GATES, head), 600, ctx.signal, uid).catch(failed);
         if (made.exitCode !== 0 || made.stdout.trim().split(" ")[2] !== tree) return { why: `its gates' copy of its tree couldn't be made: ${said(made)}`, ms: made.durationMs };
         return { on: at, uid, ms: made.durationMs };
       };
@@ -1372,7 +1377,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         if (!judged) await gatesBegin();
         const on = judged!;
         const there = round;
-        const made = "why" in on || !there ? { why: "why" in on ? on.why : "its gates have no VM", ms: 0 } : await copied(there, on.tree);
+        // (A review's evidence in a repository on a copy whose HEAD is where the work began: own-task gates, step 3.)
+        const made = "why" in on || !there ? { why: "why" in on ? on.why : "its gates have no VM", ms: 0 } : await copied(there, on.tree, what === "evidence" && agent.repository && !own ? base : "");
         if ("why" in made) {
           // A check of the node's that can't be made sends the work back, never "no change" (the eleventh review's R11-2).
           if (what === "check") throw new CheckRefused(made.why);
@@ -1462,7 +1468,9 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         // there before it, as its tree was just before (beforeEvidence).
         // (An engineer's own command isn't one of these: it runs in the agent's VM, as below, held there or by exec.)
         if (rounds && what && what !== "own") {
-          if (what === "gate" || what === "check" || (!agent.repository && judged && "tree" in judged)) return onCopy(command, limit, what);
+          // (Its review's evidence too, once a run of its gates has judged a tree: in a repository on a copy whose HEAD is
+          // where its work began, so it says what the work changed. Own-task gates, step 3.)
+          if (what === "gate" || what === "check" || (judged && "tree" in judged)) return onCopy(command, limit, what);
           return serially(() => unprofiled(`cd ${quote(root)} && ${command}`, limit, ctx.signal));
         }
         // A plain `desktop …` (C1 step 3): its words to the VM's held desktop session, not a login shell's 111 ms. Not
@@ -1694,15 +1702,24 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
             }
           : rounds && agent.repository
             ? {
-                // An own task's whose gates ran in a round (own-task gates, step 2): its worktree's tree read again in its
-                // VM as its review's evidence is, by no profile, which must be the tree its gates began on, as another
-                // node's task's is (I-b).
+                // An own task's whose gates ran in a round: once a run of them has judged a tree, its review reads that tree,
+                // in that round (own-task gates, step 3), so what it passes is that tree; its worktree, read again in its VM
+                // by no profile, is only said where it moved since. Before any has (no gates ran), its worktree's tree read
+                // again as its review's evidence is, which must be the tree its gates began on (step 2, I-b).
                 beforeEvidence: async () => {
                   const read = await serially(() => unprofiled(handedTree(root, base, task.id), 300, ctx.signal)).catch(failed);
                   const now = read.exitCode === 0 && treeId.test(read.stdout.trim()) ? { tree: read.stdout.trim() } : { why: `its workspace's tree couldn't be read in its VM: ${said(read)}` };
-                  reviewed = now;
                   const began = gated;
                   gated = null;
+                  if (judged && "tree" in judged) {
+                    reviewed = { tree: judged.tree };
+                    readInRound = true;
+                    moved = null;
+                    const unread = "why" in now ? now.why : null;
+                    if (unread !== null || ("tree" in now && now.tree !== judged.tree)) worktreeMoved ??= unread ?? "its worktree moved after its gates judged it";
+                    return;
+                  }
+                  reviewed = now;
                   moved = !began || "why" in now ? null : "why" in began ? began.why : began.tree === now.tree ? null : "its workspace changed between when its gates began and its review";
                 },
               }
@@ -1845,11 +1862,17 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         else if (lastMoved()) unbound = lastMoved();
         else {
           const now = await serially(() => (own ? inRepo : unprofiled)(handedTree(root, base, task.id), 300, ctx.signal)).catch((error: Error): ExecResult => ({ exitCode: -1, stdout: "", stderr: error.message, durationMs: 0, truncated: false }));
-          if (now.exitCode !== 0) unbound = `its workspace ${side} couldn't be read: ${redact(now.stderr || now.stdout).trim().split("\n").at(-1)?.slice(0, 200) ?? "no reason given"}`;
+          // (An own task's review that read the tree its gates judged, in their round, passed that tree, which is what is
+          // kept: its worktree since is said, and binds nothing. Own-task gates, step 3.)
+          if (!own && (readInRound as boolean)) {
+            if (now.exitCode !== 0 || now.stdout.trim() !== shown.tree) worktreeMoved ??= now.exitCode !== 0 ? `its worktree couldn't be read in its VM: ${redact(now.stderr || now.stdout).trim().split("\n").at(-1)?.slice(0, 200) ?? "no reason given"}` : "its worktree moved after its gates judged it";
+          } else if (now.exitCode !== 0) unbound = `its workspace ${side} couldn't be read: ${redact(now.stderr || now.stdout).trim().split("\n").at(-1)?.slice(0, 200) ?? "no reason given"}`;
           else if (now.stdout.trim() !== shown.tree) unbound = `its workspace ${side} isn't the tree its review was shown`;
         }
         if (unbound) ctx.emit(`Review · passed, but its work isn't verified: ${unbound}`);
       }
+      const drifted = worktreeMoved as string | null;
+      if (drifted) ctx.emit(`Gates · ${drifted}: what its review read, and what is kept of it, is the tree they judged`);
       const verified = passed && unbound === null;
       // Its verified work may teach a skill, as its own runs do (it waits for you): told, never waited on. Not work in
       // sensitive mode: what a skill is made of would go to its models.
@@ -1921,7 +1944,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       }
       // (Whatever the task left in its temporary directory goes with it.)
       await inVm(`rm -rf ${quote(temp)}`, 60, ctx.signal).catch(() => {});
-      return { verified, output: `${outcome.summary}\n\nReview: ${outcome.review ?? outcome.status}${unbound ? `\nNot verified: ${unbound}` : ""}\nWorkspace: ${root}${changed}${notes ? `\nNotes: ${notes}` : ""}`, ...(verified ? {} : { error: unbound ?? outcome.status }), record, ...(changes ? { changes } : {}), ...(!verified && outcome.rest ? { rest: outcome.rest } : {}) };
+      return { verified, output: `${outcome.summary}\n\nReview: ${outcome.review ?? outcome.status}${unbound ? `\nNot verified: ${unbound}` : ""}\nWorkspace: ${root}${drifted ? ` (${drifted}: what is kept is the tree they judged)` : ""}${changed}${notes ? `\nNotes: ${notes}` : ""}`, ...(verified ? {} : { error: unbound ?? outcome.status }), record, ...(changes ? { changes } : {}), ...(!verified && outcome.rest ? { rest: outcome.rest } : {}) };
     },
   };
 }
