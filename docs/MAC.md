@@ -11,13 +11,30 @@ This page says what it is and does today. The code cites its sections by name (M
 
 ## M1: the app
 
-- **One main window.** The sidebar (Home, the primary, Agents, Needs you, More) has This Mac at its foot, with the
-  place you chose beside it. A chat, an agent or a room can open in a window of its own, and each is back where it was
-  at the next launch.
-- **The menus.**
-  - The places: ⌘0 Home, ⌘1 the primary, ⌘2 Agents, ⌘3 Needs you, ⌘4 More.
-  - ⌘N starts a new chat, ⇧⌘N gives the agents a task, and ⌘K searches or asks.
-  - **Settings** (⌘,) has three tabs: This Mac, Keys and Connectors.
+- **One main window: the web app, in a thin native shell** (`Mac/WebShell.swift`; the lead's decision of 28 November
+  2026: the Mac app is a near copy of T3 Code, itself a web UI, measured beside the SwiftUI window first). Once this Mac
+  is paired, the window shows the node's own web app (the paired address) in a WKWebView. Its layout, places and keys
+  are the web app's, the same as in a browser at that width, so it changes with each node deploy, with no app release.
+  - **The key stays native.** The page holds no key: this Mac's stays in its Secure Enclave, and the app signs for the
+    page (apps/web's `lib/mac-app.ts` asks; `ShellSigning` answers). It signs only a request to the node, as core's
+    request-auth.ts lays it out, dated within five minutes, and only for the node's own page in its main frame. Never
+    anything else, so no word in your name.
+  - **What the page opens.** Its own pages stay in the window; other links open in the browser. A file input opens the
+    Mac's open panel, and a download goes to Downloads.
+  - **When the node can't be reached** and nothing of it is kept, the window says so and tries again by itself (3 s,
+    doubling to 30 s), with Try Again.
+  - **A node whose web app is older than this app** never asks the app to sign. The window says so after ten seconds and
+    offers the classic window (the SwiftUI one this app had before), until the node is updated.
+- **The menus leave the page's keys to the page:** T3 Code's (⌘N, ⌘K, ⌘B, ⌘D, ⌘J, ⌘1–⌘9…). They hold Check for Updates,
+  and Build with Invincible… (the Build window, until the page has its projects' threads).
+- **Settings** (⌘,) has four tabs: General, This Mac, Keys and Connectors.
+- **A key that brings your agent from anywhere** (General): ⇧⌘Space unless you choose another.
+  - It brings the main window to the front on your agent's conversation, its message box taking the keys.
+  - That key was free on the owner's Mac on 28 November 2026. ⌃Space and ⌃⌥Space are the input sources' and ChatGPT's,
+    ⌘Space Spotlight's, ⌥⌘Space Finder's.
+  - When another app holds the key you chose, General says so. A key needs ⌘, ⌃ or ⌥.
+- **Links and notifications** open their place in the page (`invincible://task/<id>` → `#/task/<id>`, and so on). An
+  approval's Approve… opens its card over the page, its yes behind Touch ID, as before.
 - **The menu bar.** It shows the agents at a glance, each in the ring of where it stands, with what needs you and the
   node in a line. It keeps the app running with its windows closed.
 - **Build** (docs/BUILD.md). A window of its own: a workbench with the primary, with your projects and their threads,

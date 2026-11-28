@@ -16,13 +16,15 @@ struct MenuBarMark: View {
         }
         .accessibilityLabel(count > 0 ? "\(Primary.name): \(PrimaryNow.needsYou(count))" : Primary.name)
         // There while the app runs, windows or not: the Dock's badge is what needs you, and a notification tapped opens
-        // the main window, which goes where it asked (MacPlaces).
+        // the main window, which goes where it asked (MacWebRoot; MacPlaces in the classic window).
         .onChange(of: count, initial: true) { NSApplication.shared.dockTile.badgeLabel = count > 0 ? "\(count)" : nil }
         .onChange(of: MacNotices.shared.opened) { _, asked in
             guard asked != nil else { return }
             openWindow(id: MacApp.main)
             NSApplication.shared.activate()
         }
+        // (The global key opens the main window through this too, when it is closed: GlobalKey, MacApp.summon.)
+        .onAppear { mac.openMainWindow = { openWindow(id: MacApp.main) } }
     }
 
     /// The mark at the menu bar's size, as a template.

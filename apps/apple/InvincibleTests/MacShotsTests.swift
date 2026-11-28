@@ -11,8 +11,9 @@ private let shotsAsked = ProcessInfo.processInfo.environment["INVINCIBLE_DEV_NOD
 
 /**
  * The Mac app as it looks, in pictures, as the PWA's `measure/first-load.ts --shots` takes its own: the first run's three
- * steps, the main window among the agents, an agent, the primary's chat, the Inbox (and at its end, what was noticed) and
- * This Mac, Settings, the app menu with Check for Updates, and the agents in the menu bar, in light and dark. Run
+ * steps, joining, the main window (the web app in its shell, WebShell.swift) among the agents, an agent, the primary's
+ * chat and the Inbox (and at its end, what was noticed), Settings (General with the global key, Keys, Connectors), the app
+ * menu with Check for Updates, the agents in the menu bar, and the Build window, in light and dark. Run
  * only when asked, against a fresh throwaway node (`scripts/dev-node.ts`, which lets one app in): it pairs as you would,
  * the two codes compared before it approves, then pictures the app's own windows as the window server draws them (an app
  * may picture its own windows without being let record the screen). This Mac's node is shown as given (`ThisMac.show`):
@@ -124,34 +125,17 @@ struct MacShots {
         try await until(30) { session.team != nil && session.inboxLoaded }
         // Paired in the app's life (as a first run's join does), the menus that need a fleet are there at once.
         try await Task.sleep(for: .seconds(2))
-        let fileMenu = try #require(NSApp.mainMenu?.items.first { $0.submenu?.items.contains { $0.keyEquivalent == "n" } == true }?.submenu)
+        let build = "Build with \(Primary.name)…"
+        let fileMenu = try #require(NSApp.mainMenu?.items.first { $0.submenu?.items.contains { $0.title == build } == true }?.submenu)
         fileMenu.update()
-        for title in ["New Chat", "Search or Ask…", "Build with \(Primary.name)"] {
-            let item = fileMenu.items.first { $0.title == title }
-            #expect(item?.isEnabled == true, "\(title) is \(item == nil ? "missing" : "greyed out") once this Mac is paired, among \(fileMenu.items.map { "\($0.title)\($0.isEnabled ? "" : " (off)")" })")
-        }
-
-        // Files with a message, sent up to the node as the paperclip sends them: a picture of Writer's orb, and a log.
-        try await openSettings().close()
-        main.makeKeyAndOrderFront(nil)
-        MacApp.shared.place = .primary
-        NSApp.appearance = NSAppearance(named: .aqua)
-        let picture = try #require(png(AgentFace(id: "writer", size: 240).environment(\.colorScheme, .dark)))
-        session.chat.outbox.attach([(name: "writer.png", data: picture), (name: "test.log", data: Data("FAIL db.test.ts\n  connect ECONNREFUSED 127.0.0.1:5432\n".utf8))], with: session.client)
-        try await until(30) { session.chat.outbox.waiting.count == 2 && session.chat.outbox.waiting.allSatisfy { $0.state == .up } }
-        session.chat.draft = "Why does this fail?"
-        try await Task.sleep(for: .seconds(1.5))
-        try await snap(main, "main-chat-attaching-light")
-        session.chat.send(with: session.client)
-        try await until(60) { !session.chat.answering && session.chat.thread.turns.count >= 2 }
-        try await Task.sleep(for: .seconds(1.5))
-        try await snap(main, "main-chat-attached-light")
-        NSApp.appearance = nil
+        #expect(fileMenu.items.first { $0.title == build }?.isEnabled == true, "\(build) is greyed out once this Mac is paired")
+        // The window is the web app, which signs with this Mac's key (its first request, WebShell.swift's bridge).
+        try await until(30) { MacApp.shared.web?.state.older == false && MacApp.shared.web?.web.isLoading == false }
 
         // The primary asked to show what it found: the stand-in's answer holds everything an answer can.
         session.chat.draft = "Show me where the release stands"
         session.chat.send(with: session.client)
-        try await until(60) { !session.chat.answering && session.chat.thread.turns.count >= 4 }
+        try await until(60) { !session.chat.answering && session.chat.thread.turns.count >= 2 }
         // In front, as you would see it (a window behind another is drawn dimmed). macOS doesn't let an app put itself in
         // front, but Settings opened from its menu comes in front, and the app with it.
         try await openSettings().close()
@@ -159,27 +143,21 @@ struct MacShots {
 
         for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
-            for (place, name) in [(Place.agents, "agents"), (.agent("ada"), "agent"), (.primary, "chat"), (.inbox, "inbox"), (.thisMac, "this-mac")] {
+            for (place, name) in [(Place.agents, "agents"), (.agent("ada"), "agent"), (.primary, "chat"), (.inbox, "inbox")] {
                 MacApp.shared.place = place
                 try await Task.sleep(for: .seconds(3))
                 try await snap(main, "main-\(name)-\(look)")
                 if place == .inbox {
                     // What was noticed for you, below the fold: the Inbox at its end, as a wheel would bring it.
-                    try scrollToEnd(main)
+                    await MacApp.shared.web?.run(Self.scrollToEnd)
                     try await Task.sleep(for: .seconds(1.5))
                     try await snap(main, "main-inbox-end-\(look)")
                 }
             }
-            // ⌘K: a task for the agents.
-            MacApp.shared.giving = true
-            try await Task.sleep(for: .seconds(2))
-            try await snap(try #require(main.attachedSheet), "give-\(look)")
-            MacApp.shared.giving = false
-            try await Task.sleep(for: .seconds(1))
             let settings = try await openSettings()
             try await snap(settings, "settings-\(look)")
             // Its other tabs, each as a click on it in the window's toolbar chooses it.
-            for (label, name) in [("Keys", "keys"), ("Connectors", "connectors"), ("This Mac", "")] {
+            for (label, name) in [("This Mac", "this-mac"), ("Keys", "keys"), ("Connectors", "connectors"), ("General", "")] {
                 guard let item = settings.toolbar?.items.first(where: { $0.label == label }), let action = item.action else {
                     Issue.record("Settings has no \(label) tab among \(settings.toolbar?.items.map(\.label) ?? [])")
                     continue
@@ -207,28 +185,15 @@ struct MacShots {
         try await sweep(main)
         try await buildWindow()
         main.makeKeyAndOrderFront(nil)
-        // ⌘N: a new chat, its message box holding the keys.
-        NSApp.appearance = NSAppearance(named: .aqua)
-        MacApp.shared.newChat()
-        try await Task.sleep(for: .seconds(2))
-        #expect(!MacApp.shared.composerWanted, "the new chat's message box didn't take the keys")
-        try await snap(main, "main-new-chat-light")
-        // ⌘V there, with a picture copied alone (on a pasteboard of the test's own: this Mac's clipboard is untouched).
-        let board = NSPasteboard.withUniqueName()
-        defer {
-            Pasted.board = .general
-            board.releaseGlobally()
-        }
-        board.clearContents()
-        board.setData(try AttachmentsTests.picture(width: 1200, height: 750, type: .png), forType: .png)
-        Pasted.board = board
-        let paste = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: main.windowNumber, context: nil, characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
-        NSApp.postEvent(paste, atStart: false)
-        try await until(30) { session.chat.outbox.waiting.count == 1 && session.chat.outbox.waiting.allSatisfy { $0.state == .up } }
-        #expect(session.chat.outbox.waiting.map(\.name) == ["Pasted picture.png"])
-        try await Task.sleep(for: .seconds(1.5))
-        try await snap(main, "main-new-chat-pasted-light")
     }
+
+    /// The page's tallest scroller, at its end (the web app's own: what a wheel would bring).
+    static let scrollToEnd = """
+        (() => { let best = document.scrollingElement, room = best.scrollHeight - best.clientHeight;
+          for (const el of document.querySelectorAll("*")) { const r = el.scrollHeight - el.clientHeight;
+            if (r > room && /(auto|scroll)/.test(getComputedStyle(el).overflowY)) { best = el; room = r; } }
+          best.scrollTop = best.scrollHeight; })();
+        """
 
     /// The dev node's tasks by what they show (its /__dev/tasks): one at work, one that failed, one proven (--heavy's).
     private struct DevTasks: Decodable {
@@ -247,7 +212,7 @@ struct MacShots {
     /// where does it fall apart? Named sweep-<size>-<place>-<look>.
     private func sweep(_ main: NSWindow) async throws {
         let tasks = try await devTasks()
-        var places: [(Place, String)] = [(.home, "home"), (.primary, "chat"), (.chats, "chats"), (.agents, "agents"), (.agent("builder"), "agent"), (.inbox, "needs"), (.more, "more"), (.thisMac, "this-mac"), (.keys, "keys"), (.connectors, "connectors")]
+        var places: [(Place, String)] = [(.home, "home"), (.primary, "chat"), (.agents, "agents"), (.agent("builder"), "agent"), (.inbox, "needs"), (.more, "more"), (.keys, "keys"), (.connectors, "connectors")]
         if let working = tasks.working { places.insert((.task(working), "task-working"), at: 2) }
         if let failed = tasks.failed { places.insert((.task(failed), "task-failed"), at: 3) }
         let screen = try #require(NSScreen.main).visibleFrame
@@ -268,14 +233,15 @@ struct MacShots {
         MacApp.shared.place = .home
     }
 
-    /// The Build window, opened as its menu item (⇧⌘B) opens it, at its default size and the smallest, light and dark.
+    /// The Build window, opened as its menu item opens it, at its default size and the smallest, light and dark.
     private func buildWindow() async throws {
-        let file = try #require(NSApp.mainMenu?.items.first { $0.submenu?.items.contains { $0.keyEquivalent == "b" && $0.keyEquivalentModifierMask.contains(.shift) } == true }?.submenu)
-        let item = try #require(file.items.firstIndex { $0.keyEquivalent == "b" && $0.keyEquivalentModifierMask.contains(.shift) })
+        let title = "Build with \(Primary.name)…"
+        let file = try #require(NSApp.mainMenu?.items.first { $0.submenu?.items.contains { $0.title == title } == true }?.submenu)
+        let item = try #require(file.items.firstIndex { $0.title == title })
         file.performActionForItem(at: item)
         try await Task.sleep(for: .seconds(3))
         guard let build = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix(MacApp.build) == true }) else {
-            Issue.record("Build with \(Primary.name) (⇧⌘B) opened no window: its item is \(file.items[item].isEnabled ? "on" : "off")")
+            Issue.record("\(title) opened no window: its item is \(file.items[item].isEnabled ? "on" : "off")")
             return
         }
         for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
@@ -291,13 +257,6 @@ struct MacShots {
     }
 
     /// Pairs as you would with the dev node's invite: asks, compares the node's code with this Mac's, then approves.
-    /// A view as a PNG, as SwiftUI draws it alone.
-    private func png(_ view: some View) -> Data? {
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
-        return renderer.cgImage.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
-    }
-
     private func pair(tag: String) async throws -> Session {
         let link = try String(contentsOf: node.appending(path: "invite.txt"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let invite = try Invite.decode(link)
@@ -406,19 +365,6 @@ struct MacShots {
         let found = NSApp.windows.first(where: which)
         let among = NSApp.windows.map { "\($0.className) \($0.identifier?.rawValue ?? "-")" }
         return try #require(found, "no such window among \(among)")
-    }
-
-    /// The window's largest scrolling view (its detail, not the sidebar), scrolled to its end.
-    private func scrollToEnd(_ window: NSWindow) throws {
-        func scrollers(in view: NSView) -> [NSScrollView] {
-            view.subviews.flatMap { scrollers(in: $0) } + [view as? NSScrollView].compactMap { $0 }
-        }
-        let content = try #require(window.contentView)
-        let scroll = try #require(scrollers(in: content).max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
-        let document = try #require(scroll.documentView)
-        let end = document.isFlipped ? max(0, document.frame.height - scroll.contentView.bounds.height) : 0
-        scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: end))
-        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     private func statusButton(in view: NSView) -> NSStatusBarButton? {

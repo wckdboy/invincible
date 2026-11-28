@@ -13,48 +13,63 @@ import Testing
         #expect(!MacApp.startsItself(ProcessInfo.processInfo.environment), "this run is a test's, and the app started itself")
     }
 
-    @Test func theMenusOfferSearchAndATaskWhenTheyCanBeHad() {
-        // Search or Ask finds places as well as asking: there on any paired Mac, with agents or without, admin or not.
-        #expect(MacCommands.maySearch(paired: true, admin: false, agents: 0))
-        #expect(MacCommands.maySearch(paired: true, admin: true, agents: 0))
-        #expect(!MacCommands.maySearch(paired: false, admin: true, agents: 3))
-        // A task is given only where this Mac may give one, once the node has said who there is to take it, as Home's and
-        // the sidebar's Give: before 27 November 2026 the menu's was always on, and Search was off without agents.
-        #expect(MacCommands.mayGive(paired: true, admin: true, chat: true, read: true, agents: 2))
-        #expect(!MacCommands.mayGive(paired: true, admin: true, chat: true, read: true, agents: 0))
-        #expect(!MacCommands.mayGive(paired: true, admin: false, chat: true, read: true, agents: 2))
-        #expect(!MacCommands.mayGive(paired: true, admin: true, chat: false, read: true, agents: 2))
-        #expect(!MacCommands.mayGive(paired: true, admin: true, chat: true, read: false, agents: 2))
-        #expect(!MacCommands.mayGive(paired: false, admin: true, chat: true, read: true, agents: 2))
+    @Test func theMenusLeaveThePagesKeysToThePage() {
+        // The window is the web app, and T3 Code's keys are the page's (~/.t3/userdata/keybindings.json, as T3 Code ships
+        // them): no item in the menus may take one, or the page never sees it. Before 28 November 2026 File and View held
+        // ⌘N, ⇧⌘N, ⌘K, ⇧⌘B and ⌘0–⌘4 for the SwiftUI window.
+        struct Key: Equatable {
+            let key: String
+            let modifiers: NSEvent.ModifierFlags
+        }
+        var page: [Key] = []
+        for key in ["n", "k", "p", "b", "d", "j", "s"] { page.append(Key(key: key, modifiers: [.command])) }
+        for key in ["n", "f", "b", "j", "[", "]", "m", "a", "p", "c"] { page.append(Key(key: key, modifiers: [.command, .shift])) }
+        for key in ["n", "b"] { page.append(Key(key: key, modifiers: [.command, .option])) }
+        for digit in 0...9 { page.append(Key(key: String(digit), modifiers: [.command])) }
+        func items(_ menu: NSMenu?) -> [NSMenuItem] { (menu?.items ?? []).flatMap { [$0] + items($0.submenu) } }
+        let held = items(NSApp.mainMenu).filter { item in
+            page.contains(Key(key: item.keyEquivalent.lowercased(), modifiers: item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask)))
+        }
+        #expect(held.isEmpty, "the menus hold the page's keys: \(held.map { "\($0.title) (\($0.keyEquivalent))" })")
     }
 
     @Test func anInvincibleLinkOpensItsPlaceInTheMainWindow() async throws {
-        // (As an iPad's: a task's thread, an agent's page, Needs you; an invite is the join screen's, as before.)
+        // (As an iPad's: a task's thread, an agent's page, Needs you, a chat; an invite is the join screen's, as before.) The
+        // window is the web app: the page goes to that place's address (WebShell.swift), and the classic window's place
+        // follows too.
         let mac = MacApp.shared
         let before = mac.place
         defer { mac.place = before }
         let task = try #require(URL(string: "invincible://task/task-abcdefghijkl"))
         await mac.follow(try #require(Push.link(task)))
         #expect(mac.place == .task("task-abcdefghijkl"))
+        #expect(mac.webGo?.route == "#/task/task-abcdefghijkl")
         let agent = try #require(URL(string: "invincible://agent/builder"))
         await mac.follow(try #require(Push.link(agent)))
         #expect(mac.place == .agent("builder"))
+        #expect(mac.webGo?.route.hasPrefix("#/team") == true)
         await mac.follow(.inbox)
         #expect(mac.place == .inbox)
+        #expect(mac.webGo?.route == "#/inbox")
+        await mac.follow(.chat("cv_abc"))
+        #expect(mac.webGo?.route == "#/chat?c=cv_abc")
+        // The same place asked for twice goes twice (a notification about the page already shown still brings it).
+        let count = mac.webGo?.count ?? 0
+        await mac.follow(.chat("cv_abc"))
+        #expect(mac.webGo?.count == count + 1)
     }
 
     @Test func theMenusComeOnWhenThisMacIsPairedWhileTheAppRuns() async throws {
-        // A first run's join pairs this Mac while the app runs (AppModel.paired): File's New Chat, Search or Ask and Build,
-        // and View's places, come on at once, with no menu opened since, and ⌘K opens Search; they go off again as it is
-        // forgotten. Before 27 November 2026 they kept the state they were last filled with (SwiftUI fills them as a menu
-        // opens), and their keys did nothing until File or View had been opened. Paired with the test's own key and a node it
-        // never reaches (port 9 of this Mac, where nothing answers), so it reads and touches nothing of the Mac it runs on.
+        // A first run's join pairs this Mac while the app runs (AppModel.paired): File's Build comes on at once, with no
+        // menu opened since, and goes off again as it is forgotten. Before 27 November 2026 the menus kept the state they
+        // were last filled with (SwiftUI fills them as a menu opens). Paired with the test's own key and a node it never
+        // reaches (port 9 of this Mac, where nothing answers), so it reads and touches nothing of the Mac it runs on.
         let app = MacApp.shared.app
         let tag = "sh.invincible.bot.tests.menus.\(UUID().uuidString)"
         defer { try? app.forget(tag: tag) }
         app.start(tag: tag)
         try #require(MacApp.shared.session == nil, "paired before the test paired it")
-        let needsAFleet: Set = ["New Chat", "Search or Ask…", "Build with \(Primary.name)", "Home", "Agents", "Needs you"]
+        let needsAFleet: Set = ["Build with \(Primary.name)…"]
         let before = try offered()
         #expect(needsAFleet.isDisjoint(with: before), "on before this Mac is paired: \(needsAFleet.intersection(before).sorted())")
 
@@ -65,14 +80,6 @@ import Testing
         try await until(5) { needsAFleet.isSubset(of: try offered()) }
         let paired = try offered()
         #expect(needsAFleet.isSubset(of: paired), "still off once this Mac is paired: \(needsAFleet.subtracting(paired).sorted())")
-        // (A task waits until the node has said who there is to take it, which this one never does.)
-        #expect(!paired.contains("Give the agents a Task…"))
-        // ⌘K, as pressed: the menus' key opens Search or Ask.
-        MacApp.shared.searching = false
-        defer { MacApp.shared.searching = false }
-        press("k", keyCode: 40)
-        try await until(2) { MacApp.shared.searching }
-        #expect(MacApp.shared.searching, "⌘K did nothing once this Mac was paired")
 
         try app.forget(tag: tag)
         try await until(5) { needsAFleet.isDisjoint(with: try offered()) }
@@ -101,36 +108,19 @@ import Testing
         #expect(source.told == [MacMenus.Offer(paired: true), MacMenus.Offer(paired: true, mayCheckForUpdates: true), MacMenus.Offer(mayCheckForUpdates: true)])
     }
 
-    /// The titles of the File and View menus' items that are on as they stand, neither menu filled first as opening it
-    /// would have it: the state their keys go by. Found again each time: the menus may be made anew as they change.
+    /// The titles of the File menu's items that are on as it stands, not filled first as opening it would have it: the
+    /// state its keys go by. Found again each time: the menus may be made anew as they change.
     private func offered() throws -> Set<String> {
-        let menus = try ["New Chat", "Agents"].map { title in
-            try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.items.contains { $0.title == title } }, "no menu with \(title) among \(NSApp.mainMenu?.items.map(\.title) ?? [])")
-        }
-        return Set(menus.flatMap { menu in
-            menu.update()
-            return menu.items.filter(\.isEnabled).map(\.title)
-        })
-    }
-
-    /// A key pressed with ⌘, as the menu bar takes it.
-    private func press(_ key: String, keyCode: UInt16) {
-        let window = NSApp.windows.first { $0.isVisible }?.windowNumber ?? 0
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window,
-                                           context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode) else { return }
-        _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
+        let title = "Build with \(Primary.name)…"
+        let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.items.contains { $0.title == title } }, "no menu with \(title) among \(NSApp.mainMenu?.items.map(\.title) ?? [])")
+        menu.update()
+        return Set(menu.items.filter(\.isEnabled).map(\.title))
     }
 
     /// Waits until it holds, or `seconds` have gone by (the test's own #expect then says what didn't).
     private func until(_ seconds: Double, _ holds: () throws -> Bool) async throws {
         let end = Date.now.addingTimeInterval(seconds)
         while try !holds(), Date.now < end { try await Task.sleep(for: .milliseconds(100)) }
-    }
-
-    @Test func theSidebarIsShownAndHiddenFromTheKeyboard() {
-        // View ▸ Show Sidebar / Hide Sidebar, ⌃⌘S, in the menus the app's scenes give it.
-        let items = NSApp.mainMenu?.items.flatMap { $0.submenu?.items ?? [] } ?? []
-        #expect(items.contains { $0.keyEquivalent == "s" && $0.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == [.command, .control] }, "no ⌃⌘S among \(items.map(\.title))")
     }
 }
 

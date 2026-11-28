@@ -4,11 +4,13 @@ import SwiftUI
 import UserNotifications
 
 /*
- * Invincible on the Mac (docs/MAC.md, M1): the iPhone and iPad app's own views, in a Mac's frame. One main window, the
- * iPad's sidebar and detail; a chat, an agent or a room in a window of its own, each back where it was at the next launch;
- * the places, a new chat and a task for the agents in the menus; Settings; and the agents in the menu bar, which
- * keeps the app running with its windows closed. With M2 it is also the node's manager (This Mac, the first run) and its
- * launcher (MacMain, the app's entry point).
+ * Invincible on the Mac (docs/MAC.md, M1): once this Mac is paired its main window is the web app, the node's own, in a
+ * thin native shell (WebShell.swift; the lead's decision of 28 November 2026: a near copy of T3 Code, itself a web UI),
+ * and the page's keys are the page's. Around it, what only the app does: joining and the first run, Settings (This Mac,
+ * Keys, Connectors, and the key that brings your agent from anywhere: GlobalKey), the agents in the menu bar, which keeps
+ * the app running with its windows closed, notifications with Touch ID, and updates. With M2 it is also the node's
+ * manager (This Mac, the first run) and its launcher (MacMain, the app's entry point). The SwiftUI window it had before
+ * (MacPlaces) stays only for a node whose web app is older than this app.
  */
 struct InvincibleMacApp: App {
     @NSApplicationDelegateAdaptor(MacDelegate.self) private var delegate
@@ -66,8 +68,22 @@ struct InvincibleMacApp: App {
     /// What its agents' VMs need (`invincible sandbox setup`): the first run's step 3, and This Mac's.
     let vmSetup = VMSetup()
     var place: Place = MacApp.keptPlace() {
-        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(place), forKey: Self.placeKey) }
+        didSet {
+            UserDefaults.standard.set(try? JSONEncoder().encode(place), forKey: Self.placeKey)
+            // The window is the web app: it goes there too (unless an address of its own follows: show(_:at:)).
+            if !placing { go(WebRoute.of(place, rows: session?.rows ?? [])) }
+        }
     }
+    /// A place is being chosen with an address of its own for the page (show(_:at:)): the page goes there once.
+    @ObservationIgnored private var placing = false
+    /// The web app in the main window (WebShell.swift), once the window has shown it.
+    var web: WebShell?
+    /// Where the page is asked to go next: by a place chosen (the menu bar), a link, a notification, the global key.
+    private(set) var webGo: WebGo?
+    /// The SwiftUI window this app had before the web came (MacPlaces), for a node whose web app is older than this app.
+    var classic = false
+    /// Opens the main window when it is closed: the menu bar's mark hands this over (SwiftUI's openWindow is a view's).
+    @ObservationIgnored var openMainWindow: (() -> Void)?
     /// The agents are being given a task (⇧⌘N).
     var giving = false
     /// Search, or ask (⌘K): the palette over the main window.
@@ -102,6 +118,8 @@ struct InvincibleMacApp: App {
     /// A node the app runs is restarted onto a new release once, at launch.
     func run() {
         guard loop == nil else { return }
+        GlobalKey.shared.action = { [weak self] in self?.summon() }
+        GlobalKey.shared.register()
         app.start()
         if case .unpaired = app.phase { firstRun.active = FirstRun.wanted(paired: false) }
         Task {
@@ -134,29 +152,49 @@ struct InvincibleMacApp: App {
     func follow(_ destination: Push.Destination) async {
         switch destination {
         case .inbox: place = .inbox
-        case .settings: place = .more
-        case .overview: place = .agents
+        case .settings: show(.more, at: "#/settings")
+        case .overview: show(.agents, at: "#/overview")
         case .chat(let id):
-            place = .primary
-            if let id, let session { await session.chat.open(id, with: session.client) }
+            show(.primary, at: WebRoute.chat(id))
+            if classic, let id, let session { await session.chat.open(id, with: session.client) }
         case .approval(let id):
+            // Its card, its yes behind Touch ID: the app's own, over the page (MacWebRoot), as Needs you's in the classic window.
             place = .inbox
             session?.approvalToOpen = id
         case .task(let id): place = .task(id)
         case .agent(let id): place = .agent(id)
         case .ship(let id):
+            // The task, its Ship it the page's own; the classic window asked Touch ID first, and ships from its card.
             place = .task(id)
-            session?.shipToOpen = id
+            if classic { session?.shipToOpen = id }
         }
     }
 
-    /// A new chat with the primary, in the main window.
-    func newChat() {
-        guard let session, !session.chat.answering else { return }
-        place = .primary
-        session.chat.startNew()
-        composerWanted = true
+    /// The classic window's place, and the page at `route`: one move for each (a chat's own address, not the chats').
+    private func show(_ next: Place, at route: String) {
+        placing = true
+        place = next
+        placing = false
+        go(route)
     }
+
+    /// The page goes to `route` (an address in the web app, `#/task/<id>`), its message box taking the keys if asked.
+    func go(_ route: String?, focus: Bool = false) {
+        guard let route else { return }
+        webGo = WebGo(route: route, count: (webGo?.count ?? 0) + 1, focus: focus)
+    }
+
+    /// The global key: the main window in front, on your agent's conversation, its message box taking the keys.
+    func summon() {
+        NSApp.activate()
+        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix(MacApp.main) == true }) {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openMainWindow?()
+        }
+        go("#/chat", focus: true)
+    }
+
 }
 
 /// What macOS tells the app: it has started, it is in front again, and a notification is shown or answered. Closing its
@@ -208,8 +246,10 @@ struct MacRoot: View {
                     JoinView(app: mac.app, handed: mac.handed)
                         .frame(maxWidth: 600)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .paired(let session):
+                case .paired(let session) where mac.classic:
                     MacPlaces(mac: mac, session: session)
+                case .paired(let session):
+                    MacWebRoot(mac: mac, session: session)
                 case .broken(let why):
                     KeyUnreadable(why: why) { mac.app.start() }
                 }
@@ -247,7 +287,9 @@ struct MacWindowRoot: View {
     }
 }
 
-/// The menus: a new chat, a task for the agents and Search or Ask (⌘K) in File, and Home and the four places in View.
+/// The menus: Check for Updates, and the Build window. The page's own keys (T3 Code's: ⌘N, ⌘K, ⌘B, ⌘D, ⌘J, ⌘1–⌘9…) are the
+/// page's: no item here takes one, so each reaches it (before 28 November 2026 File and View held ⌘N, ⇧⌘N, ⌘K, ⇧⌘B,
+/// ⌘0–⌘4 and ⌃⌘S for the SwiftUI window).
 struct MacCommands: Commands {
     let mac: MacApp
     /// What they offer, as it changes (MacMenus): a pairing made while the app runs turns them on at once.
@@ -265,84 +307,19 @@ struct MacCommands: Commands {
                 .disabled(!menus.offer.mayCheckForUpdates)
         }
         CommandGroup(replacing: .newItem) {
-            Button("New Chat") {
-                mac.newChat()
-                front()
-            }
-            .keyboardShortcut("n")
-            .disabled(!menus.offer.paired || menus.offer.answering)
-            Button("Give the agents a Task…") {
-                mac.giving = true
-                front()
-            }
-            .keyboardShortcut("n", modifiers: [.command, .shift])
-            .disabled(!menus.offer.mayGive)
-            Button("Search or Ask…") {
-                mac.searching = true
-                front()
-            }
-            .keyboardShortcut("k")
-            .disabled(!menus.offer.maySearch)
-            Divider()
-            Button("Build with \(Primary.name)") {
+            Button("Build with \(Primary.name)…") {
                 openWindow(id: MacApp.build)
                 NSApplication.shared.activate()
             }
-            .keyboardShortcut("b", modifiers: [.command, .shift])
             .disabled(!menus.offer.paired)
         }
-        // View ▸ Show Sidebar and Hide Sidebar (⌃⌘S), as every Mac app with a sidebar has them.
-        SidebarCommands()
-        CommandGroup(before: .sidebar) {
-            place("Home", .home, "0")
-            place(Primary.name, .primary, "1")
-            place("Agents", .agents, "2")
-            place("Needs you", .inbox, "3")
-            place("More", .more, "4")
-            Divider()
-        }
-    }
-
-    private func place(_ name: String, _ place: Place, _ key: KeyEquivalent) -> some View {
-        Button(name) {
-            mac.place = place
-            front()
-        }
-        .keyboardShortcut(key)
-        .disabled(!menus.offer.paired)
-    }
-
-    /// Whether the agents may be given a task from the menu (⇧⌘N).
-    @MainActor static func mayGive(_ session: Session?) -> Bool {
-        mayGive(paired: session != nil, admin: session?.can("fleet:admin") == true, chat: session?.can("chat") == true, read: session?.team != nil, agents: session?.rows.count ?? 0)
-    }
-
-    /// (As Home's and the sidebar's Give: a paired Mac that may, with agents to take it, once the node has said who there is.)
-    static func mayGive(paired: Bool, admin: Bool, chat: Bool, read: Bool, agents: Int) -> Bool {
-        paired && admin && chat && read && agents > 0
-    }
-
-    /// Whether Search or Ask (⌘K) is there.
-    @MainActor static func maySearch(_ session: Session?) -> Bool {
-        maySearch(paired: session != nil, admin: session?.can("fleet:admin") == true, agents: session?.rows.count ?? 0)
-    }
-
-    /// (It finds places as well as asking: on any paired Mac, with agents or without.)
-    static func maySearch(paired: Bool, admin: Bool, agents: Int) -> Bool {
-        paired
-    }
-
-    /// The main window, in front.
-    private func front() {
-        openWindow(id: MacApp.main)
-        NSApplication.shared.activate()
     }
 }
 
-/// What the menus offer: a new chat, a task, Search or Ask, Build, the places, and a check for updates. SwiftUI fills the
+/// What the menus offer: the Build window once paired, and a check for updates. SwiftUI fills the
 /// main menu's items as a menu opens (its delegate's menuNeedsUpdate), not as what they read changes: a Mac paired while
 /// the app ran (a first run's join) kept File's and View's items as they were last filled, off, and their keys with them,
-/// so ⌘N, ⇧⌘N, ⌘K, ⇧⌘B and ⌘0–⌘4 did nothing until File or View had been opened (27 November 2026, measured on the mini:
+/// so the keys they had then did nothing until File or View had been opened (27 November 2026, measured on the mini:
 /// a test-hosted app's File menu read off once paired, ⌘K did nothing, and its items came on once its delegate was asked
 /// to fill it). This follows what the menus read, by observation, and as it changes has the main menu's menus filled
 /// again, as opening them does. The menus read the offer as an ObservableObject's, so what is filled is what it says.
@@ -350,10 +327,6 @@ struct MacCommands: Commands {
     /// What they offer at a moment.
     struct Offer: Equatable {
         var paired = false
-        /// The primary is answering: no new chat until it has.
-        var answering = false
-        var mayGive = false
-        var maySearch = false
         var mayCheckForUpdates = false
     }
 
@@ -371,9 +344,7 @@ struct MacCommands: Commands {
     /// The app's: its pairing and session (MacApp), and its updater, the main menu filled again as they change.
     convenience init(mac: MacApp) {
         self.init(reading: { [weak mac] in
-            let session = mac?.session
-            return Offer(paired: session != nil, answering: session?.chat.answering == true, mayGive: MacCommands.mayGive(session),
-                         maySearch: MacCommands.maySearch(session), mayCheckForUpdates: Updates.shared.canCheck)
+            Offer(paired: mac?.session != nil, mayCheckForUpdates: Updates.shared.canCheck)
         }, changed: { _ in
             // (On the next turn: never in the middle of an update of the menus' own.)
             Task { @MainActor in MacMenus.fill(NSApp.mainMenu) }

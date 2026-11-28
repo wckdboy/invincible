@@ -1,8 +1,8 @@
 #if os(macOS)
 import SwiftUI
 
-/// Settings (⌘,): This Mac (its node, when it is one; then this app's own device, forgotten from here), Keys and
-/// Connectors, as a Mac's settings are. The three tabs are always there, each saying what it waits for when it can't show
+/// Settings (⌘,): General (the key that brings your agent from anywhere), This Mac (its node, when it is one; then this
+/// app's own device, forgotten from here), Keys and Connectors, as a Mac's settings are. The three tabs are always there, each saying what it waits for when it can't show
 /// itself yet: a settings window doesn't take tabs added to it once it has shown (measured: a tab view of three put in
 /// place of one of one, after pairing, left the window with the first's single tab, drawn blank).
 struct MacSettings: View {
@@ -10,6 +10,9 @@ struct MacSettings: View {
 
     var body: some View {
         TabView {
+            Tab("General", systemImage: "gearshape") {
+                GroupedList { GlobalKeySection(key: GlobalKey.shared) }
+            }
             Tab("This Mac", systemImage: ThisMacFoot.symbol) {
                 NavigationStack {
                     if let session = mac.session {
