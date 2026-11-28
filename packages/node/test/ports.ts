@@ -105,6 +105,16 @@ function letGo(port: number): void {
   }
 }
 
+/** The node holds its loopback ports at [::1] too where this machine has it (daemon.ts's hasV6Loopback): free there too. */
+const v6 = (() => {
+  try {
+    Bun.serve({ port: 0, hostname: "::1", fetch: () => new Response() }).stop(true);
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
 export function freePort(): number {
   for (let tried = 0; tried <= TEST_PORTS.last - TEST_PORTS.first; tried++) {
     const port = next;
@@ -112,6 +122,7 @@ export function freePort(): number {
     if (!hold(port)) continue;
     try {
       Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response() }).stop(true);
+      if (v6) Bun.serve({ port, hostname: "::1", fetch: () => new Response() }).stop(true);
       return port;
     } catch {
       // Something else on this machine has it: the next one.

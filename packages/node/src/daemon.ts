@@ -309,6 +309,45 @@ export async function refreshCapabilities(
   return fresh;
 }
 
+/**
+ * Whether this machine has IPv6's loopback for the node to hold its ports at too: a listen at [::1] at a port the system
+ * picks. Bun says "Is port N in use?" (EADDRINUSE) of any listen that fails, an address this machine doesn't have
+ * included (the sandbox gateway's below), so that says which: one that fails means no [::1] (no IPv6, or none on the
+ * loopback), where nothing else can take the node's ports there either. Not os.networkInterfaces(), which can throw where
+ * the system won't list them (the Mac shell's third check of 28 November 2026, N5).
+ */
+export function hasV6Loopback(): boolean {
+  try {
+    Bun.serve({ hostname: "::1", port: 0, fetch: () => new Response(null, { status: 404 }) }).stop(true);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The node's loopback and proxied ports, held at 127.0.0.1 and, where this machine has it, at [::1] (hasV6Loopback), each
+ * by `serve`. Held by another already at any of them, it throws, having let go of the ones it took: a node that couldn't
+ * hold [::1] kept 127.0.0.1's (the Mac shell's third check of 28 November 2026, N5).
+ */
+export function holdLoopback(
+  port: number,
+  proxyPort: number,
+  serve: (hostname: string, port: number, listener: "loopback" | "proxied") => ReturnType<typeof Bun.serve>,
+): ReturnType<typeof Bun.serve>[] {
+  const held: ReturnType<typeof Bun.serve>[] = [];
+  try {
+    for (const hostname of hasV6Loopback() ? ["127.0.0.1", "::1"] : ["127.0.0.1"]) {
+      held.push(serve(hostname, port, "loopback"));
+      held.push(serve(hostname, proxyPort, "proxied"));
+    }
+  } catch (error) {
+    for (const server of held) server.stop(true);
+    throw error;
+  }
+  return held;
+}
+
 export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise<Daemon> {
   // The doctor reads the lines of this log that read like trouble (in memory, redacted when kept).
   const trouble = new TroubleLog();
@@ -1009,19 +1048,11 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   // Loopback and proxied are held at IPv6's loopback too, exactly (never ::, whose dual-stack socket on macOS takes an
   // IPv4 port 127.0.0.1 holds: Q-AMP's f14a90b): `localhost` reaches [::1] first on a Mac, and [::1] at these ports, left
   // to whatever took it, would answer for this node (a browser at http://localhost, a Mac paired there: the Mac shell's
-  // re-review of 28 November 2026, R1). Held by another already, the node doesn't start, as with 127.0.0.1. A machine
-  // with no IPv6 loopback has none to hold.
-  const v6 = Object.values(networkInterfaces()).some((list) => list?.some((i) => i.address === "::1"));
-  const servers = [
-    Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "loopback") }),
-    Bun.serve({ hostname: "127.0.0.1", port: proxyPort, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "proxied") }),
-    ...(v6
-      ? [
-          Bun.serve({ hostname: "::1", port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "loopback") }),
-          Bun.serve({ hostname: "::1", port: proxyPort, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "proxied") }),
-        ]
-      : []),
-  ];
+  // re-review of 28 November 2026, R1). Held by another already, the node doesn't start, as with 127.0.0.1, and lets go
+  // of its listeners (holdLoopback).
+  const servers = holdLoopback(port, proxyPort, (hostname, at, listener) =>
+    Bun.serve({ hostname, port: at, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, listener) }),
+  );
   if (advertise !== "127.0.0.1") {
     servers.push(Bun.serve({ hostname: advertise, port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "tailnet") }));
   }

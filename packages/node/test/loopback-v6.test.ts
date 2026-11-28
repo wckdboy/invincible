@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
-import { networkInterfaces, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeChallenge, routes } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
-import { type Daemon, startDaemon } from "../src/daemon.ts";
+import { type Daemon, hasV6Loopback, holdLoopback, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import { freePort } from "./ports.ts";
 
@@ -16,7 +16,7 @@ import { freePort } from "./ports.ts";
  * at ::1, never at ::, whose dual-stack socket on macOS takes an IPv4 port 127.0.0.1 holds (Q-AMP's f14a90b).
  */
 
-const v6 = Object.values(networkInterfaces()).some((list) => list?.some((i) => i.address === "::1"));
+const v6 = hasV6Loopback();
 const root = mkdtempSync(join(tmpdir(), "loopback-v6-"));
 const home = new Home(join(root, "node"));
 const port = freePort();
@@ -62,5 +62,20 @@ describe.skipIf(!v6)("a node holds [::1] at its ports too", () => {
       squatter?.stop(true);
       expect(squatter).toBeNull();
     }
+  });
+
+  // The third check of 28 November 2026, N5: a node that couldn't hold [::1] kept the 127.0.0.1 listeners it had made.
+  // (Played on the listeners alone: a daemon whose start fails leaves what it started before them running in this process.)
+  test("with [::1] at its port held by another, its ports aren't held, and 127.0.0.1's are let go", () => {
+    const at = freePort();
+    const proxied = freePort();
+    const squatter = Bun.serve({ hostname: "::1", port: at, fetch: () => new Response("not your node") });
+    try {
+      expect(() => holdLoopback(at, proxied, (hostname, port) => Bun.serve({ hostname, port, fetch: () => new Response("the node") }))).toThrow();
+    } finally {
+      squatter.stop(true);
+    }
+    // Nothing of it kept 127.0.0.1 at either port.
+    for (const port of [at, proxied]) Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() }).stop(true);
   });
 });
