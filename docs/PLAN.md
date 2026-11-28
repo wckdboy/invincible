@@ -67,6 +67,11 @@ What the owner uses every day, built on the carried engine around the new model.
   - another node's words: the fleet's shared memory, recalled for a task's goal, now (the log syncs between nodes with
     the fabric off); a dependency's result and a refused hand-off its agent gives itself, once the fabric is on;
   - a `docker info` slower than 8 s skips the seats' sweep without a word.
+- 🔜 A fresh worktree's index stays racily clean, so each checkpoint of its task reads every file again: about 190 ms a
+  checkpoint (Ultra, 28 November 2026, Kata, 1,628 files: 374 to 430 ms, against 186 to 192 in a spare's tree, whose
+  index is written again a second after its files). Git's racy check compares whole seconds, and `worktree add` writes
+  the files and the index within one. The fix, the same refresh a second after a fresh start, in the background, risks
+  holding `index.lock` while the agent's own git runs, which then fails: proposed, not done.
 
 **Exit:**
 - a task given in plain words, in a repository the agent has never seen, ends verified and shipped as a pull request,
