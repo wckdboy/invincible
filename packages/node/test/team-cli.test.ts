@@ -668,6 +668,47 @@ test("sensitive mode at a terminal: whether an agent is in it, on and off, and a
   await expect(teamCommand(api, "task", ["dm-lin", "lin", "Work"], { sensitive: true }, () => {})).rejects.toThrow("lin has no models of its own to hold the task to");
 });
 
+test("where an agent's own tasks' gates run, at a terminal: said, set off, in shadow or on, and in its listing (own-task gates, step 3)", async () => {
+  const lines: string[] = [];
+  const calls: { name: RouteName; input: any }[] = [];
+  const agents = [member("ada"), member("lin", { rounds: "shadow" })];
+  const api = {
+    async call<T>(name: RouteName, input?: any): Promise<T> {
+      if (name === "team") return { agents, rooms: [], tasks: [], deliveries: [] } as T;
+      calls.push({ name, input });
+      const { rounds: _, ...was } = agents.find((t) => t.id === input.id)!;
+      return { agent: { ...was, ...(input.rounds === "off" ? {} : { rounds: input.rounds }) } } as T;
+    },
+  };
+  await teamCommand(api, "rounds", ["ada"], {}, (line) => lines.push(line));
+  await teamCommand(api, "rounds", ["lin"], {}, (line) => lines.push(line));
+  await teamCommand(api, "rounds", ["ada", "shadow"], {}, (line) => lines.push(line));
+  await teamCommand(api, "rounds", ["ada", "on"], {}, (line) => lines.push(line));
+  await teamCommand(api, "rounds", ["lin", "off"], {}, (line) => lines.push(line));
+  const off = "ada's own tasks' gates run in its VM, as its user (off).";
+  const shadow = (id: string) => `${id}'s own tasks' gates run in its VM, which decides, and in rounds of their own beside it, each gate as a user of its own on a copy of the tree they began on: what came out there, and what it took, is kept with each task's record, and nothing of theirs decides or ships (shadow).`;
+  expect(lines).toEqual([
+    off,
+    "To run them in rounds of their own beside it too, deciding nothing yet: invincible agents rounds ada shadow",
+    shadow("lin"),
+    shadow("ada"),
+    "ada's own tasks' gates run in rounds of their own beside its VM, each gate as a user of its own on a copy of the tree they began on, which decide; what is kept of its work is made in the last of them (on).",
+    "lin's own tasks' gates run in its VM, as its user (off).",
+  ]);
+  expect(calls.map((c) => c.input)).toEqual([
+    { id: "ada", name: "Ada", rounds: "shadow" },
+    { id: "ada", name: "Ada", rounds: "on" },
+    { id: "lin", name: "Lin", rounds: "off" },
+  ]);
+  await expect(teamCommand(api, "rounds", ["ada", "maybe"], {}, () => {})).rejects.toThrow("usage: invincible agents rounds <agent> [off | shadow | on]");
+  await expect(teamCommand(api, "rounds", [], {}, () => {})).rejects.toThrow("usage: invincible agents rounds <agent> [off | shadow | on]");
+  await expect(teamCommand(api, "rounds", ["noone"], {}, () => {})).rejects.toThrow("no agent noone");
+  // Its listing says where they run, where that isn't its VM alone.
+  const listed: string[] = [];
+  await teamCommand(node([member("ada"), member("lin", { rounds: "shadow" }), member("noa", { rounds: "on" })]).api, undefined, [], {}, (line) => listed.push(line));
+  expect(listed.slice(0, 3).map((line) => line.split(" · ").slice(0, 3).join(" · "))).toEqual(["ada · Ada · native", "lin · Lin · its gates in rounds, in shadow", "noa · Noa · its gates in rounds"]);
+});
+
 test("the listing says how you stepped in on each task, and the north star over the last thirty days (#28)", async () => {
   const lines: string[] = [];
   const task = (id: string, over: object) => ({ id, room: "forge", assignee: "ada", title: `Task ${id}`, goal: "g", dependsOn: [], gates: [], status: "done", verified: true, progress: "", output: "", error: null, chainId: "c", createdAt: 1, updatedAt: 2, ...over });

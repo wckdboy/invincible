@@ -59,7 +59,7 @@ export const taskChangesLine = (task: Pick<TeamTask, "changes">): string => (tas
  */
 const yourMoney = (api: Api): Promise<Prices> => api.call<{ prices: Prices; plans?: string[] }>("prices").then((answer) => moneyPrices(answer.prices, answer.plans ?? []), (): Prices => ({}));
 
-const usage = "invincible agents [add <id> | avatar <id> | models <id> [provider/model…] | sensitive <id> [on|off] [provider/model…] | dm <id> [message] | room <name> <member…> | chat <room> [message] | task <room> <assignee> <goal> [--sensitive] [--models provider/model,…] | steps <task-id> | again <task-id> [--from <step>] [goal] | keys <id> [add <secret> [--write] | rm <secret>] | export <id> [--out file.md] | import <file.md> [--id <new id>] [-y] | give <goal> | trail <task-id> [--follow] [--json] | spent <task-id> [--json] | routing [<id>] [--since <day or time>] [--json] | provision <id> | memory <id> [text] | engram [on|off] | ci [on|off] | daily [<usd>] | merge <owner/repo> [on|off] | pause|resume|stop <room|agent|task> <id> | approve|decline <task-id> | remove <id> [--destroy-workspace] [--yes]]";
+const usage = "invincible agents [add <id> | avatar <id> | models <id> [provider/model…] | sensitive <id> [on|off] [provider/model…] | rounds <id> [off|shadow|on] | dm <id> [message] | room <name> <member…> | chat <room> [message] | task <room> <assignee> <goal> [--sensitive] [--models provider/model,…] | steps <task-id> | again <task-id> [--from <step>] [goal] | keys <id> [add <secret> [--write] | rm <secret>] | export <id> [--out file.md] | import <file.md> [--id <new id>] [-y] | give <goal> | trail <task-id> [--follow] [--json] | spent <task-id> [--json] | routing [<id>] [--since <day or time>] [--json] | provision <id> | memory <id> [text] | engram [on|off] | ci [on|off] | daily [<usd>] | merge <owner/repo> [on|off] | pause|resume|stop <room|agent|task> <id> | approve|decline <task-id> | remove <id> [--destroy-workspace] [--yes]]";
 
 /** Where a group of tasks' work began, in words (core's routingReport keys); one this CLI doesn't know, as it is. */
 const BEGAN_WORDS: Readonly<Record<string, string>> = {
@@ -135,6 +135,14 @@ const agentModels = (m: Agent): string =>
     ? `${m.id} is in sensitive mode: every call of its work (its plan, its review, its conversations, its coding tool) goes to ${m.models.join(", ")}, in that order, and to nothing else.`
     : m.models?.length ? `${m.id} works on ${m.models.join(", ")}, in that order.` : `${m.id} works on its role's models (${m.role}).`;
 
+/** Where an agent's own tasks' gates run (Agent.rounds: own-task gates, step 3), in a sentence. */
+const agentRounds = (m: Agent): string =>
+  m.rounds === "on"
+    ? `${m.id}'s own tasks' gates run in rounds of their own beside its VM, each gate as a user of its own on a copy of the tree they began on, which decide; what is kept of its work is made in the last of them (on).`
+    : m.rounds === "shadow"
+      ? `${m.id}'s own tasks' gates run in its VM, which decides, and in rounds of their own beside it, each gate as a user of its own on a copy of the tree they began on: what came out there, and what it took, is kept with each task's record, and nothing of theirs decides or ships (shadow).`
+      : `${m.id}'s own tasks' gates run in its VM, as its user (off).`;
+
 /** A size as a person says one. */
 /** What a VM made from `image` has, as the provision and remake lines say it: a desktop, and the hardware tools on it. */
 const withWhat = (image: string | undefined): string => (image?.includes("hardware") ? " · with a desktop and the hardware tools" : image?.includes("desktop") ? " · with a desktop" : "");
@@ -148,7 +156,7 @@ export async function teamCommand(api: Api, sub: string | undefined, args: strin
     const state = await api.call<TeamSnapshot>("team");
     // (One the primary made for itself says so: in your conversation with it, or by the worker that asked for it.)
     const maker = (m: Agent) => (!m.createdBy || m.createdBy === "owner" ? "" : ` · made by ${m.createdBy === "primary" ? "your agent" : m.createdBy}`);
-    for (const m of state.agents) print(`${m.id} · ${plainLine(m.name)}${m.sensitive ? " · sensitive mode" : ""} · ${m.harness} · ${m.enabled ? "enabled" : "paused"} · ${m.turnsToday}/${m.dailyTurns} turns today · ${m.workspace ? `VM ${m.workspace.id} on ${m.workspace.node}` : "VM not provisioned"}${maker(m)}`);
+    for (const m of state.agents) print(`${m.id} · ${plainLine(m.name)}${m.sensitive ? " · sensitive mode" : ""}${m.rounds === "on" ? " · its gates in rounds" : m.rounds === "shadow" ? " · its gates in rounds, in shadow" : ""} · ${m.harness} · ${m.enabled ? "enabled" : "paused"} · ${m.turnsToday}/${m.dailyTurns} turns today · ${m.workspace ? `VM ${m.workspace.id} on ${m.workspace.node}` : "VM not provisioned"}${maker(m)}`);
     // (One you removed is named still: its handle stays taken.)
     for (const m of state.removed ?? []) print(`${m.id} · ${plainLine(m.name)} · removed${m.conversations?.length ? ` · its conversations, kept to read: ${m.conversations.map((room) => `invincible agents chat ${room}`).join(", ")}` : ""}`);
     for (const r of state.rooms) print(`${r.id} · ${plainLine(r.name)} · ${r.members.join(", ")}${r.paused ? " · paused" : ""}`);
@@ -219,6 +227,23 @@ export async function teamCommand(api: Api, sub: string | undefined, args: strin
     if (turn === "off" && refs.length) throw new Error("Turning sensitive mode off names no models: invincible agents models chooses them.");
     const saved = await api.call<{ agent: Agent }>("saveAgent", { id, name: agent.name, sensitive: turn === "on", ...(refs.length ? { models: refs } : {}) });
     print(agentModels(saved.agent));
+    return;
+  }
+  if (sub === "rounds") {
+    // Where its own tasks' gates run (Agent.rounds: own-task gates, step 3): in its VM (off); there, with rounds of their
+    // own beside it that only record what came out (shadow); or in those rounds alone (on).
+    const id = args[0];
+    const mode = args[1];
+    if (!id || (mode !== undefined && mode !== "off" && mode !== "shadow" && mode !== "on")) throw new Error("usage: invincible agents rounds <agent> [off | shadow | on]");
+    const agent = (await api.call<TeamSnapshot>("team")).agents.find((m) => m.id === id);
+    if (!agent) throw new Error(`no agent ${id}`);
+    if (mode === undefined) {
+      print(agentRounds(agent));
+      if (!agent.rounds) print(`To run them in rounds of their own beside it too, deciding nothing yet: invincible agents rounds ${id} shadow`);
+      return;
+    }
+    const saved = await api.call<{ agent: Agent }>("saveAgent", { id, name: agent.name, rounds: mode });
+    print(agentRounds(saved.agent));
     return;
   }
   if (sub === "export") {

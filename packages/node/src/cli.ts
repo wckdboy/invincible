@@ -68,6 +68,10 @@ of its own; "agents" and "team" are the same command)
                                     sensitive mode: every call of its work (its plan, its review, its conversations,
                                     its coding tool) on its own models and nothing else, never a fallback; with no
                                     on/off, whether it is
+  agents rounds <id> [off | shadow | on]
+                                    where its own tasks' gates run: in its VM (off); there, deciding, with rounds of
+                                    their own beside it that only record what came out and its price (shadow); or in
+                                    rounds of their own beside it alone, each gate as a user of its own on a copy (on)
   agents dm <id> [message]       open/read a direct chat, or send a message
   agents room <name> <member…>   create a shared room (--limit bounds its coordination chain)
   agents chat <room> [message]   read a room, or send a message; work continues on the node
