@@ -111,8 +111,8 @@ export const AgentInput = z.strictObject({
   models: AgentModels.nullable().optional(),
   /** Sensitive mode: every call of its work held to its own models (`models`), none elsewhere (heldModels). Omitted: kept as it was. */
   sensitive: z.boolean().optional(),
-  /** Where its own tasks' gates run (Agent.rounds): `off`, in its VM; `on`, in rounds of their own. Omitted: kept as it was. */
-  rounds: z.enum(["off", "on"]).optional(),
+  /** Where its own tasks' gates run (Agent.rounds): `off`, in its VM; `shadow`; `on`. Omitted: kept as it was. */
+  rounds: z.enum(["off", "shadow", "on"]).optional(),
   harness: TeamHarness.optional(),
   /** Its ACP agent's command (harness `acp`), e.g. `goose acp`. Omitted: kept as it was; null: none. */
   acp: TeamAcpCommand.nullable().optional(),
@@ -410,12 +410,13 @@ export interface Agent {
   /** Sensitive mode: every call of its work goes to its own models, and none elsewhere (heldModels). Absent: off. */
   sensitive?: boolean;
   /**
-   * Where its own tasks' gates run (own-task gates, step 3). Absent: in its VM, as its user (off). `on`: in rounds of
-   * their own beside it, each gate as a user of its own on a copy of the tree they began on, as another node's task's
-   * are, which decide, and what is kept of its work is made in its last. Another node's task's always run in rounds.
-   * Yours to set, never the primary's.
+   * Where its own tasks' gates run (own-task gates, step 3). Absent: in its VM, as its user (off). `shadow`: there still,
+   * deciding, and in rounds of their own beside it too, each gate as a user of its own on a copy of the tree they began
+   * on, as another node's task's are: what they found is kept with the task's record and said in its trail, and nothing of
+   * theirs decides or ships. `on`: in those rounds alone, which decide, and what is kept of its work is made in its last.
+   * Another node's task's always run in rounds. Yours to set, never the primary's.
    */
-  rounds?: "on";
+  rounds?: "shadow" | "on";
   harness: TeamHarness;
   /** The command that starts its ACP agent in its VM (harness `acp`); absent: none. */
   acp?: string;
@@ -547,6 +548,26 @@ export const TeamTaskRouting = z.strictObject({
 });
 export type TeamTaskRouting = z.infer<typeof TeamTaskRouting>;
 
+/**
+ * What an own task's gates' rounds found, its agent's in shadow (Agent.rounds: own-task gates, step 3), beside its gates
+ * in its VM, which decided, and nothing of which shipped: each gate's exit in its round, before any work and in the last
+ * run of them (as TeamTaskProof's are in its VM); whether every run of them there, and the node's checks of what they
+ * judged, came out as its VM's did (a gate passing or failing alike; the tests they run read alike); the tree its last
+ * round judged, where what rounds would keep of its work was made from it there, and whether what was kept of it, from
+ * its worktree, isn't that tree (`moved`: absent where either isn't known); the seconds its rounds took, all of them,
+ * the price of switching them on; and why any part of them couldn't be had, in words.
+ */
+export const TeamTaskShadow = z.strictObject({
+  before: z.array(z.number().int()).max(64),
+  after: z.array(z.number().int()).max(64),
+  same: z.boolean(),
+  tree: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/).optional(),
+  moved: z.boolean().optional(),
+  seconds: z.number().min(0).max(1_000_000),
+  why: z.string().max(300).optional(),
+});
+export type TeamTaskShadow = z.infer<typeof TeamTaskShadow>;
+
 export const TeamTaskRecord = z.strictObject({
   startedAt: z.number().int().min(0),
   endedAt: z.number().int().min(0),
@@ -566,6 +587,8 @@ export const TeamTaskRecord = z.strictObject({
    * (always in rounds), no gate ran, or a record from before.
    */
   gatesIn: z.enum(["vm", "rounds"]).optional(),
+  /** What its gates' rounds found beside them, its agent's in shadow (TeamTaskShadow). Absent: not in shadow, no gate ran, or a record from before. */
+  shadow: TeamTaskShadow.optional(),
 });
 export type TeamTaskRecord = z.infer<typeof TeamTaskRecord>;
 

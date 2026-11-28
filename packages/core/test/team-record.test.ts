@@ -89,6 +89,21 @@ describe("a task's record, in words", () => {
     expect(taskRecordFacts(TeamTaskRecord.parse(base), prices).filter((fact) => fact.includes("gates ran"))).toEqual([]);
   });
 
+  test("own-task gates in shadow: what its rounds found beside its VM's gates, which decided, kept with its record and said, and nothing else taken (own-task gates, step 3)", () => {
+    const base = { startedAt: 0, endedAt: 1000, ended: "done", commands: 3, revisions: 0, spent, gatesIn: "vm" };
+    const tree = "7".repeat(40);
+    const shadow = { before: [1], after: [0], same: true, tree, moved: false, seconds: 4.2 };
+    expect(taskRecordFacts(TeamTaskRecord.parse({ ...base, shadow }), prices).slice(-2)).toEqual(["its gates ran in its VM", "in shadow, its gates' rounds came out as in its VM (4.2 s)"]);
+    expect(taskRecordFacts(TeamTaskRecord.parse({ ...base, shadow: { ...shadow, same: false, moved: true, seconds: 31.6 } }), prices).at(-1)).toBe("in shadow, its gates' rounds came out otherwise than in its VM, and what is kept isn't the tree they judged (32 s)");
+    expect(taskRecordFacts(TeamTaskRecord.parse({ ...base, shadow: { before: [], after: [], same: false, seconds: 0, why: "its agent's VM isn't on this node" } }), prices).at(-1)).toBe("in shadow, its gates' rounds came out otherwise than in its VM, not all of them run (0.0 s)");
+    // (A tree as git names it, and nothing more of what was kept: no path, no words of it.)
+    for (const bad of [{ ...shadow, tree: "HEAD" }, { ...shadow, seconds: -1 }, { ...shadow, after: [0.5] }, { ...shadow, why: "x".repeat(301) }, { ...shadow, path: "/work/kept/x" }]) {
+      expect(TeamTaskRecord.safeParse({ ...base, shadow: bad }).success).toBe(false);
+    }
+    // (Not in shadow, or a record from before: no fact of it.)
+    expect(taskRecordFacts(TeamTaskRecord.parse(base), prices).filter((fact) => fact.includes("shadow"))).toEqual([]);
+  });
+
   test("whose models did its work: kept with its record, said where the planner's did some of it, and nothing else taken", () => {
     const base = { startedAt: 0, endedAt: 1000, ended: "done", commands: 3, revisions: 2, spent };
     const moved = TeamTaskRecord.parse({ ...base, routing: { began: "engineer", moved: "review" } });

@@ -15,9 +15,10 @@ import { freePort } from "./ports.ts";
 /*
  * An agent's own task's gates in rounds of their own (own-task gates, steps 2 and 3), through a real node with stand-ins
  * for Docker and the models alone, by the agent's own setting (Agent.rounds). Off, as every agent's until you set it, its
- * gates run in its VM. On, each run of them is in a VM of its own made beside the agent's, marked as a round's: never in
- * hers, each gate as a user of its own there, and the task is verified. (A Mac's host makes no rounds, and the node then
- * gives none: governed-host.test.ts, team-runtime.test.ts.)
+ * gates run in its VM. In shadow, they run there still, deciding, and in rounds beside them too, which only record what
+ * came out. On, each run of them is in a VM of its own made beside the agent's, marked as a round's: never in hers, each
+ * gate as a user of its own there, and the task is verified. (A Mac's host makes no rounds, and the node then gives none:
+ * governed-host.test.ts, team-runtime.test.ts.)
  */
 
 const root = mkdtempSync(join(tmpdir(), "invincible-own-rounds-"));
@@ -204,6 +205,25 @@ test("an own task's changes that its node keeps no artifact of are said plainly,
   expect(done.output).toContain(`Changes: 1 file, in /work/out/tasks/${task.id} in the agent's VM, but its node kept no artifact of them: there is nothing to ship`);
   expect(done.output).not.toContain("could not be kept");
   expect(done).toMatchObject({ status: "done", verified: true, error: null });
+}, 60_000);
+
+test("in shadow, an own task's gates run in its agent's VM, which decides, and in VMs of their own beside it too, each gate as a user of its own there: what came out is kept with its record (own-task gates, step 3)", async () => {
+  await api("saveAgent", { id: "ada", name: "Ada", role: "engineer", rounds: "shadow" });
+  const { done, gates, rounds } = await ownTask("SHADOW");
+  expect(done).toMatchObject({ status: "done", verified: true, error: null });
+  // (A round before its work, and one for its submission, beside its gates in her VM.)
+  expect(rounds.length).toBeGreaterThanOrEqual(2);
+  const hersRan = gates.filter((g) => g.container === hers);
+  const beside = gates.filter((g) => rounds.includes(g.container));
+  expect(hersRan.length).toBeGreaterThan(0);
+  expect(hersRan.every((g) => g.as === "")).toBe(true);
+  expect(beside.length).toBe(hersRan.length);
+  expect(beside.every((g) => /^610\d\d:610\d\d$/.test(g.as))).toBe(true);
+  // Its record: its gates ran in its VM, and beside them its rounds came out as they did, at a price.
+  expect(done.record).toMatchObject({ gatesIn: "vm", proof: { before: [1], after: [0] }, shadow: { before: [1], after: [0], same: true } });
+  expect(done.record!.shadow!.seconds).toBeGreaterThanOrEqual(0);
+  // Its rounds' VMs are gone with it.
+  for (const name of rounds) expect((await runner(["inspect", name], 10_000)).code).not.toBe(0);
 }, 60_000);
 
 test("on, each run of an own task's gates is in a VM of its own beside its agent's, each gate as a user of its own there, never in hers, and it is verified", async () => {

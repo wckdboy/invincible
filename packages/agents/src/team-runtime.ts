@@ -249,10 +249,10 @@ export interface TeamRuntimeDeps {
   handedVm?(agent: Agent, task: TeamTask, models: readonly string[], signal: AbortSignal): Promise<HandedVm>;
   /**
    * An agent's own task's gates in rounds of their own (own-task gates, steps 2 and 3), asked only for an agent whose
-   * setting asks for them (Agent.rounds), where this node gives them: each run of them in a VM of its own beside the
-   * agent's, as another node's task's are. Not given, or not asked (its setting off), they run in its VM as before, and
-   * nothing more is said. With none for this task (`none`: why, say that its agent's VM isn't on a host that makes
-   * rounds), they run in its VM, the task says why, and its record says where (OG2-2).
+   * setting asks for them (Agent.rounds: shadow or on), where this node gives them: each run of them in a VM of its own
+   * beside the agent's, as another node's task's are. Not given, or not asked (its setting off), they run in its VM as
+   * before, and nothing more is said. With none for this task (`none`: why, say that its agent's VM isn't on a host that
+   * makes rounds), they run in its VM, the task says why, and its record says where (OG2-2).
    */
   ownRounds?(agent: Agent, task: TeamTask, signal: AbortSignal): Promise<OwnRounds | { none: string }>;
   /** Told of each window of a seat's plan that its tool says as a run on it goes: the seat's to keep (seat.window; spent, seat.rested). */
@@ -1138,12 +1138,16 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       await using own = handed ? releasing(await deps.handedVm!(agent, task, leaseModels ?? [], ctx.signal)) : null;
       // An agent's own task's gates in rounds of their own, where its setting asks for them (Agent.rounds: own-task gates,
       // step 3) and this node gives them: beside the agent's own VM, as another node's task's are beside its task's VM.
-      // Its last round goes as this ends.
+      // Its last round goes as this ends. In shadow they run beside its gates in its VM, which decide: what they find is
+      // kept and said, and nothing of theirs decides or ships.
       const asked = handed ? undefined : deps.agent(agent.id).rounds;
+      const shadowed = asked === "shadow";
       const offered = asked && deps.ownRounds ? await deps.ownRounds(agent, task, ctx.signal) : null;
       // (A node that gives own tasks rounds and has none for this one says so: OG2-2.)
-      if (offered && "none" in offered) ctx.emit(`Gates · in its VM: ${offered.none}`);
+      if (offered && "none" in offered) ctx.emit(shadowed ? `Shadow · no rounds beside its VM: ${offered.none}` : `Gates · in its VM: ${offered.none}`);
       await using rounds = offered && !("none" in offered) ? releasingRounds(offered) : null;
+      /** Its gates' rounds where they decide: never in shadow, where its gates in its VM decide, as an agent's with none do. */
+      const decides = shadowed ? null : rounds;
       /** A command in the task's VM: its own for another node's task, else its agent's. */
       const inVm = (command: string, timeout: number, signal: AbortSignal): Promise<ExecResult> => (own ? own.vm.exec(command, timeout, signal) : deps.exec(agent, command, timeout, signal));
       /**
@@ -1423,6 +1427,52 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         // (Its copy's time is its own: what all of its gates may take in all counts it.)
         return { ...ran, stderr: ran.stderr + unfilled, durationMs: ran.durationMs + made.ms };
       };
+      /**
+       * What its gates' rounds find in shadow (Agent.rounds "shadow": own-task gates, step 3), beside its gates in its VM,
+       * which decide: each gate's exit in its round in the run of them under way, kept as its baseline's and its last run's
+       * are (`before`, `after`); whether every gate and every check of the node's came out there as in its VM (`same`); why
+       * any part of them couldn't be had (the first); and what they took, all of it (`ms`), the price of switching them on.
+       */
+      const shadow = { exits: [] as number[], before: [] as number[], after: [] as number[], same: true, why: null as string | null, ms: 0 };
+      /** A part of its rounds in shadow, timed: what it took is counted, whatever came of it. */
+      const timed = async <T>(step: () => Promise<T>): Promise<T> => {
+        const began = Date.now();
+        try {
+          return await step();
+        } finally {
+          shadow.ms += Date.now() - began;
+        }
+      };
+      /** In shadow, a run of its gates' beginning: its round made beside them, as `on` makes it (gatesBegin). */
+      const shadowGatesBegin = async () => {
+        shadow.exits = [];
+        await timed(gatesBegin);
+        if (judged && "why" in judged) shadow.why ??= judged.why;
+      };
+      /**
+       * In shadow: a gate, a check of the node's or its review's evidence that ran in its VM, which decides (`ran`), run again
+       * in its round beside, as `on` runs it there, and what came out kept, never what decides. A gate's exit there beside
+       * its VM's; a check's reading of the tests its gates run, alike or not; its review's evidence for what it takes alone,
+       * once a run of its gates has judged a tree (its copy's HEAD is where the work began: it reads otherwise of work that
+       * was committed, which is no difference of theirs). Anything else, as it came.
+       */
+      const beside = async (command: string, limit: number, what: "gate" | "evidence" | "check" | "own" | undefined, ran: ExecResult): Promise<ExecResult> => {
+        if (!shadowed || !rounds || !what || what === "own" || (what === "evidence" && !(judged && "tree" in judged))) return ran;
+        const there = await timed(() => onCopy(command, limit, what)).catch(failed);
+        // (Exit -1: it couldn't be had there, its copy, its round or its check.)
+        if (there.exitCode === -1) shadow.why ??= said(there);
+        if (what === "gate") {
+          shadow.exits.push(there.exitCode);
+          if (there.exitCode === -1 || (there.exitCode === 0) !== (ran.exitCode === 0)) {
+            shadow.same = false;
+            ctx.emit(`Shadow · ${JSON.stringify(command.slice(0, 120))} exited ${there.exitCode} in its round, ${ran.exitCode} in its VM${there.exitCode === -1 ? ` (${said(there)})` : ""}`);
+          }
+        } else if (what === "check" && (there.exitCode !== 0 || there.stdout.trim() !== ran.stdout.trim())) {
+          shadow.same = false;
+          ctx.emit(`Shadow · the node's check of the tests its gates run read otherwise in its round than in its VM${there.exitCode !== 0 ? ` (${said(there)})` : ""}`);
+        }
+        return ran;
+      };
       const keepStep = (step: number) => {
         const command = steps.command;
         void serially(async () => {
@@ -1470,7 +1520,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         // review's evidence otherwise, in its repository: read in its VM by no profile, after every step of the node's
         // there before it, as its tree was just before (beforeEvidence).
         // (An engineer's own command isn't one of these: it runs in the agent's VM, as below, held there or by exec.)
-        if (rounds && what && what !== "own") {
+        if (decides && what && what !== "own") {
           // (Its review's evidence too, once a run of its gates has judged a tree: in a repository on a copy whose HEAD is
           // where its work began, so it says what the work changed. Own-task gates, step 3.)
           if (what === "gate" || what === "check" || (judged && "tree" in judged)) return onCopy(command, limit, what);
@@ -1480,7 +1530,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         // for another node's task: its commands all run under the handed helper below, so what a `desktop start` or a
         // `desktop app` of its starts is bounded with it too (the third re-review's R3-3).
         const direct = deps.execArgv && !handed ? desktopArgv(command, sees, space) : null;
-        if (direct) return deps.execArgv!(agent, ["desktop", ...direct], limit, ctx.signal);
+        if (direct) return beside(command, limit, what, await deps.execArgv!(agent, ["desktop", ...direct], limit, ctx.signal));
         if (handed) {
           // Its gates and the node's checks of its work: on its gates' copy, as their own user (R8-3). So is its review's
           // evidence with no repository, once its gates' run has made one; before, it is read in its VM, by no profile.
@@ -1495,7 +1545,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         // asked for in its own task, whose answer goes back to it alone. A gate, a check, the review's evidence and every
         // command of the node's own keep an exec of their own, as another node's task's commands do (above).
         if (what === "own") return deps.exec(agent, inTask(command), limit, ctx.signal, { held: true });
-        return inVm(inTask(command), limit, ctx.signal);
+        return beside(command, limit, what, await inVm(inTask(command), limit, ctx.signal));
       };
       /**
        * What another node's task left running in its VM ends with the task, however it ended; said when it can't be. It
@@ -1703,7 +1753,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
                 moved = !began || "why" in back ? null : "why" in began ? began.why : began.tree === back.tree ? null : "its workspace changed between when its gates began and its review's bring-back";
               },
             }
-          : rounds && agent.repository
+          : decides && agent.repository
             ? {
                 // An own task's whose gates ran in a round: once a run of them has judged a tree, its review reads that tree,
                 // in that round (own-task gates, step 3), so what it passes is that tree; its worktree, read again in its VM
@@ -1738,12 +1788,17 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
                 await gatesBegin();
               },
             }
-          : rounds
+          : decides
             ? {
                 // (An own task's gates' run, in a round: its tree read in its VM as it begins, and given to a round's VM.)
                 beforeGates: gatesBegin,
               }
-            : {}),
+            : shadowed && rounds
+              ? {
+                  // (In shadow, its round made beside them as they begin, as `on` makes it.)
+                  beforeGates: shadowGatesBegin,
+                }
+              : {}),
         emit: (event) => {
           // What its tool spent on its own sign-in, as it said it: in what the task spent, under its own sign-in's name (it
           // costs no money: its plan's), and its session's own count of what that would have cost at API prices.
@@ -1794,6 +1849,9 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
           if (event.type === "baseline") proof.before = event.results.map((g) => g.exitCode);
           else if (event.type === "gated") proof.after = event.results.map((g) => g.exitCode);
           else if (event.type === "review") proof.review = event.verdict;
+          // (In shadow, its rounds' exits beside them: the run of them that just ended.)
+          if (shadowed && event.type === "baseline") shadow.before = [...shadow.exits];
+          else if (shadowed && event.type === "gated") shadow.after = [...shadow.exits];
           // (A step with nothing to say, a run's end, writes no line: the task's verdict says how it ended.)
           const said = progress(event);
           // (A command's line carries the whole of what the model was shown of it, beside its words: the trail cuts them.)
@@ -1848,7 +1906,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       const proven = proof.before.length || proof.after.length || proof.review ? { proof: { before: proof.before, after: proof.after, review: proof.review, sameModel: proof.review !== null && saidSameReview } } : {};
       const plan = onPlan ? planTaken(onPlan, spent, sessionUsd, shares, task.record?.plan, deps.listPrices?.()) : null;
       // (Where its gates ran, on a node that gives own tasks rounds: OG2-2. Nothing of it where it gives none.)
-      const gatesIn = offered && (proof.before.length || proof.after.length) ? { gatesIn: rounds ? ("rounds" as const) : ("vm" as const) } : {};
+      const gatesRan = proof.before.length > 0 || proof.after.length > 0;
+      const gatesIn = offered && gatesRan ? { gatesIn: decides ? ("rounds" as const) : ("vm" as const) } : {};
       const record: TeamTaskRecord = { startedAt, endedAt: Date.now(), ended: outcome.status, commands: commandsRun(outcome), revisions: outcome.revisions, spent: mergeSpend(spent, await deps.toolSpent?.(agent, startedAt)), ...proven, ...gatesIn, ...(plan ? { plan } : {}), ...(escalate && !coding ? { routing } : {}) };
       // Another node's task in a repository whose review passed ships the tree its last review's evidence was read on, on
       // its agent's side, and nothing its VM had after (the seventh fabric review's I-b): its changes aren't brought back
@@ -1859,7 +1918,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       // An own task whose gates ran in rounds (own-task gates, step 2) is held to the same: its worktree, in its VM, is the
       // tree its review was shown, and the one its gates began on.
       const side = own ? "on its agent's side" : "in its VM";
-      if (passed && (own || rounds) && agent.repository) {
+      if (passed && (own || decides) && agent.repository) {
         if (!shown) unbound = "no evidence of it was read for its review";
         else if ("why" in shown) unbound = `its review's evidence couldn't be read ${side}: ${shown.why}`;
         else if (lastMoved()) unbound = lastMoved();
@@ -1884,6 +1943,9 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       // start (what the agent committed included), as an artifact on the VM's host. Whatever happens is said.
       let changes: TeamTaskChanges | undefined;
       let changed = "";
+      /** In shadow: the tree its rounds would keep of it, and whether what was kept, from its worktree, isn't it. */
+      let shadowTree: string | null = null;
+      let shadowMoved: boolean | null = null;
       if (agent.repository) {
         const out = `/work/out/tasks/${task.id}`;
         /** Where what is kept of it was made, where that is its last round's VM (own-task gates, step 3): kept from there. */
@@ -1919,12 +1981,15 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
             ? await serially(madeInRound)
             : own
             ? await serially(() => inRepo(`cd ${quote(root)} && ${changesCommand(out, base)}`, 300, ctx.signal)).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }))
-            : rounds && round
+            : decides && round
               ? await serially(madeInRound)
-              : rounds
+              : decides
                 ? // (An own task's with rounds whose gates never ran: no round judged a tree, so read in its VM by no profile.)
                   await serially(() => unprofiled(`cd ${quote(root)} && ${changesCommand(out, base)}`, 300, ctx.signal)).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }))
                 : await exec(changesCommand(out, base), 300).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }));
+        // (In shadow, the tree its worktree had as what is kept of it was read there, by no profile: beside the tree its
+        // rounds judged, what `on` would have kept instead.)
+        const keptTree = shadowed && rounds && gatesRan && made.exitCode === 0 ? await timed(() => serially(() => unprofiled(handedTree(root, base, task.id), 300, ctx.signal))).catch(failed) : null;
         const files = made.exitCode === 0 ? Number(made.stdout.trim().split("\n").at(-1)) : NaN;
         const count = `${files} file${files === 1 ? "" : "s"}`;
         if (!Number.isInteger(files)) changed = `Changes: could not be read (${redact(made.stderr || made.stdout).trim().split("\n").at(-1)?.slice(0, 200) ?? "no reason given"})`;
@@ -1947,7 +2012,33 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
             changed = `Changes: ${count}, but they could not be kept: ${redact(String((error as Error).message ?? error)).slice(0, 200)}`;
           }
         }
+        // In shadow: what its rounds would keep of it, made in its last round's VM as `on` makes it, and checked there, then
+        // left there: never kept, nor shipped. Whether what was kept, from its worktree, is the tree they judged.
+        if (shadowed && rounds && gatesRan) {
+          // (Read as it is now: its run's own calls set it, which TypeScript doesn't follow from here.)
+          const last = judged as { tree: string } | { why: string } | null;
+          const theirs = last && "tree" in last ? last.tree : null;
+          const made = theirs ? await timed(madeInRound) : null;
+          const kept = keptTree && keptTree.exitCode === 0 && treeId.test(keptTree.stdout.trim()) ? keptTree.stdout.trim() : null;
+          if (theirs && made?.exitCode === 0) {
+            shadowTree = theirs;
+            if (kept) shadowMoved = kept !== theirs;
+          } else if (made) shadow.why ??= `what its rounds would keep of it couldn't be made: ${redact(made.stderr || made.stdout).trim().split("\n").at(-1)?.slice(0, 200) || "no reason given"}`;
+          if (keptTree && !kept) shadow.why ??= `its worktree's tree couldn't be read as what is kept of it was: ${said(keptTree as ExecResult)}`;
+        }
         changed = `\nBase: ${base.slice(0, 12)}${fetched === "stale" ? " (the repository could not be fetched: this is the clone as it was)" : fetched === "local" ? " (the clone names no default branch: this is its own HEAD, as earlier work left it)" : ""}\n${changed}`;
+      }
+      // In shadow: what its rounds found, kept with its record and said (once its gates ran: a node with no rounds for it,
+      // why). Nothing of theirs decided, and nothing of theirs is kept to ship.
+      if (shadowed && offered && gatesRan) {
+        const same = shadow.same && rounds !== null;
+        const why = "none" in offered ? offered.none : shadow.why;
+        const seconds = Math.round(shadow.ms / 100) / 10;
+        const tree = shadowTree as string | null;
+        const moved = shadowMoved as boolean | null;
+        record.shadow = { before: shadow.before, after: shadow.after, same, ...(tree ? { tree } : {}), ...(moved !== null ? { moved } : {}), seconds, ...(why ? { why: why.slice(0, 300) } : {}) };
+        const keeps = tree ? `; what they'd keep is ${tree.slice(0, 12)}, ${moved === null ? "beside a kept tree that couldn't be read" : moved ? "not the tree kept from its worktree" : "the tree kept from its worktree"}` : "";
+        ctx.emit(`Shadow · its gates' rounds came out ${same ? "as" : "otherwise than"} in its VM, in ${seconds} s${keeps}${why ? `; not all of them ran: ${why.slice(0, 200)}` : ""}`);
       }
       // (Whatever the task left in its temporary directory goes with it.)
       await inVm(`rm -rf ${quote(temp)}`, 60, ctx.signal).catch(() => {});

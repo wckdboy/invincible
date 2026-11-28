@@ -33,7 +33,8 @@ import { dockerCalls, placer } from "./docker-calls.ts";
  * none of, so the task's start finds it as it is ("stale") and begins on it.
  *
  * And beta's agent's own tasks, given on beta, whose gates beta runs in rounds of their own (her setting, Agent.rounds:
- * own-task gates, steps 2 and 3), each in a VM of its own beside hers, as a handed task's are beside its task's VM.
+ * own-task gates, steps 2 and 3), each in a VM of its own beside hers, as a handed task's are beside its task's VM; and
+ * one in shadow, decided in her VM with its rounds beside it.
  *
  * Linux, Docker, invincible/sandbox:1 and a Q-AMP binary (INVINCIBLE_QAMP_TEST_BIN), and Kata for its first half.
  * Skipped, and so unverified, anywhere else. Each run prints the times of its stages.
@@ -986,6 +987,35 @@ for (const runtime of ["kata", "runc"] as const) {
       expect(done.verified).toBe(true);
       expect(done.output).toContain("Changes: 1 file, made in its round's VM from the tree its gates judged");
       placement();
+    });
+
+    /*
+     * Own-task gates, step 3: her own task in shadow (Agent.rounds "shadow"), as an agent's is before its rounds are
+     * switched on: its gates in her VM decide, and what is kept of it is read from her worktree; its rounds run beside
+     * them, each gate as a user of its own on a copy of the tree they began on, and what they'd keep made in the last.
+     * What came of them, and what they took, is kept with its record: the price of switching them on.
+     */
+    test("her own task in shadow is decided in her VM, its rounds beside it coming out as her VM's, at a price kept with its record", async () => {
+      await pair.callB("saveAgent", { id: "ada", name: "Ada", role: "engineer", rounds: "shadow" });
+      try {
+        const { done, herVm, calls } = await ownTask("TASK_REAL");
+        const shadow = done.record?.shadow;
+        console.log(`  ${runtime}, her task in shadow: ${done.status}, verified ${done.verified}; its rounds: ${JSON.stringify(shadow)}`);
+        expect(done).toMatchObject({ status: "done", verified: true, error: null });
+        expect(done.record).toMatchObject({ gatesIn: "vm", proof: { before: [1], after: [0] }, shadow: { before: [1], after: [0], same: true, moved: false } });
+        expect(shadow!.tree).toMatch(/^[0-9a-f]{40}$/);
+        expect(shadow!.seconds).toBeGreaterThan(0);
+        expect(shadow && "why" in shadow).toBe(false);
+        // Its gates ran in her VM and in its rounds' VMs both; what is kept was read in hers, and nothing of the rounds'.
+        const named = (line: string) => new RegExp(`${PREFIX}sbx-[0-9a-f]+`).exec(line)?.[0] ?? "";
+        const rounds = new Set(calls.filter((c) => c.kind === "run-gate").map((c) => named(c.line)));
+        const gatesIn = new Set(calls.filter((c) => c.kind === "gate").map((c) => (named(c.line) === herVm ? "hers" : rounds.has(named(c.line)) ? "round's" : "other")));
+        expect([...gatesIn].sort()).toEqual(["hers", "round's"]);
+        expect(done.output).toContain("Changes: 1 file");
+        expect(done.output).not.toContain("made in its round's VM");
+      } finally {
+        await pair.callB("saveAgent", { id: "ada", name: "Ada", role: "engineer", rounds: "on" });
+      }
     });
 
     /*

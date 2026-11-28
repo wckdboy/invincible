@@ -35,6 +35,8 @@ export interface TaskRecordRead {
   routing?: TaskRoutingRead;
   /** Where its gates ran, where its node gives own tasks rounds (team.ts TeamTaskRecord.gatesIn). */
   gatesIn?: string;
+  /** What its gates' rounds found beside them, in shadow (team.ts TeamTaskShadow has all of this). */
+  shadow?: { same: boolean; moved?: boolean; seconds: number; why?: string };
 }
 
 /** A plan's kind as a sentence names it (seats.ts SeatKind), and whose sign-in it is where it is a tool's own. */
@@ -119,8 +121,8 @@ export function taskRoutingFacts(routing: TaskRoutingRead): string[] {
  * A task's run in a few facts, in order: how it ended when that isn't "done", how long it took, its commands and
  * how often the work was sent back, its tokens as the providers reported them (its coding tool's on a plan too),
  * money at your prices where every model that answered has one, the plan its coding tool ran on (taskPlanFacts),
- * whose models did the work when the planner's did some of it (taskRoutingFacts), and where its gates ran, where its
- * node gives own tasks rounds of their own.
+ * whose models did the work when the planner's did some of it (taskRoutingFacts), where its gates ran, where its node
+ * gives own tasks rounds of their own, and in shadow what its rounds found beside them.
  */
 export function taskRecordFacts(record: TaskRecordRead, prices: Prices): string[] {
   const total = spendTotal(record.spent);
@@ -136,5 +138,12 @@ export function taskRecordFacts(record: TaskRecordRead, prices: Prices): string[
     ...(record.plan ? taskPlanFacts(record.plan) : []),
     ...(record.routing ? taskRoutingFacts(record.routing) : []),
     record.gatesIn === "vm" ? "its gates ran in its VM" : record.gatesIn === "rounds" ? "its gates ran in rounds of their own" : "",
+    record.shadow ? shadowFact(record.shadow) : "",
   ].filter(Boolean);
+}
+
+/** What its gates' rounds found in shadow, beside its VM's, which decided: alike or not, its kept tree moved, and what they took. */
+function shadowFact(shadow: NonNullable<TaskRecordRead["shadow"]>): string {
+  const seconds = shadow.seconds < 10 ? shadow.seconds.toFixed(1) : String(Math.round(shadow.seconds));
+  return `in shadow, its gates' rounds came out ${shadow.same ? "as" : "otherwise than"} in its VM${shadow.moved ? ", and what is kept isn't the tree they judged" : ""}${shadow.why ? ", not all of them run" : ""} (${seconds} s)`;
 }

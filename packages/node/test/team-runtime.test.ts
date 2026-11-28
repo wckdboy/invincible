@@ -1901,6 +1901,136 @@ test("an agent's own tasks' gates run in its VM until its setting asks for round
 });
 
 /*
+ * Own-task gates, step 3: an agent's own tasks' gates in shadow (Agent.rounds "shadow"), before they are switched on, so
+ * their price and what they'd change are known first. Its gates in its VM decide, and what is kept of its work is read
+ * there from its worktree, as an agent's with none set; its rounds run beside them, each gate and check of the node's as
+ * `on` runs it, its review's evidence read there too and what they'd keep made in the last; what came of them is kept
+ * with its record and said in its trail, and nothing of theirs decides or ships.
+ */
+const shadowFixture = (opts: { inRound?: () => number; digest?: string; movedAtKeep?: boolean; noRound?: string; none?: string; slowMs?: number } = {}) => {
+  const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
+  const REAL = "7".repeat(40);
+  const MOVED = "8".repeat(40);
+  const DIGEST = `${"d".repeat(64)}  tests/a.test.ts\n`;
+  const agent = { ...member, repository: "https://github.com/you/project", rounds: "shadow" as const };
+  let worked = false;
+  /** Whether what is kept of it has been read in its VM yet. */
+  let read = false;
+  const inVm: string[] = [];
+  const inRound: string[] = [];
+  const asGates: { command: string; uid: number }[] = [];
+  const kept: { path: string; from?: string }[] = [];
+  const lines: string[] = [];
+  const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
+    agent: () => agent,
+    models: () => [{ provider: "paid", model: "m" }],
+    paid: (ref: string) => ref === "paid/m",
+    keep: async (_m: Agent, path: string, _label: string, from?: string) => (kept.push({ path, ...(from ? { from } : {}) }), "artifact-from-vm"),
+    // Its VM, where its gates decide: failing before the work, passing after.
+    exec: async (_m: Agent, command: string) => {
+      inVm.push(command);
+      if (plain(command).includes("echo one")) worked = true;
+      if (command.includes("from_commit")) return result({ stdout: `${OWN_BASE} fetched` });
+      if (command.includes("--allow-empty")) return result({ stdout: `0 ${REAL}` });
+      if (command.includes("sha256sum")) return result({ stdout: DIGEST });
+      if (command.includes("changes.patch")) return (read = true), result({ stdout: "1" });
+      if (command.includes("bun test tests/a.test.ts")) return result({ exitCode: worked ? 0 : 1 });
+      return result({ stdout: "0" });
+    },
+    ownRounds: async () =>
+      opts.none
+        ? { none: opts.none }
+        : {
+            // Its worktree's tree, by no profile: as its gates began; and as what is kept of it was read, where it moved.
+            exec: async (command: string) => result({ stdout: command.includes(".tree-index") ? (opts.movedAtKeep && read ? MOVED : REAL) : "1" }),
+            round: async (_take: string, store: string) => {
+              await Bun.sleep(opts.slowMs ?? 0);
+              if (opts.noRound) throw new Error(opts.noRound);
+              return {
+                taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
+                cache: null,
+                gates: async (command: string, _t: number, _s: AbortSignal, uid: number) => {
+                  asGates.push({ command, uid });
+                  if (command.includes("sha256sum") && !command.includes("not a copy")) return result({ stdout: opts.digest ?? DIGEST });
+                  return roundAnswer(command) ?? result({ exitCode: opts.inRound ? opts.inRound() : worked ? 0 : 1 });
+                },
+                sweep: async () => result({ stdout: "" }),
+                left: async () => result({ stdout: "0\n" }),
+                vm: "round-vm",
+                own: async (command: string) => (inRound.push(command), roundAnswer(command) ?? result()),
+              };
+            },
+            release: async () => {},
+          },
+  });
+  f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
+  const run = () => f.runtime.executeTask(agent, { ...task, gates: ["bun test tests/a.test.ts"] }, { ...f.context, emit: (line: string) => void lines.push(line) });
+  return { run, REAL, inVm, inRound, asGates, kept, lines };
+};
+const gateOf = (c: string) => c.includes("bun test tests/a.test.ts") && !c.includes("not a copy");
+const shadowSaid = (lines: string[]) => lines.filter((line) => line.startsWith("Shadow · "));
+
+test("an agent's own task in shadow: its gates in its VM decide and what is kept is read there from its worktree, as ever; its rounds run beside as `on` runs them, come out as its VM's, and are kept with its record and said; nothing of theirs ships (own-task gates, step 3)", async () => {
+  const { run, REAL, inVm, inRound, asGates, kept, lines } = shadowFixture({ slowMs: 150 });
+  const done = await run();
+  expect(done.verified).toBe(true);
+  // Its gate in its VM, which decided (before the work, and after), and the node's check of its test there.
+  expect(inVm.filter(gateOf)).toHaveLength(2);
+  expect(inVm.filter((c) => c.includes("sha256sum")).length).toBeGreaterThanOrEqual(2);
+  // Each beside, in its round, as a user of its own; and its review's evidence there too, for what it takes.
+  expect(asGates.filter((c) => gateOf(c.command))).toHaveLength(2);
+  expect(asGates.filter((c) => c.command.includes("sha256sum") && !c.command.includes("not a copy")).length).toBeGreaterThanOrEqual(2);
+  const evidence = (c: string) => c.includes("--ignore-submodules=dirty") && !c.includes("changes.patch") && !c.includes("not a keeping");
+  expect(inVm.filter(evidence)).toHaveLength(2);
+  expect(asGates.filter((c) => evidence(c.command))).toHaveLength(2);
+  // What is kept: read in its VM from its worktree, and kept from there. What its rounds would keep: made in its last,
+  // checked there, and left there.
+  expect(inVm.filter((c) => c.includes(`/work/out/tasks/${task.id}`) && c.includes("changes.patch"))).toHaveLength(1);
+  expect(kept).toEqual([{ path: `/work/out/tasks/${task.id}` }]);
+  expect(inRound.filter((c) => c.includes("not a keeping of its work"))).toHaveLength(1);
+  expect(inRound.filter((c) => c.includes("not a check of its patch"))).toHaveLength(1);
+  expect(done.output).toContain("Changes: 1 file, kept as artifact-from-vm.");
+  expect(done.output).not.toContain("made in its round's VM");
+  // Its record: its gates ran in its VM, and beside them in its rounds, which came out as they did; what they'd keep is the
+  // tree kept; and what they took (its two rounds, at 150 ms each to be made, at the least).
+  expect(done.record).toMatchObject({ gatesIn: "vm", proof: { before: [1], after: [0] }, shadow: { before: [1], after: [0], same: true, tree: REAL, moved: false } });
+  expect(done.record!.shadow!.seconds).toBeGreaterThanOrEqual(0.2);
+  expect("why" in done.record!.shadow!).toBe(false);
+  expect(shadowSaid(lines)).toEqual([`Shadow · its gates' rounds came out as in its VM, in ${done.record!.shadow!.seconds} s; what they'd keep is ${REAL.slice(0, 12)}, the tree kept from its worktree`]);
+});
+
+test("an agent's own task in shadow whose rounds come out otherwise than its VM, and whose worktree moved from the tree they judged, is still its VM's to decide: what differed is said and kept with its record (own-task gates, step 3)", async () => {
+  // Its gate fails in its round, before the work and after (what its copy lacks, say), and the tests it runs read
+  // otherwise there; its worktree, as what is kept of it is read, isn't the tree they judged.
+  const { run, kept, lines } = shadowFixture({ inRound: () => 1, digest: `${"e".repeat(64)}  tests/a.test.ts\n`, movedAtKeep: true });
+  const done = await run();
+  expect(done.verified).toBe(true);
+  expect(kept).toEqual([{ path: `/work/out/tasks/${task.id}` }]);
+  expect(done.record).toMatchObject({ gatesIn: "vm", proof: { before: [1], after: [0] }, shadow: { before: [1], after: [1], same: false, tree: "7".repeat(40), moved: true } });
+  expect(lines).toContain(`Shadow · "bun test tests/a.test.ts" exited 1 in its round, 0 in its VM`);
+  expect(lines).toContain("Shadow · the node's check of the tests its gates run read otherwise in its round than in its VM");
+  expect(shadowSaid(lines).at(-1)).toMatch(/^Shadow · its gates' rounds came out otherwise than in its VM, in [0-9.]+ s; what they'd keep is 777777777777, not the tree kept from its worktree$/);
+});
+
+test("an agent's own task in shadow whose node has no rounds for it, or whose round can't be made, is its VM's as ever: why is said and kept with its record (own-task gates, step 3)", async () => {
+  const none = shadowFixture({ none: "its agent's VM isn't on this node" });
+  const unmade = await none.run();
+  expect(unmade.verified).toBe(true);
+  expect(none.lines).toContain("Shadow · no rounds beside its VM: its agent's VM isn't on this node");
+  expect(none.lines.filter((line) => line.startsWith("Gates · in its VM"))).toEqual([]);
+  expect(unmade.record).toMatchObject({ gatesIn: "vm", shadow: { before: [], after: [], same: false, seconds: 0, why: "its agent's VM isn't on this node" } });
+  // Its round's VM can't be made: each gate and check beside fails to run there, and nothing is made of what it'd keep.
+  const refused = shadowFixture({ noRound: "no room for it on this node" });
+  const done = await refused.run();
+  expect(done.verified).toBe(true);
+  expect(refused.kept).toEqual([{ path: `/work/out/tasks/${task.id}` }]);
+  expect(refused.inRound).toEqual([]);
+  expect(done.record).toMatchObject({ gatesIn: "vm", shadow: { before: [-1], after: [-1], same: false, why: "its gates' VM couldn't be made: no room for it on this node" } });
+  expect("tree" in done.record!.shadow!).toBe(false);
+  expect(refused.lines).toContain(`Shadow · "bun test tests/a.test.ts" exited -1 in its round, 1 in its VM (its gates' VM couldn't be made: no room for it on this node)`);
+});
+
+/*
  * Own-task gates, step 2, OG2-2 (the review of own-gates-2): where a node gives own tasks rounds, one it had none for
  * ran its gates in its VM and said nothing of it, and nothing kept said which had judged it. Now it says why, and its
  * record says where its gates ran. With the node's switch off, its trail and its record are as they were.
