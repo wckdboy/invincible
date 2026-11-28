@@ -5,9 +5,10 @@ import SwiftUI
  * Home, as a chat app's list (the owner's word of 28 November 2026: "use grok bot as the app look/UX. like a chat app,
  * with the primary at the top, the other agents, and a settings menu"): your agent pinned first, then the agents and the
  * rooms by their latest activity (Home.swift), each row its face with its state, its name, one line of what it is doing
- * or last did, when, and how much waits on you there. A tap opens that one's chat. Its bar: Settings (the gear), the
- * app's name, and + for a new chat or a new agent. Pulled down, a search that finds them and your chats by their words.
- * On an iPhone it is where the app opens, each chat pushed over it; on an iPad it is the sidebar.
+ * or last did, when, and how much waits on you there. A tap opens that one's chat. Its bar: Settings (the gear) and the
+ * app's name. At its foot, within a thumb's reach (the owner's word of 28 November 2026, as iOS 26's Mail and Messages
+ * have it): a search pill that finds them and your chats by their words, and + for a new chat, agent or room. On an
+ * iPhone it is where the app opens, each chat pushed over it; on an iPad it is the sidebar.
  */
 
 /// What Home opens.
@@ -46,7 +47,8 @@ struct HomeList: View {
     @State private var query = ""
     @State private var history = ChatHistory()
     @State private var creating = false
-    /// Its search field open (an iPhone's: opened from the head's search, as Grok Bot's).
+    @State private var gathering = false
+    /// Its search open: the foot's pill is the field, over the keyboard.
     @State private var searchOpen = false
 
     /// A face's size in its row.
@@ -57,11 +59,6 @@ struct HomeList: View {
         let rows = Home.filter(rows, query: query)
         let chats = searching ? Chats.filter(history.chats ?? [], query: query) : []
         container {
-            if ownHead && (searchOpen || !query.isEmpty) {
-                // Its search, opened from the head, at the top of the list; Cancel puts it away.
-                HomeSearchField(text: $query) { query = ""; searchOpen = false }
-                    .padding(EdgeInsets(top: Space.s1, leading: Metrics.margin, bottom: Space.s2, trailing: Metrics.margin))
-            }
             ForEach(rows) { row in
                 rowButton(row)
             }
@@ -82,10 +79,13 @@ struct HomeList: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { if saysLink { link } }
         .navigationTitle("Invincible")
-        .modifier(HomeBar(own: ownHead, query: $query, settings: settings, search: { searchOpen = true }) { newMenu })
+        .modifier(HomeBar(own: ownHead, settings: settings))
+        // Its foot: search and +, the list scrolling under it to its last row.
+        .safeAreaBar(edge: .bottom) { HomeFoot(query: $query, open: $searchOpen) { newMenu } }
         // Your chats are read only once you search them: nothing more is asked at rest.
         .task(id: searching) { if searching && history.chats == nil { await history.load(session) } }
         .sheet(isPresented: $creating) { AgentEditor(session: session) { open(.agent($0.id)) } }
+        .sheet(isPresented: $gathering) { RoomEditor(session: session) { open(.room($0.id)) } }
         .task {
             // Your latest chat, read as the app opens (its row's line, and the chat ready when you open it); the list's
             // first frame with its rows is where a launch is usable.
@@ -112,13 +112,15 @@ struct HomeList: View {
         }
     }
 
-    /// + : a new chat with your agent, or a new agent where this device may make one.
+    /// + : a new chat with your agent, or a new agent or room where this device may make one.
     @ViewBuilder private var newMenu: some View {
         Button("New chat", systemImage: "square.and.pencil", action: newChat)
             .accessibilityIdentifier("home.new.chat")
         if session.can("fleet:admin") {
             Button("New agent", systemImage: "person.badge.plus") { creating = true }
                 .accessibilityIdentifier("home.new.agent")
+            Button("New room", systemImage: "bubble.left.and.bubble.right") { gathering = true }
+                .accessibilityIdentifier("home.new.room")
         }
     }
 
@@ -189,48 +191,36 @@ struct HomeList: View {
     }
 }
 
-/// Home's bar: its own head where it has one (an iPhone's: the system's bar hidden, its search a field in the list), else
-/// the system's, its title, its search drawer, Settings and +.
-private struct HomeBar<New: View>: ViewModifier {
+/// Home's bar: its own head where it has one (an iPhone's: the system's bar hidden), else the system's, its title and
+/// Settings. Search and + are at its foot (HomeFoot).
+private struct HomeBar: ViewModifier {
     let own: Bool
-    @Binding var query: String
     let settings: () -> Void
-    let search: () -> Void
-    @ViewBuilder let new: New
 
     func body(content: Content) -> some View {
         if own {
             content
                 .toolbar(.hidden, for: .navigationBar)
-                .safeAreaBar(edge: .top) { HomeHead(settings: settings, search: search) { new } }
+                .safeAreaBar(edge: .top) { HomeHead(settings: settings) }
         } else {
             content
-                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button(action: settings) { Image(systemName: "gearshape") }
                             .accessibilityLabel("Settings")
                             .accessibilityIdentifier("home.settings")
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu { new } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("New")
-                            .accessibilityIdentifier("home.new")
-                    }
                 }
         }
     }
 }
 
-/// Home's own head (an iPhone's), where the system's bar was, at its sizes: Settings, the app's name, and + for a new chat
-/// or a new agent, each on its own glass. The system's bar over the moving list (its title, its search drawer, its glass
-/// items) is what a scroll's every accessibility snapshot walked (PerfTests.testScrollHome, profiled: three fifths of the
-/// main thread's time); Work's own head was measured the same way (1.7 ms a second where the system's bar cost 10 to 14).
-struct HomeHead<New: View>: View {
+/// Home's own head (an iPhone's), where the system's bar was, at its sizes: Settings on its glass, and the app's name.
+/// The system's bar over the moving list (its title, its search drawer, its glass items) is what a scroll's every
+/// accessibility snapshot walked (PerfTests.testScrollHome, profiled: three fifths of the main thread's time); Work's own
+/// head was measured the same way (1.7 ms a second where the system's bar cost 10 to 14).
+struct HomeHead: View {
     let settings: () -> Void
-    /// Opens the search field over the list (Grok Bot's: search is a button until it is wanted).
-    let search: () -> Void
-    @ViewBuilder let new: New
 
     var body: some View {
         ZStack {
@@ -239,43 +229,100 @@ struct HomeHead<New: View>: View {
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 0) {
-                Button(action: settings) { glyph("gearshape") }
-                    .glassEffect(.regular.interactive(), in: .circle)
+                Button(action: settings) { homeGlyph("gearshape") }
+                    .homeGlass(in: .circle)
                     .accessibilityLabel("Settings")
                     .accessibilityIdentifier("home.settings")
                 Spacer(minLength: Space.s2)
-                // Search and +, a pair on one glass, as the system bar pairs its items.
-                HStack(spacing: 0) {
-                    Button(action: search) { glyph("magnifyingglass") }
-                        .accessibilityLabel("Search")
-                        .accessibilityIdentifier("home.search.open")
-                    Menu { new } label: { glyph("plus") }
-                        .menuIndicator(.hidden)
-                        .accessibilityLabel("New")
-                        .accessibilityIdentifier("home.new")
-                }
-                .glassEffect(.regular.interactive(), in: .capsule)
             }
         }
         .buttonStyle(.plain)
         .padding(.horizontal, Space.s4)
         .padding(.vertical, Space.s1)
     }
+}
 
-    /// A button's symbol at the system bar's size (the body's, large) in a touch's box.
-    private func glyph(_ name: String) -> some View {
-        Image(systemName: name)
-            .font(.body)
-            .imageScale(.large)
-            .foregroundStyle(.primary)
-            .frame(width: Metrics.touch, height: Metrics.touch)
-            .contentShape(.circle)
+/// Home's foot, within a thumb's reach (the owner's word of 28 November 2026: "move the create new chat/agent/room down
+/// to the right bottom, same goes for the search"; iOS 26's Mail and Messages have it so): search as a pill, and + on
+/// its own round glass at the right. Searching, the pill is the field, over the keyboard, and Cancel puts it back. Read
+/// after the list: search, then +.
+private struct HomeFoot<New: View>: View {
+    @Binding var query: String
+    @Binding var open: Bool
+    @ViewBuilder let new: New
+
+    var body: some View {
+        HStack(spacing: Space.s3) {
+            if open || !query.isEmpty {
+                HomeSearchField(text: $query) { query = ""; open = false }
+            } else {
+                Button { open = true } label: {
+                    HStack(spacing: Space.s2) {
+                        Image(systemName: "magnifyingglass")
+                        Text("Search")
+                        Spacer(minLength: 0)
+                    }
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, Space.s4)
+                    .frame(maxWidth: .infinity, minHeight: HomeFootSize.height)
+                    .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .homeGlass(in: .capsule)
+                .accessibilityLabel("Search")
+                .accessibilityIdentifier("home.search.open")
+                Menu { new } label: {
+                    homeGlyph("plus").frame(width: HomeFootSize.height, height: HomeFootSize.height)
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.plain)
+                .homeGlass(in: .circle)
+                .accessibilityLabel("New")
+                .accessibilityIdentifier("home.new")
+            }
+        }
+        .padding(.horizontal, Space.s4)
+        .padding(.bottom, Space.s1)
     }
 }
 
-/// Home's search, a field at the top of its list once the head's search opens it (an iPhone's, whose own head has no search
-/// drawer), with the keyboard up: it finds your agents, your rooms and your chats by their words. Cancel empties it and
-/// puts it away.
+/// The foot's controls' height: a touch's, and a little more, as Mail's and Messages' are.
+private enum HomeFootSize {
+    static let height = Metrics.touch + 4
+}
+
+/// A bar button's symbol at the system bar's size (the body's, large) in a touch's box.
+private func homeGlyph(_ name: String) -> some View {
+    Image(systemName: name)
+        .font(.body)
+        .imageScale(.large)
+        .foregroundStyle(.primary)
+        .frame(width: Metrics.touch, height: Metrics.touch)
+        .contentShape(.circle)
+}
+
+/// Glass where the bar's controls float over the list; with Reduce Transparency, a solid ground instead (the lead's word,
+/// 28 November 2026).
+private struct HomeGlass<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    func body(content: Content) -> some View {
+        if solid {
+            content.background(Color(uiColor: .secondarySystemBackground), in: shape)
+        } else {
+            content.glassEffect(.regular.interactive(), in: shape)
+        }
+    }
+}
+
+extension View {
+    fileprivate func homeGlass<S: Shape>(in shape: S) -> some View { modifier(HomeGlass(shape: shape)) }
+}
+
+/// Home's search, the foot's pill opened into a field, the keyboard up under it: it finds your agents, your rooms and
+/// your chats by their words. Cancel empties it and puts it away.
 private struct HomeSearchField: View {
     @Binding var text: String
     let close: () -> Void
@@ -297,9 +344,9 @@ private struct HomeSearchField: View {
                         .accessibilityLabel("Clear")
                 }
             }
-            .padding(.horizontal, Space.s3)
-            .frame(minHeight: 36)
-            .background(.fill.tertiary, in: .capsule)
+            .padding(.horizontal, Space.s4)
+            .frame(minHeight: HomeFootSize.height)
+            .homeGlass(in: .capsule)
             Button("Cancel", action: close)
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("home.search.cancel")

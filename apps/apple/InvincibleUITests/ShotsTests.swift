@@ -59,8 +59,7 @@ final class ShotsTests: XCTestCase {
             try home(app, look, node)
             settle(3)
             shot("01-home", look)
-            // Its search (an iPhone's opened from its head's search, a field at the top of the list; an iPad's pulled down):
-            // the agents and your chats that say its words.
+            // Its search, the foot's pill opened into a field over the keyboard: the agents and your chats that say its words.
             let opener = app.buttons["home.search.open"]
             if opener.exists { opener.tap() }
             let field = app.textFields["home.search"]
