@@ -41,6 +41,10 @@ const TASKS = Number(flag("tasks") ?? 5);
 const EXECS = Number(flag("execs") ?? 30);
 const IDLE_S = Number(flag("idle") ?? 0);
 const REPO = flag("repo");
+/** With --repo: its task starts each from a spare (INVINCIBLE_TASK_WARM, as the node gives an agent's own task), timed once that spare is made. */
+const WARM = process.argv.includes("--warm");
+/** With --repo: how many task starts it times (the first has no spare to start from). */
+const STARTS = Math.max(1, Number(flag("starts") ?? 3));
 const GROW = Number(flag("grow") ?? 0);
 /** Plain runc sandboxes of the node's own made beside the agent's VM, as a busy node has others. */
 const EXTRA = Number(flag("extra") ?? 0);
@@ -387,10 +391,12 @@ try {
     await timed("git.clone (local, from a bundle in the VM)", "rm -rf /work/repo && git clone -q -b speed-baseline /work/repo.bundle /work/repo && git -C /work/repo ls-files | wc -l");
     const files = (await run("git -C /work/repo ls-files | wc -l; du -sh /work/repo/.git | cut -f1")).stdout.trim().replace(/\n/g, " files, .git ");
     results["git.repo"] = files;
-    for (let t = 0; t < 3; t++) {
+    for (let t = 0; t < STARTS; t++) {
       const task = `task-speed${t}`;
       const root = `/work/tasks/${task}`;
-      const start = await timed(`git.task-start #${t} (REPO_TASK_START: worktree, base kept)`, `python3 -I -c ${quote(REPO_TASK_START)} ${quote(root)} ${quote(`/work/.agent/base/${task}`)}`);
+      // (A spare is made in the background as a start ends: a task runs long enough for it, so it is waited for here.)
+      if (WARM && t > 0) await run("for i in $(seq 1 400); do ls /work/.agent/spares/*.ready >/dev/null 2>&1 && exit 0; sleep 0.05; done; exit 1");
+      const start = await timed(`git.task-start #${t} (REPO_TASK_START: worktree, base kept${WARM ? ", from a spare" : ""})`, `${WARM ? "INVINCIBLE_TASK_WARM=1 " : ""}python3 -I -c ${quote(REPO_TASK_START)} ${quote(root)} ${quote(`/work/.agent/base/${task}`)}`);
       const [base = ""] = start.stdout.trim().split(/\s+/);
       let last = "";
       for (let step = 1; step <= 3; step++) {
