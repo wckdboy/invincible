@@ -103,7 +103,19 @@ fun SearchScreen(app: AppModel, nav: Nav, back: () -> Unit) {
         .filter { (it["title"].string ?: "").lowercase().contains(low) }
         .take(10)
         .mapNotNull { c -> c["id"].string?.let { id -> Found("c:$id", ChatsIcon, null, c["title"].string ?: "A chat", "A chat") { app.chat.open(id); nav.replace("chat") } } }
+    // (Its field at the bottom, above the keyboard, where the list's search pill was: what it finds above the field.)
     Column(Modifier.fillMaxSize().imePadding()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            if (q.isNotEmpty()) item(key = "ask") { FoundRow(Found("ask", ComposeIcon, null, "Ask ${Primary.name}", "“$q”") { ask() }) }
+            section("Places", places)
+            section("Agents", agents)
+            section("Work", tasks)
+            section("Chats", talked)
+            if (q.isNotEmpty() && places.isEmpty() && agents.isEmpty() && tasks.isEmpty() && talked.isEmpty()) item(key = "none") {
+                Text("Nothing here goes by “$q”. Ask ${Primary.name} above.", style = Type.body, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(Space.margin))
+            }
+        }
+        Hairline()
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.s1, vertical = Space.s1), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = back, modifier = Modifier.semantics { contentDescription = "Back" }) { Icon(BackIcon, null) }
             TextField(
@@ -120,17 +132,6 @@ fun SearchScreen(app: AppModel, nav: Nav, back: () -> Unit) {
                 ),
                 modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "Search, or ask ${Primary.name}" },
             )
-        }
-        Hairline()
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            if (q.isNotEmpty()) item(key = "ask") { FoundRow(Found("ask", ComposeIcon, null, "Ask ${Primary.name}", "“$q”") { ask() }) }
-            section("Places", places)
-            section("Agents", agents)
-            section("Work", tasks)
-            section("Chats", talked)
-            if (q.isNotEmpty() && places.isEmpty() && agents.isEmpty() && tasks.isEmpty() && talked.isEmpty()) item(key = "none") {
-                Text("Nothing here goes by “$q”. Ask ${Primary.name} above.", style = Type.body, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(Space.margin))
-            }
         }
     }
 }

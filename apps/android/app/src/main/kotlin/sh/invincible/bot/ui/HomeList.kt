@@ -6,11 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,9 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -43,9 +43,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -63,8 +65,9 @@ import java.time.ZoneId
 /*
  * Home (the owner's word, 28 November 2026, after Grok Bot: "like a chat app, with the primary at the top, the other
  * agents, and a settings menu"; I10's page as the lead approved it): a list, as a messaging app's. Its bar: Settings (the
- * gear), "Invincible", and + (a new chat with your agent, or a new agent). Pulled down, a search of agents and chats. Your
- * agent pinned first; then every agent and room by what it last did, the latest first (Roster.homeRows: the PWA's
+ * gear) and "Invincible". At its bottom, within a thumb's reach (the owner's word, 28 November 2026): search, a pill that
+ * opens the search of agents and chats with its field above the keyboard, and + (a new chat with your agent, a new agent,
+ * a new room), the rows scrolling under them. Your agent pinned first; then every agent and room by what it last did, the latest first (Roster.homeRows: the PWA's
  * lib/roster.ts homeRows, held to the vectors): its face, its name, its line in plain words (RosterRow.plain), when (as a
  * chat app says it: ListTime), and an ink dot where something waits on you or is new (I10's phone-gaps, the lead's word of
  * 28 November 2026: no count, no colour, no state dot; the face breathes while it works and knocks while it waits). A row
@@ -87,24 +90,13 @@ fun HomeList(app: AppModel, open: (String) -> Unit, settings: () -> Unit, curren
     val times = rememberListTime()
     // (A task's thread marks its agent's row.)
     val marked = current?.removePrefix("task:")?.takeIf { current.startsWith("task:") }?.let { id -> table.tasks.firstOrNull { it.id == id }?.assignee?.let(Nav::agent) } ?: current
-    // (The search sits above the first row, out of sight until the list is pulled down, as a messaging app's: the list
-    // starts just under it once its rows are there, unless you have moved it.)
     val list = rememberLazyListState()
-    LaunchedEffect(current == null && table.home.isNotEmpty()) {
-        if (current == null && table.home.isNotEmpty() && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.scrollToItem(1)
-    }
-    Column(modifier.fillMaxSize()) {
-        HomeBar(
-            settings = settings,
-            newChat = {
-                app.chat.fresh()
-                open("chat")
-            },
-            // (A new agent is your agent's to make, as you ask it: a new chat, with the ask begun in its message box.)
-            newAgent = { app.shared.value = AppModel.Shared("Make me a new agent: ", emptyList()) },
-        )
-        LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
-            item(key = "search") { SearchPill { open("search") } }
+    var makingRoom by remember { mutableStateOf(false) }
+    Box(modifier.fillMaxSize()) {
+      Column(Modifier.fillMaxSize()) {
+        HomeBar(settings = settings)
+        // (The rows end clear of search and +, which sit over them.)
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = ACTIONS_ROOM)) {
             // (What needs you is in each chat now, its count on its row: an agent's asks in its own, the rest in your agent's.)
             item(key = "primary") {
                 // (Pinned first, it says no time. What its chat holds is read here alone: an answer as it streams redraws
@@ -156,10 +148,26 @@ fun HomeList(app: AppModel, open: (String) -> Unit, settings: () -> Unit, curren
                     },
                 ) { open(if (row.row.kind == "agent") Nav.agent(row.row.id) else Nav.room(row.row.id)) }
             }
-            item(key = "end") { Spacer(Modifier.height(Space.s6)) }
         }
+      }
+        ListActions(
+            search = { open("search") },
+            newChat = {
+                app.chat.fresh()
+                open("chat")
+            },
+            // (A new agent is your agent's to make, as you ask it: a new chat, with the ask begun in its message box.)
+            newAgent = { app.shared.value = AppModel.Shared("Make me a new agent: ", emptyList()) },
+            // (A room is made on the node, its name and its agents asked here; only where this phone may.)
+            newRoom = if (app.can("fleet:admin")) ({ makingRoom = true }) else null,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
+    if (makingRoom) NewRoomSheet(app, close = { makingRoom = false }, made = { id -> makingRoom = false; open(Nav.room(id)) })
 }
+
+/** What the list keeps clear for search and + at its bottom: their 56 dp, the space under them and the fade above. */
+private val ACTIONS_ROOM = 56.dp + Space.s3 + Space.s5
 
 /**
  * How this phone says when, for the list and a chat's marks (ListTime): in its time zone, in the app's words (English)
@@ -179,40 +187,70 @@ internal fun rememberListTime(): ListTime {
     }
 }
 
-/** The list's bar: the settings, the app's name, and + (a new chat, a new agent). */
+/** The list's bar: the settings and the app's name (search and + are at the list's bottom). */
 @Composable
-private fun HomeBar(settings: () -> Unit, newChat: () -> Unit, newAgent: () -> Unit) {
-    var adding by remember { mutableStateOf(false) }
+private fun HomeBar(settings: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Space.s1), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = settings, modifier = Modifier.semantics { contentDescription = "Settings" }) { Icon(GearIcon, null, Modifier.size(22.dp)) }
         Text(Primary.name, style = Type.title, modifier = Modifier.weight(1f).padding(start = Space.s1).semantics { heading() })
+    }
+}
+
+/**
+ * The list's search and + at its bottom, within a thumb's reach (the owner's word, 28 November 2026; I10's iPhone and the
+ * web the same): search a pill, + Material's round button at the right, its menu over it (New chat, New agent, and New
+ * room where this phone may make one). Over the rows, which scroll under a fade into the page and end clear of them; after
+ * them in the order TalkBack and the keys take. Above the gesture bar: the root keeps the system's insets.
+ */
+@Composable
+private fun ListActions(search: () -> Unit, newChat: () -> Unit, newAgent: () -> Unit, newRoom: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val brand = LocalBrand.current
+    var adding by remember { mutableStateOf(false) }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(0f to brand.paper.copy(alpha = 0f), 0.3f to brand.paper))
+            .padding(start = Space.margin, end = Space.margin, top = Space.s5, bottom = Space.s3)
+            .semantics {
+                isTraversalGroup = true
+                traversalIndex = 1f
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s3),
+    ) {
+        SearchPill(search, Modifier.weight(1f))
         Box {
-            IconButton(onClick = { adding = true }, modifier = Modifier.semantics { contentDescription = "New" }) { Icon(PlusIcon, null, Modifier.size(22.dp)) }
+            FloatingActionButton(
+                onClick = { adding = true },
+                shape = CircleShape,
+                containerColor = brand.ink,
+                contentColor = brand.onInk,
+                modifier = Modifier.semantics { contentDescription = "New" },
+            ) { Icon(PlusIcon, null, Modifier.size(24.dp)) }
             DropdownMenu(expanded = adding, onDismissRequest = { adding = false }) {
                 DropdownMenuItem(text = { Text("New chat") }, leadingIcon = { Icon(ComposeIcon, null) }, onClick = { adding = false; newChat() })
                 DropdownMenuItem(text = { Text("New agent") }, leadingIcon = { Icon(agentsIcon, null) }, onClick = { adding = false; newAgent() })
+                if (newRoom != null) DropdownMenuItem(text = { Text("New room") }, leadingIcon = { Icon(ChatsIcon, null) }, onClick = { adding = false; newRoom() })
             }
         }
     }
 }
 
-/** The search, as a field above the list: a tap opens the search of agents and chats. */
+/** The search, as a pill at the list's bottom: a tap opens the search of agents and chats, its field above the keyboard. */
 @Composable
-private fun SearchPill(open: () -> Unit) {
+private fun SearchPill(open: () -> Unit, modifier: Modifier = Modifier) {
     val brand = LocalBrand.current
     Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = Space.margin, vertical = Space.s2)
-            .clip(RoundedCornerShape(12.dp))
+        modifier
+            .clip(CircleShape)
             .background(brand.raised)
             .clickable(onClick = open)
             .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = "Search agents and chats"
             }
-            .heightIn(min = 44.dp)
-            .padding(horizontal = Space.s3),
+            .heightIn(min = 48.dp)
+            .padding(horizontal = Space.s4),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s2),
     ) {
