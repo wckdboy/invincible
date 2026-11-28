@@ -340,21 +340,27 @@ struct WebGo: Equatable {
     /// The node proves itself first, a fresh whoami (Session.proveForPage), then gives its web app as it signed it, checked
     /// against the node this Mac pinned (PageFiles.load); only then is the page opened, at the app's own address, every
     /// byte of it held to what the node signed. A node that proves to be another, or whose proof or web app fails, gets
-    /// no page, and the window says so; a node from before this app, which signs no web app, is said to be older.
+    /// no page, and the window says so; a node from before this app, which signs no web app, is said to be older. An open
+    /// asked for meanwhile takes its place: the one under way stands down, whatever its proof said (cut short, it is no
+    /// failure), and a try again waiting is dropped.
     private func open(_ route: String?) {
         guard !state.insecure else { return }
         opening?.cancel()
+        retry?.cancel()
         opening = Task { [weak self] in
             guard let self else { return }
-            switch await session.proveForPage(at: origin) {
+            let judged = await session.proveForPage(at: origin)
+            guard !Task.isCancelled else { return }
+            switch judged {
             case .refused(let why): return refuse(why)
             case .unanswered(let why): return failed(why)
             case .proven: break
             }
-            guard !Task.isCancelled else { return }
             guard let node = session.client.pin.node else { return refuse(.notYours(other: nil)) }
             do {
                 _ = try await files.load(node: node)
+            } catch where Task.isCancelled {
+                return
             } catch let error as NodeError where [404, 501].contains(error.status) {
                 state.older = true
                 return

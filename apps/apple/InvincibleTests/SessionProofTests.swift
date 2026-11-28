@@ -161,10 +161,11 @@ final class LocalNode: @unchecked Sendable {
     /// Who a connection is handed to, once the node is made.
     private final class Box: @unchecked Sendable { weak var node: LocalNode? }
 
-    /// `port`: the port it holds (one another just let go, say); else any.
-    init(_ mode: Mode, port: UInt16? = nil) async throws {
-        let signingA = Curve25519.Signing.PrivateKey()
-        let signingB = Curve25519.Signing.PrivateKey()
+    /// `port`: the port it holds (one another just let go, say); else any. `keysOf`: a node it is again (back after it was
+    /// away), its keys.
+    init(_ mode: Mode, port: UInt16? = nil, keysOf before: LocalNode? = nil) async throws {
+        let signingA = before?.signingA ?? Curve25519.Signing.PrivateKey()
+        let signingB = before?.signingB ?? Curve25519.Signing.PrivateKey()
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port.flatMap { NWEndpoint.Port(rawValue: $0) } ?? .any)
         // (A port another let go of while its connections live on is taken all the same, as a node restarting takes it.)

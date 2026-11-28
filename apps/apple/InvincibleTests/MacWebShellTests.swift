@@ -285,6 +285,49 @@ import Testing
         #expect(!node.seen().contains { $0.path == WebBundle.path }, "its web app was asked again of a node that proved to be another: \(node.seen().map(\.path))")
     }
 
+    // Measured on the mini (28 November 2026): the page asked for at a route as the window opened (a notification's chat,
+    // the app's own go) cut short the open under way, whose proof, cut short, was taken for the node unreachable: "can't
+    // reach" said, and 3 s after, the page opened again at its root, the chat asked for lost.
+    @Test func aPageAskedForWhileItOpensOpensOnceWhereItWasAsked() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        node.serve(page: Self.page)
+        let tag = "sh.invincible.bot.tests.shell.asked-again"
+        defer { try? DeviceKey.delete(tag: tag) }
+        // (The proof held at the node a while: what the open cut short said would stay said.)
+        node.holdsWhoami = true
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        shell.go(WebGo(route: "#/chat?c=x", count: 1))
+        #expect(await eventually(1) { shell.state.trouble != nil } == false, "the open cut short was said: \(shell.state.trouble ?? "")")
+        node.holdsWhoami = false
+        while node.heldCount() > 0 { node.answerHeld() }
+        #expect(await title(shell, becomes: "the node's own") == "the node's own", "its page never ran: \(node.seen().map(\.path))")
+        // (Past the first try again's 3 s, with room, it stays where it was asked; its files kept, a page opened again
+        // would ask the node for nothing but a proof.)
+        #expect(await eventually(5) { shell.web.url?.fragment != "/chat?c=x" } == false, "it was opened again: \(shell.web.url?.absoluteString ?? "no page")")
+        #expect(shell.web.url?.fragment == "/chat?c=x", "\(shell.web.url?.absoluteString ?? "no page")")
+    }
+
+    // The same, the node away as the window opened: the page asked for once it's back is opened there, and the try again
+    // that was waiting doesn't open it again after.
+    @Test func aPageAskedForWhileItWaitsToBeTriedAgainIsntOpenedAgainAfter() async throws {
+        let away = try await LocalNode(.a)
+        let port = try #require(away.origin.port.flatMap { UInt16(exactly: $0) })
+        away.stop()
+        try await Task.sleep(for: .milliseconds(200))
+        let tag = "sh.invincible.bot.tests.shell.tried-again"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: away, pinned: away.a, tag: tag)
+        try #require(await eventually(10) { shell.state.trouble != nil }, "a node away wasn't said")
+        let node = try await LocalNode(.a, port: port, keysOf: away)
+        defer { node.stop() }
+        node.serve(page: Self.page)
+        shell.go(WebGo(route: "#/chat?c=x", count: 1))
+        #expect(await title(shell, becomes: "the node's own") == "the node's own", "its page never ran: \(node.seen().map(\.path))")
+        #expect(await eventually(5) { shell.web.url?.fragment != "/chat?c=x" } == false, "it was opened again: \(shell.web.url?.absoluteString ?? "no page")")
+        #expect(shell.web.url?.fragment == "/chat?c=x", "\(shell.web.url?.absoluteString ?? "no page")")
+    }
+
     // R1 of the re-review: paired at http://localhost:P, the proof and the page went to whatever holds [::1]:P (a node from
     // before held only 127.0.0.1:P), which can relay whoami's proof to the node and serve its own page.
     @Test func aMacPairedAtLocalhostGetsItsPageFromItsNodeNeverFromWhatHoldsIPv6Loopback() async throws {
