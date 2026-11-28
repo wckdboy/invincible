@@ -1059,6 +1059,39 @@ describe("the round of another node's task's gates: its tree, its store, and eac
     expect(changed.stderr).toContain("its patch doesn't make the tree its gates judged: it makes ");
   });
 
+  /*
+   * Own-task gates, step 3, on real VMs: a round's VM has no /work/kept until something is kept there, and the keeping
+   * made only its own folder in it, so in Kata and runc every task with rounds kept nothing ("Changes: could not be read
+   * (FileNotFoundError: … '/work/kept/<nonce>')"). The folder is made by the round VM's own user as it keeps, and one there
+   * already that isn't that user's alone (a link, or one others may write) keeps nothing.
+   */
+  test("what is kept of the work goes in a folder its round's VM's own user makes as it keeps, and one that isn't that user's alone keeps nothing (own-task gates, step 3)", async () => {
+    const w = await worked();
+    const r = await given(w.theirs, w.tree, w.base);
+    expect(r.kept.status).toBe(0);
+    // None there yet, as in a round's VM: made, and what is kept made in it, and its check.
+    const kept = join(temp("handed-kept-none-"), "kept");
+    const out = join(kept, handedNonce());
+    const made = await sh(handedRoundChanges(w.base, w.tree, out, "https://github.com/you/project", r.store, kept));
+    expect([made.status, made.stderr, made.stdout.trim()]).toEqual([0, "", "3"]);
+    expect(lstatSync(kept).mode & 0o777).toBe(0o755);
+    const checked = await sh(handedRoundCheck(w.base, w.tree, join(out, "changes.patch"), join(kept, handedNonce()), r.store, kept));
+    expect([checked.status, checked.stderr, checked.stdout.trim()]).toEqual([0, "", `ok ${w.tree}`]);
+    // One there already that is a link, or that others may write: nothing is kept in it, nor checked.
+    const linked = join(temp("handed-kept-link-"), "kept");
+    symlinkSync(temp("handed-kept-elsewhere-"), linked);
+    const open = temp("handed-kept-open-");
+    chmodSync(open, 0o777);
+    for (const at of [linked, open]) {
+      const refused = await sh(handedRoundChanges(w.base, w.tree, join(at, handedNonce()), "https://github.com/you/project", r.store, at));
+      expect([at, refused.status, refused.stderr.trim()]).toEqual([at, 1, `its round keeps nothing in ${at}, which is not its own`]);
+      const unchecked = await sh(handedRoundCheck(w.base, w.tree, join(out, "changes.patch"), join(at, handedNonce()), r.store, at));
+      expect([at, unchecked.status, unchecked.stderr.trim()]).toEqual([at, 1, `its round keeps nothing in ${at}, which is not its own`]);
+    }
+    expect(readdirSync(realpathSync(linked))).toEqual([]);
+    expect(readdirSync(open)).toEqual([]);
+  });
+
   test("a review's copy given where the work began has that commit as its HEAD, so its evidence says what the work changed; a HEAD the store doesn't hold is none (own-task gates, step 3)", async () => {
     const w = await worked();
     const r = await given(w.theirs, w.tree, w.base);

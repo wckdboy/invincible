@@ -91,7 +91,9 @@ Avatar profiles are cosmetic, versioned data: fixed enums and six-digit hex colo
       left one alive makes nothing ("nothing is made of it in its round's VM, where a gate's process was left alive").
     - They read only the round's store (`/work/round`). That user wrote it from a pack whose tree and starting commit it
       checked by their hashes, and the gates' users only read it.
-    - They write only a new folder of their own under `/work/kept`, by a name the node chose then.
+    - They write only a new folder of their own under `/work/kept`, by a name the node chose then. That user makes
+      `/work/kept` itself as it first keeps, and one there already that isn't its own alone (a link, another's, or one
+      others may write) keeps nothing.
     - The kept tree is bound by its hash: the patch, applied to where the work began, must make it.
 
     What remains trusted is the round's VM and its host, as for every gate of another node's task.

@@ -776,6 +776,20 @@ print(files, size, tree)`;
  */
 
 /**
+ * The folder a round's keeping and its check each make their own in (HANDED_ROUND_KEPT): made by the round VM's own user
+ * if it isn't there yet, as in a round's VM until something is kept, and refused where it is there and isn't that user's
+ * alone (a link, another's, or one others may write), so nothing of a gate's user's making holds what is kept.
+ */
+const ROUND_KEPT_FOLDER = `def own_folder(p):
+    try:
+        os.mkdir(p, 0o755)
+    except FileExistsError:
+        pass
+    st = os.lstat(p)
+    if (st.st_mode & 0o170000) != 0o040000 or st.st_uid != os.getuid() or st.st_mode & 0o022:
+        sys.exit('its round keeps nothing in ' + p + ', which is not its own')`;
+
+/**
  * In the round's VM, as its own user: from the store, the patch from `base` to `tree` (`changes.patch`) and the
  * shipment of `tree` (`ship/`: its manifest and its files, as ship.ts SHIPMENT_SCRIPT makes them from a worktree, its
  * remote the agent's repository as the node names it), in `out`, a new folder. A path the tree names that no checkout
@@ -791,6 +805,8 @@ said = lambda r: (r.stderr.decode(errors='replace').strip().split('\\n') or ['']
 def ran(*a, into=None):
     return subprocess.run(['git', *RUN_OFF, '-c', 'protocol.allow=never', '--git-dir=' + objects, *a], stdout=into or subprocess.PIPE, stderr=subprocess.PIPE, timeout=900, env=env)
 os.umask(0o022)
+${ROUND_KEPT_FOLDER}
+own_folder(os.path.dirname(out))
 os.mkdir(out, 0o755)
 with open(os.path.join(out, 'changes.patch'), 'wb') as f:
     r = ran('diff', '--binary', '--no-ext-diff', '--no-textconv', '--no-renames', base, tree, into=f)
@@ -834,6 +850,9 @@ print(len(files))`;
 const ROUND_CHECK_SCRIPT = `store, base, tree, patch, at = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 hexed = lambda t: re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', t)
 if not os.path.isabs(store) or not hexed(base) or not hexed(tree) or not os.path.isabs(patch) or not os.path.isabs(at) or os.path.lexists(at): sys.exit('not a check of its patch')
+os.umask(0o022)
+${ROUND_KEPT_FOLDER}
+own_folder(os.path.dirname(at))
 os.umask(0o077)
 os.mkdir(at, 0o700)
 repo = os.path.join(at, 'check')
