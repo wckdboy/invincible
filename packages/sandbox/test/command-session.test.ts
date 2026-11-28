@@ -21,14 +21,21 @@ const alive = (pid: number): boolean => {
   }
 };
 /**
- * Whether a process has ended: gone, or ended and not yet reaped (a zombie). An orphan's parent is the first process of its
- * namespace, which in a container that runs no init (Linux CI's, a test's) reaps nothing, so a killed one stays a zombie.
+ * Whether a process ends within `ms`: gone, ended and not yet reaped (Z, a zombie), or ending (macOS's E, exiting: the
+ * security re-check's L4, a flake there). An orphan's parent is the first process of its namespace, which in a container
+ * that runs no init (Linux CI's, a test's) reaps nothing, so a killed one stays a zombie. Asked until then, since an end
+ * isn't seen the moment it is sent.
  */
-const ended = async (pid: number): Promise<boolean> => {
-  const ps = Bun.spawn(["ps", "-o", "state=", "-p", String(pid)], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-  const state = (await new Response(ps.stdout).text()).trim();
-  await ps.exited;
-  return state === "" || state.startsWith("Z");
+const ended = async (pid: number, ms = 5_000): Promise<boolean> => {
+  const until = Date.now() + ms;
+  for (;;) {
+    const ps = Bun.spawn(["ps", "-o", "state=", "-p", String(pid)], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const state = (await new Response(ps.stdout).text()).trim();
+    await ps.exited;
+    if (state === "" || state.startsWith("Z") || state.startsWith("E")) return true;
+    if (Date.now() > until) return false;
+    await Bun.sleep(25);
+  }
 };
 /** A session of the real runner, here; `stopped`: the runners it was told to end, by their ids. */
 const real = (max = 1024 * 1024, o: { idleMs?: number } = {}) => {
