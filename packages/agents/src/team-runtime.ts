@@ -104,6 +104,18 @@ export interface HandedRound {
   left(signal: AbortSignal, uid: number): Promise<ExecResult>;
 }
 
+/**
+ * An agent's own task's rounds of gates (own-task gates, step 2): as another node's task's are, each in a VM of its own,
+ * made beside the agent's own VM from its image, with no network and no lease, its tree taken from the agent's worktree
+ * there (`take` runs in the agent's VM, `store` in the round's). The round before goes as each is made, the last with
+ * `release`.
+ */
+export interface OwnRounds {
+  round(take: string, store: string, fill: string, timeoutSec: number, signal: AbortSignal): Promise<HandedRound>;
+  release(): Promise<void>;
+}
+const releasingRounds = (rounds: OwnRounds) => ({ rounds, [Symbol.asyncDispose]: () => rounds.release().catch(() => {}) });
+
 /** The most another node's task's changes may come to, as a patch or as its binary parts inflate: 512 MiB. */
 export const HANDED_CHANGES_BYTES = 512 * 1024 * 1024;
 
@@ -212,6 +224,11 @@ export interface TeamRuntimeDeps {
    * than $0): every command of the task runs there. Absent: this node gives another node's task no VM, and takes none.
    */
   handedVm?(agent: Agent, task: TeamTask, models: readonly string[], signal: AbortSignal): Promise<HandedVm>;
+  /**
+   * An agent's own task's gates in rounds of their own (own-task gates, step 2), where this node gives them: each run of
+   * them in a VM of its own beside the agent's, as another node's task's are. Not given, they run in its VM as before.
+   */
+  ownRounds?(agent: Agent, task: TeamTask, signal: AbortSignal): Promise<OwnRounds>;
   /** Told of each window of a seat's plan that its tool says as a run on it goes: the seat's to keep (seat.window; spent, seat.rested). */
   seatWindow?(seat: SeatRun["seat"], window: Extract<RunEvent, { type: "window" }>): void;
   /** The node's switch for the VMs' notes store (Engram): on, a task is given the store when its VM has the pinned binary. Absent: off. */
@@ -938,6 +955,9 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       // fabric's R3-1 (a)): released as this ends, however it ends, and with it whatever the task started there.
       if (handed && !deps.handedVm) throw new Error("This node gives another node's task no VM of its own, so it doesn't take one");
       await using own = handed ? releasing(await deps.handedVm!(agent, task, leaseModels ?? [], ctx.signal)) : null;
+      // An agent's own task's gates in rounds of their own, where this node gives them (own-task gates, step 2): beside the
+      // agent's own VM, as another node's task's are beside its task's VM. Its last round goes as this ends.
+      await using rounds = !handed && deps.ownRounds ? releasingRounds(await deps.ownRounds(agent, task, ctx.signal)) : null;
       /** A command in the task's VM: its own for another node's task, else its agent's. */
       const inVm = (command: string, timeout: number, signal: AbortSignal): Promise<ExecResult> => (own ? own.vm.exec(command, timeout, signal) : deps.exec(agent, command, timeout, signal));
       /**
@@ -1118,7 +1138,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         round = null;
         let tree = "";
         if (agent.repository) {
-          const read = await own!.vm.exec(handedTree(root, base, task.id), 300, ctx.signal).catch(failed);
+          // (Where its worktree is: another node's task's own VM, or the agent's own for an own task.)
+          const read = await inVm(handedTree(root, base, task.id), 300, ctx.signal).catch(failed);
           tree = read.stdout.trim();
           gated = read.exitCode === 0 && treeId.test(tree) ? { tree } : { why: `its workspace's tree couldn't be read in its VM as its gates began: ${said(read)}` };
           if ("why" in gated) {
@@ -1128,7 +1149,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         }
         let made: HandedRound;
         try {
-          made = await own!.vm.round(handedRoundTake(root, tree), handedRoundStore(tree), handedManifests(root, tree), 900, ctx.signal);
+          const asked = [handedRoundTake(root, tree), handedRoundStore(tree), handedManifests(root, tree)] as const;
+          made = await (own ? own.vm.round(...asked, 900, ctx.signal) : rounds!.rounds.round(...asked, 900, ctx.signal));
         } catch (error) {
           judged = { why: `its gates' VM couldn't be made: ${redact(String((error as Error)?.message ?? error)).slice(0, 200)}` };
           return;
@@ -1247,6 +1269,10 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
           // gateway's, so nothing it writes in its profile runs the helper (R8-3).
           return inVm(handedCommand(inTask(command), { task: task.id, limitSec: limit, ends: "task" }), limit + HANDED_MARGIN_SECONDS, ctx.signal);
         }
+        // An own task's gates and the node's checks of its work, where it has rounds (own-task gates, step 2): on a copy of
+        // its tree in its round's VM, each as a user of its own, as another node's task's are. With no repository, its
+        // review's evidence too, once its gates' run has made one: the same tree its gates judged.
+        if (rounds && (what === "gate" || what === "check" || (what === "evidence" && !agent.repository && judged && "tree" in judged))) return onCopy(command, limit, what);
         return inVm(inTask(command), limit, ctx.signal);
       };
       /**
@@ -1455,7 +1481,20 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
                 moved = !began || "why" in back ? null : "why" in began ? began.why : began.tree === back.tree ? null : "its workspace changed between when its gates began and its review's bring-back";
               },
             }
-          : {}),
+          : rounds && agent.repository
+            ? {
+                // An own task's whose gates ran in a round (own-task gates, step 2): its worktree's tree read again in its
+                // VM as its review's evidence is, which must be the tree its gates began on, as another node's task's is (I-b).
+                beforeEvidence: async () => {
+                  const read = await serially(() => inRepo(handedTree(root, base, task.id), 300, ctx.signal)).catch(failed);
+                  const now = read.exitCode === 0 && treeId.test(read.stdout.trim()) ? { tree: read.stdout.trim() } : { why: `its workspace's tree couldn't be read in its VM: ${said(read)}` };
+                  reviewed = now;
+                  const began = gated;
+                  gated = null;
+                  moved = !began || "why" in now ? null : "why" in began ? began.why : began.tree === now.tree ? null : "its workspace changed between when its gates began and its review";
+                },
+              }
+            : {}),
         // Before each run of the gates, for another node's task: everything of the task's in its VM ended first, so nothing
         // of it runs under them or between them and the review's bring-back, and its clone's tree read there as they begin
         // (the lead's decision for I-b's gates, 28 November 2026). A task whose gates need a server starts it in the gate.
@@ -1467,7 +1506,12 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
                 await gatesBegin();
               },
             }
-          : {}),
+          : rounds
+            ? {
+                // (An own task's gates' run, in a round: its tree read in its VM as it begins, and given to a round's VM.)
+                beforeGates: gatesBegin,
+              }
+            : {}),
         emit: (event) => {
           // What its tool spent on its own sign-in, as it said it: in what the task spent, under its own sign-in's name (it
           // costs no money: its plan's), and its session's own count of what that would have cost at API prices.
@@ -1578,14 +1622,17 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       const passed = outcome.status === "done";
       const shown = lastReviewed();
       let unbound: string | null = null;
-      if (passed && own && agent.repository) {
+      // An own task whose gates ran in rounds (own-task gates, step 2) is held to the same: its worktree, in its VM, is the
+      // tree its review was shown, and the one its gates began on.
+      const side = own ? "on its agent's side" : "in its VM";
+      if (passed && (own || rounds) && agent.repository) {
         if (!shown) unbound = "no evidence of it was read for its review";
-        else if ("why" in shown) unbound = `its review's evidence couldn't be read on its agent's side: ${shown.why}`;
+        else if ("why" in shown) unbound = `its review's evidence couldn't be read ${side}: ${shown.why}`;
         else if (lastMoved()) unbound = lastMoved();
         else {
           const now = await serially(() => inRepo(handedTree(root, base, task.id), 300, ctx.signal)).catch((error: Error): ExecResult => ({ exitCode: -1, stdout: "", stderr: error.message, durationMs: 0, truncated: false }));
-          if (now.exitCode !== 0) unbound = `its workspace on its agent's side couldn't be read: ${redact(now.stderr || now.stdout).trim().split("\n").at(-1)?.slice(0, 200) ?? "no reason given"}`;
-          else if (now.stdout.trim() !== shown.tree) unbound = "its workspace on its agent's side isn't the tree its review was shown";
+          if (now.exitCode !== 0) unbound = `its workspace ${side} couldn't be read: ${redact(now.stderr || now.stdout).trim().split("\n").at(-1)?.slice(0, 200) ?? "no reason given"}`;
+          else if (now.stdout.trim() !== shown.tree) unbound = `its workspace ${side} isn't the tree its review was shown`;
         }
         if (unbound) ctx.emit(`Review · passed, but its work isn't verified: ${unbound}`);
       }

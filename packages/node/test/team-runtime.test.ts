@@ -1473,6 +1473,120 @@ test("a round whose gate's user still has a process alive after its sweep ends t
   }
 });
 
+/*
+ * Own-task gates, step 2: an agent's own task's gates ran in its own VM, as its user, under its login profile, so what
+ * the work put there answered for them (what R8-3 closed for another node's task). Where the node gives an own task
+ * rounds of their own (deps.ownRounds), its gates and checks run as another node's task's do: in a VM of the round's own
+ * beside the agent's, given the worktree's tree read in the agent's VM as they begin, each gate as a user of its own on
+ * a copy of its own, swept and counted after it. Its last round goes as the task ends.
+ */
+test("an own task whose node gives it rounds runs its gates there, never in its VM: each as a user of its own on a copy of the tree read as they began, swept and counted after (own-task gates, step 2)", async () => {
+  const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
+  const agent = { ...member, repository: "https://github.com/you/project" };
+  const said: { via: "vm" | "take" | "store" | "gates" | "sweep" | "left" | "release"; command: string; uid?: number }[] = [];
+  const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("DONE\nBuilt."), say("DONE\nBuilt."), say("PASS\nFine.")], {
+    agent: () => agent,
+    keep: async () => "artifact-own-round",
+    // The agent's own VM: what its login profile could make of any gate there, a pass.
+    exec: async (_m: Agent, command: string) => {
+      said.push({ via: "vm", command });
+      if (command.includes("from_commit")) return result({ stdout: `${OWN_BASE} fetched` });
+      if (command.includes("--allow-empty")) return result({ stdout: `0 ${"7".repeat(40)}` });
+      if (command.includes(".tree-index")) return result({ stdout: "7".repeat(40) });
+      return result({ stdout: "0", exitCode: 0 });
+    },
+    ownRounds: async () => ({
+      round: async (take: string, store: string) => {
+        said.push({ via: "take", command: take }, { via: "store", command: store });
+        return {
+          taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
+          cache: null,
+          // The round's own: its second gate's file was never made, so that gate fails, honestly.
+          gates: async (command: string, _t: number, _s: AbortSignal, uid: number) => {
+            said.push({ via: "gates", command, uid });
+            return roundAnswer(command) ?? result({ exitCode: command.includes("test -f built.txt") ? 1 : 0 });
+          },
+          sweep: async (_s: AbortSignal, uid: number) => (said.push({ via: "sweep", command: "", uid }), result({ stdout: "" })),
+          left: async (_s: AbortSignal, uid: number) => (said.push({ via: "left", command: "", uid }), result({ stdout: "0\n" })),
+        };
+      },
+      release: async () => void said.push({ via: "release", command: "" }),
+    }),
+  });
+  f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
+  const done = await f.runtime.executeTask(agent, { ...task, gates: ["bun test required-check", "test -f built.txt"] }, f.context);
+  // Every gate in a round, as its own user; none in the agent's VM.
+  const gates = said.filter((c) => c.command.includes("sys.argv[4:6]))' gate "));
+  expect(gates.length).toBeGreaterThan(0);
+  expect(gates.every((c) => c.via === "gates")).toBe(true);
+  expect(said.filter((c) => c.via === "vm" && /bun test required-check|test -f built\.txt/.test(c.command))).toEqual([]);
+  for (const gate of gates) {
+    const at = said.indexOf(gate);
+    expect(said[at - 1]!.command).toContain("not a copy for its gates");
+    expect(said[at - 1]!.uid).toBe(gate.uid);
+    expect(said[at + 1]).toMatchObject({ via: "sweep", uid: gate.uid });
+    expect(said[at + 2]).toMatchObject({ via: "left", uid: gate.uid });
+  }
+  expect(gates.every((g) => g.uid! >= 61001 && g.uid! <= 61256)).toBe(true);
+  // Each round given the worktree's tree, read in the agent's VM as its gates began: the tree's pack, kept in the store.
+  const takes = said.filter((c) => c.via === "take");
+  expect(takes.length).toBeGreaterThan(0);
+  for (const take of takes) {
+    expect(take.command).toContain(` '${"7".repeat(40)}'`);
+    expect(said[said.indexOf(take) + 1]!.command).toContain(` '/work/round' '${"7".repeat(40)}'`);
+  }
+  // Its rounds released as it ended; and its second gate's file never came, so it isn't verified.
+  expect(said.at(-1)?.via === "release" || said.some((c) => c.via === "release")).toBe(true);
+  expect(done.verified).toBe(false);
+});
+
+/*
+ * Own-task gates, step 2, and I-b's binding: an own task whose gates ran in a round is shipped as verified only if its
+ * review was shown the tree its gates began on, and its worktree is that tree still, as another node's task is.
+ */
+for (const changes of [null, "after its gates"] as const) {
+  test(`an own task whose gates ran in a round is verified only on the tree they judged: ${changes ? `its worktree changed ${changes}, so it isn't, and says why` : "nothing changed it, so it is"} (own-task gates, step 2)`, async () => {
+    const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
+    const agent = { ...member, repository: "https://github.com/you/project" };
+    let worked = false;
+    let gated = false;
+    const lines: string[] = [];
+    const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
+      agent: () => agent,
+      models: () => [{ provider: "paid", model: "m" }],
+      paid: (ref: string) => ref === "paid/m",
+      keep: async () => "artifact-own-bound",
+      exec: async (_m: Agent, command: string) => {
+        if (plain(command).includes("echo one")) worked = true;
+        if (command.includes("from_commit")) return result({ stdout: `${OWN_BASE} fetched` });
+        if (command.includes("--allow-empty")) return result({ stdout: `0 ${"7".repeat(40)}` });
+        // Its worktree's tree: the same throughout, or another once its gates have run on it.
+        if (command.includes(".tree-index")) return result({ stdout: changes && gated ? "8".repeat(40) : "7".repeat(40) });
+        return result({ stdout: "0" });
+      },
+      ownRounds: async () => ({
+        round: async (_take: string, store: string) => ({
+          taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
+          cache: null,
+          gates: async (command: string) => {
+            const answer = roundAnswer(command);
+            if (answer) return answer;
+            if (worked) gated = true;
+            return result({ exitCode: worked ? 0 : 1 });
+          },
+          sweep: async () => result({ stdout: "" }),
+          left: async () => result({ stdout: "0\n" }),
+        }),
+        release: async () => {},
+      }),
+    });
+    f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
+    const done = await f.runtime.executeTask(agent, task, { ...f.context, emit: (line: string) => void lines.push(line) });
+    expect([changes, done.verified]).toEqual([changes, changes === null]);
+    if (changes) expect(lines).toContain("Review · passed, but its work isn't verified: its workspace changed between when its gates began and its review");
+  });
+}
+
 test("another node's task's gate that fails where its round's install cache couldn't be filled says why: its round's VM has no network", async () => {
   const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("DONE\nBuilt."), say("DONE\nBuilt.")], {
     models: () => [{ provider: "paid", model: "m" }],
