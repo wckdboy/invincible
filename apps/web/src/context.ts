@@ -91,7 +91,9 @@ export interface Ctx {
   navigate(route: Route, opts?: NavigateOptions): void;
   live: Live;
   /** Opens the command palette, optionally with a query; given the button pressed for it, on a phone it grows out of it. */
-  palette(query?: string, from?: Element): void;
+  /** `from`: the button it grows out of; `at` "bottom": its field at the screen's bottom, above the keyboard (a list's
+   * search, within a thumb's reach). */
+  palette(query?: string, from?: Element, at?: "bottom"): void;
 }
 
 export interface ViewArgs {

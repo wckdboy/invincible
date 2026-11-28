@@ -37,6 +37,8 @@ export interface SheetOptions {
   side?: "left";
   /** Beside the title, before it (the drawer's I-beam). */
   lead?: Child;
+  /** In its head, before its close button (the drawer's gear). */
+  actions?: Child;
 }
 
 export interface Sheet {
@@ -69,6 +71,7 @@ export function openSheet(options: SheetOptions): Sheet {
     options.tone === "danger" ? h("span", { class: "sheet-mark", "aria-hidden": "true" }, icon("alert", { size: 16 })) : null,
     options.lead ? h("span", { class: "sheet-lead", "aria-hidden": "true" }, options.lead) : null,
     h("div", { class: "grow" }, h("h2", { id: titleId }, options.title), options.description ? h("div", { class: "sub", id: descId }, options.description) : null),
+    options.actions ?? null,
     closeButton,
   );
   const body = h("div", { class: "sheet-body" }, options.body);

@@ -12,12 +12,14 @@ import { appMark } from "../ui/orb.ts";
 import { needsCount } from "./needs.ts";
 import { homeTimes, tableOf, tableSources } from "./roster.ts";
 import { askProjects, projectNames, workNow, workSources } from "./work-rows.ts";
-import { openDirect } from "./team-forms.ts";
+import { editAgent, editRoom, openDirect } from "./team-forms.ts";
 import { placesFor, taskOf } from "../lib/nav.ts";
 import { teamLocation } from "../lib/team.ts";
 import { listTime } from "../lib/time.ts";
 import { TABLET_WIDTH } from "../ui/dom.ts";
 import { openSettingsSheet } from "./settings.ts";
+import { selector } from "../ui/selector.ts";
+import { startNewChat } from "./chat.ts";
 
 /*
  * The roster (the owner's word of 27 November 2026: "something like t3code on desktop, and openmausbot/grokbot on
@@ -56,10 +58,10 @@ interface Row {
  * word of 28 November 2026): your agent pinned, then every agent and room the latest first, each its face (its glass
  * moves as it stands, no dot on it), its name, its line in plain words (RosterRow.plain), and at its end when, and an
  * ink dot where something waits on you or is new; no Needs you row (each ask is in its own chat), no section's head, no
- * projects; at its foot Settings and everything else. [look].settings: what Settings does there (a tablet's, its sheet;
- * else its page).
+ * projects; Everything else its last row. Settings is the gear in its head (the drawer's, the sidebar's), and search and
+ * + (a new chat, agent or room) sit at its bottom, within a thumb's reach (the owner's word of 28 November 2026).
  */
-export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?: boolean; settings?: () => void } = {}): Roster {
+export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?: boolean } = {}): Roster {
   const phone = look.list === true;
   const stops: (() => void)[] = [];
   const rows = new Map<string, { el: HTMLElement; face: HTMLElement; look: string; text: string }>();
@@ -118,6 +120,9 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
   const primarySlot = h("div", { class: "roster-primary" });
   const agents = h("div", { class: "roster-group", role: "group", "aria-label": "Agents" });
   const rooms = h("div", { class: "roster-group", role: "group", "aria-label": "Rooms" });
+  // (A list's last row, Everything else: put in with the rows once the team is known. Under an empty list it would be
+  // pushed down as they came, the tablet's layout shift.)
+  const moreSlot = h("div", { class: "roster-more" });
   const heading = (text: string, href: string): HTMLElement => h("a", { class: "roster-heading", href, onclick: () => picked() }, text);
   let shownAgents = "";
   let shownRooms = "";
@@ -172,6 +177,7 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
         shownAgents = keys;
         replace(agents, ...all);
       }
+      if (table.snapshot && !moreSlot.firstChild) replace(moreSlot, place("more", "more", "Everything else"));
       return;
     }
     // (A group comes whole, and only when it changed which rows it has: a row's own words change in place.)
@@ -216,15 +222,11 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
     replace(machine, dot(tone), h("span", { class: "ellipsis tnum" }, fleet && nodes.length > 1 ? `${self} · ${online}/${nodes.length}` : self));
     machine.setAttribute("aria-label", fleet ? `${self}: ${online} of ${nodes.length} machines online` : self);
   };
-  const settingsSheet = look.settings
-    ? h("button", { class: "roster-place", type: "button", title: "Settings", "aria-label": "Settings", onclick: () => look.settings?.() }, icon("settings", { size: 16 }), h("span", { class: "roster-text" }, "Settings"))
-    : null;
-  const foot = phone
-    ? h("div", { class: "roster-foot" }, settingsSheet ?? place("settings", "settings", "Settings"), place("more", "more", "Everything else"))
-    : h("div", { class: "roster-foot" }, place("home", "layers", "Work"), place("settings", "settings", "Settings"), place("more", "more", "Everything else"), machine);
-
-  const body = phone ? h("div", { class: "roster-body" }, primarySlot, agents) : h("div", { class: "roster-body" }, needs, primarySlot, agents, rooms, projects);
-  const el = h("nav", { class: "roster", "aria-label": "Your agents", "data-phone": phone ? "" : null }, body, foot);
+  // (A desk's foot: the work, settings, everything else and the machine. A list's: Everything else is its last row, and
+  // search and + sit at its bottom, over the rows that scroll under them.)
+  const foot = phone ? null : h("div", { class: "roster-foot" }, place("home", "layers", "Work"), place("settings", "settings", "Settings"), place("more", "more", "Everything else"), machine);
+  const body = phone ? h("div", { class: "roster-body" }, primarySlot, agents, moreSlot) : h("div", { class: "roster-body" }, needs, primarySlot, agents, rooms, projects);
+  const el = h("nav", { class: "roster", "aria-label": "Your agents", "data-phone": phone ? "" : null }, body, foot, phone ? listActions(ctx, picked) : null);
   arrowsThrough(el, ".roster-needs, .roster-row, .roster-heading, .roster-place");
 
   // ---- kept true while it shows, drawn at most once a frame ----
@@ -256,7 +258,7 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
       mark();
       if (where.route === "inbox") needs.setAttribute("aria-current", "page");
       else needs.removeAttribute("aria-current");
-      for (const link of foot.querySelectorAll<HTMLAnchorElement>(".roster-place")) {
+      for (const link of el.querySelectorAll<HTMLAnchorElement>(".roster-place")) {
         if (link.getAttribute("href") === `#/${where.route}`) link.setAttribute("aria-current", "page");
         else link.removeAttribute("aria-current");
       }
@@ -283,12 +285,15 @@ export function sidebarNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   const collapse = button("Hide the sidebar", { variant: "ghost", size: "sm", iconOnly: true, icon: "sidebar", title: "Hide the sidebar  ( [ )", onClick: () => shell.toggle() });
   const search = button("Search", { variant: "ghost", size: "sm", iconOnly: true, icon: "search", title: `Search and commands  (${isMac() ? "⌘" : "Ctrl"} K)`, onClick: () => ctx.palette() });
   search.classList.add("side-search");
+  // (A tablet's head: the gear, its Settings a sheet; its search is at the list's bottom. A desk's has search, no gear.)
+  const settings = button("Settings", { variant: "ghost", size: "sm", iconOnly: true, icon: "settings", onClick: () => openSettingsSheet(ctx) });
+  settings.classList.add("side-settings");
   const mark = h("a", { class: "side-mark", href: "#/chat", title: "Your agent" }, appMark(20), h("span", { class: "wordmark-text" }, "Invincible"));
-  const head = h("div", { class: "side-head" }, mark, h("span", { class: "side-keys", "aria-hidden": "true" }, ...kbd(isMac() ? "⌘" : "Ctrl", "K")), search, collapse);
+  const head = h("div", { class: "side-head" }, mark, h("span", { class: "side-keys", "aria-hidden": "true" }, ...kbd(isMac() ? "⌘" : "Ctrl", "K")), search, settings, collapse);
   // A tablet's (768-1023 px) sidebar is the list, open beside the chat, and its Settings a sheet (I10's structure for
   // tablets); a desk's, the roster as it was. Drawn again as the window crosses either edge.
   const tablet = matchMedia(TABLET_WIDTH);
-  const make = (): Roster => rosterNav(ctx, () => {}, tablet.matches ? { list: true, settings: () => openSettingsSheet(ctx) } : {});
+  const make = (): Roster => rosterNav(ctx, () => {}, tablet.matches ? { list: true } : {});
   let roster = make();
   let where: { route: Route; room?: string | null; task?: string | null } | null = null;
   const el = h("aside", { class: "sidebar", "aria-label": "Everything" }, head, roster.el);
@@ -320,6 +325,8 @@ export function openRoster(ctx: Ctx): void {
     title: "Invincible",
     description: ctx.whoami.nodeName || ctx.whoami.fleetName || undefined,
     lead: appMark(24),
+    // (Its head: the gear and the title alone; search and + are at the list's bottom.)
+    actions: placesHave(ctx, "settings") ? button("Settings", { variant: "ghost", size: "sm", iconOnly: true, icon: "settings", onClick: () => (sheet.close(), ctx.navigate("settings")) }) : null,
     side: "left",
     body: roster.el,
     initialFocus: () => roster.el.querySelector<HTMLElement>("[aria-current='page']") ?? roster.el.querySelector<HTMLElement>(".roster-row"),
@@ -327,6 +334,46 @@ export function openRoster(ctx: Ctx): void {
   });
   roster.at(whereNow());
   void ctx.live.refreshTeam();
+}
+
+/**
+ * A phone's and a tablet's list: search and + at its bottom, within a thumb's reach (the owner's word of 28 November
+ * 2026; I10's iPhone and iPad the same). Search is a pill that opens the palette with its field at the bottom, above the
+ * keyboard; + is round, at the right, and offers a new chat, and where this device may make them a new agent and a new
+ * room. After the list in the page, so the keys reach the rows first, then search, then +.
+ */
+function listActions(ctx: Ctx, picked: () => void): HTMLElement {
+  const search = h("button", { class: "list-search", type: "button", title: "Search and commands" }, icon("search", { size: 18 }), h("span", {}, "Search"));
+  search.addEventListener("click", () => {
+    picked();
+    ctx.palette(undefined, search, "bottom");
+  });
+  const editing = ctx.can("fleet:admin");
+  const plus = selector({
+    label: "New",
+    current: () => ({ text: "", icon: "plus" }),
+    groups: () => [
+      {
+        id: "new",
+        mode: "action" as const,
+        options: [
+          ...(ctx.can("chat") ? [{ value: "chat", label: "New chat", icon: "chat" as const }] : []),
+          ...(editing ? [{ value: "agent", label: "New agent", icon: "agents" as const }, { value: "room", label: "New room", icon: "hash" as const }] : []),
+        ],
+      },
+    ],
+    onSelect: (_group, option) => {
+      picked();
+      if (option.value === "chat") {
+        startNewChat();
+        ctx.navigate("chat");
+      } else if (option.value === "agent") void editAgent(ctx);
+      else editRoom(ctx);
+    },
+    className: "icon-only list-plus",
+  });
+  plus.el.title = "New chat, agent or room";
+  return h("div", { class: "list-actions" }, search, plus.el);
 }
 
 /** Where the address is now (for the drawer's mark): its place, and the room or the task it names. */

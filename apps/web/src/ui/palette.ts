@@ -48,7 +48,7 @@ export function isPaletteOpen(): boolean {
   return Boolean(openDialog?.open);
 }
 
-export function openPalette(source: PaletteSource, initialQuery = "", from?: Element | null): void {
+export function openPalette(source: PaletteSource, initialQuery = "", from?: Element | null, at?: "bottom"): void {
   if (openDialog?.open) {
     openDialog.querySelector("input")?.focus();
     return;
@@ -75,7 +75,8 @@ export function openPalette(source: PaletteSource, initialQuery = "", from?: Ele
   const field = h("div", { class: "palette-input" }, icon("search", { size: 18 }), input, h("kbd", {}, "Esc"), cancel);
   const dialog = h(
     "dialog",
-    { class: "palette", "aria-label": "Command palette" },
+    // (At the bottom, from a list's search: its field there, over the list it finds, above the keyboard.)
+    { class: `palette${at === "bottom" ? " at-bottom" : ""}`, "aria-label": "Command palette" },
     field,
     list,
     h(
@@ -167,7 +168,14 @@ export function openPalette(source: PaletteSource, initialQuery = "", from?: Ele
   // it, so its last result can be reached (--room, index.html).
   const viewport = window.visualViewport;
   const fit = (): void => {
-    if (viewport) dialog.style.setProperty("--room", `${Math.floor(viewport.offsetTop + viewport.height - dialog.getBoundingClientRect().top - 8)}px`);
+    if (!viewport) return;
+    if (at === "bottom") {
+      // (At the bottom: it stands on the keyboard, whatever of the page that leaves above it its room.)
+      dialog.style.setProperty("--keyboard", `${Math.max(0, Math.floor(window.innerHeight - viewport.offsetTop - viewport.height))}px`);
+      dialog.style.setProperty("--room", `${Math.floor(viewport.height - 24)}px`);
+      return;
+    }
+    dialog.style.setProperty("--room", `${Math.floor(viewport.offsetTop + viewport.height - dialog.getBoundingClientRect().top - 8)}px`);
   };
 
   function finish(): void {

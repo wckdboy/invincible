@@ -160,10 +160,10 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
       if (location.hash === hash) render();
       else location.hash = hash;
     },
-    palette: (query, from) => {
+    palette: (query, from, at) => {
       // Your chats and projects, so the palette can find them by name.
       chatsForPalette(base.api, { chat: can("chat"), read: can("mind:read") });
-      openPalette(paletteSource, query, from);
+      openPalette(paletteSource, query, from, at);
     },
   };
 
