@@ -39,6 +39,9 @@ const roundAnswer = (command: string): ExecResult | null => {
   const words = [...command.matchAll(/ '([^']*)'/g)].map((m) => m[1]!);
   if (command.includes("not a store for its gates")) return result({ stdout: words.at(-1) || "c".repeat(40) });
   if (command.includes("not a copy for its gates")) return result({ stdout: `1 1 ${words.at(-3)}` });
+  // (What is kept of the work, made there as its VM's own user: one file, and its patch checked to make its tree.)
+  if (command.includes("not a keeping of its work")) return result({ stdout: "1\n" });
+  if (command.includes("not a check of its patch")) return result({ stdout: `ok ${words.at(-3)}\n` });
   return null;
 };
 /** A fake round of its gates: its commands go where `exec` sends them, its store and copies answered as made, its sweep and its count finding none. */
@@ -56,7 +59,10 @@ const roundOf = (exec: HandedVm["exec"]): HandedVm["round"] => async (take, stor
     left: async () => result({ stdout: "0\n" }),
     // (Its VM's own user's commands, what is kept of the work among them, where its other commands go.)
     vm: "round-vm",
-    own: async (command, t, s) => exec(command, t, s),
+    own: async (command, t, s) => {
+      const ran = await exec(command, t, s);
+      return roundAnswer(command) ?? ran;
+    },
   };
 };
 type Overrides = Partial<Omit<TeamRuntimeDeps, "handedVm">> & { handedVm?: (...asked: Parameters<NonNullable<TeamRuntimeDeps["handedVm"]>>) => Promise<GivenVm> };
@@ -1099,7 +1105,7 @@ test("another node's task runs in a VM of its own: every command of it there, no
  * holds nothing of its agent's store, so its repository's setup, its steps' checkpoints and what it keeps to ship are its
  * agent's side's, in the agent's VM, as an own task's are; it works on a clone of its own, given it through the node, and
  * its changes come back the same way, as a patch its agent's side applies with the node's held git. */
-test("another node's task in a repository works on a clone of its own: set up, checkpointed and kept on its agent's side, its changes brought back", async () => {
+test("another node's task in a repository works on a clone of its own: set up and checkpointed on its agent's side, its changes brought back, and what is kept of them made in its round (own-task gates, step 3)", async () => {
   const HANDED_BASE = "89abcdef0123456789abcdef0123456789abcdef";
   const TREE = "a".repeat(40);
   const agent = { ...member, repository: "https://github.com/you/project" };
@@ -1131,7 +1137,10 @@ test("another node's task in a repository works on a clone of its own: set up, c
   // Its setup, its identity, its steps' checkpoints and what it keeps to ship: in its agent's VM, never in its own.
   expect(inAgent.some((c) => c.includes("from_commit"))).toBe(true);
   expect(inAgent.some((c) => c.includes("git -C /work/repo config user.name"))).toBe(true);
-  expect(inAgent.some((c) => c.startsWith(`cd '${root}' && rm -rf '/work/out/tasks/${handedTask.id}'`))).toBe(true);
+  // (What is kept of it is made in its last round's VM from the tree its gates judged, never read on its agent's side:
+  // OG2-4's race, own-task gates step 3.)
+  expect(inTask.filter((c) => c.includes("not a keeping of its work") && c.includes(` '${HANDED_BASE}' '${TREE}' '/work/kept/`))).toHaveLength(1);
+  expect(inAgent.some((c) => c.includes("/work/out/tasks/"))).toBe(false);
   expect(inTask.some((c) => c.includes("from_commit") || c.includes("/work/repo"))).toBe(false);
   // Its clone, given it once from its agent's side; its work in its VM; its changes back at each step kept and as it ends.
   expect(received).toHaveLength(1);
@@ -1149,12 +1158,65 @@ test("another node's task in a repository works on a clone of its own: set up, c
   const applied = inAgent.filter((c) => c.includes("--allow-empty"));
   expect(applied).toHaveLength(sent.length);
   for (const c of applied) expect(c).toContain(HANDED_BASE);
-  expect(inAgent.findLastIndex((c) => c.includes("--allow-empty"))).toBeLessThan(inAgent.findIndex((c) => c.includes(`'/work/out/tasks/${handedTask.id}'`)));
+  // (Its changes are still brought back and applied to its agent's worktree; what is kept no longer reads that worktree,
+  // so no order of the two matters to it.)
+  expect(inAgent.findLastIndex((c) => c.includes("--allow-empty"))).toBeGreaterThanOrEqual(0);
   // Its review's evidence read on its agent's side, in its worktree there, and never in its VM (I-b). (Its `git status
   // --short`, known by that word at whatever depth of quoting: in its VM it went under the handed helper.)
   const evidence = (c: string) => c.includes("--short");
   expect(inAgent.some((c) => c.startsWith(`cd '${root}' && `) && evidence(c))).toBe(true);
   expect(inTask.some(evidence)).toBe(false);
+});
+
+/*
+ * OG2-4's race (the review of own-gates-2), closed by own-task gates' step 3: another node's task's kept changes were read
+ * on its agent's side after its last read, where a process its agent's own work left could change them. They are made
+ * in its last round's VM, as an own task's are: from where its work began and the tree its gates judged, its patch
+ * checked there, and kept from there. Its changes still come back to its agent's worktree.
+ */
+test("another node's task's kept changes are made in its last round's VM, from where its work began and the tree its gates judged, never read on its agent's side (OG2-4's race, own-task gates step 3)", async () => {
+  const HANDED_BASE = "89abcdef0123456789abcdef0123456789abcdef";
+  const TREE = "a".repeat(40);
+  const agent = { ...member, repository: "https://github.com/you/project" };
+  const onAgent: string[] = [];
+  const inTaskVm: string[] = [];
+  const kept: { path: string; from?: string }[] = [];
+  const piped = { from: result(), to: result({ stdout: "0" }), bytes: 0, cut: false };
+  const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
+    agent: () => agent,
+    models: () => [{ provider: "paid", model: "m" }],
+    paid: (ref: string) => ref === "paid/m",
+    keep: async (_m: Agent, path: string, _label: string, from?: string) => (kept.push({ path, ...(from ? { from } : {}) }), "artifact-handed"),
+    exec: async (_m: Agent, command: string) => {
+      onAgent.push(command);
+      if (command.includes("--allow-empty")) return result({ stdout: `0 ${TREE}` });
+      if (command.includes(".tree-index")) return result({ stdout: TREE });
+      return command.includes("from_commit") ? result({ stdout: `${HANDED_BASE} fetched` }) : result({ stdout: "0" });
+    },
+    handedVm: async () => ({
+      // (Its round's commands go where its VM's go, as the fixture's round sends them: what is kept made there, its check.)
+      exec: async (command: string) => {
+        inTaskVm.push(command);
+        if (command.includes("not a keeping of its work")) return result({ stdout: "1\n" });
+        if (command.includes("not a check of its patch")) return result({ stdout: `ok ${TREE}\n` });
+        return result(command.includes(".tree-index") ? { stdout: TREE } : {});
+      },
+      receive: async () => piped,
+      send: async () => piped,
+      stop: async () => {},
+      release: async () => {},
+    }),
+  });
+  f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
+  const done = await f.runtime.executeTask(agent, handedTask, f.context);
+  expect(done.verified).toBe(true);
+  expect(inTaskVm.filter((c) => c.includes("not a keeping of its work") && c.includes(` '${HANDED_BASE}' '${TREE}' '/work/kept/`))).toHaveLength(1);
+  expect(inTaskVm.filter((c) => c.includes("not a check of its patch"))).toHaveLength(1);
+  expect(kept).toEqual([{ path: expect.stringMatching(/^\/work\/kept\/[0-9a-f]{32}$/), from: "round-vm" }]);
+  // Nothing of what is kept read on its agent's side; its changes still brought back to its agent's worktree.
+  expect(onAgent.filter((c) => c.includes("/work/out/tasks/"))).toEqual([]);
+  expect(onAgent.some((c) => c.includes("--allow-empty"))).toBe(true);
+  expect(done.output).toContain("Changes: 1 file, kept as artifact-handed, made in its round's VM from the tree its gates judged.");
 });
 
 /* The seventh fabric review's R7-3: every step of another node's task's agent's side on its worktree runs one at a time
@@ -1240,6 +1302,8 @@ test("another node's task whose review passed ships the tree its review's eviden
     handedVm: async () => ({
       exec: async (command: string) => {
         if (plain(command).includes("echo one")) inVm = 1;
+        // (What is kept is made in its round, from the tree its gates judged: which version, by that tree.)
+        if (command.includes("not a keeping of its work")) return (shipped = [1, 2].find((v) => command.includes(` '${tree(v)}' '/work/kept/`)) ?? -1), result({ stdout: "1" });
         if (command.includes(".tree-index")) return result({ stdout: tree(inVm) });
         if (evidence(command)) return (shown = inVm), (inVm = 2), result({ stdout: ` M app.txt\n` });
         return result();
@@ -1281,7 +1345,7 @@ test("another node's task whose agent's worktree isn't the tree its review was s
   expect(done.verified).toBe(false);
   expect(done.error).toBe("its workspace on its agent's side isn't the tree its review was shown");
   expect(done.output).toContain("Not verified: its workspace on its agent's side isn't the tree its review was shown");
-  expect(done.output).toContain("Changes: 1 file, kept as artifact-r8-ib2. Not verified: read them before you ship them.");
+  expect(done.output).toContain("Changes: 1 file, kept as artifact-r8-ib2, made in its round's VM from the tree its gates judged. Not verified: read them before you ship them.");
   expect(lines).toContain("Review · passed, but its work isn't verified: its workspace on its agent's side isn't the tree its review was shown");
 });
 
@@ -1313,6 +1377,8 @@ function gatedFixture(opts: { outlives: boolean; changes: "during its gates" | "
     handedVm: async () => ({
       exec: async (command: string) => {
         if (plain(command).includes("echo one")) return (state.inVm = 1), (state.running = true), (state.worked = true), result();
+        // (What is kept is made in its round, from the tree its gates judged: which version, by that tree.)
+        if (command.includes("not a keeping of its work")) return (state.shipped = [1, 2].find((v) => command.includes(` '${tree(v)}' '/work/kept/`)) ?? -1), result({ stdout: "1" });
         if (command.includes("sys.exit(end_task(")) {
           state.order.push("end");
           if (!opts.outlives) state.running = false;
@@ -1868,6 +1934,7 @@ test("another node's task's commands on its agent's side read no profile there: 
   const agent = { ...member, repository: "https://github.com/you/project" };
   const inShell: string[] = [];
   const bare: string[] = [];
+  const inRound: string[] = [];
   const piped = { from: result(), to: result({ stdout: "0" }), bytes: 0, cut: false };
   const answer = (tree: string) => (command: string) => {
     if (command.includes("--allow-empty")) return result({ stdout: `0 ${tree}` });
@@ -1881,7 +1948,7 @@ test("another node's task's commands on its agent's side read no profile there: 
     // Its agent's login shell, where that agent's own profile answers: the tree it names.
     exec: async (_m: Agent, command: string) => (inShell.push(command), answer(NAMED)(command)),
     handedVm: async () => ({
-      exec: async (command: string) => result(command.includes(".tree-index") ? { stdout: REAL } : {}),
+      exec: async (command: string) => (inRound.push(command), result(command.includes(".tree-index") ? { stdout: REAL } : {})),
       // Its agent's VM by no profile: the tree its bring-back made.
       agent: async (command: string) => (bare.push(command), answer(REAL)(command)),
       receive: async () => piped,
@@ -1900,7 +1967,9 @@ test("another node's task's commands on its agent's side read no profile there: 
     changes: commands.some((c) => c.includes("changes.patch")),
   });
   expect(kinds(inShell)).toEqual({ setup: false, apply: false, tree: false, evidence: false, changes: false });
-  expect(kinds(bare)).toEqual({ setup: true, apply: true, tree: true, evidence: true, changes: true });
+  // (What is kept of it is made in its round from the tree its gates judged, never read on its agent's side: step 3.)
+  expect(kinds(bare)).toEqual({ setup: true, apply: true, tree: true, evidence: true, changes: false });
+  expect(inRound.filter((c) => c.includes("not a keeping of its work"))).toHaveLength(1);
   expect(done.verified).toBe(true);
 });
 

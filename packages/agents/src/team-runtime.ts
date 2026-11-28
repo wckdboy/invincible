@@ -1908,9 +1908,13 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         // every step of its agent's side before it, one at a time: R7-3. One whose review passed on a tree brought back for
         // it isn't brought back again: what is read is what that review was shown, I-b.)
         const back = own && passed && shown && "tree" in shown ? shown : await serially(bringBack);
+        // (Another node's task's too, once a round judged its tree: never read on its agent's side, where a process its
+        // agent's own work left could change them after its last read. OG2-4's race, own-task gates step 3.)
         const made = "why" in back
           ? { exitCode: -1, stdout: "", stderr: `its changes couldn't be brought back from its VM: ${back.why}` }
-          : own
+          : own && round
+            ? await serially(madeInRound)
+            : own
             ? await serially(() => inRepo(`cd ${quote(root)} && ${changesCommand(out, base)}`, 300, ctx.signal)).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }))
             : rounds && round
               ? await serially(madeInRound)
