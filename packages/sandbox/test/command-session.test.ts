@@ -54,6 +54,11 @@ const real = (max = 1024 * 1024, o: { idleMs?: number } = {}) => {
   sessions.push(session);
   return { session, stopped };
 };
+/** Whether this process may trace any process (CAP_SYS_PTRACE, bit 19 of its effective set): from it, no seal is seen. */
+const tracesAny = (): boolean => {
+  const caps = /^CapEff:\s*([0-9a-f]+)$/m.exec(readFileSync("/proc/self/status", "utf8"))?.[1];
+  return caps !== undefined && (BigInt(`0x${caps}`) & (1n << 19n)) !== 0n;
+};
 /** A process that answers as a test says, for what a runner never would. */
 function standIn() {
   const sent: string[] = [];
@@ -328,9 +333,19 @@ describe("through the real reader (spawnSession): what the VM says can't hold th
   });
 
   test.skipIf(process.platform !== "linux" || !Bun.which("python3"))("on Linux its runner seals itself: no command it runs opens its fds, its channel among them", async () => {
-    const { session } = real();
+    if (tracesAny()) return void console.warn("command-session.test.ts: SKIPPED, unverified: this test may trace any process (CAP_SYS_PTRACE), so no seal can be seen from it");
+    // Its stdout a pipe, as docker exec gives it. (Bun's own is a socket, which /proc/<pid>/fd opens for no one, sealed or
+    // not: through that alone, this test passed for a runner that never sealed itself.)
+    const session = new CommandSession(() => spawnSession("sh")(["-c", '"$@" | cat', "sh", "python3", "-I", "-c", RUNNER, String(1024 * 1024)]), (pid) => {
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch {
+        /* gone */
+      }
+    });
+    sessions.push(session);
     const tried = await session.run(["bash", "-c", 'echo forged > /proc/$PPID/fd/1 && echo "opened" || echo "refused"'], 30);
-    expect(tried.stdout.trim().split("\n").at(-1)).toBe("refused");
+    expect([tried.stdout.trim().split("\n").at(-1), tried.stderr.includes("Permission denied")]).toEqual(["refused", true]);
     expect(session.ended).toBe(null);
   });
 });
