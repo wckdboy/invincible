@@ -1,6 +1,7 @@
 import { ApiError, apiFor, provenWhoami, setUnauthorizedHandler } from "./api.ts";
 import { errorMessage } from "./context.ts";
 import { type BrowserIdentity, createIdentity, KeyStoreUnavailable, loadIdentity } from "./identity.ts";
+import { macApp } from "./lib/mac-app.ts";
 import { syncThemeColor } from "./prefs.ts";
 import { renderClockSkew, renderInsecure, renderKeyStoreUnavailable, renderNotYourNode, renderPairFailed, renderRevoked, renderUnreachable, renderWelcome } from "./screens.ts";
 import { openLink } from "./live.ts";
@@ -56,7 +57,8 @@ if (location.pathname === "/" && isShare(location.search)) history.replaceState(
 
 async function boot(): Promise<void> {
   const root = document.getElementById("app")!;
-  if (!isSecureContext || !crypto?.subtle) {
+  // (In the Mac app the app signs, so WebCrypto isn't needed: lib/mac-app.ts.)
+  if ((!isSecureContext || !crypto?.subtle) && !macApp()) {
     renderInsecure(root);
     return;
   }
