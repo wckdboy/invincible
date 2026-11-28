@@ -2729,11 +2729,17 @@ export class SandboxHost {
    * writable mount, and no network: its one way out is the node's proxy to the registry (registry-proxy.ts), on a socket
    * of this fill's own, open while it runs. Removed as it ends (and at its deadline). Exit 0: what bun.lock names of the
    * registry's is in the cache; else why not. A Linux host's alone.
+   *
+   * For an agent's own task's round (`own`; own-task gates, step 2), `of` is that agent's own VM, whose image the filler
+   * is made from, as a handed task's VM's is.
    */
-  async fillCache(of: string, manifests: Uint8Array, timeoutSec = 600): Promise<ExecResult> {
+  async fillCache(of: string, manifests: Uint8Array, timeoutSec = 600, own?: { task: string }): Promise<ExecResult> {
     if (this.apple || !this.opts.installCache) throw new SandboxError("this node has no install cache to fill", 424);
     const view = await this.get(of);
-    if (!view || !view.task) throw new SandboxError("a cache is filled for another node's task's VM on this host, and that one is not here", 404);
+    if (own) {
+      if (!view || view.ephemeral || view.task || view.gate || view.seat || !view.run.startsWith("arm.team.")) throw new SandboxError("a cache is filled for an agent's own task's round beside that agent's own VM on this host, and that one is not here", 404);
+    } else if (!view || !view.task) throw new SandboxError("a cache is filled for another node's task's VM on this host, and that one is not here", 404);
+    const task = own?.task ?? view.task!;
     const cache = this.cacheFolder();
     const root = process.getuid?.() === 0;
     const user = process.getuid?.() ? `${process.getuid!()}:${process.getgid!()}` : `${FILLER_UID}:${FILLER_UID}`;
@@ -2765,7 +2771,7 @@ export class SandboxHost {
       proxy = null;
       const said = late ? `its fill ran out of its ${timeoutSec} s` : redact(err.text.trim()).slice(-600);
       const refused = counts.refused ? `, ${counts.refused} asked of anything else and refused (the first: ${JSON.stringify(counts.first[0] ?? "")})` : "";
-      this.opts.ledger({ class: "modify", resource: "sandbox.install-cache", target: name, verdict: "allow", run: view.run, detail: `the install cache filled for another node's task ${view.task}, from ${view.image}: exit ${late ? 137 : code}; its way out: ${counts.tunnels} tunnels to ${REGISTRY.host}:${REGISTRY.port}${refused}` });
+      this.opts.ledger({ class: "modify", resource: "sandbox.install-cache", target: name, verdict: "allow", run: view.run, detail: `the install cache filled for ${own ? "an agent's own task" : "another node's task"} ${task}, from ${view.image}: exit ${late ? 137 : code}; its way out: ${counts.tunnels} tunnels to ${REGISTRY.host}:${REGISTRY.port}${refused}` });
       return { exitCode: late ? 137 : code, stdout: out.text, stderr: said, durationMs: Math.round(performance.now() - started), truncated: out.truncated || err.truncated };
     } finally {
       proxy?.close();

@@ -1,4 +1,4 @@
-import { agentCleanupCommand, FOLLOW_SECONDS, followArgv, HANDED_CHANGES_BYTES, type FollowedRun, type HandedRound, type HandedVm } from "@invincible/agents";
+import { agentCleanupCommand, FOLLOW_SECONDS, followArgv, HANDED_CHANGES_BYTES, type FollowedRun, type HandedRound, type HandedVm, type OwnRounds } from "@invincible/agents";
 import { redact } from "@invincible/core";
 import type { SandboxHost } from "@invincible/sandbox";
 
@@ -37,7 +37,7 @@ const shell = (command: string): string[] => ["bash", "--noprofile", "--norc", "
  * task's VM (its tree's bun.lock, a gzipped tar, as base64), given as it is to the node's filler, which unpacks and checks
  * it itself. Null when there is none (the tree has no bun.lock).
  */
-async function filled(host: Host, vm: string, fill: string): Promise<HandedRound["cache"]> {
+async function filled(host: Host, vm: string, fill: string, own?: { task: string }): Promise<HandedRound["cache"]> {
   const began = Date.now();
   const said = (r: { stderr: string; stdout: string }) => redact(r.stderr || r.stdout).trim().split("\n").at(-1)?.slice(0, 300) || "no reason given";
   const read = await host.exec(vm, shell(fill), 120).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message, durationMs: 0, truncated: false }));
@@ -45,7 +45,7 @@ async function filled(host: Host, vm: string, fill: string): Promise<HandedRound
   const text = read.stdout.trim();
   if (!text) return null;
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return { filled: false, said: "its manifests couldn't be read", ms: Date.now() - began };
-  const ran = await host.fillCache(vm, Buffer.from(text, "base64"), 600).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message, durationMs: 0, truncated: false }));
+  const ran = await host.fillCache(vm, Buffer.from(text, "base64"), 600, own).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message, durationMs: 0, truncated: false }));
   return { filled: ran.exitCode === 0, said: ran.exitCode === 0 ? "" : said(ran), ms: Date.now() - began };
 }
 
@@ -58,6 +58,12 @@ export interface TaskVmAsk {
   task: string;
   providers: readonly string[];
   models: readonly string[];
+}
+
+/** What an agent's own task's rounds are asked for (own-task gates, step 2): the agent's own VM on this node, and the task. */
+export interface OwnRoundsAsk {
+  vm: string;
+  task: string;
 }
 
 export class TaskVms {
@@ -115,13 +121,8 @@ export class TaskVms {
     // (Its work's own signal: a task that ends while its VM waits for room has none made.)
     const vm = (await host.createTaskVm({ task: ask.task, beside: ask.vm, run, providers: ask.providers, models: ask.models, ttlMinutes: TASK_VM_MINUTES }, signal)).id;
     let released = false;
-    /** The VM of its gates' round under way: the next round's, and the task's end, remove it. */
-    let gating: string | null = null;
-    const endRound = async () => {
-      const was = gating;
-      gating = null;
-      if (was) await this.remove(host, was, run);
-    };
+    // (Its gates' rounds, each in a VM of its own beside it: the next round's, and the task's end, remove the one before.)
+    const { round, endRound } = this.roundsOf(host, { vm, task: ask.task, beside: ask.vm, run }, () => released);
     // When its work's signal ends (its hand-off revoked: your brake), its lease ends and its VM goes at once, and the
     // command in flight with it: none keeps model access until it returns. The fifth fabric review's I-1.
     const brake = () => {
@@ -148,37 +149,7 @@ export class TaskVms {
       // (execArgs, VM_GATES). After each, every process of its user is ended there from an exec of its own (sweepGates),
       // which decides nothing, and what of that user is still alive is counted as the VM's own user (gateLeft): anything,
       // and the round ends (team-runtime.ts).
-      round: async (take, store, fill, timeoutSec, signal): Promise<HandedRound> => {
-        if (signal.aborted) throw new Error("its work has stopped");
-        await endRound();
-        // Its install cache filled first, from the tree's bun.lock alone, as the round's VM mounts it as it is made.
-        const cache = fill && host.hasInstallCache() ? await filled(host, vm, fill) : null;
-        if (signal.aborted) throw new Error("its work has stopped");
-        const gate = (await host.createGateVm({ task: ask.task, of: vm, beside: ask.vm, run, ttlMinutes: TASK_VM_MINUTES }, signal)).id;
-        gating = gate;
-        // (A task that ended while it was made has it removed now: its end removed the round it knew of.)
-        if (signal.aborted || released) {
-          await endRound();
-          throw new Error("its work has stopped");
-        }
-        const taken = await host.pipe({ id: vm, cmd: shell(take) }, { id: gate, cmd: shell(store) }, { timeoutSec, maxBytes: Number.POSITIVE_INFINITY });
-        return {
-          taken,
-          cache,
-          gates: async (command, timeoutSec, signal, uid) => {
-            if (signal.aborted || gating !== gate) throw new Error("its work has stopped");
-            return host.exec(gate, shell(command), timeoutSec, undefined, uid);
-          },
-          sweep: async (signal, uid) => {
-            if (signal.aborted || gating !== gate) throw new Error("its work has stopped");
-            return host.sweepGates(gate, uid);
-          },
-          left: async (signal, uid) => {
-            if (signal.aborted || gating !== gate) throw new Error("its work has stopped");
-            return host.gateLeft(gate, uid);
-          },
-        };
-      },
+      round,
       follow: async (offset, signal): Promise<FollowedRun> => {
         if (signal.aborted) throw new Error("its work has stopped");
         // (Only the fixed script, from where it is asked to start, as the follow route runs it.)
@@ -208,6 +179,86 @@ export class TaskVms {
         // (Its VM goes, and with it everything the task started there: its stop first, so its coding tool ends as it would.)
         await stopped().catch(() => {});
         await this.remove(host, vm, run);
+      },
+    };
+  }
+
+  /**
+   * A task's rounds of gates, each in a VM of its own: another node's task's beside its task's VM, given its tree from
+   * there; or an agent's own task's (`own`) beside the agent's own VM, given its tree from there. Each round is made new,
+   * the one before it gone first; `endRound` removes the one under way. `stopped`: the task has ended, and a round made
+   * meanwhile goes at once.
+   */
+  private roundsOf(host: Host, from: { vm: string; task: string; beside: string; run: string; own?: true }, stopped: () => boolean) {
+    const { vm, run } = from;
+    /** The VM of its gates' round under way: the next round's, and the task's end, remove it. */
+    let gating: string | null = null;
+    const endRound = async () => {
+      const was = gating;
+      gating = null;
+      if (was) await this.remove(host, was, run);
+    };
+    const round = async (take: string, store: string, fill: string, timeoutSec: number, signal: AbortSignal): Promise<HandedRound> => {
+      if (signal.aborted) throw new Error("its work has stopped");
+      await endRound();
+      // Its install cache filled first, from the tree's bun.lock alone, as the round's VM mounts it as it is made.
+      const cache = fill && host.hasInstallCache() ? await filled(host, vm, fill, from.own ? { task: from.task } : undefined) : null;
+      if (signal.aborted) throw new Error("its work has stopped");
+      const gate = (await host.createGateVm({ task: from.task, of: vm, beside: from.beside, run, ttlMinutes: TASK_VM_MINUTES, ...(from.own ? { own: true } : {}) }, signal)).id;
+      gating = gate;
+      // (A task that ended while it was made has it removed now: its end removed the round it knew of.)
+      if (signal.aborted || stopped()) {
+        await endRound();
+        throw new Error("its work has stopped");
+      }
+      const taken = await host.pipe({ id: vm, cmd: shell(take) }, { id: gate, cmd: shell(store) }, { timeoutSec, maxBytes: Number.POSITIVE_INFINITY });
+      return {
+        taken,
+        cache,
+        gates: async (command, timeoutSec, signal, uid) => {
+          if (signal.aborted || gating !== gate) throw new Error("its work has stopped");
+          return host.exec(gate, shell(command), timeoutSec, undefined, uid);
+        },
+        sweep: async (signal, uid) => {
+          if (signal.aborted || gating !== gate) throw new Error("its work has stopped");
+          return host.sweepGates(gate, uid);
+        },
+        left: async (signal, uid) => {
+          if (signal.aborted || gating !== gate) throw new Error("its work has stopped");
+          return host.gateLeft(gate, uid);
+        },
+      };
+    };
+    return { round, endRound };
+  }
+
+  /**
+   * An agent's own task's rounds of gates (own-task gates, step 2): as another node's task's, each in a VM of its own
+   * made beside the agent's own VM (host.createGateVm, `own`), from its image, with no network and no lease, given the
+   * task's tree as `take` prints it in the agent's VM, its install cache filled from there. Its last round goes as it is
+   * released, or at once when its work's signal ends. Nothing of the agent's VM is changed.
+   */
+  async rounds(ask: OwnRoundsAsk, signal: AbortSignal): Promise<OwnRounds> {
+    if (signal.aborted) throw new Error("its work has stopped");
+    const host = this.opts.host();
+    if (!host) throw new Error("this node has no VMs for a task's gates");
+    // (What an earlier process of this node left first: a round's VM is labelled with its task, as a task's VM is.)
+    await this.sweep().catch((error: Error) => this.opts.log?.(`tasks' VMs: ${redact(String(error?.message ?? error)).slice(0, 200)}`));
+    for (const [id, run] of [...this.lingering]) await this.remove(host, id, run);
+    let ended = false;
+    const { round, endRound } = this.roundsOf(host, { vm: ask.vm, task: ask.task, beside: ask.vm, run: `own.${ask.task}`, own: true }, () => ended);
+    const brake = () => {
+      ended = true;
+      void endRound();
+    };
+    if (signal.aborted) brake();
+    else signal.addEventListener("abort", brake, { once: true });
+    return {
+      round,
+      release: async () => {
+        signal.removeEventListener("abort", brake);
+        ended = true;
+        await endRound();
       },
     };
   }

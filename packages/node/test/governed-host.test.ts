@@ -24,7 +24,7 @@ import { ContainerVolumes, KEEPERS, LABEL } from "@invincible/sandbox";
 const capacity = (over: Partial<NodeCapacity> = {}): NodeCapacity => ({ cores: 8, memoryGb: 16, sandboxes: 2, modelCalls: 2, strength: 8, speed: 1, measured: true, reasons: [], ...over });
 const request = (over: Partial<CreateInput> = {}): CreateInput => ({ network: "isolated", cpus: 4, memoryGb: 8, ttlMinutes: 60, persistent: false, ...over });
 
-function host(over: { capacity?: () => NodeCapacity; microVMs?: boolean; maxWaitMs?: number; now?: () => number; spawnTerminal?: SpawnTerminal; spawnFrames?: SpawnFrames; layout2?: boolean; gateUsers?: string } = {}) {
+function host(over: { capacity?: () => NodeCapacity; microVMs?: boolean; maxWaitMs?: number; now?: () => number; spawnTerminal?: SpawnTerminal; spawnFrames?: SpawnFrames; layout2?: boolean; gateUsers?: string; installCache?: string } = {}) {
   const docker = fakeDocker(over.layout2 ? { engine: "27.3.1" } : {});
   /** Every call the host made of Docker, as it made it. */
   const calls: string[][] = [];
@@ -45,6 +45,7 @@ function host(over: { capacity?: () => NodeCapacity; microVMs?: boolean; maxWait
       },
       microVMs: over.microVMs ?? false,
       ...(over.gateUsers ? { gateUsers: over.gateUsers } : {}),
+      ...(over.installCache ? { installCache: over.installCache } : {}),
       ...(over.layout2 ? { layout2: true } : {}),
       ...(over.spawnTerminal ? { spawnTerminal: over.spawnTerminal } : {}),
       ...(over.spawnFrames ? { spawnFrames: over.spawnFrames } : {}),
@@ -131,6 +132,15 @@ describe("a round of an agent's own task's gates (own-task gates, step 2)", () =
     ] as const) {
       await expect(sandbox.createGateVm({ task: "task-ownownownown", of, beside, own: true, run: "own.task-ownownownown", ttlMinutes: 60 })).rejects.toThrow("a round of an agent's own task's gates is made beside that agent's own VM on this host");
     }
+    // Its install cache is filled from its agent's own VM alone, for its own task's round: never a task's VM's, a
+    // round's or a run's sandbox's (the refusal comes before any filler is started).
+    const cached = host({ layout2: true, installCache: join(mkdtempSync(join(tmpdir(), "own-cache-")), "bun"), capacity: () => capacity({ cores: 32, memoryGb: 64, sandboxes: 6 }) });
+    const mine = await cached.sandbox.create(request({ network: "gateway", persistent: true, run: "arm.team.abcdef0123.ada" }));
+    const theirs = await cached.sandbox.createTaskVm({ task: "task-abcdefghijkl", beside: mine.id, run: "handed.task-abcdefghijkl", providers: [], models: [], ttlMinutes: 60 });
+    const loose = await cached.sandbox.create(request({ run: "q-b" }));
+    for (const of of [theirs.id, loose.id]) await expect(cached.sandbox.fillCache(of, new Uint8Array(), 600, { task: "task-ownownownown" })).rejects.toThrow("a cache is filled for an agent's own task's round beside that agent's own VM on this host");
+    // (And for another node's task, from its task's VM alone, as before.)
+    await expect(cached.sandbox.fillCache(mine.id, new Uint8Array(), 600)).rejects.toThrow("a cache is filled for another node's task's VM on this host");
     // (And a handed task's round is still made beside its task's VM alone.)
     await expect(sandbox.createGateVm({ task: "task-abcdefghijkl", of: agent.id, beside: agent.id, run: "handed.task-abcdefghijkl", ttlMinutes: 60 })).rejects.toThrow("beside that task's own VM");
   });

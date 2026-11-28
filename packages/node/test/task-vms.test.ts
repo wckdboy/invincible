@@ -20,7 +20,7 @@ function host(options: { left?: string[]; failRemove?: string; failTimes?: numbe
   for (const id of options.left ?? []) vms.set(id, { createdAt: STARTED - 60_000, run: `handed.task-${id}` });
   const asked: unknown[] = [], ran: { vm: string; cmd: string[]; as?: number }[] = [], removed: string[] = [];
   /** Each round's VM as it was asked for, each sweep of one, and each fill of the install cache. */
-  const rounds: unknown[] = [], swept: { vm: string; uid: number }[] = [], counted: { vm: string; uid: number }[] = [], filled: { vm: string; manifests: string }[] = [];
+  const rounds: unknown[] = [], swept: { vm: string; uid: number }[] = [], counted: { vm: string; uid: number }[] = [], filled: { vm: string; manifests: string; own?: { task: string } }[] = [];
   /** Each pipe between two VMs, as the host was asked for it: from which VM's command to which. */
   const piped: { from: { id: string; cmd: string[] }; to: { id: string; cmd: string[] }; maxBytes: number }[] = [];
   /** Each step of a removal, in order: a lease ended, a VM removed. */
@@ -59,8 +59,8 @@ function host(options: { left?: string[]; failRemove?: string; failTimes?: numbe
       return done("0\n");
     },
     hasInstallCache: () => !!options.cache,
-    fillCache: async (vm: string, manifests: Uint8Array) => {
-      filled.push({ vm, manifests: Buffer.from(manifests).toString() });
+    fillCache: async (vm: string, manifests: Uint8Array, _timeoutSec?: number, own?: { task: string }) => {
+      filled.push({ vm, manifests: Buffer.from(manifests).toString(), ...(own ? { own } : {}) });
       return options.cache === "fails" ? { ...done(), exitCode: 1, stderr: "its bun.lock names x@github:y/z, which isn't the default registry's, so nothing is filled" } : done();
     },
     // (A command that takes `slow` ms, as one in flight does: it returns then, whatever became of its VM meanwhile.)
@@ -155,6 +155,47 @@ describe("another node's task's VM, on this node", () => {
     // The task's end takes the round's VM with it.
     await vm.release();
     expect(h.removed).toEqual(["gate-2", "gate-3", "vm-1"]);
+  });
+
+  /*
+   * Own-task gates, step 2: an agent's own task's gates get rounds of their own, as another node's task's do, each in a VM
+   * of its own made beside the agent's own VM, its tree from the agent's VM through this host.
+   */
+  test("an agent's own task's rounds, each in a VM of its own beside the agent's: given its tree from the agent's VM through this host, its cache filled from there, gone with the next round and as it ends (own-task gates, step 2)", async () => {
+    const live = new AbortController().signal;
+    const gz = Buffer.from("gzipped manifests").toString("base64");
+    const h = host({ cache: "fills", manifests: gz });
+    const vms = new TaskVms({ host: () => h.fake as never, now: () => STARTED });
+    const rounds = await vms.rounds({ vm: "agent-vm", task: "task-ownownownown" }, live);
+    const first = await rounds.round("take-the-tree", "keep-the-tree", "read-the-manifests", 900, live);
+    // Its cache filled first, from what the agent's VM prints, for its own task's round; then its VM, beside the agent's.
+    expect(h.filled).toEqual([{ vm: "agent-vm", manifests: "gzipped manifests", own: { task: "task-ownownownown" } }]);
+    expect(first.cache).toMatchObject({ filled: true, said: "" });
+    expect(h.rounds).toEqual([{ task: "task-ownownownown", of: "agent-vm", beside: "agent-vm", own: true, run: "own.task-ownownownown", ttlMinutes: TASK_VM_MINUTES }]);
+    // Its tree from the agent's VM to the round's, through this host, by no profile on either side.
+    expect(h.piped).toEqual([{ from: { id: "agent-vm", cmd: ["bash", "--noprofile", "--norc", "-c", "take-the-tree"] }, to: { id: "gate-1", cmd: ["bash", "--noprofile", "--norc", "-c", "keep-the-tree"] }, maxBytes: Number.POSITIVE_INFINITY }]);
+    // Its gates there as their own users, swept and counted there.
+    await first.gates("test -f x", 30, live, 61001);
+    expect(h.ran.at(-1)).toEqual({ vm: "gate-1", cmd: ["bash", "--noprofile", "--norc", "-c", "test -f x"], as: 61001 });
+    await first.sweep(live, 61001);
+    await first.left(live, 61001);
+    expect([h.swept, h.counted]).toEqual([[{ vm: "gate-1", uid: 61001 }], [{ vm: "gate-1", uid: 61001 }]]);
+    // The next round's VM takes its place: the first is gone, and what is asked of it is refused.
+    const second = await rounds.round("take-the-tree", "keep-the-tree", "", 900, live);
+    expect(h.removed).toEqual(["gate-1"]);
+    await expect(first.gates("test -f x", 30, live, 61002)).rejects.toThrow("its work has stopped");
+    await second.sweep(live, 61001);
+    // Its end takes its last round with it, and never the agent's own VM.
+    await rounds.release();
+    expect(h.removed).toEqual(["gate-1", "gate-2"]);
+    await expect(second.gates("test -f x", 30, live, 61002)).rejects.toThrow("its work has stopped");
+    // (Ended by its work's signal: its round goes at once.)
+    const ending = new AbortController();
+    const third = await (await vms.rounds({ vm: "agent-vm", task: "task-ownownownown" }, ending.signal)).round("take", "keep", "", 900, ending.signal);
+    ending.abort();
+    await Bun.sleep(5);
+    expect(h.removed).toEqual(["gate-1", "gate-2", "gate-3"]);
+    await expect(third.gates("test -f x", 30, live, 61001)).rejects.toThrow("its work has stopped");
   });
 
   test("its install cache is filled before each round's VM is made, from the manifests its task's VM prints, given to the node's filler as they are; none is asked where the tree has none, nor where the node has no cache; one that fails says why", async () => {
