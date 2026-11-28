@@ -21,10 +21,25 @@ const EXCEPTIONS: Record<string, string> = {
   "apps/site/src/lib/facts.ts": "the site's build (astro, under Node) reads the commit it is built from, once; it is never run by a test, a bench or the node, and Bun's lost child is Bun's",
 };
 
-test("nothing calls a synchronous spawn but the exceptions named here, each with why", async () => {
+const CODE = /\.(?:[cm]?[jt]sx?)$/;
+
+/**
+ * The repository's code files: what git tracks, in a checkout; in a deployed tree (scripts/deploy.sh ships
+ * `git archive HEAD`, so no .git), every code file there but installed packages', which is the same set.
+ */
+async function codeFiles(): Promise<string[]> {
   const listed = Bun.spawn(["git", "ls-files", "-z"], { cwd: root, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-  const files = (await new Response(listed.stdout).text()).split("\0").filter((path) => /\.(?:[cm]?[jt]sx?)$/.test(path));
-  expect(await listed.exited).toBe(0);
+  const text = await new Response(listed.stdout).text();
+  if ((await listed.exited) === 0) return text.split("\0").filter((path) => CODE.test(path));
+  const files: string[] = [];
+  for await (const path of new Bun.Glob("**/*").scan({ cwd: root, onlyFiles: true })) {
+    if (CODE.test(path) && !/(?:^|\/)node_modules\//.test(path)) files.push(path);
+  }
+  return files;
+}
+
+test("nothing calls a synchronous spawn but the exceptions named here, each with why", async () => {
+  const files = await codeFiles();
   expect(files.length).toBeGreaterThan(500);
   const found: string[] = [];
   for (const path of files) {
