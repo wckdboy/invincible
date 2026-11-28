@@ -91,12 +91,17 @@ struct NeedsCard: View {
         return agent
     }
 
+    /// Where what needs you opens when it is no one ask (a notification of what needs you, Read, "N more in Needs you"), on
+    /// an iPhone and an iPad alike: your agent's chat, whose ••• lists every ask at once. There is no Needs you screen
+    /// (the lead's word, 28 November 2026).
+    static var place: Place { .primary }
+
     /// Where an approval's link (or its notification) opens it, on an iPhone and an iPad alike: the chat it waits in
-    /// (`chat`), the actions read again first when this one isn't known yet.
+    /// (`chat`), else `place`; the actions read again first when this one isn't known yet.
     static func place(of id: String, in session: Session) async -> Place {
         if !session.waiting.contains(where: { $0.id == id }) { await session.reread(["actions"], force: true) }
         let agent = session.waiting.first { $0.id == id }.flatMap { chat(of: $0, work: session.attended) }
-        return agent.map { .agent($0) } ?? .primary
+        return agent.map { .agent($0) } ?? Self.place
     }
 }
 #endif

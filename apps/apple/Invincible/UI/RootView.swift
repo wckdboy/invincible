@@ -94,7 +94,7 @@ struct PhoneRoot: View {
                 .navigationDestination(for: Place.self) { place in destination(place) }
         }
         // (No Needs you screen on a phone: every ask is in its own chat, and your agent's ••• lists them all at once.)
-        .environment(\.showInbox) { path = [.primary] }
+        .environment(\.showInbox) { path = [NeedsCard.place] }
         .environment(\.showPrimary) { path = [.primary] }
         .environment(\.openPlace) { go($0) }
         .task(id: PushCenter.shared.opened) { await follow() }
@@ -150,7 +150,7 @@ struct PhoneRoot: View {
         PushCenter.shared.opened = nil
         switch opened {
         // What needs you: your agent's chat, whose ••• lists every ask at once.
-        case .inbox: path = [.primary]
+        case .inbox: path = [NeedsCard.place]
         case .settings: path = [.more]
         // The agents: the list, which is them.
         case .overview: path = []
@@ -222,7 +222,8 @@ struct SplitPlaces: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { settingsShown = false } } }
             }
         }
-        .environment(\.showInbox) { place = .inbox }
+        // (No Needs you screen on an iPad either: what needs you is in your agent's chat, as on an iPhone.)
+        .environment(\.showInbox) { place = NeedsCard.place }
         .environment(\.openPlace) { place = $0 }
         .focusedSceneValue(\.placeActions, PlaceActions(newChat: newChat))
         .task(id: PushCenter.shared.opened) { await follow() }
@@ -267,7 +268,8 @@ struct SplitPlaces: View {
         guard let opened = PushCenter.shared.opened else { return }
         PushCenter.shared.opened = nil
         switch opened {
-        case .inbox: place = .inbox
+        // What needs you: your agent's chat, whose ••• lists every ask at once, as on an iPhone.
+        case .inbox: place = NeedsCard.place
         case .settings: settingsShown = true
         // The agents: the sidebar lists them, beside your agent's chat.
         case .overview: place = .primary

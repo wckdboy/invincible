@@ -290,6 +290,11 @@ struct ChatView: View {
             chat.draft = text
             composing = true
         }
+        #if os(iOS)
+        // Its "N more in Needs you": every ask at once, over this chat (the sheet its ••• opens), as NeedsCard's "N more
+        // need you" opens it. Going to your agent's chat (NeedsCard.place) from here would go nowhere: this is it.
+        .environment(\.showInbox) { asks = true }
+        #endif
     }
 }
 
