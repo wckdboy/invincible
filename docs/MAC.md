@@ -18,8 +18,11 @@ This page says what it is and does today. The code cites its sections by name (M
   - **The key stays native.** The page holds no key: this Mac's stays in its Secure Enclave, and the app signs for the
     page (apps/web's `lib/mac-app.ts` asks; `ShellSigning` answers), as docs/SECURITY.md says (the apps):
     - The page is let in only right after the node at the paired address proved itself, a fresh whoami before each
-      load. A node that proves to be another, or whose proof fails, gets no page: the window says so, with Try Again and
-      Forget This Mac.
+      load, a reload included. A node that proves to be another, or whose proof fails, gets no page: the window says so,
+      with Try Again and Forget This Mac. Paired at localhost, the app proves and opens the node at 127.0.0.1.
+    - When the node goes (its stream drops, or a whoami finds nothing), the page signs nothing more; once it is back,
+      the page is let in again, after a fresh proof. The page loads no script after its proof (the terminal's emulator
+      comes as it starts) and registers no service worker.
     - The key signs whoami's proof, and otherwise only a request naming the node this Mac pinned, for that page, made
       within a minute. Never one for another node of your fleet, or for none, and never a word in your name.
     - Only over HTTPS, on this Mac, or at Tailscale's own addresses. Paired at any other plain-HTTP address, the window
