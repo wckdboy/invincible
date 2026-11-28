@@ -187,6 +187,59 @@ struct MacShots {
         main.makeKeyAndOrderFront(nil)
     }
 
+    /// The window when the node at its address isn't this Mac's, and when this Mac is paired at an address nothing
+    /// protects (the security review of 28 November 2026, F1 and F3), each in a window of the test's own, light and dark:
+    /// a node on this Mac's loopback that proves to be another (LocalNode), and a documentation address over plain HTTP,
+    /// which the window opens no page at. No dev node is asked anything, and this Mac's own node is never touched.
+    @Test(.timeLimit(.minutes(5))) func theWindowWhenItsNodeIsntThisMacsOrItsAddressIsntPrivate() async throws {
+        try FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true)
+        let other = try await LocalNode(.b)
+        defer { other.stop() }
+        let tag = "sh.invincible.bot.tests.shots.shell.\(UUID().uuidString)"
+        defer {
+            try? DeviceKey.delete(tag: tag)
+            NSApp.appearance = nil
+        }
+        let key = try DeviceKey.create(tag: tag)
+        func paired(at origin: URL) -> Session {
+            Session(key: key, node: PairedNode(origin: origin, device: key.device, name: "Invincible app on Mac", fleet: "f_shots", nodeName: "mini", fleetName: "homelab", nodeId: other.a))
+        }
+        NSApp.activate()
+        let refused = shellWindow(paired(at: other.origin))
+        try await until(15) { MacApp.shared.web?.state.refused != nil }
+        try await looks(refused, "shell-not-your-node")
+        refused.close()
+        let insecure = shellWindow(paired(at: try #require(URL(string: "http://192.0.2.10:7400"))))
+        try await until(15) { MacApp.shared.web?.state.insecure == true }
+        try await looks(insecure, "shell-insecure-address")
+        insecure.close()
+    }
+
+    /// A window of the test's own holding the main window's root for `session`, as the main window holds it (its least
+    /// size too: without it the window takes the size of what it shows, the refusal's card alone).
+    private func shellWindow(_ session: Session) -> NSWindow {
+        let view = MacWebRoot(mac: MacApp.shared, session: session)
+            .frame(minWidth: 820, minHeight: 560)
+            .tint(.ink)
+            .formStyle(.grouped)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = Primary.name
+        window.contentView = NSHostingView(rootView: view)
+        window.setContentSize(NSSize(width: 1280, height: 800))
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        return window
+    }
+
+    /// `window` pictured light, then dark.
+    private func looks(_ window: NSWindow, _ name: String) async throws {
+        for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            try await Task.sleep(for: .seconds(1.5))
+            try await snap(window, "\(name)-\(look)")
+        }
+    }
+
     /// The page's tallest scroller, at its end (the web app's own: what a wheel would bring).
     static let scrollToEnd = """
         (() => { let best = document.scrollingElement, room = best.scrollHeight - best.clientHeight;
