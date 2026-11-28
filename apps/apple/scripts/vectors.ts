@@ -2402,7 +2402,9 @@ const webBundle = (() => {
     { path: "/app.js", type: "text/javascript; charset=utf-8", bytes: utf8("console.log(\"Hvad så? 🛡️ «the app»\")") },
     { path: "/fonts/geist-regular.woff2", type: "font/woff2", bytes: bytesOf(0, 1, 2, 3, 255, 254) },
   ];
-  const bundle = core.webBundleOf(theNode.id, files);
+  // (When the node built it, ms since 1970: the fifth check's P2.)
+  const built = 1_795_856_400_000;
+  const bundle = core.webBundleOf(theNode.id, files, built);
   const sign = (value: unknown, by = theNode) => core.signWebBundle(value as ReturnType<typeof core.webBundleOf>, (message) => by.sign(message));
   const signed = sign(bundle);
   const changed = (edit: (copy: { files: Record<string, Record<string, unknown>> } & Record<string, unknown>) => void, resign = false) => {
@@ -2415,7 +2417,7 @@ const webBundle = (() => {
     { name: "as the node signed it", signed, pinned: theNode.id, takes: true },
     { name: "another node pinned", signed, pinned: anotherNode.id, takes: false },
     { name: "naming the pinned node, signed by another", signed: sign(bundle, anotherNode), pinned: theNode.id, takes: false },
-    { name: "another node's own", signed: sign(core.webBundleOf(anotherNode.id, files), anotherNode), pinned: theNode.id, takes: false },
+    { name: "another node's own", signed: sign(core.webBundleOf(anotherNode.id, files, built), anotherNode), pinned: theNode.id, takes: false },
     { name: "a file's SHA-256 changed", signed: changed((c) => void (c.files["/app.js"]!.sha256 = core.sha256B64u("not the app"))), pinned: theNode.id, takes: false },
     { name: "a file's type changed", signed: changed((c) => void (c.files["/app.js"]!.type = "text/html; charset=utf-8")), pinned: theNode.id, takes: false },
     { name: "a file added", signed: changed((c) => void (c.files["/evil.js"] = { type: "text/javascript", sha256: core.sha256B64u("evil"), size: 4 })), pinned: theNode.id, takes: false },
@@ -2432,6 +2434,11 @@ const webBundle = (() => {
     { name: "a size below nothing, signed", signed: changed((c) => void (c.files["/app.js"]!.size = -1), true), pinned: theNode.id, takes: false },
     { name: "a size that isn't whole, signed", signed: changed((c) => void (c.files["/app.js"]!.size = 1.5), true), pinned: theNode.id, takes: false },
     { name: "naming another node, signed by the pinned one", signed: changed((c) => void (c.node = anotherNode.id), true), pinned: theNode.id, takes: false },
+    { name: "built at a time that isn't whole, signed", signed: changed((c) => void (c.built = 1.5), true), pinned: theNode.id, takes: false },
+    { name: "built before 1970, signed", signed: changed((c) => void (c.built = -1), true), pinned: theNode.id, takes: false },
+    { name: "built at a time written as text, signed", signed: changed((c) => void (c.built = String(built)), true), pinned: theNode.id, takes: false },
+    { name: "built past what a double holds exactly, signed", signed: changed((c) => void (c.built = Number.MAX_SAFE_INTEGER + 1), true), pinned: theNode.id, takes: false },
+    { name: "a node from before, which says no time, signed", signed: changed((c) => void delete c.built, true), pinned: theNode.id, takes: true },
   ];
   for (const item of cases) if ((core.verifyWebBundle(item.signed, item.pinned) !== null) !== item.takes) fail(`core's verifyWebBundle ${item.takes ? "refuses" : "takes"} ${item.name}`);
   const paths = ["/", "/app.js", "/index.html", "/fonts/geist-regular.woff2", "/.well-known/a", "/a/", "/a-b_c.d/e", "app.js", "", "//app.js", "/a//b", "/./a", "/a/.", "/../a", "/a/..", "/a/../b", "/a b", "/a?b", "/a#b", "/é", `/${"a".repeat(200)}`, `/${"a".repeat(201)}`].map((path) => ({ path, ok: core.WEB_BUNDLE_PATH.test(path) }));
@@ -2440,6 +2447,7 @@ const webBundle = (() => {
     paths,
     files: files.map((file) => ({ path: file.path, type: file.type, bytes: b64u(file.bytes), sha256: core.sha256B64u(file.bytes) })),
     signingInput: fromUtf8(core.webBundleSigningInput(bundle)),
+    built,
     cases,
   };
 })();

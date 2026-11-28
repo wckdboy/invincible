@@ -500,6 +500,8 @@ struct Vectors: Decodable {
         let paths: [Path]
         let files: [File]
         let signingInput: String
+        /// When the node built the bundle the cases sign, ms since 1970.
+        let built: Int
         let cases: [Case]
     }
 

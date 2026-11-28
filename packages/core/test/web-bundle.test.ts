@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { b64u, canonical, newNodeIdentity, sha256B64u, signWebBundle, utf8, verifyWebBundle, WEB_BUNDLE_DOMAIN, webBundleOf, webBundleSigningInput } from "../src/index.ts";
+import { b64u, canonical, newNodeIdentity, sha256B64u, signWebBundle, utf8, verifyWebBundle, WEB_BUNDLE_DOMAIN, type WebBundle, webBundleOf, webBundleSigningInput } from "../src/index.ts";
 
 /*
  * The node's web app as the node signs it (web-bundle.ts; the Mac shell's fourth check of 28 November 2026, M1): each file
@@ -14,16 +14,19 @@ const files = [
   { path: "/app.js", type: "text/javascript; charset=utf-8", bytes: utf8("console.log('the app')") },
   { path: "/fonts/geist-regular.woff2", type: "font/woff2", bytes: new Uint8Array([0, 1, 2, 3, 255]) },
 ];
-const signed = signWebBundle(webBundleOf(node.id, files), (message) => node.sign(message));
+/** When the node built it (ms since 1970). */
+const BUILT = 1_795_856_400_000;
+const signed = signWebBundle(webBundleOf(node.id, files, BUILT), (message) => node.sign(message));
 /** A copy to change. */
 const copy = (): { bundle: Record<string, unknown> & { files: Record<string, Record<string, unknown>> }; sig: string } => JSON.parse(JSON.stringify(signed));
 
 describe("the node's web app, signed", () => {
-  test("each file by its path: its type, its size and its SHA-256 (base64url)", () => {
-    const bundle = webBundleOf(node.id, files);
+  test("each file by its path: its type, its size and its SHA-256 (base64url); and when the node built it", () => {
+    const bundle = webBundleOf(node.id, files, BUILT);
     expect(bundle).toEqual({
       v: 1,
       node: node.id,
+      built: BUILT,
       files: {
         "/": { type: "text/html; charset=utf-8", sha256: sha256B64u(files[0]!.bytes), size: files[0]!.bytes.length },
         "/app.js": { type: "text/javascript; charset=utf-8", sha256: sha256B64u(files[1]!.bytes), size: files[1]!.bytes.length },
@@ -44,9 +47,9 @@ describe("the node's web app, signed", () => {
 
   test("never from another node, nor one that says it is the pinned node but can't sign as it", () => {
     expect(verifyWebBundle(signed, other.id)).toBeNull();
-    const claimed = signWebBundle(webBundleOf(node.id, files), (message) => other.sign(message));
+    const claimed = signWebBundle(webBundleOf(node.id, files, BUILT), (message) => other.sign(message));
     expect(verifyWebBundle(claimed, node.id)).toBeNull();
-    const own = signWebBundle(webBundleOf(other.id, files), (message) => other.sign(message));
+    const own = signWebBundle(webBundleOf(other.id, files, BUILT), (message) => other.sign(message));
     expect(verifyWebBundle(own, node.id)).toBeNull();
   });
 
@@ -77,13 +80,13 @@ describe("the node's web app, signed", () => {
   });
 
   test("what it doesn't know of is signed too and kept: a later node's field doesn't make it no bundle", () => {
-    const later = signWebBundle({ ...webBundleOf(node.id, files), at: 1_795_856_400_000 } as ReturnType<typeof webBundleOf>, (message) => node.sign(message));
+    const later = signWebBundle({ ...webBundleOf(node.id, files, BUILT), at: 1_795_856_400_000 } as ReturnType<typeof webBundleOf>, (message) => node.sign(message));
     expect(verifyWebBundle(later, node.id)?.files["/app.js"]?.sha256).toBe(sha256B64u(files[1]!.bytes));
   });
 
   test("only a bundle of this version, its files by plain paths, each with a type, a SHA-256 and a size", () => {
     const sign = (bundle: unknown) => signWebBundle(bundle as ReturnType<typeof webBundleOf>, (message) => node.sign(message));
-    const base = webBundleOf(node.id, files);
+    const base = webBundleOf(node.id, files, BUILT);
     expect(verifyWebBundle(sign({ ...base, v: 2 }), node.id)).toBeNull();
     expect(verifyWebBundle(sign({ ...base, files: { ...base.files, "app.js": base.files["/app.js"] } }), node.id)).toBeNull();
     expect(verifyWebBundle(sign({ ...base, files: { ...base.files, "/../../etc/passwd": base.files["/app.js"] } }), node.id)).toBeNull();
@@ -91,5 +94,17 @@ describe("the node's web app, signed", () => {
     expect(verifyWebBundle(sign({ ...base, files: { ...base.files, "/a.js": { type: "text/javascript", sha256: sha256B64u("a"), size: -1 } } }), node.id)).toBeNull();
     expect(verifyWebBundle(null, node.id)).toBeNull();
     expect(verifyWebBundle({ bundle: base }, node.id)).toBeNull();
+  });
+
+  // The fifth check's P2: when the node built it is signed in it, so a device keeps the newest it took from its node and
+  // takes nothing built before it (one a squatter kept, said again).
+  test("when the node built it is a whole number of milliseconds since 1970, signed with it; a node from before says none", () => {
+    expect(verifyWebBundle(signed, node.id)?.built).toBe(BUILT);
+    const sign = (bundle: unknown) => signWebBundle(bundle as WebBundle, (message) => node.sign(message));
+    for (const built of [1.5, -1, "1795856400000", Number.MAX_SAFE_INTEGER + 1, null]) {
+      expect(verifyWebBundle(sign({ ...signed.bundle, built }), node.id), String(built)).toBeNull();
+    }
+    const { built: _, ...before } = signed.bundle;
+    expect(verifyWebBundle(sign(before), node.id)).toEqual(before);
   });
 });

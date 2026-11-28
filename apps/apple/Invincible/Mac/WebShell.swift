@@ -172,13 +172,23 @@ enum PageAddress {
 
     init(client: NodeClient) { self.client = client }
 
-    /// The node's signed web app, fetched and checked against `node` (WebBundle.verified): thrown when it isn't the node's.
+    /// The node's signed web app, fetched and checked against `node` (WebBundle.verified): thrown when it isn't the node's,
+    /// or when the node built it before the newest this Mac took from it (one the node signed once, said again by whatever
+    /// held its port: the fifth check's P2), which is kept for good, per node.
     func load(node: String) async throws -> WebBundle {
         let answer = try await client.raw(WebBundle.path)
         guard let bundle = WebBundle.verified(answer, node: node) else { throw NodeError.notYours(other: nil) }
+        let newest = UserDefaults.standard.integer(forKey: Self.builtKey(node))
+        guard bundle.built >= newest else {
+            throw NodeError(status: 0, message: "What answers at its address gave a web app built before one your node gave this Mac already, so it isn't taken.")
+        }
+        if bundle.built > newest { UserDefaults.standard.set(bundle.built, forKey: Self.builtKey(node)) }
         self.bundle = bundle
         return bundle
     }
+
+    /// Where the newest web app this Mac took from `node` is kept: when the node built it.
+    static func builtKey(_ node: String) -> String { "sh.invincible.bot.web-app-built.\(node)" }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         let id = ObjectIdentifier(task)

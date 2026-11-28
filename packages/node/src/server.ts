@@ -5727,7 +5727,8 @@ export function createApp(ctx: AppContext) {
   /** The web app as this node serves it, signed by its identity key once, as it is first asked for (core's web-bundle.ts):
    * what the Mac app holds the page's code to (the Mac shell's fourth check of 28 November 2026, M1). */
   let signedBundle: SignedWebBundle | null = null;
-  const webBundle = (): SignedWebBundle => (signedBundle ??= signWebBundle(webBundleOf(ctx.identity.id, ctx.assets.files()), (message) => ctx.identity.sign(message)));
+  // (Built as this run of the node first signs it, so each run's says a later time than the last: core's web-bundle.ts.)
+  const webBundle = (): SignedWebBundle => (signedBundle ??= signWebBundle(webBundleOf(ctx.identity.id, ctx.assets.files(), Date.now()), (message) => ctx.identity.sign(message)));
   /** The run that holds one of this node's sandboxes, as its host says (a gateway token names only its sandbox). */
   const sandboxRun = async (id: string): Promise<string | undefined> => (await ctx.sandbox?.get(id))?.run || undefined;
 

@@ -424,6 +424,29 @@ import Testing
         #expect(shell.web.url == nil)
     }
 
+    // The fifth check's P2: a web app its node signed before one it gave this Mac (what a squatter kept, say) is no page:
+    // the newest this Mac took from it is kept, and nothing built before it is taken.
+    @Test func aWebAppOlderThanOneItsNodeGaveThisMacIsNoPage() async throws {
+        let node = try await LocalNode(.a)
+        defer {
+            node.stop()
+            UserDefaults.standard.removeObject(forKey: "sh.invincible.bot.web-app-built.\(node.a)")
+        }
+        node.serve(page: Self.page, built: 1_795_000_000_000)
+        let tag = "sh.invincible.bot.tests.shell.older-bundle"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await title(shell, becomes: "the node's own") == "the node's own")
+        // One built as long ago: taken (it is the same).
+        shell.tryAgain()
+        try await Task.sleep(for: .seconds(1))
+        #expect(shell.state.trouble == nil && shell.state.refused == nil)
+        // One built before it: refused, and said.
+        node.serve(page: Self.page, built: 1_794_000_000_000)
+        shell.tryAgain()
+        #expect(await eventually(10) { shell.state.trouble != nil || shell.state.refused != nil }, "an older web app was taken")
+    }
+
     @Test func aStreamTheAppMakesForThePageComesInPartsAndEnds() async throws {
         let node = try await LocalNode(.a)
         defer { node.stop() }

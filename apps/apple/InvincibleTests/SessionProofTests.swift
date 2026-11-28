@@ -156,6 +156,8 @@ final class LocalNode: @unchecked Sendable {
     /// and B `bundleBy` says, and what is sent in place of a file's own bytes (what a squatter would serve).
     private var page: [String: (type: String, bytes: Data)]?
     private var bundleBy: Mode = .a
+    /// When the node says it built the web app it signs (ms since 1970: the fifth check's P2), or nothing (a node before it).
+    private var bundleBuilt: Double?
     private var changed: [String: Data] = [:]
 
     /// Who a connection is handed to, once the node is made.
@@ -223,11 +225,12 @@ final class LocalNode: @unchecked Sendable {
         send(next.ask.connection, status: 200, body: whoami(next.ask.path, next.mode))
     }
 
-    /// Serves `files` as its web app from now on, its bundle signed by A, or by B (`by`).
-    func serve(page files: [String: (type: String, bytes: Data)], by: Mode = .a) {
+    /// Serves `files` as its web app from now on, its bundle signed by A, or by B (`by`), saying it was built at `built`.
+    func serve(page files: [String: (type: String, bytes: Data)], by: Mode = .a, built: Double? = nil) {
         lock.withLock {
             page = files
             bundleBy = by
+            bundleBuilt = built
         }
     }
 
@@ -300,13 +303,13 @@ final class LocalNode: @unchecked Sendable {
         let words = (lines.first ?? "").split(separator: " ").map(String.init)
         let method = words.first ?? "", path = words.count > 1 ? words[1] : ""
         let agent = lines.first { $0.lowercased().hasPrefix("user-agent:") }.map { String($0.dropFirst("user-agent:".count)).trimmingCharacters(in: .whitespaces) } ?? ""
-        let (mode, team, page, bundleBy, changed) = lock.withLock {
+        let (mode, team, page, bundleBy, built, changed) = lock.withLock {
             log.append(Asked(at: .now, method: method, path: path, agent: agent))
-            return (current, self.team, self.page, self.bundleBy, self.changed)
+            return (current, self.team, self.page, self.bundleBy, self.bundleBuilt, self.changed)
         }
         if path == WebBundle.path {
             guard let page else { return send(connection, status: 404, body: Data(#"{"error":"no such route"}"#.utf8)) }
-            return send(connection, status: 200, body: bundle(page, by: bundleBy == .b ? signingB : signingA))
+            return send(connection, status: 200, body: bundle(page, by: bundleBy == .b ? signingB : signingA, built: built))
         }
         if let file = page?[path] {
             return send(connection, status: 200, body: changed[path] ?? file.bytes, type: file.type)
@@ -343,12 +346,14 @@ final class LocalNode: @unchecked Sendable {
     }
 
     /// The web app's bundle as `key` signs it (core's web-bundle.ts), naming that key's node.
-    private func bundle(_ page: [String: (type: String, bytes: Data)], by key: Curve25519.Signing.PrivateKey) -> Data {
+    private func bundle(_ page: [String: (type: String, bytes: Data)], by key: Curve25519.Signing.PrivateKey, built: Double?) -> Data {
         var files: [String: JSONValue] = [:]
         for (path, file) in page {
             files[path] = .object(["type": .string(file.type), "sha256": .string(Data(SHA256.hash(data: file.bytes)).base64URLEncodedString()), "size": .number(Double(file.bytes.count))])
         }
-        let bundle = JSONValue.object(["v": .number(1), "node": .string(Self.id(key)), "files": .object(files)])
+        var fields: [String: JSONValue] = ["v": .number(1), "node": .string(Self.id(key)), "files": .object(files)]
+        if let built { fields["built"] = .number(built) }
+        let bundle = JSONValue.object(fields)
         let input = Data("\(WebBundle.domain)\n\(CanonicalJSON.value(bundle) ?? "")".utf8)
         let sig = ((try? key.signature(for: input)) ?? Data()).base64URLEncodedString()
         return (try? JSONEncoder().encode(JSONValue.object(["bundle": bundle, "sig": .string(sig)]))) ?? Data()

@@ -20,6 +20,8 @@ const home = new Home(join(root, "node"));
 const port = freePort();
 const caps: Capabilities = { os: "linux", arch: "x64", hostname: "node", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: false, vm: { kvm: false, tools: [] }, tools: [], localModels: [], tailscale: null };
 let daemon: Daemon;
+/** When this node started (ms since 1970). */
+let started = 0;
 const at = (path: string) => `http://127.0.0.1:${port}${path}`;
 
 beforeAll(async () => {
@@ -28,6 +30,7 @@ beforeAll(async () => {
   const fleet = foundFleet(store, identity, { fleetName: "homelab", nodeName: "node" });
   store.close();
   home.writeConfig({ v: 1, name: "node", fleet, port, keystore, advertise: "127.0.0.1" });
+  started = Date.now();
   daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, archiveIntervalMs: false, backups: false });
 });
 
@@ -68,5 +71,13 @@ describe("the web app as a node serves it, signed", () => {
 
   test("the same each time it is asked: signed once, as the app was bundled", async () => {
     expect(await bundleNow()).toEqual(await bundleNow());
+  });
+
+  // The fifth check's P2: a device keeps the newest it took from its node, and takes nothing built before it.
+  test("when it was built, signed in it: in this run of the node, in milliseconds since 1970", async () => {
+    const built = verifyWebBundle(await bundleNow(), daemon.identity.id)!.built;
+    expect(Number.isSafeInteger(built)).toBe(true);
+    expect(built!).toBeGreaterThanOrEqual(started);
+    expect(built!).toBeLessThanOrEqual(Date.now());
   });
 });

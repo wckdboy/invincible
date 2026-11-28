@@ -17,6 +17,14 @@ struct WebBundleTests {
         }
     }
 
+    // The fifth check's P2: when the node built it, as core signs it; a node from before says no time, read as 0.
+    @Test func whenTheNodeBuiltItIsReadAsCoreWritesIt() throws {
+        let signed = try #require(vectors.cases.first { $0.name == "as the node signed it" })
+        #expect(WebBundle.verified(try JSONEncoder().encode(signed.signed), node: signed.pinned)?.built == vectors.built)
+        let before = try #require(vectors.cases.first { $0.name == "a node from before, which says no time, signed" })
+        #expect(WebBundle.verified(try JSONEncoder().encode(before.signed), node: before.pinned)?.built == 0)
+    }
+
     @Test func theSigningInputIsCoresByteForByte() throws {
         let signed = try #require(vectors.cases.first { $0.name == "as the node signed it" })
         guard case .object(let top) = signed.signed, let bundle = top["bundle"] else { Issue.record("no bundle"); return }

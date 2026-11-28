@@ -11,6 +11,10 @@ import { domain, isStrictNodeId } from "./identity.ts";
  * signs with its identity key as it bundles the web app at start (assets.ts). The app checks the signature against the
  * node it pinned at pairing, and each file against its SHA-256: whatever answers at the node's address can't sign as the
  * node, so a byte it changes is no page. GET /api/web/bundle answers with it (routes.webBundle; scope: none, as whoami's).
+ *
+ * It says when the node built it (`built`, signed with the rest: the fifth check's P2), so a device keeps the newest it
+ * took from each node it pinned and takes nothing built before it: a bundle the node signed once, kept by whatever held its
+ * port and said again later, is old code the device has moved past. A node from before says none (as 0).
  */
 
 /** What the node signs: this label, a line, and the bundle as canonical JSON (canonical.ts). */
@@ -29,10 +33,12 @@ export const WebBundleFile = z.object({
 });
 export type WebBundleFile = z.infer<typeof WebBundleFile>;
 
-/** The web app a node serves: each file by its path, and the node that bundled it, whose key signs it. */
+/** The web app a node serves: each file by its path, the node that bundled it, whose key signs it, and when it did (ms
+ * since 1970; none from a node before it). */
 export const WebBundle = z.object({
   v: z.literal(1),
   node: z.string(),
+  built: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   files: z.record(z.string().regex(WEB_BUNDLE_PATH), WebBundleFile),
 });
 export type WebBundle = z.infer<typeof WebBundle>;
@@ -46,11 +52,11 @@ export interface SignedWebBundle {
 /** What the node signs for `bundle`. */
 export const webBundleSigningInput = (bundle: unknown): Uint8Array<ArrayBuffer> => domain(WEB_BUNDLE_DOMAIN, canonical(bundle));
 
-/** The bundle of `files`, each served at its path as its type, by `node`. */
-export function webBundleOf(node: string, files: readonly { path: string; type: string; bytes: Uint8Array }[]): WebBundle {
+/** The bundle of `files`, each served at its path as its type, by `node`, which built it at `built` (ms since 1970). */
+export function webBundleOf(node: string, files: readonly { path: string; type: string; bytes: Uint8Array }[], built: number): WebBundle {
   const listed: Record<string, WebBundleFile> = {};
   for (const file of files) listed[file.path] = { type: file.type, sha256: sha256B64u(file.bytes), size: file.bytes.length };
-  return { v: 1, node, files: listed };
+  return { v: 1, node, built, files: listed };
 }
 
 /** `bundle`, signed by `sign`: the node's identity key. */

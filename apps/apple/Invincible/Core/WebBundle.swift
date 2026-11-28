@@ -7,7 +7,8 @@ import Foundation
  * WebKit's network: each file fetched by its own client once the node proved itself, and held to this bundle, which the
  * node signs with its identity key as it bundles its web app. A bundle is taken only as the node this device pinned signed
  * it, and each file only with the SHA-256 the bundle gives it, so whatever answers at the node's address can't change a
- * byte of the page. Held to core's verdicts by the parity vectors' webBundle.
+ * byte of the page. Held to core's verdicts by the parity vectors' webBundle. It says when the node built it (`built`), so
+ * this device keeps the newest it took from each node and takes nothing built before it (PageFiles; the fifth check's P2).
  */
 struct WebBundle: Equatable, Sendable {
     struct File: Equatable, Sendable {
@@ -32,6 +33,14 @@ struct WebBundle: Equatable, Sendable {
     let node: String
     /// Each file by its path.
     let files: [String: File]
+    /// When the node built it, in ms since 1970 (0: a node from before, which says no time), signed with the rest.
+    let built: Int
+
+    init(node: String, files: [String: File], built: Int = 0) {
+        self.node = node
+        self.files = files
+        self.built = built
+    }
 
     /// The bundle, when `answer` (the node's: `{ bundle, sig }`) is one `node` signed, as core's verifyWebBundle takes it:
     /// Ed25519's strict signature, written only as its bytes encode it, over the bundle as it came (a later node's fields
@@ -47,6 +56,12 @@ struct WebBundle: Equatable, Sendable {
               Ed25519Strict.verify(signature: signature, message: Data("\(domain)\n\(canonical)".utf8), publicKey: key) else { return nil }
         guard case .number(let version)? = bundle["v"], version == 1, case .string(let named)? = bundle["node"], named == node,
               case .object(let listed)? = bundle["files"] else { return nil }
+        // (When it was built: a whole number of ms since 1970, as a double holds it exactly; none from a node before.)
+        var built = 0
+        if let said = bundle["built"] {
+            guard case .number(let ms) = said, ms >= 0, ms.rounded() == ms, ms <= 9_007_199_254_740_991 else { return nil }
+            built = Int(ms)
+        }
         var files: [String: File] = [:]
         for (path, entry) in listed {
             guard isPath(path), case .object(let fields) = entry, case .string(let type)? = fields["type"], (1...200).contains(type.count),
@@ -54,7 +69,7 @@ struct WebBundle: Equatable, Sendable {
                   case .number(let size)? = fields["size"], size >= 0, size.rounded() == size, size <= 9_007_199_254_740_991 else { return nil }
             files[path] = File(type: type, sha256: sha256, size: Int(size))
         }
-        return WebBundle(node: node, files: files)
+        return WebBundle(node: node, files: files, built: built)
     }
 
     /// core's WEB_BUNDLE_PATH: from the root, only characters a URL carries as they are, never an empty part, and never
