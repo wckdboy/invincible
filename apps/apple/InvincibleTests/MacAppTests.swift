@@ -23,8 +23,9 @@ import Testing
             let modifiers: NSEvent.ModifierFlags
         }
         var page: [Key] = []
-        for key in ["n", "k", "p", "b", "d", "j", "s"] { page.append(Key(key: key, modifiers: [.command])) }
-        for key in ["n", "f", "b", "j", "[", "]", "m", "a", "p", "c"] { page.append(Key(key: key, modifiers: [.command, .shift])) }
+        for key in ["n", "k", "p", "b", "d", "j", "s", "[", "]"] { page.append(Key(key: key, modifiers: [.command])) }
+        // (And Invincible's own where T3 Code leaves a key free: ⇧⌘I Needs you, ⌘0 your agent; apps/web's lib/keys.ts.)
+        for key in ["n", "f", "b", "j", "[", "]", "m", "a", "p", "c", "i"] { page.append(Key(key: key, modifiers: [.command, .shift])) }
         for key in ["n", "b"] { page.append(Key(key: key, modifiers: [.command, .option])) }
         for digit in 0...9 { page.append(Key(key: String(digit), modifiers: [.command])) }
         func items(_ menu: NSMenu?) -> [NSMenuItem] { (menu?.items ?? []).flatMap { [$0] + items($0.submenu) } }
