@@ -139,6 +139,13 @@ describe("sensitive mode", () => {
     expect(AgentInput.parse({ id: "ada", name: "Ada", sensitive: true }).sensitive).toBe(true);
     expect(routes.prepareTeamWorkspace.input.safeParse({ id: "0123456789", run: "arm.team.abcdef0123.ada", models: ["nearai/Qwen/Qwen3.8-27B-abliterated"] }).success).toBe(true);
   });
+
+  test("an agent's VM leased with its previous run stopped first, in the same command, as its controller asks (stopFirst): a yes or a no, and nothing else", () => {
+    const input = { id: "0123456789", run: "arm.team.abcdef0123.ada" };
+    expect(routes.prepareTeamWorkspace.input.parse({ ...input, stopFirst: true }).stopFirst).toBe(true);
+    expect(routes.prepareTeamWorkspace.input.parse(input).stopFirst).toBeUndefined();
+    expect(routes.prepareTeamWorkspace.input.safeParse({ ...input, stopFirst: "yes" }).success).toBe(false);
+  });
 });
 
 describe("a steer of a running task", () => {

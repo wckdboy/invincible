@@ -155,7 +155,8 @@ beforeAll(async () => {
   const answer = async (command: string[]): Promise<{ code: number; stdout: string; stderr?: string }> => {
     const text = command.join("\n");
     const kind = text.includes("def cleanup(") ? "cleanup" : text.includes("tempfile.mkstemp") ? "lease" : "exec";
-    if (kind === "cleanup" && cleanupFailure) return { code: 137, stdout: "", stderr: "cleanup deadline expired" };
+    // (A running VM's stop and its new lease are one exec, which says 86 when the stop failed and writes no lease.)
+    if (kind === "cleanup" && cleanupFailure) return { code: text.includes("tempfile.mkstemp") ? 86 : 137, stdout: "", stderr: "cleanup deadline expired" };
     const told = text.includes("--status") ? toolStatus.get(text.includes('NAME, LOGIN = "claude"') ? "claude" : "codex") : text.includes('agent = "Antigravity"') && text.trimEnd().endsWith("--check") ? toolStatus.get("antigravity") : undefined;
     if (told) return told;
     if (command.at(-1) === "/opt/engram/bin/engram version") return engramSays ?? { code: 127, stdout: "", stderr: "bash: line 1: /opt/engram/bin/engram: No such file or directory" };
@@ -169,8 +170,11 @@ beforeAll(async () => {
   };
   docker.onExec = async (container, command) => {
     const text = command.join("\n");
-    const kind = text.includes("def cleanup(") ? "cleanup" : text.includes("tempfile.mkstemp") ? "lease" : "exec";
-    events.push({ kind, target: container, text });
+    const stops = text.includes("def cleanup(");
+    const leases = text.includes("tempfile.mkstemp");
+    // (A running VM's stop and its new lease, one exec: the stop first, and its lease only once the stop succeeded.)
+    const kinds = stops ? (leases && !cleanupFailure ? (["cleanup", "lease"] as const) : (["cleanup"] as const)) : leases ? (["lease"] as const) : (["exec"] as const);
+    for (const kind of kinds) events.push({ kind, target: container, text });
     const count = (active.get(container) ?? 0) + 1;
     active.set(container, count); peak.set(container, Math.max(peak.get(container) ?? 0, count));
     try {
@@ -551,6 +555,9 @@ test("controller restart keeps the exact VM; failed old-worker cleanup blocks ne
   const binding = (await snapshot()).agents.find((member) => member.id === "ada")!.workspace;
   await daemon.stop(); daemon = await start();
   expect((await snapshot()).agents.find((member) => member.id === "ada")!.workspace).toEqual(binding);
+  const vm = `invincible-sbx-${binding!.id}`;
+  const leaseBefore = docker.lease(vm);
+  expect(leaseBefore).not.toBe(null);
   cleanupFailure = true;
   const before = events.length;
   const existingVMs = runs.length;
@@ -560,6 +567,9 @@ test("controller restart keeps the exact VM; failed old-worker cleanup blocks ne
     const finished = await task(created.id);
     expect(finished.status).toBe("failed");
     expect(finished.verified).toBe(false);
+    // Its stop and its new lease were one command, and the stop failed: no new lease is in the VM, and it says why.
+    expect(docker.lease(vm)).toEqual(leaseBefore);
+    expect(String(finished.error)).toContain("the agent's previous run could not be safely stopped");
     expect(faceOf("ada", await snapshot())).toBe("concerned");
     const attempted = events.slice(before);
     expect(attempted.map((event) => event.kind)).toEqual(["cleanup"]);

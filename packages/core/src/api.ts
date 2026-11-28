@@ -604,6 +604,12 @@ export const routes = {
       models: AgentModels.min(1).optional(),
       /** The keys of yours its agent may use but never see (PLAN #17), as the key gateway reads them: key:<secret>:<header>:<read|write>. */
       keys: z.array(z.string().regex(/^key:[A-Za-z0-9._-]{1,64}:[a-z][a-z0-9-]{0,63}:(read|write)$/)).max(16).optional(),
+      /**
+       * Its previous run stopped first, in the same command as the new lease (the team controller's word for a VM that was
+       * running: a crash can leave the old harness running). A stop that fails writes no lease, and the call fails (424).
+       * A node of an older release refuses this field before doing anything; its caller then asks the stop first, as before.
+       */
+      stopFirst: z.boolean().optional(),
     }),
   },
   /** An agent's lease kept while its task runs (its controller asks every ten minutes): `{ renewed }`. A lapsed one isn't brought back. */

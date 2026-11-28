@@ -643,6 +643,16 @@ async function readCapped(stream: ReadableStream<Uint8Array>, max: number): Prom
  * Creating is free (logged); destroying goes through approvals, which lets a
  * run clean up its own ephemeral sandboxes and asks for everything else.
  */
+/** The lease's write in the VM (python3 -I -c, its JSON as base64 the one argument): atomic, in its HOME. */
+const LEASE_WRITE = `import os,sys,base64,tempfile; h=os.path.expanduser('~'); f,p=tempfile.mkstemp(prefix='.invincible-gateway-',dir=h); os.write(f,base64.b64decode(sys.argv[1])); os.fsync(f); os.close(f); os.replace(p,os.path.join(h,'${LEASE_FILE}'))`;
+/** The exit of STOP_THEN_LEASE when its command failed: no lease was written. */
+const NOT_STOPPED = 86;
+/**
+ * A command run first (`$1`), under the 15 s it had as an exec of its own; then, only once it succeeded, the lease's
+ * write (`$2`, its JSON `$3`, the last argument): one exec where there were two.
+ */
+const STOP_THEN_LEASE = `timeout --signal=KILL 15s sh -c "$1" || exit ${NOT_STOPPED}\nexec python3 -I -c "$2" "$3"`;
+
 export class SandboxHost {
   private readonly opts: SandboxHostOptions;
   private readonly bin: string;
@@ -1347,7 +1357,11 @@ export class SandboxHost {
    * the VM was made with. `models`: a lease good for those models alone (work in sensitive mode, or another node's task
    * on the models its budget counts).
    */
-  async prepareTeam(id: string, run: string, git?: { connector: string; owner: string; repo: string }, providers?: readonly string[], models?: readonly string[], keys?: readonly string[]): Promise<SandboxView> {
+  /**
+   * `first`: a command run first, in the same exec as the new lease, which is written only once it succeeded (the node's
+   * stop of the agent's previous run, the route's stopFirst): one that fails writes no lease, and says so (424).
+   */
+  async prepareTeam(id: string, run: string, git?: { connector: string; owner: string; repo: string }, providers?: readonly string[], models?: readonly string[], keys?: readonly string[], o: { first?: string } = {}): Promise<SandboxView> {
     const name = containerName(id);
     const found = ((await this.inspected()) ?? []).filter((c) => c.view.id === id);
     let sandbox = found.find((c) => c.name === name)?.view ?? found[0]?.view ?? null;
@@ -1423,12 +1437,13 @@ export class SandboxHost {
     this.tokenStore.put(id, minted.info.hash);
     const env = gatewayEnv(minted.token, covered, Boolean(keys?.length));
     if (git) env.INVINCIBLE_REPO_URL = repositoryUrl(env.INVINCIBLE_GATEWAY!, git);
-    if (!(await this.writeLease(id, env))) {
+    const written = o.first ? await this.leaseAfter(id, env, o.first) : (await this.writeLease(id, env)) ? "written" : "not written";
+    if (written !== "written") {
       this.opts.tokens.revoke(minted.info.hash);
-      throw new SandboxError("could not prepare the agent's model access", 424);
+      throw new SandboxError(written === "not stopped" ? "the agent's previous run could not be safely stopped; inspect its VM before resuming" : "could not prepare the agent's model access", 424);
     }
     this.leased.set(id, { scopes, covered, ...(models?.length ? { models: [...models] } : {}), keys: Boolean(keys?.length), ...(git ? { git } : {}) });
-    this.opts.ledger({ class: "modify", resource: "sandbox.team-ready", target: sandbox.name, verdict: "allow", run, detail: `existing VM resumed; model access capped at ${TEAM_LEASE_MINUTES} minutes and 500 requests${models?.length ? `, for ${models.join(", ")} alone` : ""}` });
+    this.opts.ledger({ class: "modify", resource: "sandbox.team-ready", target: sandbox.name, verdict: "allow", run, detail: `existing VM resumed${o.first ? ", its previous run stopped first" : ""}; model access capped at ${TEAM_LEASE_MINUTES} minutes and 500 requests${models?.length ? `, for ${models.join(", ")} alone` : ""}` });
     return { ...sandbox, status: "running" };
   }
 
@@ -1508,11 +1523,25 @@ export class SandboxHost {
     this.endCommands(id, "its VM's lease was written again");
     const payload = Buffer.from(JSON.stringify(env)).toString("base64");
     // In its HOME: /work in layout 1, its own tree in layout 2, where no VM sharing its workspace reaches it.
-    const write = `import os,sys,base64,tempfile; h=os.path.expanduser('~'); f,p=tempfile.mkstemp(prefix='.invincible-gateway-',dir=h); os.write(f,base64.b64decode(sys.argv[1])); os.fsync(f); os.close(f); os.replace(p,os.path.join(h,'${LEASE_FILE}'))`;
     try {
-      return (await this.docker(this.commandArgs(id, ["python3", "-I", "-c", write, payload], 30), 45_000)).code === 0;
+      return (await this.docker(this.commandArgs(id, ["python3", "-I", "-c", LEASE_WRITE, payload], 30), 45_000)).code === 0;
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * writeLease, after a command run first in the same exec, and only once it succeeded (prepareTeam's `first`): whether
+   * the lease was written, its command failed (none was), or the lease couldn't be.
+   */
+  private async leaseAfter(id: string, env: Record<string, string>, first: string): Promise<"written" | "not stopped" | "not written"> {
+    this.endCommands(id, "its VM's lease was written again");
+    const payload = Buffer.from(JSON.stringify(env)).toString("base64");
+    try {
+      const ran = await this.docker(this.commandArgs(id, ["sh", "-c", STOP_THEN_LEASE, "sh", first, LEASE_WRITE, payload], 50), 65_000);
+      return ran.code === 0 ? "written" : ran.code === NOT_STOPPED ? "not stopped" : "not written";
+    } catch {
+      return "not written";
     }
   }
 

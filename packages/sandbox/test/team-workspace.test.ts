@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { containerName, LABEL, NETWORKS, SandboxHost, type LedgerEntryInput, type TokenMinter, type Workspaces, type WorkspaceStats } from "../src/index.ts";
 
 const ID = "0123456789";
@@ -15,7 +18,8 @@ function agentHost(opts: {
   labels?: Record<string, string>;
   missing?: boolean;
   legacyHelper?: boolean;
-  failure?: "mount" | "start" | "write" | "throw-write" | "run" | "grow" | "update";
+  /** `stop`: the command its lease is written after (prepareTeam's `first`) failed, as its exec says (86). */
+  failure?: "mount" | "start" | "write" | "throw-write" | "run" | "grow" | "update" | "stop";
   /** A remake that was cut short: the container is only there under the name it was set aside as. */
   setAside?: boolean;
   /** The workspaces' disk as the helper says it is (default: a few bytes, nothing to grow into). */
@@ -113,6 +117,7 @@ function agentHost(opts: {
         note("write");
         if (opts.failure === "throw-write") throw new Error(`transport failed with ${lease(1)}`);
         if (opts.failure === "write") return { code: 1, stdout: lease(1), stderr: lease(1) };
+        if (opts.failure === "stop") return { code: 86, stdout: "", stderr: "the previous run is still running" };
       }
       return { code: 0, stdout: "", stderr: "" };
     },
@@ -236,6 +241,48 @@ describe("persistent agent workspaces", () => {
       expect(f.minted).toEqual([]);
       expect(f.commands.some((args) => args[0] === "exec")).toBe(false);
       if (options.failure !== "start") expect(f.commands.some((args) => args[0] === "start")).toBe(false);
+    }
+  });
+
+  test("its previous run to stop first: the stop and the new lease are one exec, the stop before the lease, and the ledger says so", async () => {
+    const f = agentHost({ status: "running" });
+    await f.host.prepareTeam(ID, RUN, undefined, undefined, undefined, undefined, { first: "stop-the-previous-run" });
+    const execs = f.commands.filter((args) => args[0] === "exec");
+    expect(execs).toHaveLength(1);
+    // (Its stop's command, then the lease's write, then the lease's JSON last, as base64.)
+    const at = execs[0]!.indexOf("stop-the-previous-run");
+    expect(at).toBeGreaterThan(0);
+    expect(execs[0]![at + 1]).toContain("tempfile.mkstemp");
+    expect(JSON.parse(Buffer.from(execs[0]!.at(-1)!, "base64").toString("utf8")).INVINCIBLE_TOKEN).toBe(lease(1));
+    expect(f.ledger.find((entry) => entry.resource === "sandbox.team-ready")?.detail).toStartWith("existing VM resumed, its previous run stopped first;");
+  });
+
+  test("a stop that fails writes no lease: the new one is revoked, none is said ready, and it says the previous run couldn't be stopped", async () => {
+    const f = agentHost({ status: "running", failure: "stop" });
+    let thrown: unknown;
+    try { await f.host.prepareTeam(ID, RUN, undefined, undefined, undefined, undefined, { first: "stop-the-previous-run" }); } catch (error) { thrown = error; }
+    expect([(thrown as { status?: number }).status, String((thrown as Error).message)]).toEqual([424, "the agent's previous run could not be safely stopped; inspect its VM before resuming"]);
+    expect(f.revoked).toEqual([OLD_LEASE, "test-only-hash-1"]);
+    expect(f.ledger.some((entry) => entry.resource === "sandbox.team-ready")).toBe(false);
+  });
+
+  test.skipIf(!Bun.which("python3") || !Bun.which("timeout"))("the one command, as the VM runs it: the lease is written only once its stop succeeded", async () => {
+    for (const [stop, code, written] of [["exit 3", 86, false], ["true", 0, true]] as const) {
+      const f = agentHost({ status: "running" });
+      await f.host.prepareTeam(ID, RUN, undefined, undefined, undefined, undefined, { first: stop });
+      const exec = f.commands.find((args) => args[0] === "exec")!;
+      // What runs in the VM, from its `sh -c` on (the exec's own deadline and no input are the engine's wrapper's).
+      const script = exec.findIndex((part) => part.includes("|| exit 86"));
+      expect(exec.slice(script - 2, script)).toEqual(["sh", "-c"]);
+      const home = realpathSync(mkdtempSync(join(tmpdir(), "lease-after-")));
+      try {
+        const ran = Bun.spawn(exec.slice(script - 2), { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+        const file = join(home, ".invincible-gateway.json");
+        expect([stop, await ran.exited, existsSync(file)]).toEqual([stop, code, written]);
+        if (written) expect(JSON.parse(readFileSync(file, "utf8")).INVINCIBLE_TOKEN).toBe(lease(1));
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
     }
   });
 

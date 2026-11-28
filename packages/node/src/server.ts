@@ -203,6 +203,7 @@ import { type Candidate, Dispatched, fleetCandidates, place, sandboxHost, type S
 import type { DoctorOptions, DoctorRun } from "./doctor-facts.ts";
 import { NotifyError, type NotifyService } from "./notify.ts";
 import { TeamService, TeamError } from "./team.ts";
+import { stoppedThenLeased } from "./team-lease.ts";
 import type { TeamAsker, TeamStore } from "./team-store.ts";
 import { FOLLOW_SECONDS, followArgv, type FollowedRun, primaryInRoom, harnessReadiness, newestFiles, quote, TEAM_COMMAND_SECONDS, teamRuntime, withGateway } from "@invincible/agents";
 import { APPLE_PUSH, APPLE_PUSH_SECRET, appleProviderToken, storedApplePushKey } from "./apns-send.ts";
@@ -2477,14 +2478,21 @@ export function createApp(ctx: AppContext) {
     const providers = keyedProviders().filter((id) => !models || models.some((ref) => ref.startsWith(`${id}/`)));
     leased.set(member.id, providers);
     member = teamMember(member.id);
-    // A controller crash can leave the old harness running. Stop that exact process
-    // before replacing its lease or allowing any new writer into this VM.
-    if (workspace.status === "running") await stopTeamWorker(member);
     if (signal.aborted) throw new HttpError(409, "agent stopped");
     // The keys of yours it may use but never see (PLAN #17): its lease is good for them, at their own addresses alone. Not
     // another node's task's: its lease carries neither those nor its agent's repository (leasedScopes).
     const { repository, keys } = leasedScopes(member, opts?.handed === true);
-    await inProcess(teamOwner, signal).call("prepareTeamWorkspace", { on: workspace.node, id: workspace.id, run: armRun(agentLabel(member.id)), ...(repository ? { repository } : {}), providers, ...(models?.length ? { models: [...models] } : {}), ...(keys.length ? { keys } : {}) });
+    const lease = { on: workspace.node, id: workspace.id, run: armRun(agentLabel(member.id)), ...(repository ? { repository } : {}), providers, ...(models?.length ? { models: [...models] } : {}), ...(keys.length ? { keys } : {}) };
+    // A controller crash can leave the old harness running. That exact process is stopped before its lease is replaced
+    // or any new writer is let into this VM: in the same command as the new lease (team-lease.ts).
+    await stoppedThenLeased(
+      workspace.status === "running",
+      (stopFirst) => inProcess(teamOwner, signal).call("prepareTeamWorkspace", { ...lease, ...(stopFirst ? { stopFirst: true } : {}) }),
+      async () => {
+        await stopTeamWorker(member);
+        if (signal.aborted) throw new HttpError(409, "agent stopped");
+      },
+    );
     if (repository) {
       // No key in command text or git config. The leased token is read inside the VM; the remote is reset to its public URL.
       const script = `import json,os,subprocess,sys\nd=json.load(open(os.path.join(os.path.expanduser('~'),'${LEASE_FILE}')))\np='/work/repo'\nif os.path.exists(p):\n sys.exit(0 if os.path.isdir(p+'/.git') else 1)\nr=subprocess.run(['git','-c','http.extraHeader=Authorization: Bearer '+d['INVINCIBLE_TOKEN'],'clone','--quiet',d['INVINCIBLE_REPO_URL'],p],capture_output=True)\nif r.returncode: print('Repository clone failed through the read-only gateway'); sys.exit(r.returncode)\nsubprocess.run(['git','-C',p,'remote','set-url','origin',sys.argv[1]],check=True)`;
@@ -3497,7 +3505,8 @@ export function createApp(ctx: AppContext) {
         if (!installedConnector(ctx.store, connector)) throw new HttpError(424, "add the GitHub connector before using a repository workspace");
         git = { connector, ...repo };
       }
-      return longRunning(onNode(p, input.on, routes.prepareTeamWorkspace.path, input, () => ctx.sandbox!.prepareTeam(input.id, input.run, git, input.providers, input.models, input.keys), { sandbox: input.id }));
+      // (Its previous run stopped first in the same exec as its lease: the node's own stop, the one stopTeamWorker asks.)
+      return longRunning(onNode(p, input.on, routes.prepareTeamWorkspace.path, input, () => ctx.sandbox!.prepareTeam(input.id, input.run, git, input.providers, input.models, input.keys, input.stopFirst ? { first: agentCleanupCommand() } : {}), { sandbox: input.id }));
     },
     renewTeamWorkspace: (input, p) => {
       if (p.kind !== "admin" && p.kind !== "node") throw new HttpError(403, "only the team controller keeps an agent's lease");
