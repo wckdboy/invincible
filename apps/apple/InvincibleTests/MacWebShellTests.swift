@@ -408,6 +408,22 @@ import Testing
         #expect(!node.seen().contains { $0.path == "/api/chat" }, "it was sent: \(node.seen().map(\.path))")
     }
 
+    // The fifth check's nit: a page the web view can't be held off the network for (its content rules didn't compile) is
+    // never opened.
+    @Test func aPageTheNetworkCantBeHeldOffFromIsNeverOpened() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        node.serve(page: Self.page)
+        let tag = "sh.invincible.bot.tests.shell.no-rules"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let key = try DeviceKey.create(tag: tag)
+        let shell = WebShell(session: Session(key: key, node: PairedNode(origin: node.origin, device: key.device, name: "tests", fleet: "f_tests", nodeId: node.a)), noNetwork: "not a rule list")
+        #expect(await eventually(10) { shell.state.trouble != nil }, "a page that couldn't be held off the network wasn't said")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!node.seen().contains { $0.path == "/" }, "its page was opened: \(node.seen().map(\.path))")
+        #expect(shell.web.url == nil)
+    }
+
     @Test func aStreamTheAppMakesForThePageComesInPartsAndEnds() async throws {
         let node = try await LocalNode(.a)
         defer { node.stop() }

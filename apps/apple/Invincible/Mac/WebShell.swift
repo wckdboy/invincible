@@ -309,7 +309,11 @@ struct WebGo: Equatable {
     private var relays: [String: Task<Void, Never>] = [:]
     private var voiceOverObservation: NSKeyValueObservation?
 
-    init(session: Session) {
+    /// The rules that hold the page off the network, as WebKit compiles them (PageAddress.noNetwork; a test gives others).
+    private let noNetwork: String
+
+    init(session: Session, noNetwork: String = PageAddress.noNetwork) {
+        self.noNetwork = noNetwork
         self.session = session
         origin = Joining.canonical(session.node.origin)
         files = PageFiles(client: session.client)
@@ -378,7 +382,14 @@ struct WebGo: Equatable {
                 return failed(error)
             }
             guard !Task.isCancelled else { return }
-            await blockNetwork()
+            do {
+                try await blockNetwork()
+            } catch {
+                // (No page the web view isn't held off the network for: said, and opened only at your Try Again.)
+                guard !Task.isCancelled else { return }
+                state.trouble = "This Mac couldn't hold the window's page off the network, so it opens none. \(error.localizedDescription)"
+                return
+            }
             guard !Task.isCancelled else { return }
             state.refused = nil
             state.older = false
@@ -394,15 +405,24 @@ struct WebGo: Equatable {
         state.refused = why
     }
 
-    /// Every http(s) load of the web view refused, before its first page (PageAddress.noNetwork), compiled once.
-    private func blockNetwork() async {
-        if Self.rules == nil {
-            Self.rules = try? await WKContentRuleListStore.default()?.compileContentRuleList(forIdentifier: "sh.invincible.bot.mac.no-network", encodedContentRuleList: PageAddress.noNetwork)
+    /// Every http(s) load of the web view refused, before its first page (PageAddress.noNetwork, compiled once). Rules that
+    /// don't compile throw, and the page isn't opened (the fifth check's nit).
+    private func blockNetwork() async throws {
+        guard !rulesAdded else { return }
+        content.add(try await Self.compiled(noNetwork))
+        rulesAdded = true
+    }
+
+    /// `list` as WebKit compiles it: the app's own kept once it is.
+    private static func compiled(_ list: String) async throws -> WKContentRuleList {
+        let own = list == PageAddress.noNetwork
+        if own, let rules { return rules }
+        guard let store = WKContentRuleListStore.default(),
+              let compiled = try await store.compileContentRuleList(forIdentifier: own ? "sh.invincible.bot.mac.no-network" : "sh.invincible.bot.mac.no-network.given", encodedContentRuleList: list) else {
+            throw NodeError(status: 0, message: "WebKit compiled no rules.")
         }
-        if let rules = Self.rules, !rulesAdded {
-            content.add(rules)
-            rulesAdded = true
-        }
+        if own { rules = compiled }
+        return compiled
     }
 
     private static var rules: WKContentRuleList?
