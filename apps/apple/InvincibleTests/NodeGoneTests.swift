@@ -14,7 +14,11 @@ import Testing
     /// Who answered: the squatter or the node (each says, in what it answers).
     private func who(_ data: Data) -> String { (try? JSONDecoder().decode([String: String].self, from: data))?["who"] ?? String(decoding: data, as: UTF8.self) }
 
-    @Test func aConnectionWhatHeldThePortKeptCarriesNothingOnceTheNodeIsSeenGone() async throws {
+    // In the order it happens (the fifth check's P1 and its PoC, mac5-pocs): the node seen gone, then what holds its port
+    // asked while the node is away (the page's reach probe, every 2 s or so after a request failed, unsigned, as anyone asks
+    // it), then that one letting the port go, keeping its connection, and the node back there proving itself. The probe
+    // made the connections what was asked after the proof went over, so every signed request reached the squatter.
+    @Test func whatIsAskedAfterTheNodesProofReachesTheNodeWhateverWasAskedWhileItWasAway() async throws {
         let squatter = try await Squatter()
         defer { squatter.stop() }
         let tag = "sh.invincible.bot.tests.gone.kept"
@@ -22,23 +26,48 @@ import Testing
         let origin = try #require(URL(string: "http://127.0.0.1:\(squatter.port)"))
         // (Asking as a device does once its node proved itself, none pinned yet: the proof after pins the node.)
         let client = NodeClient(origin: origin, signer: try DeviceKey.create(tag: tag), pin: NodePin(nil, proven: true))
-        // The node away: what holds its port answers, over keep-alive, and lets the port go, keeping its connection.
-        #expect(who(try await client.raw("/api/team")) == "squatter")
-        squatter.letGo()
+        // Seen gone, another holding the node's port (it answers over keep-alive, and keeps its connections).
+        client.pin.reset()
+        #expect(!client.pin.proven)
+        let probe = try await client.relay("POST", NodeClient.reachPath, body: Data("{}".utf8))
+        #expect(probe.status == 200)
+        _ = try await Self.whole(probe)
+        await squatter.letGo()
         let node = try await LocalNode(.a, port: squatter.port)
         defer { node.stop() }
         node.serve(team: Data(#"{"who":"node"}"#.utf8))
-        // (The hazard, as the PoC found it: the kept connection still carries what is asked.)
-        #expect(who(try await client.raw("/api/team")) == "squatter")
-        // Seen gone: nothing is asked before a fresh proof, over a session of its own, which reaches the node at its port.
-        client.pin.reset()
-        #expect(!client.pin.proven)
-        let proven = try await client.prove(check: .app)
-        #expect(proven.proven == .pin(node.a))
-        // What is asked after goes over connections made after it: the node's.
+        #expect(try await client.prove(check: .app).proven == .pin(node.a))
+        // Every request after reaches the node: the app's own, and the page's, relayed.
         #expect(who(try await client.raw("/api/team")) == "node")
+        #expect(who(try await Self.whole(client.relay("GET", "/api/team", body: nil))) == "node")
         #expect(who(try await client.raw("/api/team")) == "node")
-        #expect(squatter.asked() == 2, "the squatter was asked after the node was seen gone")
+        #expect(squatter.asked() <= 1, "the squatter was asked \(squatter.asked()) times")
+    }
+
+    // The fifth check's P1: the connections what is asked goes over are made by a proof that held for the node as it is now,
+    // and by nothing else: none once the node is seen gone, none by a proof asked before that, new ones by each that holds.
+    @Test func onlyAProofThatHeldMakesTheConnectionsWhatIsAskedGoesOver() throws {
+        let pin = NodePin("n", proven: true)
+        let first = try pin.session
+        pin.reset()
+        #expect(throws: NodeError.self) { _ = try pin.session }
+        pin.proved(at: pin.epoch - 1)
+        #expect(throws: NodeError.self) { _ = try pin.session }
+        pin.proved(at: pin.epoch)
+        let second = try pin.session
+        #expect(second !== first)
+        pin.proved(at: pin.epoch)
+        #expect(try pin.session !== second)
+        pin.reset()
+        pin.older()
+        #expect(throws: Never.self) { _ = try pin.session }
+    }
+
+    /// A relayed answer's body, whole.
+    private static func whole(_ relayed: NodeClient.Relayed) async throws -> Data {
+        var data = Data()
+        for try await part in relayed.parts { data.append(part) }
+        return data
     }
 
     @Test func aProofAskedBeforeTheNodeWasSeenGoneCountsForNothing() async throws {
@@ -101,8 +130,19 @@ final class Squatter: @unchecked Sendable {
     /// How many requests it answered.
     func asked() -> Int { lock.withLock { count } }
 
-    /// Lets the port go, keeping its connections.
-    func letGo() { listener.cancel() }
+    /// Lets the port go, keeping its connections; returns once it has. (A listener cancelled is let go a moment later, on its
+    /// queue: a node binding the port at once could find it still held, "Address already in use", as the rebased run did.)
+    func letGo() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = NSLock()
+            nonisolated(unsafe) var done = false
+            listener.stateUpdateHandler = { state in
+                guard case .cancelled = state, once.withLock({ defer { done = true }; return !done }) else { return }
+                continuation.resume()
+            }
+            listener.cancel()
+        }
+    }
 
     func stop() {
         listener.cancel()

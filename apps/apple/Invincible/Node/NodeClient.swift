@@ -21,8 +21,17 @@ final class NodePin: Sendable {
         var waiting: [UUID: CheckedContinuation<Void, any Error>] = [:]
         /// How many times the node was seen gone (reset): a proof asked before the last counts for nothing.
         var epoch = 0
-        /// The connections what is asked goes over, made after the last time the node was seen gone (nil: none yet).
+        /// The connections what is asked goes over, made by the last proof that held, for the node as it is now (nil: none
+        /// since it was seen gone).
         var session: URLSession?
+        /// Sessions a proof that held put by, ended once the lock is let go.
+        var retired: [URLSession] = []
+
+        /// A proof held: what is asked from now on goes over connections made from now on, the ones before let go.
+        mutating func connect() {
+            if let session { retired.append(session) }
+            session = NodeClient.newSession()
+        }
 
         /// What what waits is told now, or nil: it waits on.
         var answer: Result<Void, any Error>? {
@@ -36,7 +45,11 @@ final class NodePin: Sendable {
     private let state: Mutex<State>
 
     /// `proven`: no proof is waited for (a client with nothing to prove, as the tests' are).
-    init(_ node: String? = nil, proven: Bool = false) { state = Mutex(State(node: node, proven: proven)) }
+    init(_ node: String? = nil, proven: Bool = false) {
+        var start = State(node: node, proven: proven)
+        if proven { start.connect() }
+        state = Mutex(start)
+    }
 
     /// One pin per pairing in this process (its node's origin and this device), so whatever speaks to the node shares its
     /// proof and its refusal: the session, and a notification's answer (the review of apps-name-node, L3).
@@ -57,16 +70,18 @@ final class NodePin: Sendable {
     var proven: Bool { state.withLock { $0.proven } }
     var epoch: Int { state.withLock { $0.epoch } }
 
-    /// The connections this pairing's requests go over (NodeClient's), never a proof's (each has its own): made anew each
-    /// time the node is seen gone (reset), so nothing made before, or while it was gone, carries what is asked after. WebKit
-    /// keeps a connection pool, and so does a session: one that whatever held the node's port reached would go on carrying
-    /// requests once the node came back, whatever a proof at the port said (the Mac shell's fourth check of 28 November
-    /// 2026, M1).
+    /// The connections this pairing's requests go over (NodeClient's), never a proof's (each has its own): made by a proof
+    /// that held, for the node as it is now (pin, proved, older), each time anew, the ones before let go, and by nothing
+    /// else; none once the node is seen gone (reset), until one does, so a request finds none and throws. Nothing made
+    /// before a proof, or while the node was gone, carries what is asked after it. A session keeps a connection pool: one
+    /// that whatever held the node's port reached would go on carrying requests once the node came back, whatever a proof
+    /// at the port said (the Mac shell's fourth check of 28 November 2026, M1). One made, after the node was seen gone, by
+    /// the first thing that asked did: the page's reach probe, while a squatter held the port (the fifth check's P1).
     var session: URLSession {
-        state.withLock { state in
-            if let session = state.session { return session }
-            let session = NodeClient.newSession()
-            state.session = session
+        get throws {
+            guard let session = state.withLock({ $0.session }) else {
+                throw NodeError(status: 0, message: "The node was seen gone, and hasn't proved itself since.", unreachable: true)
+            }
             return session
         }
     }
@@ -105,13 +120,16 @@ final class NodePin: Sendable {
         }
     }
 
-    /// Its first proof held: pinned, and proven (unless the node was seen gone since it was asked, `at`).
-    func pin(_ node: String, at epoch: Int? = nil) { settle { if epoch == nil || $0.epoch == epoch { $0.node = node; $0.proven = true; $0.refused = nil; $0.unanswered = nil } } }
-    /// Its proof held for the node pinned (unless the node was seen gone since it was asked, `at`).
-    func proved(at epoch: Int? = nil) { settle { if epoch == nil || $0.epoch == epoch { $0.proven = true; $0.refused = nil; $0.unanswered = nil } } }
-    /// Before the cutoff, with none pinned, a node from before answered with no proof: spoken to as before, unless a
-    /// refusal stands, which no proof at all lifts (the re-check of apps-name-node, R1).
-    func older() { settle { if $0.refused == nil { $0.proven = true; $0.unanswered = nil } } }
+    /// Its first proof held: pinned, and proven (unless the node was seen gone since it was asked, `at`), over connections
+    /// made from now on.
+    func pin(_ node: String, at epoch: Int? = nil) { settle { if epoch == nil || $0.epoch == epoch { $0.node = node; $0.proven = true; $0.refused = nil; $0.unanswered = nil; $0.connect() } } }
+    /// Its proof held for the node pinned (unless the node was seen gone since it was asked, `at`), over connections made
+    /// from now on.
+    func proved(at epoch: Int? = nil) { settle { if epoch == nil || $0.epoch == epoch { $0.proven = true; $0.refused = nil; $0.unanswered = nil; $0.connect() } } }
+    /// Before the cutoff, with none pinned, a node from before answered with no proof: spoken to as before (unless the node
+    /// was seen gone since it was asked, `at`), over connections made from now on, unless a refusal stands, which no proof
+    /// at all lifts (the re-check of apps-name-node, R1).
+    func older(at epoch: Int? = nil) { settle { if $0.refused == nil, epoch == nil || $0.epoch == epoch { $0.proven = true; $0.unanswered = nil; $0.connect() } } }
     /// It proved to be another, or its proof failed: nothing more is sent but whoami's proof until it proves to be this one.
     func refuse(_ why: NodeError) { settle { $0.refused = why; $0.proven = false } }
     /// Whoami is being asked: what waits waits for its answer (a refusal stays as it is).
@@ -121,12 +139,15 @@ final class NodePin: Sendable {
     func unanswered(_ why: NodeError) { settle { if !$0.proven && $0.refused == nil { $0.unanswered = why } } }
 
     private func settle(_ change: (inout State) -> Void) {
-        let told = state.withLock { state -> [(CheckedContinuation<Void, any Error>, Result<Void, any Error>)] in
+        let (told, retired) = state.withLock { state -> ([(CheckedContinuation<Void, any Error>, Result<Void, any Error>)], [URLSession]) in
             change(&state)
-            guard let answer = state.answer else { return [] }
+            let retired = state.retired
+            state.retired = []
+            guard let answer = state.answer else { return ([], retired) }
             defer { state.waiting = [:] }
-            return state.waiting.values.map { ($0, answer) }
+            return (state.waiting.values.map { ($0, answer) }, retired)
         }
+        for session in retired { session.finishTasksAndInvalidate() }
         for (continuation, answer) in told { continuation.resume(with: answer) }
     }
 }
@@ -161,8 +182,8 @@ struct NodeClient: Sendable {
         return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     }
 
-    /// What this client's requests go over: its pairing's, made anew each time the node is seen gone (NodePin.session).
-    var session: URLSession { pin.session }
+    /// What this client's requests go over: its pairing's, made by the node's last proof that held (NodePin.session).
+    var session: URLSession { get throws { try pin.session } }
 
     /// The session for what isn't a pairing's requests: this Mac's own node asked with its admin credential (MacNode), and
     /// a pairing being made (NodePairTransport).
@@ -240,7 +261,7 @@ struct NodeClient: Sendable {
         switch proven {
         case .pin(let id): pin.pin(id, at: epoch)
         case .same: pin.proved(at: epoch)
-        case .older: pin.older()
+        case .older: pin.older(at: epoch)
         case .other(let id): pin.refuse(.notYours(other: id))
         case .failed: pin.refuse(.notYours(other: nil))
         }
@@ -389,13 +410,17 @@ struct NodeClient: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "content-type")
         }
         let relay = RelayTask()
-        let task = session.dataTask(with: request)
+        // (The reach probe asks before any proof, and over a session of its own, let go once it is answered: nothing it
+        // reaches, a squatter at the node's port say, is kept for what is asked after; the fifth check's P1.)
+        let over = try signed ? session : Self.newSession()
+        let task = over.dataTask(with: request)
         task.delegate = relay
         let parts = AsyncThrowingStream<Data, any Error> { continuation in
             relay.parts = continuation
             continuation.onTermination = { _ in task.cancel() }
         }
         task.resume()
+        if !signed { over.finishTasksAndInvalidate() }
         do {
             let response = try await withTaskCancellationHandler { try await relay.head() } onCancel: { task.cancel() }
             let headers = Self.headers(of: response).filter { ["content-type", "date", "content-disposition"].contains($0.key) }
