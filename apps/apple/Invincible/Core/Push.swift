@@ -59,6 +59,17 @@ enum Push {
         }
     }
 
+    /// A notification as if you tapped it (`invincible://notification/<kind>`): where one of that kind leads
+    /// (`destination`), for the UI tests, which can't tap a real one. A Debug build's alone; nil in any other.
+    static func tapped(_ url: URL) -> Destination? {
+        #if DEBUG
+        guard url.scheme == "invincible", url.host() == "notification", url.pathComponents.count == 2 else { return nil }
+        return destination(["invincible": ["v": 1, "kind": url.pathComponents[1]]])
+        #else
+        return nil
+        #endif
+    }
+
     /// A notification's kind, as the node wrote it (ours: `invincible.kind`).
     static func kind(_ userInfo: [AnyHashable: Any]) -> String? {
         guard let ours = userInfo["invincible"] as? [String: Any], (ours["v"] as? Int) == 1 else { return nil }

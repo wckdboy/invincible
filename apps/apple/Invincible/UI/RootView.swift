@@ -62,8 +62,9 @@ struct MainView: View {
                 SplitPlaces(app: app, session: session)
             }
         }
-        // An invincible: link (a task, an agent, an approval, a chat): opened over Home, as a notification is.
-        .onOpenURL { url in if let destination = Push.link(url) { PushCenter.shared.opened = destination } }
+        // An invincible: link (a task, an agent, an approval, a chat): opened over Home, as a notification is. (A Debug
+        // build also takes a notification as if tapped, for the UI tests: Push.tapped.)
+        .onOpenURL { url in if let destination = Push.link(url) ?? Push.tapped(url) { PushCenter.shared.opened = destination } }
         .task(id: scenePhase == .active) {
             guard scenePhase == .active else { return }
             // Back in the app: the chat on screen as the node holds it now (an answer it was watching may have gone on).

@@ -5,7 +5,8 @@ import XCTest
  * the app look/UX. like a chat app, with the primary at the top, the other agents, and a settings menu"): your agent's
  * chat, an agent's (its details a tap on its name) and Settings one tap; Needs you two (your agent's chat, then "N more need you" under what waits
  * there); an approval two (your agent's chat, its card there); a running task two (its agent, its card); a past chat four
- * (your agent, its menu, Past chats, the chat); a link none. Against the dev node's busy fleet, each from a fresh launch.
+ * (your agent, its menu, Past chats, the chat); a link none, and a notification of what needs you none (your agent's
+ * chat), on an iPhone and an iPad alike. Against the dev node's busy fleet, each from a fresh launch.
  */
 final class NavTests: XCTestCase {
     @MainActor
@@ -69,6 +70,36 @@ final class NavTests: XCTestCase {
         shown(app, "approval.card")
         // Behind its card, your agent's chat.
         XCTAssertTrue(app.descendants(matching: .any)["chat.screen"].exists, "The approval's link opened no chat behind its card")
+    }
+
+    /// A notification of what needs you (one that names no place: the node's needs-you, a question, news) opens your
+    /// agent's chat, whose ••• lists every ask at once, on an iPhone and an iPad alike: never a Needs you screen (an iPad's
+    /// opened one). From another chat, so the move is seen. (No notification can be tapped here: a Debug build takes
+    /// `invincible://notification/<kind>` as one tapped, Push.tapped.)
+    @MainActor
+    func testANotificationOfWhatNeedsYouOpensYourAgentsChat() throws {
+        let app = try opened()
+        tap(app, "home.agent.builder")
+        shown(app, "agent.screen")
+        app.open(try XCTUnwrap(URL(string: "invincible://notification/needs-you")))
+        shown(app, "chat.screen")
+        XCTAssertFalse(app.descendants(matching: .any)["needs.screen"].exists, "A notification of what needs you opened a Needs you screen")
+    }
+
+    /// A new chat's welcome lists what your agent asks you, four at most, then "N more in Needs you": every ask at once,
+    /// over your agent's chat (the sheet its ••• opens), on an iPhone and an iPad alike. (It went nowhere on an iPhone,
+    /// already in your agent's chat, and to a Needs you screen in place of the chat on an iPad.)
+    @MainActor
+    func testMoreAsksInANewChatOpenEveryAskOverIt() throws {
+        let app = try opened()
+        app.newChat()
+        shown(app, "chat.screen")
+        let more = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'more in Needs you'")).firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 10), "A new chat's welcome counts no more asks")
+        for _ in 0..<4 where !more.isHittable { app.swipeUp() }
+        more.tap()
+        shown(app, "needs.screen")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.screen"].exists, "Every ask at once opened with no chat behind it")
     }
 
     /// Every ask at once (the lead, 28 November 2026: no Needs you screen; your agent's ••• lists them all).
