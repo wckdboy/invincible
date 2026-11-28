@@ -5,6 +5,8 @@ import { join } from "node:path";
 import {
   AUTH,
   b64u,
+  type MacBridgePin,
+  macBridgeSigns,
   CLIENT_DEFAULT_SCOPES,
   clientIdFromKey,
   type DeviceId,
@@ -25,46 +27,15 @@ import { freePort } from "./ports.ts";
  * The Mac app's bridge, as the security review of 28 November 2026 played it (mac-shell-review.md, F1 and F2): a page
  * at the Mac's paired address, which isn't the node the Mac pinned, asks this Mac's key to sign requests for ANOTHER node
  * of the fleet ("node C", a real daemon here) and so mints an invite there and approves a device of its own. The bridge
- * decides in Swift (apps/apple/Invincible/Mac/WebShell.swift, ShellSigning.allowed); `bridgeSigns` below is its mirror,
- * and both are held to the same cases (apps/apple/InvincibleTests/Fixtures/mac-bridge-cases.json; MacWebShellTests holds
- * the Swift to them). What the bridge signs is all such a page gets: here it gets nothing it can use at C.
+ * decides in Swift (apps/apple/Invincible/Mac/WebShell.swift, ShellSigning.allowed) as core's macBridgeSigns does: the
+ * parity vectors' macBridge holds the Swift to core's verdicts on the review's cases (MacWebShellTests). What the bridge
+ * signs is all such a page gets: here it gets nothing it can use at C.
  *
  * The P-256 key stands in for the Mac's Secure Enclave key (the same curve, the same raw 64-byte signature that
  * DeviceKey.sign returns). It is this test's own, made fresh. Every name is made up.
  */
 
-interface Pin {
-  /** The node this Mac pinned (null: none yet). */
-  node: string | null;
-  /** That node proved itself here, just before the page loaded, and isn't refused. */
-  proven: boolean;
-}
-
-/**
- * ShellSigning.allowed (WebShell.swift), line for line: whoami's proof always (v1, `GET /api/whoami?challenge=…`), else
- * only a request naming the node this Mac pinned (v2), once that node proved itself here; within core's minute.
- */
-const WINDOW_MS = 60_000;
-const isNode = (id: string): boolean => /^n_[A-Za-z0-9_-]{43}$/.test(id);
-const isChallenge = (text: string): boolean => /^[A-Za-z0-9_-]{16,64}$/.test(text);
-const WHOAMI_PROOF = "/api/whoami?challenge=";
-
-function bridgeSigns(message: Uint8Array, now: number, pin: Pin): boolean {
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(message);
-  } catch {
-    return false;
-  }
-  const lines = text.split("\n");
-  const v2 = lines[0] === "invincible-req/v2" && lines.length === 7;
-  const v1 = lines[0] === "invincible-req/v1" && lines.length === 6;
-  if (!v1 && !v2) return false;
-  const [, method, path, time] = lines as [string, string, string, string];
-  if (!method || method !== method.toUpperCase() || !path.startsWith("/") || !/^\d+$/.test(time) || Math.abs(Number(time) - now) > WINDOW_MS) return false;
-  if (v1) return method === "GET" && path.startsWith(WHOAMI_PROOF) && isChallenge(path.slice(WHOAMI_PROOF.length));
-  return pin.proven && pin.node !== null && isNode(pin.node) && lines[6] === pin.node;
-}
+type Pin = MacBridgePin;
 
 interface Cases {
   now: number;
@@ -72,10 +43,11 @@ interface Cases {
   other: string;
   cases: { name: string; lines: string[]; pin: { node: "pinned" | "other" | null; proven: boolean }; signs: boolean }[];
 }
-const fixture = JSON.parse(readFileSync(join(import.meta.dir, "../../../apps/apple/InvincibleTests/Fixtures/mac-bridge-cases.json"), "utf8")) as Cases;
+const fixture = (JSON.parse(readFileSync(join(import.meta.dir, "../../../apps/apple/InvincibleTests/Fixtures/core-vectors.json"), "utf8")) as { macBridge: Cases }).macBridge;
+const bridgeSigns = macBridgeSigns;
 
 describe("what the Mac app's bridge signs for its page", () => {
-  test("each of the cases the Swift is held to, alike", () => {
+  test("each of the review's cases, as the parity vectors keep them for the Swift (macBridge)", () => {
     const wrong = fixture.cases.filter((c) => {
       const node = c.pin.node === "pinned" ? fixture.pinned : c.pin.node === "other" ? fixture.other : null;
       return bridgeSigns(utf8(c.lines.join("\n")), fixture.now, { node, proven: c.pin.proven }) !== c.signs;

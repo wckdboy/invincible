@@ -490,6 +490,18 @@ struct Vectors: Decodable {
         let cards: [Card]
     }
 
+    /// What the Mac app's bridge signs for its page (core's macBridgeSigns; WebShell.swift's ShellSigning): the security
+    /// review's cases of 28 November 2026 (mac-shell-review.md, F1 and F2), each with its verdict, the message's lines, and
+    /// the pin it is asked under ("pinned", "other" or none; proven or not).
+    struct MacBridge: Decodable {
+        struct Pin: Decodable { let node: String?; let proven: Bool }
+        struct Case: Decodable { let name: String; let lines: [String]; let pin: Pin; let signs: Bool }
+        let now: Double
+        let pinned: String
+        let other: String
+        let cases: [Case]
+    }
+
     let auth: Auth
     let base64url: Base64URLCases
     let identity: Identity
@@ -497,6 +509,7 @@ struct Vectors: Decodable {
     let requestsForNode: [NodeRequest]
     let nodeProofs: [NodeProofCase]
     let judgedNodeProofs: [JudgedNodeProof]
+    let macBridge: MacBridge
     let ed25519: [Ed25519Vector]
     let canonical: [Canonical]
     let pairing: Pairing

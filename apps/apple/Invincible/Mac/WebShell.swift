@@ -68,8 +68,8 @@ enum WebRoute {
 ///   asking was let in, and isn't refused since (Pin.proven): never one naming another node of your fleet, or none, which
 ///   every node took (v1) until 14 December 2026;
 /// - made within core's minute either way (MAX_REQUEST_SKEW_MS), so nothing signed can be kept for later.
-/// Never a word in your name. Fixtures/mac-bridge-cases.json holds it, and its mirror in packages/node's tests, to the
-/// security review's cases (mac-shell-review.md, F1 and F2).
+/// Never a word in your name. It is core's macBridgeSigns, held to core's verdicts on the security review's cases
+/// (mac-shell-review.md, F1 and F2) by the parity vectors' macBridge.
 enum ShellSigning {
     static let window: TimeInterval = 60
 

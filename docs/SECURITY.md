@@ -245,9 +245,9 @@ The review also confirmed what held up:
     - **What the key signs.** Whoami's proof, always (v1, `GET /api/whoami?challenge=…`). Otherwise only a request naming
       the node this Mac pinned (v2), for the page let in after its proof, while no refusal stands. Either way within
       core's minute. Never a request naming another node of the fleet, or none, so the page can't act as this Mac at any
-      node but its own (`ShellSigning`). `apps/apple/InvincibleTests/Fixtures/mac-bridge-cases.json` holds it, and its
-      mirror in `packages/node/test/mac-shell-bridge.test.ts`, to the review's cases; that test then plays the review's
-      PoC against a real daemon: no invite is minted there, and nothing approved.
+      node but its own (`ShellSigning`, core's `macBridgeSigns`). The parity vectors' `macBridge` hold the Swift to
+      core's verdicts on the review's cases, and `packages/node/test/mac-shell-bridge.test.ts` plays the review's PoC
+      against a real daemon with core's: no invite is minted there, and nothing approved.
     - **Only where nothing on the way writes the page.** HTTPS, this Mac itself, or Tailscale's own addresses
       (100.64.0.0/10, fd7a:115c:a1e0::/48), where WireGuard keeps the path (`ShellAddress`). Paired at any other plain-HTTP
       address, the window opens no page and offers the classic window. The page keeps the browser's secure-context check

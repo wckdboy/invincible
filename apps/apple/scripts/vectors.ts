@@ -2393,6 +2393,67 @@ const seats = {
   ].map(({ card, seat }) => ({ card, seat, words: cardWords(card, seat) })),
 };
 
+// What the Mac app's bridge has this Mac's key sign for its page (core's macBridgeSigns, WebShell.swift's ShellSigning):
+// the security review's cases (mac-shell-review.md, 28 November 2026, F1 and F2), each with the verdict the review asks
+// for, checked against core here first. The node ids and the challenge are made-up ones of the right form.
+const macBridge = (() => {
+  const now = 1_795_856_400_000;
+  const pinned = "n_PinnedNodeOfThisMac0123456789abcdefghijklmn";
+  const other = "n_AnotherNodeOfTheFleet0123456789abcdefghijkl";
+  const nobody = core.sha256B64u(new Uint8Array());
+  const body = "Z1ju8moNMcqxgFDJCfIc7LKICLSnYu-Z6nIVQme23Zw";
+  const nonce = "Zn0nceAbcdef";
+  const challenge = "Q2hhbGxlbmdlRm9yVGhlTm9kZVRvU2ln";
+  const v2 = (method: string, path: string, at: number | string, node: string, hash = nobody) => ["invincible-req/v2", method, path, String(at), nonce, hash, node];
+  const v1 = (method: string, path: string, at: number, hash = nobody) => ["invincible-req/v1", method, path, String(at), nonce, hash];
+  type Pin = { node: "pinned" | "other" | null; proven: boolean };
+  const proven: Pin = { node: "pinned", proven: true };
+  const unproven: Pin = { node: "pinned", proven: false };
+  const unpinned: Pin = { node: null, proven: true };
+  const cases: { name: string; lines: string[]; pin: Pin; signs: boolean }[] = [
+    // What it signs: this Mac's own requests to the node it pinned, once that node proved itself here; whoami's proof, always.
+    { name: "a request naming the node this Mac pinned, once it proved itself", lines: v2("GET", "/api/team", now, pinned), pin: proven, signs: true },
+    { name: "a POST naming the pinned node (your own page may make an invite at your node)", lines: v2("POST", "/api/invites", now, pinned, body), pin: proven, signs: true },
+    { name: "whoami's proof (v1, a challenge), before the node proved itself", lines: v1("GET", `/api/whoami?challenge=${challenge}`, now), pin: unproven, signs: true },
+    { name: "whoami's proof once it has", lines: v1("GET", `/api/whoami?challenge=${challenge}`, now), pin: proven, signs: true },
+    { name: "made 59 s ago", lines: v2("GET", "/api/team", now - 59_000, pinned), pin: proven, signs: true },
+    { name: "dated 59 s ahead", lines: v2("GET", "/api/team", now + 59_000, pinned), pin: proven, signs: true },
+    // The review's PoC (F2): the page at the paired address mints an invite at another node and approves its own device there.
+    { name: "PoC 1: an invite at another node of the fleet", lines: v2("POST", "/api/invites", now, other, body), pin: proven, signs: false },
+    { name: "PoC 2: the pairings at another node", lines: v2("GET", "/api/pairings", now, other), pin: proven, signs: false },
+    { name: "PoC 3: approving a device at another node", lines: v2("POST", "/api/pairings/approve", now, other, body), pin: proven, signs: false },
+    { name: "PoC 4: v1, naming no node, which every node takes until 14 December 2026", lines: v1("GET", "/api/pairings", now), pin: proven, signs: false },
+    { name: "a v1 POST", lines: v1("POST", "/api/invites", now, body), pin: proven, signs: false },
+    { name: "whoami in v1 without a challenge", lines: v1("GET", "/api/whoami", now), pin: proven, signs: false },
+    { name: "whoami in v1 with a challenge too short", lines: v1("GET", "/api/whoami?challenge=short", now), pin: proven, signs: false },
+    { name: "whoami in v1 with more after its challenge", lines: v1("GET", `/api/whoami?challenge=${challenge}&then=more`, now), pin: proven, signs: false },
+    { name: "whoami's proof as a POST", lines: v1("POST", `/api/whoami?challenge=${challenge}`, now), pin: proven, signs: false },
+    { name: "a node line that is no node id", lines: v2("GET", "/api/team", now, "n_short"), pin: proven, signs: false },
+    { name: "an empty node line", lines: v2("GET", "/api/team", now, ""), pin: proven, signs: false },
+    // F1: nothing but whoami's proof until the node at the address proved itself here (unproven, or refused: not proven).
+    { name: "naming the pinned node before it proved itself (or once refused)", lines: v2("GET", "/api/team", now, pinned), pin: unproven, signs: false },
+    { name: "with no node pinned (a node from before, which proves nothing)", lines: v2("GET", "/api/team", now, pinned), pin: unpinned, signs: false },
+    // core's window: a minute either way, so nothing signed can be kept for later.
+    { name: "made 61 s ago", lines: v2("GET", "/api/team", now - 61_000, pinned), pin: proven, signs: false },
+    { name: "dated 61 s ahead", lines: v2("GET", "/api/team", now + 61_000, pinned), pin: proven, signs: false },
+    { name: "dated 5 minutes ahead (the window before the review)", lines: v2("GET", "/api/team", now + 300_000, pinned), pin: proven, signs: false },
+    { name: "whoami's proof dated 61 s ahead", lines: v1("GET", `/api/whoami?challenge=${challenge}`, now + 61_000), pin: unproven, signs: false },
+    // Not a request as core lays one out.
+    { name: "a word in your name (another label)", lines: ["invincible-word/v1", "something"], pin: proven, signs: false },
+    { name: "a label from later", lines: ["invincible-req/v3", ...v2("GET", "/api/team", now, pinned).slice(1)], pin: proven, signs: false },
+    { name: "v2 with a line too few", lines: v2("GET", "/api/team", now, pinned).slice(0, -1), pin: proven, signs: false },
+    { name: "v2 with a line more", lines: [...v2("GET", "/api/team", now, pinned), "more"], pin: proven, signs: false },
+    { name: "a method in lower case", lines: v2("get", "/api/team", now, pinned), pin: proven, signs: false },
+    { name: "a path that isn't one", lines: v2("GET", "api/team", now, pinned), pin: proven, signs: false },
+    { name: "a time that isn't milliseconds", lines: v2("GET", "/api/team", "soon", pinned), pin: proven, signs: false },
+  ];
+  for (const item of cases) {
+    const node = item.pin.node === "pinned" ? pinned : item.pin.node === "other" ? other : null;
+    if (core.macBridgeSigns(utf8(item.lines.join("\n")), now, { node, proven: item.pin.proven }) !== item.signs) fail(`core's macBridgeSigns ${item.signs ? "refuses" : "signs"} ${item.name}`);
+  }
+  return { now, pinned, other, cases };
+})();
+
 const vectors = {
   about: "Made by apps/apple/scripts/vectors.ts from packages/core (and the PWA's roster). Every key here is a fake made for these tests.",
   auth: {
@@ -2410,6 +2471,7 @@ const vectors = {
   requestsForNode,
   nodeProofs,
   judgedNodeProofs,
+  macBridge,
   words,
   ed25519,
   canonical,

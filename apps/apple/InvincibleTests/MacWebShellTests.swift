@@ -42,24 +42,10 @@ import Testing
 
     // MARK: what this Mac's key signs for the page (the security review of 28 November 2026, mac-shell-review.md, F1, F2)
 
-    /// The cases the bridge is held to (Fixtures/mac-bridge-cases.json), its TypeScript mirror as well
-    /// (packages/node/test/mac-shell-bridge.test.ts, which then plays the review's PoC against a real daemon).
-    struct BridgeCases: Decodable {
-        struct Pin: Decodable { let node: String?; let proven: Bool }
-        struct Case: Decodable { let name: String; let lines: [String]; let pin: Pin; let signs: Bool }
-        let now: Double
-        let pinned: String
-        let other: String
-        let cases: [Case]
-
-        static func load() throws -> BridgeCases {
-            let url = try #require(Bundle(for: BridgeCasesToken.self).url(forResource: "mac-bridge-cases", withExtension: "json"), "mac-bridge-cases.json isn't in the test bundle")
-            return try JSONDecoder().decode(BridgeCases.self, from: Data(contentsOf: url))
-        }
-    }
-
+    // The review's cases, each with its verdict: the parity vectors' macBridge, made by core's macBridgeSigns, which the
+    // review's PoC plays against a real daemon (packages/node/test/mac-shell-bridge.test.ts). Neither side can drift.
     @Test func thisMacsKeySignsOnlyItsOwnRequestsToTheNodeItPinnedOnceThatNodeProvedItself() throws {
-        let fixture = try BridgeCases.load()
+        let fixture = Vectors.shared.macBridge
         let now = Date(timeIntervalSince1970: fixture.now / 1000)
         #expect(fixture.cases.count >= 30)
         for item in fixture.cases {
@@ -254,6 +240,4 @@ import Testing
         #expect(try pressed([.control, .option]) == .init(key: UInt32(kVK_ANSI_I), modifiers: UInt32(controlKey | optionKey)))
     }
 }
-/// (Whose bundle the fixtures are in.)
-private final class BridgeCasesToken {}
 #endif
