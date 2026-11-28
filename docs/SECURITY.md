@@ -61,16 +61,26 @@ Avatar profiles are cosmetic, versioned data: fixed enums and six-digit hex colo
   - No node gives them yet. The node's option (`ownTaskRounds`) is given by tests alone, until step 3 makes it a switch
     of each agent's, in shadow mode first. Only a Linux host with Docker makes rounds; on a Mac an own task's gates stay
     in its VM.
+  - Where a node gives them and has none for a task (its agent's VM on another node, or a host that makes none), the task
+    says so (`Gates · in its VM: <why>`), and each own task's record there says where its gates ran (`gatesIn`, `vm` or
+    `rounds`). With the switch off, nothing of it is said or kept (OG2-2, the review of own-gates-2).
+  - A plain `desktop …` gate runs in its round too, never through the agent's VM's held desktop session (OG2-3).
   - The node's reads in the agent's VM that the verdict is bound to read no profile (`bash --noprofile --norc`), as every
     command of the node's in another node's task's VM does: its worktree's tree as its gates begin, as its review reads
     it and as it passes, its review's evidence, and the changes kept of it. Read as `bash -lc`, a profile its work wrote
     named the tree its round judged, and the task came back verified in Kata and runc (TASK_OWN_PROFILE in
     `handed-real.integration.test.ts`). It comes back not verified.
-  - **Not closed:** a process its work left running in the agent's VM runs as the user those reads run as, and in Kata,
-    whose guest kernel has no Yama, it can trace them. So it could change what they read, or the worktree between the
-    binding's last read and the changes' read. Another node's task's changes are brought back to its agent's side and
-    read there, where nothing of the task's runs; an own task's are read in the VM its work ran in. Step 3's shadow runs
-    leave today's verdict the one that counts.
+  - **Not closed, and why the switch stays off (OG2-1, the review of own-gates-2):** what is kept and shipped of an own
+    task is read from its worktree after the binding's last read, and its review's evidence from the live worktree too.
+    A process left running in any VM that shares its agent's `/work`, its seats' among them, can write the worktree in
+    that window: a plain race, with no tracing needed. A leftover `setsid` loop that waited for `/work/out/tasks/<id>`,
+    then added a file to the worktree and appended to the shipped copy, came back verified, the late file in its patch
+    and the tampered file shipped, in Kata and runc. The window runs on through the shipment and the artifact's
+    collection. Another node's task's kept changes are read on its agent's side after its last read in the same way,
+    where a process that agent's own work left can race them too (OG2-4's race). Step 3 closes both: the patch and the
+    shipment are made in the round's VM from `base` and the tree its gates judged, never from a worktree, the artifact is
+    collected there, the node checks that the patch applied to `base` makes that tree, and the review's evidence is read
+    there too.
 - Only an admin or enrolled full node can prepare a VM's credential lease. The host checks the exact id, run, persistence and VM isolation. Each preparation revokes its previous lease and writes a new 30-minute, 500-request lease atomically inside the VM. While an agent's task runs, its controller keeps that lease as the work goes on: every ten minutes the same lease is given 30 more minutes and 500 more requests from then (`renewTeamWorkspace`, an admin or a full node only), so a coding tool's run that holds it works on. A lease that lapsed or was revoked is never brought back, and once the task ends nothing renews it: it outlives its task by 30 minutes at most (`packages/models/test/gateway-lease.test.ts`, `packages/sandbox/test/team-workspace.test.ts`, `packages/node/test/team-runtime.test.ts`). Its own computer's is renewed before a command of its could outlive it (one runs fifteen minutes at most), never while another of its runs there, as renewing revokes the lease that one holds, unless it has lapsed (`packages/node/test/team-vm.e2e.test.ts`). A failed write, including a transport exception, revokes the new lease and returns a generic error. Provider keys never enter the VM. Configured GitHub repositories use an exact read-only gateway scope; connector writes retain the existing approval gate.
 - **Keys an agent uses but never sees** (`packages/node/src/key-gateway.ts`, tested in `packages/node/test/key-gateway.test.ts`). The owner may give an agent a secret of theirs (`invincible agents keys <id> add <secret>`, or **Keys it may use** in its editor; `fleet:admin`, owner only; no agent or Invincible can give one). Only a secret that is nobody else's can be given: in the vault, pinned to an `https` address when it was entered (`invincible secret set <name> --base-url …`), and no model provider's or connector's, so a script never takes a model key past the model gateway's metering, a plan's terms and sensitive mode, nor a connector's key past the approval its writes wait for (a GitHub push stays a shipment you approve). The agent's lease then carries a scope `key:<secret>:<header>:<read|write>`; its scripts call `$INVINCIBLE_KEYS/<secret>/<path>` on the sandbox listener with the lease token where the key would go, and the node checks the scope, reads the secret's address and value from the vault at that moment (a secret since unpinned or given a provider goes nowhere), and sends the call there alone: the path is joined to the pinned origin, `..` cannot climb out of the key's name, and no redirect is followed. What goes on is an allowlist of ordinary request headers (never the caller's other credentials or cookies); what comes back is an allowlist too, and an error body is scrubbed of the key. Reads only (`GET`, `HEAD`, `OPTIONS`) unless the owner gave writes (`--write`); every call is a line in the ledger (its method and address, never a body). The key never enters the VM. **Residual risk:** a key given is the agent's to use for anything that key can do at that API, as often as its lease allows (500 requests, renewed while it works), with no approval per call: an agent talked round by something it read can spend, change or delete through a write key exactly as a script with the key could, only without being able to carry the key away. Give a key that can do no more than the work needs (a restricted or test key), reads where reads will do, and take it back when the work is done; a lease already held keeps a key taken back until it lapses (30 minutes at most after its task). Successful answers are passed through as they are, so an API that echoes the key in a success body would show it to the VM.
 - Image-backed workspaces are marked retained by the root helper. Ordinary orphan reaping and the old `remove` command cannot delete them; owner-approved destruction uses `remove-owned`. Remounting requires the existing image and mountpoint. Keep this helper when rolling back the daemon. Without the helper, `/work` is a persistent Docker volume with **no disk quota**; the requested disk size does not create one.
@@ -521,7 +531,8 @@ its lease were in the workspace, and a VM that shares the workspace (a run on a 
     file git's own reading (`git apply --numstat -z`) names by two names, or by one no `diff --git` line names
     (`handed-repo.test.ts`);
   - every step of the agent's side on that worktree (a bring-back, a checkpoint, a review's evidence, the changes'
-    read) runs one at a time (R7-3).
+    read) runs one at a time (R7-3), and reads no profile in that agent's VM (`bash --noprofile --norc`), whose login
+    profile that agent's own work can write (OG2-4, the review of own-gates-2: they ran as `bash -lc`).
   A patch that didn't all come (its sender ended, the pipe cut, fewer bytes kept than were carried), or that is past
   512 MiB in bytes or as its binary parts inflate, is dropped and never applied. What a run cut off left on the agent's
   side (a patch, an index, the give's ref) is swept as the task starts again, and as the node starts for each task it
@@ -998,7 +1009,7 @@ tailnet (the sidecar's, 7410), a socket in the node's home, and a gateway path i
         left out (I-2).
       - Every other command of the node's in the task's VM reads no profile (`bash --noprofile --norc`), and the handed
         helper and its end run as `/usr/bin/python3 -I` by its path; the task's own commands get their login shell
-        inside the helper.
+        inside the helper. So does each of the node's on the task's agent's side, in that agent's VM (OG2-4).
       - A gate gets the tree that comes back, offline, as CI's job gets a checkout: what the task installed or built in
         its worktree outside that tree, its lease, its HOME and the network are not there. A link out of the tree, by
         its words or by where it resolves through other links, is refused.

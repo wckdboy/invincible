@@ -210,7 +210,8 @@ transport keys carries all of it:
        only once all of it came (its sender done, the pipe not cut, as many bytes kept in its own file as were carried),
        and only up to 512 MiB, its bytes and its binary parts as they inflate. One that is cut short, or bigger, is
        dropped, and the task says its changes couldn't be brought back. Every step of the agent's side on that worktree
-       (a bring-back, a checkpoint, a review's evidence, the changes' read) runs one at a time, in order (R7-3). Both
+       (a bring-back, a checkpoint, a review's evidence, the changes' read) runs one at a time, in order (R7-3), and by
+       no profile in that agent's VM, whose login profile the agent's own work can write (OG2-4). Both
        ways go through the node, one side's output the other's input, never kept on the host (`SandboxHost.pipe`); a
        pipe cut at its cap or past its deadline ends both sides' commands in their VMs, not only the node's two clients,
        and one whose receiving side is gone ends its sender's (I-c). In a Kata microVM, an interactive exec given
@@ -226,7 +227,9 @@ transport keys carries all of it:
        processes are the task's own. A task with no repository reads it on a copy of its folder as its gates' copies are
        made (below), or, with no gates, in its VM, and nothing is shipped from one. When the review passes, that tree is
        what is kept and shipped as verified, and nothing its VM had after it; the worktree there is checked to be that
-       tree still, and short of that the task isn't verified, and says why.
+       tree still, and short of that the task isn't verified, and says why. (Its changes are read from that worktree
+       after that check, so a process the agent's own work left running there could still change them in between:
+       OG2-4's race, which own-task gates' step 3 closes by making them from the tree its gates judged: SECURITY.md.)
      - **Its gates say what its tree does, never what the task says they did** (the eighth re-review's R8-3, and the
        eleventh's ruling). Before each run of them (before the work, a contract's, a submission's), everything of the
        task's in its VM is ended (a task whose gates need a server starts it in the gate) and the tree they judge is
