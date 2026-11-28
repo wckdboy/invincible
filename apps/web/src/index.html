@@ -399,6 +399,8 @@
         /* (Its head the gear and the name; its search at the list's bottom, beside +.) */
         .sidebar .side-search { display: none; }
         .sidebar .side-settings { display: inline-flex; }
+        /* (The name as a phone's drawer and the apps write it, "Invincible": the desk's spaced capitals are the desk's.) */
+        .sidebar .wordmark-text { font-size: var(--fs-20); font-weight: 750; letter-spacing: -0.02em; text-transform: none; }
       }
       @media (min-width: 1024px) { :root { --sidebar-w: 268px; } }
 
@@ -1112,6 +1114,9 @@
       dialog.sheet.drawer .sheet-handle { display: none; }
       dialog.sheet.drawer .sheet-head { align-items: center; padding: var(--sp-4) var(--sp-4) var(--sp-2) var(--sp-3); }
       dialog.sheet.drawer .sheet-head h2 { font-size: var(--fs-20); font-weight: 750; letter-spacing: -0.02em; }
+      /* (The gear in a list's head, the drawer's and a tablet's sidebar's: as the apps draw it, beside the name; a small
+         button's 14 px made its teeth a blur.) */
+      .btn.icon-only.head-gear > svg { width: 18px; height: 18px; }
       /* (Its rows scroll in the list, so search and + stay at its bottom.) */
       dialog.sheet.drawer .sheet-body { flex: 1; min-height: 0; overflow: hidden; gap: 0; padding: 0 var(--sp-2); }
       .sheet-lead { flex: none; display: grid; place-items: center; width: 40px; height: 40px; }

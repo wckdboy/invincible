@@ -26,6 +26,8 @@ const ICONS = {
   vault: [rect(4.5, 10.5, 15, 10, 2), "M8 10.5V8a4 4 0 0 1 8 0v2.5", "M12 14.5v2"],
   models: [rect(6.5, 6.5, 11, 11, 2), rect(9.75, 9.75, 4.5, 4.5, 0.75), "M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"],
   settings: ["M4 7.5h8.5M16.5 7.5H20M4 16.5h3M11 16.5h9", circle(14.5, 7.5, 2), circle(9, 16.5, 2)],
+  // Settings where the apps put it, a list's head: a cog, eight teeth round a ring (Android's GearIcon, the iPhone's gear).
+  gear: [circle(12, 12, 3), circle(12, 12, 6.2), "M18.2 12h2.4M16.38 16.38l1.7 1.7M12 18.2v2.4M7.62 16.38l-1.7 1.7M5.8 12H3.4M7.62 7.62l-1.7-1.7M12 5.8V3.4M16.38 7.62l1.7-1.7"],
   search: [circle(10.75, 10.75, 6.25), "M15.5 15.5 20 20"],
   plus: ["M12 5v14M5 12h14"],
   minus: ["M5 12h14"],

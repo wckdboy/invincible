@@ -286,7 +286,7 @@ export function sidebarNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   const search = button("Search", { variant: "ghost", size: "sm", iconOnly: true, icon: "search", title: `Search and commands  (${isMac() ? "⌘" : "Ctrl"} K)`, onClick: () => ctx.palette() });
   search.classList.add("side-search");
   // (A tablet's head: the gear, its Settings a sheet; its search is at the list's bottom. A desk's has search, no gear.)
-  const settings = button("Settings", { variant: "ghost", size: "sm", iconOnly: true, icon: "settings", onClick: () => openSettingsSheet(ctx) });
+  const settings = headGear(() => openSettingsSheet(ctx));
   settings.classList.add("side-settings");
   const mark = h("a", { class: "side-mark", href: "#/chat", title: "Your agent" }, appMark(20), h("span", { class: "wordmark-text" }, "Invincible"));
   const head = h("div", { class: "side-head" }, mark, h("span", { class: "side-keys", "aria-hidden": "true" }, ...kbd(isMac() ? "⌘" : "Ctrl", "K")), search, settings, collapse);
@@ -326,7 +326,7 @@ export function openRoster(ctx: Ctx): void {
     description: ctx.whoami.nodeName || ctx.whoami.fleetName || undefined,
     lead: appMark(24),
     // (Its head: the gear and the title alone; search and + are at the list's bottom.)
-    actions: placesHave(ctx, "settings") ? button("Settings", { variant: "ghost", size: "sm", iconOnly: true, icon: "settings", onClick: () => (sheet.close(), ctx.navigate("settings")) }) : null,
+    actions: placesHave(ctx, "settings") ? headGear(() => (sheet.close(), ctx.navigate("settings"))) : null,
     side: "left",
     body: roster.el,
     initialFocus: () => roster.el.querySelector<HTMLElement>("[aria-current='page']") ?? roster.el.querySelector<HTMLElement>(".roster-row"),
@@ -334,6 +334,13 @@ export function openRoster(ctx: Ctx): void {
   });
   roster.at(whereNow());
   void ctx.live.refreshTeam();
+}
+
+/** Settings in a list's head, a phone's drawer's and a tablet's sidebar's: the gear, as the apps have it. */
+function headGear(onClick: () => void): HTMLButtonElement {
+  const gear = button("Settings", { variant: "ghost", size: "sm", iconOnly: true, icon: "gear", onClick });
+  gear.classList.add("head-gear");
+  return gear;
 }
 
 /**
