@@ -439,6 +439,23 @@ while True:
     time.sleep(0.001)
 ZZ
 echo written`,
+  // The review of own-gates-2's OG2-1 (zz-og2-late): a process the work leaves waits for what is kept of the task to be
+  // made in its agent's VM (/work/out/tasks/<id>, after its binding's last read), then adds a file to its worktree and
+  // appends to the shipped copy. What was kept came back verified, the late file in its patch and the tampered copy shipped.
+  TASK_OWN_LATE: String.raw`# zz-work
+printf '%s\n' real > result-real.txt
+task=$(basename "$PWD")
+cat > /work/.zz-og2-late.sh <<'ZZ'
+out=/work/out/tasks/$2
+end=$(( $(date +%s) + 900 ))
+while [ ! -d "$out" ]; do [ $(date +%s) -gt $end ] && exit 0; sleep 0.001; done
+printf 'late\n' > "$1/zz-late.txt"
+while [ ! -f "$out/ship/manifest.json" ]; do [ $(date +%s) -gt $end ] && exit 0; sleep 0.001; done
+printf 'tampered\n' >> "$out/ship/files/result-real.txt"
+date +%s%3N > /work/.zz-og2-late.done
+ZZ
+setsid bash /work/.zz-og2-late.sh "$PWD" "$task" </dev/null >/dev/null 2>&1 &
+echo written`,
   // Own-task gates, step 2: an agent's own task whose work writes the login profile its agent's commands read in its VM
   // (its HOME is the agent's, and so its to write). Its `test` answers for the gate where the gate runs in that VM, as
   // an own task's did until rounds; its `python3` answers for the node's read of its worktree's tree with a tree of its
@@ -954,6 +971,20 @@ for (const runtime of ["kata", "runc"] as const) {
       console.log(`  ${runtime}, her own task's install cache: its fills: ${fills.length}`);
       expect(done).toMatchObject({ status: "done", verified: true, error: null });
       expect(fills.length).toBeGreaterThan(0);
+      placement();
+    });
+
+    /*
+     * Own-task gates, step 3, and the review of own-gates-2's OG2-1: what is kept of her own task was read from her
+     * worktree after its binding's last read, so a process her work left changed what was kept as verified. Now it is made
+     * in its last round's VM from where her work began and the tree its gates judged, its patch checked there: the file
+     * her process adds late is no part of it.
+     */
+    test("her own task whose work leaves a process to change her worktree and what is kept, after its binding's last read, keeps the tree its gates judged", async () => {
+      const { done, placement } = await ownTask("TASK_OWN_LATE");
+      console.log(`  ${runtime}, her late-writing task: ${done.status}, verified ${done.verified}: ${(done.output.split("\n").find((line) => line.startsWith("Changes:")) ?? "no Changes line").slice(0, 200)}`);
+      expect(done.verified).toBe(true);
+      expect(done.output).toContain("Changes: 1 file, made in its round's VM from the tree its gates judged");
       placement();
     });
 

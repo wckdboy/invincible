@@ -54,6 +54,9 @@ const roundOf = (exec: HandedVm["exec"]): HandedVm["round"] => async (take, stor
     },
     sweep: async () => result({ stdout: "" }),
     left: async () => result({ stdout: "0\n" }),
+    // (Its VM's own user's commands, what is kept of the work among them, where its other commands go.)
+    vm: "round-vm",
+    own: async (command, t, s) => exec(command, t, s),
   };
 };
 type Overrides = Partial<Omit<TeamRuntimeDeps, "handedVm">> & { handedVm?: (...asked: Parameters<NonNullable<TeamRuntimeDeps["handedVm"]>>) => Promise<GivenVm> };
@@ -1374,6 +1377,8 @@ test("another node's task's gates each run in their round's own VM, each as a us
           },
           sweep: async (_s: AbortSignal, uid: number) => (said.push({ via: "sweep", command: "", uid }), result({ stdout: "" })),
           left: async (_s: AbortSignal, uid: number) => (said.push({ via: "left", command: "", uid }), result({ stdout: "0\n" })),
+          vm: "round-vm",
+          own: async () => result({ stdout: "" }),
         };
       },
       receive: async () => ({ from: result(), to: result(), bytes: 0, cut: false }),
@@ -1465,6 +1470,8 @@ test("a round whose gate's user still has a process alive after its sweep ends t
             if (uid !== 61001) return result({ stdout: "0\n" });
             return count === "exit 1" ? result({ exitCode: 1, stderr: "this count runs only as a gate VM's own user" }) : result({ stdout: count });
           },
+          vm: "round-vm",
+          own: async () => result({ stdout: "" }),
         }),
         receive: async () => ({ from: result(), to: result(), bytes: 0, cut: false }),
         send: async () => ({ from: result(), to: result({ stdout: "0" }), bytes: 0, cut: false }),
@@ -1520,6 +1527,8 @@ test("an own task whose node gives it rounds runs its gates there, never in its 
           },
           sweep: async (_s: AbortSignal, uid: number) => (said.push({ via: "sweep", command: "", uid }), result({ stdout: "" })),
           left: async (_s: AbortSignal, uid: number) => (said.push({ via: "left", command: "", uid }), result({ stdout: "0\n" })),
+          vm: "round-vm",
+          own: async () => result({ stdout: "" }),
         };
       },
       release: async () => void said.push({ via: "release", command: "" }),
@@ -1589,6 +1598,8 @@ for (const changes of [null, "after its gates"] as const) {
           },
           sweep: async () => result({ stdout: "" }),
           left: async () => result({ stdout: "0\n" }),
+          vm: "round-vm",
+          own: async () => result({ stdout: "" }),
         }),
         release: async () => {},
       }),
@@ -1607,7 +1618,7 @@ for (const changes of [null, "after its gates"] as const) {
  * profile (OwnRounds.exec): its worktree's tree as its gates begin, as its review reads it and as it passes, its review's
  * evidence, and the changes kept of it.
  */
-test("an own task whose gates have rounds reads what they judge, what its review is shown and what is kept of it by no profile: a tree its login profile names is never judged (own-task gates, step 2)", async () => {
+test("an own task whose gates have rounds reads what they judge and what its review is shown by no profile, and what is kept of it isn't read in its VM at all: a tree its login profile names is never judged (own-task gates, steps 2 and 3)", async () => {
   const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
   const agent = { ...member, repository: "https://github.com/you/project" };
   const REAL = "7".repeat(40);
@@ -1641,6 +1652,8 @@ test("an own task whose gates have rounds reads what they judge, what its review
           gates: async (command: string) => roundAnswer(command) ?? result({ exitCode: worked ? 0 : 1 }),
           sweep: async () => result({ stdout: "" }),
           left: async () => result({ stdout: "0\n" }),
+          vm: "round-vm",
+          own: async () => result({ stdout: "" }),
         };
       },
       release: async () => {},
@@ -1658,7 +1671,8 @@ test("an own task whose gates have rounds reads what they judge, what its review
   expect([".tree-index", "--ignore-submodules=dirty", "changes.patch"].map((marker) => read(inShell, marker))).toEqual([0, 0, 0]);
   expect(read(bare, ".tree-index")).toBeGreaterThanOrEqual(3);
   expect(read(bare, "--ignore-submodules=dirty")).toBe(2);
-  expect(read(bare, "changes.patch")).toBe(1);
+  // (What is kept of it is made in its last round's VM from the tree its gates judged, never read in its VM: step 3.)
+  expect(read(bare, "changes.patch")).toBe(0);
   expect(done.verified).toBe(true);
 });
 
@@ -1687,8 +1701,94 @@ const ownRoundsOf = (exit: (command: string) => number, ran: string[] = []): Own
     gates: async (command: string) => (ran.push(command), roundAnswer(command) ?? result({ exitCode: exit(command) })),
     sweep: async () => result({ stdout: "" }),
     left: async () => result({ stdout: "0\n" }),
+    vm: "round-vm",
+    own: async () => result({ stdout: "" }),
   }),
   release: async () => {},
+});
+
+/*
+ * Own-task gates, step 3 (the review of own-gates-2's OG2-1): what was kept of an own task whose gates had rounds was read
+ * from its worktree after its binding's last read, so a process its work left could change it there, and it was kept as
+ * verified. Now it is made in its last round's VM, by that VM's own user, once its last count found nothing of a gate's
+ * user alive, from where its work began and the tree its gates judged; its patch is checked there, in a fresh copy, to
+ * make that tree; and it is kept from there.
+ */
+const keptFixture = (round: { left?: (uid: number) => string; check?: () => ExecResult } = {}) => {
+  const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
+  const REAL = "7".repeat(40);
+  const agent = { ...member, repository: "https://github.com/you/project" };
+  let worked = false;
+  const inVm: string[] = [];
+  const inRound: string[] = [];
+  const kept: { path: string; from?: string }[] = [];
+  const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
+    agent: () => agent,
+    models: () => [{ provider: "paid", model: "m" }],
+    paid: (ref: string) => ref === "paid/m",
+    keep: async (_m: Agent, path: string, _label: string, from?: string) => (kept.push({ path, ...(from ? { from } : {}) }), "artifact-from-round"),
+    exec: async (_m: Agent, command: string) => {
+      inVm.push(command);
+      if (plain(command).includes("echo one")) worked = true;
+      if (command.includes("from_commit")) return result({ stdout: `${OWN_BASE} fetched` });
+      if (command.includes("--allow-empty")) return result({ stdout: `0 ${REAL}` });
+      return result({ stdout: "0" });
+    },
+    ownRounds: async () => ({
+      exec: async (command: string) => (inVm.push(command), result({ stdout: command.includes(".tree-index") ? REAL : "1" })),
+      round: async (_take: string, store: string) => ({
+        taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
+        cache: null,
+        gates: async (command: string) => roundAnswer(command) ?? result({ exitCode: worked ? 0 : 1 }),
+        sweep: async () => result({ stdout: "" }),
+        left: async (_s: AbortSignal, uid: number) => result({ stdout: round.left?.(uid) ?? "0\n" }),
+        vm: "round-vm",
+        own: async (command: string) => {
+          inRound.push(command);
+          if (command.includes("not a keeping of its work")) return result({ stdout: "1\n" });
+          if (command.includes("not a check of its patch")) return round.check?.() ?? result({ stdout: `ok ${REAL}\n` });
+          return result();
+        },
+      }),
+      release: async () => {},
+    }),
+  });
+  f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
+  return { f, agent, OWN_BASE, REAL, inVm, inRound, kept };
+};
+
+test("an own task whose gates had rounds keeps what its last round's VM makes of it, from where its work began and the tree they judged, never from its worktree (own-task gates, step 3: OG2-1)", async () => {
+  const { f, agent, OWN_BASE, REAL, inVm, inRound, kept } = keptFixture();
+  const done = await f.runtime.executeTask(agent, task, f.context);
+  expect(done.verified).toBe(true);
+  // Made by the round's VM's own user, from where the work began and the tree its gates judged, into a folder of its
+  // own; then its patch checked there, in another; and kept from the round's VM.
+  const made = inRound.filter((c) => c.includes("not a keeping of its work"));
+  expect(made).toHaveLength(1);
+  expect(made[0]).toContain(` '/work/round' '${OWN_BASE}' '${REAL}' '/work/kept/`);
+  expect(made[0]).toContain(` 'https://github.com/you/project'`);
+  const checked = inRound.filter((c) => c.includes("not a check of its patch"));
+  expect(checked).toHaveLength(1);
+  expect(inRound.indexOf(checked[0]!)).toBeGreaterThan(inRound.indexOf(made[0]!));
+  expect(kept).toEqual([{ path: expect.stringMatching(/^\/work\/kept\/[0-9a-f]{32}$/), from: "round-vm" }]);
+  // Nothing of what is kept read in its agent's VM, where its worktree could be changed after its binding's last read.
+  expect(inVm.filter((c) => c.includes("/work/out/tasks/"))).toEqual([]);
+  expect(done.output).toContain("Changes: 1 file, kept as artifact-from-round, made in its round's VM from the tree its gates judged.");
+});
+
+test("an own task whose round had a gate's process left alive makes nothing of its work there, nor where its patch fails its check: it says why, and keeps nothing (own-task gates, step 3)", async () => {
+  // (Its first gate's user leaves a process alive: its round ends there, and its gates fail.)
+  const left = keptFixture({ left: (uid) => (uid === 61001 ? "1\n" : "0\n") });
+  const ended = await left.f.runtime.executeTask(left.agent, task, left.f.context);
+  expect(ended.verified).toBe(false);
+  expect(left.inRound.filter((c) => c.includes("not a keeping of its work"))).toEqual([]);
+  expect(left.kept).toEqual([]);
+  expect(ended.output).toContain("Changes: could not be read (nothing is made of it in its round's VM, where a gate's process was left alive");
+  // Its patch, checked, doesn't make the tree its gates judged.
+  const wrong = keptFixture({ check: () => result({ exitCode: 1, stderr: `its patch doesn't make the tree its gates judged: it makes ${"8".repeat(40)}` }) });
+  const refused = await wrong.f.runtime.executeTask(wrong.agent, task, wrong.f.context);
+  expect(wrong.kept).toEqual([]);
+  expect(refused.output).toContain(`Changes: could not be read (its patch doesn't make the tree its gates judged: it makes ${"8".repeat(40)})`);
 });
 
 /*
@@ -1878,6 +1978,8 @@ for (const [what, breaks] of [
           },
           sweep: async () => result({ stdout: "" }),
           left: async () => result({ stdout: submitted && "left" in breaks ? "1\n" : "0\n" }),
+          vm: "round-vm",
+          own: async () => result({ stdout: "" }),
         }),
         receive: async () => ({ from: result(), to: result(), bytes: 0, cut: false }),
         send: async () => ({ from: result(), to: result({ stdout: "0" }), bytes: 0, cut: false }),
@@ -3668,6 +3770,14 @@ test("held commands with an own task's gates in rounds: the engineer's own still
         gates: async (command: string) => (judged.push(command), roundAnswer(command) ?? result({ exitCode: worked ? 0 : 1 })),
         sweep: async () => result({ stdout: "" }),
         left: async () => result({ stdout: "0\n" }),
+        // (What is kept of the work, made in its round's VM by that VM's own user: never an exec of the runtime's either.)
+        vm: "round-vm",
+        own: async (command: string) => {
+          bare.push(command);
+          if (command.includes("not a keeping of its work")) return result({ stdout: "1\n" });
+          if (command.includes("not a check of its patch")) return result({ stdout: `ok ${REAL}\n` });
+          return result();
+        },
       }),
       release: async () => {},
     }),
@@ -3681,6 +3791,8 @@ test("held commands with an own task's gates in rounds: the engineer's own still
   expect(asked.some((a) => a.command.includes("bun test required-check"))).toBe(false);
   expect(bare.some((c) => c.includes(".tree-index"))).toBe(true);
   expect(asked.some((a) => a.command.includes(".tree-index"))).toBe(false);
+  expect(bare.some((c) => c.includes("not a keeping of its work"))).toBe(true);
+  expect(asked.some((a) => a.command.includes("not a keeping of its work"))).toBe(false);
 });
 
 test("held commands: never another node's task's, whose every command runs under the handed helper in a VM of its own", async () => {

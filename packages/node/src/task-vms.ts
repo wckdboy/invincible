@@ -234,6 +234,13 @@ export class TaskVms {
           if (signal.aborted || gating !== gate) throw new Error("its work has stopped");
           return host.gateLeft(gate, uid);
         },
+        // What is kept of its work is made here, as the round's VM's own user, the node's, and collected from it (own-task
+        // gates, step 3).
+        vm: gate,
+        own: async (command, timeoutSec, signal) => {
+          if (signal.aborted || gating !== gate) throw new Error("its work has stopped");
+          return host.exec(gate, shell(command), timeoutSec);
+        },
       };
     };
     return { round, endRound };

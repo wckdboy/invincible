@@ -2883,11 +2883,12 @@ export function createApp(ctx: AppContext) {
       // covers the providers with a key when it starts). The VM itself asks it, through the gateway.
       eyes: (member) => eyesFor(member.id),
       // What a task changed in its repository, kept on the VM's host as any sandbox's work is (the controller asks; an agent can't).
-      keep: async (member, path, label) => {
+      keep: async (member, path, label, from) => {
         const bound = teamMember(member.id).workspace;
         if (!bound) throw new HttpError(424, "this agent has no VM");
-        // (Its store answers no artifact where it found nothing there to keep: said so, never a TypeError of `.id`.)
-        const saved = await inProcess(teamOwner, new AbortController().signal).call<{ artifact: { id: string } | null }>("saveArtifact", { on: bound.node, sandbox: bound.id, path, label: label.slice(0, 200) });
+        // (Its store answers no artifact where it found nothing there to keep: said so, never a TypeError of `.id`. From a
+        // round's VM beside the agent's, where what is kept of a task's work is made: own-task gates, step 3.)
+        const saved = await inProcess(teamOwner, new AbortController().signal).call<{ artifact: { id: string } | null }>("saveArtifact", { on: bound.node, sandbox: from ?? bound.id, path, label: label.slice(0, 200) });
         return saved.artifact?.id ?? null;
       },
       // What a task spends against its budget is money: a coding plan's calls are paid for already (moneyPrices).

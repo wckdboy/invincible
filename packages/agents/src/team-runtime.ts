@@ -10,7 +10,7 @@ import { CheckRefused, commandsRun, DESKTOP_EVIDENCE, escalatedWhy, runLoop, ste
 import { type Trip } from "./tripwires.ts";
 import { SHIPMENT_SCRIPT } from "./ship.ts";
 import { HELD_GIT, heldGit } from "./held-git.ts";
-import { HANDED_ROUND_STORE, handedApply, handedCopy, handedDrop, handedGive, handedManifests, handedNonce, handedReceive, handedRoundStore, handedRoundTake, handedSend, handedSweep, handedTake, handedTree } from "./handed-repo.ts";
+import { HANDED_ROUND_KEPT, HANDED_ROUND_STORE, handedApply, handedCopy, handedDrop, handedGive, handedManifests, handedNonce, handedReceive, handedRoundChanges, handedRoundCheck, handedRoundStore, handedRoundTake, handedSend, handedSweep, handedTake, handedTree } from "./handed-repo.ts";
 import { runEvidence, runTrail } from "./skills-run.ts";
 
 /** What one run of an agent is given by the team service (node/team.ts) that starts it. */
@@ -109,6 +109,13 @@ export interface HandedRound {
   sweep(signal: AbortSignal, uid: number): Promise<ExecResult>;
   /** What of gate user `uid` is still alive in the round's VM after its sweep, counted as the VM's own user (sandbox gate.ts GATE_LEFT_PY): its stdout the count. */
   left(signal: AbortSignal, uid: number): Promise<ExecResult>;
+  /** The round's VM's id on its host: what is kept of the work is collected from it (own-task gates, step 3). */
+  vm: string;
+  /**
+   * A command as the round's VM's own user, the node's, never a gate's: what is kept of the work is made there, and its
+   * patch checked, once the round's last count found nothing of a gate's user alive (own-task gates, step 3).
+   */
+  own(command: string, timeoutSec: number, signal: AbortSignal): Promise<ExecResult>;
 }
 
 /**
@@ -284,9 +291,10 @@ export interface TeamRuntimeDeps {
   eyes?(agent: Agent): string | { ref: string; space: string | null } | null;
   /**
    * Keep a directory of the agent's VM (under /work) as an artifact on its host; gives the artifact's id, or null where
-   * its host kept none of it (its store found nothing there to keep). Absent: nothing is kept.
+   * its host kept none of it (its store found nothing there to keep). `from`: another VM of that host's to keep it from,
+   * a round's VM, where what is kept of a task's work is made (own-task gates, step 3). Absent: nothing is kept.
    */
-  keep?(agent: Agent, path: string, label: string): Promise<string | null>;
+  keep?(agent: Agent, path: string, label: string, from?: string): Promise<string | null>;
   /**
    * Your rules as they stand now (the mind's): every command of a task on the native runner, and every gate, is checked
    * against them before it runs. A vendor's coding tool runs its own commands inside the VM, unseen: only its gates are.
@@ -1852,6 +1860,27 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       let changed = "";
       if (agent.repository) {
         const out = `/work/out/tasks/${task.id}`;
+        /** Where what is kept of it was made, where that is its last round's VM (own-task gates, step 3): kept from there. */
+        let madeIn: { vm: string; path: string } | null = null;
+        /**
+         * An own task's whose gates had rounds (own-task gates, step 3; the review of own-gates-2's OG2-1): made in its last
+         * round's VM, by that VM's own user, the node's, once its last count found nothing of a gate's user alive, from
+         * where its work began and the tree its gates judged, never from its worktree, which a process of its work could
+         * still be writing; and its patch checked there, in a fresh copy, to make that tree.
+         */
+        const madeInRound = async (): Promise<{ exitCode: number; stdout: string; stderr: string }> => {
+          const on = round;
+          const tree = judged && "tree" in judged ? judged.tree : null;
+          if (!on || !tree) return { exitCode: -1, stdout: "", stderr: "no round of its gates judged a tree" };
+          if (roundEnded) return { exitCode: -1, stdout: "", stderr: `nothing is made of it in its round's VM, where a gate's process was left alive: ${roundEnded}` };
+          const at = `${HANDED_ROUND_KEPT}/${handedNonce()}`;
+          const made = await on.own(handedRoundChanges(base, tree, at, agent.repository!), 600, ctx.signal).catch(failed);
+          if (made.exitCode !== 0) return made;
+          const checked = await on.own(handedRoundCheck(base, tree, `${at}/changes.patch`, `${HANDED_ROUND_KEPT}/${handedNonce()}`), 600, ctx.signal).catch(failed);
+          if (checked.exitCode !== 0 || checked.stdout.trim() !== `ok ${tree}`) return { exitCode: -1, stdout: "", stderr: said(checked) };
+          madeIn = { vm: on.vm, path: at };
+          return made;
+        };
         // (Another node's task's: brought back from its clone to its agent's worktree, and read there, as an own task's, after
         // every step of its agent's side before it, one at a time: R7-3. One whose review passed on a tree brought back for
         // it isn't brought back again: what is read is what that review was shown, I-b.)
@@ -1860,10 +1889,12 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
           ? { exitCode: -1, stdout: "", stderr: `its changes couldn't be brought back from its VM: ${back.why}` }
           : own
             ? await serially(() => inRepo(`cd ${quote(root)} && ${changesCommand(out, base)}`, 300, ctx.signal)).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }))
-            : rounds
-              ? // (An own task's whose gates had rounds: read in its VM by no profile, as the tree they judged was.)
-                await serially(() => unprofiled(`cd ${quote(root)} && ${changesCommand(out, base)}`, 300, ctx.signal)).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }))
-              : await exec(changesCommand(out, base), 300).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }));
+            : rounds && round
+              ? await serially(madeInRound)
+              : rounds
+                ? // (An own task's with rounds whose gates never ran: no round judged a tree, so read in its VM by no profile.)
+                  await serially(() => unprofiled(`cd ${quote(root)} && ${changesCommand(out, base)}`, 300, ctx.signal)).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }))
+                : await exec(changesCommand(out, base), 300).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }));
         const files = made.exitCode === 0 ? Number(made.stdout.trim().split("\n").at(-1)) : NaN;
         const count = `${files} file${files === 1 ? "" : "s"}`;
         if (!Number.isInteger(files)) changed = `Changes: could not be read (${redact(made.stderr || made.stdout).trim().split("\n").at(-1)?.slice(0, 200) ?? "no reason given"})`;
@@ -1871,15 +1902,16 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         else if (!deps.keep) changed = `Changes: ${count}, in ${out} in the agent's VM (not kept outside it)`;
         else {
           try {
-            const artifact = await deps.keep(agent, out, `${task.title} · ${agent.id} · ${verified ? "verified" : "not verified"}${held ? SENSITIVE_WORK : ""}`);
+            const from = madeIn as { vm: string; path: string } | null;
+            const artifact = await deps.keep(agent, from ? from.path : out, `${task.title} · ${agent.id} · ${verified ? "verified" : "not verified"}${held ? SENSITIVE_WORK : ""}`, ...(from ? [from.vm] : []));
             // (Its host kept no artifact of them: said as it is, with nothing to ship.)
-            if (artifact === null) changed = `Changes: ${count}, in ${out} in the agent's VM, but its node kept no artifact of them: there is nothing to ship`;
+            if (artifact === null) changed = from ? `Changes: ${count}, made in its round's VM from the tree its gates judged, but its node kept no artifact of them: there is nothing to ship` : `Changes: ${count}, in ${out} in the agent's VM, but its node kept no artifact of them: there is nothing to ship`;
             else {
               changes = { artifact, files, base };
               const offer = task.fix
                 ? `Offered to you as a push onto ${task.fix.branch}, where it began: the pull request updates once you approve it.`
                 : `A pull request, on your word: invincible ship ${artifact} --title ${JSON.stringify(task.title)}`;
-              changed = `Changes: ${count}, kept as ${artifact}. ${verified ? offer : "Not verified: read them before you ship them."}`;
+              changed = `Changes: ${count}, kept as ${artifact}${from ? ", made in its round's VM from the tree its gates judged" : ""}. ${verified ? offer : "Not verified: read them before you ship them."}`;
             }
           } catch (error) {
             changed = `Changes: ${count}, but they could not be kept: ${redact(String((error as Error).message ?? error)).slice(0, 200)}`;

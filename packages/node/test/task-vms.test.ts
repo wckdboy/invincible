@@ -184,10 +184,16 @@ describe("another node's task's VM, on this node", () => {
     await first.sweep(live, 61001);
     await first.left(live, 61001);
     expect([h.swept, h.counted]).toEqual([[{ vm: "gate-1", uid: 61001 }], [{ vm: "gate-1", uid: 61001 }]]);
+    // What is kept of its work is made there as the round's VM's own user, the node's, never a gate's, and kept from that
+    // VM (own-task gates, step 3).
+    expect(first.vm).toBe("gate-1");
+    await first.own("make-what-is-kept", 600, live);
+    expect(h.ran.at(-1)).toEqual({ vm: "gate-1", cmd: ["bash", "--noprofile", "--norc", "-c", "make-what-is-kept"] });
     // The next round's VM takes its place: the first is gone, and what is asked of it is refused.
     const second = await rounds.round("take-the-tree", "keep-the-tree", "", 900, live);
     expect(h.removed).toEqual(["gate-1"]);
     await expect(first.gates("test -f x", 30, live, 61002)).rejects.toThrow("its work has stopped");
+    await expect(first.own("make-what-is-kept", 600, live)).rejects.toThrow("its work has stopped");
     await second.sweep(live, 61001);
     // Its end takes its last round with it, and never the agent's own VM.
     await rounds.release();

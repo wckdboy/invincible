@@ -759,6 +759,105 @@ for here, dirs, names in os.walk(copy):
             size += os.lstat(path).st_size
 print(files, size, tree)`;
 
+/*
+ * What is kept of a task's work, made in its round's VM (own-task gates, step 3: the review of own-gates-2's OG2-1):
+ * after the round's last gate, check or evidence, and the count after it that found nothing of their users alive, the
+ * round's VM's own user, the node's, makes the task's patch and its shipment from the round's store alone: where its work
+ * began and the tree its gates judged, never a worktree, which a process of the task's could still be writing. A fresh
+ * copy then checks that the patch, applied to where the work began, makes that tree. What is kept is then that folder.
+ */
+
+/**
+ * In the round's VM, as its own user: from the store, the patch from `base` to `tree` (`changes.patch`) and the
+ * shipment of `tree` (`ship/`: its manifest and its files, as ship.ts SHIPMENT_SCRIPT makes them from a worktree, its
+ * remote the agent's repository as the node names it), in `out`, a new folder. A path the tree names that no checkout
+ * makes ("", ".", "..", .git, or an absolute one) is refused, and nothing is shipped. It prints how many files are
+ * shipped.
+ */
+const ROUND_CHANGES_SCRIPT = `store, base, tree, out, remote = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+hexed = lambda t: re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', t)
+if not os.path.isabs(store) or not hexed(base) or not hexed(tree) or not os.path.isabs(out) or os.path.lexists(out) or not remote: sys.exit('not a keeping of its work')
+objects = os.path.join(store, 'git')
+env = {**GIT_ENV, 'GIT_NO_LAZY_FETCH': '1'}
+said = lambda r: (r.stderr.decode(errors='replace').strip().split('\\n') or [''])[-1][:300] or 'no reason given'
+def ran(*a, into=None):
+    return subprocess.run(['git', *RUN_OFF, '-c', 'protocol.allow=never', '--git-dir=' + objects, *a], stdout=into or subprocess.PIPE, stderr=subprocess.PIPE, timeout=900, env=env)
+os.umask(0o022)
+os.mkdir(out, 0o755)
+with open(os.path.join(out, 'changes.patch'), 'wb') as f:
+    r = ran('diff', '--binary', '--no-ext-diff', '--no-textconv', '--no-renames', base, tree, into=f)
+if r.returncode: sys.exit('its patch could not be made: ' + said(r))
+listed = ran('diff', '--name-status', '--no-renames', '-z', base, tree)
+modes = ran('ls-tree', '-r', '-z', '--full-tree', tree)
+if listed.returncode or modes.returncode: sys.exit('what it changed could not be read: ' + said(listed if listed.returncode else modes))
+try:
+    names = listed.stdout.decode().split('\\0')[:-1]
+    mode = {line.split('\\t', 1)[1]: line.split(' ', 1)[0] for line in modes.stdout.decode().split('\\0') if line}
+except UnicodeDecodeError:
+    sys.exit('its tree names a path that is not UTF-8, which nothing ships')
+files = []
+for status, path in zip(names[0::2], names[1::2]):
+    parts = path.split('/')
+    if not path or path.startswith('/') or any(p in ('', '.', '..') or p.lower() == '.git' for p in parts):
+        sys.exit('its tree names a path no checkout makes, ' + path[:200] + ': nothing is kept of it')
+    if status == 'D':
+        files.append({'path': path, 'deleted': True})
+        continue
+    if mode.get(path) not in ('100644', '100755'):
+        continue
+    blob = ran('cat-file', 'blob', tree + ':' + path)
+    if blob.returncode: sys.exit('its tree is not all there: ' + said(blob))
+    target = os.path.join(out, 'ship', 'files', *parts)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, 'wb') as f:
+        f.write(blob.stdout)
+    files.append({'path': path, 'mode': mode[path]})
+if files:
+    os.makedirs(os.path.join(out, 'ship'), exist_ok=True)
+    with open(os.path.join(out, 'ship', 'manifest.json'), 'w') as f:
+        json.dump({'v': 1, 'base': base, 'remote': remote, 'files': files}, f, indent=1)
+print(len(files))`;
+
+/**
+ * In the round's VM, as its own user, in `at`, a new folder: a repository of its own that reads the store's objects (an
+ * alternate), where the patch `patch` is applied to where the work began (`base`, in its index alone), and the tree that
+ * makes is the tree its gates judged (`tree`), or it says which tree it made instead. It prints `ok <tree>`.
+ */
+const ROUND_CHECK_SCRIPT = `store, base, tree, patch, at = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+hexed = lambda t: re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', t)
+if not os.path.isabs(store) or not hexed(base) or not hexed(tree) or not os.path.isabs(patch) or not os.path.isabs(at) or os.path.lexists(at): sys.exit('not a check of its patch')
+os.umask(0o077)
+os.mkdir(at, 0o700)
+repo = os.path.join(at, 'check')
+env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': at, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_ATTR_NOSYSTEM': '1', 'GIT_TERMINAL_PROMPT': '0', 'GIT_NO_LAZY_FETCH': '1', 'LC_ALL': 'C'}
+said = lambda r: (r.stderr.decode(errors='replace').strip().split('\\n') or [''])[-1][:300] or 'no reason given'
+def ran(*a):
+    return subprocess.run(['git', *RUN_OFF, '-c', 'protocol.allow=never', '-c', 'safe.directory=*', *a], capture_output=True, timeout=600, env=env)
+r = ran('init', '-q', '--template=', '--object-format=' + ('sha256' if len(tree) == 64 else 'sha1'), repo)
+if r.returncode: sys.exit('its check could not be begun: ' + said(r))
+with open(os.path.join(repo, '.git', 'objects', 'info', 'alternates'), 'w') as f:
+    f.write(os.path.join(store, 'git', 'objects') + '\\n')
+r = ran('-C', repo, 'read-tree', base)
+if not r.returncode: r = ran('-C', repo, 'apply', '--cached', '--binary', '--whitespace=nowarn', patch)
+if r.returncode: sys.exit('its patch does not apply to where its work began: ' + said(r))
+made = ran('-C', repo, 'write-tree')
+got = made.stdout.decode().strip()
+if made.returncode or got != tree: sys.exit("its patch doesn't make the tree its gates judged: it makes " + (got or 'no tree'))
+print('ok', tree)`;
+
+/** Where a round's VM keeps what is made of a task's work, and its checks (own-task gates, step 3): its own /work. */
+export const HANDED_ROUND_KEPT = "/work/kept";
+/** In the round's VM, as its own user: the task's patch and shipment, from the store, into `out` (ROUND_CHANGES_SCRIPT). */
+export const handedRoundChanges = (base: string, tree: string, out: string, remote: string, store = HANDED_ROUND_STORE, kept = HANDED_ROUND_KEPT): string => {
+  if (!TREE_ID.test(base) || !TREE_ID.test(tree) || !out.startsWith(`${kept}/`) || !/^[0-9a-f]{32}$/.test(out.slice(kept.length + 1))) throw new Error("not a keeping of its work");
+  return heldGit(ROUND_CHANGES_SCRIPT, store, base, tree, out, remote);
+};
+/** In the round's VM, as its own user: that the patch `patch` applied to `base` makes `tree`, in a fresh copy at `at` (ROUND_CHECK_SCRIPT). */
+export const handedRoundCheck = (base: string, tree: string, patch: string, at: string, store = HANDED_ROUND_STORE, kept = HANDED_ROUND_KEPT): string => {
+  if (!TREE_ID.test(base) || !TREE_ID.test(tree) || !at.startsWith(`${kept}/`) || !/^[0-9a-f]{32}$/.test(at.slice(kept.length + 1))) throw new Error("not a check of its patch");
+  return heldGit(ROUND_CHECK_SCRIPT, store, base, tree, patch, at);
+};
+
 /** Where each side keeps its scratch files: under the agent's /work/.agent, and the task VM's own. */
 export const HANDED_KEEP = "/work/.agent/handed";
 

@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { handedApply, handedCopy, handedDrop, handedGive, handedManifests, handedNonce, handedReceive, handedRoundStore, handedRoundTake, handedSend, handedSweep, handedTake, handedTree } from "../src/handed-repo.ts";
+import { handedApply, handedCopy, handedDrop, handedGive, handedManifests, handedNonce, handedReceive, handedRoundChanges, handedRoundCheck, handedRoundStore, handedRoundTake, handedSend, handedSweep, handedTake, handedTree } from "../src/handed-repo.ts";
 import { changesCommand } from "../src/team-runtime.ts";
 import { spawnText } from "../../../bench/spawned.ts";
 
@@ -1022,6 +1022,63 @@ describe("the round of another node's task's gates: its tree, its store, and eac
     expect(() => handedRoundStore(w.tree, r.store, "HEAD")).toThrow("not a tree");
     const missing = await given(w.theirs, w.tree, "0".repeat(40));
     expect([missing.take.status, missing.kept.status].some((code) => code !== 0)).toBe(true);
+  });
+
+  /*
+   * Own-task gates, step 3 (the review of own-gates-2's OG2-1): what is kept of the work is made from the round's store
+   * alone, by its VM's own user, after its last count, and never from a worktree, which a process of the task's could
+   * still be writing; and a fresh copy checks that its patch makes the tree its gates judged.
+   */
+  test("what is kept of the work is made from the store alone: its patch and its shipment of the tree its gates judged, as its worktree at that tree makes them, and a check finds the patch makes that tree (own-task gates, step 3)", async () => {
+    const w = await worked();
+    const r = await given(w.theirs, w.tree, w.base);
+    expect(r.kept.status).toBe(0);
+    const kept = temp("handed-kept-");
+    const out = join(kept, handedNonce());
+    const made = await sh(handedRoundChanges(w.base, w.tree, out, "https://github.com/you/project", r.store, kept));
+    expect([made.status, made.stderr, made.stdout.trim()]).toEqual([0, "", "3"]);
+    // As its worktree at that tree makes them today (changesCommand), but for its remote, the agent's repository as the
+    // node names it: the same files, the same bytes, and nothing git ignores.
+    const theirs = join(temp("handed-kept-worktree-"), "out");
+    await w.git(w.theirs, "remote", "add", "origin", "https://github.com/you/project");
+    const today = await sh(`cd ${q(w.theirs)} && ${changesCommand(theirs, w.base)}`);
+    expect([today.status, today.stderr.trim().split("\n").at(-1)]).toEqual([0, ""]);
+    const manifest = JSON.parse(readFileSync(join(out, "ship", "manifest.json"), "utf8"));
+    const before = JSON.parse(readFileSync(join(theirs, "ship", "manifest.json"), "utf8"));
+    expect(manifest).toEqual(before);
+    expect(manifest.files.map((f: { path: string }) => f.path)).toEqual([".gitignore", "app.txt", "new.txt"]);
+    for (const file of manifest.files as { path: string }[]) expect(readFileSync(join(out, "ship", "files", file.path), "utf8")).toBe(readFileSync(join(theirs, "ship", "files", file.path), "utf8"));
+    expect(existsSync(join(out, "ship", "files", "ignored.txt"))).toBe(false);
+    // Its patch, applied to where the work began in a fresh copy, makes that tree.
+    const checked = await sh(handedRoundCheck(w.base, w.tree, join(out, "changes.patch"), join(kept, handedNonce()), r.store, kept));
+    expect([checked.status, checked.stderr, checked.stdout.trim()]).toEqual([0, "", `ok ${w.tree}`]);
+    // A patch changed after it was made doesn't: the check says what it makes instead.
+    writeFileSync(join(out, "changes.patch"), readFileSync(join(out, "changes.patch"), "utf8").replace("+two", "+three"));
+    const changed = await sh(handedRoundCheck(w.base, w.tree, join(out, "changes.patch"), join(kept, handedNonce()), r.store, kept));
+    expect(changed.status).not.toBe(0);
+    expect(changed.stderr).toContain("its patch doesn't make the tree its gates judged: it makes ");
+  });
+
+  test("a tree that names a path no checkout makes ships nothing of it; and what isn't a keeping or a check is none (own-task gates, step 3)", async () => {
+    const w = await worked();
+    // (A tree object of the task's own making, written literally, as git's own commands never write one: its entry `..`.)
+    const blob = (await w.git(w.theirs, "rev-parse", `${w.tree}:app.txt`)).stdout.trim();
+    const raw = join(temp("handed-kept-raw-"), "tree");
+    writeFileSync(raw, Buffer.concat([Buffer.from("100644 ..\0"), Buffer.from(blob, "hex")]));
+    const crafted = (await sh(`cd ${q(w.theirs)} && git hash-object -t tree --literally -w ${q(raw)}`)).stdout.trim();
+    expect(crafted).toMatch(/^[0-9a-f]{40}$/);
+    const r = await given(w.theirs, crafted, w.base);
+    expect(r.kept.status).toBe(0);
+    const kept = temp("handed-kept-");
+    const out = join(kept, handedNonce());
+    const made = await sh(handedRoundChanges(w.base, crafted, out, "https://github.com/you/project", r.store, kept));
+    expect(made.status).not.toBe(0);
+    expect(made.stderr).toContain("its tree names a path no checkout makes, ..: nothing is kept of it");
+    expect(existsSync(join(out, "ship"))).toBe(false);
+    for (const [base, tree, at] of [["HEAD", w.tree, join(kept, handedNonce())], [w.base, "HEAD", join(kept, handedNonce())], [w.base, w.tree, join(kept, "x")], [w.base, w.tree, "/elsewhere/" + handedNonce()]] as const) {
+      expect(() => handedRoundChanges(base, tree, at, "https://github.com/you/project", r.store, kept)).toThrow("not a keeping of its work");
+      expect(() => handedRoundCheck(base, tree, join(at, "changes.patch"), at, r.store, kept)).toThrow("not a check of its patch");
+    }
   });
 
   test("a store is made once, new: one there already, or a tree that isn't a tree's id, isn't one", async () => {
