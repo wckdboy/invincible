@@ -852,9 +852,11 @@ struct MacWebRoot: View {
             HStack(spacing: Space.s2) {
                 Button("Try Again") { shell.tryAgain() }
                     .buttonStyle(.borderedProminent)
-                Button("Forget This Mac…", role: .destructive) { Task { await shell.forget() } }
-                    .buttonStyle(.bordered)
-                    .foregroundStyle(Color.danger)
+                // (Plain, its words red: a bordered button drew them red only in a window without the keys.)
+                Button(role: .destructive) { Task { await shell.forget() } } label: {
+                    Text("Forget This Mac…").foregroundStyle(Color.danger)
+                }
+                .buttonStyle(.borderless)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
