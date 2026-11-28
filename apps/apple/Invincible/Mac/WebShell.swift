@@ -9,17 +9,21 @@ import WebKit
  * app is a near copy of T3 Code, itself a web UI; measured beside the native window in mac-desktop's PLATFORM.md). What
  * only the Mac can do stays native around it: the first run and joining, This Mac, the menu bar, notifications with Touch
  * ID, Sparkle, Computer Use, and a key that brings your agent from anywhere (GlobalKey). The page holds no key: this Mac's
- * stays in its Secure Enclave, and the app signs for the page (apps/web's lib/mac-app.ts is the other side).
+ * stays in its Secure Enclave.
  *
- * What it signs, and for which page, is held as the native client holds its own requests (the security review of 28
- * November 2026, mac-shell-review.md, F1 to F5; docs/SECURITY.md, the apps):
- * - the page is let in only right after the node at the paired address proved itself, a fresh whoami each time, and
- *   only at an address nothing on the way can write (ShellAddress); a node that proves to be another gets no page;
- * - it is trusted only once its node proves itself again after it came in, and loses that the moment the node is seen
- *   gone, until the node proves itself again (the third check of 28 November 2026, N1 and N2);
- * - the key signs whoami's proof, and otherwise only a request naming the node this Mac pinned, made within a minute
- *   (ShellSigning), asked by the main frame holding the node's own page;
- * - the main frame holds only the node's pages; another site opens in your browser only on your click (ShellNavigation).
+ * The app trusts content, never connections (the Mac shell's fourth check of 28 November 2026, M1, and the lead's word
+ * that day): WebKit keeps a connection pool of its own, so whatever held the node's port once could go on carrying the
+ * page's requests after the node came back, whatever a proof at the port said. So:
+ * - the page's code comes from the app, never from WebKit's network: the app's own scheme (PageAddress), each file the
+ *   node's signed web app lists (WebBundle), fetched by the app's own client once the node proved itself, and served only
+ *   if its bytes are the ones the node signed (PageFiles);
+ * - the page makes no request of its own: what it asks of its node it asks the app (Bridge's request), which sends it as
+ *   it sends its own (NodeClient.relay: signed for the node it pinned, once that node proved itself) and hands the answer
+ *   back; WebKit loads nothing over http(s) at all (a content blocker, and a policy with connect-src 'none'), and keeps
+ *   nothing (a store of its own, in memory);
+ * - the key signs nothing for the page: the bridge has no signing to ask for;
+ * - the main frame holds only the page's own documents; another site opens in your browser only on your click
+ *   (ShellNavigation).
  */
 
 /// The web app's address for a place the app was asked to show (a notification, an `invincible:` link, the menu bar).
@@ -63,62 +67,10 @@ enum WebRoute {
     private static func part(_ id: String) -> String { id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#&="))) ?? id }
 }
 
-/// What the page may have this Mac's key sign, a request as core's request-auth.ts lays one out ("invincible-req/v2",
-/// then method, path, time in milliseconds, nonce, body hash and the node; v1 without the node):
-/// - whoami's proof, always (`GET /api/whoami?challenge=…`, v1, as core takes it from anyone): how a node says which it is;
-/// - otherwise only a request naming the node this Mac pinned (v2), once that node proved itself here, before the page
-///   asking was let in and again since it came in, and isn't refused or seen gone since (Pin.proven): never one naming
-///   another node of your fleet, or none, which every node took (v1) until 14 December 2026;
-/// - made within core's minute either way (MAX_REQUEST_SKEW_MS), so nothing signed can be kept for later.
-/// Never a word in your name. It is core's macBridgeSigns, held to core's verdicts on the security review's cases
-/// (mac-shell-review.md, F1 and F2) by the parity vectors' macBridge.
-enum ShellSigning {
-    static let window: TimeInterval = 60
-
-    /// This Mac's pin as the bridge reads it when the page asks.
-    struct Pin: Equatable, Sendable {
-        /// The node this Mac pinned (nil: none yet, or a node from before, which proves nothing).
-        let node: String?
-        /// It proved itself here before the page asking was let in and again since it came in, and isn't refused or seen gone
-        /// since (WebShell.proven).
-        let proven: Bool
-    }
-
-    static func allowed(_ message: Data, now: Date = .now, pin: Pin) -> Bool {
-        guard let text = String(data: message, encoding: .utf8) else { return false }
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let v2 = lines.first == "invincible-req/v2" && lines.count == 7
-        let v1 = lines.first == "invincible-req/v1" && lines.count == 6
-        guard v1 || v2 else { return false }
-        let method = lines[1], path = lines[2], time = lines[3]
-        guard !method.isEmpty, method == method.uppercased(), path.hasPrefix("/"),
-              !time.isEmpty, time.utf8.allSatisfy({ (48...57).contains($0) }), let ms = Double(time),
-              abs(ms / 1000 - now.timeIntervalSince1970) <= window else { return false }
-        if v1 { return method == "GET" && isWhoamiProof(path) }
-        guard pin.proven, let node = pin.node, NodeProof.isNode(node) else { return false }
-        return lines[6] == node
-    }
-
-    /// Whoami asked with a challenge, and nothing else (core's NODE_CHALLENGE: NodeProof.isChallenge).
-    static func isWhoamiProof(_ path: String) -> Bool {
-        let asked = "/api/whoami?challenge="
-        return path.hasPrefix(asked) && NodeProof.isChallenge(String(path.dropFirst(asked.count)))
-    }
-
-    /// Whether a frame's origin is the node's: its scheme, host and port (a default port as none).
-    static func sameOrigin(scheme: String, host: String, port: Int, as origin: URL) -> Bool {
-        guard let theirs = origin.scheme?.lowercased(), let theirHost = origin.host?.lowercased() else { return false }
-        let defaults = ["http": 80, "https": 443]
-        let mine = port == 0 ? defaults[scheme.lowercased()] ?? 0 : port
-        let node = origin.port ?? defaults[theirs] ?? 0
-        return scheme.lowercased() == theirs && host.lowercased() == theirHost && mine == node
-    }
-}
-
-/// The addresses the app opens a node's page at (the review's F3): HTTPS (tailscale serve's), this Mac itself, or
-/// Tailscale's own addresses over plain HTTP (100.64.0.0/10, fd7a:115c:a1e0::/48), where WireGuard keeps the path. Plain
-/// HTTP anywhere else (an address on your network, a .local name, any name at all) is whoever sits on that path, and the
-/// page that has this Mac's key sign would be theirs: the window says so, and offers the classic window.
+/// The addresses the app speaks to a node at for its window (the review's F3): HTTPS (tailscale serve's), this Mac itself, or
+/// Tailscale's own addresses over plain HTTP (100.64.0.0/10, fd7a:115c:a1e0::/48), where WireGuard keeps the path. Plain HTTP
+/// anywhere else (an address on your network, a .local name, any name at all) is whoever sits on that path: the window says
+/// so, and offers the classic window.
 enum ShellAddress {
     static func allowed(_ origin: URL) -> Bool {
         guard let scheme = origin.scheme?.lowercased(), let named = origin.host?.lowercased() else { return false }
@@ -126,7 +78,7 @@ enum ShellAddress {
         guard scheme == "http" else { return false }
         let host = named.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         if let bytes = dottedDecimal(host) { return bytes[0] == 127 || (bytes[0] == 100 && bytes[1] & 0xC0 == 64) }
-        // (Not [::1] itself, nor localhost: Joining.canonical opens those at 127.0.0.1. Nor one with a zone, which would
+        // (Not [::1] itself, nor localhost: Joining.canonical speaks to those at 127.0.0.1. Nor one with a zone, which would
         // send it out another interface than Tailscale's.)
         if !host.contains("%"), let v6 = IPv6Address(host) { return [UInt8](v6.rawValue).starts(with: [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0]) }
         return false
@@ -148,13 +100,147 @@ enum ShellAddress {
     }
 }
 
-/// What a navigation in the page may do (the review's F4 and F5). The main frame holds only the node's own pages, each let
-/// in right after its node proved itself (`prove`, then the app's own load: `cleared`), and that page's own moves (its
-/// address's #); never a blob:, data: or about: page, which would carry the node's origin to the bridge. A frame draws its
-/// own: the node's pages, about:srcdoc, data:, blob:. An `invincible:` link, or another site in your browser, only on your
-/// click in the page itself: never on a script's word, and never a frame's.
+/// Where the window's page is: the app's own scheme, never the node's address, so WebKit's network never fetches a byte of
+/// it (PageFiles serves each).
+enum PageAddress {
+    static let scheme = "invincible-app"
+    static let host = "app"
+
+    /// The page, opened at `route` (an address of the web app's own, its # and what follows) when there is one.
+    static func url(_ route: String? = nil) -> URL {
+        var parts = URLComponents()
+        parts.scheme = scheme
+        parts.host = host
+        parts.path = "/"
+        if let route, route.hasPrefix("#") { parts.fragment = String(route.dropFirst()) }
+        return parts.url ?? URL(string: "\(scheme)://\(host)/")!
+    }
+
+    /// Whether `url` is one of the page's own (its scheme and host).
+    static func isOurs(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == scheme && url.host?.lowercased() == host
+    }
+
+    /// The policy each of the page's own documents is served under (the node's own, assets.ts, but that the page asks the
+    /// network for nothing: it asks the app, Bridge's request).
+    static let pagePolicy = [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data:",
+        "font-src 'self'",
+        "connect-src 'none'",
+        "worker-src 'none'",
+        "manifest-src 'self'",
+        "frame-ancestors 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+    ].joined(separator: "; ")
+
+    /// The policy of the page a block runs its code in (frame.html, the node's FRAME_CSP in assets.ts): a sandbox, its own
+    /// scripts and nothing from the network, framed by the page alone.
+    static let framePolicy = [
+        "sandbox allow-scripts",
+        "default-src 'none'",
+        "script-src 'unsafe-inline'",
+        "style-src 'unsafe-inline'",
+        "img-src data: blob:",
+        "media-src data: blob:",
+        "font-src data:",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'self'",
+    ].joined(separator: "; ")
+
+    /// Every load of http(s) the web view would make, refused (WebKit's own content blocker): the page asks the app, never
+    /// the network, and a link to another site opens in your browser (ShellNavigation).
+    static let noNetwork = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}}]"#
+}
+
+/// The page's own files (the window's scheme, PageAddress): each one the signed bundle lists (WebBundle), fetched by the
+/// app's own client once the node proved itself, and served only if its bytes are the ones the node signed. Anything
+/// else, and any byte changed on the way, is no file (the Mac shell's fourth check of 28 November 2026, M1).
+@MainActor final class PageFiles: NSObject, WKURLSchemeHandler {
+    private let client: NodeClient
+    /// The bundle the node signed, checked against its pin: nothing is served without it.
+    var bundle: WebBundle?
+    /// The files served this far, by their SHA-256: each is fetched once.
+    private var kept: [String: Data] = [:]
+    private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// (A test's: each path the page asked for, in order.)
+    private(set) var asked: [String] = []
+
+    init(client: NodeClient) { self.client = client }
+
+    /// The node's signed web app, fetched and checked against `node` (WebBundle.verified): thrown when it isn't the node's.
+    func load(node: String) async throws -> WebBundle {
+        let answer = try await client.raw(WebBundle.path)
+        guard let bundle = WebBundle.verified(answer, node: node) else { throw NodeError.notYours(other: nil) }
+        self.bundle = bundle
+        return bundle
+    }
+
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        let id = ObjectIdentifier(task)
+        running[id] = Task { [weak self] in
+            guard let self else { return }
+            let answer = await self.answer(task.request)
+            // (Stopped meanwhile: WebKit takes nothing more for it.)
+            guard self.running.removeValue(forKey: id) != nil else { return }
+            switch answer {
+            case .success(let (response, data)):
+                task.didReceive(response)
+                task.didReceive(data)
+                task.didFinish()
+            case .failure(let error):
+                task.didFailWithError(error)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        running.removeValue(forKey: ObjectIdentifier(task))?.cancel()
+    }
+
+    /// A file of the page, as the node signed it, or why there is none.
+    private func answer(_ request: URLRequest) async -> Result<(URLResponse, Data), any Error> {
+        guard let url = request.url, PageAddress.isOurs(url), (request.httpMethod ?? "GET") == "GET",
+              let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath, WebBundle.isPath(path) else {
+            return .failure(URLError(.unsupportedURL))
+        }
+        guard let bundle, let file = bundle.files[path] else { return .failure(URLError(.fileDoesNotExist)) }
+        asked.append(path)
+        let bytes: Data
+        if let held = kept[file.sha256] {
+            bytes = held
+        } else {
+            do {
+                bytes = try await client.raw(path)
+            } catch {
+                return .failure(error)
+            }
+            // A byte that isn't the node's is no file.
+            guard file.holds(bytes) else { return .failure(NodeError(status: 0, message: "A file of its web app isn't the one it signed.")) }
+            kept[file.sha256] = bytes
+        }
+        let headers = [
+            "Content-Type": file.type,
+            "Content-Security-Policy": path == "/frame.html" ? PageAddress.framePolicy : PageAddress.pagePolicy,
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+        ]
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else { return .failure(URLError(.badServerResponse)) }
+        return .success((response, bytes))
+    }
+}
+
+/// What a navigation in the page may do (the review's F4 and F5): the main frame holds only the page's own documents (its
+/// scheme's: every byte of them the node's, PageFiles), never a blob:, data: or about: one; a frame its own, about:srcdoc,
+/// data: or blob:. A download is of the page's own bytes. An `invincible:` link, or another site in your browser, only on
+/// your click in the page itself: never on a script's word, and never a frame's.
 enum ShellNavigation {
-    enum Decision: Equatable, Sendable { case allow, cancel, follow, openOutside, prove }
+    enum Decision: Equatable, Sendable { case allow, cancel, follow, openOutside, download }
 
     struct Facts: Sendable {
         let url: URL
@@ -164,26 +250,22 @@ enum ShellNavigation {
         let clicked: Bool
         /// The frame that asked is the main frame.
         let fromMainFrame: Bool
-        /// The node's own origin.
-        let ours: Bool
-        /// Only the # of the page that is there moves.
-        let sameDocument: Bool
-        /// The app's own load, right after the node proved itself.
-        let cleared: Bool
-        /// A reload (location.reload(), the page's "new version"): a new document, even at the same address.
-        var reload = false
+        /// It asks to be downloaded.
+        var download = false
     }
 
     static func decide(_ facts: Facts) -> Decision {
         let scheme = facts.url.scheme?.lowercased() ?? ""
+        let ours = PageAddress.isOurs(facts.url)
         let yours = facts.clicked && facts.fromMainFrame && facts.mainFrame
         if scheme == "invincible" { return yours ? .follow : .cancel }
+        if facts.download { return ours || scheme == "blob" || scheme == "data" ? .download : .cancel }
         if facts.mainFrame {
-            if facts.ours, scheme == "http" || scheme == "https" { return (facts.sameDocument && !facts.reload) || facts.cleared ? .allow : .prove }
+            if ours { return .allow }
             if ["http", "https", "mailto"].contains(scheme) { return yours ? .openOutside : .cancel }
             return .cancel
         }
-        return facts.ours || ["about", "data", "blob"].contains(scheme) ? .allow : .cancel
+        return ours || ["about", "data", "blob"].contains(scheme) ? .allow : .cancel
     }
 }
 
@@ -200,61 +282,41 @@ struct WebGo: Equatable {
 @MainActor @Observable final class WebShellState {
     /// Why the page couldn't be opened (the node can't be reached and nothing of it is kept), in words; nil: it's there.
     var trouble: String?
-    /// The node's web app is older than this one: it never asked this Mac to sign (it doesn't know the app's key).
+    /// The node's web app is older than this one: it signs no web app for it to hold the page to (routes.webBundle).
     var older = false
-    /// The node at the paired address proved to be another, or its proof failed: it gets no page, and nothing is signed.
+    /// The node at the paired address proved to be another, its proof failed, or what it signed of its web app isn't its:
+    /// no page, and nothing asked of it.
     var refused: NodeError?
     /// The paired address is plain HTTP off this Mac and off Tailscale (ShellAddress): no page is opened there.
     var insecure = false
 }
 
-/// The web view, and everything the page asks of the app: its key's signature, forgetting this device, a file, a link.
+/// The web view, and everything the page asks of the app: its requests to its node, forgetting this device, a file, a link.
 @MainActor final class WebShell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let session: Session
     let web: WKWebView
     let state = WebShellState()
+    /// The node's address the app speaks to it at (Joining.canonical).
+    let origin: URL
+    /// The page's own files, from the node's signed web app.
+    let files: PageFiles
     private let content = WKUserContentController()
-    private var signed = 0
     private var retry: Task<Void, Never>?
-    private var waitingForPage: Task<Void, Never>?
+    private var opening: Task<Void, Never>?
     private var tries = 0
     private var shownObservation: NSKeyValueObservation?
-    /// A proof under way, the page let in once it holds.
-    private var proving: Task<Void, Never>?
-    /// Where the app's own load under way goes, from its proof to its commit: made again if the node is seen gone
-    /// meanwhile, its proof perhaps from before then.
-    private var loading: URL?
-    /// Counts what could put something other than the node's own page in the main frame, or something else in the node's
-    /// place: each load the app makes, each document that commits, and each time the node is seen gone. A proof, the load
-    /// it clears and that load's commit each stand only while the count they began under does (the third check of 28
-    /// November 2026, N1).
-    private var generation = 0
-    /// The app's own load, right after its node proved itself, by the count it was made under: its commit is the app's own
-    /// only while that count stands.
-    private var cleared: Int?
-    /// The document in the main frame came in by the app's own load (none yet, or another since: false): its own moves
-    /// (its address's #) are its own, and it is trusted again by its node's fresh proof alone.
-    private(set) var letIn = false
-    /// The page there is trusted: it came in by the app's own load, and its node proved itself at its address after it
-    /// committed and since anything last said the node was gone (vouch). Only then does the key sign more than whoami's
-    /// proof for it (ShellSigning.Pin.proven).
-    private(set) var proven = false
-    /// That proof under way, for the page there: what the page asks meanwhile waits for it.
-    private var vouching: Task<Void, Never>?
-    /// The node was seen gone since the page was last trusted, or its last proof wasn't answered: it proves itself again
-    /// once it is seen back, or as the page next asks for a signature.
-    private var tainted = false
-    /// The node's address the page is opened at, and proved at (Joining.canonical).
-    let origin: URL
-    /// (A test's: what happens while what an earlier page left is forgotten, between a proof and the load it clears.)
-    var whileForgetting: (@MainActor () -> Void)?
+    /// The requests the page asked for that are still answering, by the page's id for each (a stream, a turn's events).
+    private var relays: [String: Task<Void, Never>] = [:]
 
     init(session: Session) {
         self.session = session
         origin = Joining.canonical(session.node.origin)
+        files = PageFiles(client: session.client)
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        // (Nothing of a page outlives the window: no cache, no store, no worker.)
+        config.websiteDataStore = .nonPersistent()
         config.userContentController = content
+        config.setURLSchemeHandler(files, forURLScheme: PageAddress.scheme)
         config.preferences.isElementFullscreenEnabled = true
         web = WKWebView(frame: .zero, configuration: config)
         super.init()
@@ -267,81 +329,75 @@ struct WebGo: Equatable {
         shownObservation = web.observe(\.url) { web, _ in
             MainActor.assumeIsolated { MacNotices.shared.showing = WebRoute.shown(web.url) }
         }
-        // The node seen gone takes the page's trust at once; seen back, the node proves itself before the page has it
-        // again (the third check of 28 November 2026, N2).
-        session.nodeSeen = { [weak self] there in
-            if there { self?.nodeBack() } else { self?.nodeGone() }
-        }
         if ShellAddress.allowed(origin) { load() } else { state.insecure = true }
     }
 
-    /// The node's page, from its root; where it opens is the page's own choice (it keeps the chat you had open).
+    /// The page, at `route` when there is one (else where the page's own choice takes it: it keeps the chat you had open).
     func load(_ route: String? = nil) {
-        var address = origin
-        if let route, let url = URL(string: route, relativeTo: address)?.absoluteURL { address = url }
-        open(address)
+        open(route)
     }
 
-    /// The node proves itself first, a fresh whoami (Session.proveForPage), and only then is its page let in, with what an
-    /// earlier page could have left to outlive it gone (forgetKept). Before that, no page, and nothing signed but whoami's
-    /// proof; a node that proves to be another, or whose proof fails, gets no page, and the window says so.
-    private func open(_ url: URL) {
+    /// The node proves itself first, a fresh whoami (Session.proveForPage), then gives its web app as it signed it, checked
+    /// against the node this Mac pinned (PageFiles.load); only then is the page opened, at the app's own address, every
+    /// byte of it held to what the node signed. A node that proves to be another, or whose proof or web app fails, gets
+    /// no page, and the window says so; a node from before this app, which signs no web app, is said to be older.
+    private func open(_ route: String?) {
         guard !state.insecure else { return }
-        let at = flip()
-        loading = url
-        proving = Task { [weak self] in
+        opening?.cancel()
+        opening = Task { [weak self] in
             guard let self else { return }
-            let judged = await session.proveForPage(at: origin)
-            // (Each step stands only while nothing has moved the count on: the node seen gone, another load.)
-            guard !Task.isCancelled, generation == at else { return }
-            switch judged {
-            case .proven:
-                state.refused = nil
-                await forgetKept()
-                guard !Task.isCancelled, generation == at else { return }
-                proving = nil
-                // Who the device is, as of this proof: the node it pinned.
-                content.removeAllUserScripts()
-                content.addUserScript(WKUserScript(source: Self.identity(session), injectionTime: .atDocumentStart, forMainFrameOnly: true))
-                cleared = at
-                web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData))
-            case .refused(let why):
-                (proving, loading) = (nil, nil)
-                retry?.cancel()
-                state.trouble = nil
-                state.refused = why
-            case .unanswered(let why):
-                (proving, loading) = (nil, nil)
-                failed(why)
+            switch await session.proveForPage(at: origin) {
+            case .refused(let why): return refuse(why)
+            case .unanswered(let why): return failed(why)
+            case .proven: break
             }
+            guard !Task.isCancelled else { return }
+            guard let node = session.client.pin.node else { return refuse(.notYours(other: nil)) }
+            do {
+                _ = try await files.load(node: node)
+            } catch let error as NodeError where [404, 501].contains(error.status) {
+                state.older = true
+                return
+            } catch let error as NodeError where error.notYourNode != nil {
+                return refuse(error)
+            } catch {
+                return failed(error)
+            }
+            guard !Task.isCancelled else { return }
+            await blockNetwork()
+            guard !Task.isCancelled else { return }
+            state.refused = nil
+            state.older = false
+            content.removeAllUserScripts()
+            content.addUserScript(WKUserScript(source: Self.identity(session, origin: origin), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            web.load(URLRequest(url: PageAddress.url(route), cachePolicy: .reloadIgnoringLocalAndRemoteCacheData))
         }
     }
 
-    /// The count moves on: whatever was under way for the page under the last (a proof, the load it cleared, the page's
-    /// own proof) stands no more, and the page there isn't trusted until its node proves itself again. The new count.
-    @discardableResult private func flip() -> Int {
-        generation += 1
-        proven = false
-        cleared = nil
-        proving?.cancel()
-        proving = nil
-        vouching?.cancel()
-        vouching = nil
-        return generation
+    private func refuse(_ why: NodeError) {
+        retry?.cancel()
+        state.trouble = nil
+        state.refused = why
     }
 
-    /// A service worker or a cached script an earlier page left could serve the next page in its place, even once the node
-    /// proved itself: gone first (the review's open question on service workers).
-    private func forgetKept() async {
-        whileForgetting?()
-        let kinds: Set<String> = [WKWebsiteDataTypeServiceWorkerRegistrations, WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]
-        await web.configuration.websiteDataStore.removeData(ofTypes: kinds, modifiedSince: .distantPast)
+    /// Every http(s) load of the web view refused, before its first page (PageAddress.noNetwork), compiled once.
+    private func blockNetwork() async {
+        if Self.rules == nil {
+            Self.rules = try? await WKContentRuleListStore.default()?.compileContentRuleList(forIdentifier: "sh.invincible.bot.mac.no-network", encodedContentRuleList: PageAddress.noNetwork)
+        }
+        if let rules = Self.rules, !rulesAdded {
+            content.add(rules)
+            rulesAdded = true
+        }
     }
+
+    private static var rules: WKContentRuleList?
+    private var rulesAdded = false
 
     /// The page goes to `route`, as following a link inside it would; and its message box takes the keys when asked.
     func go(_ next: WebGo) {
-        // (No page of it yet: it opens there, once its node has proved itself.)
-        guard web.url != nil, letIn, proving == nil, cleared == nil else { return load(next.route) }
+        // (No page yet: it opens there.)
+        guard let url = web.url, PageAddress.isOurs(url) else { return load(next.route) }
         let route = Self.js(next.route)
         let focus = next.focus ? "requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('.composer textarea, textarea')?.focus()));" : ""
         web.evaluateJavaScript("if (location.hash !== \(route)) location.hash = \(route); \(focus)", completionHandler: nil)
@@ -352,10 +408,10 @@ struct WebGo: Equatable {
         _ = try? await web.evaluateJavaScript(script)
     }
 
-    /// Who the device is, said before the page's first script (window.__invincibleMac): its id, its name, and the node it
-    /// proved itself to be.
-    static func identity(_ session: Session) -> String {
-        let said: [String: Any] = ["v": 1, "device": session.key.device, "name": session.node.name, "node": session.node.nodeId ?? ""]
+    /// Who the device is, said before the page's first script (window.__invincibleMac): its id, its name, the node it proved
+    /// itself to be, and that node's address (the page's own is the app's: an invite, a sign-in's return name the node's).
+    static func identity(_ session: Session, origin: URL) -> String {
+        let said: [String: Any] = ["v": 1, "device": session.key.device, "name": session.node.name, "node": session.client.pin.node ?? session.node.nodeId ?? "", "origin": origin.absoluteString]
         let json = (try? JSONSerialization.data(withJSONObject: said, options: [.withoutEscapingSlashes])).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
         return "window.__invincibleMac = Object.freeze(\(json));"
     }
@@ -372,124 +428,89 @@ struct WebGo: Equatable {
         let mainFrame: Bool
         let scheme: String
         let host: String
-        let port: Int
-        /// The document the frame holds.
-        let document: URL?
     }
 
-    /// Whether `asker` may ask anything of the app at all: the main frame, holding the node's own page (its origin the
-    /// node's, its document one of the node's pages; the main frame never holds a blob:, data: or about: one:
-    /// ShellNavigation), at an address the app opens.
-    func mayAsk(_ asker: Asker) -> Bool {
-        asker.mainFrame
-            && ShellSigning.sameOrigin(scheme: asker.scheme, host: asker.host, port: asker.port, as: origin)
-            && asker.document.map { Self.ours($0, origin: origin) } == true
-            && ShellAddress.allowed(origin)
+    /// Whether `asker` may ask anything of the app at all: the main frame, holding one of the page's own documents (the
+    /// app's scheme; the main frame never holds anything else: ShellNavigation).
+    static func mayAsk(_ asker: Asker) -> Bool {
+        asker.mainFrame && asker.scheme.lowercased() == PageAddress.scheme && asker.host.lowercased() == PageAddress.host
     }
 
-    /// Whether the bridge signs `message` for `asker` now: ShellSigning, under this Mac's pin as it stands, and only for a
-    /// page let in right after its node proved itself, whose node proved itself again since it came in (`proven`).
-    func signs(_ message: Data, for asker: Asker, now: Date = .now) -> Bool {
-        let pin = session.client.pin
-        return mayAsk(asker) && ShellSigning.allowed(message, now: now, pin: .init(node: pin.node, proven: proven && pin.proven && pin.refused == nil))
-    }
-
-    /// The node was seen gone (Session.nodeSeen: a stream of its that had said hello ended, however it ended, or a read
-    /// found nothing there): whatever the page fetches from now on, a script among it, may be whatever took the node's
-    /// address meanwhile. The page signs nothing more but whoami's proof from now on, and a load under way is made again,
-    /// its node proving itself first, as its proof may be from before (the third check of 28 November 2026, N1 and N2).
-    func nodeGone() {
-        let again = loading
-        flip()
-        loading = nil
-        tainted = true
-        if let again { open(again) }
-    }
-
-    /// The node was seen back (a stream of its said hello, or a read was answered again): a page that lost its trust has it
-    /// again once its node proves itself at its address (vouch), never on the node's word, as a hello proves nothing. A
-    /// document the app didn't let in is replaced by its own, its node proving itself first.
-    func nodeBack() {
-        guard tainted, proving == nil, cleared == nil, !state.insecure else { return }
-        if letIn {
-            vouch()
-        } else {
-            open(web.url.flatMap { Self.ours($0, origin: origin) ? $0 : nil } ?? origin)
-        }
-    }
-
-    /// The node at the page's address proves itself again, a whoami of the shell's own, for the page there: once it holds,
-    /// with nothing having said the node was gone or brought another document meanwhile, the page is trusted. Right after
-    /// the page came in (what answered WebKit may not be what answered the proof before it), and once the node is back.
-    private func vouch() {
-        guard letIn, vouching == nil else { return }
-        let at = generation
-        vouching = Task { [weak self] in
-            guard let self else { return }
-            let judged = await session.proveForPage(at: origin)
-            guard !Task.isCancelled, generation == at else { return }
-            vouching = nil
-            switch judged {
-            case .proven:
-                state.refused = nil
-                let lost = tainted
-                tainted = false
-                proven = true
-                // The page's own stream, lost meanwhile, opens again now (as the web app's live.ts does when the network is
-                // back), not at its next try.
-                if lost { web.evaluateJavaScript("dispatchEvent(new Event('online'))", completionHandler: nil) }
-            case .refused(let why):
-                tainted = true
-                retry?.cancel()
-                state.trouble = nil
-                state.refused = why
-            case .unanswered:
-                tainted = true
-            }
-        }
-    }
-
-    /// What the page asks waits for its page's proof under way (just after it came in, or with its node back); with its
-    /// node seen gone since, its node is asked to prove itself again first. Whether nothing moved the count on meanwhile:
-    /// the page that asked is the one there, and its node wasn't seen gone.
-    private func settle() async -> Bool {
-        if tainted { nodeBack() }
-        let at = generation
-        if let vouching { await vouching.value }
-        return generation == at
-    }
-
-    /// Whether the bridge signs `message` for `asker` once its page's proof under way is done (the page's "sign").
-    func signsOnceSettled(_ message: Data, for asker: Asker) async -> Bool {
-        let settled = await settle()
-        return settled && signs(message, for: asker)
+    /// A request the page may ask the app to make of its node: a GET or a POST, to the node's API (`/api/…`, as the app
+    /// signs it for the node it pinned), or the pairing's status (unsigned, as anyone asks it); its path as the node reads
+    /// it, a path and a query, and nothing that would take it elsewhere.
+    static func mayRelay(method: String, path: String) -> Bool {
+        guard method == "GET" || method == "POST", path.utf8.count <= 8_192 else { return false }
+        guard path.hasPrefix("/api/") || (path == NodeClient.reachPath && method == "POST") else { return false }
+        return !path.contains("//") && path.unicodeScalars.allSatisfy { $0.value > 0x20 && $0.value < 0x7F && $0 != "#" && $0 != "\\" }
     }
 
     func answer(_ message: WKScriptMessage) async -> (Any?, String?) {
         let frame = message.frameInfo
-        let asker = Asker(mainFrame: frame.isMainFrame, scheme: frame.securityOrigin.protocol, host: frame.securityOrigin.host, port: frame.securityOrigin.port, document: frame.request.url)
-        guard mayAsk(asker) else { return (nil, "Only your node's own page may ask this.") }
+        guard Self.mayAsk(Asker(mainFrame: frame.isMainFrame, scheme: frame.securityOrigin.protocol, host: frame.securityOrigin.host)) else {
+            return (nil, "Only this window's own page may ask this.")
+        }
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return (nil, "Unreadable.") }
         switch kind {
-        case "sign":
-            guard let text = body["message"] as? String, let bytes = Data(base64URLEncoded: text), await signsOnceSettled(bytes, for: asker) else {
-                return (nil, "This Mac's key signs only its own requests to your node, once your node has proved itself, made just now.")
-            }
-            do {
-                let signature = try session.key.sign(bytes)
-                signed += 1
-                state.older = false
-                return (signature.base64URLEncodedString(), nil)
-            } catch {
-                return (nil, error.localizedDescription)
-            }
+        case "request":
+            return await request(body)
+        case "cancel":
+            if let id = body["id"] as? String { relays.removeValue(forKey: id)?.cancel() }
+            return (nil, nil)
         case "forget":
-            guard await settle(), proven else { return (nil, "Only your node's own page may ask this.") }
             await forget()
             return (nil, nil)
         default:
             return (nil, "Nothing of the kind here.")
         }
+    }
+
+    /// The page's request, made by the app (NodeClient.relay): its answer's status and the headers it reads, with its body
+    /// (base64url) when it is asked whole; asked as a stream, its body follows in parts (window.__invincibleMacStream), the
+    /// last saying it ended, or why.
+    private func request(_ body: [String: Any]) async -> (Any?, String?) {
+        guard let id = body["id"] as? String, (1...64).contains(id.utf8.count), let method = body["method"] as? String, let path = body["path"] as? String,
+              Self.mayRelay(method: method, path: path) else { return (nil, "Not a request this window makes.") }
+        var sent: Data?
+        if let text = body["body"] as? String {
+            guard method == "POST", let bytes = Data(base64URLEncoded: text) else { return (nil, "Unreadable.") }
+            sent = bytes
+        }
+        let streams = body["stream"] as? Bool ?? false
+        let relayed: NodeClient.Relayed
+        do {
+            relayed = try await session.client.relay(method, path, body: sent)
+        } catch is CancellationError {
+            return (["aborted": true], nil)
+        } catch {
+            return (["network": error.localizedDescription], nil)
+        }
+        let head: [String: Any] = ["status": relayed.status, "headers": relayed.headers]
+        if !streams {
+            var whole = Data()
+            do {
+                for try await part in relayed.parts { whole.append(part) }
+            } catch {
+                return (["network": error.localizedDescription], nil)
+            }
+            return (head.merging(["body": whole.base64URLEncodedString()]) { $1 }, nil)
+        }
+        relays[id]?.cancel()
+        relays[id] = Task { [weak self] in
+            var ending: [String: Any] = ["end": true]
+            do {
+                for try await part in relayed.parts {
+                    guard let self, !Task.isCancelled else { return }
+                    _ = try? await self.web.callAsyncJavaScript("window.__invincibleMacStream?.(id, part)", arguments: ["id": id, "part": ["chunk": part.base64URLEncodedString()]], in: nil, contentWorld: .page)
+                }
+            } catch {
+                ending = ["error": error.localizedDescription]
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.relays.removeValue(forKey: id)
+            _ = try? await self.web.callAsyncJavaScript("window.__invincibleMacStream?.(id, part)", arguments: ["id": id, "part": ending], in: nil, contentWorld: .page)
+        }
+        return (head, nil)
     }
 
     /// Forgetting this device, asked from the page or the window's refusal: the app asks you first, as This Mac's own
@@ -511,25 +532,11 @@ struct WebGo: Equatable {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
-        let main = action.targetFrame?.isMainFrame ?? true
-        let facts = ShellNavigation.Facts(
-            url: url,
-            mainFrame: main,
-            clicked: action.navigationType == .linkActivated,
-            fromMainFrame: action.sourceFrame.isMainFrame,
-            ours: Self.ours(url, origin: origin),
-            sameDocument: main && letIn && Self.sameDocument(url, as: webView.url),
-            cleared: main && cleared != nil && cleared == generation,
-            reload: action.navigationType == .reload
-        )
-        let decision = ShellNavigation.decide(facts)
-        // (A download is a file the node's own page offers, kept in Downloads.)
-        if action.shouldPerformDownload { return decision == .allow || decision == .prove ? .download : .cancel }
-        switch decision {
+        let facts = ShellNavigation.Facts(url: url, mainFrame: action.targetFrame?.isMainFrame ?? true, clicked: action.navigationType == .linkActivated,
+                                          fromMainFrame: action.sourceFrame.isMainFrame, download: action.shouldPerformDownload)
+        switch ShellNavigation.decide(facts) {
         case .allow: return .allow
-        case .prove:
-            open(url)
-            return .cancel
+        case .download: return .download
         case .follow:
             if let destination = Push.link(url) { await MacApp.shared.follow(destination) }
             return .cancel
@@ -563,43 +570,25 @@ struct WebGo: Equatable {
         return target
     }
 
-    /// A document came into the main frame: the app's own load's, right after its node proved itself, with nothing since
-    /// (letIn), or another. Neither is trusted yet: the node at its address proves itself again first, now that the page is
-    /// in (vouch), as what answered WebKit may not be what answered the proof (the third check of 28 November 2026, N1).
+    /// A new document in the main frame: what the one before asked to stream ends with it.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        let ours = cleared != nil && cleared == generation
-        flip()
-        loading = nil
-        letIn = ours
-        tainted = !ours
-        if ours { vouch() }
+        for task in relays.values { task.cancel() }
+        relays = [:]
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         tries = 0
         state.trouble = nil
-        // A page that never asks this Mac to sign doesn't know the app's key: the node's web app is older than this app.
-        waitingForPage?.cancel()
-        let before = signed
-        waitingForPage = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(10))
-            guard let self, !Task.isCancelled, self.signed == before else { return }
-            self.state.older = true
-        }
     }
 
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        cleared = nil
-        loading = nil
-        failed(error)
-    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
 
     /// The page couldn't be opened (the node away, and nothing of it kept): said in words, and tried again by itself, 3 s
     /// then doubling to 30 s, as the web app does; each time its node proves itself first.
     private func failed(_ error: Error) {
-        if (error as NSError).code == NSURLErrorCancelled { return }
+        if (error as NSError).code == NSURLErrorCancelled || error is CancellationError { return }
         let name = session.node.nodeName ?? "your node"
         state.trouble = "Can't reach \(name) right now. \(error.localizedDescription)"
         retry?.cancel()
@@ -620,22 +609,21 @@ struct WebGo: Equatable {
 
     /// The page's process ended: the page is opened again where it was, its node proving itself first.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        letIn = false
-        open(webView.url.flatMap { Self.ours($0, origin: origin) ? $0 : nil } ?? origin)
+        load(webView.url.flatMap { PageAddress.isOurs($0) ? $0.fragment.map { "#\($0)" } : nil })
     }
 
     // MARK: what a page opens
 
-    /// A link to open apart (`target=_blank`, `window.open`): the node's own in this window, once its node proves itself;
-    /// another site in your browser, on your click in the page; nothing else.
+    /// A link to open apart (`target=_blank`, `window.open`): the page's own in this window; another site in your browser,
+    /// on your click in the page; nothing else.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
-        let facts = ShellNavigation.Facts(url: url, mainFrame: true, clicked: action.navigationType == .linkActivated, fromMainFrame: action.sourceFrame.isMainFrame, ours: Self.ours(url, origin: origin), sameDocument: false, cleared: false)
+        let facts = ShellNavigation.Facts(url: url, mainFrame: true, clicked: action.navigationType == .linkActivated, fromMainFrame: action.sourceFrame.isMainFrame)
         switch ShellNavigation.decide(facts) {
-        case .prove: open(url)
+        case .allow: web.load(URLRequest(url: url))
         case .openOutside: NSWorkspace.shared.open(url)
         case .follow: if let destination = Push.link(url) { Task { await MacApp.shared.follow(destination) } }
-        case .allow, .cancel: break
+        case .download, .cancel: break
         }
         return nil
     }
@@ -662,20 +650,6 @@ struct WebGo: Equatable {
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
-    }
-
-    static func ours(_ url: URL, origin: URL) -> Bool {
-        guard let scheme = url.scheme, let host = url.host else { return false }
-        return ShellSigning.sameOrigin(scheme: scheme, host: host, port: url.port ?? 0, as: origin)
-    }
-
-    /// Whether going to `url` moves only within the page that is there: its address, a # apart (a # it has, as every
-    /// address of the web app's own has). The same address with no #, or another, is a new document.
-    static func sameDocument(_ url: URL, as current: URL?) -> Bool {
-        guard url.fragment != nil, let current, var here = URLComponents(url: current, resolvingAgainstBaseURL: true), var there = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return false }
-        here.fragment = nil
-        there.fragment = nil
-        return here == there
     }
 }
 
@@ -831,7 +805,7 @@ struct MacWebRoot: View {
 
     private var older: some View {
         HStack(spacing: Space.s3) {
-            Text("Your node's app is older than this Mac app, so it can't use this Mac's key. Update your node, or use the classic window meanwhile.")
+            Text("Your node is older than this Mac app: it signs no web app for this window to hold its page to. Update your node, or use the classic window meanwhile.")
                 .font(.callout)
             Spacer(minLength: Space.s2)
             Button("Use the Classic Window") { mac.classic = true }

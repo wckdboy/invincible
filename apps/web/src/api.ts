@@ -4,13 +4,15 @@ import { type DesktopFrame, DesktopFrames } from "@invincible/core/desktop-frame
 import { judgeNodeProof, nodeChallenge, type NodeProven, signRequest, ZONE_HEADER } from "@invincible/core/request-auth";
 import type { DeviceId } from "@invincible/core/identity";
 import { type BrowserIdentity, saveIdentity, signerFor } from "./identity.ts";
+import { macApp, macRequest, nodeHost } from "./lib/mac-app.ts";
 import type { WhoAmI } from "./types.ts";
 
 /*
  * Every /api request is signed with this browser's device key over
  * (method, path, time, nonce, body hash) and the node it is for, the one that proved
  * it is (provenWhoami), and sent with exactly those bytes.
- * Requests always go to this page's own origin (HTTPS via tailscale serve).
+ * Requests always go to this page's own origin (HTTPS via tailscale serve). In the Mac app the page makes none: the app
+ * makes each, signed for the node it pinned, and hands the answer back (lib/mac-app.ts macRequest).
  */
 
 export class ApiError extends Error {
@@ -75,20 +77,26 @@ function zoneHeader(): Record<string, string> {
   }
 }
 
-/** `named`: signed for the node this browser pinned (when it pinned one); false, as before, for none (whoami's proof). */
-async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, named = true): Promise<Response> {
+/** `named`: signed for the node this browser pinned (when it pinned one); false, as before, for none (whoami's proof).
+ * `stream`: its answer is read as it comes (a turn's events, the live stream, a desktop's frames). */
+async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, named = true, stream = false): Promise<Response> {
   const bytes = body === undefined ? new Uint8Array() : utf8(JSON.stringify(body));
-  const headers = await signRequest(identity.device, signerFor(identity), method, path, bytes, Date.now(), named ? (identity.node as DeviceId | undefined) : undefined);
   let response: Response;
   try {
-    response = await fetch(`${location.origin}${path}`, {
-      method,
-      // This device's time zone, for the time it says it is in an answer to you (beside the signature: only a hint).
-      headers: { ...headers, ...zoneHeader(), ...(body === undefined ? {} : { "content-type": "application/json" }) },
-      body: method === "GET" ? undefined : bytes,
-      signal,
-      cache: "no-store",
-    });
+    if (identity.mac) {
+      // The app makes it, signed there for the node it pinned (the page holds no key and asks the network for nothing).
+      response = await macRequest(method, path, method === "GET" ? undefined : bytes, signal, stream);
+    } else {
+      const headers = await signRequest(identity.device, signerFor(identity), method, path, bytes, Date.now(), named ? (identity.node as DeviceId | undefined) : undefined);
+      response = await fetch(`${location.origin}${path}`, {
+        method,
+        // This device's time zone, for the time it says it is in an answer to you (beside the signature: only a hint).
+        headers: { ...headers, ...zoneHeader(), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        body: method === "GET" ? undefined : bytes,
+        signal,
+        cache: "no-store",
+      });
+    }
   } catch (error) {
     if (!isAbort(error)) onNetwork(false);
     throw error;
@@ -211,7 +219,7 @@ export async function provenWhoami(identity: BrowserIdentity, signal?: AbortSign
 
 export function apiFor(identity: BrowserIdentity): Api {
   async function* stream<T>(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<T> {
-    const response = await signedFetch(identity, "POST", path, body, signal);
+    const response = await signedFetch(identity, "POST", path, body, signal, true, true);
     if (!response.body) return;
     for await (const data of sseData(response.body)) {
       try {
@@ -252,7 +260,7 @@ export function apiFor(identity: BrowserIdentity): Api {
   };
   async function* frames(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<DesktopFrame> {
     changing(path);
-    const response = await signedFetch(identity, "POST", path, body, signal);
+    const response = await signedFetch(identity, "POST", path, body, signal, true, true);
     if (!response.body) return;
     const reader = response.body.getReader();
     const parser = new DesktopFrames();
@@ -268,7 +276,7 @@ export function apiFor(identity: BrowserIdentity): Api {
     }
   }
   async function* listen<T>(path: string, signal: AbortSignal, alive?: () => void): AsyncGenerator<T> {
-    const response = await signedFetch(identity, "GET", path, undefined, signal);
+    const response = await signedFetch(identity, "GET", path, undefined, signal, true, true);
     if (!response.body) return;
     for await (const data of sseData(response.body, alive)) {
       try {
@@ -350,17 +358,15 @@ export async function pairPost<T>(path: "/link/pair/request" | "/link/pair/statu
   let response: Response;
   let payload: T & { error?: string };
   try {
-    response = await fetch(`${location.origin}${path}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      cache: "no-store",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const signal = AbortSignal.timeout(timeoutMs);
+    // (In the Mac app the app asks it, as it asks everything of the node: the page asks the network for nothing.)
+    response = macApp()
+      ? await macRequest("POST", path, utf8(JSON.stringify(body)), signal, false)
+      : await fetch(`${location.origin}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), cache: "no-store", signal });
     payload = (await response.json().catch(() => ({}))) as T & { error?: string };
   } catch (error) {
     const timedOut = error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
-    throw new ApiError(0, timedOut ? `No answer from ${location.host} within ${Math.round(timeoutMs / 1000)} s` : `Can't reach ${location.host}`);
+    throw new ApiError(0, timedOut ? `No answer from ${nodeHost()} within ${Math.round(timeoutMs / 1000)} s` : `Can't reach ${nodeHost()}`);
   }
   if (!response.ok) throw new ApiError(response.status, payload.error ?? `${response.status}`);
   return payload;

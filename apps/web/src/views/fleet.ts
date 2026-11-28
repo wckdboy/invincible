@@ -38,6 +38,7 @@ import { confirmAction, openSheet } from "../ui/dialog.ts";
 import { type Child, debounce, h, keepPlace, replace, type Scope } from "../ui/dom.ts";
 import { icon, type IconName } from "../ui/icons.ts";
 import { toast } from "../ui/toast.ts";
+import { nodeOrigin } from "../lib/mac-app.ts";
 
 /* Every body that shares the one mind: nodes (and what each can carry), client devices, pairing, placement. */
 
@@ -375,7 +376,8 @@ export function openInvite(ctx: Ctx, initialKind: "client" | "node" = "client"):
       return;
     }
     try {
-      const invite = await ctx.api.post<InviteResponse>("/api/invites", { kind, origin: location.origin, ...(scopes ? { scopes } : {}) });
+      // (The node's own address: in the Mac app the page's is the app's, and the invite would name nothing.)
+      const invite = await ctx.api.post<InviteResponse>("/api/invites", { kind, origin: nodeOrigin(), ...(scopes ? { scopes } : {}) });
       showInvite(invite, scopes);
     } catch (error) {
       replace(note, callout("danger", errorMessage(error), { title: "Couldn't create an invite" }));

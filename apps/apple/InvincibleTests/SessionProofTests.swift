@@ -131,6 +131,8 @@ final class LocalNode: @unchecked Sendable {
         let at: Date
         let method: String
         let path: String
+        /// Who asked, as its User-Agent says (WebKit's, or the app's own client's).
+        var agent = ""
     }
     private struct NoPort: Error {}
 
@@ -150,6 +152,11 @@ final class LocalNode: @unchecked Sendable {
     /// Whoami's asks held unanswered while `holding` (a proof under way for as long as a test likes), oldest first.
     private var holding = false
     private var held: [(connection: NWConnection, path: String)] = []
+    /// The web app it serves, by path (none: a node from before, which signs none), signed in its bundle by whichever of A
+    /// and B `bundleBy` says, and what is sent in place of a file's own bytes (what a squatter would serve).
+    private var page: [String: (type: String, bytes: Data)]?
+    private var bundleBy: Mode = .a
+    private var changed: [String: Data] = [:]
 
     /// Who a connection is handed to, once the node is made.
     private final class Box: @unchecked Sendable { weak var node: LocalNode? }
@@ -211,6 +218,17 @@ final class LocalNode: @unchecked Sendable {
         guard let next else { return }
         send(next.ask.connection, status: 200, body: whoami(next.ask.path, next.mode))
     }
+
+    /// Serves `files` as its web app from now on, its bundle signed by A, or by B (`by`).
+    func serve(page files: [String: (type: String, bytes: Data)], by: Mode = .a) {
+        lock.withLock {
+            page = files
+            bundleBy = by
+        }
+    }
+
+    /// Sends `bytes` in place of `path`'s own from now on (its bundle still saying the ones it signed).
+    func change(_ path: String, to bytes: Data) { lock.withLock { changed[path] = bytes } }
 
     /// Ends every live stream open (the node restarting, say, or its connections cut), the node itself still there.
     func endStreams() {
@@ -274,11 +292,20 @@ final class LocalNode: @unchecked Sendable {
     }
 
     private func answer(_ connection: NWConnection, _ head: String) {
-        let words = (head.components(separatedBy: "\r\n").first ?? "").split(separator: " ").map(String.init)
+        let lines = head.components(separatedBy: "\r\n")
+        let words = (lines.first ?? "").split(separator: " ").map(String.init)
         let method = words.first ?? "", path = words.count > 1 ? words[1] : ""
-        let (mode, team) = lock.withLock {
-            log.append(Asked(at: .now, method: method, path: path))
-            return (current, self.team)
+        let agent = lines.first { $0.lowercased().hasPrefix("user-agent:") }.map { String($0.dropFirst("user-agent:".count)).trimmingCharacters(in: .whitespaces) } ?? ""
+        let (mode, team, page, bundleBy, changed) = lock.withLock {
+            log.append(Asked(at: .now, method: method, path: path, agent: agent))
+            return (current, self.team, self.page, self.bundleBy, self.changed)
+        }
+        if path == WebBundle.path {
+            guard let page else { return send(connection, status: 404, body: Data(#"{"error":"no such route"}"#.utf8)) }
+            return send(connection, status: 200, body: bundle(page, by: bundleBy == .b ? signingB : signingA))
+        }
+        if let file = page?[path] {
+            return send(connection, status: 200, body: changed[path] ?? file.bytes, type: file.type)
         }
         if path.split(separator: "?").first == "/api/team", let team {
             send(connection, status: 200, body: team)
@@ -311,8 +338,20 @@ final class LocalNode: @unchecked Sendable {
         return (try? JSONSerialization.data(withJSONObject: said)) ?? Data()
     }
 
-    private func send(_ connection: NWConnection, status: Int, body: Data) {
-        var response = Data("HTTP/1.1 \(status) \(status == 200 ? "OK" : "Not Found")\r\ncontent-type: application/json\r\ncontent-length: \(body.count)\r\nconnection: close\r\n\r\n".utf8)
+    /// The web app's bundle as `key` signs it (core's web-bundle.ts), naming that key's node.
+    private func bundle(_ page: [String: (type: String, bytes: Data)], by key: Curve25519.Signing.PrivateKey) -> Data {
+        var files: [String: JSONValue] = [:]
+        for (path, file) in page {
+            files[path] = .object(["type": .string(file.type), "sha256": .string(Data(SHA256.hash(data: file.bytes)).base64URLEncodedString()), "size": .number(Double(file.bytes.count))])
+        }
+        let bundle = JSONValue.object(["v": .number(1), "node": .string(Self.id(key)), "files": .object(files)])
+        let input = Data("\(WebBundle.domain)\n\(CanonicalJSON.value(bundle) ?? "")".utf8)
+        let sig = ((try? key.signature(for: input)) ?? Data()).base64URLEncodedString()
+        return (try? JSONEncoder().encode(JSONValue.object(["bundle": bundle, "sig": .string(sig)]))) ?? Data()
+    }
+
+    private func send(_ connection: NWConnection, status: Int, body: Data, type: String = "application/json") {
+        var response = Data("HTTP/1.1 \(status) \(status == 200 ? "OK" : "Not Found")\r\ncontent-type: \(type)\r\ncontent-length: \(body.count)\r\nconnection: close\r\n\r\n".utf8)
         response.append(body)
         connection.send(content: response, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
     }

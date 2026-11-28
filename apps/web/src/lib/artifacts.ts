@@ -5,6 +5,8 @@
  * mirrors it and never trusts more than it says. Pure, so unit-tested.
  */
 
+import { sha256Bytes } from "@invincible/core/crypto";
+
 export interface ArtifactFile {
   path: string;
   size: number;
@@ -80,10 +82,10 @@ export function previewText(bytes: Uint8Array, max = 512 * 1024): { text: string
   return { text: new TextDecoder("utf-8", { fatal: false }).decode(clipped ? bytes.subarray(0, max) : bytes), clipped };
 }
 
-/** The SHA-256 of these bytes, as lowercase hex (WebCrypto). */
+/** The SHA-256 of these bytes, as lowercase hex (core's, not WebCrypto's: the Mac app's page may not be in a secure
+ * context, which WebCrypto needs). */
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
-  return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return [...sha256Bytes(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** An image's bytes as a data: URL (the app's CSP allows data: images, not blob:). Raster types only. */

@@ -13,6 +13,7 @@ import { accountsGroup } from "./accounts.ts";
 import { SCOPE_INFO } from "./fleet.ts";
 import { dropBrowserSubscription, notificationsSection } from "./notifications.ts";
 import { environmentsGroup, projectsGroup } from "./settings-projects.ts";
+import { nodeHost } from "../lib/mac-app.ts";
 
 /*
  * Settings, in ten groups (the projects page of 28 November 2026, approved): one list in every app. On a wide screen the
@@ -204,7 +205,7 @@ const GROUPS: Record<SettingsGroup, (panel: HTMLElement, ctx: Ctx, scope: Scope)
           kv([
             ["Name", ctx.identity.name],
             ["Device key", h("span", { class: "row" }, h("span", { class: "mono" }, shortId(ctx.identity.device, 16)), button("Copy device id", { size: "sm", variant: "ghost", iconOnly: true, icon: "copy", onClick: () => void copyText(ctx.identity.device, "Device id copied") }))],
-            ["Talks to", [ctx.whoami.nodeName, h("span", { class: "subtle mono" }, ` · ${location.host}`)]],
+            ["Talks to", [ctx.whoami.nodeName, h("span", { class: "subtle mono" }, ` · ${nodeHost()}`)]],
             ["Fleet", [ctx.whoami.fleetName ?? "unnamed", h("span", { class: "subtle mono" }, ` · ${shortId(ctx.whoami.fleet, 10)}`)]],
           ]),
         ),

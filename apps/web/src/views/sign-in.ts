@@ -5,6 +5,7 @@ import { busy, button, callout, copyText, field, secretInput } from "../ui/contr
 import { h, replace } from "../ui/dom.ts";
 import { toast } from "../ui/toast.ts";
 import { vaultChanged } from "./vault.ts";
+import { nodeOrigin } from "../lib/mac-app.ts";
 
 /*
  * A connector that signs in as you (Gmail, Outlook) has, in place of a key, the app you registered with Google or
@@ -65,7 +66,7 @@ export function signInBlock(ctx: Ctx, c: ConnectorView, opts: { onSignedIn?: () 
       try {
         const started = await ctx.api.post<{ flow: "code"; url: string } | { flow: "device"; code: string; url: string; expires: number }>("/api/oauth/start", {
           connector: c.id,
-          ...(google || mcp ? { redirect: callbackUrl(location.origin) } : {}),
+          ...(google || mcp ? { redirect: callbackUrl(nodeOrigin()) } : {}),
         });
         if (started.flow === "code") {
           // Google's own page, in a page of its own: it comes back to this node, which says when you're in.

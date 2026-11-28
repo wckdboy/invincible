@@ -43,6 +43,7 @@ import { connectorRequestCard } from "./connectors.ts";
 import { primaryAsks } from "./primary-asks.ts";
 import { rosterBack } from "./sidebar.ts";
 import { awayShown } from "../lib/away.ts";
+import { nodeHost } from "../lib/mac-app.ts";
 
 /*
  * Chat. A turn runs on the node, not in this page: the page starts it and watches
@@ -339,7 +340,7 @@ async function follow(w: Watching, open: (signal: AbortSignal) => AsyncGenerator
       error instanceof ApiError && (error.status === 422 || error.status === 409 || error.status === 429)
         ? error.message
         : error instanceof TypeError
-          ? `Couldn't reach ${location.host}. Retry asks again.`
+          ? `Couldn't reach ${nodeHost()}. Retry asks again.`
           : error
             ? errorMessage(error)
             : "The node didn't answer.";
@@ -357,7 +358,7 @@ async function follow(w: Watching, open: (signal: AbortSignal) => AsyncGenerator
     }
     return finish(w, failure.status === 403 ? failure.message : "The node restarted while it was answering, and a temporary chat's turn isn't kept anywhere.");
   }
-  if (w.tries >= 8) return finish(w, `Lost the connection to ${location.host}. It may still be working there: open this chat again to see.`);
+  if (w.tries >= 8) return finish(w, `Lost the connection to ${nodeHost()}. It may still be working there: open this chat again to see.`);
   w.tries += 1;
   const turn = thread.target;
   if (turn) {

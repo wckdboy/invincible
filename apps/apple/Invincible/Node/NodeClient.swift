@@ -316,6 +316,60 @@ struct NodeClient: Sendable {
         }
     }
 
+    /// A GET's answer as the bytes it came in (the node's signed web app, a file of its web app): signed, once the node has
+    /// proved itself here.
+    func raw(_ path: String) async throws -> Data {
+        try await pin.ready()
+        return try await send(request("GET", path, body: nil))
+    }
+
+    /// What the Mac window's page asks of its node, sent by the app as it sends its own requests (the page makes none of its
+    /// own: the Mac shell's fourth check of 28 November 2026, M1, and the lead's word that day): to the API, signed for the
+    /// pinned node once it has proved itself here (NodePin.ready); the pairing's own status, which the page asks to see the
+    /// node is there, unsigned, as anyone asks it. Answered with the node's status, the few of its headers the page reads,
+    /// and its body in parts as they come; ending the parts' stream ends the request.
+    func relay(_ method: String, _ path: String, body: Data?) async throws -> Relayed {
+        let signed = path != Self.reachPath
+        if signed { try await pin.ready() }
+        var request: URLRequest
+        if signed {
+            request = try self.request(method, path, body: body, timeout: 120)
+        } else {
+            guard let url = URL(string: path, relativeTo: origin)?.absoluteURL else { throw NodeError(status: 0, message: "\(path) isn't a path on the node") }
+            request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 12)
+            request.httpMethod = method
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "content-type")
+        }
+        let relay = RelayTask()
+        let task = Self.session.dataTask(with: request)
+        task.delegate = relay
+        let parts = AsyncThrowingStream<Data, any Error> { continuation in
+            relay.parts = continuation
+            continuation.onTermination = { _ in task.cancel() }
+        }
+        task.resume()
+        do {
+            let response = try await withTaskCancellationHandler { try await relay.head() } onCancel: { task.cancel() }
+            let headers = Self.headers(of: response).filter { ["content-type", "date", "content-disposition"].contains($0.key) }
+            return Relayed(status: response.statusCode, headers: headers, parts: parts)
+        } catch {
+            task.cancel()
+            throw Self.plain(error, host: .success(request))
+        }
+    }
+
+    /// The pairing's status, as the page asks it to see its node is there (api.ts nodeReachable): unsigned, as anyone asks it.
+    static let reachPath = "/link/pair/status"
+
+    /// A request the app made for its window's page, as it is answered.
+    struct Relayed: Sendable {
+        let status: Int
+        let headers: [String: String]
+        /// Its body, in parts as they come.
+        let parts: AsyncThrowingStream<Data, any Error>
+    }
+
     private func send(_ request: URLRequest) async throws -> Data {
         do {
             let (data, response) = try await Self.session.data(for: request)
@@ -393,6 +447,55 @@ struct NodeClient: Sendable {
         ((response as? HTTPURLResponse)?.allHeaderFields ?? [:]).reduce(into: [:]) { headers, field in
             if let name = field.key as? String, let value = field.value as? String { headers[name.lowercased()] = value }
         }
+    }
+}
+
+/// One request the app relays for its window's page: its answer's head once it comes, then its body's parts as they come
+/// (a delegate of its own, so each part is handed on as the network brings it), and never a redirect.
+private final class RelayTask: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var answered: Result<HTTPURLResponse, any Error>?
+    private var waiting: CheckedContinuation<HTTPURLResponse, any Error>?
+    var parts: AsyncThrowingStream<Data, any Error>.Continuation?
+
+    /// The answer's head, once it comes (or why none will).
+    func head() async throws -> HTTPURLResponse {
+        try await withCheckedThrowingContinuation { continuation in
+            let now = lock.withLock { () -> Result<HTTPURLResponse, any Error>? in
+                if let answered { return answered }
+                waiting = continuation
+                return nil
+            }
+            if let now { continuation.resume(with: now) }
+        }
+    }
+
+    private func settle(_ result: Result<HTTPURLResponse, any Error>) {
+        let told = lock.withLock { () -> CheckedContinuation<HTTPURLResponse, any Error>? in
+            guard answered == nil else { return nil }
+            answered = result
+            defer { waiting = nil }
+            return waiting
+        }
+        told?.resume(with: result)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
+        if let response = response as? HTTPURLResponse { settle(.success(response)) } else { settle(.failure(URLError(.badServerResponse))) }
+        return .allow
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        parts?.yield(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        settle(.failure(error ?? URLError(.badServerResponse)))
+        if let error { parts?.finish(throwing: error) } else { parts?.finish() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
+        nil
     }
 }
 

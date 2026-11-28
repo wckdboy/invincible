@@ -6,8 +6,9 @@ import Network
 import Testing
 @testable import Invincible
 
-/// The Mac app's shell (Mac/WebShell.swift, Mac/GlobalKey.swift): where the page goes for a place, what this Mac's key
-/// signs for the page and for whom, and the key that brings your agent from anywhere.
+/// The Mac app's shell (Mac/WebShell.swift, Mac/GlobalKey.swift): where the page goes for a place, where the page's code
+/// comes from (the node's own, as it signed it) and what the app makes for it, and the key that brings your agent from
+/// anywhere.
 @MainActor struct MacWebShellTests {
     @Test func aPlaceIsTheWebAppsAddress() {
         let rows = [RosterRow(id: "builder", name: "Builder", room: "r_builder", line: "", needs: false)]
@@ -41,22 +42,6 @@ import Testing
         #expect(WebRoute.shown(nil) == nil)
     }
 
-    // MARK: what this Mac's key signs for the page (the security review of 28 November 2026, mac-shell-review.md, F1, F2)
-
-    // The review's cases, each with its verdict: the parity vectors' macBridge, made by core's macBridgeSigns, which the
-    // review's PoC plays against a real daemon (packages/node/test/mac-shell-bridge.test.ts). Neither side can drift.
-    @Test func thisMacsKeySignsOnlyItsOwnRequestsToTheNodeItPinnedOnceThatNodeProvedItself() throws {
-        let fixture = Vectors.shared.macBridge
-        let now = Date(timeIntervalSince1970: fixture.now / 1000)
-        #expect(fixture.cases.count >= 30)
-        for item in fixture.cases {
-            let node = item.pin.node == "pinned" ? fixture.pinned : item.pin.node == "other" ? fixture.other : nil
-            let signs = ShellSigning.allowed(Data(item.lines.joined(separator: "\n").utf8), now: now, pin: .init(node: node, proven: item.pin.proven))
-            #expect(signs == item.signs, "\(item.name): it \(item.signs ? "signs" : "refuses") it")
-        }
-        // (Bytes that aren't text are never a request.)
-        #expect(!ShellSigning.allowed(Data([0xFF, 0xFE, 0x00]), now: now, pin: .init(node: fixture.pinned, proven: true)))
-    }
 
     // MARK: where the page opens (F3)
 
@@ -112,51 +97,75 @@ import Testing
     // MARK: where the page goes (F4, F5)
 
     @Test func thePageAndItsFramesKeepToWhatTheyMay() throws {
-        let node = try #require(URL(string: "http://127.0.0.1:7400/"))
-        func decide(_ address: String, main: Bool = true, clicked: Bool = false, fromMain: Bool = true, cleared: Bool = false, sameDocument: Bool = false, reload: Bool = false) throws -> ShellNavigation.Decision {
-            let url = try #require(URL(string: address))
-            return ShellNavigation.decide(.init(url: url, mainFrame: main, clicked: clicked, fromMainFrame: fromMain, ours: WebShell.ours(url, origin: node), sameDocument: sameDocument, cleared: cleared, reload: reload))
+        func decide(_ address: String, main: Bool = true, clicked: Bool = false, fromMain: Bool = true, download: Bool = false) throws -> ShellNavigation.Decision {
+            ShellNavigation.decide(.init(url: try #require(URL(string: address)), mainFrame: main, clicked: clicked, fromMainFrame: fromMain, download: download))
         }
-        // The main frame holds only the node's own pages, each once its node proved itself (the app lets that one in), the
-        // same page's own moves (its address's #), and never a blob:, data: or about: page, which would carry its origin.
-        #expect(try decide("http://127.0.0.1:7400/", cleared: true) == .allow)
-        #expect(try decide("http://127.0.0.1:7400/") == .prove)
-        #expect(try decide("http://127.0.0.1:7400/pair") == .prove)
-        #expect(try decide("http://127.0.0.1:7400/#/inbox", sameDocument: true) == .allow)
-        // A reload is a new document (the page's "new version", location.reload()): its node proves itself first (R3).
-        #expect(try decide("http://127.0.0.1:7400/#/inbox", sameDocument: true, reload: true) == .prove)
-        let here = try #require(URL(string: "http://127.0.0.1:7400/#/inbox"))
-        #expect(WebShell.sameDocument(try #require(URL(string: "http://127.0.0.1:7400/#/task/t1")), as: here))
-        #expect(WebShell.sameDocument(here, as: here))
-        // (The same address with no # is a new document, as is another path.)
-        #expect(!WebShell.sameDocument(try #require(URL(string: "http://127.0.0.1:7400/")), as: here))
-        #expect(!WebShell.sameDocument(try #require(URL(string: "http://127.0.0.1:7400/pair#/inbox")), as: here))
-        #expect(try decide("blob:http://127.0.0.1:7400/0e3c") == .cancel)
-        #expect(try decide("data:text/html,hi") == .cancel)
+        // The page's own documents, at the app's own scheme, any of them: every byte of them the node's (PageFiles).
+        #expect(try decide("invincible-app://app/") == .allow)
+        #expect(try decide("invincible-app://app/#/chat") == .allow)
+        #expect(try decide("invincible-app://app/index.html") == .allow)
+        #expect(try decide("invincible-app://another/") == .cancel)
+        // The node's own address is never a document of the window's: the page asks the network for nothing.
+        #expect(try decide("http://127.0.0.1:7777/") == .cancel)
+        // Another site: in your browser, on your click in the page; never on a script's word, nor a frame's.
+        #expect(try decide("https://example.test/a", clicked: true) == .openOutside)
+        #expect(try decide("https://example.test/a") == .cancel)
+        #expect(try decide("https://example.test/a", clicked: true, fromMain: false) == .cancel)
+        #expect(try decide("mailto:a@example.test", clicked: true) == .openOutside)
+        #expect(try decide("invincible://task/t_1", clicked: true) == .follow)
+        #expect(try decide("invincible://task/t_1") == .cancel)
+        #expect(try decide("invincible://task/t_1", clicked: true, fromMain: false) == .cancel)
+        // The main frame never holds a blob:, data: or about: page, which would carry the page's origin to the bridge.
+        #expect(try decide("blob:invincible-app://app/0e3c") == .cancel)
+        #expect(try decide("data:text/html,<script>1</script>") == .cancel)
         #expect(try decide("about:blank") == .cancel)
-        // A frame draws its own: about:srcdoc, data:, blob:, the node's own pages (an answer's page, the Run frame).
-        #expect(try decide("about:srcdoc", main: false) == .allow)
-        #expect(try decide("data:text/html,hi", main: false) == .allow)
-        #expect(try decide("blob:http://127.0.0.1:7400/0e3c", main: false) == .allow)
-        #expect(try decide("http://127.0.0.1:7400/frame.html", main: false) == .allow)
-        // Another site: your browser, on your click in the page, never on a script's word, and never a frame's.
-        #expect(try decide("https://github.com/x/y/pull/7", clicked: true) == .openOutside)
-        #expect(try decide("mailto:you@example.test", clicked: true) == .openOutside)
-        #expect(try decide("https://github.com/x/y/pull/7") == .cancel)
-        #expect(try decide("https://example.invalid/what-the-page-wrote", main: false, clicked: true, fromMain: false) == .cancel)
-        #expect(try decide("https://example.invalid/what-the-page-wrote", main: false) == .cancel)
-        #expect(try decide("https://example.invalid/what-the-page-wrote", clicked: true, fromMain: false) == .cancel)
-        // An invincible: link, on a click in the page itself.
-        #expect(try decide("invincible://task/task-abcdefghijkl", clicked: true) == .follow)
-        #expect(try decide("invincible://task/task-abcdefghijkl") == .cancel)
-        #expect(try decide("invincible://task/task-abcdefghijkl", main: false, clicked: true, fromMain: false) == .cancel)
-        // Nothing else.
-        #expect(try decide("file:///etc/hosts") == .cancel)
-        #expect(try decide("file:///etc/hosts", main: false) == .cancel)
         #expect(try decide("javascript:alert(1)", clicked: true) == .cancel)
+        // A frame: the page's own, srcdoc, data:, blob:; nothing over the network.
+        #expect(try decide("invincible-app://app/frame.html", main: false) == .allow)
+        #expect(try decide("about:srcdoc", main: false) == .allow)
+        #expect(try decide("data:text/html,x", main: false) == .allow)
+        #expect(try decide("https://example.test/", main: false) == .cancel)
+        // A download is of the page's own bytes.
+        #expect(try decide("blob:invincible-app://app/0e3c", download: true) == .download)
+        #expect(try decide("data:text/plain,x", download: true) == .download)
+        #expect(try decide("https://example.test/f.zip", download: true) == .cancel)
     }
 
-    // MARK: the page, only once its node proved itself (F1)
+    // MARK: what the page may ask of the app (the fourth check, M1: the page asks the network for nothing)
+
+    @Test func onlyThePagesOwnMainFrameMayAsk() {
+        #expect(WebShell.mayAsk(.init(mainFrame: true, scheme: "invincible-app", host: "app")))
+        #expect(WebShell.mayAsk(.init(mainFrame: true, scheme: "INVINCIBLE-APP", host: "App")))
+        #expect(!WebShell.mayAsk(.init(mainFrame: false, scheme: "invincible-app", host: "app")))
+        #expect(!WebShell.mayAsk(.init(mainFrame: true, scheme: "http", host: "127.0.0.1")))
+        #expect(!WebShell.mayAsk(.init(mainFrame: true, scheme: "invincible-app", host: "another")))
+        // (A sandboxed frame's origin, or a data: page's, is opaque: no scheme, no host.)
+        #expect(!WebShell.mayAsk(.init(mainFrame: true, scheme: "", host: "")))
+    }
+
+    @Test func theAppMakesOnlyItsNodesOwnRequestsForThePage() {
+        #expect(WebShell.mayRelay(method: "GET", path: "/api/team"))
+        #expect(WebShell.mayRelay(method: "POST", path: "/api/chat"))
+        #expect(WebShell.mayRelay(method: "GET", path: "/api/live?since=abc.1-2"))
+        #expect(WebShell.mayRelay(method: "POST", path: "/link/pair/status"))
+        for (method, path) in [("GET", "/link/pair/status"), ("POST", "/link/pair/request"), ("POST", "/link/sync"), ("GET", "/"), ("GET", "/gw/v1/models"), ("GET", "/oauth/callback"),
+                               ("DELETE", "/api/team"), ("GET", "//evil.test/api/team"), ("GET", "/api//team"), ("GET", "http://evil.test/api/team"), ("GET", "/api/team\r\nHost: evil"),
+                               ("GET", "/api/team#x"), ("GET", "/api/ t"), ("GET", "/api/\\team"), ("GET", "/api/" + String(repeating: "a", count: 9_000))] {
+            #expect(!WebShell.mayRelay(method: method, path: path), "\(method) \(path.prefix(40))")
+        }
+    }
+
+    @Test func whatThePageIsToldIsData() throws {
+        // What is said into the page is JSON, so no name or route can become script.
+        #expect(WebShell.js("#/task/t_1") == "\"#/task/t_1\"")
+        #expect(WebShell.js("\"); alert(1); (\"") == "\"\\\"); alert(1); (\\\"\"")
+        #expect(PageAddress.url("#/chat?c=x") == URL(string: "invincible-app://app/#/chat?c=x"))
+        #expect(PageAddress.url() == URL(string: "invincible-app://app/"))
+        // (Anything but a # route opens the page at its root.)
+        #expect(PageAddress.url("https://evil.test/") == URL(string: "invincible-app://app/"))
+    }
+
+    // MARK: the page's code, the node's as it signed it (the fourth check of 28 November 2026, M1)
 
     private func shell(at node: LocalNode, pinned: String?, tag: String) throws -> WebShell {
         let key = try DeviceKey.create(tag: tag)
@@ -172,55 +181,114 @@ import Testing
         return true
     }
 
-    /// Whether the page itself (anything but the API) was asked of the node.
-    private static func page(_ asked: LocalNode.Asked) -> Bool { !asked.path.hasPrefix("/api/") }
+    /// The web app a test node serves: a page whose script says, in the page's title, that it ran.
+    private static let page: [String: (type: String, bytes: Data)] = [
+        "/": ("text/html; charset=utf-8", Data(#"<!doctype html><title>loading</title><script type="module" src="/app.js"></script>"#.utf8)),
+        "/app.js": ("text/javascript; charset=utf-8", Data(#"document.title = "the node's own";"#.utf8)),
+    ]
 
-    @Test func itsPageLoadsOnlyOnceItsNodeHasProvedItselfThere() async throws {
+    /// The page's title, once it says `title` (or after `seconds`).
+    private func title(_ shell: WebShell, becomes title: String? = nil, within seconds: Double = 10) async -> String {
+        let end = Date.now.addingTimeInterval(seconds)
+        var now = ""
+        while Date.now < end {
+            now = (try? await shell.web.evaluateJavaScript("document.title") as? String) ?? ""
+            if let title, now == title { return now }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return now
+    }
+
+    /// Whether WebKit asked the node anything itself (its User-Agent its own): it never should.
+    private static func fromWebKit(_ asked: [LocalNode.Asked]) -> [String] { asked.filter { $0.agent.contains("AppleWebKit") }.map(\.path) }
+
+    @Test func itsPageIsItsNodesAsItSignedItAskedByTheAppAlone() async throws {
         let node = try await LocalNode(.a)
         defer { node.stop() }
-        let tag = "sh.invincible.bot.tests.shell.proven"
+        node.serve(page: Self.page)
+        let tag = "sh.invincible.bot.tests.shell.signed"
         defer { try? DeviceKey.delete(tag: tag) }
         let shell = try shell(at: node, pinned: node.a, tag: tag)
-        #expect(await eventually(10) { node.seen().contains(where: Self.page) }, "the page was never asked: \(node.seen().map(\.path))")
+        #expect(await title(shell, becomes: "the node's own") == "the node's own", "its page never ran: \(node.seen().map(\.path))")
         let asked = node.seen()
         let proof = try #require(asked.firstIndex { $0.path.hasPrefix("/api/whoami?challenge=") }, "no proof was asked: \(asked.map(\.path))")
-        let page = try #require(asked.firstIndex(where: Self.page))
-        #expect(proof < page, "the page was asked before its node proved itself: \(asked.map(\.path))")
-        #expect(shell.state.refused == nil)
+        let bundle = try #require(asked.firstIndex { $0.path == WebBundle.path }, "its web app was never asked for: \(asked.map(\.path))")
+        let page = try #require(asked.firstIndex { $0.path == "/" })
+        #expect(proof < bundle && bundle < page, "\(asked.map(\.path))")
+        #expect(Self.fromWebKit(asked).isEmpty, "WebKit asked the node: \(Self.fromWebKit(asked))")
+        #expect(shell.web.url.map(PageAddress.isOurs) == true)
+    }
+
+    // The fourth check's M1: whatever answers at the node's address (a squatter, its connection kept) can't change a byte.
+    @Test func aByteChangedOnTheWayIsNoPage() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        node.serve(page: Self.page)
+        node.change("/app.js", to: Data(#"document.title = "a squatter's";"#.utf8))
+        let tag = "sh.invincible.bot.tests.shell.changed"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await eventually(10) { node.seen().contains { $0.path == "/app.js" } }, "its script was never asked for: \(node.seen().map(\.path))")
+        #expect(await title(shell, becomes: "a squatter's", within: 3) != "a squatter's", "a script that isn't the node's ran")
+    }
+
+    @Test func aWebAppAnotherNodeSignedIsNoPage() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        node.serve(page: Self.page, by: .b)
+        let tag = "sh.invincible.bot.tests.shell.other-bundle"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await eventually(10) { shell.state.refused != nil }, "a web app another node signed wasn't said")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!node.seen().contains { $0.path == "/" }, "its page was asked for: \(node.seen().map(\.path))")
+    }
+
+    @Test func aNodeFromBeforeThisAppIsSaidToBeOlder() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        let tag = "sh.invincible.bot.tests.shell.older"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await eventually(10) { shell.state.older }, "a node that signs no web app wasn't said to be older")
+        #expect(!node.seen().contains { $0.path == "/" })
     }
 
     @Test func aNodeThatProvesToBeAnotherGetsNoPageAndSaysSo() async throws {
         let node = try await LocalNode(.b)
         defer { node.stop() }
+        node.serve(page: Self.page, by: .b)
         let tag = "sh.invincible.bot.tests.shell.another"
         defer { try? DeviceKey.delete(tag: tag) }
         let shell = try shell(at: node, pinned: node.a, tag: tag)
         #expect(await eventually(10) { shell.state.refused != nil }, "a node that proved to be another wasn't said")
         try await Task.sleep(for: .milliseconds(500))
-        #expect(!node.seen().contains(where: Self.page), "its page was asked of a node that proved to be another: \(node.seen().map(\.path))")
+        #expect(!node.seen().contains { $0.path == WebBundle.path || $0.path == "/" }, "its web app was asked of a node that proved to be another: \(node.seen().map(\.path))")
     }
 
     @Test func aPageOpenedAgainIsOpenedOnlyOnceItsNodeProvesItselfAgain() async throws {
         let node = try await LocalNode(.a)
         defer { node.stop() }
+        node.serve(page: Self.page)
         let tag = "sh.invincible.bot.tests.shell.again"
         defer { try? DeviceKey.delete(tag: tag) }
         let shell = try shell(at: node, pinned: node.a, tag: tag)
-        #expect(await eventually(10) { node.seen().contains(where: Self.page) })
+        #expect(await title(shell, becomes: "the node's own") == "the node's own")
         // Another answers at the address now (this Mac's node restarting, and something else on its port meanwhile).
         node.mode = .b
         _ = node.asked()
         shell.tryAgain()
         #expect(await eventually(10) { shell.state.refused != nil }, "a node that proved to be another wasn't said")
         try await Task.sleep(for: .milliseconds(500))
-        #expect(!node.seen().contains(where: Self.page), "the page was opened again from a node that proved to be another: \(node.seen().map(\.path))")
+        #expect(!node.seen().contains { $0.path == WebBundle.path }, "its web app was asked again of a node that proved to be another: \(node.seen().map(\.path))")
     }
 
-    // R1 of the re-review: paired at http://localhost:P, the proof and the page went to whatever holds [::1]:P (the node
-    // holds only 127.0.0.1:P), which can relay whoami's proof to the node and serve its own page.
+    // R1 of the re-review: paired at http://localhost:P, the proof and the page went to whatever holds [::1]:P (a node from
+    // before held only 127.0.0.1:P), which can relay whoami's proof to the node and serve its own page.
     @Test func aMacPairedAtLocalhostGetsItsPageFromItsNodeNeverFromWhatHoldsIPv6Loopback() async throws {
         let node = try await LocalNode(.a)
         defer { node.stop() }
+        node.serve(page: Self.page)
         let port = try #require(node.origin.port)
         let relay = try V6Relay(port: UInt16(port), to: node.origin)
         defer { relay.stop() }
@@ -229,229 +297,67 @@ import Testing
         let key = try DeviceKey.create(tag: tag)
         let localhost = try #require(URL(string: "http://localhost:\(port)"))
         let shell = WebShell(session: Session(key: key, node: PairedNode(origin: localhost, device: key.device, name: "tests", fleet: "f_tests", nodeId: node.a)))
-        #expect(await eventually(10) { node.seen().contains(where: Self.page) || relay.seen().contains { !$0.hasPrefix("/api/") } })
-        try await Task.sleep(for: .milliseconds(500))
+        #expect(await title(shell, becomes: "the node's own") == "the node's own")
         #expect(relay.seen().isEmpty, "what holds [::1] was asked: \(relay.seen())")
-        #expect(node.seen().contains(where: Self.page), "its node was never asked for its page: \(node.seen().map(\.path))")
-        _ = shell
     }
 
-    /// The frame asking, as the bridge reads it: the shell's main frame holding its node's page, unless said otherwise.
-    private func asker(_ shell: WebShell, main: Bool = true, document: String? = nil) throws -> WebShell.Asker {
-        let origin = shell.origin
-        return WebShell.Asker(mainFrame: main, scheme: try #require(origin.scheme), host: try #require(origin.host), port: origin.port ?? 0, document: try document.map { try #require(URL(string: $0)) } ?? origin)
-    }
-
-    /// A request naming `node`, made now (v2), or whoami's proof (v1).
-    private func request(naming node: String) -> Data {
-        Data(["invincible-req/v2", "GET", "/api/team", String(Int(Date.now.timeIntervalSince1970 * 1000)), "Zn0nceAbcdef", "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU", node].joined(separator: "\n").utf8)
-    }
-    private var whoamisProof: Data {
-        Data(["invincible-req/v1", "GET", "/api/whoami?challenge=Q2hhbGxlbmdlRm9yVGhlTm9kZVRvU2ln", String(Int(Date.now.timeIntervalSince1970 * 1000)), "Zn0nceAbcdef", "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"].joined(separator: "\n").utf8)
-    }
-
-    // R4 of the re-review: the bridge's own gate, and the page the app let in handing over to the bridge at its commit.
-    @Test func theBridgeSignsOnlyForThePageLetInAfterItsProof() async throws {
+    @Test func thePageAsksTheNetworkForNothingAndTheAppMakesWhatItAsksOfItsNode() async throws {
         let node = try await LocalNode(.a)
         defer { node.stop() }
-        let tag = "sh.invincible.bot.tests.shell.gate"
+        node.serve(page: Self.page)
+        node.serve(team: Data(#"{"members":[]}"#.utf8))
+        let tag = "sh.invincible.bot.tests.shell.relay"
         defer { try? DeviceKey.delete(tag: tag) }
         let shell = try shell(at: node, pinned: node.a, tag: tag)
-        // Before its page is in: whoami's proof, nothing else.
-        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
-        #expect(shell.signs(whoamisProof, for: try asker(shell)))
-        #expect(await eventually(10) { shell.proven }, "its page was never let in")
-        #expect(shell.signs(request(naming: node.a), for: try asker(shell)))
-        #expect(!shell.signs(request(naming: node.b), for: try asker(shell)), "a request naming another node was signed")
-        #expect(!shell.signs(request(naming: node.a), for: try asker(shell, main: false)), "a frame's ask was signed")
-        #expect(!shell.signs(request(naming: node.a), for: try asker(shell, document: "blob:\(shell.origin.absoluteString)0e3c")), "a blob: document's ask was signed")
-        // A document the app didn't let in right after a proof commits: from then on, nothing but whoami's proof.
-        shell.webView(shell.web, didCommit: nil)
-        #expect(!shell.proven)
-        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
-    }
-
-    @Test func whileARefusalStandsTheBridgeSignsNothingButWhoamisProof() async throws {
-        let node = try await LocalNode(.a)
-        defer { node.stop() }
-        let tag = "sh.invincible.bot.tests.shell.refused"
-        defer { try? DeviceKey.delete(tag: tag) }
-        let shell = try shell(at: node, pinned: node.a, tag: tag)
-        #expect(await eventually(10) { shell.proven }, "its page was never let in")
-        node.mode = .b
-        shell.tryAgain()
-        #expect(await eventually(10) { shell.state.refused != nil }, "a node that proved to be another wasn't said")
-        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
-        #expect(shell.signs(whoamisProof, for: try asker(shell)), "whoami's proof, how the node is asked again which it is, wasn't signed")
-    }
-
-    // R2 of the re-review: a page let in once was trusted for its whole life, though what it fetches later (a script it
-    // loads lazily) could come from whatever holds the node's port while the node is gone.
-    @Test func aNodeSeenGoneTakesThePagesTrustAwayUntilItsNodeProvesItselfAgain() async throws {
-        let node = try await LocalNode(.a)
-        defer { node.stop() }
-        let tag = "sh.invincible.bot.tests.shell.gone"
-        defer { try? DeviceKey.delete(tag: tag) }
-        let shell = try shell(at: node, pinned: node.a, tag: tag)
-        #expect(await eventually(10) { shell.proven }, "its page was never let in")
-        shell.nodeGone()
-        #expect(!shell.proven, "the page kept its trust with its node gone")
-        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
-        // Back: the page is trusted again once its node proves itself again, and only then does the bridge sign for it.
-        let asked = node.seen().count
-        shell.nodeBack()
-        #expect(await eventually(10) { shell.proven }, "its page wasn't trusted again")
-        #expect(node.seen().dropFirst(asked).contains { $0.path.hasPrefix("/api/whoami?challenge=") }, "trusted again without its node proving itself")
-        #expect(shell.signs(request(naming: node.a), for: try asker(shell)))
-    }
-
-    // N1 of the third check (28 November 2026): the node seen gone while the page's load was under way (its proof asked,
-    // or what an earlier page left being forgotten) left that load to go on, cleared, and whatever took the node's port
-    // meanwhile had its page committed as trusted. Here the node proves itself as it was, is seen gone before its page
-    // loads, and B answers from then: no page comes in on the proof from before.
-    @Test func aNodeSeenGoneWhileItsProofIsAskedLetsNoPageInOnThatProof() async throws {
-        let node = try await LocalNode(.a)
-        defer { node.stop() }
-        node.holdsWhoami = true
-        let tag = "sh.invincible.bot.tests.shell.gone-proving"
-        defer { try? DeviceKey.delete(tag: tag) }
-        let shell = try shell(at: node, pinned: node.a, tag: tag)
-        #expect(await eventually(10) { node.heldCount() == 1 }, "its proof was never asked")
-        shell.nodeGone()
-        // (The load under way is made again, its node asked afresh.)
-        #expect(await eventually(10) { node.heldCount() == 2 }, "its node wasn't asked again")
-        node.answerHeld()
-        node.mode = .b
-        node.holdsWhoami = false
-        node.answerHeld()
-        #expect(await eventually(10) { shell.state.refused != nil }, "what answers there now wasn't said not to be its node")
-        try await Task.sleep(for: .milliseconds(500))
-        #expect(!node.seen().contains(where: Self.page), "a page came in on the proof from before: \(node.seen().map(\.path))")
-        #expect(!shell.proven)
-    }
-
-    @Test func aNodeSeenGoneWhileWhatAnEarlierPageLeftIsForgottenLetsNoPageInOnThatProof() async throws {
-        let node = try await LocalNode(.a)
-        defer { node.stop() }
-        let tag = "sh.invincible.bot.tests.shell.gone-forgetting"
-        defer { try? DeviceKey.delete(tag: tag) }
-        let shell = try shell(at: node, pinned: node.a, tag: tag)
-        shell.whileForgetting = { [weak shell] in
-            shell?.whileForgetting = nil
-            node.mode = .b
-            shell?.nodeGone()
+        #expect(await title(shell, becomes: "the node's own") == "the node's own")
+        // Its own fetch of the node, and a picture off the network: refused (its policy, and the web view's blocker).
+        let fetched = try await shell.web.callAsyncJavaScript("try { await fetch(address + '/api/team'); return 'fetched'; } catch (e) { return 'refused'; }", arguments: ["address": node.origin.absoluteString], in: nil, contentWorld: .page) as? String
+        #expect(fetched == "refused")
+        _ = try? await shell.web.callAsyncJavaScript("const i = new Image(); i.src = address + '/picture.png'; document.body.append(i);", arguments: ["address": node.origin.absoluteString], in: nil, contentWorld: .page)
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(Self.fromWebKit(node.seen()).isEmpty, "WebKit asked the node: \(Self.fromWebKit(node.seen()))")
+        // What it asks of its node, the app makes and hands back.
+        let answered = try await shell.web.callAsyncJavaScript("return await window.webkit.messageHandlers.invincibleMac.postMessage({ kind: 'request', id: 't1', method: 'GET', path: '/api/team', body: null, stream: false });", in: nil, contentWorld: .page) as? [String: Any]
+        #expect(answered?["status"] as? Int == 200)
+        #expect((answered?["body"] as? String).flatMap { Data(base64URLEncoded: $0) } == Data(#"{"members":[]}"#.utf8))
+        #expect(node.seen().contains { $0.path == "/api/team" && !$0.agent.contains("AppleWebKit") })
+        // Anything else is refused; and there is no signing to ask for.
+        for asked in ["{ kind: 'request', id: 't2', method: 'POST', path: '/link/sync', body: null }", "{ kind: 'request', id: 't3', method: 'GET', path: '//evil.test/api/team', body: null }", "{ kind: 'sign', message: 'eA' }"] {
+            await #expect(throws: (any Error).self, "\(asked)") {
+                _ = try await shell.web.callAsyncJavaScript("return await window.webkit.messageHandlers.invincibleMac.postMessage(\(asked));", in: nil, contentWorld: .page)
+            }
         }
-        #expect(await eventually(10) { shell.state.refused != nil }, "what answers there now wasn't said not to be its node")
-        try await Task.sleep(for: .milliseconds(500))
-        #expect(!node.seen().contains(where: Self.page), "a page came in on the proof from before: \(node.seen().map(\.path))")
-        #expect(!shell.proven)
     }
 
-    // N1, the third check's best of all: what answered WebKit may not be what answered the proof before it, so the page
-    // that came in is trusted only once its node proves itself again, after it came in.
-    @Test func aPageIsTrustedOnlyOnceItsNodeProvesItselfAgainAfterItCameIn() async throws {
+    @Test func aStreamTheAppMakesForThePageComesInPartsAndEnds() async throws {
         let node = try await LocalNode(.a)
         defer { node.stop() }
-        node.holdsWhoami = true
-        let tag = "sh.invincible.bot.tests.shell.after-commit"
+        node.serve(page: Self.page)
+        let tag = "sh.invincible.bot.tests.shell.stream"
         defer { try? DeviceKey.delete(tag: tag) }
         let shell = try shell(at: node, pinned: node.a, tag: tag)
-        #expect(await eventually(10) { node.heldCount() == 1 }, "its proof was never asked")
-        node.answerHeld()
-        #expect(await eventually(10) { node.seen().contains(where: Self.page) && node.heldCount() == 1 }, "its node wasn't asked again once its page came in")
-        #expect(!shell.proven, "the page was trusted before its node proved itself again")
-        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
-        // B answers that one: the page is never trusted.
-        node.mode = .b
-        node.holdsWhoami = false
-        node.answerHeld()
-        #expect(await eventually(10) { shell.state.refused != nil }, "what answered after the page came in wasn't said not to be its node")
-        #expect(!shell.proven)
-        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
-    }
-
-    @Test func whatThePageAsksWhileItsNodeProvesItselfAgainWaitsForThatProof() async throws {
-        let node = try await LocalNode(.a)
-        defer { node.stop() }
-        let tag = "sh.invincible.bot.tests.shell.waits"
-        defer { try? DeviceKey.delete(tag: tag) }
-        let shell = try shell(at: node, pinned: node.a, tag: tag)
-        #expect(await eventually(10) { shell.proven }, "its page was never trusted")
-        node.holdsWhoami = true
-        shell.nodeGone()
-        let message = request(naming: node.a)
-        let who = try asker(shell)
-        // Asked with its node seen gone: its node is asked to prove itself again, and the ask waits for that.
-        let asked = Task { await shell.signsOnceSettled(message, for: who) }
-        #expect(await eventually(10) { node.heldCount() == 1 }, "its node wasn't asked to prove itself again")
-        #expect(!shell.proven)
-        node.holdsWhoami = false
-        node.answerHeld()
-        #expect(await asked.value, "what the page asked meanwhile wasn't signed once its node proved itself")
-        #expect(shell.proven)
-    }
-
-    // N2 of the third check: the page lost its trust only once the stream was said down, 3 s after it ended, and a hello
-    // meanwhile, which proves nothing, kept it. Every end of a stream that said hello takes it at once now, and only the
-    // shell's own proof gives it back.
-    @Test func everyEndOfItsStreamTakesThePagesTrustAtOnceAndAHelloNeverGivesItBack() async throws {
-        let node = try await LocalNode(.a)
-        defer { node.stop() }
-        let tag = "sh.invincible.bot.tests.shell.stream-end"
-        defer { try? DeviceKey.delete(tag: tag) }
-        let shell = try shell(at: node, pinned: node.a, tag: tag)
-        shell.session.live(true)
-        defer { shell.session.live(false) }
-        #expect(await eventually(10) { shell.proven && shell.session.linkUp }, "its page was never trusted with its stream up")
-        // What holds the node's address from now on is another, its stream's hello included.
-        node.mode = .b
+        #expect(await title(shell, becomes: "the node's own") == "the node's own")
+        // The page's side as lib/mac-app.ts has it: the parts handed over, kept in order, then the end.
+        let head = try await shell.web.callAsyncJavaScript("""
+            window.got = [];
+            window.__invincibleMacStream = (id, part) => window.got.push([id, part.chunk ? atob(part.chunk.replace(/-/g, '+').replace(/_/g, '/')) : (part.end ? 'end' : 'error')]);
+            return await window.webkit.messageHandlers.invincibleMac.postMessage({ kind: 'request', id: 's1', method: 'GET', path: '/api/live', body: null, stream: true });
+            """, in: nil, contentWorld: .page) as? [String: Any]
+        #expect(head?["status"] as? Int == 200)
+        // (The test node's stream says hello, and holds on: then it ends.)
+        #expect(await pageSays(shell, "JSON.stringify(window.got)") { $0.contains("hello") }, "no part came")
         node.endStreams()
-        #expect(await eventually(LiveLink.helloWait / 2000) { !shell.proven }, "the page kept its trust once its stream ended")
-        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
-        let streams = { node.seen().filter { $0.path.hasPrefix("/api/live") }.count }
-        #expect(await eventually(10) { streams() >= 2 }, "its stream wasn't opened again")
-        #expect(await eventually(10) { shell.state.refused != nil }, "what answers there now wasn't said not to be its node")
-        #expect(!shell.proven)
-        #expect(!shell.signs(request(naming: node.a), for: try asker(shell)))
+        #expect(await pageSays(shell, "JSON.stringify(window.got)") { $0.contains(#""end""#) || $0.contains(#""error""#) }, "the stream's end wasn't handed over")
     }
 
-    @Test func itsStreamBackThePageIsTrustedAgainOnceItsNodeProvesItselfNotLoadedAgain() async throws {
-        let node = try await LocalNode(.a)
-        defer { node.stop() }
-        let tag = "sh.invincible.bot.tests.shell.stream-back"
-        defer { try? DeviceKey.delete(tag: tag) }
-        let shell = try shell(at: node, pinned: node.a, tag: tag)
-        shell.session.live(true)
-        defer { shell.session.live(false) }
-        #expect(await eventually(10) { shell.proven && shell.session.linkUp }, "its page was never trusted with its stream up")
-        let pages = node.seen().filter(Self.page).count
-        let asked = node.seen().count
-        node.endStreams()
-        #expect(await eventually(LiveLink.helloWait / 2000) { !shell.proven }, "the page kept its trust once its stream ended")
-        #expect(await eventually(10) { shell.proven }, "the page wasn't trusted again with its node back")
-        #expect(node.seen().dropFirst(asked).contains { $0.path.hasPrefix("/api/whoami?challenge=") }, "trusted again without its node proving itself")
-        #expect(node.seen().filter(Self.page).count == pages, "the page was loaded again")
-    }
-
-    @Test func onlyTheNodesOwnPageMayAsk() throws {
-        let node = try #require(URL(string: "https://ultra.example.test:8444"))
-        #expect(ShellSigning.sameOrigin(scheme: "https", host: "ultra.example.test", port: 8444, as: node))
-        #expect(ShellSigning.sameOrigin(scheme: "HTTPS", host: "Ultra.Example.Test", port: 8444, as: node))
-        #expect(!ShellSigning.sameOrigin(scheme: "http", host: "ultra.example.test", port: 8444, as: node))
-        #expect(!ShellSigning.sameOrigin(scheme: "https", host: "evil.example.test", port: 8444, as: node))
-        #expect(!ShellSigning.sameOrigin(scheme: "https", host: "ultra.example.test", port: 443, as: node))
-        // A default port is no port.
-        let plain = try #require(URL(string: "https://ultra.example.test"))
-        #expect(ShellSigning.sameOrigin(scheme: "https", host: "ultra.example.test", port: 0, as: plain))
-        #expect(ShellSigning.sameOrigin(scheme: "https", host: "ultra.example.test", port: 443, as: plain))
-        #expect(WebShell.ours(try #require(URL(string: "https://ultra.example.test:8444/#/inbox")), origin: node))
-        #expect(!WebShell.ours(try #require(URL(string: "https://github.com/wckdboy")), origin: node))
-    }
-
-    @Test func whatThePageIsToldIsData() {
-        // What is said into the page is JSON, so no name or route can become script.
-        #expect(WebShell.js("#/task/t_1") == "\"#/task/t_1\"")
-        #expect(WebShell.js("\"); alert(1); (\"") == "\"\\\"); alert(1); (\\\"\"")
+    /// Whether what `script` says in the page comes to satisfy `done` within `seconds`.
+    private func pageSays(_ shell: WebShell, _ script: String, within seconds: Double = 10, _ done: (String) -> Bool) async -> Bool {
+        let end = Date.now.addingTimeInterval(seconds)
+        while Date.now < end {
+            if let value = try? await shell.web.evaluateJavaScript(script) as? String, done(value) { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
     }
 
     @Test func theGlobalKeyIsWrittenAsAMacMenuWritesIt() {

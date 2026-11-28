@@ -45,7 +45,6 @@ export * from "./cbor.ts";
 export * from "./qdt.ts";
 export * from "./fabric.ts";
 export * from "./request-auth.ts";
-export * from "./mac-bridge.ts";
 export * from "./web-bundle.ts";
 export * from "./words.ts";
 export * from "./schedule.ts";

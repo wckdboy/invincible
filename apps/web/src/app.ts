@@ -1,7 +1,7 @@
 import { ApiError, apiFor, provenWhoami, setUnauthorizedHandler } from "./api.ts";
 import { errorMessage } from "./context.ts";
 import { type BrowserIdentity, createIdentity, KeyStoreUnavailable, loadIdentity } from "./identity.ts";
-import { macApp, onTailnet, registersServiceWorker } from "./lib/mac-app.ts";
+import { macApp, nodeHost, registersServiceWorker } from "./lib/mac-app.ts";
 import { syncThemeColor } from "./prefs.ts";
 import { renderClockSkew, renderInsecure, renderKeyStoreUnavailable, renderNotYourNode, renderPairFailed, renderRevoked, renderUnreachable, renderWelcome } from "./screens.ts";
 import { openLink } from "./live.ts";
@@ -59,9 +59,9 @@ if (location.pathname === "/" && isShare(location.search)) history.replaceState(
 
 async function boot(): Promise<void> {
   const root = document.getElementById("app")!;
-  // (In the Mac app the app signs, so WebCrypto isn't needed, but the app opens a page over plain HTTP only on this Mac,
-  // a secure context anyway, or at Tailscale's own addresses: lib/mac-app.ts onTailnet. Anywhere else, the insecure page.)
-  if ((!isSecureContext || !crypto?.subtle) && !(macApp() && onTailnet(location.hostname))) {
+  // (In the Mac app the page holds no key and asks the network for nothing, its code the app's own, every byte as the node
+  // signed it: lib/mac-app.ts. Anywhere else, a page that isn't in a secure context is the insecure one.)
+  if (!macApp() && (!isSecureContext || !crypto?.subtle)) {
     renderInsecure(root);
     return;
   }
@@ -126,7 +126,7 @@ async function boot(): Promise<void> {
     if (error instanceof ApiError && error.status === 401) renderRefused(root, error);
     else {
       const timedOut = error instanceof DOMException && error.name === "TimeoutError";
-      renderUnreachable(root, timedOut ? `No answer from ${location.host} within ${WHOAMI_TIMEOUT_MS / 1000} s.` : errorMessage(error), () => void boot(), unreachable++);
+      renderUnreachable(root, timedOut ? `No answer from ${nodeHost()} within ${WHOAMI_TIMEOUT_MS / 1000} s.` : errorMessage(error), () => void boot(), unreachable++);
     }
     return;
   }

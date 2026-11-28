@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { b64u, fromB64u, utf8 } from "@invincible/core/bytes";
-import { macApp, macForget, macSign, onTailnet, registersServiceWorker } from "./mac-app.ts";
+import { macApp, macForget, macRequest, nodeHost, nodeOrigin, registersServiceWorker } from "./mac-app.ts";
 
 /*
- * The Mac app's bridge (Mac/WebShell.swift): the page there holds no key, the app signs for it. In a browser nothing of
- * it is there, and nothing changes; anything that only looks like the app (half of it, a wrong version) is no app.
+ * The Mac app's bridge (Mac/WebShell.swift): the page there holds no key and asks the network for nothing; the app makes
+ * each request it asks of its node, and hands the answer back (the Mac shell's fourth check of 28 November 2026, M1). In a
+ * browser nothing of it is there, and nothing changes; anything that only looks like the app (half of it, a wrong
+ * version) is no app.
  */
 
-type Sent = { kind: string; message?: string };
+type Sent = { kind: string; id?: string; method?: string; path?: string; body?: string | null; stream?: boolean };
 
 const bridge = (answer: (body: Sent) => unknown) => {
   const sent: Sent[] = [];
@@ -20,95 +22,140 @@ const bridge = (answer: (body: Sent) => unknown) => {
   };
 };
 
-const said = { v: 1 as const, device: "c_device", name: "Invincible app on Mac", node: "n_node" };
+const said = { v: 1 as const, device: "c_device", name: "Invincible app on Mac", node: "n_node", origin: "http://127.0.0.1:7777" };
+type Host = Parameters<typeof macApp>[0] & Record<string, unknown>;
+const appWith = (b: ReturnType<typeof bridge>, what: unknown = said): Host => ({ __invincibleMac: what, webkit: { messageHandlers: { invincibleMac: b } } });
 
 describe("macApp", () => {
   test("is the app only with both what it said and its bridge", () => {
     const b = bridge(() => null);
-    expect(macApp({ __invincibleMac: said, webkit: { messageHandlers: { invincibleMac: b } } })).toEqual(said);
+    expect(macApp(appWith(b))).toEqual(said);
     expect(macApp({})).toBeNull();
     expect(macApp({ __invincibleMac: said })).toBeNull();
     expect(macApp({ webkit: { messageHandlers: { invincibleMac: b } } })).toBeNull();
   });
 
   test("anything that only looks like it is no app", () => {
-    const handlers = { invincibleMac: bridge(() => null) };
+    const b = bridge(() => null);
     for (const wrong of [{ ...said, v: 2 }, { ...said, device: "" }, { ...said, device: 7 }, { v: 1, device: "c_device" }, "c_device", null]) {
-      expect(macApp({ __invincibleMac: wrong, webkit: { messageHandlers: handlers } })).toBeNull();
+      expect(macApp(appWith(b, wrong))).toBeNull();
     }
   });
 
-  test("a node it hasn't proved yet is left out", () => {
-    const handlers = { invincibleMac: bridge(() => null) };
-    expect(macApp({ __invincibleMac: { ...said, node: "" }, webkit: { messageHandlers: handlers } })).toEqual({ v: 1, device: "c_device", name: "Invincible app on Mac" });
+  test("a node it hasn't proved yet, or an address that isn't one, is left out", () => {
+    const b = bridge(() => null);
+    expect(macApp(appWith(b, { ...said, node: "" }))).toEqual({ v: 1, device: "c_device", name: "Invincible app on Mac", origin: "http://127.0.0.1:7777" });
+    for (const origin of ["javascript:alert(1)", "http://127.0.0.1:7777/path", "ftp://x", "http://user@host", 7]) {
+      expect(macApp(appWith(b, { ...said, origin }))?.origin).toBeUndefined();
+    }
   });
 });
 
-describe("macSign", () => {
-  test("asks the app to sign the message, and gives back its 64 bytes", async () => {
-    const signature = new Uint8Array(64).map((_, i) => i);
-    const b = bridge(() => b64u(signature));
-    const message = utf8("invincible-req/v2\nGET\n/api/whoami\n1\nnonce\nhash\nn_node");
-    expect(await macSign(message, { webkit: { messageHandlers: { invincibleMac: b } } })).toEqual(signature);
-    expect(b.sent).toEqual([{ kind: "sign", message: b64u(message) }]);
-    expect(fromB64u(b.sent[0]!.message!)).toEqual(message);
+describe("the node's address", () => {
+  // In the Mac app the page's own address is the app's (invincible-app://app): an invite, a sign-in's return, a sentence
+  // that names the node, name the node's.
+  test("in the Mac app, as the app says it", () => {
+    const host = appWith(bridge(() => null));
+    expect(nodeOrigin(host)).toBe("http://127.0.0.1:7777");
+    expect(nodeHost(host)).toBe("127.0.0.1:7777");
+  });
+});
+
+describe("macRequest", () => {
+  test("asks the app to make the request, and answers as fetch does: the node's status, its headers, its body", async () => {
+    const b = bridge(() => ({ status: 200, headers: { "content-type": "application/json", date: "Sat, 28 Nov 2026 15:00:00 GMT" }, body: b64u(utf8('{"ok":true}')) }));
+    const response = await macRequest("POST", "/api/chat/new", utf8('{"a":1}'), undefined, false, appWith(b));
+    expect(b.sent).toEqual([{ kind: "request", id: b.sent[0]!.id!, method: "POST", path: "/api/chat/new", body: b64u(utf8('{"a":1}')), stream: false }]);
+    expect(fromB64u(b.sent[0]!.body!)).toEqual(utf8('{"a":1}'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/json");
+    expect(response.headers.get("date")).toBe("Sat, 28 Nov 2026 15:00:00 GMT");
+    expect(await response.json()).toEqual({ ok: true });
   });
 
-  test("a refusal, or anything but a signature, signs nothing", async () => {
-    const message = utf8("x");
-    for (const answer of [null, 7, b64u(new Uint8Array(63))]) {
-      const b = bridge(() => answer);
-      await expect(macSign(message, { webkit: { messageHandlers: { invincibleMac: b } } })).rejects.toThrow();
-    }
-    await expect(macSign(message, {})).rejects.toThrow("isn't in the Invincible app for Mac");
+  test("a node's refusal is its answer, as fetch has it: its status and its words", async () => {
+    const b = bridge(() => ({ status: 401, headers: { "content-type": "application/json" }, body: b64u(utf8('{"error":"no"}')) }));
+    const response = await macRequest("GET", "/api/team", undefined, undefined, false, appWith(b));
+    expect(b.sent[0]!.body).toBeNull();
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "no" });
+  });
+
+  test("nothing answering fails as fetch fails, a TypeError; one called off, an AbortError", async () => {
+    await expect(macRequest("GET", "/api/team", undefined, undefined, false, appWith(bridge(() => ({ network: "Can't reach 127.0.0.1" }))))).rejects.toThrow(TypeError);
+    await expect(macRequest("GET", "/api/team", undefined, undefined, false, appWith(bridge(() => ({ aborted: true }))))).rejects.toThrow("aborted");
+    const off = new AbortController();
+    off.abort();
+    const b = bridge(() => ({ status: 200 }));
+    await expect(macRequest("GET", "/api/team", undefined, off.signal, false, appWith(b))).rejects.toThrow("aborted");
+    expect(b.sent).toEqual([]);
+    await expect(macRequest("GET", "/api/team", undefined, undefined, false, {})).rejects.toThrow("isn't in the Invincible app for Mac");
+  });
+
+  test("asked as a stream, its body comes as the app hands each part over, then its end", async () => {
+    const b = bridge(() => ({ status: 200, headers: { "content-type": "text/event-stream" } }));
+    const host = appWith(b);
+    const response = await macRequest("GET", "/api/live", undefined, new AbortController().signal, true, host);
+    const id = b.sent[0]!.id!;
+    expect(b.sent[0]!.stream).toBe(true);
+    const hand = host.__invincibleMacStream as (id: string, part: unknown) => void;
+    hand(id, { chunk: b64u(utf8("data: one\n\n")) });
+    hand("another-id", { chunk: b64u(utf8("not this one")) });
+    hand(id, { chunk: b64u(utf8("data: two\n\n")) });
+    hand(id, { end: true });
+    expect(await response.text()).toBe("data: one\n\ndata: two\n\n");
+  });
+
+  test("a stream that ends badly errors, and one called off asks the app to stop it", async () => {
+    const b = bridge(() => ({ status: 200 }));
+    const host = appWith(b);
+    const broken = await macRequest("GET", "/api/live", undefined, undefined, true, host);
+    (host.__invincibleMacStream as (id: string, part: unknown) => void)(b.sent[0]!.id!, { error: "Can't reach 127.0.0.1" });
+    await expect(broken.text()).rejects.toThrow("Can't reach");
+    const off = new AbortController();
+    const watched = await macRequest("POST", "/api/team/desktop/stream", utf8("{}"), off.signal, true, host);
+    off.abort();
+    await expect(watched.arrayBuffer()).rejects.toThrow("aborted");
+    expect(b.sent.at(-1)).toEqual({ kind: "cancel", id: b.sent[1]!.id! });
   });
 });
 
 describe("macForget", () => {
   test("asks the app, which asks you", async () => {
     const b = bridge(() => null);
-    await macForget({ webkit: { messageHandlers: { invincibleMac: b } } });
+    await macForget(appWith(b));
     expect(b.sent).toEqual([{ kind: "forget" }]);
   });
 });
 
-describe("the identity, in the Mac app", () => {
+describe("the page, in the Mac app", () => {
   const g = globalThis as Record<string, unknown>;
   afterEach(() => {
     delete g.__invincibleMac;
     delete g.webkit;
   });
 
-  test("is the app's device, enrolled, and signs through the app", async () => {
-    const signature = new Uint8Array(64).fill(9);
-    const b = bridge(() => b64u(signature));
+  test("is the app's device, enrolled, and signs nothing: what it asks of its node, the app asks", async () => {
+    const b = bridge((sent) => (sent.kind === "request" ? { status: 200, headers: { "content-type": "application/json" }, body: b64u(utf8('{"members":[]}')) } : null));
     g.__invincibleMac = said;
     g.webkit = { messageHandlers: { invincibleMac: b } };
     const { loadIdentity, saveIdentity, signerFor } = await import("../identity.ts");
+    const { apiFor } = await import("../api.ts");
     const identity = await loadIdentity();
     expect(identity).toEqual({ device: "c_device", name: "Invincible app on Mac", enrolled: true, mac: true, node: "n_node" });
-    expect(await signerFor(identity!)(utf8("invincible-req/v2\nx"))).toEqual(signature);
+    await expect(signerFor(identity!)(utf8("invincible-req/v2\nx"))).rejects.toThrow("signs each request itself");
     // (Saving it writes nothing: there is no store in a test, and it would throw if it were tried.)
     await saveIdentity(identity!);
-    expect(b.sent.map((m) => m.kind)).toEqual(["sign"]);
-  });
-});
-
-describe("onTailnet", () => {
-  // The Mac app opens its node's page over plain HTTP only on this Mac or at Tailscale's own addresses, where WireGuard
-  // keeps the path (WebShell.swift ShellAddress; the security review of 28 November 2026, F3): there alone the page runs
-  // outside a secure context, its signing the app's. Anywhere else it is the insecure page, as in a browser.
-  test("Tailscale's own addresses, and nothing else", () => {
-    for (const host of ["100.64.0.1", "100.100.12.34", "100.127.255.254", "[fd7a:115c:a1e0::1]", "fd7a:115c:a1e0:ab12:4843:cd96:6258:b240"]) expect(onTailnet(host)).toBe(true);
-    for (const host of ["100.63.255.255", "100.128.0.1", "192.168.1.20", "10.0.0.5", "mac-mini.local", "ultra.tail1234.ts.net", "[fd7a:115c:a1e1::1]", "fe80::1", "", "100.64.0.1.example.test", "1000.64.0.1"]) expect(onTailnet(host)).toBe(false);
+    expect(await apiFor(identity!).get("/api/team")).toEqual({ members: [] });
+    expect(b.sent.map(({ kind, method, path, stream }) => ({ kind, method, path, stream }))).toEqual([{ kind: "request", method: "GET", path: "/api/team", stream: false }]);
   });
 });
 
 describe("registersServiceWorker", () => {
-  // In the Mac app the page registers no service worker (the re-review of 28 November 2026, R2): one would serve the
-  // node's pages, scripts and all, from what it kept, past the proof the app asks before each page.
+  // In the Mac app the page registers no service worker (the re-review of 28 November 2026, R2): the app serves each of the
+  // page's files itself, held to what the node signed, and a worker would serve them from what it kept instead.
   test("in a browser, yes; in the Mac app, no", () => {
     expect(registersServiceWorker({})).toBe(true);
-    expect(registersServiceWorker({ __invincibleMac: said, webkit: { messageHandlers: { invincibleMac: bridge(() => null) } } })).toBe(false);
+    expect(registersServiceWorker(appWith(bridge(() => null)))).toBe(false);
   });
 });

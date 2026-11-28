@@ -490,15 +490,16 @@ struct Vectors: Decodable {
         let cards: [Card]
     }
 
-    /// What the Mac app's bridge signs for its page (core's macBridgeSigns; WebShell.swift's ShellSigning): the security
-    /// review's cases of 28 November 2026 (mac-shell-review.md, F1 and F2), each with its verdict, the message's lines, and
-    /// the pin it is asked under ("pinned", "other" or none; proven or not).
-    struct MacBridge: Decodable {
-        struct Pin: Decodable { let node: String?; let proven: Bool }
-        struct Case: Decodable { let name: String; let lines: [String]; let pin: Pin; let signs: Bool }
-        let now: Double
-        let pinned: String
-        let other: String
+    /// The node's web app as it signs it (core's web-bundle.ts; the Mac shell's fourth check of 28 November 2026, M1): the
+    /// files and their SHA-256, the signing input exactly, core's verdict on each path, and each case as core judges it.
+    struct WebBundleCases: Decodable {
+        struct Path: Decodable { let path: String; let ok: Bool }
+        struct File: Decodable { let path: String; let type: String; let bytes: String; let sha256: String }
+        struct Case: Decodable { let name: String; let signed: JSONValue; let pinned: String; let takes: Bool }
+        let domain: String
+        let paths: [Path]
+        let files: [File]
+        let signingInput: String
         let cases: [Case]
     }
 
@@ -509,7 +510,7 @@ struct Vectors: Decodable {
     let requestsForNode: [NodeRequest]
     let nodeProofs: [NodeProofCase]
     let judgedNodeProofs: [JudgedNodeProof]
-    let macBridge: MacBridge
+    let webBundle: WebBundleCases
     let ed25519: [Ed25519Vector]
     let canonical: [Canonical]
     let pairing: Pairing

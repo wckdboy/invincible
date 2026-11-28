@@ -69,6 +69,9 @@ import Observation
 
     init(key: DeviceKey, node: PairedNode, kept: KeptTable.Kept? = nil, keeping: KeptTable.Store? = nil, proofs: NodeProof.Checker = .app) {
         self.key = key
+        // (A node on this machine at 127.0.0.1, whatever the pairing says: Joining.canonical, as a pairing is made and read.)
+        var node = node
+        node.origin = Joining.canonical(node.origin)
         self.node = node
         self.proofs = proofs
         // Every request it signs names the node it proved to be, where it proved one (the slice 8 note's item 11), and none

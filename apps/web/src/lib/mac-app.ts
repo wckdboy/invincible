@@ -2,11 +2,12 @@ import { b64u, fromB64u } from "@invincible/core/bytes";
 
 /*
  * The Mac app around this page, when there is one (apps/apple's Mac/WebShell.swift; the lead's decision of 28 November
- * 2026: the Mac app is this web app in a thin native shell). There the page holds no key of its own: the device is the
- * Mac app's, its key made in this Mac's Secure Enclave, and the page asks the app to sign each request with it. The app
- * says who the device is before the page's first script runs (`window.__invincibleMac`), and answers on its bridge
- * (`window.webkit.messageHandlers.invincibleMac`, which only this page's own frame may use). In a browser there is
- * neither, and nothing here changes anything.
+ * 2026: the Mac app is this web app in a thin native shell). There the page holds no key and makes no request of its own
+ * (the Mac shell's fourth check of 28 November 2026, M1): the app serves its code, every byte of it as the node it pinned
+ * signed it, and makes each request the page asks of its node as it makes its own (signed for that node, once it proved
+ * itself), handing the answer back (`macRequest`). The app says who the device is before the page's first script runs
+ * (`window.__invincibleMac`), and answers on its bridge (`window.webkit.messageHandlers.invincibleMac`, which only this
+ * page's own main frame may use). In a browser there is neither, and nothing here changes anything.
  */
 
 /** What the Mac app says of the device it is, before the page runs. */
@@ -18,15 +19,28 @@ export interface MacApp {
   name: string;
   /** The node it paired with, as that node proved itself (its id): what each request names. Absent: none proved yet. */
   node?: string;
+  /** The node's address as the app speaks to it (`http://127.0.0.1:7777`): the page's own address is the app's. */
+  origin?: string;
 }
 
 interface Bridge {
   postMessage(body: unknown): Promise<unknown>;
 }
 
-type Host = { __invincibleMac?: unknown; webkit?: { messageHandlers?: { invincibleMac?: Bridge } } };
+/** A part of a streamed answer, as the app hands it over: bytes (base64url), its end, or why it ended. */
+type Part = { chunk?: unknown; end?: unknown; error?: unknown };
+
+type Host = {
+  __invincibleMac?: unknown;
+  webkit?: { messageHandlers?: { invincibleMac?: Bridge } };
+  /** Where the app hands over each part of a streamed answer (WebShell.swift's request). */
+  __invincibleMacStream?: (id: string, part: Part) => void;
+};
 
 const host = (): Host => globalThis as unknown as Host;
+
+/** An address the app speaks to its node at: http(s), a host, a port, nothing after. */
+const ORIGIN = /^https?:\/\/[^\s/?#@]+$/;
 
 /** The Mac app this page runs in, or null: a browser, or anything that only looks like the app. */
 export function macApp(from: Host = host()): MacApp | null {
@@ -34,7 +48,27 @@ export function macApp(from: Host = host()): MacApp | null {
   const bridge = from.webkit?.messageHandlers?.invincibleMac;
   if (!said || typeof said !== "object" || said.v !== 1 || !bridge || typeof bridge.postMessage !== "function") return null;
   if (typeof said.device !== "string" || !said.device || typeof said.name !== "string") return null;
-  return { v: 1, device: said.device, name: said.name, ...(typeof said.node === "string" && said.node ? { node: said.node } : {}) };
+  return {
+    v: 1,
+    device: said.device,
+    name: said.name,
+    ...(typeof said.node === "string" && said.node ? { node: said.node } : {}),
+    ...(typeof said.origin === "string" && ORIGIN.test(said.origin) ? { origin: said.origin } : {}),
+  };
+}
+
+/** The node's address: the app's word for it in the Mac app, where the page's own is the app's; else the page's. */
+export function nodeOrigin(from: Host = host()): string {
+  return macApp(from)?.origin ?? location.origin;
+}
+
+/** The node's address as a host and port, as a sentence names it. */
+export function nodeHost(from: Host = host()): string {
+  try {
+    return new URL(nodeOrigin(from)).host;
+  } catch {
+    return location.host;
+  }
 }
 
 function bridgeOf(from: Host): Bridge {
@@ -43,41 +77,90 @@ function bridgeOf(from: Host): Bridge {
   return bridge;
 }
 
-/** This Mac's key's signature of `message` (ECDSA P-256, SHA-256, 64 raw bytes), made by the app in its Secure Enclave. */
-export async function macSign(message: Uint8Array, from: Host = host()): Promise<Uint8Array> {
-  const answer = await bridgeOf(from).postMessage({ kind: "sign", message: b64u(message) });
-  if (typeof answer !== "string") throw new Error("This Mac's key didn't sign");
-  const signature = fromB64u(answer);
-  if (signature.length !== 64) throw new Error("This Mac's key gave a signature of the wrong length");
-  return signature;
-}
-
 /** Asks the app to forget this device (its key and its pairing): the app asks you first, then starts over. */
 export async function macForget(from: Host = host()): Promise<void> {
   await bridgeOf(from).postMessage({ kind: "forget" });
 }
 
-/**
- * Whether `host` (location.hostname) is one of Tailscale's own addresses (100.64.0.0/10, fd7a:115c:a1e0::/48), where
- * WireGuard keeps the path: the one place but this Mac where the Mac app opens its node's page over plain HTTP, so the
- * page runs outside a secure context there, its signing the app's (WebShell.swift ShellAddress; the security review of 28
- * November 2026, F3). Anywhere else over plain HTTP, the page is the insecure one, as in a browser.
- */
-export function onTailnet(host: string): boolean {
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (v4) {
-    const parts = v4.slice(1).map(Number);
-    return parts.every((n) => n <= 255) && parts[0] === 100 && (parts[1]! & 0xc0) === 64;
+/** The streams the app is handing over, by the id the page gave each request. */
+const streams = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
+let asked = 0;
+
+/** Each part of a streamed answer as the app hands it over: its bytes, then its end, or why it ended. */
+function receive(id: string, part: Part): void {
+  const into = streams.get(id);
+  if (!into || !part || typeof part !== "object") return;
+  if (typeof part.chunk === "string") {
+    try {
+      into.enqueue(fromB64u(part.chunk));
+    } catch {
+      /* (A part that isn't base64url is no part.) */
+    }
+    return;
   }
-  // Its first three groups written out (none of them elided by ::): fd7a, 115c, a1e0.
-  const groups = host.replace(/^\[|\]$/g, "").toLowerCase().split(":");
-  return groups.length >= 3 && groups.slice(0, 3).every((group) => /^[0-9a-f]{1,4}$/.test(group)) && groups.slice(0, 3).map((group) => parseInt(group, 16)).join() === [0xfd7a, 0x115c, 0xa1e0].join();
+  streams.delete(id);
+  if (typeof part.error === "string") into.error(new TypeError(part.error));
+  else into.close();
+}
+
+const aborted = () => new DOMException("The request was aborted.", "AbortError");
+
+/**
+ * The request the page would have made of its node, made by the app (Mac/WebShell.swift's request, NodeClient.relay):
+ * answered as `fetch` answers, a Response with the node's status and the headers the page reads, its body whole or, asked
+ * as a `stream`, as it comes. A request nothing answered fails as `fetch` fails (a TypeError); one called off by `signal`,
+ * as `fetch` does (an AbortError).
+ */
+export async function macRequest(method: "GET" | "POST", path: string, body: Uint8Array | undefined, signal: AbortSignal | undefined, stream: boolean, from: Host = host()): Promise<Response> {
+  const bridge = bridgeOf(from);
+  from.__invincibleMacStream ??= receive;
+  if (signal?.aborted) throw aborted();
+  const id = `${Date.now().toString(36)}-${(asked++).toString(36)}`;
+  const readable = stream
+    ? new ReadableStream<Uint8Array>({
+        start: (controller) => void streams.set(id, controller),
+        cancel: () => {
+          streams.delete(id);
+          void bridge.postMessage({ kind: "cancel", id }).catch(() => {});
+        },
+      })
+    : null;
+  const abort = () => {
+    void bridge.postMessage({ kind: "cancel", id }).catch(() => {});
+    const into = streams.get(id);
+    streams.delete(id);
+    into?.error(aborted());
+  };
+  signal?.addEventListener("abort", abort, { once: true });
+  let head: { status?: unknown; headers?: unknown; body?: unknown; network?: unknown; aborted?: unknown };
+  try {
+    head = ((await bridge.postMessage({ kind: "request", id, method, path, body: body?.length ? b64u(body) : null, stream })) ?? {}) as typeof head;
+  } catch (error) {
+    streams.delete(id);
+    signal?.removeEventListener("abort", abort);
+    throw new TypeError(error instanceof Error ? error.message : String(error));
+  }
+  if (signal?.aborted || head.aborted) {
+    streams.delete(id);
+    throw aborted();
+  }
+  if (typeof head.network === "string") {
+    streams.delete(id);
+    signal?.removeEventListener("abort", abort);
+    throw new TypeError(head.network);
+  }
+  const status = typeof head.status === "number" && head.status >= 200 && head.status <= 599 ? head.status : 502;
+  const headers = new Headers(head.headers && typeof head.headers === "object" ? (head.headers as Record<string, string>) : {});
+  if (stream) return new Response(status === 204 || status === 304 ? null : readable, { status, headers });
+  signal?.removeEventListener("abort", abort);
+  const bytes = typeof head.body === "string" && head.body ? fromB64u(head.body) : null;
+  return new Response(status === 204 || status === 304 ? null : (bytes as Uint8Array<ArrayBuffer> | null), { status, headers });
 }
 
 /**
  * Whether the page registers its service worker: in a browser, yes; in the Mac app, never (the re-review of 28 November
- * 2026, R2). There each page is let in only right after its node proved itself, and a service worker would serve the
- * node's pages, scripts and all, from what it kept, past that proof.
+ * 2026, R2). There the app serves each of the page's files itself, held to what the node signed, and a worker would serve
+ * them from what it kept instead.
  */
 export function registersServiceWorker(from: Host = host()): boolean {
   return macApp(from) === null;
