@@ -610,6 +610,12 @@ The models layer, carried (§10):
   - Motion that never moves layout; nothing moving at rest.
   - Targets of at least 44 pt.
   - Every screen beside Grok Bot, OpenMausBot and T3 Code before it ships.
+- **The web app, signed.** A node bundles its web app at start (`packages/node/src/assets.ts`) and signs what it serves
+  with its identity key: each file by its path, as its type, with the SHA-256 of its bytes, over canonical JSON after the
+  label `invincible-web/v1` (core's `web-bundle.ts`; `GET /api/web/bundle`, asked by any enrolled device, as whoami is).
+  The Mac app serves the page's code itself from that, never from WebKit's network: whatever answers at the node's
+  address can't sign as the node a device pinned, so a byte it changes is no page (the Mac shell's fourth check of 28
+  November 2026, M1). The parity vectors' `webBundle` hold the Swift to core's verdicts.
 - **The apps:**
   - web (a PWA the node serves);
   - iPhone, iPad and Mac in SwiftUI (`apps/apple`: `sh.invincible.bot`, App Store Connect's "Invincible Bot", and

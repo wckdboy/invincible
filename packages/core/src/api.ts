@@ -619,6 +619,9 @@ export const routes = {
     input: z.strictObject({ id: SandboxId, on: NodeRef.optional(), run: TeamWorkspaceRun }),
   },
   whoami: { method: "GET", path: "/api/whoami", scope: null, input: null },
+  /** The web app as this node serves it, signed by its identity key (web-bundle.ts): what the Mac app holds its page's
+   * code to. Asked as whoami is, by any enrolled device: it is the node's public web app. */
+  webBundle: { method: "GET", path: "/api/web/bundle", scope: null, input: null },
   /**
    * What changed, as it changes (core's live.ts): one answer that stays open, server-sent events naming the routes whose
    * answers changed, never what they hold, each only to a device that holds that route's scope. Your devices' alone; it

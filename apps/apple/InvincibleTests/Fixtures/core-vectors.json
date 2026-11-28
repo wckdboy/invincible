@@ -1250,6 +1250,629 @@
       }
     ]
   },
+  "webBundle": {
+    "domain": "invincible-web/v1",
+    "files": [
+      {
+        "path": "/",
+        "type": "text/html; charset=utf-8",
+        "bytes": "PCFkb2N0eXBlIGh0bWw-PHRpdGxlPnlvdXIgYWdlbnQ8L3RpdGxlPjxzY3JpcHQgc3JjPSIvYXBwLmpzIj48L3NjcmlwdD4",
+        "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU"
+      },
+      {
+        "path": "/app.js",
+        "type": "text/javascript; charset=utf-8",
+        "bytes": "Y29uc29sZS5sb2coIkh2YWQgc8OlPyDwn5uh77iPIMKrdGhlIGFwcMK7Iik",
+        "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M"
+      },
+      {
+        "path": "/fonts/geist-regular.woff2",
+        "type": "font/woff2",
+        "bytes": "AAECA__-",
+        "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98"
+      }
+    ],
+    "signingInput": "invincible-web/v1\n{\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1}",
+    "cases": [
+      {
+        "name": "as the node signed it",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "eC1_nM4bTW3bwzs90ZkHYU1w1lrsDUU44Ye2SHS6ZhJ96X8_x8rHSGIqA1DPjZrWuBmcasg9aeTK35a-nffgBw"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": true
+      },
+      {
+        "name": "another node pinned",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "eC1_nM4bTW3bwzs90ZkHYU1w1lrsDUU44Ye2SHS6ZhJ96X8_x8rHSGIqA1DPjZrWuBmcasg9aeTK35a-nffgBw"
+        },
+        "pinned": "n_E5j2LG0aRXxRumpLXz29L2n8qTIWIY3ImX5Ba9F9k8o",
+        "takes": false
+      },
+      {
+        "name": "naming the pinned node, signed by another",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "fUgB5ZWAcAzncQ-rEaNdcWVrNEUL5VNQGoB2Vt1l2gkek7UfSPMqK5DiPtlqnm06lV8_n075Uji4kyUxa5x6DA"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "another node's own",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_E5j2LG0aRXxRumpLXz29L2n8qTIWIY3ImX5Ba9F9k8o",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "6dX9L1-PIjUupZ50kLlZACmimKq3MeefqAmt4PSXbC_Ti5Crq9odnM5XpamuLeUMnEmIgywjkxl6fxrrGE3nDg"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a file's SHA-256 changed",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "O7PM1AyhWDlUXlZr2mMca5TelwLtOJIuq13ZHwy0Gic",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "eC1_nM4bTW3bwzs90ZkHYU1w1lrsDUU44Ye2SHS6ZhJ96X8_x8rHSGIqA1DPjZrWuBmcasg9aeTK35a-nffgBw"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a file's type changed",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "eC1_nM4bTW3bwzs90ZkHYU1w1lrsDUU44Ye2SHS6ZhJ96X8_x8rHSGIqA1DPjZrWuBmcasg9aeTK35a-nffgBw"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a file added",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              },
+              "/evil.js": {
+                "type": "text/javascript",
+                "sha256": "tcH7Lvxta0Z0wv3MSM4BtDo7fAN2PAwzVd4Ame4PjHM",
+                "size": 4
+              }
+            }
+          },
+          "sig": "eC1_nM4bTW3bwzs90ZkHYU1w1lrsDUU44Ye2SHS6ZhJ96X8_x8rHSGIqA1DPjZrWuBmcasg9aeTK35a-nffgBw"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a file taken out",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "eC1_nM4bTW3bwzs90ZkHYU1w1lrsDUU44Ye2SHS6ZhJ96X8_x8rHSGIqA1DPjZrWuBmcasg9aeTK35a-nffgBw"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "its signature written another way",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "eC1_nM4bTW3bwzs90ZkHYU1w1lrsDUU44Ye2SHS6ZhJ96X8_x8rHSGIqA1DPjZrWuBmcasg9aeTK35a-nffgBx"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "no signature",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": ""
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a later node's field, signed with it",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            },
+            "at": 1795856400000
+          },
+          "sig": "O1B6DSJlACwDH0c7CXfh5xR26secZPo_2BSEaxx9rqk0RkGH6JrAXXvEGzWM08V0tCCFijA_17tMumGLhXiACA"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": true
+      },
+      {
+        "name": "a later node's field on a file, signed with it",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44,
+                "integrity": "x"
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "pVrcP_K98RN5vlLc-EcLiNc1I_aC01VqCyC7nVE_gmT13zqmq48UxnuBk1l9WZWihI5Rhx5rvbFfzkFHFXUjBQ"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": true
+      },
+      {
+        "name": "another version, signed",
+        "signed": {
+          "bundle": {
+            "v": 2,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "w6yDiQScklohJaRV99Joyd3mz-9RUloAWvQrurB5WbEef5LFNfc_ls9hTWUoPPBBAs9WdH6VoXzVoD1sS4mvCg"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a path with no leading slash, signed",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              },
+              "app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              }
+            }
+          },
+          "sig": "4jpDa3xGzhjhHg0qu-dknNmrSPSqZa-hN43tzWirE1qcHR5yt5o06IdH6rNB51T3pFg6N9p7cr6raF2OcoizDg"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a path that steps up, signed",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              },
+              "/a/../app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              }
+            }
+          },
+          "sig": "pPDzd05H9GDl_OQVZ-J0MWWQIeYK_7aQBt0IYjFqBZ6vRD4oiyn2GWF1efTP8POz4wrJBoomvJeCxtOR94B2AQ"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a path with an empty part, signed",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              },
+              "//app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              }
+            }
+          },
+          "sig": "P0deEf0WGJ64FwnQJaWqSirNZTKWCD6fXlc3hp5Nk2kGyP3DC93J0vzNQXslVdalJFlR2GvlDtx6kM5f8lKnDQ"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a SHA-256 that isn't one, signed",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "short",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "TRh3CeWxK8-8z0fWUJy5uGCLc9jFsc2_dnPVKP-JAFjZhikCr1iKmJfY2ryUEYSAHJV2zK7Ikprcco9jp3T4AQ"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a size below nothing, signed",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": -1
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "TjpsyDDXcq3XH7rJUTIOttFsb-xZOip4JMtvFpMvx0xYHBNgNK2GhU1WfSD1fo3kyYMZbqy1ilr4XkzQR5vaBQ"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a size that isn't whole, signed",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 1.5
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "sWaVleJVibzQiNOtErzukOyCgIpWuAp6sjSwhoCNBPh4s4Z-0HvZ8UbUPluFmyO_pNrBrJ_6mvF5sIPBiDuWAQ"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "naming another node, signed by the pinned one",
+        "signed": {
+          "bundle": {
+            "v": 1,
+            "node": "n_E5j2LG0aRXxRumpLXz29L2n8qTIWIY3ImX5Ba9F9k8o",
+            "files": {
+              "/": {
+                "type": "text/html; charset=utf-8",
+                "sha256": "Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU",
+                "size": 71
+              },
+              "/app.js": {
+                "type": "text/javascript; charset=utf-8",
+                "sha256": "6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M",
+                "size": 44
+              },
+              "/fonts/geist-regular.woff2": {
+                "type": "font/woff2",
+                "sha256": "lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98",
+                "size": 6
+              }
+            }
+          },
+          "sig": "9J2j27Y5LQhshuXsFbwRreJrrXT6l4LHmkt-cPOUPHZPrvtY8I_4a2NahjGctE1TuZdMfmoqoZ_DppwIV841AQ"
+        },
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      }
+    ]
+  },
   "words": {
     "domain": "invincible-word/v1",
     "signedFrom": 4102444800000,

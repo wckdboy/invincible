@@ -92,6 +92,9 @@ import {
   b64u,
   NODE_CHALLENGE,
   nodeProofInput,
+  type SignedWebBundle,
+  signWebBundle,
+  webBundleOf,
   REQUESTS_NAME_THEIR_NODE_FROM,
   OWNER_SCOPES,
   type AttachmentRef,
@@ -3812,6 +3815,7 @@ export function createApp(ctx: AppContext) {
         return ctx.sandbox!.checkoutRepository(input.id, { connector, ...repo }, input.commit, input.path);
       }, { sandbox: input.id }));
     },
+    webBundle: () => webBundle(),
     whoami: (_input, p, req) => ({
       // Asked with a challenge, the node proves it is the node its id names (verifyNodeProof): a device pins the id it
       // proved, and names it in what it signs (the slice 8 note's item 11).
@@ -5720,6 +5724,10 @@ export function createApp(ctx: AppContext) {
     const challenge = new URL(req.url).searchParams.get("challenge");
     return challenge !== null && NODE_CHALLENGE.test(challenge) ? { proof: b64u(ctx.identity.sign(nodeProofInput(challenge))) } : {};
   };
+  /** The web app as this node serves it, signed by its identity key once, as it is first asked for (core's web-bundle.ts):
+   * what the Mac app holds the page's code to (the Mac shell's fourth check of 28 November 2026, M1). */
+  let signedBundle: SignedWebBundle | null = null;
+  const webBundle = (): SignedWebBundle => (signedBundle ??= signWebBundle(webBundleOf(ctx.identity.id, ctx.assets.files()), (message) => ctx.identity.sign(message)));
   /** The run that holds one of this node's sandboxes, as its host says (a gateway token names only its sandbox). */
   const sandboxRun = async (id: string): Promise<string | undefined> => (await ctx.sandbox?.get(id))?.run || undefined;
 

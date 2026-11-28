@@ -43,6 +43,9 @@ export interface Assets {
   has(path: string): boolean;
   /** The file, compressed when the request accepts it, or 304 when it already holds this version. */
   serve(path: string, request?: Request): Response;
+  /** Every file it serves, by its path, as its type, its bytes as they are before any compression: what the node signs
+   * (core's web-bundle.ts, routes.webBundle). */
+  files(): { path: string; type: string; bytes: Uint8Array }[];
 }
 
 interface Asset {
@@ -125,12 +128,17 @@ export async function buildAssets(webDir = join(REPO_ROOT, "apps/web")): Promise
     files.set("/", { body: `<!doctype html><title>your agent</title><p>The PWA failed to build: ${message}</p>`, type: "text/html" });
   }
   const prepared = new Map<string, Prepared>();
+  const ready = (path: string, asset: Asset): Prepared => {
+    let made = prepared.get(path);
+    if (!made) prepared.set(path, (made = prepare(asset)));
+    return made;
+  };
   return {
     has: (path) => files.has(path),
+    files: () => [...files].map(([path, asset]) => ({ path, type: asset.type, bytes: ready(path, asset).bytes })),
     serve: (path, request) => {
       const asset = files.get(path)!;
-      let ready = prepared.get(path);
-      if (!ready) prepared.set(path, (ready = prepare(asset)));
+      const made = ready(path, asset);
       const compressible = COMPRESSIBLE.test(asset.type);
       const headers: Record<string, string> = {
         "content-type": asset.type,
@@ -139,21 +147,21 @@ export async function buildAssets(webDir = join(REPO_ROOT, "apps/web")): Promise
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
         "x-frame-options": asset.framed ? "SAMEORIGIN" : "DENY",
-        etag: ready.etag,
+        etag: made.etag,
         ...(compressible ? { vary: "Accept-Encoding" } : {}),
       };
       // "no-cache" means "ask first": a browser (or the service worker) that has this version gets no body.
-      if (holds(request?.headers.get("if-none-match") ?? null, ready.etag)) return new Response(null, { status: 304, headers });
+      if (holds(request?.headers.get("if-none-match") ?? null, made.etag)) return new Response(null, { status: 304, headers });
       const encoding = compressible ? pickEncoding(request?.headers.get("accept-encoding") ?? null) : null;
       if (encoding === "br") {
-        ready.br ??= brotli(ready.bytes, 9);
-        return new Response(ready.br, { headers: { ...headers, "content-encoding": "br" } });
+        made.br ??= brotli(made.bytes, 9);
+        return new Response(made.br, { headers: { ...headers, "content-encoding": "br" } });
       }
       if (encoding === "gzip") {
-        ready.gzip ??= gzip(ready.bytes, 9);
-        return new Response(ready.gzip, { headers: { ...headers, "content-encoding": "gzip" } });
+        made.gzip ??= gzip(made.bytes, 9);
+        return new Response(made.gzip, { headers: { ...headers, "content-encoding": "gzip" } });
       }
-      return new Response(ready.bytes, { headers });
+      return new Response(made.bytes, { headers });
     },
   };
 }

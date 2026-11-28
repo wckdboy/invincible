@@ -2454,6 +2454,55 @@ const macBridge = (() => {
   return { now, pinned, other, cases };
 })();
 
+// The node's web app as it signs it (core's web-bundle.ts; the Mac shell's fourth check of 28 November 2026, M1): what the
+// Mac app holds the page's code to. The files' bytes and their SHA-256, the signing input exactly, and each case as core
+// judges it (verifyWebBundle), so the Swift takes and refuses what core does.
+const webBundle = (() => {
+  const files = [
+    { path: "/", type: "text/html; charset=utf-8", bytes: utf8("<!doctype html><title>your agent</title><script src=\"/app.js\"></script>") },
+    { path: "/app.js", type: "text/javascript; charset=utf-8", bytes: utf8("console.log(\"Hvad så? 🛡️ «the app»\")") },
+    { path: "/fonts/geist-regular.woff2", type: "font/woff2", bytes: bytesOf(0, 1, 2, 3, 255, 254) },
+  ];
+  const bundle = core.webBundleOf(theNode.id, files);
+  const sign = (value: unknown, by = theNode) => core.signWebBundle(value as ReturnType<typeof core.webBundleOf>, (message) => by.sign(message));
+  const signed = sign(bundle);
+  const changed = (edit: (copy: { files: Record<string, Record<string, unknown>> } & Record<string, unknown>) => void, resign = false) => {
+    const copy = JSON.parse(JSON.stringify(bundle));
+    edit(copy);
+    return resign ? sign(copy) : { bundle: copy, sig: signed.sig };
+  };
+  const respelled = signed.sig.slice(0, -1) + "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".indexOf(signed.sig.at(-1)!) | 1)];
+  const cases: { name: string; signed: unknown; pinned: string; takes: boolean }[] = [
+    { name: "as the node signed it", signed, pinned: theNode.id, takes: true },
+    { name: "another node pinned", signed, pinned: anotherNode.id, takes: false },
+    { name: "naming the pinned node, signed by another", signed: sign(bundle, anotherNode), pinned: theNode.id, takes: false },
+    { name: "another node's own", signed: sign(core.webBundleOf(anotherNode.id, files), anotherNode), pinned: theNode.id, takes: false },
+    { name: "a file's SHA-256 changed", signed: changed((c) => void (c.files["/app.js"]!.sha256 = core.sha256B64u("not the app"))), pinned: theNode.id, takes: false },
+    { name: "a file's type changed", signed: changed((c) => void (c.files["/app.js"]!.type = "text/html; charset=utf-8")), pinned: theNode.id, takes: false },
+    { name: "a file added", signed: changed((c) => void (c.files["/evil.js"] = { type: "text/javascript", sha256: core.sha256B64u("evil"), size: 4 })), pinned: theNode.id, takes: false },
+    { name: "a file taken out", signed: changed((c) => void delete c.files["/app.js"]), pinned: theNode.id, takes: false },
+    { name: "its signature written another way", signed: { bundle, sig: respelled }, pinned: theNode.id, takes: false },
+    { name: "no signature", signed: { bundle, sig: "" }, pinned: theNode.id, takes: false },
+    { name: "a later node's field, signed with it", signed: changed((c) => void (c.at = 1_795_856_400_000), true), pinned: theNode.id, takes: true },
+    { name: "a later node's field on a file, signed with it", signed: changed((c) => void (c.files["/app.js"]!.integrity = "x"), true), pinned: theNode.id, takes: true },
+    { name: "another version, signed", signed: changed((c) => void (c.v = 2), true), pinned: theNode.id, takes: false },
+    { name: "a path with no leading slash, signed", signed: changed((c) => void (c.files["app.js"] = c.files["/app.js"]!), true), pinned: theNode.id, takes: false },
+    { name: "a path that steps up, signed", signed: changed((c) => void (c.files["/a/../app.js"] = c.files["/app.js"]!), true), pinned: theNode.id, takes: false },
+    { name: "a path with an empty part, signed", signed: changed((c) => void (c.files["//app.js"] = c.files["/app.js"]!), true), pinned: theNode.id, takes: false },
+    { name: "a SHA-256 that isn't one, signed", signed: changed((c) => void (c.files["/app.js"]!.sha256 = "short"), true), pinned: theNode.id, takes: false },
+    { name: "a size below nothing, signed", signed: changed((c) => void (c.files["/app.js"]!.size = -1), true), pinned: theNode.id, takes: false },
+    { name: "a size that isn't whole, signed", signed: changed((c) => void (c.files["/app.js"]!.size = 1.5), true), pinned: theNode.id, takes: false },
+    { name: "naming another node, signed by the pinned one", signed: changed((c) => void (c.node = anotherNode.id), true), pinned: theNode.id, takes: false },
+  ];
+  for (const item of cases) if ((core.verifyWebBundle(item.signed, item.pinned) !== null) !== item.takes) fail(`core's verifyWebBundle ${item.takes ? "refuses" : "takes"} ${item.name}`);
+  return {
+    domain: core.WEB_BUNDLE_DOMAIN,
+    files: files.map((file) => ({ path: file.path, type: file.type, bytes: b64u(file.bytes), sha256: core.sha256B64u(file.bytes) })),
+    signingInput: fromUtf8(core.webBundleSigningInput(bundle)),
+    cases,
+  };
+})();
+
 const vectors = {
   about: "Made by apps/apple/scripts/vectors.ts from packages/core (and the PWA's roster). Every key here is a fake made for these tests.",
   auth: {
@@ -2472,6 +2521,7 @@ const vectors = {
   nodeProofs,
   judgedNodeProofs,
   macBridge,
+  webBundle,
   words,
   ed25519,
   canonical,
