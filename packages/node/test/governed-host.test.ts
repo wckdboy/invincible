@@ -114,6 +114,7 @@ describe("a round of an agent's own task's gates (own-task gates, step 2)", () =
   test("is made beside the agent's own VM, for a task of its own: its image, its size, no network, its gates' users, marked as a round's", async () => {
     const { sandbox, docker } = host({ layout2: true, capacity: () => capacity({ cores: 32, memoryGb: 64, sandboxes: 6 }) });
     const agent = await sandbox.create(request({ network: "gateway", persistent: true, run: "arm.team.abcdef0123.ada", cpus: 2, memoryGb: 4 }));
+    expect(sandbox.makesGateRounds()).toBe(true);
     const round = await sandbox.createGateVm({ task: "task-ownownownown", of: agent.id, beside: agent.id, own: true, run: "own.task-ownownownown", ttlMinutes: 60 });
     expect(round).toMatchObject({ task: "task-ownownownown", gate: true, network: "isolated", image: agent.image, cpus: 2, memoryGb: 4 });
     // (Its gates' own users there, as a handed task's round has them.)
@@ -485,6 +486,14 @@ describe("on a Mac (Apple's container), behind the same governor", () => {
     );
     return { sandbox, governor, fake, ledger };
   }
+
+  test("it makes no rounds of gates' VMs, so an agent's own task's gates stay in its VM, and a round asked of it says why (own-task gates, step 2)", async () => {
+    const { sandbox } = mac();
+    expect(sandbox.makesGateRounds()).toBe(false);
+    const agent = await sandbox.create(request({ network: "gateway", persistent: true, run: "arm.team.abcdef0123.ada" }));
+    await expect(sandbox.createGateVm({ task: "task-ownownownown", of: agent.id, beside: agent.id, own: true, run: "own.task-ownownownown", ttlMinutes: 60 })).rejects.toThrow("an agent's own task's gates have rounds of their own only on a Linux host with Docker");
+    await expect(sandbox.createGateVm({ task: "task-abcdefghijkl", of: agent.id, beside: agent.id, run: "handed.task-abcdefghijkl", ttlMinutes: 60 })).rejects.toThrow("another node's task is taken only on a Linux host with Docker");
+  });
 
   test("every sandbox is a VM, so each one's own overhead counts against the ceiling, whatever its network: the Mac's, not Kata's", async () => {
     const { sandbox, governor, fake } = mac();

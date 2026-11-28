@@ -2653,7 +2653,7 @@ export class SandboxHost {
    * image and as big as it: its tree comes from the agent's worktree there, and nothing of the agent's VM is in it.
    */
   async createGateVm(input: GateVmInput, signal?: AbortSignal): Promise<SandboxView> {
-    if (this.apple) throw new SandboxError("another node's task is taken only on a Linux host with Docker", 424);
+    if (this.apple) throw new SandboxError(input.own ? "an agent's own task's gates have rounds of their own only on a Linux host with Docker" : "another node's task is taken only on a Linux host with Docker", 424);
     const of = await this.get(input.of);
     if (input.own) {
       // An agent's own task's round (own-task gates, step 2): beside that agent's own VM, the one it is said to be beside,
@@ -2705,6 +2705,14 @@ export class SandboxHost {
       renameSync(`${path}.new`, path);
     }
     return { passwd, group };
+  }
+
+  /**
+   * Whether this host makes rounds of gates' VMs (createGateVm): a Linux host's alone, as another node's task's VM is. On
+   * a Mac an agent's own task's gates run in its VM, as before (own-task gates, step 2).
+   */
+  makesGateRounds(): boolean {
+    return !this.apple;
   }
 
   /** Whether this host has an install cache for rounds of other nodes' tasks' gates to be filled (fillCache). */
