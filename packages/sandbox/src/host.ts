@@ -234,8 +234,9 @@ export interface SandboxHostOptions {
   /** How a VM's held desktop session is started (desktop-session.ts; tests pass a stand-in): an engine exec kept open. */
   spawnSession?: SpawnSession;
   /**
-   * The node's `heldCommands` (off by default; SECURITY.md): an agent's own command its caller asks to be held (`held`)
-   * is run in its VM's held command session (command-session.ts) instead of an exec of its own. Docker's alone.
+   * The node's `heldCommands` (its daemon's, on unless its config says false; SECURITY.md): an agent's own command its
+   * caller asks to be held (`held`) is run in its VM's held command session (command-session.ts) instead of an exec of
+   * its own. Docker's alone.
    */
   heldCommands?: boolean;
   /** How a VM's desktop stream is started while you watch it (desktop-stream.ts; tests pass a stand-in): an engine exec, its stdout as bytes. */

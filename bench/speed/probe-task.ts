@@ -49,10 +49,18 @@ const STARTS = Math.max(1, Number(flag("starts") ?? 3));
 const GROW = Number(flag("grow") ?? 0);
 /** Plain runc sandboxes of the node's own made beside the agent's VM, as a busy node has others. */
 const EXTRA = Number(flag("extra") ?? 0);
+/**
+ * A real task's commands for the engineer, one a line (--trail <file>): its edit first, then these in turn, as a task's
+ * exploring, editing and checking go. Its steps are then one and the trail's.
+ */
+const TRAIL = flag("trail") ? readFileSync(flag("trail")!, "utf8").split("\n").filter((line) => line.trim() && !line.startsWith("#")) : [];
 /** Commands each task's engineer runs before it says it is done (each a few lines of the task's trail). */
-const STEPS = Math.max(1, Number(flag("steps") ?? 1));
-/** The node's `heldCommands` on: each task's own commands in its VM's held command session (docs/SECURITY.md). */
-const HELD = process.argv.includes("--held");
+const STEPS = Math.max(1, Number(flag("steps") ?? 1), TRAIL.length + 1);
+/**
+ * The node's `heldCommands`: `--held` on (each task's own commands in its VM's held command session, docs/SECURITY.md),
+ * `--exec` off (each an exec of its own), neither the node's default (none in its config).
+ */
+const HELD: boolean | undefined = process.argv.includes("--held") ? true : process.argv.includes("--exec") ? false : undefined;
 /** Seconds the node stays up once measured, for what another process asks of it (--hold-info: where it says how to reach it). */
 const HOLD_S = Number(flag("hold") ?? 0);
 const HOLD_INFO = flag("hold-info");
@@ -107,7 +115,7 @@ const models = Bun.serve({
     const worked = turns.some((m) => m.role === "assistant" || m.role === "tool");
     // (With --steps, the edit first, then commands that print a little each, as work does, then DONE.)
     const ran = turns.filter((m) => m.role === "tool").length;
-    const command = ran === 0 ? `printf hi > hello-${tag}.txt` : `seq 1 ${(ran % 7) + 3} && echo step ${ran} of ${STEPS}`;
+    const command = ran === 0 ? `printf hi > hello-${tag}.txt` : (TRAIL[(ran - 1) % Math.max(1, TRAIL.length)] ?? `seq 1 ${(ran % 7) + 3} && echo step ${ran} of ${STEPS}`);
     if (body.tools?.length && ran < STEPS) return sse({ tool_calls: [{ index: 0, id: `c${ran + 1}`, function: { name: "bash", arguments: JSON.stringify({ command }) } }] });
     return sse({ content: worked ? "DONE\nWritten: the gate passes." : "```sh\n" + command + "\n```" });
   },
@@ -192,8 +200,9 @@ if (GROW > 0) {
   results["grow.events"] = GROW;
 }
 mind.close();
-home.writeConfig({ v: 1, name: `${PREFIX}-probe`, fleet, port: PORT, keystore, advertise: "127.0.0.1", ...(HELD ? { heldCommands: true } : {}) });
-results.heldCommands = HELD;
+home.writeConfig({ v: 1, name: `${PREFIX}-probe`, fleet, port: PORT, keystore, advertise: "127.0.0.1", ...(HELD === undefined ? {} : { heldCommands: HELD }) });
+results.heldCommands = HELD ?? "the node's default";
+results.trail = TRAIL.length;
 const measure = async (reason: string, body: unknown, limit: unknown) => {
   const threads = core.ceilingThreads(body as never, limit as never);
   return { at: Date.now(), tookMs: 1, reason, body: core.bodyFingerprint(body as never, limit as never), cpu: { single: core.REFERENCE_SINGLE, multi: core.REFERENCE_SINGLE * threads, threads, kernel: core.KERNEL }, memoryGbps: 9.5 };

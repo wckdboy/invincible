@@ -675,16 +675,18 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
 - **Bounded.** Four open at once on a node, four devices watching one, 64 KB of keys per request, sizes within 500×200; one nobody watches or types into for fifteen minutes is closed, and closing hangs its shell up (SIGHUP, then SIGKILL two seconds on) (`packages/node/test/terminals.test.ts`). A device that falls 8 MB behind is let go, and comes back to the last 256 KB; that one is not tested.
 - **Residual risk:** the scrollback is in the node's memory, so a sign-in code or a secret printed in a terminal is there until it closes, readable by whatever can read that process's memory (root on the host, the node's own user). A shell started in an agent's VM shares that VM with the agent's work: what you do there, and what you leave in it (a vendor's sign-in), its next task can use. The terminal's process is the node's `docker` client, which is root-equivalent on the host (#6 below), as every sandbox command is.
 
-## An agent's held command session (tested; off by default)
+## An agent's held command session (tested; on by default)
 
-- **What it is.** With the node's `heldCommands` on (`"heldCommands": true` in its `config.json`, read as it starts; a
-  Linux host with Docker alone, never a Mac's own VMs), an agent's own command in its own task runs in its VM's held
-  command session: one `docker exec --interactive` into the VM, kept open, whose runner (python3,
-  `packages/sandbox/src/command-session.ts`) reads a command a line and answers each with a line. A command then costs
-  a line each way instead of an exec of its own: in a Kata microVM, each of an engineer's steps took 67 ms where it took
-  95, and a task of 20 commands went from give to done in 2.46 s where it took 2.95 (Ultra, 28 November 2026,
-  `bench/speed/probe-task.ts --steps 20` with and without `--held`). Off, and wherever the session can't take a
-  command, every command is an exec, as before.
+- **What it is.** On by default since 28 November 2026, on a Linux host with Docker alone (never a Mac's own VMs);
+  `"heldCommands": false` in a node's `config.json`, read as it starts, turns it off. An agent's own command in its own
+  task runs in its VM's held command session: one `docker exec --interactive` into the VM, kept open, whose runner
+  (python3, `packages/sandbox/src/command-session.ts`) reads a command a line and answers each with a line. A command
+  then costs a line each way instead of an exec of its own. In a Kata microVM, a task of a real task's 20 commands (its
+  edit, then exploring, reading, a python edit, a diff and staging, in a clone of the repository) went from give to done
+  in 2.30 s where it took 2.88 by exec, its execs from 32 to 12 or 13, all the node's own (Ultra, 28 November 2026:
+  `bench/speed/probe-task.ts --trail`, by default and with `--exec`, ABBA, 5 tasks a run, each run begun at a load
+  under 4, the models stand-ins that answer at once). Off, and wherever the session can't take a command, every command
+  is an exec, as before.
 - **What it never carries: no gate, check, evidence or verification.** The agent can tamper with anything in its VM,
   this session included, so the session carries only what the agent could already forge through an exec: what its
   own commands said, back to its own model. Nothing the node judges by comes through it. The runtime offers it one kind of command,

@@ -1,5 +1,5 @@
 /*
- * A held session for an agent's own commands in its VM (the node's `heldCommands`, off by default; SECURITY.md):
+ * A held session for an agent's own commands in its VM (the node's `heldCommands`, on unless it says false; SECURITY.md):
  * RUNNER under a `docker exec --interactive --workdir /work` kept open, as an exec runs (the VM's user, its
  * environment, /work), a JSON line each way. A command costs a line each way instead of an exec of its own: in a Kata
  * microVM an engineer's step took 67 ms where it took 95 by exec, a task of 20 commands 2.46 s from give to done where
