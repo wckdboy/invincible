@@ -19,12 +19,15 @@
  *   - a dead link: the front a black hole (/__dev/blackhole) until the app says it can't reach its node, then back, three
  *     times, each after the link has been up half a minute (one cut sooner backs off, by the shared rule);
  *   - the work scrolled: dumpsys gfxinfo's janky frames over eight swipes down and up on Work (opened from the roster's
- *     foot, as a person does: the app opens on the primary's conversation, whose fresh chat is too short to scroll).
+ *     foot, as a person does: the app opens on the primary's conversation, whose fresh chat is too short to scroll);
+ *   - the list's search and + within reach: on the app's first screen, the list (a phone's whole screen, a tablet's
+ *     sidebar), each found by its words in the accessibility tree, its top in the screen's bottom quarter (the owner's
+ *     word of 28 November 2026: at the list's bottom right, within a thumb's reach); how many aren't, or aren't there.
  * A number over its limit fails the run (exit 1); a target missed is said in every run. The Mac's load is said beside
  * the numbers: timing on a shared Mac is only as good as its quiet. What was measured is written as each part ends.
  *
  *   bun apps/android/scripts/perf.ts --front http://127.0.0.1:<port> [--serial emulator-5554] [--out results.json]
- *     [--only start,rest,screens,said,change,deadlink,scroll]   these parts alone (all of them without it)
+ *     [--only start,rest,screens,said,change,deadlink,scroll,reach]   these parts alone (all of them without it)
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -37,7 +40,7 @@ const front = arg("front");
 if (!front) throw new Error("--front: the dev node's front, as the app reaches it (http://127.0.0.1:<port>)");
 const serial = arg("serial", "emulator-5554")!;
 const out = arg("out");
-const PARTS = ["start", "rest", "screens", "said", "change", "deadlink", "scroll"] as const;
+const PARTS = ["start", "rest", "screens", "said", "change", "deadlink", "scroll", "reach"] as const;
 const only = arg("only")?.split(",").map((part) => part.trim());
 for (const part of only ?? []) if (!(PARTS as readonly string[]).includes(part)) throw new Error(`--only: no part ${part} (${PARTS.join(", ")})`);
 const doing = (part: (typeof PARTS)[number]) => !only || only.includes(part);
@@ -266,6 +269,27 @@ if (doing("scroll")) {
   results.scrollJankyPercent = { janky, p50: /50th percentile: (\d+)ms/.exec(info)?.[1], p90: /90th percentile: (\d+)ms/.exec(info)?.[1] };
   save();
   checks.push(["scrollJankyPercent", janky, budgets.scrollJankyTargetPercent as number]);
+}
+// The list's search and + within a thumb's reach: their tops, as a share of the screen's height, from the accessibility
+// tree of the app's first screen (read again a few times while it settles); the bottom quarter starts at 0.75.
+if (doing("reach")) {
+  await adb("shell", "am", "start", "-n", ACTIVITY);
+  await sleep(3000);
+  let tops: { search: number | null; plus: number | null } = { search: null, plus: null };
+  for (let tries = 0; tries < 5 && (tops.search === null || tops.plus === null); tries++) {
+    if (tries) await sleep(1000);
+    const nodes = [...(await adb("exec-out", "uiautomator", "dump", "/dev/tty")).matchAll(/<node [^>]*>/g)].map((m) => m[0]);
+    const height = Number(/bounds="\[0,0\]\[\d+,(\d+)\]"/.exec(nodes[0] ?? "")?.[1] ?? NaN);
+    const top = (label: string): number | null => {
+      const at = /bounds="\[\d+,(\d+)\]/.exec(nodes.find((node) => node.includes(`content-desc="${label}"`)) ?? "");
+      return at && height ? Math.round((Number(at[1]) / height) * 1000) / 1000 : null;
+    };
+    tops = { search: top("Search agents and chats"), plus: top("New") };
+  }
+  const out = Object.values(tops).filter((top) => top === null || top < 0.75).length;
+  results.actionsOutOfReach = { out, tops };
+  save();
+  checks.push(["actionsOutOfReach", out, undefined]);
 }
 results.loadAfter = await load();
 
