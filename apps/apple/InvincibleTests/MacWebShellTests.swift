@@ -58,6 +58,8 @@ import Testing
         #expect(Joining.canonical(try #require(URL(string: "http://localhost:7400"))) == URL(string: "http://127.0.0.1:7400"))
         #expect(Joining.canonical(try #require(URL(string: "http://LocalHost:7400/"))) == URL(string: "http://127.0.0.1:7400/"))
         #expect(Joining.canonical(try #require(URL(string: "http://[::1]:7400"))) == URL(string: "http://127.0.0.1:7400"))
+        #expect(Joining.canonical(try #require(URL(string: "http://localhost.:7400"))) == URL(string: "http://127.0.0.1:7400"))
+        #expect(try !opens("http://localhost.:7400"))
         #expect(Joining.canonical(try #require(URL(string: "https://ultra.tail1234.ts.net"))) == URL(string: "https://ultra.tail1234.ts.net"))
         #expect(Joining.canonical(try #require(URL(string: "http://100.100.12.34:7400"))) == URL(string: "http://100.100.12.34:7400"))
         // An IPv4 address only as plain dotted decimal (the third check's N5): its other forms, which one parser reads as

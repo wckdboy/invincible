@@ -108,6 +108,8 @@ struct JoiningTests {
         #expect(Joining.origin(for: "http://localhost:7778/#pair=\(pairing.token)", invite: pairing.invite)?.absoluteString == "http://127.0.0.1:7778")
         #expect(Joining.origin(for: "http://LocalHost:7778/#pair=\(pairing.token)", invite: pairing.invite)?.absoluteString == "http://127.0.0.1:7778")
         #expect(Joining.origin(for: "http://[::1]:7778/#pair=\(pairing.token)", invite: pairing.invite)?.absoluteString == "http://127.0.0.1:7778")
+        // (The name written whole, its root's dot after it, is the same name: the fourth check's nit.)
+        #expect(Joining.origin(for: "http://localhost.:7778/#pair=\(pairing.token)", invite: pairing.invite)?.absoluteString == "http://127.0.0.1:7778")
         // (HTTPS keeps its name: the certificate is for it.)
         #expect(Joining.origin(for: "https://localhost:8444/#pair=\(pairing.token)", invite: pairing.invite)?.absoluteString == "https://localhost:8444")
         let suite = "sh.invincible.bot.tests.joining.kept.\(UUID().uuidString)"

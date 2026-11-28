@@ -316,11 +316,13 @@ export async function refreshCapabilities(
  * loopback), where nothing else can take the node's ports there either. Not os.networkInterfaces(), which can throw where
  * the system won't list them (the Mac shell's third check of 28 November 2026, N5).
  */
-export function hasV6Loopback(): boolean {
+export function hasV6Loopback(said: (why: string) => void = () => {}): boolean {
   try {
     Bun.serve({ hostname: "::1", port: 0, fetch: () => new Response(null, { status: 404 }) }).stop(true);
     return true;
-  } catch {
+  } catch (error) {
+    // (Said, not kept quiet: a failure that isn't a missing [::1], too many open files or a sandbox's refusal, shows here.)
+    said(`no IPv6 loopback here, so [::1] isn't held (a listen there failed: ${(error as { code?: string }).code ?? ""} ${(error as Error).message})`);
     return false;
   }
 }
@@ -334,10 +336,11 @@ export function holdLoopback(
   port: number,
   proxyPort: number,
   serve: (hostname: string, port: number, listener: "loopback" | "proxied") => ReturnType<typeof Bun.serve>,
+  log: (line: string) => void = () => {},
 ): ReturnType<typeof Bun.serve>[] {
   const held: ReturnType<typeof Bun.serve>[] = [];
   try {
-    for (const hostname of hasV6Loopback() ? ["127.0.0.1", "::1"] : ["127.0.0.1"]) {
+    for (const hostname of hasV6Loopback(log) ? ["127.0.0.1", "::1"] : ["127.0.0.1"]) {
       held.push(serve(hostname, port, "loopback"));
       held.push(serve(hostname, proxyPort, "proxied"));
     }
@@ -1050,8 +1053,11 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   // to whatever took it, would answer for this node (a browser at http://localhost, a Mac paired there: the Mac shell's
   // re-review of 28 November 2026, R1). Held by another already, the node doesn't start, as with 127.0.0.1, and lets go
   // of its listeners (holdLoopback).
-  const servers = holdLoopback(port, proxyPort, (hostname, at, listener) =>
-    Bun.serve({ hostname, port: at, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, listener) }),
+  const servers = holdLoopback(
+    port,
+    proxyPort,
+    (hostname, at, listener) => Bun.serve({ hostname, port: at, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, listener) }),
+    log,
   );
   if (advertise !== "127.0.0.1") {
     servers.push(Bun.serve({ hostname: advertise, port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "tailnet") }));

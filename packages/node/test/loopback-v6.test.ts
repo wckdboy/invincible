@@ -64,6 +64,12 @@ describe.skipIf(!v6)("a node holds [::1] at its ports too", () => {
     }
   });
 
+  test("a machine with [::1] says nothing of it; one where a listen there fails says why (the fourth check's nit)", () => {
+    const said: string[] = [];
+    expect(hasV6Loopback((why) => said.push(why))).toBe(true);
+    expect(said).toEqual([]);
+  });
+
   // The third check of 28 November 2026, N5: a node that couldn't hold [::1] kept the 127.0.0.1 listeners it had made.
   // (Played on the listeners alone: a daemon whose start fails leaves what it started before them running in this process.)
   test("with [::1] at its port held by another, its ports aren't held, and 127.0.0.1's are let go", () => {

@@ -113,7 +113,8 @@ struct Joining: Sendable {
     }
 
     /// The address this device speaks to a node at: a node on this machine at 127.0.0.1, which every node holds, never at
-    /// http://localhost or [::1] (an invite link made at localhost carries its address). `localhost` reaches [::1] first,
+    /// http://localhost (or `localhost.`, the same name written whole) or [::1] (an invite link made at localhost carries its
+    /// address). `localhost` reaches [::1] first,
     /// and a node from before held only 127.0.0.1, leaving [::1] at its port to whatever took it: the app's own requests
     /// (the menu bar's, a notification's) and the Mac window's page would have gone there (the Mac shell's re-review and
     /// third check of 28 November 2026, R1 and N4). Rewritten once, at pairing, and for a pairing kept from before as it is
@@ -121,7 +122,7 @@ struct Joining: Sendable {
     static func canonical(_ origin: URL) -> URL {
         guard origin.scheme?.lowercased() == "http",
               let host = origin.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
-              host == "localhost" || host == "::1",
+              host == "localhost" || host == "localhost." || host == "::1",
               var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return origin }
         parts.host = "127.0.0.1"
         return parts.url ?? origin
