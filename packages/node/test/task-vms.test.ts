@@ -357,6 +357,12 @@ describe("another node's task's VM, on this node", () => {
     stopped.abort();
     await expect(vm.send("send", "receive", 900, stopped.signal)).rejects.toThrow("its work has stopped");
     expect(h.piped).toHaveLength(2);
+    // The node's own commands on its agent's side (its setup, its applies, its checkpoints, its review's evidence and
+    // its changes): in its agent's VM by no profile too, which that agent's own work can write (OG2-4); none once its
+    // work has stopped.
+    await vm.agent("read-its-side", 300, work.signal);
+    expect(h.ran.at(-1)).toEqual({ vm: "agent-vm", cmd: sh("read-its-side") });
+    await expect(vm.agent("read-its-side", 300, stopped.signal)).rejects.toThrow("its work has stopped");
     await vm.release();
   });
 

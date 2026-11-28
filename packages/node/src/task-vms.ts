@@ -143,6 +143,13 @@ export class TaskVms {
         if (signal.aborted) throw new Error("its work has stopped");
         return host.exec(vm, shell(command), timeoutSec);
       },
+      // The node's own commands on its agent's side, in that agent's VM (its setup, its bring-backs' applies, its
+      // checkpoints, its review's evidence, the tree its review passed, its changes): by no profile there, as in this one,
+      // since that agent's own work can write the login profile its own commands read (OG2-4).
+      agent: async (command, timeoutSec, signal) => {
+        if (signal.aborted) throw new Error("its work has stopped");
+        return host.exec(ask.vm, shell(command), timeoutSec);
+      },
       // A round of its gates, in a VM of its own (the eleventh fabric review's ruling): made new, the round before's gone
       // first, and given the task's tree as `take` prints it here to `store` there (its own user's, through this host,
       // never kept here). Its gates and the node's checks then run there, each as a user of its own in a folder of its own

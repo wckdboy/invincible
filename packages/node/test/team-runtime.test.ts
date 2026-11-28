@@ -29,7 +29,7 @@ const HANG = { hang: true };
 const call = (name: string, input: unknown) => ({ tool_calls: [{ index: 0, id: name, function: { name, arguments: JSON.stringify(input) } }] });
 
 /** Another node's task's VM as a test gives it: with no round of its gates of its own, its round's commands go where its commands go. */
-type GivenVm = Omit<HandedVm, "round"> & Partial<Pick<HandedVm, "round">>;
+type GivenVm = Omit<HandedVm, "round" | "agent"> & Partial<Pick<HandedVm, "round" | "agent">>;
 /**
  * What a fake round's VM answers to the node's store and copies of its tree (handedRoundStore, handedCopy): the store, the
  * tree it was given (with no repository, a folder's of its own); a copy, its files, its bytes, and its tree. Else null.
@@ -85,7 +85,8 @@ function fixture(script: object[], given: Overrides = {}, usage?: object) {
   };
   if (givenVm) deps.handedVm = async (...asked) => {
     const vm = await givenVm(...asked);
-    return { ...vm, round: vm.round ?? roundOf(vm.exec) };
+    // (Its agent's side, where a test gives none of its own: its agent's commands, the fixture's.)
+    return { ...vm, round: vm.round ?? roundOf(vm.exec), agent: vm.agent ?? ((command, timeout, signal) => deps.exec(asked[0], command, timeout, signal)) };
   };
   // Another node's task's VM, made here as one of the fixture's (its commands go where the fixture's go, its `exec`); each
   // one made, with the models it was leased, and whether it was let go, kept.
@@ -97,7 +98,7 @@ function fixture(script: object[], given: Overrides = {}, usage?: object) {
       // (Its clone and its changes go between two commands as the fixture's commands go: each run, the first's words to the second.)
       const pipe = async (from: string, to: string, timeout: number, signal: AbortSignal) => ({ from: await deps.exec(m, from, timeout, signal), to: await deps.exec(m, to, timeout, signal), bytes: 0, cut: false });
       const exec = (command: string, timeout: number, signal: AbortSignal) => deps.exec(m, command, timeout, signal);
-      return { exec, round: roundOf(exec), receive: pipe, send: pipe, stop: () => deps.stopWorker(m), release: async () => void (vm.released = true) };
+      return { exec, agent: exec, round: roundOf(exec), receive: pipe, send: pipe, stop: () => deps.stopWorker(m), release: async () => void (vm.released = true) };
     };
   }
   const context: TeamRunContext = { signal: new AbortController().signal, chainId: task.chainId, send: () => { throw new Error("unexpected send"); }, remember: () => { throw new Error("unexpected local note"); }, delegate: () => { throw new Error("unexpected task"); }, recruit: () => { throw new Error("unexpected agent"); }, emit: () => {} };
@@ -1718,6 +1719,55 @@ test("an own task whose gates have rounds runs a plain `desktop …` gate in its
   await f.runtime.executeTask(member, { ...task, gates: ["desktop click 1 1"] }, f.context);
   expect(desktop).toEqual([]);
   expect(inRound.some((command) => command.includes("desktop click 1 1"))).toBe(true);
+});
+
+/*
+ * OG2-4 (the review of own-gates-2, from before it): another node's task's commands on its agent's side (its setup, its
+ * bring-backs' applies, its checkpoints, its review's evidence, the tree its review passed, and its changes) ran as
+ * `bash -lc` in its agent's VM, under the login profile that agent's own work can write there. Now they read no profile
+ * there (HandedVm.agent), as every command of the node's in the task's own VM does.
+ */
+test("another node's task's commands on its agent's side read no profile there: a tree its agent's login profile names is never its bring-back's (OG2-4)", async () => {
+  const HANDED_BASE = "89abcdef0123456789abcdef0123456789abcdef";
+  const REAL = "a".repeat(40);
+  const NAMED = "9".repeat(40);
+  const agent = { ...member, repository: "https://github.com/you/project" };
+  const inShell: string[] = [];
+  const bare: string[] = [];
+  const piped = { from: result(), to: result({ stdout: "0" }), bytes: 0, cut: false };
+  const answer = (tree: string) => (command: string) => {
+    if (command.includes("--allow-empty")) return result({ stdout: `0 ${tree}` });
+    if (command.includes(".tree-index")) return result({ stdout: tree });
+    return command.includes("from_commit") ? result({ stdout: `${HANDED_BASE} fetched` }) : result({ stdout: "0" });
+  };
+  const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
+    agent: () => agent,
+    models: () => [{ provider: "paid", model: "m" }],
+    paid: (ref: string) => ref === "paid/m",
+    // Its agent's login shell, where that agent's own profile answers: the tree it names.
+    exec: async (_m: Agent, command: string) => (inShell.push(command), answer(NAMED)(command)),
+    handedVm: async () => ({
+      exec: async (command: string) => result(command.includes(".tree-index") ? { stdout: REAL } : {}),
+      // Its agent's VM by no profile: the tree its bring-back made.
+      agent: async (command: string) => (bare.push(command), answer(REAL)(command)),
+      receive: async () => piped,
+      send: async () => piped,
+      stop: async () => {},
+      release: async () => {},
+    }),
+  });
+  f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
+  const done = await f.runtime.executeTask(agent, handedTask, f.context);
+  const kinds = (commands: string[]) => ({
+    setup: commands.some((c) => c.includes("from_commit")),
+    apply: commands.some((c) => c.includes("--allow-empty")),
+    tree: commands.some((c) => c.includes(".tree-index")),
+    evidence: commands.some((c) => c.includes("--short")),
+    changes: commands.some((c) => c.includes("changes.patch")),
+  });
+  expect(kinds(inShell)).toEqual({ setup: false, apply: false, tree: false, evidence: false, changes: false });
+  expect(kinds(bare)).toEqual({ setup: true, apply: true, tree: true, evidence: true, changes: true });
+  expect(done.verified).toBe(true);
 });
 
 test("another node's task's gate that fails where its round's install cache couldn't be filled says why: its round's VM has no network", async () => {

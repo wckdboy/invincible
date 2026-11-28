@@ -71,6 +71,13 @@ const releasing = (vm: HandedVm) => ({ vm, [Symbol.asyncDispose]: () => vm.relea
 export interface HandedVm {
   exec(command: string, timeoutSec: number, signal: AbortSignal): Promise<ExecResult>;
   /**
+   * A command of the node's own on the task's agent's side, in that agent's VM, that reads no profile there (`bash
+   * --noprofile --norc`), as each of the node's in this VM does: the task's setup there, its bring-backs' applies, its
+   * checkpoints, its review's evidence, the tree its review passed, and its changes (OG2-4: that agent's own work can
+   * write the login profile its own commands read there).
+   */
+  agent(command: string, timeoutSec: number, signal: AbortSignal): Promise<ExecResult>;
+  /**
    * A round of its gates (the eleventh fabric review's ruling, 28 November 2026): a VM of its own, made now from its
    * image, with no network and no lease, where nothing of the task's runs, given its tree as `take` prints it in this VM
    * to `store` there (as that VM's own user). Its gates and the node's checks of its work run there, as their own user,
@@ -976,7 +983,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
        * checkpoints and what it keeps to ship, as an own task's are (the fifth fabric review's R5-3: its own VM has a
        * clone of its own, and nothing of the agent's store).
        */
-      const inRepo = (command: string, timeout: number, signal: AbortSignal): Promise<ExecResult> => (own && agent.repository ? deps.exec(agent, command, timeout, signal) : inVm(command, timeout, signal));
+      const inRepo = (command: string, timeout: number, signal: AbortSignal): Promise<ExecResult> => (own && agent.repository ? own.vm.agent(command, timeout, signal) : inVm(command, timeout, signal));
       /**
        * A read of the node's own in the VM its task's worktree is in, that its gates' verdict is bound to, by no profile:
        * another node's task's own VM's, every command of which is so, or the agent's own for an own task whose gates have
@@ -1038,7 +1045,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         const nonce = handedNonce();
         /** Whatever of it came, dropped, on a signal of its own (the task's may have ended); and why it isn't applied. */
         const dropped = async (why: string) => {
-          await deps.exec(agent, handedDrop(task.id, nonce), 60, AbortSignal.timeout(90_000)).catch(() => {});
+          await own.vm.agent(handedDrop(task.id, nonce), 60, AbortSignal.timeout(90_000)).catch(() => {});
           return { why };
         };
         const back = await own.vm.send(handedSend(root, base), handedReceive(task.id, nonce, HANDED_CHANGES_BYTES), 900, ctx.signal).catch((error: Error) => error);
