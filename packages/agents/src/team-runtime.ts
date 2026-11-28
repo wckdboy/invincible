@@ -279,8 +279,11 @@ export interface TeamRuntimeDeps {
    * eyesSpaceOf); null: none.
    */
   eyes?(agent: Agent): string | { ref: string; space: string | null } | null;
-  /** Keep a directory of the agent's VM (under /work) as an artifact on its host; gives the artifact's id. Absent: nothing is kept. */
-  keep?(agent: Agent, path: string, label: string): Promise<string>;
+  /**
+   * Keep a directory of the agent's VM (under /work) as an artifact on its host; gives the artifact's id, or null where
+   * its host kept none of it (its store found nothing there to keep). Absent: nothing is kept.
+   */
+  keep?(agent: Agent, path: string, label: string): Promise<string | null>;
   /**
    * Your rules as they stand now (the mind's): every command of a task on the native runner, and every gate, is checked
    * against them before it runs. A vendor's coding tool runs its own commands inside the VM, unseen: only its gates are.
@@ -1699,11 +1702,15 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         else {
           try {
             const artifact = await deps.keep(agent, out, `${task.title} · ${agent.id} · ${verified ? "verified" : "not verified"}${held ? SENSITIVE_WORK : ""}`);
-            changes = { artifact, files, base };
-            const offer = task.fix
-              ? `Offered to you as a push onto ${task.fix.branch}, where it began: the pull request updates once you approve it.`
-              : `A pull request, on your word: invincible ship ${artifact} --title ${JSON.stringify(task.title)}`;
-            changed = `Changes: ${count}, kept as ${artifact}. ${verified ? offer : "Not verified: read them before you ship them."}`;
+            // (Its host kept no artifact of them: said as it is, with nothing to ship.)
+            if (artifact === null) changed = `Changes: ${count}, in ${out} in the agent's VM, but its node kept no artifact of them: there is nothing to ship`;
+            else {
+              changes = { artifact, files, base };
+              const offer = task.fix
+                ? `Offered to you as a push onto ${task.fix.branch}, where it began: the pull request updates once you approve it.`
+                : `A pull request, on your word: invincible ship ${artifact} --title ${JSON.stringify(task.title)}`;
+              changed = `Changes: ${count}, kept as ${artifact}. ${verified ? offer : "Not verified: read them before you ship them."}`;
+            }
           } catch (error) {
             changed = `Changes: ${count}, but they could not be kept: ${redact(String((error as Error).message ?? error)).slice(0, 200)}`;
           }

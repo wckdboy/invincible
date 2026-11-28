@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bodyFingerprint, ceilingThreads, KERNEL, REFERENCE_SINGLE, type RouteName, routes, type TeamSnapshot, type TeamTask } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
+import { CATALOG } from "@invincible/models";
 import { containerName, type DockerRunner, LABEL } from "@invincible/sandbox";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
@@ -32,8 +33,14 @@ const runner: DockerRunner = (args, timeoutMs) => {
 };
 /** Which tasks have written their file: their gate passes after, and fails before. */
 const written = new Set<string>();
+/** Where the repository's task began, as its setup says it (team-runtime REPO_TASK_START). */
+const BASE = "89abcdef0123456789abcdef0123456789abcdef";
 docker.onExec = (_container, command) => {
   const text = command.join("\n");
+  // (An agent's repository, as its setup, its checkpoints and its changes' read answer: it began on BASE, and changed a file.)
+  if (text.includes("from_commit")) return { code: 0, stdout: `${BASE} fetched` };
+  if (text.includes("--allow-empty")) return { code: 0, stdout: `0 ${"7".repeat(40)}` };
+  if (text.includes("changes.patch")) return { code: 0, stdout: "1" };
   // Its round's tree, kept in the round's VM's store (no repository: a folder's tree of its own), and each gate's copy of it.
   const words = [...text.matchAll(/ '([^']*)'/g)].map((m) => m[1]!);
   if (text.includes("not a store for its gates")) return { code: 0, stdout: words.at(-1) || "c".repeat(40) };
@@ -96,7 +103,9 @@ const models = Bun.serve({
 let daemon: Daemon | null = null;
 const start = (ownTaskRounds: boolean) =>
   startDaemon(home, {
-    capabilities: sandboxCaps("own-rounds-test"),
+    // (Room for its agents' two VMs and, beside one, a round's as big: on a node that can't hold them, a round waits for
+    // room as any sandbox does.)
+    capabilities: { ...sandboxCaps("own-rounds-test"), cores: 16, memoryGb: 32 },
     proxyPort: freePort(),
     log: () => {},
     docker: runner,
@@ -176,6 +185,26 @@ test("off, as on every node until step 3's switch, an own task's gates run in it
   expect(gates.every((g) => g.container === hers && g.as === "")).toBe(true);
   // (Its record as it was: nothing of where its gates ran.)
   expect(done.record && "gatesIn" in done.record).toBe(false);
+}, 60_000);
+
+/*
+ * What an own task changed in its repository is kept on its VM's host, as an artifact. Where its node keeps none of it
+ * (the store answers `{ artifact: null }`: here, as on any node whose host is given a stand-in for Docker, the host copies
+ * nothing out), the task said "could not be kept: null is not an object…", a TypeError in the node's keep. It says
+ * plainly that its node kept none, and nothing throws.
+ */
+test("an own task's changes that its node keeps no artifact of are said plainly, and nothing throws", async () => {
+  await api("setConnector", { id: "github", manifest: CATALOG.github!.manifest });
+  await api("saveAgent", { id: "noa", name: "Noa", role: "engineer", repository: "https://github.com/you/project" });
+  await api("saveTeamRoom", { id: "own-repo", name: "Own Repository", members: ["noa"] });
+  await api("provisionAgent", { id: "noa", desktop: false });
+  const { task } = await api<{ task: TeamTask }>("createTeamTask", { room: "own-repo", assignee: "noa", title: "KEPT", goal: "TASK_KEPT: write the file and prove it", gates: ["test -f result-kept.txt # gate-kept"] });
+  const now = async () => (await api<TeamSnapshot>("team")).tasks.find((t) => t.id === task.id)!;
+  await until(async () => !["queued", "running"].includes((await now()).status));
+  const done = await now();
+  expect(done.output).toContain(`Changes: 1 file, in /work/out/tasks/${task.id} in the agent's VM, but its node kept no artifact of them: there is nothing to ship`);
+  expect(done.output).not.toContain("could not be kept");
+  expect(done).toMatchObject({ status: "done", verified: true, error: null });
 }, 60_000);
 
 test("on, each run of an own task's gates is in a VM of its own beside its agent's, each gate as a user of its own there, never in hers, and it is verified", async () => {

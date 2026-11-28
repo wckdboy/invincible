@@ -2869,7 +2869,9 @@ export function createApp(ctx: AppContext) {
       keep: async (member, path, label) => {
         const bound = teamMember(member.id).workspace;
         if (!bound) throw new HttpError(424, "this agent has no VM");
-        return (await inProcess(teamOwner, new AbortController().signal).call<{ artifact: { id: string } }>("saveArtifact", { on: bound.node, sandbox: bound.id, path, label: label.slice(0, 200) })).artifact.id;
+        // (Its store answers no artifact where it found nothing there to keep: said so, never a TypeError of `.id`.)
+        const saved = await inProcess(teamOwner, new AbortController().signal).call<{ artifact: { id: string } | null }>("saveArtifact", { on: bound.node, sandbox: bound.id, path, label: label.slice(0, 200) });
+        return saved.artifact?.id ?? null;
       },
       // What a task spends against its budget is money: a coding plan's calls are paid for already (moneyPrices).
       prices: () => moneyOf(ctx.store),
