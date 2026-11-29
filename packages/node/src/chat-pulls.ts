@@ -16,6 +16,12 @@ export const PULL_WATCH_MS = 3 * 60_000;
 const ACTIVE_MS = 14 * 24 * 60 * 60_000;
 /** At most this many chats a round, the most recently active first: what a round asks its forges stays bounded. */
 const PER_ROUND = 30;
+/**
+ * A link read with no token (outside the chat's project's repositories) is read again every 15 minutes at most, and never
+ * once closed or merged: GitHub answers 60 an hour from one address to reads without an account, and each such link
+ * costs 4 of them (the lead's call, 29 November 2026).
+ */
+export const UNSIGNED_EVERY_MS = 15 * 60_000;
 
 /** What's refused about a link, said as the node says it (never the address back: it may hold what it shouldn't). */
 export class PullRefusal extends Error {
@@ -75,11 +81,15 @@ const samePage = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
 /** The same pull requests, as far as a chip says them (their times aside). */
 const same = (a: readonly ChatPull[], b: readonly ChatPull[]): boolean => JSON.stringify(a.map(({ at: _, ...p }) => p)) === JSON.stringify(b.map(({ at: _, ...p }) => p));
 const kept = (found: ForgePull, source: ChatPull["source"], at: number): ChatPull => ({ ...found, source, at });
+/** A link read with no token, by its chat and its page. */
+const unsignedKey = (chat: ConversationSummary, page: { url: string }): string => `${chat.id} ${page.url.toLowerCase()}`;
 
 export class ChatPullWatch {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
   private lastFailure = "";
+  /** When each link read with no token was last asked: in memory, so a restart asks each once more at most. */
+  private readonly unsignedAt = new Map<string, number>();
 
   constructor(private readonly deps: PullDeps) {}
 
@@ -104,11 +114,24 @@ export class ChatPullWatch {
   }
 
   /**
+   * A linked one read this round, its page and whether through your account; null where it's kept as it was, unasked:
+   * merged, its account taken away since, or read with no token and closed, or asked in the last 15 minutes.
+   */
+  private linkDue(chat: ConversationSummary, one: ChatPull, at: number, accounts: readonly AccountFacts[]) {
+    if (one.source !== "linked" || one.state === "merged") return null;
+    const page = pullPage(one.url, accounts);
+    if ("why" in page) return null;
+    const yours = this.throughAccount(chat, page);
+    if (!yours && (one.state !== "open" || at - (this.unsignedAt.get(unsignedKey(chat, page)) ?? Number.NEGATIVE_INFINITY) < UNSIGNED_EVERY_MS)) return null;
+    return { page, yours };
+  }
+
+  /**
    * A chat's pull requests as their forges say them now: the newest from its own branch (where its project has a
    * repository on a forge an account of yours is on), then those you linked. A merged one is as it stays. Kept where it
-   * changed, so the live stream is told no more than that. A linked one that can't be read now is kept as it was and
-   * the rest read still (one read with no token meets a forge's limit sooner): why it couldn't is thrown after, for the
-   * round to say.
+   * changed, so the live stream is told no more than that. A linked one read with no token is read every 15 minutes at
+   * most, never once closed (linkDue). A linked one that can't be read now is kept as it was and the rest read still (one
+   * read with no token meets a forge's limit sooner): why it couldn't is thrown after, for the round to say.
    */
   async refresh(chat: ConversationSummary): Promise<ChatPull[]> {
     const at = this.now();
@@ -128,15 +151,16 @@ export class ChatPullWatch {
     const linked: ChatPull[] = [];
     const failed: unknown[] = [];
     for (const one of had.filter((p) => p.source === "linked")) {
-      const page = one.state === "merged" ? null : pullPage(one.url, accounts);
-      // (Merged, or its account taken away since: kept as it was last said.)
-      if (!page || "why" in page) {
+      const due = this.linkDue(chat, one, at, accounts);
+      if (!due) {
         linked.push(one);
         continue;
       }
+      const { page, yours } = due;
+      if (!yours) this.unsignedAt.set(unsignedKey(chat, page), at);
       let now: ForgePull | null = null;
       try {
-        now = await pullAt(this.deps.fetch, page.account.kind, page.account.url, await this.tokenFor(chat, page), page, page.number);
+        now = await pullAt(this.deps.fetch, page.account.kind, page.account.url, yours ? await this.deps.token(page.account) : null, page, page.number);
       } catch (error) {
         failed.push(error);
       }
@@ -161,6 +185,8 @@ export class ChatPullWatch {
     const forge = FORGE_NAMES[page.account.kind];
     if (!found && token !== null) throw new PullRefusal(404, `${forge} has no pull request #${page.number} in ${page.owner}/${page.name} that your account ${page.account.login} can see`);
     if (!found) throw new PullRefusal(404, `${forge} shows no pull request #${page.number} in ${page.owner}/${page.name} to a read without your account: one is read through it only where its repository is a remote of the chat's project, set from a device that can use your accounts`);
+    // (Read with no token: asked again in 15 minutes, not at the next round.)
+    if (token === null) this.unsignedAt.set(unsignedKey(chat, page), this.now());
     const branch = had.filter((p) => p.source === "branch");
     const linked = had.filter((p) => p.source === "linked" && !samePage(p.url, found.url));
     if (linked.length >= CHAT_LINKED_PULLS_MAX) throw new PullRefusal(409, `a chat links at most ${CHAT_LINKED_PULLS_MAX} pull requests: unlink one first`);
@@ -185,7 +211,8 @@ export class ChatPullWatch {
   /**
    * The chats read again this round, those it can ask about alone (so one it can't never takes another's place): a branch
    * of its own in a project on a forge an account of yours is on, its pull request there not merged; or a link of yours
-   * not merged on such a forge. Active this fortnight, or with one still open; the most recently active first.
+   * on such a forge due this round (linkDue: not merged; one read with no token open, and not asked in the last 15
+   * minutes). Active this fortnight, or with one still open; the most recently active first.
    */
   due(): ConversationSummary[] {
     const at = this.now();
@@ -197,7 +224,7 @@ export class ChatPullWatch {
       const identity = project?.identity && project.withAccount.includes(project.identity.remote) ? project.identity : null;
       const branch = c.pulls?.find((p) => p.source === "branch");
       if (identity?.owner && hosts.has(identity.host) && branch?.state !== "merged") return true;
-      return Boolean(c.pulls?.some((p) => p.source === "linked" && p.state !== "merged" && !("why" in pullPage(p.url, accounts))));
+      return Boolean(c.pulls?.some((p) => this.linkDue(c, p, at, accounts) !== null));
     };
     return this.deps.chats
       .list()

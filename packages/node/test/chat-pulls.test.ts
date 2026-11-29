@@ -26,7 +26,7 @@ const privately = (answer: unknown) => ({ private: answer });
 /** An answer of the forge's own, as it gives it with your token or without one. */
 type Answering = (withToken: boolean) => Response;
 
-function setup(chats: ConversationSummary[], answers: Record<string, unknown>, opts: { accounts?: AccountFacts[]; projects?: ProjectView[]; failing?: boolean } = {}) {
+function setup(chats: ConversationSummary[], answers: Record<string, unknown>, opts: { accounts?: AccountFacts[]; projects?: ProjectView[]; failing?: boolean; now?: () => number } = {}) {
   const byId = new Map(chats.map((c) => [c.id, c]));
   const kept: { id: string; pulls: ChatPull[] }[] = [];
   const asked: string[] = [];
@@ -61,7 +61,7 @@ function setup(chats: ConversationSummary[], answers: Record<string, unknown>, o
     token: async () => TOKEN,
     fetch: fetchFn,
     log: (line) => logs.push(line),
-    now: () => NOW,
+    now: opts.now ?? (() => NOW),
   });
   return { watch, kept, asked, withToken, logs, chat: (id: string) => byId.get(id)! };
 }
@@ -251,20 +251,88 @@ describe("a read with no token meets a forge's limit sooner (GitHub's: 60 an hou
     const theirs: ChatPull = { number: 7, state: "open", url: "https://github.com/wckdboy/site/pull/7", title: "#7", source: "linked", at: 1 };
     const yours: ChatPull = { number: 5, state: "open", url: "https://forge.example/git/wckdboy/invincible/pulls/5", title: "#5", source: "linked", at: 1 };
     const limit: Answering = (withToken) => (withToken ? Response.json(ghPull(7, "fix/x", "open")) : Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } }));
+    let clock = NOW;
     const { watch, chat, kept, logs } = setup([chatOf("c", { worktree: worktree("abcdefghijkl"), pulls: [branch, theirs, yours] })], {
       "forge.example/git/api/v1/repos/wckdboy/invincible/pulls/3": fjPull(3, "invincible/abcdefghijkl", "closed", { merged: true }),
       "api.github.com/repos/wckdboy/site/pulls/7": limit,
       "forge.example/git/api/v1/repos/wckdboy/invincible/pulls/5": fjPull(5, "fix/y", "closed"),
-    });
+    }, { now: () => clock });
     const said = await watch.refresh(chat("c")).catch((e: unknown) => e);
     expect(said).toMatchObject({ status: 503, message: "GitHub limits how often it's read without an account, and this node has reached that for now: it's read again when GitHub lets it" });
     // (Its branch's merged and the other linked one closed, kept; the one refused as it was.)
     expect(kept.at(-1)?.pulls.map((p) => [p.number, p.state])).toEqual([[3, "merged"], [7, "open"], [5, "closed"]]);
+    // (Read again when it's due, 15 and 30 minutes on: refused each time, said once.)
+    clock = NOW + 15 * 60_000;
     await watch.round();
+    clock = NOW + 30 * 60_000;
     await watch.round();
     expect(logs).toEqual(["chat pull requests: 1 not read this round (GitHub limits how often it's read without an account, and this node has reached that for now: it's read again when GitHub lets it)"]);
     // (A token refused is said as that, never as a limit.)
     const refusedToken = setup([chatOf("t", { pulls: [yours] })], { "forge.example/git/api/v1/repos/wckdboy/invincible/pulls/5": (() => Response.json({ message: "token is required" }, { status: 401 })) satisfies Answering });
     expect(await refusedToken.watch.refresh(refusedToken.chat("t")).catch((e: unknown) => e)).toMatchObject({ status: 400, message: expect.stringContaining("Forgejo refused the token") });
+  });
+});
+
+describe("a link read with no token: every 15 minutes at most, never again once closed (the lead's call, 29 November 2026)", () => {
+  test("one outside the chat's project's repositories every 15 minutes, until it's closed or merged; one through your account every round", async () => {
+    let clock = NOW;
+    const theirs: ChatPull = { number: 7, state: "open", url: "https://github.com/wckdboy/site/pull/7", title: "#7", source: "linked", at: 1 };
+    const shut: ChatPull = { number: 8, state: "closed", url: "https://github.com/wckdboy/site/pull/8", title: "#8", source: "linked", at: 1 };
+    const yours: ChatPull = { number: 5, state: "open", url: "https://forge.example/git/wckdboy/invincible/pulls/5", title: "#5", source: "linked", at: 1 };
+    let seven: "open" | "closed" = "open";
+    const { watch, asked, withToken } = setup([chatOf("c", { pulls: [theirs, shut, yours] })], {
+      "api.github.com/repos/wckdboy/site/pulls/7": (() => Response.json(ghPull(7, "fix/x", seven))) satisfies Answering,
+      "api.github.com/repos/wckdboy/site/pulls/8": ghPull(8, "fix/y", "open"),
+      "forge.example/git/api/v1/repos/wckdboy/invincible/pulls/5": fjPull(5, "fix/z", "open"),
+    }, { now: () => clock });
+    /** A round at `minutes` on: the pull requests it asked for, each by its number, and whether with no token. */
+    const round = async (minutes: number): Promise<string[]> => {
+      clock = NOW + minutes * 60_000;
+      const from = asked.length;
+      await watch.round();
+      return asked.slice(from).map((one, i) => `#${one.split("/pulls/")[1]}${withToken[from + i] ? "" : " with no token"}`);
+    };
+    expect(await round(0)).toEqual(["#7 with no token", "#5"]);
+    expect(await round(3)).toEqual(["#5"]);
+    expect(await round(12)).toEqual(["#5"]);
+    seven = "closed";
+    expect(await round(15)).toEqual(["#7 with no token", "#5"]);
+    // (Closed now: never read again. Nor #8, closed as it was linked, whatever its forge would say.)
+    expect(await round(30)).toEqual(["#5"]);
+    expect(await round(45)).toEqual(["#5"]);
+  });
+
+  test("a chat whose every link is read with no token is due only when one is: open, and not asked in the last 15 minutes, a link's own read too", async () => {
+    let clock = NOW;
+    const theirs: ChatPull = { number: 7, state: "open", url: "https://github.com/wckdboy/site/pull/7", title: "#7", source: "linked", at: 1 };
+    const shut: ChatPull = { ...theirs, number: 8, state: "closed", url: "https://github.com/wckdboy/site/pull/8" };
+    const { watch, chat } = setup([chatOf("c", { pulls: [theirs] }), chatOf("s", { pulls: [shut] }), chatOf("n")], {
+      "api.github.com/repos/wckdboy/site/pulls/7": ghPull(7, "fix/x", "open"),
+      "api.github.com/repos/wckdboy/site/pulls/9": { ...ghPull(9, "fix/y", "open"), html_url: "https://github.com/wckdboy/site/pull/9" },
+    }, { now: () => clock });
+    expect(watch.due().map((c) => c.id)).toEqual(["c"]);
+    await watch.round();
+    await watch.link(chat("n"), "https://github.com/wckdboy/site/pull/9");
+    clock = NOW + 3 * 60_000;
+    expect(watch.due()).toEqual([]);
+    clock = NOW + 15 * 60_000;
+    expect(watch.due().map((c) => c.id).sort()).toEqual(["c", "n"]);
+  });
+
+  test("MEASURE: an hour of rounds every 3 minutes with 3, 10 and 14 open links read with no token: each read 4 times, all under GitHub's 60", async () => {
+    const hour: Record<number, number> = {};
+    for (const links of [3, 10, 14]) {
+      let clock = NOW;
+      const chats = Array.from({ length: links }, (_, i) => chatOf(`c${i}`, { pulls: [{ number: 100 + i, state: "open", url: `https://github.com/wckdboy/site/pull/${100 + i}`, title: "", source: "linked", at: 1 }] }));
+      const answers = Object.fromEntries(chats.map((_, i) => [`api.github.com/repos/wckdboy/site/pulls/${100 + i}`, ghPull(100 + i, "fix/x", "open")]));
+      const { watch, withToken } = setup(chats, answers, { now: () => clock });
+      for (let minute = 0; minute < 60; minute += 3) {
+        clock = NOW + minute * 60_000;
+        await watch.round();
+      }
+      hour[links] = withToken.filter((yes) => !yes).length;
+    }
+    // (Every round, as before: 60, 200 and 280.)
+    expect(hour).toEqual({ 3: 12, 10: 40, 14: 56 });
   });
 });

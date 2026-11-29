@@ -903,9 +903,11 @@ a log, an agent's VM or a model.
   answer can send a chip elsewhere; a title is text, never markup. A chat links ten at most. A branch's is read through
   your account only where the project's remote was set by one who may use your accounts (below).
 - **Residual risk: a read with no token meets a forge's limit sooner.** GitHub answers 60 an hour from one address to
-  reads without an account. Each open link outside the project's repositories is read every 3 minutes, so three such
-  links reach it within the hour: those wait until GitHub lets them again, said once in the node's log, and the
-  chat's others are read and kept still (`chat-pulls.test.ts`).
+  reads without an account. A link outside the project's repositories is read every 15 minutes at most, and never again
+  once closed or merged: 4 reads an hour each, so fourteen open ones stay under it. Measured over an hour of rounds
+  every 3 minutes, 3, 10 and 14 such links were read 12, 40 and 56 times (at every round, as before: 60, 200 and 280).
+  Past that, those wait until GitHub lets them again, said once in the node's log, and the chat's others are read and
+  kept still (`chat-pulls.test.ts`).
 - **Residual risk: a token is as wide as its scopes.** GitHub's classic `repo` reaches every private repository you can;
   a fine-grained token, or the App, can be held to the repositories you choose. A Forgejo token's scopes are the forge's
   word. Each token is sent to its forge over TLS, and the node trusts its certificate as the system does.
