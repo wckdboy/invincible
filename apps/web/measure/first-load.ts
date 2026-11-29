@@ -30,7 +30,8 @@ import { spawned } from "../../../bench/spawned.ts";
  *                   timeline) opened as a returning visit opens it, on each profile (both, and a tablet's and a phone's
  *                   under a notch: below), watched from its first frame
  *                   until 3 s after it is usable; every layout shift is summed (the place's
- *                   cumulative layout shift), with what moved. --shift-runs n opens each that many times (default 3).
+ *                   cumulative layout shift), with what moved. --shift-runs n opens each that many times (default 3);
+ *                   --shift-profiles a,b watches on those profiles alone (laptop, phone, tablet, notched; default all).
  *     --places a,b  only these places (their names as the report gives them: overview, agent, sheet-add-key…), for
  *                   --shots and --shifts
  *     --hold <path>=<ms>  every request to that path (as /api/away) held that long before it goes, by the page or its
@@ -99,6 +100,8 @@ const GALLERY = flag("gallery");
 const SHIFTS = process.argv.includes("--shifts");
 const SHIFT_RUNS = Math.max(1, Number(flag("shift-runs") ?? 3));
 const ONLY = flag("places")?.split(",").map((name) => name.trim());
+/** --shift-profiles a,b: the profiles shifts are watched on (default every one). */
+const SHIFT_PROFILES = flag("shift-profiles")?.split(",").map((name) => name.trim());
 /** --hold <path>=<ms>: requests to a path held that long before they go (CDP's Fetch, on the page and its workers). */
 const HOLD = ((given) => (given && /^\/\S+=\d+$/.test(given) ? { path: given.slice(0, given.lastIndexOf("=")), ms: Number(given.slice(given.lastIndexOf("=") + 1)) } : null))(flag("hold"));
 if (flag("hold") && !HOLD) throw new Error("--hold: a path and how long, as /api/away=1500");
@@ -1367,7 +1370,9 @@ try {
   ].filter((place) => wanted(place.name));
   // Settings' groups that read the node, each at its own address (the lead's ask of 29 November 2026: every route Settings
   // reads held in turn): watched only when --places names them, so the scorecard's places stay what they are.
-  for (const group of ["projects", "accounts", "environments", "notifications"]) if (ONLY?.includes(`settings-${group}`)) shiftPlaces.push({ name: `settings-${group}`, hash: `#/settings/${group}` });
+  for (const group of ["projects", "accounts", "environments", "keys", "providers", "permissions", "notifications", "appearance", "device", "about"]) {
+    if (ONLY?.includes(`settings-${group}`)) shiftPlaces.push({ name: `settings-${group}`, hash: `#/settings/${group}` });
+  }
   interface Shifted {
     /** The place's score on each load. */
     scores: number[];
@@ -1377,7 +1382,7 @@ try {
     moved: { what: string; score: number }[];
   }
   const shifted: Record<string, Partial<Record<Profile, Shifted>>> = {};
-  for (const name of SHIFTS ? (Object.keys(PROFILES) as Profile[]) : []) {
+  for (const name of SHIFTS ? (Object.keys(PROFILES) as Profile[]).filter((profile) => !SHIFT_PROFILES || SHIFT_PROFILES.includes(profile)) : []) {
     await setProfile(name);
     await open("#/team", false);
     for (const place of shiftPlaces) {
