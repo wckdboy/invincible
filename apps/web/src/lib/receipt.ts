@@ -15,7 +15,7 @@ import { moneyWords } from "./usage.ts";
 export interface ReceiptRow {
   label: string;
   value: string;
-  /** A technical fact (a cost, a repository, a status line): the mono face. */
+  /** A machine value (a repository, a machine's status line): the mono face (DESIGN.md, Type). */
   tech: boolean;
 }
 
@@ -73,7 +73,8 @@ export function shipReceipt(task: Pick<TeamTask, "title" | "shipped" | "status" 
     rows: [
       { label: "Work", value: `${agent}'s`, tech: false },
       ...(proof ? [{ label: "Proof", value: proof, tech: false }] : []),
-      ...(cost ? [{ label: "Cost", value: cost, tech: true }] : []),
+      // (Money and a time: the sans, with tabular figures. Its repository is the machine value here.)
+      ...(cost ? [{ label: "Cost", value: cost, tech: false }] : []),
       ...(repo ? [{ label: "Where", value: repo, tech: true }] : []),
     ],
     link: { url: shipped.url, text: pull ? "Open pull request" : "Open its branch" },

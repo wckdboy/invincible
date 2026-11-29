@@ -21,7 +21,8 @@ describe("a receipt: what was done, by whom, with what proof and at what cost, i
       rows: [
         { label: "Work", value: "Ada's", tech: false },
         { label: "Proof", value: "Proven · 1 of 1 gate passed", tech: false },
-        { label: "Cost", value: "$0.0060 of $3.00 · 6m 12s", tech: true },
+        // (Money and a time in the sans, with tabular figures: mono is for machine values alone, its repository here.)
+        { label: "Cost", value: "$0.0060 of $3.00 · 6m 12s", tech: false },
         { label: "Where", value: "acme/polykrom", tech: true },
       ],
       link: { url: "https://github.com/acme/polykrom/pull/128", text: "Open pull request" },

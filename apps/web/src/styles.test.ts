@@ -239,3 +239,18 @@ describe("a run's timeline on a narrow screen", () => {
     expect(flat).toMatch(/@container \(max-width: 440px\) \{ \.rt-tick:not\(\[data-at="0"\]\):not\(\[data-at="1"\]\) \{ display: none; \} \}/);
   });
 });
+
+describe("type: mono for machine values alone (DESIGN.md, Type)", () => {
+  test("an eyebrow is in the sans, capitals tracked as the palette's group labels are, never the mono face", () => {
+    const flat = css.replace(/\/\*[^]*?\*\//g, "").replace(/\s+/g, " ");
+    const eyebrow = /\.eyebrow \{([^}]*)\}/.exec(flat)![1]!;
+    expect(eyebrow).toContain("var(--font-sans)");
+    expect(eyebrow).not.toContain("--font-mono");
+    expect(eyebrow).toContain("text-transform: uppercase");
+    expect(flat).toMatch(/--track-eyebrow: 0\.06em;/);
+    // A desk's sidebar's section heads are eyebrows: the sans, as above.
+    expect(/\.desk-heading > a \{([^}]*)\}/.exec(flat)![1]!).not.toContain("--font-mono");
+    // A check's result word (PASSED, FAILED) is a word, not a machine value: the sans too.
+    expect(/\.ps-word \{([^}]*)\}/.exec(flat)![1]!).not.toContain("--font-mono");
+  });
+});

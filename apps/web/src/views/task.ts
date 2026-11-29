@@ -698,13 +698,13 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
         { class: "ps-head" },
         h("p", { class: "eyebrow" }, "Proof"),
         h("h3", { class: "ps-title" }, s.passed !== null ? h("span", { class: "ps-mark", "aria-hidden": "true" }, icon(s.passed ? "check" : "x", { size: 12 })) : null, h("span", {}, s.headline)),
-        h("p", { class: "ps-line" }, s.line, s.where ? h("span", { class: "tech" }, ` · on ${s.where}`) : null),
+        h("p", { class: "ps-line" }, s.line, s.where ? [" · on ", h("span", { class: "tech" }, s.where)] : null),
         s.by ? h("p", { class: "ps-by" }, s.by[0]!.toUpperCase() + s.by.slice(1) + (/[.!?”]$/.test(s.by) ? "" : ".")) : null,
         h(
           "div",
           { class: "ps-meter", role: "img", "aria-label": `${s.done} of ${s.of} checks passed` },
           h("span", { class: "ps-segs" }, ...s.segments.map((state) => h("span", { class: "ps-seg", "data-state": state }))),
-          h("span", { class: "tech ps-count" }, `${s.done} / ${s.of}`),
+          h("span", { class: "tnum ps-count" }, `${s.done} / ${s.of}`),
         ),
       ),
       h(
@@ -719,7 +719,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
               "span",
               { class: "ps-check-text" },
               check.kind === "gate" ? h("code", { class: "ps-check-title" }, check.title) : h("span", { class: "ps-check-title" }, check.title),
-              check.facts ? h("span", { class: check.kind === "gate" ? "tech ps-check-facts" : "ps-check-said" }, check.facts) : null,
+              check.facts ? h("span", { class: check.kind === "gate" ? "tnum ps-check-facts" : "ps-check-said" }, check.facts) : null,
             ),
             h("span", { class: "ps-word" }, check.word),
           ),
@@ -731,21 +731,21 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
         ? h(
             "div",
             { class: "ps-files" },
-            h("p", { class: "eyebrow ps-files-head" }, h("span", {}, "Changed files"), s.files.added !== null ? h("span", { class: "tech" }, h("span", { class: "tok-added-text" }, `+${s.files.added}`), " ", h("span", { class: "tok-removed-text" }, `−${s.files.removed}`)) : h("span", { class: "tech" }, `${s.files.files}`)),
+            h("p", { class: "eyebrow ps-files-head" }, h("span", {}, "Changed files"), s.files.added !== null ? h("span", { class: "tnum" }, h("span", { class: "tok-added-text" }, `+${s.files.added}`), " ", h("span", { class: "tok-removed-text" }, `−${s.files.removed}`)) : h("span", { class: "tnum" }, `${s.files.files}`)),
             ...shown.map((file) =>
               h(
                 "div",
                 { class: "ps-file" },
                 icon("file", { size: 13 }),
                 h("span", { class: "tech ps-path ellipsis", title: file.path }, file.path),
-                file.added === null ? h("span", { class: "tech" }, "binary") : h("span", { class: "tech" }, file.added ? h("span", { class: "tok-added-text" }, `+${file.added}`) : null, file.added && file.removed ? " " : null, file.removed ? h("span", { class: "tok-removed-text" }, `−${file.removed}`) : null),
+                file.added === null ? h("span", {}, "binary") : h("span", { class: "tnum" }, file.added ? h("span", { class: "tok-added-text" }, `+${file.added}`) : null, file.added && file.removed ? " " : null, file.removed ? h("span", { class: "tok-removed-text" }, `−${file.removed}`) : null),
               ),
             ),
             changes && changes.files.length > shown.length ? h("p", { class: "ps-more" }, `and ${changes.files.length - shown.length} more`) : !changes ? h("p", { class: "ps-more" }, `${s.files.files} file${s.files.files === 1 ? "" : "s"} kept`) : null,
             open ? h("button", { type: "button", class: "btn ps-inspect", onclick: open }, h("span", {}, "Inspect diff"), icon("chevron-right", { size: 14 })) : null,
           )
         : null,
-      cost || next ? h("div", { class: "ps-foot" }, cost ? h("p", { class: "tech ps-cost" }, cost) : null, next ? h("div", { class: "ps-next" }, next) : null) : null,
+      cost || next ? h("div", { class: "ps-foot" }, cost ? h("p", { class: "tnum ps-cost" }, cost) : null, next ? h("div", { class: "ps-next" }, next) : null) : null,
     );
   }
 
@@ -792,7 +792,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
       replace(
         thread,
         // Who gave it, and how; then the brief itself.
-        h("p", { class: "thread-dispatch" }, task.givenBy === "primary" || task.proposedBy === "primary" ? orb({ size: 18 }) : icon(task.proposedBy ? "lightbulb" : "layers", { size: 15 }), h("span", {}, dispatchWords(task, n.name, proposer), h("span", { class: "subtle" }, " · "), h("time", { class: "subtle tech", datetime: new Date(task.createdAt).toISOString(), title: new Date(task.createdAt).toLocaleString() }, relativeTime(task.createdAt)))),
+        h("p", { class: "thread-dispatch" }, task.givenBy === "primary" || task.proposedBy === "primary" ? orb({ size: 18 }) : icon(task.proposedBy ? "lightbulb" : "layers", { size: 15 }), h("span", {}, dispatchWords(task, n.name, proposer), h("span", { class: "subtle" }, " · "), h("time", { class: "subtle", datetime: new Date(task.createdAt).toISOString(), title: new Date(task.createdAt).toLocaleString() }, relativeTime(task.createdAt)))),
         h("section", { class: "thread-brief", "aria-label": "The brief" }, h("p", { class: "pre-wrap" }, task.goal)),
         facts.length ? h("p", { class: "thread-facts subtle" }, facts.join(" · ")) : null,
         dependents.length ? h("p", { class: "thread-facts subtle" }, `${dependents.map((other) => `“${other.title}”`).join(", ")} ${dependents.length === 1 ? "waits" : "wait"} on it.`) : null,
@@ -861,7 +861,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     liveLine.hidden = !step;
     clearInterval(liveTick);
     if (!step) return;
-    const since = h("span", { class: "tech subtle" }, clock(Date.now() - step.since));
+    const since = h("span", { class: "tnum subtle" }, clock(Date.now() - step.since));
     replace(
       liveLine,
       dot("work"),
@@ -915,8 +915,8 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
           fileCount !== null ? `Changes · ${fileCount} file${fileCount === 1 ? "" : "s"}` : h("span", { class: "subtle" }, task.status === "running" ? "Changes as it works" : "No changes kept"),
           added !== null && fileCount
             ? n.agent && ctx.can("sandbox")
-              ? h("button", { type: "button", class: "link-button tech", onclick: () => openWorkspace(ctx, { id: task.assignee, name: n.name }, "changes", task.id) }, h("span", { "data-tone": "ok", class: "toned" }, `+${added}`), " ", h("span", { "data-tone": "failed", class: "toned" }, `−${removed}`), icon("chevron-right", { size: 12 }))
-              : h("span", { class: "tech" }, `+${added} −${removed}`)
+              ? h("button", { type: "button", class: "link-button tnum", onclick: () => openWorkspace(ctx, { id: task.assignee, name: n.name }, "changes", task.id) }, h("span", { "data-tone": "ok", class: "toned" }, `+${added}`), " ", h("span", { "data-tone": "failed", class: "toned" }, `−${removed}`), icon("chevron-right", { size: 12 }))
+              : h("span", { class: "tnum" }, `+${added} −${removed}`)
             : null,
         ),
       ),
@@ -925,7 +925,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
       h(
         "div",
         { class: "td-sec" },
-        h("div", { class: "td-label" }, h("span", { class: "eyebrow" }, "This task"), ((cost) => h("span", { class: cost ? "tech" : null }, cost || (prices || !task.record ? "no budget" : "")))(prices || !task.record ? costWords(task, prices ?? {}) : "")),
+        h("div", { class: "td-label" }, h("span", { class: "eyebrow" }, "This task"), ((cost) => h("span", { class: "tnum" }, cost || (prices || !task.record ? "no budget" : "")))(prices || !task.record ? costWords(task, prices ?? {}) : "")),
         ...dependents.map((other) => kv(agentFace({ id: other.assignee, profile: n.snapshot.agents.find((person) => person.id === other.assignee)?.avatar, size: 16 }), `“${other.title}” waits on it`, other.status, `“${other.title}” waits on it`)),
         kv("external", shipWords, task.shipped ? h("a", { href: task.shipped.url, target: "_blank", rel: "noopener noreferrer" }, "Open") : null),
       ),

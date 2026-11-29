@@ -42912,7 +42912,7 @@
             {
               "label": "Cost",
               "value": "$0.0060 of $3.00 · 6m 12s",
-              "tech": true
+              "tech": false
             },
             {
               "label": "Where",
@@ -43105,7 +43105,7 @@
             {
               "label": "Cost",
               "value": "not counted yet · budget $3.00 · 6m 12s",
-              "tech": true
+              "tech": false
             },
             {
               "label": "Where",
@@ -43191,7 +43191,7 @@
             {
               "label": "Cost",
               "value": "no price yet · budget $3.00 · 6m 12s",
-              "tech": true
+              "tech": false
             },
             {
               "label": "Where",
@@ -43283,7 +43283,7 @@
             {
               "label": "Cost",
               "value": "$0.0060 of $3.00 · 6m 12s",
-              "tech": true
+              "tech": false
             },
             {
               "label": "Where",
@@ -43375,7 +43375,7 @@
             {
               "label": "Cost",
               "value": "$0.0060 of $3.00 · 6m 12s",
-              "tech": true
+              "tech": false
             },
             {
               "label": "Where",

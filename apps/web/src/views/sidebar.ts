@@ -219,7 +219,8 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
     const online = fleet ? nodes.filter((device) => device.id === fleet.self || fleet.peers.find((peer) => peer.device === device.id)?.online).length : 0;
     const self = ctx.whoami.nodeName || ctx.whoami.fleetName || "This node";
     const tone = !fleet ? null : online === nodes.length ? "ok" : online === 0 ? "danger" : "warn";
-    replace(machine, dot(tone), h("span", { class: "ellipsis tech" }, fleet && nodes.length > 1 ? `${self} · ${online}/${nodes.length}` : self));
+    // (Its name is a machine value, in mono; how many are online a count, in the sans: DESIGN.md, Type.)
+    replace(machine, dot(tone), h("span", { class: "ellipsis" }, h("span", { class: "tech" }, self), fleet && nodes.length > 1 ? h("span", { class: "tnum" }, ` · ${online}/${nodes.length}`) : null));
     machine.setAttribute("aria-label", fleet ? `${self}: ${online} of ${nodes.length} machines online` : self);
   };
   // (A desk's foot: the work, settings, everything else and the machine. A list's: Everything else is its last row, and

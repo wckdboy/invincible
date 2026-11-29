@@ -811,12 +811,12 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     const current = turn.steps.at(-1);
     // An answer that was stopped, or that a message of yours cut, says so on its one line (not only inside).
     const cut = turn.status === "stopped" ? (current?.text ?? "Stopped") : turn.status === "steered" ? "Steered here" : null;
-    // Its model and how long it took are technical facts (DESIGN.md, Type): the mono face, a size down.
+    // The model that answered is a machine value (DESIGN.md, Type): the mono face. How long it took is a duration: the sans.
     const parts: { text: string; tech?: boolean }[] = [
       cut ? { text: cut } : null,
       turn.as ? { text: turn.as } : null,
       turn.model ? { text: turn.model, tech: true } : null,
-      turn.endedAt ? { text: duration(turn.endedAt - turn.startedAt), tech: true } : null,
+      turn.endedAt ? { text: duration(turn.endedAt - turn.startedAt) } : null,
       toolCount(turn) ? { text: `${toolCount(turn)} tool${toolCount(turn) > 1 ? "s" : ""}` } : null,
       turn.fallbacks ? { text: `${turn.fallbacks} fallback${turn.fallbacks > 1 ? "s" : ""}` } : null,
     ].filter((part): part is { text: string; tech?: boolean } => part !== null);
@@ -893,7 +893,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
                     { class: "given-row", href: hashOf("task", { task: row.id }), "data-tone": row.tone, title: `${row.name}'s task` },
                     agentFace({ id: row.assignee, profile: row.avatar, size: 24 }),
                     h("span", { class: "given-text" }, h("strong", { class: "given-name" }, row.name), h("span", { class: "given-line" }, row.verdict ? h("span", { class: "given-verdict" }, `${row.verdict} · `) : null, row.line)),
-                    row.end || row.pr ? h("span", { class: "tech given-end" }, [row.pr, row.end].filter(Boolean).join(" · ")) : null,
+                    row.end || row.pr ? h("span", { class: "tnum given-end" }, [row.pr, row.end].filter(Boolean).join(" · ")) : null,
                   )
                 : h("a", { class: "given-row", href: hashOf("task", { task: ids[i]! }), "aria-busy": "true", "aria-label": "A task it gave, being read" }, h("span", { class: "given-face-wait", "aria-hidden": "true" }), h("span", { class: "given-text" }, h("span", { class: "skeleton sk-line given-wait" }))),
             ),
@@ -907,7 +907,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     const timeline = () => runTimeline(ids, ctx.live.team.value ?? { tasks: [], agents: [] }, Date.now());
     const draw = () => runTimelineView(timeline(), { headed: false });
     // (Its fold says what it is and how long the run took: the timeline under it doesn't say them again.)
-    const fold = h("details", { class: "given-more", open }, h("summary", { "data-key": `timeline:${ids[0] ?? ""}` }, icon("chevron-right", { size: 14, class: "chev" }), h("span", { class: "grow" }, "Run timeline"), h("span", { class: "tech" }, timeline().span)), open ? draw() : null);
+    const fold = h("details", { class: "given-more", open }, h("summary", { "data-key": `timeline:${ids[0] ?? ""}` }, icon("chevron-right", { size: 14, class: "chev" }), h("span", { class: "grow" }, "Run timeline"), h("span", { class: "tnum" }, timeline().span)), open ? draw() : null);
     fold.addEventListener("toggle", () => {
       host.dataset.timeline = fold.open ? "open" : "";
       if (fold.open && fold.childElementCount === 1) fold.append(draw());
