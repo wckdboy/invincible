@@ -255,7 +255,9 @@ if (doing("change") || doing("deadlink")) {
 if (doing("scroll")) {
   const fleet = (await (await post("/__dev/agents?count=20")).json()) as { count: number; rooms: number };
   await adb("shell", "am", "force-stop", PKG);
-  await adb("shell", "am", "start", "-n", ACTIVITY);
+  // (From its first frame drawn, -W: a cold start can take longer than the wait, 4.8 s with the Mac's load at 11 on 29
+  // November 2026, and the frames counted would then be the launch's.)
+  await adb("shell", "am", "start", "-W", "-n", ACTIVITY);
   await sleep(4000);
   await adb("shell", "dumpsys", "gfxinfo", PKG, "reset");
   for (let i = 0; i < 8; i++) {
