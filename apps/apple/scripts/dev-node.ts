@@ -41,7 +41,8 @@ import { spawned } from "../../../bench/spawned.ts";
  *   POST /__dev/loop               a loop drafted for you, woken by a webhook (adding it says the webhook's secret, this
  *                                  once): { draft }
  *   POST /__dev/agents?count=N     agents added, named by their jobs, until the fleet has N (up to twenty), for a form
- *                                  that lists them all (Android's New room, held with twelve): { count }
+ *                                  or a list that shows them all (Android's New room with twelve, its list scrolled with
+ *                                  twenty): { count, rooms } (rooms: those of more than one agent, each a row of the list)
  *   GET  /__dev/tasks              the fixture's tasks by what they show: { working, failed, proven } (proven: --heavy's)
  *   GET  /__dev/approvals          the approvals held for you (the release bot's outward posts), oldest first: { ids }
  *   GET  /__dev/chats              --heavy's kept chats with the primary: { long: [ids], shown } (long: its three of
@@ -697,7 +698,8 @@ const front = Bun.serve({
       }
       if (control === "agents" && req.method === "POST") {
         const want = Math.min(20, Math.max(0, Math.floor(Number(url.searchParams.get("count") ?? 0)) || 0));
-        const have = new Set(((await admin("team")).agents as { id: string }[]).map((agent) => agent.id));
+        const team = (await admin("team")) as { agents: { id: string }[]; rooms: { direct?: boolean }[] };
+        const have = new Set(team.agents.map((agent) => agent.id));
         const jobs = [
           ["analyst", "Analyst", "Reads the numbers behind each release and says what moved."],
           ["auditor", "Auditor", "Checks what the others ship against the rules it was given."],
@@ -716,7 +718,7 @@ const front = Bun.serve({
           await admin("saveAgent", { id, name, role: "planner", instructions });
           have.add(id);
         }
-        return Response.json({ count: have.size });
+        return Response.json({ count: have.size, rooms: team.rooms.filter((room) => !room.direct).length });
       }
       if (control === "loop" && req.method === "POST") {
         const { draft } = (await admin("draftLoop", { name: `standup-${++loops}`, schedule: "0 9 * * 1-5", tz: "UTC", task: { kind: "tell", text: "Stand up: what moved yesterday, what's next" }, wakes: [{ kind: "webhook" }], label: "Morning stand-up", why: "You asked for a nudge each weekday morning." })) as { draft: { id: string } };

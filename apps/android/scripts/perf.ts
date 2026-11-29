@@ -18,8 +18,8 @@
  *     mark in the log (PerfProbe: debuggable builds only), three times;
  *   - a dead link: the front a black hole (/__dev/blackhole) until the app says it can't reach its node, then back, three
  *     times, each after the link has been up half a minute (one cut sooner backs off, by the shared rule);
- *   - the work scrolled: dumpsys gfxinfo's janky frames over eight swipes down and up on Work (opened from the roster's
- *     foot, as a person does: the app opens on the primary's conversation, whose fresh chat is too short to scroll);
+ *   - the list scrolled: dumpsys gfxinfo's janky frames over eight swipes down and up on the app's first screen, the list
+ *     (a phone's whole screen), with twenty agents on the node beside the fleet's rooms: more rows than it holds;
  *   - the list's search and + within reach: on the app's first screen, the list (a phone's whole screen, a tablet's
  *     sidebar), each found by its words in the accessibility tree, its top in the screen's bottom quarter (the owner's
  *     word of 28 November 2026: at the list's bottom right, within a thumb's reach); how many aren't, or aren't there;
@@ -238,28 +238,14 @@ if (doing("change") || doing("deadlink")) {
   log.stop();
 }
 
-// The work scrolled: Work opened from the roster's foot (the roster's button, then its row), each found by its words in
-// the screen's accessibility tree, as a person finds them.
+// The list scrolled, the app's first screen and where a person scrolls most: its rows your agent's, twenty agents' (added
+// to the busy fleet's by /__dev/agents) and the rooms', more than the screen holds. (The work's page, which this scrolled
+// until 29 November 2026, went with the list as home.)
 if (doing("scroll")) {
+  const fleet = (await (await post("/__dev/agents?count=20")).json()) as { count: number; rooms: number };
+  await adb("shell", "am", "force-stop", PKG);
   await adb("shell", "am", "start", "-n", ACTIVITY);
-  await sleep(3000);
-  // (The tree is read again a few times while the screen settles; one other reader of it, such as a device panel's helper,
-  // holds it from this one.)
-  for (const label of ["Your agents", "Work"]) {
-    let bounds: RegExpExecArray | null = null;
-    for (let tries = 0; !bounds && tries < 5; tries++) {
-      if (tries) await sleep(1000);
-      const tree = await adb("exec-out", "uiautomator", "dump", "/dev/tty");
-      // (A label may go on: "Your agents: 9 need you" while something needs you.)
-      const said = new RegExp(`(?:content-desc|text)="${label}(?:"|[:,] )`);
-      const node = [...tree.matchAll(/<node [^>]*>/g)].map((m) => m[0]).find((n) => said.test(n));
-      bounds = node ? /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node) : null;
-    }
-    if (!bounds) throw new Error(`nothing to press on the screen: ${label} (is another reader of its accessibility tree open?)`);
-    const [x1, y1, x2, y2] = bounds.slice(1).map(Number);
-    await adb("shell", "input", "tap", String(Math.round((x1! + x2!) / 2)), String(Math.round((y1! + y2!) / 2)));
-    await sleep(1500);
-  }
+  await sleep(4000);
   await adb("shell", "dumpsys", "gfxinfo", PKG, "reset");
   for (let i = 0; i < 8; i++) {
     await adb("shell", "input", "swipe", "540", "1800", "540", "500", "250");
@@ -269,7 +255,7 @@ if (doing("scroll")) {
   }
   const info = await adb("shell", "dumpsys", "gfxinfo", PKG);
   const janky = Number(/Janky frames: \d+ \(([\d.]+)%\)/.exec(info)?.[1] ?? NaN);
-  results.scrollJankyPercent = { janky, p50: /50th percentile: (\d+)ms/.exec(info)?.[1], p90: /90th percentile: (\d+)ms/.exec(info)?.[1] };
+  results.scrollJankyPercent = { janky, p50: /50th percentile: (\d+)ms/.exec(info)?.[1], p90: /90th percentile: (\d+)ms/.exec(info)?.[1], rows: 1 + fleet.count + fleet.rooms };
   save();
   checks.push(["scrollJankyPercent", janky, budgets.scrollJankyTargetPercent as number]);
 }
