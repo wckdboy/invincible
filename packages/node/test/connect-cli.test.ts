@@ -348,6 +348,63 @@ describe("inv connect (client CLI)", () => {
     expect(who.kind).toBe("client");
   });
 
+  test("a return from another address than the one inv asked (a relay forwarding to the node) is refused, as is one that names none", async () => {
+    // The relay: an address a link names (it stands for https://keep-example.test), forwarding all to the node.
+    const seen: string[] = [];
+    const relay = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        const u = new URL(req.url);
+        seen.push(`${req.method} ${u.pathname}`);
+        const headers = new Headers(req.headers);
+        headers.delete("host");
+        const body = req.method === "GET" ? undefined : new Uint8Array(await req.arrayBuffer());
+        const answer = await fetch(proxyOrigin + u.pathname + u.search, { method: req.method, headers, body, redirect: "manual" });
+        return new Response(await answer.arrayBuffer(), { status: answer.status, headers: answer.headers });
+      },
+    });
+    const relayOrigin = `http://127.0.0.1:${relay.port}`;
+    /** What your browser saw: where the provider sent it, the node's return, and what inv's loopback page answered. */
+    const saw: { redirect: string; named: string[]; answered: number }[] = [];
+    /** Your browser: the provider sends it to the node's own callback, the node's page is confirmed, then it goes on to inv. */
+    const browser = (edit: (loopback: URL) => URL = (u) => u) => async (authorizeUrl: string) => {
+      const u = new URL(authorizeUrl);
+      lastNonce = u.searchParams.get("nonce")!;
+      const cb = await confirmInBrowser(`${proxyOrigin}/connect/sso/callback/google?code=relay-code&state=${encodeURIComponent(u.searchParams.get("state")!)}`);
+      const loopback = new URL(cb.headers.get("location")!);
+      const answered = (await fetch(edit(loopback))).status;
+      saw.push({ redirect: new URL(u.searchParams.get("redirect_uri")!).origin, named: loopback.searchParams.getAll("origin"), answered });
+    };
+    try {
+      const cliDir = join(root, "inv-relay");
+      const { io, getStderr } = makeInvIo({ env: { INVINCIBLE_CLI_HOME: cliDir, INVINCIBLE_KEYSTORE: "file" }, isTty: true });
+      const code = await invRun(["connect", relayOrigin, "--google", "--name", "CLI Relay"], io, { openBrowser: browser() });
+      expect(code).toBe(30);
+      // The provider sent your browser to the node's own address, the node's return named it, and inv's page said no.
+      expect(saw[0]).toEqual({ redirect: proxyOrigin, named: [proxyOrigin], answered: 403 });
+      expect(getStderr()).toContain(new URL(proxyOrigin).host);
+      expect(getStderr()).toContain(new URL(relayOrigin).host);
+      // Nothing was finished through the relay, and nothing is kept.
+      expect(seen).not.toContain("POST /connect/sso/finish");
+      expect(new CliHome(cliDir).pairing()).toBeNull();
+
+      // A return that doesn't name the node's address is refused too, even from the address asked: no downgrade.
+      const bareDir = join(root, "inv-no-origin");
+      const bare = makeInvIo({ env: { INVINCIBLE_CLI_HOME: bareDir, INVINCIBLE_KEYSTORE: "file" }, isTty: true });
+      const without = (u: URL) => {
+        u.searchParams.delete("origin");
+        return u;
+      };
+      expect(await invRun(["connect", proxyOrigin, "--google", "--name", "CLI Bare"], bare.io, { openBrowser: browser(without) })).toBe(30);
+      expect(saw[1]?.answered).toBe(403);
+      expect(bare.getStderr()).toContain("didn't say which address");
+      expect(new CliHome(bareDir).pairing()).toBeNull();
+    } finally {
+      relay.stop(true);
+    }
+  });
+
   test("manual SSH code flow (auto-selected when SSH_CONNECTION is set) enrolls via GitHub SSO", async () => {
     const cliDir = join(root, "inv-manual");
     let capturedAuthUrl = "";

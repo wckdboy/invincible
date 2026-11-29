@@ -1034,15 +1034,22 @@ export class SsoService {
     return { tx: matched, pkceVerifier, ...(oidcNonce !== undefined ? { oidcNonce } : {}), redirectUri };
   }
 
+  /**
+   * The answer's way back. An app's and inv's name this node's own public address (`&origin=`): this page is served by
+   * the node itself, to a browser that came here from the provider's redirect_uri (or, for Cloudflare, through this
+   * host's own Access edge), so a relay a link named, which the app or inv asked instead, can't rewrite it; and they take
+   * the answer only where it names the address they asked (docs/SECURITY.md, "a relay"). The web's lands on this origin.
+   */
   private async callbackOutcome(tx: SsoTx, result: { ok: true; ticket: string } | { ok: false; error: SsoCallbackErrorCode }, status: 302 | 303 = 302): Promise<Response> {
     const { origin } = await this.opts.getOrigin();
+    const at = origin ? `&origin=${encodeURIComponent(origin)}` : "";
     if (!result.ok) {
       this.txs.delete(tx.tx);
       if (tx.returnTo === "native") {
-        return connectRedirect(`invincible://sso-callback?tx=${encodeURIComponent(tx.tx)}&error=${result.error}`, status);
+        return connectRedirect(`invincible://sso-callback?tx=${encodeURIComponent(tx.tx)}&error=${result.error}${at}`, status);
       }
       if (tx.returnTo === "cli-loopback" && tx.loopbackPort !== undefined) {
-        return connectRedirect(`http://127.0.0.1:${tx.loopbackPort}/sso-callback?tx=${encodeURIComponent(tx.tx)}&error=${result.error}`, status);
+        return connectRedirect(`http://127.0.0.1:${tx.loopbackPort}/sso-callback?tx=${encodeURIComponent(tx.tx)}&error=${result.error}${at}`, status);
       }
       if (tx.returnTo === "web" && origin) {
         return connectRedirect(`${origin}/#sso-error=${result.error}`, status);
@@ -1051,10 +1058,10 @@ export class SsoService {
     }
 
     if (tx.returnTo === "native") {
-      return connectRedirect(`invincible://sso-callback?tx=${encodeURIComponent(tx.tx)}&ticket=${encodeURIComponent(result.ticket)}`, status);
+      return connectRedirect(`invincible://sso-callback?tx=${encodeURIComponent(tx.tx)}&ticket=${encodeURIComponent(result.ticket)}${at}`, status);
     }
     if (tx.returnTo === "cli-loopback" && tx.loopbackPort !== undefined) {
-      return connectRedirect(`http://127.0.0.1:${tx.loopbackPort}/sso-callback?tx=${encodeURIComponent(tx.tx)}&ticket=${encodeURIComponent(result.ticket)}`, status);
+      return connectRedirect(`http://127.0.0.1:${tx.loopbackPort}/sso-callback?tx=${encodeURIComponent(tx.tx)}&ticket=${encodeURIComponent(result.ticket)}${at}`, status);
     }
     if (tx.returnTo === "web" && origin) {
       // Fragment keeps ticket out of server logs and Referer headers; cleared immediately via history.replaceState.

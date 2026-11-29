@@ -7,6 +7,7 @@ import {
   nodeChallenge,
   parseConnectLink,
   randomBytes,
+  sameOrigin,
   sha256B64u,
   SSO_PROVIDERS,
   type SsoFinishResponse,
@@ -254,13 +255,14 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
       ticket = parts[1]!;
     } else {
       // Ephemeral loopback listener (`127.0.0.1:0`, `returnTo: "cli-loopback"`)
+      type Outcome = { ok: true; ticket: string } | { ok: false; error: string; words?: string };
       let expectedTx: string | null = null;
-      let resolveCb!: (outcome: { ok: true; ticket: string } | { ok: false; error: string }) => void;
-      const callbackPromise = new Promise<{ ok: true; ticket: string } | { ok: false; error: string }>((res) => {
+      let resolveCb!: (outcome: Outcome) => void;
+      const callbackPromise = new Promise<Outcome>((res) => {
         resolveCb = res;
       });
       let settled = false;
-      const finishCb = (outcome: { ok: true; ticket: string } | { ok: false; error: string }) => {
+      const finishCb = (outcome: Outcome) => {
         if (settled) return;
         settled = true;
         resolveCb(outcome);
@@ -279,6 +281,19 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
           const err = url.searchParams.get("error");
           if (!expectedTx || tx !== expectedTx) {
             return new Response(LOOPBACK_ERR_HTML, { status: 400, headers: LOOPBACK_HEADERS });
+          }
+          // The node's own address, which its page wrote and a relay at the address inv asked can't rewrite: the answer
+          // is taken only where it is that address, and never where it names none (docs/SECURITY.md, "a relay").
+          const named = url.searchParams.getAll("origin");
+          const asked = new URL(origin).host;
+          if (named.length === 0) {
+            finishCb({ ok: false, error: "no_origin", words: `the sign-in's answer didn't say which address it came from, so inv can't tell it came from ${asked}. Nothing was connected: update the node, or pair with an invite` });
+            return new Response(LOOPBACK_ERR_HTML, { status: 403, headers: LOOPBACK_HEADERS });
+          }
+          if (named.length > 1 || !sameOrigin(named[0]!, origin)) {
+            const said = named.length === 1 && URL.canParse(named[0]!) ? new URL(named[0]!).host : "another address";
+            finishCb({ ok: false, error: "other_origin", words: `the sign-in came back from ${said}, but inv asked ${asked}: something at ${asked} may be passing a node's answers on. Nothing was connected: connect to your node's own address` });
+            return new Response(LOOPBACK_ERR_HTML, { status: 403, headers: LOOPBACK_HEADERS });
           }
           if (err) {
             finishCb({ ok: false, error: err });
@@ -331,7 +346,7 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
 
         const outcome = await callbackPromise;
         if (!outcome.ok) {
-          throw new CliError(`sign-in did not complete (${outcome.error})`, EXIT.refused);
+          throw new CliError(outcome.words ?? `sign-in did not complete (${outcome.error})`, EXIT.refused);
         }
         ticket = outcome.ticket;
       } finally {

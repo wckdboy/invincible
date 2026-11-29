@@ -43,6 +43,11 @@ uses an invite; an invite or a `#pair=` link given to it is passed to `inv pair`
 - It makes a new P-256 key, signs the start and the finish with it, and checks the node's proof of its id on both.
   In a terminal it waits on `127.0.0.1` for the browser's return; over SSH, piped, or with `--manual`, it prints the
   sign-in link and you paste the completion code back.
+- It takes the browser's return only where it names the address `inv connect` was given (the node's own, as its page
+  writes it): one that names another, or none, is refused (exit 30) and nothing is connected, so an address that
+  forwards to your node can't connect `inv` to your fleet through itself (docs/SECURITY.md, "a relay"). Give it your
+  node's own public address. A pasted completion code (`--manual`) can't be checked so: before you paste one, check
+  that the page showing it is at the address you gave `inv connect`.
 - Signed in, it may do the everyday things at once. What a sign-in never grants by itself (`fleet:admin`,
   `vault:write`, `brain:write`) waits for your approval on a device that already holds `fleet:admin`, as a pairing
   does: `inv connect` prints a code of six digits, and the request waits in Needs you and in `invincible pairings`

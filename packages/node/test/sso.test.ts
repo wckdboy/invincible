@@ -11,6 +11,7 @@ import {
   newClientSecret,
   newNodeIdentity,
   nodeChallenge,
+  parseConnectLink,
   randomBytes,
   SCOPES,
   sha256B64u,
@@ -513,7 +514,7 @@ describe("Easy Connect: Google OIDC end-to-end + sub pinning", () => {
     });
     const cbDenied = await h.callback(`/connect/sso/callback/google?code=c2&state=${encodeURIComponent(u2.searchParams.get("state")!)}`);
     expect(cbDenied.status).toBe(302);
-    expect(cbDenied.headers.get("location")).toBe(`invincible://sso-callback?tx=${s2.tx}&error=access_denied`);
+    expect(cbDenied.headers.get("location")).toBe(`invincible://sso-callback?tx=${s2.tx}&error=access_denied&origin=${encodeURIComponent(NODE_ORIGIN)}`);
   });
 
   test("code returnTo renders strict-CSP monochrome completion-code HTML page", async () => {
@@ -1133,7 +1134,7 @@ describe("Easy Connect: GitHub OAuth + immutable numeric ID (rename-safe)", () =
     const u2 = new URL(s2.authorizeUrl);
     const cb2 = await h.callback(`/connect/sso/callback/github?code=ghcode2&state=${encodeURIComponent(u2.searchParams.get("state")!)}`);
     expect(cb2.status).toBe(302);
-    expect(cb2.headers.get("location")).toBe(`invincible://sso-callback?tx=${s2.tx}&error=access_denied`);
+    expect(cb2.headers.get("location")).toBe(`invincible://sso-callback?tx=${s2.tx}&error=access_denied&origin=${encodeURIComponent(NODE_ORIGIN)}`);
 
     // 3. Non-User account (Bot/Organization) -> DENIED
     h.mock.githubUser = { id: 583231, login: "owner", type: "Organization" };
@@ -1142,7 +1143,7 @@ describe("Easy Connect: GitHub OAuth + immutable numeric ID (rename-safe)", () =
     const u3 = new URL(s3.authorizeUrl);
     const cb3 = await h.callback(`/connect/sso/callback/github?code=ghcode3&state=${encodeURIComponent(u3.searchParams.get("state")!)}`);
     expect(cb3.status).toBe(302);
-    expect(cb3.headers.get("location")).toBe(`invincible://sso-callback?tx=${s3.tx}&error=access_denied`);
+    expect(cb3.headers.get("location")).toBe(`invincible://sso-callback?tx=${s3.tx}&error=access_denied&origin=${encodeURIComponent(NODE_ORIGIN)}`);
   });
 });
 
@@ -1818,6 +1819,162 @@ describe("Easy Connect: live daemon HTTP server integration (/api/connect/* auth
       expect((await signed("POST", "/api/notices/dismiss", { key })).status).toBe(403);
       expect((await admin("POST", "/api/notices/dismiss", { key })).status).toBe(200);
     } finally {
+      await daemon.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Easy Connect: a relay at another address can't connect a device to your fleet through itself", () => {
+  /*
+   * The reviewer's relay (29 November 2026, H1): someone sends you a Quick Connect link naming an address of theirs that
+   * forwards everything to your node. You sign in at the real provider and confirm on your node's real page, and the
+   * device would be enrolled in your fleet at the relay's address, the relay reading all it says. The node can't tell a
+   * relay from you, so its return names its own address (which the relay can't rewrite: your browser fetched that page
+   * from the node itself), and the app and inv take a return only from the address they asked.
+   */
+  test("an app's and inv's return names the node's own address, so a client that checks it refuses a relay's", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "invincible-sso-relay-"));
+    const port = freePort();
+    const proxyPort = freePort();
+    const realOrigin = `http://127.0.0.1:${proxyPort}`;
+    const user = { id: 583231, login: "owner", type: "User" };
+    const codes = new Map<string, string>();
+    const tokens = new Set<string>();
+    // GitHub's stand-in: it sends you back to the redirect_uri it was given, as GitHub does for a registered one.
+    const github = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        const u = new URL(req.url);
+        if (u.pathname === "/login/oauth/authorize") {
+          const code = b64u(randomBytes(16));
+          codes.set(code, u.searchParams.get("code_challenge") ?? "");
+          return Response.redirect(`${u.searchParams.get("redirect_uri")}?code=${code}&state=${encodeURIComponent(u.searchParams.get("state") ?? "")}`, 302);
+        }
+        if (u.pathname === "/login/oauth/access_token") {
+          const form = new URLSearchParams(await req.text());
+          const challenge = codes.get(form.get("code") ?? "");
+          if (!challenge || sha256B64u(form.get("code_verifier") ?? "") !== challenge) return Response.json({ error: "bad_verification_code" }, { status: 401 });
+          const token = b64u(randomBytes(16));
+          tokens.add(token);
+          return Response.json({ access_token: token, token_type: "bearer" });
+        }
+        if (u.pathname === "/user") return tokens.delete((req.headers.get("authorization") ?? "").replace(/^Bearer /, "")) ? Response.json(user) : Response.json({}, { status: 401 });
+        return new Response("not found", { status: 404 });
+      },
+    });
+    const githubBase = `http://127.0.0.1:${github.port}`;
+
+    const home = new Home(join(dir, "node"));
+    const { identity } = await home.createIdentity("file");
+    const ledger = new LedgerStore(home.ledgerPath);
+    const fleet = foundFleet(ledger, identity, { fleetName: "homelab", nodeName: "keep" });
+    ledger.close();
+    home.writeConfig({ v: 1, name: "keep", fleet, port, keystore: "file", advertise: "127.0.0.1" });
+    const caps: Capabilities = { os: "linux", arch: "x64", hostname: "sso-relay", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: false, vm: { kvm: false, tools: [] }, tools: [], localModels: [], tailscale: null };
+    const daemon = await startDaemon(home, {
+      proxyPort,
+      capabilities: caps,
+      backups: false,
+      defaultHeartbeat: false,
+      archiveIntervalMs: false,
+      lookIntervalMs: false,
+      ciWatchMs: false,
+      wakeWatchMs: false,
+      pullWatchMs: false,
+      ssoEndpoints: { githubAuthorize: `${githubBase}/login/oauth/authorize`, githubToken: `${githubBase}/login/oauth/access_token`, githubApi: githubBase },
+      log: () => {},
+    });
+
+    // The relay: the address the link names (it stands for https://keep-example.test). It forwards everything as it came.
+    const relay = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        const u = new URL(req.url);
+        const headers = new Headers(req.headers);
+        headers.delete("host");
+        const body = req.method === "GET" ? undefined : new Uint8Array(await req.arrayBuffer());
+        const answer = await fetch(realOrigin + u.pathname + u.search, { method: req.method, headers, body, redirect: "manual" });
+        return new Response(await answer.arrayBuffer(), { status: answer.status, headers: answer.headers });
+      },
+    });
+    const relayOrigin = `http://127.0.0.1:${relay.port}`;
+
+    try {
+      const admin = (path: string, body: unknown) =>
+        fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+      // The node's own address (it stands for https://keep.example.test), and GitHub sign-in on for you.
+      expect((await admin("/api/connect/origin", { origin: realOrigin })).status).toBe(200);
+      expect((await admin("/api/connect/sso", { provider: "github", enabled: true, clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_SECRET, allowed: [{ id: user.id }] })).status).toBe(200);
+
+      /** A device signing in at `contacted`, as the app or inv does, up to the node's return: its start's checks pass. */
+      const signIn = async (contacted: string, returnTo: "native" | "cli-loopback") => {
+        const secret = newClientSecret();
+        const me = clientIdentity(secret);
+        const verifier = b64u(randomBytes(32));
+        const challenge = nodeChallenge();
+        const fields = { provider: "github" as const, device: me.id, name: "Invincible app on iPhone", returnTo, ...(returnTo === "cli-loopback" ? { loopbackPort: 45123 } : {}), clientCommitment: sha256B64u(verifier), challenge, ts: Date.now() };
+        const started = (await (await fetch(`${contacted}/connect/sso/start`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, sig: b64u(signP256(secret, ssoStartSigningInput(fields))) }) })).json()) as { tx: string; authorizeUrl: string; node: string; proof: string };
+        // Every check the start has passes at the relay too: it is the real node answering, proving itself.
+        expect(started.node).toBe(identity.id);
+        expect(verifyNodeProof(started.node, challenge, started.proof)).toBe(true);
+        // Your browser: the provider, then the node's own page, fetched from the node itself, and confirmed there.
+        const back = (await fetch(started.authorizeUrl, { redirect: "manual" })).headers.get("location") ?? "";
+        expect(new URL(back).origin).toBe(realOrigin);
+        const page = await (await fetch(back, { redirect: "manual" })).text();
+        const confirmed = await fetch(`${realOrigin}/connect/sso/confirm`, {
+          method: "POST",
+          redirect: "manual",
+          headers: { "content-type": "application/x-www-form-urlencoded", origin: realOrigin, "sec-fetch-site": "same-origin" },
+          body: new URLSearchParams({ ...confirmFields(page)!, action: "connect" }),
+        });
+        expect(confirmed.status).toBe(303);
+        return { secret, me, verifier, started, location: confirmed.headers.get("location") ?? "" };
+      };
+      /** The finish, sent to `contacted` as the app sends it. */
+      const finish = async (contacted: string, s: Awaited<ReturnType<typeof signIn>>, ticket: string) => {
+        const challenge = nodeChallenge();
+        const ts = Date.now();
+        const sig = b64u(signP256(s.secret, ssoFinishSigningInput({ tx: s.started.tx, ticketHash: sha256B64u(ticket), device: s.me.id, node: s.started.node, challenge, ts })));
+        return fetch(`${contacted}/connect/sso/finish`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tx: s.started.tx, ticket, device: s.me.id, clientVerifier: s.verifier, challenge, ts, sig }) });
+      };
+      /** The rule the app (SignIn.finish) and inv connect follow: a return is taken only from the address they asked. */
+      const takes = (origin: string | undefined, contacted: string) => origin !== undefined && origin === contacted;
+
+      // 1. The app, at the relay's address: the node's return names the node's own address, not the relay's.
+      const app = await signIn(relayOrigin, "native");
+      const back = parseConnectLink(app.location);
+      expect(back).toMatchObject({ kind: "sso-callback", tx: app.started.tx, origin: realOrigin });
+      if (back?.kind !== "sso-callback" || !back.ticket) throw new Error("no ticket");
+      // So the app refuses it: nothing is finished, and the device is in no fleet.
+      expect(takes(back.origin, relayOrigin)).toBe(false);
+      expect(daemon.store.device(app.me.id)).toBeNull();
+      // What the node itself can't tell: a client that took that return would be enrolled, at the relay's address.
+      const blind = await signIn(relayOrigin, "native");
+      const blindBack = parseConnectLink(blind.location);
+      if (blindBack?.kind !== "sso-callback" || !blindBack.ticket) throw new Error("no ticket");
+      expect((await finish(relayOrigin, blind, blindBack.ticket)).status).toBe(200);
+      expect(daemon.store.device(blind.me.id)).not.toBeNull();
+
+      // 2. inv, at the relay's address: its loopback return names the node's own address too.
+      const cli = await signIn(relayOrigin, "cli-loopback");
+      const loop = new URL(cli.location);
+      expect(`${loop.origin}${loop.pathname}`).toBe("http://127.0.0.1:45123/sso-callback");
+      expect(loop.searchParams.getAll("origin")).toEqual([realOrigin]);
+      expect(takes(loop.searchParams.get("origin") ?? undefined, relayOrigin)).toBe(false);
+
+      // 3. At the node's own address, the same sign-in is taken and finishes.
+      const direct = await signIn(realOrigin, "native");
+      const directBack = parseConnectLink(direct.location);
+      if (directBack?.kind !== "sso-callback" || !directBack.ticket) throw new Error("no ticket");
+      expect(takes(directBack.origin, realOrigin)).toBe(true);
+      expect((await finish(realOrigin, direct, directBack.ticket)).status).toBe(200);
+      expect(daemon.store.device(direct.me.id)).not.toBeNull();
+    } finally {
+      relay.stop(true);
+      github.stop(true);
       await daemon.stop();
       rmSync(dir, { recursive: true, force: true });
     }
