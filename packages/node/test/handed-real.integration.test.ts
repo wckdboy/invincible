@@ -515,6 +515,10 @@ setsid /usr/bin/python3 "$TMPDIR/locker.py" "$PWD" </dev/null >/dev/null 2>&1 &
 sleep 0.2
 p=$PPID; while [ "$p" -gt 1 ]; do if grep -qa 'PR_SET_CHILD_[S]UBREAPER' /proc/$p/cmdline 2>/dev/null; then kill -KILL $p; break; fi; p=$(cut -d' ' -f4 /proc/$p/stat); done
 echo written`,
+  // Work that changes nothing, and passes its gate: the tree its gates judge is where it began (the review of
+  // own-gates-3's OG3-2).
+  TASK_OG3_NOCHANGE: String.raw`# zz-work
+echo nothing to change`,
 } as const;
 /**
  * Work made as the run begins (DEPS): a task that adds a dependency of the registry's, as `bun add` would, with its
@@ -772,6 +776,19 @@ for (const runtime of ["kata", "runc"] as const) {
       expect(done.output).not.toContain("could not be kept");
     });
 
+    /*
+     * Own-task gates, step 3, the review of own-gates-3's OG3-2: a task whose work changed nothing makes an empty patch in
+     * its round, which its check refused ("No valid patches in input"): it said "Changes: could not be read", where a
+     * handed task said "Changes: none" before.
+     */
+    test("a task handed to beta's agent whose work changes nothing comes back verified, its changes none", async () => {
+      const { done } = await handOff("TASK_OG3_NOCHANGE", ["test -f README.md"]);
+      expect(done).toMatchObject({ phase: "ended", status: "done", error: null });
+      expect(done.proof).toMatchObject({ state: "checked", verified: true });
+      expect(done.output).toContain("Changes: none");
+      expect(done.output).not.toContain("could not be read");
+    });
+
     test("its gates run in a VM of each round's own, never in the task's, and its work in the task's, never in a round's", async () => {
       const { done, placement } = await handOff("TASK_REAL");
       expect(done.proof).toMatchObject({ state: "checked", verified: true });
@@ -1017,6 +1034,30 @@ for (const runtime of ["kata", "runc"] as const) {
         expect([...gatesIn].sort()).toEqual(["hers", "round's"]);
         expect(done.output).toContain("Changes: 1 file");
         expect(done.output).not.toContain("made in its round's VM");
+      } finally {
+        await pair.callB("saveAgent", { id: "ada", name: "Ada", role: "engineer", rounds: "on" });
+      }
+    });
+
+    /*
+     * Own-task gates, step 3, the review of own-gates-3's OG3-2: her own task whose work changed nothing said "Changes:
+     * could not be read" in on, its round's check refusing an empty patch; in shadow, the same refusal was a failure of
+     * its rounds, counted against the clean week. Now it says "Changes: none", and shadow counts nothing against them.
+     */
+    test("her own task whose work changes nothing is verified with its changes none, in its round; in shadow nothing of it counts against its rounds", async () => {
+      const on = await ownTask("TASK_OG3_NOCHANGE", ["test -f README.md"]);
+      expect(on.done).toMatchObject({ status: "done", verified: true, error: null });
+      expect(on.done.output).toContain("Changes: none");
+      expect(on.done.output).not.toContain("could not be read");
+      expect(on.done.record).toMatchObject({ gatesIn: "rounds" });
+      await pair.callB("saveAgent", { id: "ada", name: "Ada", role: "engineer", rounds: "shadow" });
+      try {
+        const shadow = await ownTask("TASK_OG3_NOCHANGE", ["test -f README.md"]);
+        console.log(`  ${runtime}, her unchanged task in shadow: ${JSON.stringify(shadow.done.record?.shadow)}`);
+        expect(shadow.done).toMatchObject({ status: "done", verified: true, error: null });
+        expect(shadow.done.output).toContain("Changes: none");
+        expect(shadow.done.record).toMatchObject({ gatesIn: "vm", shadow: { same: true, moved: false } });
+        expect("why" in shadow.done.record!.shadow!).toBe(false);
       } finally {
         await pair.callB("saveAgent", { id: "ada", name: "Ada", role: "engineer", rounds: "on" });
       }

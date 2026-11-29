@@ -845,7 +845,8 @@ print(len(files))`;
 /**
  * In the round's VM, as its own user, in `at`, a new folder: a repository of its own that reads the store's objects (an
  * alternate), where the patch `patch` is applied to where the work began (`base`, in its index alone), and the tree that
- * makes is the tree its gates judged (`tree`), or it says which tree it made instead. It prints `ok <tree>`.
+ * makes is the tree its gates judged (`tree`), or it says which tree it made instead. An empty patch (work that changed
+ * nothing) is applied as nothing: it passes where `base`'s own tree is `tree`. It prints `ok <tree>`.
  */
 const ROUND_CHECK_SCRIPT = `store, base, tree, patch, at = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 hexed = lambda t: re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', t)
@@ -865,7 +866,9 @@ if r.returncode: sys.exit('its check could not be begun: ' + said(r))
 with open(os.path.join(repo, '.git', 'objects', 'info', 'alternates'), 'w') as f:
     f.write(os.path.join(store, 'git', 'objects') + '\\n')
 r = ran('-C', repo, 'read-tree', base)
-if not r.returncode: r = ran('-C', repo, 'apply', '--cached', '--binary', '--whitespace=nowarn', patch)
+# (An empty patch, of work that changed nothing, is applied as nothing, which git refuses to do: where the work began must
+# then be the tree its gates judged. OG3-2.)
+if not r.returncode and os.path.getsize(patch): r = ran('-C', repo, 'apply', '--cached', '--binary', '--whitespace=nowarn', patch)
 if r.returncode: sys.exit('its patch does not apply to where its work began: ' + said(r))
 made = ran('-C', repo, 'write-tree')
 got = made.stdout.decode().strip()

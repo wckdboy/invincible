@@ -1092,6 +1092,38 @@ describe("the round of another node's task's gates: its tree, its store, and eac
     expect(readdirSync(open)).toEqual([]);
   });
 
+  /*
+   * Own-task gates, step 3, the review of own-gates-3's OG3-2: a task whose work changed nothing makes an empty patch, and
+   * `git apply --cached` refuses one ("No valid patches in input"), so its check failed and every such task said
+   * "Changes: could not be read", another node's task's too, where it said "Changes: none" before; in shadow, a failure
+   * of its rounds. An empty patch is applied as nothing, so its check passes exactly when where the work began is the
+   * tree its gates judged.
+   */
+  test("work that changed nothing makes an empty patch and no shipment, and its check passes exactly when where it began is the tree its gates judged (own-task gates, step 3: OG3-2)", async () => {
+    const s = await setUp();
+    expect((await s.give()).status).toBe(0);
+    const read = await sh(handedTree(s.theirs, s.base, "task-x", s.keep.task));
+    expect(read.status).toBe(0);
+    const tree = read.stdout.trim();
+    expect(tree).toBe((await s.git(s.repo, "rev-parse", `${s.base}^{tree}`)).stdout.trim());
+    const r = await given(s.theirs, tree, s.base);
+    expect(r.kept.status).toBe(0);
+    const kept = temp("handed-kept-");
+    const out = join(kept, handedNonce());
+    const made = await sh(handedRoundChanges(s.base, tree, out, "https://github.com/you/project", r.store, kept));
+    expect([made.status, made.stderr, made.stdout.trim()]).toEqual([0, "", "0"]);
+    expect(readFileSync(join(out, "changes.patch"), "utf8")).toBe("");
+    expect(existsSync(join(out, "ship"))).toBe(false);
+    const checked = await sh(handedRoundCheck(s.base, tree, join(out, "changes.patch"), join(kept, handedNonce()), r.store, kept));
+    expect([checked.status, checked.stderr, checked.stdout.trim()]).toEqual([0, "", `ok ${tree}`]);
+    // An empty patch is no change of a tree that isn't where the work began: it makes that tree, and says so.
+    const w = await worked();
+    const changed = await given(w.theirs, w.tree, w.base);
+    const claimed = await sh(handedRoundCheck(w.base, w.tree, join(out, "changes.patch"), join(kept, handedNonce()), changed.store, kept));
+    expect(claimed.status).not.toBe(0);
+    expect(claimed.stderr).toContain(`its patch doesn't make the tree its gates judged: it makes ${(await w.git(w.repo, "rev-parse", `${w.base}^{tree}`)).stdout.trim()}`);
+  });
+
   test("a review's copy given where the work began has that commit as its HEAD, so its evidence says what the work changed; a HEAD the store doesn't hold is none (own-task gates, step 3)", async () => {
     const w = await worked();
     const r = await given(w.theirs, w.tree, w.base);
