@@ -784,6 +784,15 @@ try {
       const body = (await request.json()) as { model: string; tools?: unknown[]; messages: { role: string; content: unknown }[] };
       const turns = body.messages.filter((message) => message.role !== "system");
       if (JSON.stringify(turns).includes("Take your time")) await hold;
+      // Your agent, asked in a chat with its tools to give two tasks to the agents: it gives them (team_give), one that
+      // ends verified and one that stays at work, then says who has them (the chat's card of what it gave, lib/given.ts).
+      const offered = (name: string) => (body.tools ?? []).some((tool) => (tool as { function?: { name?: string } }).function?.name === name);
+      if (JSON.stringify(turns[0] ?? "").includes("DELEGATE_TWO") && offered("team_give")) {
+        const said = (data: unknown) => new Response(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+        if (turns.some((message) => message.role === "tool")) return said({ choices: [{ delta: { content: "Two of the agents have it: one restores the workspace, the other checks the missing-file case. I'll say when each is proven." } }] });
+        const give = (index: number, title: string, goal: string) => ({ index, id: `call_give_${index}`, function: { name: "team_give", arguments: JSON.stringify({ title, goal, gates: ["test -f result.txt # gate-given"] }) } });
+        return said({ choices: [{ delta: { tool_calls: [give(0, "Restore the last workspace", "TASK_KEEP: reopen the last workspace at startup, with a regression test."), give(1, "Check the missing-file case", "TASK_GIVE: replay the missing-file case and check the fallback.")] } }] });
+      }
       let text = "Understood. I will take the part that is mine and say when it is done.";
       const goal = JSON.stringify(turns[0] ?? "");
       if (goal.includes("TASK_")) {
@@ -936,6 +945,16 @@ try {
     if (!sent.ok || !attachedChat) throw new Error(`the kept chat with files wasn't made: ${sent.status}`);
     await until("the kept chat with files to be answered", async () => (await admin("turns")).turns.length === 0);
   }
+  // A kept chat where your agent gave two tasks to the agents, with its tools (the stand-in above calls team_give twice):
+  // under its answer, the card of what it gave (where the checkout draws one).
+  const gaveIn = await fetch(`http://127.0.0.1:${port}${routes.chat!.path}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" },
+    body: JSON.stringify({ role: "planner", save: true, messages: [{ role: "user", content: "DELEGATE_TWO: have the agents restore the last workspace and check the missing-file case." }] }),
+  });
+  const givenChat = /"(cv_[A-Za-z0-9_-]{22})"/.exec(await gaveIn.text())?.[1] ?? null;
+  if (!gaveIn.ok || !givenChat) throw new Error(`the chat that gives work wasn't made: ${gaveIn.status}`);
+  await until("the chat that gives work to be answered", async () => (await admin("turns")).turns.length === 0);
   await admin("runProgress", { run: "measure-1", goal: "Make sync resume after a dropped connection", state: "working", plan: "1. Reproduce the drop.\n2. Resume from the last acknowledged entry.\n3. Run the gate.", step: 3, maxSteps: 30, doing: "bun test packages/link", revisions: 0, gates: [{ command: "bun test packages/link", by: "owner", exitCode: null }] });
   await admin("requestSecret", { name: "github-token", purpose: "To open the pull request for the sync fix." });
   // What it knows of you (with routes any checkout has): a fact you kept, and one it noticed, waiting for you.
@@ -1390,6 +1409,7 @@ try {
       { name: "agents-pearl", hash: "#/team", prefs: { "invincible.guardian-mark": "pearl" } },
       // Files with a message: a kept one that carried a picture and a text, and the message box with two waiting to go.
       ...(attachedChat ? [{ name: "primary-attached", hash: `#/chat?c=${attachedChat}`, wait: ".attached-picture img[src]" }] : []),
+      { name: "primary-given", hash: `#/chat?c=${givenChat}`, wait: ".turn.assistant .given-row" },
       { name: "chat-attaching", hash: "#/chat", steps: [ATTACHING], wait: ".composer-file.up ~ .composer-file.up" },
       { name: "ada-running-task", hash: `#/team?room=${own.ada}` },
       { name: "noa-kept-changes", hash: `#/team?room=${own.noa}&tab=work`, wait: ".team-task" },

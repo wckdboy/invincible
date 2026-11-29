@@ -406,7 +406,7 @@ test("a task it gives from a kept chat is in that chat's row of what is under wa
   const events = (await response.text()).split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)) as ChatStreamEvent);
   const id = (events.find((e) => e.type === "conversation") as { id: string }).id;
   const task = (await api<TeamSnapshot>("team")).tasks.find((t) => t.title === "The importer's tests")!;
-  const underway = () => api<{ tasks: { id: string; name: string; assignee: string; status: string; room: string }[]; looks: unknown[] }>("underway", { id });
+  const underway = () => api<{ tasks: { id: string; name: string; assignee: string; status: string; room: string }[]; looks: unknown[]; given?: { task: string; at: number }[] }>("underway", { id });
   const shown = await underway();
   if (task.status === "queued" || task.status === "running") {
     expect(shown.tasks).toEqual([expect.objectContaining({ id: task.id, assignee: task.assignee, name: task.assignee === "ada" ? "Ada" : "Rev", room: task.room })]);
@@ -415,8 +415,14 @@ test("a task it gives from a kept chat is in that chat's row of what is under wa
   await settled();
   expect((await underway()).tasks).toEqual([]);
   expect(daemon.chats.handoffs(id)).toEqual([task.id]);
+  // Every task it gave there, ended too, with when it gave it: the chat draws them as one card under the answer that gave them.
+  const given = (await underway()).given;
+  expect(given).toEqual([{ task: task.id, at: expect.any(Number) }]);
+  expect(given![0]!.at).toBeGreaterThanOrEqual(task.createdAt - 1000);
+  expect(given![0]!.at).toBeLessThanOrEqual(task.updatedAt);
   const other = daemon.chats.create({ title: "Elsewhere", project: null, role: "planner" }).id;
   expect(daemon.chats.handoffs(other)).toEqual([]);
+  expect((await api<{ given?: unknown[] }>("underway", { id: other })).given).toEqual([]);
 });
 
 // Your word, 27 November 2026 ("be proactive"; docs/ARCHITECTURE.md: it proposes the next step when a task ends).

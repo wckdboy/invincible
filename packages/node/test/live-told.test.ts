@@ -60,7 +60,7 @@ describe("your chats, as the node writes them (the stream's `turns`)", () => {
       expect([name, chats.version() !== version, tells > told]).toEqual([name, true, true]);
     }
     // A method added later is a read or one of the writes above: a write that doesn't tell fails here first.
-    const reads = ["version", "summary", "list", "get", "told", "history", "attachmentIds", "unread", "looksWrittenFirst", "look", "looksWaiting", "looksDue", "handoffsToTell", "handoffs", "queue", "held", "queuedConversations", "onChange", "close"];
+    const reads = ["version", "summary", "list", "get", "told", "history", "attachmentIds", "unread", "looksWrittenFirst", "look", "looksWaiting", "looksDue", "handoffsToTell", "handoffs", "handoffsGiven", "queue", "held", "queuedConversations", "onChange", "close"];
     const helpers = ["changed", "releaseIfEmpty", "touch"];
     const methods = Object.getOwnPropertyNames(ChatStore.prototype).filter((name) => name !== "constructor");
     expect(methods.filter((name) => !reads.includes(name) && !helpers.includes(name)).sort()).toEqual(writes.map(([name]) => name).sort());

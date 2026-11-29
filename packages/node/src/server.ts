@@ -3941,7 +3941,8 @@ export function createApp(ctx: AppContext) {
         tasks.push({ id: task.id, title: task.title, assignee: task.assignee, name: store!.agent(task.assignee)?.name ?? task.assignee, status: task.status, progress: task.progress, room: task.room, createdAt: task.createdAt, updatedAt: task.updatedAt });
       }
       const looks = ctx.chats.looksWaiting(kept.id).map(({ by: _by, held: _held, ...look }) => look);
-      return { tasks, looks };
+      // Every task it gave here, ended too, with when: drawn as one card under the answer that gave them.
+      return { tasks, looks, given: store ? ctx.chats.handoffsGiven(kept.id) : [] };
     },
     lookLater: (input, p) => {
       if (!himself(p) || !input.turn) throw new HttpError(403, "only your agent itself sets a look later, as it answers in a chat of yours");

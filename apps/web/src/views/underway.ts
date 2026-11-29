@@ -1,4 +1,4 @@
-import type { LookView, UnderwayView } from "@invincible/core";
+import type { GivenTask, LookView, UnderwayView } from "@invincible/core";
 import { isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import { lookWords, nextLookMs, taskWords } from "../lib/underway.ts";
@@ -27,7 +27,8 @@ export interface Underway {
   stop(): void;
 }
 
-export function underway(ctx: Ctx): Underway {
+/** `onGiven`: every task the chat gave, ended too, with when, each time the node says (the chat's cards: lib/given.ts). */
+export function underway(ctx: Ctx, onGiven?: (conversation: string, given: GivenTask[]) => void): Underway {
   const el = h("div", { class: "underway", role: "region", "aria-label": "Under way in this chat", hidden: true });
   let conversation: string | null = null;
   let answering = false;
@@ -53,6 +54,7 @@ export function underway(ctx: Ctx): Underway {
       const view = await ctx.api.post<UnderwayView>("/api/conversations/underway", { id: asked }, controller.signal);
       if (asked !== conversation || stopped) return;
       draw(view);
+      onGiven?.(asked, view.given ?? []);
       schedule(nextLookMs({ tasks: view.tasks.length, looks: view.looks.map((look) => look.at) }, answering, Date.now()));
     } catch (error) {
       if (isAbort(error)) return;

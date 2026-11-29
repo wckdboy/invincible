@@ -42041,6 +42041,432 @@
       }
     }
   ],
+  "given": {
+    "skewMs": 30000,
+    "turns": [
+      {
+        "id": 1,
+        "role": "user",
+        "startedAt": 1764000000000
+      },
+      {
+        "id": 2,
+        "role": "assistant",
+        "startedAt": 1764000001000,
+        "endedAt": 1764000060000
+      },
+      {
+        "id": 3,
+        "role": "user",
+        "startedAt": 1764000120000
+      },
+      {
+        "id": 4,
+        "role": "assistant",
+        "startedAt": 1764000121000,
+        "endedAt": 1764000180000
+      },
+      {
+        "id": 5,
+        "role": "assistant",
+        "startedAt": 1764000185000
+      }
+    ],
+    "placements": [
+      {
+        "given": [
+          {
+            "task": "a",
+            "at": 1764000020000
+          },
+          {
+            "task": "b",
+            "at": 1764000030000
+          },
+          {
+            "task": "c",
+            "at": 1764000150000
+          },
+          {
+            "task": "x",
+            "at": 1763999940000
+          }
+        ],
+        "placed": [
+          [
+            2,
+            [
+              "a",
+              "b"
+            ]
+          ],
+          [
+            4,
+            [
+              "c"
+            ]
+          ]
+        ]
+      },
+      {
+        "given": [
+          {
+            "task": "a",
+            "at": 1763999996000
+          }
+        ],
+        "placed": [
+          [
+            2,
+            [
+              "a"
+            ]
+          ]
+        ]
+      },
+      {
+        "given": [
+          {
+            "task": "d",
+            "at": 1764000182000
+          },
+          {
+            "task": "e",
+            "at": 1764000190000
+          }
+        ],
+        "placed": [
+          [
+            5,
+            [
+              "d",
+              "e"
+            ]
+          ]
+        ]
+      }
+    ],
+    "team": {
+      "tasks": [
+        {
+          "id": "a",
+          "room": "room-a",
+          "assignee": "ada",
+          "title": "Task a",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "done",
+          "verified": true,
+          "progress": "",
+          "output": "Implemented workspace recovery and a **missing-file** fallback. It also logs the path.\n\nReview: PASS",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000,
+          "record": {
+            "startedAt": 1764000000000,
+            "endedAt": 1764000042000,
+            "ended": "done",
+            "commands": 3,
+            "revisions": 0,
+            "spent": []
+          }
+        },
+        {
+          "id": "b",
+          "room": "room-b",
+          "assignee": "lin",
+          "title": "Re-run the tests",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "done",
+          "verified": true,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000,
+          "record": {
+            "startedAt": 1764000000000,
+            "endedAt": 1764000372000,
+            "ended": "done",
+            "commands": 3,
+            "revisions": 0,
+            "spent": []
+          }
+        },
+        {
+          "id": "f",
+          "room": "room-f",
+          "assignee": "ada",
+          "title": "Task f",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "failed",
+          "verified": false,
+          "progress": "",
+          "output": "The gate needs a Postgres this VM does not have: `bun test db/` exits 1.",
+          "error": "gave-up",
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000,
+          "record": {
+            "startedAt": 1764000000000,
+            "endedAt": 1764000090000,
+            "ended": "gave-up",
+            "commands": 3,
+            "revisions": 0,
+            "spent": []
+          }
+        },
+        {
+          "id": "r",
+          "room": "room-r",
+          "assignee": "ada",
+          "title": "Make sync resumable",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "running",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000
+        },
+        {
+          "id": "q",
+          "room": "room-q",
+          "assignee": "ada",
+          "title": "Then ship it",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "queued",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000
+        },
+        {
+          "id": "p",
+          "room": "room-p",
+          "assignee": "ada",
+          "title": "Rename the importer",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "proposed",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000
+        },
+        {
+          "id": "i",
+          "room": "room-i",
+          "assignee": "ada",
+          "title": "Cut off work",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "interrupted",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000,
+          "record": {
+            "startedAt": 1764000000000,
+            "endedAt": 1764000030000,
+            "ended": "done",
+            "commands": 3,
+            "revisions": 0,
+            "spent": []
+          }
+        },
+        {
+          "id": "o",
+          "room": "room-o",
+          "assignee": "old",
+          "title": "Old work",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "stopped",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000
+        }
+      ],
+      "agents": [
+        {
+          "id": "ada",
+          "name": "Ada",
+          "avatar": {
+            "v": 4,
+            "color": "#007745",
+            "shape": 3
+          }
+        },
+        {
+          "id": "lin",
+          "name": "Lin"
+        }
+      ],
+      "removed": [
+        {
+          "id": "old",
+          "name": "Old"
+        }
+      ]
+    },
+    "rows": [
+      {
+        "ids": [
+          "a",
+          "b"
+        ],
+        "rows": [
+          {
+            "id": "a",
+            "assignee": "ada",
+            "name": "Ada",
+            "avatar": {
+              "v": 4,
+              "color": "#007745",
+              "shape": 3
+            },
+            "line": "Implemented workspace recovery and a missing-file fallback.",
+            "end": "42s",
+            "tone": "passed",
+            "verdict": null
+          },
+          {
+            "id": "b",
+            "assignee": "lin",
+            "name": "Lin",
+            "line": "Re-run the tests",
+            "end": "6m 12s",
+            "tone": "passed",
+            "verdict": null
+          }
+        ],
+        "head": "Gave 2 tasks · all done"
+      },
+      {
+        "ids": [
+          "f",
+          "r",
+          "q",
+          "p",
+          "i",
+          "gone",
+          "o"
+        ],
+        "rows": [
+          {
+            "id": "f",
+            "assignee": "ada",
+            "name": "Ada",
+            "avatar": {
+              "v": 4,
+              "color": "#007745",
+              "shape": 3
+            },
+            "line": "The gate needs a Postgres this VM does not have: bun test db/ exits 1.",
+            "end": "1m 30s",
+            "tone": "failed",
+            "verdict": "Gave up"
+          },
+          {
+            "id": "r",
+            "assignee": "ada",
+            "name": "Ada",
+            "avatar": {
+              "v": 4,
+              "color": "#007745",
+              "shape": 3
+            },
+            "line": "Make sync resumable",
+            "end": "Working",
+            "tone": "work",
+            "verdict": null
+          },
+          {
+            "id": "q",
+            "assignee": "ada",
+            "name": "Ada",
+            "avatar": {
+              "v": 4,
+              "color": "#007745",
+              "shape": 3
+            },
+            "line": "Then ship it",
+            "end": "Queued",
+            "tone": "waiting",
+            "verdict": null
+          },
+          {
+            "id": "p",
+            "assignee": "ada",
+            "name": "Ada",
+            "avatar": {
+              "v": 4,
+              "color": "#007745",
+              "shape": 3
+            },
+            "line": "Rename the importer",
+            "end": "Asks you",
+            "tone": "waiting",
+            "verdict": null
+          },
+          {
+            "id": "i",
+            "assignee": "ada",
+            "name": "Ada",
+            "avatar": {
+              "v": 4,
+              "color": "#007745",
+              "shape": 3
+            },
+            "line": "Cut off work",
+            "end": "30s",
+            "tone": "waiting",
+            "verdict": "Cut off"
+          },
+          {
+            "id": "o",
+            "assignee": "old",
+            "name": "Old",
+            "line": "Old work",
+            "end": "",
+            "tone": "failed",
+            "verdict": "Stopped"
+          }
+        ],
+        "head": "Gave 6 tasks · 4 in hand · 2 didn't pass"
+      }
+    ]
+  },
   "loops": {
     "tasks": [
       {

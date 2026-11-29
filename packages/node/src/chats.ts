@@ -604,6 +604,11 @@ export class ChatStore {
     this.changed();
   }
 
+  /** The tasks it gave from a chat and when, the latest `limit` of them in the order it gave them. */
+  handoffsGiven(conversation: string, limit = 50): { task: string; at: number }[] {
+    return this.db.query<{ task: string; at: number }, [string, number]>("SELECT task, at FROM handoffs WHERE conversation = ? ORDER BY at DESC, task LIMIT ?").all(conversation, limit).reverse();
+  }
+
   /** The tasks it gave from a chat, newest first. */
   handoffs(conversation: string, limit = 50): string[] {
     return this.db.query<{ task: string }, [string, number]>("SELECT task FROM handoffs WHERE conversation = ? ORDER BY at DESC, task LIMIT ?").all(conversation, limit).map((row) => row.task);

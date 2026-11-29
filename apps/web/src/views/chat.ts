@@ -1,4 +1,4 @@
-import type { AttachmentRef, AwayView, ChatMessage, ChatStreamEvent, ConversationSummary, ConversationView, ProjectView, RunView, UnreadChat } from "@invincible/core";
+import type { AttachmentRef, AwayView, ChatMessage, ChatStreamEvent, ConversationSummary, ConversationView, GivenTask, ProjectView, RunView, UnreadChat } from "@invincible/core";
 import { findSecrets } from "@invincible/core/secret-scan";
 import type { QueuedMessage, QueueHold, TurnView } from "@invincible/core/turns";
 import { type Api, ApiError, isAbort } from "../api.ts";
@@ -11,6 +11,8 @@ import { primaryNeeds } from "../lib/roster.ts";
 import { plural } from "../lib/text.ts";
 import { duration, relativeTime } from "../lib/time.ts";
 import { lookedWords } from "../lib/underway.ts";
+import { givenHead, givenRows, givenToTurns } from "../lib/given.ts";
+import { hashOf } from "../lib/nav.ts";
 import { applyEvent, ASIDE_NOTHING_YET, asideOf, beginTurn, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keysAskedIn, NOT_KEPT, shownAgain, stateBadge, type Step, type Thread, type Turn, turnOf, undeliveredWords } from "../lib/turns.ts";
 import { awaySince, chatEnter, lastRole, markAwaySeen, openChatId, rememberOpenChat, rememberRole } from "../prefs.ts";
 import type { RoleSpec } from "../types.ts";
@@ -18,7 +20,7 @@ import { badge, button, callout, copyText, dot, empty, skeletonRows, spinner } f
 import { composerBox } from "../ui/composer.ts";
 import { confirmAction, openSheet } from "../ui/dialog.ts";
 import { debounce, h, LIST_WIDTH, replace } from "../ui/dom.ts";
-import { orb } from "../ui/orb.ts";
+import { agentFace, orb } from "../ui/orb.ts";
 import { primaryState } from "../lib/agent-state.ts";
 import { orbMoodOfState } from "../lib/orb-motion.ts";
 import { icon, type IconName } from "../ui/icons.ts";
@@ -850,6 +852,46 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     return bar;
   }
 
+  /** Every task this chat gave and when, as the node last said (views/underway.ts): drawn as one card under the answer
+   * that gave them (lib/given.ts), and drawn again as the team moves on. */
+  let given: { conversation: string; list: GivenTask[] } | null = null;
+  const givenOf = (): Map<number, string[]> => (given && given.conversation === current?.id ? givenToTurns(thread.turns, given.list) : new Map());
+  /** The card of the tasks an answer gave: each agent's face and name, what it did in a line, how long it took. */
+  function fillGiven(host: HTMLElement, ids: readonly string[]): void {
+    const snapshot = ctx.live.team.value;
+    const rows = snapshot && ids.length ? givenRows(ids, snapshot) : [];
+    const key = JSON.stringify(rows);
+    if (host.dataset.key === key) return;
+    host.dataset.key = key;
+    host.hidden = !rows.length;
+    replace(
+      host,
+      rows.length
+        ? h(
+            "section",
+            { class: "given", "aria-label": givenHead(rows) },
+            h("p", { class: "eyebrow given-head" }, givenHead(rows)),
+            ...rows.map((row) =>
+              h(
+                "a",
+                { class: "given-row", href: hashOf("task", { task: row.id }), "data-tone": row.tone, title: `${row.name}'s task` },
+                agentFace({ id: row.assignee, profile: row.avatar, size: 24 }),
+                h("span", { class: "given-text" }, h("strong", { class: "given-name" }, row.name), h("span", { class: "given-line" }, row.verdict ? h("span", { class: "given-verdict" }, `${row.verdict} · `) : null, row.line)),
+                row.end ? h("span", { class: "tech given-end" }, row.end) : null,
+              ),
+            ),
+          )
+        : null,
+    );
+  }
+  function drawGiven(): void {
+    const placed = givenOf();
+    for (const [id, el] of nodes) {
+      const host = el.querySelector<HTMLElement>(":scope > .turn-body > .given-host");
+      if (host) fillGiven(host, placed.get(id) ?? []);
+    }
+  }
+
   // (An orb of its own: it can be writing here while something waits on you, and its header's orb says the latter.)
   let writing: { id: number; orb: HTMLElement } | null = null;
   const writingOrb = (id: number): HTMLElement => (writing?.id === id ? writing : (writing = { id, orb: orb({ size: 28, mood: "working", key: "invincible:writing" }) })).orb;
@@ -889,7 +931,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       // Its orb beside each answer of its, still and at rest, but for the one it is writing, which is at work (and kept
       // while it writes, as the answer is drawn again with each word): the colour of its state is its line's, above.
       h("span", { class: "avatar agent orb-avatar", "aria-hidden": "true" }, turn.status === "streaming" ? writingOrb(turn.id) : orb({ size: 28 })),
-      h("div", { class: "turn-body" }, processView(turn), turn.content ? content : null, errorBox, turn.status === "streaming" ? null : turnActions(turn)),
+      h("div", { class: "turn-body" }, processView(turn), turn.content ? content : null, errorBox, ((host) => (fillGiven(host, givenOf().get(turn.id) ?? []), host))(h("div", { class: "given-host", hidden: true })), turn.status === "streaming" ? null : turnActions(turn)),
     );
   }
 
@@ -1102,7 +1144,11 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   });
   const panel = queuePanel(queueActions(ctx.api));
   // What is under way in this chat: its agents' tasks given here (Stop on each), its looks that wait (Cancel).
-  const going = underway(ctx);
+  const going = underway(ctx, (conversation, list) => {
+    given = { conversation, list };
+    drawGiven();
+  });
+  scope.add(ctx.live.team.subscribe(() => drawGiven()));
   scope.add(() => going.stop());
   let wasAnswering = false;
   function syncUnderway(): void {

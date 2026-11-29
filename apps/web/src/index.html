@@ -482,8 +482,8 @@
       .work-age { flex: none; min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
       /* An agent's orb where the work shows it (ui/orb.ts agentFace, still): sized here, as the face's own sheet is only
          given to the page with a seat's. */
-      :is(.work-row, .need, .decision, .thread-page, .td, .thread-said-by) .agent-orb { display: block; flex: none; width: var(--orb-size, 16px); height: var(--orb-size, 16px); }
-      :is(.work-row, .need, .decision, .thread-page, .td, .thread-said-by) .agent-orb > :is(svg, canvas) { display: block; width: 100%; height: 100%; }
+      :is(.work-row, .need, .decision, .thread-page, .td, .thread-said-by, .given-row) .agent-orb { display: block; flex: none; width: var(--orb-size, 16px); height: var(--orb-size, 16px); }
+      :is(.work-row, .need, .decision, .thread-page, .td, .thread-said-by, .given-row) .agent-orb > :is(svg, canvas) { display: block; width: 100%; height: 100%; }
       .work-agent { flex: none; color: var(--text-2); }
       .work-detail { min-width: 0; }
       .work-detail.mono { font-family: var(--font-mono); font-size: 11.5px; }
@@ -2067,6 +2067,20 @@
       .btn.jump:active:not(:disabled) { transform: translateX(-50%) scale(0.97); }
       /* A key it asked for in this chat, sealed right here (views/chat.ts). */
       /* What is under way in a chat (views/underway.ts): its agents' tasks given there, its looks that wait. */
+      /* The tasks an answer gave, as one card under it (views/chat.ts fillGiven, lib/given.ts; DESIGN.md, the tasks it gave):
+         a row each, the agent's face and name, what it did in a line, how long it took. Still: nothing in it moves. */
+      .given { display: flex; flex-direction: column; margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
+      .given-head { padding: 10px 14px 4px; }
+      .given-row { --orb-size: 24px; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); min-height: 52px; padding: 8px 14px; color: inherit; text-decoration: none; }
+      .given-row + .given-row { border-top: 1px solid var(--border); }
+      @media (hover: hover) { .given-row:hover { background: var(--surface-2); } }
+      .given-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      .given-name { font-size: var(--fs-14); font-weight: 600; line-height: 18px; }
+      .given-line { overflow: hidden; color: var(--text-2); font-size: var(--fs-13); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+      .given-verdict { color: var(--failed); }
+      .given-end { align-self: start; margin-top: 1px; color: var(--text-3); white-space: nowrap; }
+      .given-row[data-tone="work"] .given-end { color: var(--text); }
+      @media (max-width: 767px) { .given-line { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
       .underway { display: flex; flex-direction: column; margin-bottom: var(--sp-2); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-2); overflow: hidden; }
       .underway[hidden] { display: none; }
       .underway-row { display: flex; align-items: center; gap: var(--sp-2); padding: 6px 8px 6px 10px; min-height: 44px; }

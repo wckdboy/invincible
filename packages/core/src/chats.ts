@@ -153,10 +153,19 @@ export interface UnderwayTask {
   updatedAt: number;
 }
 
+/** A task it gave an agent from a chat of yours, and when (the node's clock): the chat draws the tasks it gave as one
+ * card, under the answer that gave them (lib/given.ts). */
+export interface GivenTask {
+  task: string;
+  at: number;
+}
+
 /** What is under way in a chat of yours: the tasks it gave agents there that haven't ended, and its looks that wait. */
 export interface UnderwayView {
   tasks: UnderwayTask[];
   looks: LookView[];
+  /** Every task it gave there, ended or not, the latest fifty in the order it gave them. Absent: a node from before them. */
+  given?: GivenTask[];
 }
 
 export interface ConversationSummary {

@@ -54,6 +54,7 @@ import { applyEvent, ASIDE_ANSWERING, ASIDE_FAILED, ASIDE_NOTHING_YET, asideNote
 import { chatStateWords } from "../../../packages/core/src/turns.ts";
 import { atAGlance, attended, byAttention, doingNow, failedGate, inboxBeyond, inProject, NEW_FOR_MS, projectBadge, projectKey, seenOnOpen, shortSpan, spentSince, type Attended } from "../../web/src/lib/work.ts";
 import { proofSummary, type ProofSummaryTask } from "../../web/src/lib/proof.ts";
+import { GIVEN_SKEW_MS, givenHead, givenRows, givenToTurns, type GivenTeam } from "../../web/src/lib/given.ts";
 import { commandKind, costWords, factsOfRecord, gateRows, judgedWith, liveStep, proofOf, reviewOf, sameModelReview, stepGroups, steersOf, summaryWords, verdictOf, workedFor, workSummary, proofLine } from "../../web/src/lib/steps.ts";
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../../web/src/lib/steer.ts";
 import { MARK_BOX, MARK_POLYGON, MARK_RECTS } from "../../../scripts/mark.ts";
@@ -2147,6 +2148,51 @@ const proofCases: { name: string; task: ProofSummaryTask; lines: string[]; known
 ];
 const proofSummaries = proofCases.map(({ name, task, lines, known }) => ({ name, task, lines, known, summary: proofSummary(task, proofOf(task, proofTrail(...lines)), known) }));
 
+// ---- the tasks your agent gave from a chat, as one card under the answer that gave them (lib/given.ts) ----------------
+// Which answer gave each task (from the node's given list: each task and when), the card's rows from the team, and its
+// head. The apps place and word the same: a row each, the agent's face and name, its line, and its end.
+const G0 = 1_764_000_000_000;
+const givenTask = (id: string, over: Record<string, unknown> = {}) => ({ id, room: `room-${id}`, assignee: "ada", title: `Task ${id}`, goal: "", dependsOn: [], gates: [], status: "done", verified: true, progress: "", output: "", error: null, chainId: "c", createdAt: G0, updatedAt: G0, ...over }) as unknown as core.TeamTask;
+const givenRecord = (ms: number, ended = "done") => ({ startedAt: G0, endedAt: G0 + ms, ended, commands: 3, revisions: 0, spent: [] });
+const givenTeam: GivenTeam = {
+  tasks: [
+    givenTask("a", { record: givenRecord(42_000), output: "Implemented workspace recovery and a **missing-file** fallback. It also logs the path.\n\nReview: PASS" }),
+    givenTask("b", { assignee: "lin", title: "Re-run the tests", record: givenRecord(372_000) }),
+    givenTask("f", { status: "failed", verified: false, error: "gave-up", record: givenRecord(90_000, "gave-up"), output: "The gate needs a Postgres this VM does not have: `bun test db/` exits 1." }),
+    givenTask("r", { status: "running", verified: false, title: "Make sync resumable" }),
+    givenTask("q", { status: "queued", verified: false, title: "Then ship it" }),
+    givenTask("p", { status: "proposed", verified: false, title: "Rename the importer" }),
+    givenTask("i", { status: "interrupted", verified: false, title: "Cut off work", record: givenRecord(30_000) }),
+    givenTask("o", { assignee: "old", status: "stopped", verified: false, title: "Old work" }),
+  ],
+  agents: [{ id: "ada", name: "Ada", avatar: core.glassProfile({ color: 2, shape: 3 }) }, { id: "lin", name: "Lin" }] as GivenTeam["agents"],
+  removed: [{ id: "old", name: "Old" }] as GivenTeam["removed"],
+};
+const givenTurns = [
+  { id: 1, role: "user" as const, startedAt: G0 },
+  { id: 2, role: "assistant" as const, startedAt: G0 + 1_000, endedAt: G0 + 60_000 },
+  { id: 3, role: "user" as const, startedAt: G0 + 120_000 },
+  { id: 4, role: "assistant" as const, startedAt: G0 + 121_000, endedAt: G0 + 180_000 },
+  { id: 5, role: "assistant" as const, startedAt: G0 + 185_000 },
+];
+const givenPlacements = [
+  [{ task: "a", at: G0 + 20_000 }, { task: "b", at: G0 + 30_000 }, { task: "c", at: G0 + 150_000 }, { task: "x", at: G0 - 60_000 }],
+  // (A device's clock ahead of its node's: the answer began after the node says it gave the task.)
+  [{ task: "a", at: G0 + 1_000 - 5_000 }],
+  // (Between two answers' own times: the latest begun before it; and one given while the last still writes.)
+  [{ task: "d", at: G0 + 182_000 }, { task: "e", at: G0 + 190_000 }],
+];
+const given = {
+  skewMs: GIVEN_SKEW_MS,
+  turns: givenTurns,
+  placements: givenPlacements.map((list) => ({ given: list, placed: [...givenToTurns(givenTurns, list).entries()] })),
+  team: givenTeam,
+  rows: [["a", "b"], ["f", "r", "q", "p", "i", "gone", "o"]].map((ids) => {
+    const rows = givenRows(ids, givenTeam);
+    return { ids, rows, head: givenHead(rows) };
+  }),
+};
+
 // ---- a loop's task and what wakes it, in words (lib/loops.ts, lib/wakes.ts): a loop it drafted, in Needs you --------
 const loops = {
   tasks: [
@@ -2302,6 +2348,7 @@ const vectors = {
   marks,
   glass,
   proofSummaries,
+  given,
   loops,
   seats,
   computer,
