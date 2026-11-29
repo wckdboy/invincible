@@ -259,7 +259,14 @@ export function projectView(registers: ProjectRegisters, accounts: readonly Acco
   if (!defined) definition = { ...EMPTY_DEFINITION, remotes: set.repo && parseRemote(set.repo) ? [{ name: "origin", url: set.repo }] : [] };
   else {
     definition = readProjectDefinition(defined.definition);
-    if (registers.setAt > defined.at && (set.repo ?? undefined) !== standingHttps(definition)) definition = withRepo(definition, set.repo ?? null);
+    // (An older node's word, project.set alone, as main's setProject writes it on any device's word: a mark stays only on
+    // a remote it leaves as it was, its name and its address, as applyProjectInput's for a write. The re-check of
+    // 29 November 2026, R1. A pure function of the registers still, so every replica says the same.)
+    if (registers.setAt > defined.at && (set.repo ?? undefined) !== standingHttps(definition)) {
+      const before = definition;
+      definition = withRepo(definition, set.repo ?? null);
+      definition = { ...definition, withAccount: definition.withAccount.filter((name) => definition.remotes.some((one) => one.name === name && before.remotes.some((was) => was.name === name && was.url === one.url))) };
+    }
   }
   const identity = repositoryIdentity(definition.remotes, definition.canonical, accounts);
   // An address no remote can be, as an older app or node wrote it: shown as given where it's the word that stands, but

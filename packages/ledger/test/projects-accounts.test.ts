@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { b64u, decodeHlc, type GEvent, HlcClock, newNodeIdentity, type NodeIdentity, type Prov, projectView, signEvent } from "@invincible/core";
+import { b64u, decodeHlc, type GEvent, HlcClock, newNodeIdentity, type NodeIdentity, type Prov, projectView, readProjectDefinition, signEvent } from "@invincible/core";
 import { enrollDevice, foundFleet, LedgerStore } from "../src/index.ts";
 
 /*
@@ -304,4 +304,88 @@ describe("convergence with the new kinds", () => {
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
+});
+
+describe("your marks and an older node's word (the re-check of 29 November 2026, R1)", () => {
+  const PRIVATE = "https://sovware.io/wckdboy/private.git";
+  /** Main's setProject, on the word of a device that may not use your accounts: project.set alone, its address its own. */
+  const olderSet = (store: LedgerStore, signer: NodeIdentity, repo: string | undefined, name = "Invincible") => store.emit(signer, "project.set", { id: "invincible", name, instructions: "", ...(repo ? { repo } : {}) });
+  /** A mark only on a remote whose address is as the latest project.defined set it: what no older node's word may change. */
+  const marksHold = (store: LedgerStore): void => {
+    const defined = store.projectDefinition("invincible");
+    if (!defined) return;
+    const set = readProjectDefinition(defined.definition);
+    for (const view of projects(store)) {
+      for (const name of view.withAccount) {
+        expect(set.withAccount).toContain(name);
+        expect(view.remotes.find((remote) => remote.name === name)?.url).toBe(set.remotes.find((remote) => remote.name === name)?.url);
+      }
+    }
+  };
+
+  test("its address moved by a node still on an older release: on every replica, that remote is no longer one your account clones", () => {
+    // (Each store's clock from now: an event more than five minutes ahead of a replica's is refused, whatever the day.)
+    let clock = Date.now();
+    const { a, b, storeA, storeB } = fleet(() => clock);
+    // You, on a node of this release (vault:write): project.set and project.defined at once, both remotes yours.
+    setProject(storeA, a);
+    define(storeA, a, { withAccount: ["origin", "github"] });
+    syncInto(storeA, storeB);
+    clock += 5;
+    // A phone with brain:write alone, on a node still on main: its address another.
+    olderSet(storeB, b, PRIVATE);
+    syncInto(storeB, storeA);
+    for (const store of [storeA, storeB]) {
+      const [view] = projects(store);
+      expect(view?.remotes).toEqual([{ name: "origin", url: PRIVATE }, { name: "github", url: "https://github.com/wckdboy/invincible.git" }]);
+      expect(view?.withAccount).toEqual(["github"]);
+      marksHold(store);
+    }
+  });
+
+  test("PROPERTY: your word and an older node's, in any order, with duplicates: the same view on every replica and through a rebuild; on each, at every step, a mark only on a remote as you set it", () => {
+    // (Each store's clock from now: an event more than five minutes ahead of a replica's is refused, whatever the day.)
+    let clock = Date.now();
+    const { a, b, storeA, storeB } = fleet(() => clock);
+    const random = rng(29);
+    const addresses = ["https://sovware.io/wckdboy/invincible.git", PRIVATE, "https://github.com/wckdboy/elsewhere.git", undefined];
+    for (let round = 0; round < 60; round++) {
+      clock += 1 + Math.floor(random() * 3);
+      const [store, signer] = random() < 0.5 ? [storeA, a] : [storeB, b];
+      if (random() < 0.45) {
+        // You, on a node of this release: project.set and project.defined at once, your marks on both remotes or one.
+        setProject(store, signer, `Invincible ${round}`);
+        define(store, signer, { withAccount: random() < 0.5 ? ["origin", "github"] : ["origin"] });
+      } else olderSet(store, signer, addresses[Math.floor(random() * addresses.length)], `Older ${round}`);
+      if (random() < 0.3) {
+        syncInto(storeA, storeB);
+        syncInto(storeB, storeA);
+      }
+      marksHold(storeA);
+      marksHold(storeB);
+    }
+    syncInto(storeA, storeB);
+    syncInto(storeB, storeA);
+    const everything = [...new Map([...allEvents(storeA), ...allEvents(storeB)].map((e) => [e.id, e])).values()];
+    let reference: { digest: string; projects: unknown } | null = null;
+    for (let seed = 1; seed <= 8; seed++) {
+      const order = rng(seed);
+      const replica = new LedgerStore(":memory:");
+      replica.expectFleet(storeA.fleet!);
+      const shuffled = shuffle([...everything, ...everything.slice(0, 12)], order);
+      for (let i = 0; i < shuffled.length; i += 1 + Math.floor(order() * 5)) replica.ingest(shuffled.slice(i, i + 5));
+      replica.ingest(shuffled);
+      reference ??= { digest: replica.digest(), projects: projects(replica) };
+      expect(replica.digest()).toBe(reference.digest);
+      expect(projects(replica)).toEqual(reference.projects as never);
+      marksHold(replica);
+      replica.rebuild();
+      expect(projects(replica)).toEqual(reference.projects as never);
+      replica.close();
+    }
+    // (Every replica holds the project: none passed for holding nothing.)
+    expect(reference!.projects as unknown[]).toHaveLength(1);
+    expect(projects(storeA)).toEqual(reference!.projects as never);
+    expect(projects(storeB)).toEqual(reference!.projects as never);
+  }, 60_000);
 });

@@ -193,6 +193,23 @@ describe("which remotes clone through your account: those set by one who may use
     expect(projectView(fixtures.old.registers, fixtures.accounts as never)).toMatchObject({ withAccount: [] });
   });
 
+  test("an older node's later word (main's setProject: project.set alone) that moves its address: that remote is no longer one your account clones (the re-check's R1)", () => {
+    const yours = applyProjectInput(null, ProjectInput.parse(both), T, true);
+    const defined = { definition: yours.definition, at: T };
+    const moved = projectView({ set: { id: "invincible", name: "Invincible", instructions: "", repo: elsewhere }, setAt: T + 5, defined, checkouts: [] }, fixtures.accounts as never);
+    expect(moved.remotes).toEqual([{ name: "origin", url: elsewhere }, { name: "github", url: mirror }]);
+    expect(moved.withAccount).toEqual(["github"]);
+    expect(moved.cloneWithoutAccount).toBe(true);
+    // (Its name alone changed there, the address it says the standing one's: your marks stay.)
+    expect(projectView({ set: { ...yours.set, name: "Renamed" }, setAt: T + 5, defined, checkouts: [] }, fixtures.accounts as never).withAccount).toEqual(["origin", "github"]);
+    // (Its address taken away there: the other remote you marked stands, still yours.)
+    const gone = projectView({ set: { id: "invincible", name: "Invincible", instructions: "" }, setAt: T + 5, defined, checkouts: [] }, fixtures.accounts as never);
+    expect(gone.remotes).toEqual([{ name: "github", url: mirror }]);
+    expect(gone.withAccount).toEqual(["github"]);
+    // (Your definition the later word: as you set it.)
+    expect(projectView({ set: { id: "invincible", name: "Invincible", instructions: "", repo: elsewhere }, setAt: T, defined: { ...defined, at: T + 9 }, checkouts: [] }, fixtures.accounts as never).withAccount).toEqual(["origin", "github"]);
+  });
+
   test("read leniently: a name that isn't one of its remotes, or isn't a name, is passed over", () => {
     const read = readProjectDefinition({ remotes: [{ name: "origin", url: origin }], withAccount: ["origin", "nowhere", 7, null] });
     expect(read.withAccount).toEqual(["origin"]);

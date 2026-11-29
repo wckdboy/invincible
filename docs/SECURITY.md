@@ -958,8 +958,11 @@ The lead's ruling of 29 November 2026: a credential in a URL never enters the re
   your account; one set by a device that may not (a phone with `brain:write` alone), or before this was recorded, is
   cloned at its own address, a public repository's alone, and the project says so (`cloneWithoutAccount`, in Settings
   and `invincible projects`) until one who may sets it again. A device that may not keeps a remote recorded only where
-  it leaves it as it was. With no account there, it is
-  cloned at its own https address. An ssh remote with no account is refused: no key of yours reaches it from a VM. A
+  it leaves it as it was, its name and its address, on a node of this release or through one not yet updated: an older
+  node's `setProject` writes `project.set` alone, and the view (core's `projectView`) keeps a mark only on a remote that
+  word leaves as it was, the same on every replica (the re-check of 29 November 2026, R1;
+  `packages/core/test/projects.test.ts` and a property test in `packages/ledger/test/projects-accounts.test.ts`). With
+  no account there, it is cloned at its own https address. An ssh remote with no account is refused: no key of yours reaches it from a VM. A
   git:// one is too, and says so: git's own protocol has no encryption, nothing to tell the host is the host.
 - **A request is at most what git sends for one.** The gateway reads a request to upload-pack as it comes, whole or in
   chunks, and refuses it (413) the byte it passes 4 MB: nothing past it is read, and nothing of it reaches the forge.
