@@ -3,6 +3,7 @@
 package sh.invincible.bot.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -73,6 +74,21 @@ fun Root(app: AppModel) {
     val width: Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     val wide = width >= Space.wide
     val roomy = width >= Space.roomy
+    // Ready to use (Android's "Fully drawn", which perf.ts times from a cold start: listReadyMs, chatReadyMs): no link or
+    // notification still opening a page; the list's rows read, kept on this phone or the node's; and where your agent's chat
+    // is in front (or beside the list, on a tablet), it isn't reading its chat any more, its turns or its welcome drawn with
+    // its composer. One check here, for the whole app: one in each screen left a gap as the list handed over to a chat
+    // opened by its link, and Android said it was drawn while that chat was still being read. What it reads is read only in
+    // the check, so nothing here is composed again as an answer streams.
+    val readyPending = app.opening.collectAsState()
+    val readyTable = app.table.collectAsState()
+    val chatOpening = app.chat.opening.collectAsState()
+    val chatReading = app.chat.reading.collectAsState()
+    val chatBubbles = app.chat.bubbles.collectAsState()
+    ReportDrawnWhen {
+        val chatInFront = nav.top == "chat" || (wide && nav.top == Nav.ROOT)
+        readyPending.value == null && readyTable.value.snapshot != null && !(chatInFront && (chatOpening.value || chatReading.value) && chatBubbles.value.isEmpty())
+    }
     val motion = MaterialTheme.motionScheme
     val brand = LocalBrand.current
 

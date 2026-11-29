@@ -186,6 +186,11 @@ class ChatModel(private val app: AppModel) {
     /** The latest kept chat being read as the app opens on it: the chat says so meanwhile, never its welcome first. */
     val opening: StateFlow<Boolean> = _opening.asStateFlow()
     private var openedOnce = false
+    private val _reading = MutableStateFlow(false)
+    private var reads = 0
+    /** A kept chat opened by its id (a link, a notification, the list of chats) being read: it isn't ready to use yet. (It
+     * says nothing on screen: the chat is timed by it, perf.ts' chatReadyMs.) */
+    val reading: StateFlow<Boolean> = _reading.asStateFlow()
 
     /**
      * As the app opens on the chat (once a session): your latest kept chat, asked for once the node has proved itself;
@@ -230,7 +235,16 @@ class ChatModel(private val app: AppModel) {
         _conversation.value = id
         _given.value = emptyList()
         _problem.value = null
-        app.launch { read(id, attach = true) }
+        _reading.value = true
+        val mine = ++reads
+        app.launch {
+            try {
+                read(id, attach = true)
+            } finally {
+                // (A newer read is the one that says when it is done.)
+                if (reads == mine) _reading.value = false
+            }
+        }
     }
 
     private suspend fun read(id: String, attach: Boolean) {

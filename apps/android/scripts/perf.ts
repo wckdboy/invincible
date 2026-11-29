@@ -3,6 +3,9 @@
  * The Android app held to its performance budgets (apps/android/perf/Budgets.json), on an emulator against a dev node
  * with a busy fleet (apps/apple/scripts/dev-node.ts --heavy --auto-approve), its front reached with adb reverse:
  *   - cold start: am start -W's TotalTime, the median of five (one that gives no time is said, and counted out);
+ *   - ready to use: Android's own "Fully drawn" (the app's reportFullyDrawn, once what it opens on is drawn), the median
+ *     of five cold starts: the list with its rows, as the launcher opens it, and your agent's kept chat (twenty-five
+ *     exchanges) with its turns and its composer, opened by its link as a notification opens it;
  *   - requests at rest: what the app asks the dev node's counting front in a minute with its first screen in front (the
  *     primary's conversation, since 27 November 2026) and nothing changing;
  *   - screens at rest: an agent's page, a task's at work, failed and ended, and a kept chat, each opened by its link from
@@ -46,7 +49,7 @@
  *
  *   bun apps/android/scripts/perf.ts --front http://127.0.0.1:<port> [--serial emulator-5554] [--out results.json]
  *     [--bench sh.invincible.bot.benchmark]   the benchmark build's package
- *     [--only start,rest,screens,said,change,deadlink,scroll,reach,newroom,keyboard]   these parts alone (all of them without it)
+ *     [--only start,ready,rest,screens,said,change,deadlink,scroll,reach,newroom,keyboard]   these parts alone (all of them without it)
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -59,7 +62,7 @@ const front = arg("front");
 if (!front) throw new Error("--front: the dev node's front, as the app reaches it (http://127.0.0.1:<port>)");
 const serial = arg("serial", "emulator-5554")!;
 const out = arg("out");
-const PARTS = ["start", "rest", "screens", "said", "change", "deadlink", "scroll", "reach", "newroom", "keyboard"] as const;
+const PARTS = ["start", "ready", "rest", "screens", "said", "change", "deadlink", "scroll", "reach", "newroom", "keyboard"] as const;
 const only = arg("only")?.split(",").map((part) => part.trim());
 for (const part of only ?? []) if (!(PARTS as readonly string[]).includes(part)) throw new Error(`--only: no part ${part} (${PARTS.join(", ")})`);
 const doing = (part: (typeof PARTS)[number]) => !only || only.includes(part);
@@ -74,6 +77,7 @@ const BENCH_ACTIVITY = `${BENCH}/sh.invincible.bot.MainActivity`;
 type Build = "benchmark" | "debug";
 const BUILD_OF: Record<(typeof PARTS)[number], Build> = {
   start: "benchmark",
+  ready: "benchmark",
   rest: "benchmark",
   screens: "benchmark",
   said: "debug",
@@ -187,6 +191,60 @@ if (doing("start")) {
   results.coldStartMs = { each: starts, median: timed.length ? median(timed) : NaN, untimed: starts.length - timed.length };
   save();
   checks.push(["coldStartMs", (results.coldStartMs as { median: number }).median, budgets.coldStartTargetMs as number, BUILD_OF.start]);
+}
+
+// Ready to use after a cold start (the lead's word, 29 November 2026: the first frame isn't the chat): Android's own
+// "Fully drawn" line, which the app's reportFullyDrawn writes once what it opens on is drawn with what it holds (ReportDrawnWhen
+// in the list and the chat), read from the log, the median of five each: the list as the launcher opens it, and your
+// agent's kept chat (--heavy's long one) by its link, as a notification opens it. One that reports nothing is said and
+// counted out; none at all is no number, and fails.
+if (doing("ready")) {
+  const { pkg, activity } = await runOn("ready");
+  const chats = (await (await fetch(`${front}/__dev/chats`)).json()) as { long: string[]; shown: string | null };
+  /** One cold start's "Fully drawn", and (a chat's) when the app's read of that chat came back, both from the start. A
+   * chat said ready before its read came back (allowing 250 ms for the Mac's and the emulator's clocks) wasn't, and one
+   * whose read never went (its welcome drawn in its place: until 29 November 2026 a read asked before the node had proved
+   * itself was refused on the phone, and never asked again) was missed: each is counted out, as one that says nothing is. */
+  const drawn = async (chat?: string): Promise<{ ms: number; readBack?: number; missed?: boolean }> => {
+    await adb("shell", "am", "force-stop", pkg);
+    await sleep(1500);
+    await adb("logcat", "-c");
+    const since = Date.now();
+    await adb("shell", "am", "start", "-W", ...(chat ? ["-a", "android.intent.action.VIEW", "-d", `invincible://chat/${chat}`] : []), "-n", activity);
+    let ms = NaN;
+    for (let tries = 0; tries < 20 && !Number.isFinite(ms); tries++) {
+      const said = /Fully drawn [^:\s]+: \+(?:(\d+)s)?(\d+)ms/.exec(await adb("logcat", "-d", "-s", "ActivityTaskManager:I"));
+      if (said) ms = Number(said[1] ?? 0) * 1000 + Number(said[2]);
+      else await sleep(500);
+    }
+    if (!chat) return { ms };
+    const read = ((await (await fetch(`${front}/__dev/requests?since=${since}`)).json()) as { requests: { at: number; path: string; ms: number }[] }).requests.find((r) => r.path.startsWith("/api/conversations/get"));
+    if (!read) return { ms: NaN, missed: true };
+    const readBack = read.at + read.ms - since;
+    return { ms: ms + 250 < readBack ? NaN : ms, readBack, missed: false };
+  };
+  const five = async (chat?: string) => {
+    const each: number[] = [];
+    const readBack: (number | undefined)[] = [];
+    let missed = 0;
+    for (let i = 0; i < 5; i++) {
+      const one = await drawn(chat);
+      each.push(one.ms);
+      readBack.push(one.readBack);
+      if (one.missed) missed += 1;
+      await sleep(3000);
+    }
+    const timed = each.filter(Number.isFinite);
+    return { each, median: timed.length ? median(timed) : NaN, untimed: each.length - timed.length, ...(chat ? { readBack, missed } : {}) };
+  };
+  results.listReadyMs = await five();
+  save();
+  checks.push(["listReadyMs", (results.listReadyMs as { median: number }).median, budgets.listReadyTargetMs as number, BUILD_OF.ready]);
+  if (!chats.long[0]) throw new Error("ready: no kept chat on the node to open (start the dev node with --heavy)");
+  results.chatReadyMs = { ...(await five(chats.long[0])), chat: chats.long[0] };
+  save();
+  checks.push(["chatReadyMs", (results.chatReadyMs as { median: number }).median, budgets.chatReadyTargetMs as number, BUILD_OF.ready]);
+  checks.push(["chatOpenMissed", (results.chatReadyMs as { missed: number }).missed, undefined, BUILD_OF.ready]);
 }
 
 // At rest: its first screen in front (the primary's conversation), a minute, nothing changing.
