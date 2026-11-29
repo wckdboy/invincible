@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 import { spawned } from "../../../bench/spawned.ts";
+import { standInProgram } from "../../../bench/stand-in.ts";
 
 /*
  * deskd, the one desktop process of an agent's VM, and `desktop`, its client (sandbox/desktop: deskd.py and
@@ -57,8 +58,7 @@ afterEach(() => {
 /** A fake xdotool on the PATH, for what deskd still hands to it (text the keyboard has no keys for). */
 function bin(dir: string, trace: string): string {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "xdotool"), `#!/bin/sh\nprintf '{"call":"xdotool","argv":%s}\\n' "$(python3 -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "$@")" >> "${trace}"\n`);
-  chmodSync(join(dir, "xdotool"), 0o755);
+  standInProgram(join(dir, "xdotool"), `#!/bin/sh\nprintf '{"call":"xdotool","argv":%s}\\n' "$(python3 -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "$@")" >> "${trace}"\n`);
   return dir;
 }
 
@@ -500,8 +500,7 @@ describe("the desktop command: deskd's thin client", () => {
     const r = await deskd();
     // (The encoder, stood in on the PATH as the image has it: what it prints is all that stdout carries.)
     const bin = r.env.PATH!.split(":")[0]!;
-    writeFileSync(join(bin, "desktop-stream"), "#!/bin/sh\nprintf 'FRAMES'\n");
-    chmodSync(join(bin, "desktop-stream"), 0o755);
+    standInProgram(join(bin, "desktop-stream"), "#!/bin/sh\nprintf 'FRAMES'\n");
     const streamed = await desktop(r, ["stream"]);
     expect(streamed).toMatchObject({ code: 0, out: "FRAMES" });
     // (What `desktop start` says, on stderr: the desktop is up before the encoder runs.)
@@ -526,8 +525,7 @@ describe("the desktop command: deskd's thin client", () => {
     // (Stand-ins for the hardware image's programs, on the PATH deskd sees: it starts what it finds, nothing else.)
     const tools = mkdtempSync(join(root, "hardware-"));
     for (const name of ["kicad", "pcbnew", "eeschema", "freecad"]) {
-      writeFileSync(join(tools, name), "#!/bin/sh\nexit 0\n");
-      chmodSync(join(tools, name), 0o755);
+      standInProgram(join(tools, name), "#!/bin/sh\nexit 0\n");
     }
     const r = await deskd({ PATH: `${tools}:${process.env.PATH}` });
     const started = await desktop(r, ["app", "pcbnew", "/work/board.kicad_pcb"]);

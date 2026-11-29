@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENTS } from "../src/harnesses.ts";
@@ -7,6 +7,7 @@ import { HERMES } from "../src/hermes.ts";
 import { ENGRAM_BIN, engramArgv } from "../src/engram.ts";
 import { HERMES_ACP_BRIDGE } from "../src/hermes.ts";
 import { spawned } from "../../../bench/spawned.ts";
+import { standInProgram } from "../../../bench/stand-in.ts";
 
 // Every test here starts the bridge and a stand-in Hermes (Python 3) as processes of their own, so its time is the
 // machine's to give: "with it, a new session and a resumed one" took 0.85 s on the Mac mini at a load of 25 on 18
@@ -110,8 +111,7 @@ function fixture(bridge = HERMES_ACP_BRIDGE) {
   const dir = mkdtempSync(join(tmpdir(), "invincible-hermes-"));
   dirs.push(dir);
   writeFileSync(join(dir, "bridge.py"), bridge);
-  writeFileSync(join(dir, "hermes"), STAND_IN);
-  chmodSync(join(dir, "hermes"), 0o700);
+  standInProgram(join(dir, "hermes"), STAND_IN);
   const home = join(dir, "profile");
   const gateway = join(dir, "gateway.json");
   writeFileSync(gateway, JSON.stringify({ OPENAI_API_KEY: "fake-workspace-token", INVINCIBLE_GATEWAY: "http://192.0.2.1:7400/gw", ANTHROPIC_API_KEY: "ignored" }), { mode: 0o600 });

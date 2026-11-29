@@ -4,6 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { didKeyOfEd25519, fromB64u, qampEndpointOf, signingPublicKey } from "@invincible/core";
+import { standInProgram } from "../../../bench/stand-in.ts";
 import { probeSidecar, Sidecar, sidecarListen, spawnSidecar, type SidecarProcess } from "../src/fabric/sidecar.ts";
 import { commandOf } from "../src/processes.ts";
 import { Home, type Secrets, transportKeyOf } from "../src/home.ts";
@@ -26,10 +27,7 @@ const temp = () => {
 
 /** A stand-in for Q-AMP 0.1.0's CLI: a version, and no sidecar subcommand (clap's exit 2). */
 function qamp010(dir: string): string {
-  const path = join(dir, "qamp");
-  writeFileSync(path, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "qamp 0.1.0"; exit 0; fi\necho "error: unrecognized subcommand \'$1\'" >&2\nexit 2\n');
-  chmodSync(path, 0o755);
-  return path;
+  return standInProgram(join(dir, "qamp"), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "qamp 0.1.0"; exit 0; fi\necho "error: unrecognized subcommand \'$1\'" >&2\nexit 2\n');
 }
 
 /** A key for a sidecar no node runs (a stand-in's), from a fresh seed. */

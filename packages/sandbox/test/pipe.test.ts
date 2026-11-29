@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { standInProgram } from "../../../bench/stand-in.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SandboxView } from "@invincible/core";
@@ -21,7 +22,7 @@ const calls = join(dir, "calls");
 mkdirSync(calls);
 /** `docker exec [--interactive] [--workdir /work] [--env K=V]… <container> timeout --signal=KILL <n>s bash -lc <command>`, run here. */
 const docker = join(dir, "docker");
-writeFileSync(
+standInProgram(
   docker,
   `#!/bin/bash
 printf '%s\\0' "$@" > "$(mktemp "${calls}/call.XXXXXX")"
@@ -44,7 +45,6 @@ if [ "$1" = sh ] && [ "$2" = -c ] && [ "$3" = 'exec "$@" </dev/null' ] && [ "$4"
 exec "$@"
 `,
 );
-chmodSync(docker, 0o755);
 
 /** How the host runs Docker for anything but a pipe's sides (a pipe's end, in a VM): the same stand-in, run here. */
 async function runner(args: string[], timeoutMs: number) {

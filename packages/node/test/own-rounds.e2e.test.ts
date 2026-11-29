@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bodyFingerprint, ceilingThreads, KERNEL, REFERENCE_SINGLE, type RouteName, routes, type TeamSnapshot, type TeamTask } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { CATALOG } from "@invincible/models";
 import { containerName, type DockerRunner, LABEL } from "@invincible/sandbox";
+import { standInProgram } from "../../../bench/stand-in.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import { sandboxCaps } from "./fabric-pair.ts";
@@ -72,7 +73,7 @@ const pipes = (() => {
   const at = mkdtempSync(join(tmpdir(), "own-rounds-pipes-"));
   const binary = join(at, "docker");
   const refused = join(at, "refused");
-  writeFileSync(binary, `#!/bin/bash
+  standInProgram(binary, `#!/bin/bash
 all="$*"
 case $1 in exec) ;; *) printf '%s\\n' "$1" >> ${JSON.stringify(refused)}; exit 125;; esac
 case $all in
@@ -81,7 +82,6 @@ case $all in
   *) printf 'exec\\n' >> ${JSON.stringify(refused)}; exit 125;;
 esac
 `);
-  chmodSync(binary, 0o755);
   return { binary, refused: () => (existsSync(refused) ? readFileSync(refused, "utf8") : ""), done: () => rmSync(at, { recursive: true, force: true }) };
 })();
 

@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { spawned } from "../../../bench/spawned.ts";
+import { standInProgram } from "../../../bench/stand-in.ts";
 
 /*
  * The part of a deploy that runs on the server as the node's own user
@@ -32,8 +33,7 @@ async function server(name: string, tests: "pass" | "fail", qamp?: string) {
   if (qamp !== undefined) writeFileSync(join(stage, "qamp.bin"), qamp);
   symlinkSync(join(home, "invincible/releases/aaaaaaaaaaaa"), join(home, "invincible/app"));
   // Bun, as far as the script asks it: its version, an install, the test suite (where it ran, and how it ended).
-  writeFileSync(join(home, ".bun/bin/bun"), `#!/bin/sh\ncase "$1" in\n  --version) echo ${pinned} ;;\n  test) pwd > "$HOME/tested-in"; echo "1 ${tests}"; ${tests === "pass" ? "exit 0" : "exit 1"} ;;\nesac\n`);
-  chmodSync(join(home, ".bun/bin/bun"), 0o755);
+  standInProgram(join(home, ".bun/bin/bun"), `#!/bin/sh\ncase "$1" in\n  --version) echo ${pinned} ;;\n  test) pwd > "$HOME/tested-in"; echo "1 ${tests}"; ${tests === "pass" ? "exit 0" : "exit 1"} ;;\nesac\n`);
   const run = await spawned(["bash", script, stage, "bbbbbbbbbbbb", "update", "ultra", "-", "-", "7400", "0", "0", "0", "0", "0"], {
     env: { HOME: home, PATH: "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", INVINCIBLE_USER_PHASE: "1" },
     stdout: "pipe",
@@ -86,8 +86,7 @@ async function commands(name: string, opts: { path?: string; oldInvLink?: boolea
   const app = join(home, "invincible/app");
   const bun = join(home, ".bun/bin/bun");
   mkdirSync(join(home, ".bun/bin"), { recursive: true });
-  writeFileSync(bun, `#!/bin/sh\nprintf '%s\\n' "keystore=$INVINCIBLE_KEYSTORE" "$@"\n`);
-  chmodSync(bun, 0o755);
+  standInProgram(bun, `#!/bin/sh\nprintf '%s\\n' "keystore=$INVINCIBLE_KEYSTORE" "$@"\n`);
   if (opts.oldInvLink) {
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, "invincible"), "#!/bin/sh\necho an older invincible\n");

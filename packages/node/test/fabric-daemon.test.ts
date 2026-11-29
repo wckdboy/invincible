@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { didKeyOfEd25519, signingPublicKey } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
+import { standInProgram } from "../../../bench/stand-in.ts";
 import { type Daemon, type DaemonOptions, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import type { QampProcess, QampRunner } from "../src/qamp-grants.ts";
@@ -43,8 +44,7 @@ async function node(env: Record<string, string>, fabric?: boolean, extra: Partia
   home.writeConfig({ v: 1, name: "solo", fleet, port, keystore, advertise: "127.0.0.1", ...(fabric === undefined ? {} : { fabric }) });
   // A binary that has a sidecar, as far as asking it goes (it answers everything with exit 0), and is never started.
   const binary = join(root, "qamp");
-  writeFileSync(binary, "#!/bin/sh\nexit 0\n");
-  chmodSync(binary, 0o755);
+  standInProgram(binary, "#!/bin/sh\nexit 0\n");
   Object.assign(process.env, env);
   return startDaemon(home, { capabilities: fakeCaps("solo"), proxyPort: freePort(), log: () => {}, sidecar: { binary, port: await freeUdpPort(), spawn: () => ({ ready: Promise.resolve(null), exited: new Promise(() => {}), kill() {} }) }, defaultHeartbeat: false, archiveIntervalMs: false, ...extra });
 }

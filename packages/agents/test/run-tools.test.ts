@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChatMessage, ClientCall, ExecResult, NamedRule } from "@invincible/core";
+import { standInProgram } from "../../../bench/stand-in.ts";
 import { MAX_CALLS, type RunEvent, type RunRole, runLoop } from "../src/run.ts";
 
 /*
@@ -24,8 +25,7 @@ function harness(engineer: Reply[], options: { gates?: string[]; maxSteps?: numb
   dirs.push(dir);
   // The VM's desktop command, stood in for: each verb it is given kept, in order, and answered as deskd answers it.
   mkdirSync(join(dir, "bin"));
-  writeFileSync(join(dir, "bin", "desktop"), options.desktop ?? DESKTOP);
-  chmodSync(join(dir, "bin", "desktop"), 0o755);
+  standInProgram(join(dir, "bin", "desktop"), options.desktop ?? DESKTOP);
   const script = [...engineer];
   const reviews = [...(options.reviewer ?? ["PASS\nLooks right."])];
   const asked: { role: RunRole; messages: ChatMessage[]; tools: string[] }[] = [];

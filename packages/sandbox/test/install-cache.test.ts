@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { cacheMount, FILL_CHECK_PY, FILLER_SCRIPT, fillerArgs, fillerEnv, LOCK_CHECK_PY, runArgs, type SandboxSpec } from "../src/index.ts";
 import { spawned, spawnText } from "../../../bench/spawned.ts";
+import { standInProgram } from "../../../bench/stand-in.ts";
 
 /*
  * The node's install cache for rounds of other nodes' tasks' gates (install-cache.ts). The filler's check of what it is
@@ -242,8 +243,7 @@ describe("the filler's steps (FILLER_SCRIPT), with a stand-in bun that says whic
     // here only says it listens, and the stand-in bun reaches nothing.)
     const script = FILLER_SCRIPT.replaceAll("/tmp/", `${at}/`);
     mkdirSync(join(at, "bin"));
-    writeFileSync(join(at, "bin", "bun"), `#!/bin/bash\nprintf '%s %s\\n' "$BUN_INSTALL_CACHE_DIR" "$*" >> ${JSON.stringify(join(at, "bun.log"))}\ncase " $* " in *" --lockfile-only "*) cp ${JSON.stringify(join(at, "resolved.lock"))} bun.lock;; esac\nexit 0\n`);
-    chmodSync(join(at, "bin", "bun"), 0o755);
+    standInProgram(join(at, "bin", "bun"), `#!/bin/bash\nprintf '%s %s\\n' "$BUN_INSTALL_CACHE_DIR" "$*" >> ${JSON.stringify(join(at, "bun.log"))}\ncase " $* " in *" --lockfile-only "*) cp ${JSON.stringify(join(at, "resolved.lock"))} bun.lock;; esac\nexit 0\n`);
     // What bun resolves the fill's own manifest to: each package by the tree's hash.
     writeFileSync(join(at, "resolved.lock"), lock(`"p0": ["is-number@6.0.0", "", {}, "${NUMBER}"],\n    "p1": ["is-odd@3.0.1", "", { "dependencies": { "is-number": "^6.0.0" } }, "${ODD}"],`, `"": { "name": "fill", "optionalDependencies": { "p0": "npm:is-number@6.0.0", "p1": "npm:is-odd@3.0.1" } },`));
     mkdirSync(join(at, "given"));

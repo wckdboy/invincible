@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { budgetProblem, parseStats, WorkspaceHelper, type WorkspaceStats } from "../src/index.ts";
 import { spawned } from "../../../bench/spawned.ts";
+import { standInProgram } from "../../../bench/stand-in.ts";
 
 /*
  * Sandbox disk limits: the helper's answers, the budget rule, and the client that
@@ -177,9 +178,9 @@ describe.skipIf(!unixSockets)("the installed helper's retention rules", () => {
     mkdirSync(root); mkdirSync(bin);
     // Run the actual shell helper in a temporary root. Privileged commands are
     // stand-ins, so this exercises its policy without touching host mounts.
-    writeFileSync(join(bin, "chown"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-    writeFileSync(join(bin, "mountpoint"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
-    writeFileSync(join(bin, "mount"), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_WORKSPACE_TRACE"\n', { mode: 0o700 });
+    standInProgram(join(bin, "chown"), "#!/bin/sh\nexit 0\n");
+    standInProgram(join(bin, "mountpoint"), "#!/bin/sh\nexit 1\n");
+    standInProgram(join(bin, "mount"), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_WORKSPACE_TRACE"\n');
     const source = readFileSync(new URL("../../../sandbox/invincible-workspace", import.meta.url), "utf8");
     expect(source.match(/^ROOT=\/var\/lib\/invincible-workspaces$/gm)).toHaveLength(1);
     const isolated = source.replace(/^ROOT=\/var\/lib\/invincible-workspaces$/m, 'ROOT="$TEST_WORKSPACE_ROOT"');
@@ -228,13 +229,13 @@ describe.skipIf(!unixSockets)("the installed helper's retention rules", () => {
     mkdirSync(root); mkdirSync(bin);
     // The privileged commands are stand-ins that say what they were asked: the policy is the helper's own.
     const record = '#!/bin/sh\nprintf "%s %s\\n" "$(basename "$0")" "$*" >> "$TEST_WORKSPACE_TRACE"\n';
-    for (const name of ["truncate", "resize2fs", "e2fsck"]) writeFileSync(join(bin, name), record, { mode: 0o700 });
+    for (const name of ["truncate", "resize2fs", "e2fsck"]) standInProgram(join(bin, name), record);
     // Asked which file a loop device is backed by, it says; asked to resize one, it is recorded like the rest.
-    writeFileSync(join(bin, "losetup"), '#!/bin/sh\ncase "$*" in *BACK-FILE*) echo "$TEST_BACKING" ;; *) printf "%s %s\\n" losetup "$*" >> "$TEST_WORKSPACE_TRACE" ;; esac\n', { mode: 0o700 });
-    writeFileSync(join(bin, "chown"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-    writeFileSync(join(bin, "mountpoint"), '#!/bin/sh\n[ "$TEST_MOUNTED" = 1 ]\n', { mode: 0o700 });
-    writeFileSync(join(bin, "findmnt"), '#!/bin/sh\necho "$TEST_SOURCE"\n', { mode: 0o700 });
-    writeFileSync(join(bin, "stat"), '#!/bin/sh\necho "$TEST_SIZE"\n', { mode: 0o700 });
+    standInProgram(join(bin, "losetup"), '#!/bin/sh\ncase "$*" in *BACK-FILE*) echo "$TEST_BACKING" ;; *) printf "%s %s\\n" losetup "$*" >> "$TEST_WORKSPACE_TRACE" ;; esac\n');
+    standInProgram(join(bin, "chown"), "#!/bin/sh\nexit 0\n");
+    standInProgram(join(bin, "mountpoint"), '#!/bin/sh\n[ "$TEST_MOUNTED" = 1 ]\n');
+    standInProgram(join(bin, "findmnt"), '#!/bin/sh\necho "$TEST_SOURCE"\n');
+    standInProgram(join(bin, "stat"), '#!/bin/sh\necho "$TEST_SIZE"\n');
     const source = readFileSync(new URL("../../../sandbox/invincible-workspace", import.meta.url), "utf8");
     const isolated = source.replace(/^ROOT=\/var\/lib\/invincible-workspaces$/m, 'ROOT="$TEST_WORKSPACE_ROOT"');
     const ask = async (command: string, env: { mounted: boolean; source?: string; size?: number; backing?: string }) => {

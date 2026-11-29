@@ -7,6 +7,7 @@ import { deflateSync } from "node:zlib";
 import { handedApply, handedCopy, handedDrop, handedGive, handedManifests, handedNonce, handedReceive, handedRoundChanges, handedRoundCheck, handedRoundStore, handedRoundTake, handedSend, handedSweep, handedTake, handedTree } from "../src/handed-repo.ts";
 import { changesCommand } from "../src/team-runtime.ts";
 import { spawnText } from "../../../bench/spawned.ts";
+import { standInProgram } from "../../../bench/stand-in.ts";
 
 // Every test here makes repositories and runs git on them, as processes of their own, so its time is the machine's to
 // give: "its changes come back to the agent's worktree" took 1.1 s on the Mac mini at a load of 25 on 18 cores, the
@@ -313,8 +314,7 @@ describe("a step's apply beside the last bring-back's (R7-3)", () => {
     const real = (await spawnText("bash", ["-c", "command -v git"], { encoding: "utf8" })).stdout.trim();
     const wrap = temp("handed-wrap-");
     const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
-    writeFileSync(join(wrap, "git"), `#!/bin/bash\nfor a in "$@"; do if [ "$a" = apply ]; then touch ${q(join(wrap, "started"))}; while [ ! -f ${q(join(wrap, "go"))} ]; do sleep 0.02; done; break; fi; done\nexec ${q(real)} "$@"\n`);
-    chmodSync(join(wrap, "git"), 0o755);
+    standInProgram(join(wrap, "git"), `#!/bin/bash\nfor a in "$@"; do if [ "$a" = apply ]; then touch ${q(join(wrap, "started"))}; while [ ! -f ${q(join(wrap, "go"))} ]; do sleep 0.02; done; break; fi; done\nexec ${q(real)} "$@"\n`);
     const limit = 64 << 20;
     // 1. The step's patch comes, and its apply begins.
     const stepNonce = handedNonce();
@@ -788,8 +788,7 @@ describe("a binary part of what comes back (the seventh review's R7-1 and R7-2)"
     // (Every git the apply runs is logged here by its arguments.)
     const shim = temp("handed-shim-");
     const log = join(shim, "calls.log");
-    writeFileSync(join(shim, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${q(log)}\nexec ${q((await sh("command -v git")).stdout.trim())} "$@"\n`);
-    chmodSync(join(shim, "git"), 0o755);
+    standInProgram(join(shim, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${q(log)}\nexec ${q((await sh("command -v git")).stdout.trim())} "$@"\n`);
     const watched = async (patch: string) => {
       const nonce = handedNonce();
       const received = await sh(handedReceive("task-x", nonce, 64 << 20, s.keep.agent), patch);

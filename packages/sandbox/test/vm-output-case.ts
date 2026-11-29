@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { standInProgram } from "../../../bench/stand-in.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collectCommand, collectFrom, probeContainer, SandboxHost, spawnSession, spawnStream } from "../src/index.ts";
@@ -22,9 +23,7 @@ mkdirSync(dest);
 /** A stand-in for the engine's binary (docker, container): whatever it is asked, 100 MB on stdout and on stderr. */
 function engine(): string {
   const path = join(scratch, "engine");
-  writeFileSync(path, `#!/bin/sh\n${flood()}\n${flood(">&2")}\n`);
-  chmodSync(path, 0o755);
-  return path;
+  return standInProgram(path, `#!/bin/sh\n${flood()}\n${flood(">&2")}\n`);
 }
 // Its probe of the engine is given 10 minutes, not the node's 8 s (availableMs). This case's subject is the memory bound
 // of reading 100 MB, not the probe's deadline: on a starved machine (2 % of a core, what each of ~585 runnable tasks gets

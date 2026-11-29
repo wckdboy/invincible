@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACP_BRIDGE, ACP_PROBE, acpDriver } from "../src/acp.ts";
 import { driverFor, OWN_SIGN_IN } from "../src/harnesses.ts";
 import { spawned } from "../../../bench/spawned.ts";
+import { standInProgram } from "../../../bench/stand-in.ts";
 
 // Every test here starts the bridge and a stand-in agent as processes of their own, so its time is the machine's to
 // give: "whether the command starts an ACP agent" took 0.5 s on the Mac mini at a load of 59 on 18 cores, ran past
@@ -78,8 +79,7 @@ function fixture() {
   dirs.push(dir);
   writeFileSync(join(dir, "bridge.py"), ACP_BRIDGE);
   writeFileSync(join(dir, "probe.py"), ACP_PROBE);
-  writeFileSync(join(dir, "standin"), STAND_IN);
-  chmodSync(join(dir, "standin"), 0o700);
+  standInProgram(join(dir, "standin"), STAND_IN);
   const gateway = join(dir, "gateway.json");
   writeFileSync(gateway, JSON.stringify({ OPENAI_API_KEY: "fake-workspace-token", INVINCIBLE_GATEWAY: "http://192.0.2.1:7400/gw" }), { mode: 0o600 });
   const env = { PATH: `${dir}:${process.env.PATH}`, HOME: dir, OPENAI_API_KEY: "fake-stale-token", ANTHROPIC_API_KEY: "fake-owner-key", SSH_AUTH_SOCK: "/fake/owner-sock" };
