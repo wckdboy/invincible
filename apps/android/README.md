@@ -98,6 +98,7 @@ adb reverse tcp:<port> tcp:<port>                                 # the port in 
 ```
 
 Paste the link into the app, press Ask to join, compare the codes, then approve: `echo <code> > /tmp/invincible-dev/approve`.
-Plain HTTP is allowed only to this phone itself or an emulator's host (`network_security.xml`); a real node is reached
-over HTTPS, its `tailscale serve` address. A freshly made emulator can boot with its clock behind the Mac's, and the node
+Plain HTTP is allowed only to this phone itself (`src/main/res/xml/network_security.xml`), and in a debug build to an
+emulator's host, 10.0.2.2 (`src/debug/res/xml/network_security.xml`): off an emulator that is an ordinary LAN address, so
+the release and benchmark builds refuse it. A real node is reached over HTTPS, its `tailscale serve` address. A freshly made emulator can boot with its clock behind the Mac's, and the node
 then refuses its signed requests: set its time (`adb shell cmd time_detector set_time_state_for_tests …`) before pairing.

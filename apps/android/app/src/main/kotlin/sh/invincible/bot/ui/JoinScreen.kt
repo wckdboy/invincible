@@ -2,6 +2,7 @@
 
 package sh.invincible.bot.ui
 
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -43,7 +45,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.net.URI
 import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.app.PairedNode
@@ -65,7 +66,6 @@ private sealed interface Stage {
 }
 
 /** An address this phone may reach without TLS: itself (or, on an emulator, the computer it runs on). */
-private fun local(origin: String): Boolean = runCatching { URI(origin).host }.getOrNull() in setOf("127.0.0.1", "localhost", "10.0.2.2", "::1", "[::1]")
 
 /**
  * Joining your the primary, as the PWA's pairing page and the Apple app do it: paste (or open) the invite your node made,
@@ -80,6 +80,10 @@ fun JoinScreen(app: AppModel) {
     var stage by remember { mutableStateOf<Stage>(Stage.Ready) }
     val scope = rememberCoroutineScope()
     val brand = LocalBrand.current
+    // (A debug build may reach a developer's node on the emulator's host over plain HTTP; this build is one if it may be
+    // debugged, as its build type made it: the release and benchmark builds aren't.)
+    val context = LocalContext.current
+    val debug = remember { (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
 
     LaunchedEffect(handed) {
         handed?.let {
@@ -92,7 +96,7 @@ fun JoinScreen(app: AppModel) {
         stage = Stage.Asking
         scope.launch {
             stage = try {
-                val node = joined(link, name.trim().ifEmpty { "Invincible app on Android" }) { stage = it }
+                val node = joined(link, name.trim().ifEmpty { "Invincible app on Android" }, debug) { stage = it }
                 app.paired(node)
                 Stage.Ready
             } catch (e: Joining.Stop.AlreadyEnrolled) {
@@ -194,11 +198,11 @@ fun JoinScreen(app: AppModel) {
 }
 
 /** The whole join: the invite read, this phone's key, the ask (or the ask it made before), your approval, then who it is. */
-private suspend fun joined(link: String, name: String, stage: (Stage) -> Unit): PairedNode {
+private suspend fun joined(link: String, name: String, debug: Boolean, stage: (Stage) -> Unit): PairedNode {
     val invite = Invite.decode(link)
     if (invite.k != "client") throw Invite.Refused("That invite is for a node, not a phone: on your node, run invincible invite --client.")
     val origin = Joining.origin(link, invite) ?: throw Invite.Refused("That invite gives no address this phone can reach.")
-    if (origin.startsWith("http://") && !local(origin)) {
+    if (origin.startsWith("http://") && !Joining.loopback(origin, debug)) {
         throw Invite.Refused("This phone joins over HTTPS: open the invite as the https:// link your node gave (its tailscale serve address) rather than the bare invite.")
     }
     val key = DeviceKey.loadOrCreate()

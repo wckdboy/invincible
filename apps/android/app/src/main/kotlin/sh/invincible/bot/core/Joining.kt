@@ -112,6 +112,17 @@ class Joining(val invite: Invite, val device: String, private val transport: Pai
         }
 
         /**
+         * Whether a node's address is this phone itself, the one place plain HTTP may go (every request is signed either
+         * way): loopback, and in a [debug] build the computer an emulator runs on (10.0.2.2), a developer's node. Off an
+         * emulator 10.0.2.2 is an ordinary private LAN address, so a release build takes it for one like any other (the
+         * Easy Connect security review, 29 November 2026): the network security config lets it through in debug alone too.
+         */
+        fun loopback(origin: String, debug: Boolean): Boolean {
+            val host = runCatching { URI(origin).host }.getOrNull() ?: return false
+            return host in setOf("127.0.0.1", "localhost", "::1", "[::1]") || (debug && host == "10.0.2.2")
+        }
+
+        /**
          * What an `invincible:` link hands this phone to join with: the invite link it carries (`invincible:https://<your node>/#pair=gi1.…`),
          * whose address is where the node is; or the invite alone (`invincible://pair#pair=gi1.…`, `invincible:gi1.…`). Null for
          * any other link, and for one that carries no invite.
