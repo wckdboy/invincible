@@ -139,11 +139,18 @@ describe("inv show, printed once", () => {
     expect(said.changes.files).toHaveLength(2);
     expect([said.changes.additions, said.changes.deletions]).toEqual([3, 1]);
     expect(said.shipped).toEqual({ url: URL_128, pr: 128 });
-    // Sent with no pull request named (the node's mark, pull false): said so; a pull request's mark is as it was.
+    // Sent with no pull request named (the node's mark, pull false): said so; a pull request's mark is as it was. Besides
+    // url, pr and pull, each of what the node kept of it (when it went, by whom, from which device, its receipt), and
+    // only those it kept: additive.
     const branch = "https://github.com/example-owner/invincible/tree/invincible/fix-it-c3d4e5f6";
     const sentIo = testIo({});
     expect(await showCommand(node({ task: { shipped: { url: branch, pr: null, pull: false, at: T0, by: "you" } } }).conn, [ID], flags({ json: true }), sentIo)).toBe(EXIT.ok);
-    expect(JSON.parse(sentIo.stdout()).shipped).toEqual({ url: branch, pr: null, pull: false });
+    expect(JSON.parse(sentIo.stdout()).shipped).toEqual({ url: branch, pr: null, pull: false, at: T0, by: "you" });
+    // A pull request's mark with all the node keeps: each as kept (a pull request's, no pull), its receipt plain text.
+    const fullIo = testIo({});
+    const mark = { url: URL_128, pr: 128, pull: true, at: T0 + 1000, by: "primary" as const, device: "d_phone", receipt: `Opened pull request #128:\n${URL_128}\x1b[2J` };
+    expect(await showCommand(node({ task: { shipped: mark } }).conn, [ID], flags({ json: true }), fullIo)).toBe(EXIT.ok);
+    expect(JSON.parse(fullIo.stdout()).shipped).toEqual({ url: URL_128, pr: 128, at: T0 + 1000, by: "primary", device: "d_phone", receipt: `Opened pull request #128:\n${URL_128}[2J` });
   });
 
   test("what it takes: --view run, proof, diff, approve or receipt; --width 32 at least; its words beside the others' in help", async () => {
