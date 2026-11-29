@@ -475,9 +475,15 @@ export const terminalArgs = (id: string, tag: string): string[] => [
  * what an exec started running when its client goes. Everything with the tag in its environment is sent SIGHUP, as a
  * terminal's hang-up sends (what was started with nohup stays); two seconds on, the tagged process that leads its own
  * session (the shell) is killed if it is still there.
+ *
+ * Every process's environment is read by one grep (xargs hands it their paths, so no list is too long), an entry at a
+ * time (`-z`: each ends in NUL), the tag's entry exactly. So its time doesn't grow with how many processes there are:
+ * before, two processes forked for each one in /proc took 0.7 to 0.9 s a scan where about 1,040 ran (Ultra's host, 29
+ * November 2026), an entry whose value held a line break and the tag's line after it was taken for the tag, and each
+ * environment that couldn't be opened printed an error (its `2>/dev/null` came after its `<`).
  */
 export const TERMINAL_HANG_UP = `t=$1
-tagged() { for d in /proc/[0-9]*; do tr '\\0' '\\n' < "$d/environ" 2>/dev/null | grep -qx "INVINCIBLE_TERMINAL=$t" && echo "\${d#/proc/}"; done; }
+tagged() { printf '%s\\n' /proc/[0-9]*/environ | xargs grep -lsxzF -e "INVINCIBLE_TERMINAL=$t" | while read -r f; do f=\${f#/proc/}; echo "\${f%/environ}"; done; }
 for p in $(tagged); do kill -HUP "$p" 2>/dev/null; done
 sleep 2
 for p in $(tagged); do [ "$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | cut -d' ' -f4)" = "$p" ] && kill -KILL "$p" 2>/dev/null; done

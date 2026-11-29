@@ -54,19 +54,26 @@ test.skipIf(process.platform !== "linux")("what a terminal started is hung up by
   // Another terminal's shell, untouched. (Its sleep in its place, so that ending it ends its sleep: a `sleep 303` left
   // behind by `sh -c` held the test run's output open for five minutes after the suite, 28 November 2026.)
   const other = Bun.spawn(["sh", "-c", "exec sleep 303"], { env: { ...process.env, INVINCIBLE_TERMINAL: `${tag}x` } });
+  // And one whose variable's value holds a line break and the tag's line after it: not tagged, so untouched too.
+  const lookalike = Bun.spawn(["sh", "-c", "exec sleep 304"], { env: { ...process.env, LOOKALIKE: `x\nINVINCIBLE_TERMINAL=${tag}` } });
   const reader = shell.stdout.getReader();
   let printed = "";
   while (printed.split("\n").length < 3) printed += new TextDecoder().decode((await reader.read()).value);
   const [job, nohupped] = printed.trim().split("\n").map(Number) as [number, number];
   await Bun.sleep(200);
 
+  // (Here the hang-up reads every process on this host, not a sandbox's few: about 1,000 on Ultra's. Its time mustn't grow
+  // with them: when it forked two processes for each, this test ran past its 5 s there, at 1,079 once and at 2,000 or
+  // more each time, 29 November 2026.)
   const hangUp = Bun.spawn(["sh", "-c", TERMINAL_HANG_UP, "hang-up", tag]);
   expect(await hangUp.exited).toBe(0);
   await until(() => !alive(shell.pid) && !alive(job) && !alive(stubborn.pid));
   expect(alive(nohupped)).toBe(true);
   expect(alive(other.pid)).toBe(true);
+  expect(alive(lookalike.pid)).toBe(true);
   process.kill(nohupped, "SIGKILL");
   other.kill();
+  lookalike.kill();
   // Nothing either terminal started is left running once the test is done with it.
-  await until(() => tagged(tag).length === 0 && tagged(`${tag}x`).length === 0, 1500);
+  await until(() => tagged(tag).length === 0 && tagged(`${tag}x`).length === 0 && !alive(lookalike.pid), 1500);
 });
