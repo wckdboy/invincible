@@ -549,6 +549,69 @@ It reaches you by Web Push, to your own paired devices only. No messaging gatewa
   encrypted, what the requests and answers hold could be read in passing. Q-AMP carries the links between nodes (the
   fabric, below); a client's, `inv`'s among them, is still HTTP.
 
+## Easy Connect: devices that sign in (tested)
+
+Easy Connect (`packages/core/src/connect.ts`, `packages/node/src/sso.ts`, tested in `packages/node/test/sso.test.ts`,
+`packages/node/test/connect-cli.test.ts` and `packages/core/test/connect.test.ts`) lets a phone, a browser or `inv`
+join the fleet by signing in with Google, Cloudflare Access or GitHub, where pairing uses an invite. It is off until
+you turn a provider on (`invincible connect sso set …`, or Fleet → Easy Connect; `vault:write` and `fleet:admin`,
+yours alone). It is an enrolment, never a session: the device makes its own P-256 key first and is enrolled as a
+`client` only, never a node, never with `gateway:mint`.
+
+- **What every method shares.** The device signs the start and the finish with its key (`invincible-sso-start/v1`,
+  `invincible-sso-finish/v1`), commits to a verifier at the start and shows it at the finish, and checks the node's
+  proof of its id on both. The callback address is the node's configured public origin, never the request's Host. The
+  provider's answer gives a one-time ticket, 90 seconds, single use, bound to that device and that node; a stolen
+  ticket without the device's key and verifier is worth nothing, and a finish that can't show the ticket leaves the
+  sign-in alone. The policy (allowlist, client id) is sealed in the vault (`connect:sso:<provider>`, which is never
+  given to an agent) and its digest replicates; a change between start and finish ends the sign-in. No token, code,
+  ticket or email goes in a log or the replicated mind.
+- **Google trusts** an RS256 id token from Google's keys (`iss`, `aud`/`azp`, the nonce, PKCE, issued within ten
+  minutes) whose email is verified and on the allowlist. Its `sub` is pinned: yours where you set one, else the first
+  seen for that email on that node (local.db), so another Google account that comes to hold the address is refused,
+  and you're told (an alert at most hourly per email, which never names it).
+- **GitHub trusts** the numeric user id `api.github.com/user` returns for the OAuth token (PKCE), a `User`, on the
+  allowlist; never the login, which can be renamed and taken.
+- **Cloudflare Access trusts** an RS256 Access JWT from the team's keys, from the `Cf-Access-Jwt-Assertion` header the
+  edge adds, never the `CF_Authorization` cookie or `Cf-Access-Authenticated-User-Email`. It must be a person's (no
+  `common_name`, a non-empty `sub`: a service token never enrols), for an allowlisted email, issued within five
+  minutes (`CLOUDFLARE_MAX_IAT_AGE_SEC`), and used once (its SHA-256 kept in local.db until it would be too old
+  anyway). A node takes Cloudflare sign-in only once you turn it on there (`--this-node <AUD>`, or the web form), and
+  only a token for that node's own Access application: a policy that reaches another node from the fleet turns
+  nothing on there. Give each node its own Access application (its hostname, the path `/connect/sso/cloudflare/*`)
+  with the shortest session duration; never a wildcard one, whose token is good on every host it covers. An AUD tag
+  can't show which kind it is, so this is said, in the CLI and the form, and not checked.
+- **Nothing is issued until you confirm, on the node's own page.** Anyone can start a sign-in for their own device and
+  send you its link (login CSRF). After the provider, the node's page names the device, when the sign-in started and
+  from which address, and this browser's address (loudly, when they differ), and issues the ticket only on that
+  page's same-origin post (`POST /connect/sso/confirm`: `Sec-Fetch-Site`, else an `Origin` of the node's, and the
+  page's one-time token). "It wasn't me" issues nothing. A completion code, where one is shown, says not to share it.
+  The one exception: the web app's own Cloudflare call (`POST /connect/sso/cloudflare/verify`), a same-origin JSON
+  post for a sign-in that browser started itself, which is its confirmation.
+- **The approval rule: as pairing.** A sign-in grants the everyday scopes of its policy at once. What runs the fleet,
+  holds its keys or changes how your agent acts on its own (`fleet:admin`, `vault:write`, `brain:write`: core's
+  `SSO_APPROVAL_SCOPES`) waits for your approval from a device that already holds `fleet:admin`, on pairing's own path:
+  listed with the pairings (`GET /api/pairings`, Needs you, `invincible pairings`) with a six-digit code the device
+  shows too, approved or rejected there. A device never approves its own ask, and never dismisses the alert about its
+  own sign-in (`sso-enrolled:<device>`). Rejected or lapsed (a day; a restart forgets the ask, as it forgets
+  invites), the device keeps the everyday scopes; revoke it in Fleet if you don't know it.
+- **What a stranger can cost.** The routes under `/connect/` are unauthenticated and rate limited per source and in
+  all. A source is the address that connected, or, from a proxy you name (`INVINCIBLE_TRUSTED_PROXIES`), the client
+  it forwarded; nobody else's `X-Forwarded-For` or `CF-Connecting-IP` is believed. One source holds at most four
+  pending sign-ins (64 in all), and past either the oldest makes room, so none can lock you out by filling them. A
+  refused sign-in is counted on its node alone (local.db, by provider, reason and hour, shown as "refused today"),
+  never written to the replicated mind; what replicates is your configuration and a device that enrolled.
+- **`inv connect` and Cloudflare's service token.** A node behind Access's strict edge needs a service token on every
+  request: `inv` sends it to the one origin it was given for (`INVINCIBLE_CF_ACCESS_ORIGIN`, or the origin kept with
+  it in `cf-edge.json`), never to one a link or QR code names, and keeps it once connected there ([CLI.md](CLI.md)).
+- **Residual risk:** whoever can sign in as an allowlisted identity, at the provider, can enrol a device with the
+  everyday scopes (chat, reading the mind, writing memory, connectors, sandboxes) without asking you; the alert tells
+  every device of yours, and the rest waits for you. The confirmation page makes login CSRF a choice, not an accident:
+  a person told to click "Connect" and pass the code on can still be talked into it, and a device may be named to
+  look like yours, so the page's time and addresses are what to read. Behind a proxy you haven't named, every request
+  is one source, so the rate limits and the pending cap are shared by everyone who comes through it. The Cloudflare
+  check holds only as well as its five minutes: a token lifted within them, before its first use, is good once.
+
 ## The doctor (tested)
 
 - **Read-only by construction.** `invincible doctor` writes to no file and no database, and installs, builds and mends nothing. It never opens a key file (it reads its mode), and never prints a secret: a provider's error is redacted before it becomes a line (tested with a key echoed in a 401). When the sandbox image is missing it says so and starts nothing, since creating a sandbox would rebuild it (`packages/node/test/doctor.e2e.test.ts`).
