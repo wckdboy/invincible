@@ -61,14 +61,17 @@ import kotlin.math.sqrt
  * shape, ramp, size and page and kept (with its blur from 40 dp); its glow beside it, a pool of its light behind it on a
  * dark page and a tinted shadow under it on a light one; and its state's dot, cut out of whatever it sits on. It moves only
  * where it is live (its agent's own page, and the list's rows), while the phone's animations are on: working breathes, its
- * light by opacity, 15 times a second; waiting on you knocks three times, then rests (nudging). None of it moves off the
+ * light by opacity, 10 times a second; waiting on you knocks three times, then rests (nudging). None of it moves off the
  * screen: a row scrolled away, or the list under another page, leaves the composition, and Compose's frame clock stops
  * with the activity. The glow is drawn once, in a layer of its own, and a breath moves only that layer's opacity: nothing
  * is composed or recorded again (until 28 November 2026 every breath drew the whole mark again, an offscreen layer and
  * all: a working agent's page cost about 3.3 s of the processor a minute on an emulator). Each breath is still a frame of
  * the whole window: the list with one agent working drew 14 frames a second at rest and took 5 to 8 s of the processor a
  * minute on an emulator, the Mac's load 11 to 16 (its UI thread about 2.6 ms a frame, its render thread 5.5); with every
- * glass still, no frames and 0.04 to 1.1 s (29 November 2026). Nothing it draws lays anything out beyond its own box.
+ * glass still, no frames and 0.04 to 1.1 s (29 November 2026). Sampled 10 times a second rather than 15 (the lead's word,
+ * that day): side by side on the Mac's GPU, light and dark, it steps no more than it did (its biggest step a luma level,
+ * of the 9 to 13 a breath moves), and it costs a third less: 10 frames a second and 2.0 to 2.1 s of the processor a
+ * minute against 14.9 and 2.8 to 3.3, the Mac's load 4. Nothing it draws lays anything out beyond its own box.
  */
 
 /** An agent's glass: its shape in its ramp, its glow, and its state's dot where its state is known (null: no dot);
@@ -270,7 +273,7 @@ private fun DrawScope.glow(ramp: Glass.Ramp, sizeDp: Float, dark: Boolean, alpha
 }
 
 /** How far into its breath a working glass is (0 to 1, a raised cosine every Glow.PERIOD seconds, every glass in step),
- * 15 times a second while [on]; -1, still. Read only while drawing, so a new one draws it again and composes nothing. */
+ * 10 times a second while [on]; -1, still. Read only while drawing, so a new one draws it again and composes nothing. */
 @Composable
 private fun breathing(on: Boolean): FloatState {
     val breath = remember { mutableFloatStateOf(-1f) }
@@ -284,7 +287,7 @@ private fun breathing(on: Boolean): FloatState {
         while (true) {
             withFrameNanos { nanos -> breath.floatValue = at(nanos) }
             // (Woken 10 ms early, the frame after is the one due, on a screen refreshing 60 or 120 times a second.)
-            delay(1000L / 15 - 10L)
+            delay(1000L / 10 - 10L)
         }
     }
     return breath
