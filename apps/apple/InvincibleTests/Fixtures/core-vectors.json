@@ -42855,6 +42855,183 @@
           }
         },
         "receipt": null
+      },
+      {
+        "task": {
+          "id": "s4",
+          "room": "room-s4",
+          "assignee": "ada",
+          "title": "Restore the last workspace",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "done",
+          "verified": true,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000,
+          "record": {
+            "startedAt": 1764000000000,
+            "endedAt": 1764000372000,
+            "ended": "done",
+            "commands": 4,
+            "revisions": 0,
+            "spent": [
+              {
+                "role": "engineer",
+                "model": "stand-in/engineer",
+                "calls": 3,
+                "unknown": 3,
+                "input": 0,
+                "output": 0,
+                "cached": 0,
+                "reasoning": 0
+              }
+            ],
+            "proof": {
+              "before": [
+                1
+              ],
+              "after": [
+                0
+              ],
+              "review": "pass",
+              "sameModel": false
+            }
+          },
+          "budgetUsd": 3,
+          "shipped": {
+            "url": "https://github.com/acme/polykrom/pull/128",
+            "pr": 128
+          }
+        },
+        "agent": "Ada",
+        "prices": {
+          "stand-in/engineer": {
+            "input": 3,
+            "output": 15
+          }
+        },
+        "receipt": {
+          "title": "Pull request opened",
+          "passed": true,
+          "line": "#128 · Restore the last workspace",
+          "rows": [
+            {
+              "label": "Work",
+              "value": "Ada's",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "Proven · 1 of 1 gate passed",
+              "tech": false
+            },
+            {
+              "label": "Cost",
+              "value": "not counted yet · budget $3.00 · 6m 12s",
+              "tech": true
+            },
+            {
+              "label": "Where",
+              "value": "acme/polykrom",
+              "tech": true
+            }
+          ],
+          "link": {
+            "url": "https://github.com/acme/polykrom/pull/128",
+            "text": "Open pull request"
+          }
+        }
+      },
+      {
+        "task": {
+          "id": "s5",
+          "room": "room-s5",
+          "assignee": "ada",
+          "title": "Restore the last workspace",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "done",
+          "verified": true,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000,
+          "record": {
+            "startedAt": 1764000000000,
+            "endedAt": 1764000372000,
+            "ended": "done",
+            "commands": 4,
+            "revisions": 0,
+            "spent": [
+              {
+                "role": "engineer",
+                "model": "stand-in/engineer",
+                "calls": 3,
+                "unknown": 0,
+                "input": 1000,
+                "output": 200,
+                "cached": 0,
+                "reasoning": 0
+              }
+            ],
+            "proof": {
+              "before": [
+                1
+              ],
+              "after": [
+                0
+              ],
+              "review": "pass",
+              "sameModel": false
+            }
+          },
+          "budgetUsd": 3,
+          "shipped": {
+            "url": "https://github.com/acme/polykrom/pull/128",
+            "pr": 128
+          }
+        },
+        "agent": "Ada",
+        "prices": {},
+        "receipt": {
+          "title": "Pull request opened",
+          "passed": true,
+          "line": "#128 · Restore the last workspace",
+          "rows": [
+            {
+              "label": "Work",
+              "value": "Ada's",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "Proven · 1 of 1 gate passed",
+              "tech": false
+            },
+            {
+              "label": "Cost",
+              "value": "no price yet · budget $3.00 · 6m 12s",
+              "tech": true
+            },
+            {
+              "label": "Where",
+              "value": "acme/polykrom",
+              "tech": true
+            }
+          ],
+          "link": {
+            "url": "https://github.com/acme/polykrom/pull/128",
+            "text": "Open pull request"
+          }
+        }
       }
     ],
     "actions": [

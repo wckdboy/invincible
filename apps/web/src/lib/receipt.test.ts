@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ActionView } from "@invincible/core";
+import type { Prices } from "@invincible/core/spend";
 import type { TeamTask } from "@invincible/core/team";
 import { actionReceipt, shipReceipt } from "./receipt.ts";
 
@@ -25,6 +26,16 @@ describe("a receipt: what was done, by whom, with what proof and at what cost, i
       ],
       link: { url: "https://github.com/acme/polykrom/pull/128", text: "Open pull request" },
     });
+  });
+
+  test("its cost says what is known: not counted yet beside its budget while its calls' spend isn't, no price yet for a model without one, else the figure", () => {
+    const unknown = { ...record, spent: [{ role: "engineer", model: "stand-in/engineer", calls: 3, unknown: 3, input: 0, output: 0, cached: 0, reasoning: 0 }] } as unknown as NonNullable<TeamTask["record"]>;
+    const cost = (over: Partial<TeamTask>, prices: Prices = PRICES) => shipReceipt(task({ shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128 }, ...over }), "Ada", prices)!.rows.find((row) => row.label === "Cost")?.value;
+    expect(cost({ record: unknown, budgetUsd: 3 })).toBe("not counted yet · budget $3.00 · 6m 12s");
+    expect(cost({ record, budgetUsd: 3 }, {})).toBe("no price yet · budget $3.00 · 6m 12s");
+    expect(cost({ record: { ...record, spent: [] }, budgetUsd: 3 })).toBe("no model calls · budget $3.00 · 6m 12s");
+    expect(cost({ record, budgetUsd: 3 })).toBe("$0.0060 of $3.00 · 6m 12s");
+    expect(cost({ record })).toBe("$0.0060 · 6m 12s");
   });
 
   test("not shipped: no receipt; prices not known yet: no cost said; a pull request whose number isn't known says its title alone", () => {

@@ -2236,6 +2236,10 @@ const receipts = {
     { task: givenTask("s1", { title: "Restore the last workspace", record: receiptRecord, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128 } }), agent: "Ada", prices: receiptPrices },
     { task: givenTask("s2", { title: "Restore the last workspace", record: receiptRecord, shipped: { url: "https://example.test/merge/9", pr: null } }), agent: "Ada", prices: null },
     { task: givenTask("s3"), agent: "Ada", prices: receiptPrices },
+    // Its calls' spend not reported (a stand-in, or a provider that says none): not counted yet, beside its budget.
+    { task: givenTask("s4", { title: "Restore the last workspace", record: { ...receiptRecord, spent: [{ role: "engineer", model: "stand-in/engineer", calls: 3, unknown: 3, input: 0, output: 0, cached: 0, reasoning: 0 }] }, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128 } }), agent: "Ada", prices: receiptPrices },
+    // A model you have no price for: no price yet, beside its budget.
+    { task: givenTask("s5", { title: "Restore the last workspace", record: receiptRecord, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128 } }), agent: "Ada", prices: {} },
   ].map((c) => ({ ...c, receipt: shipReceipt(c.task, c.agent, c.prices) })),
   actions: [
     receiptAction({ decidedVia: "c_phone" }),

@@ -1,8 +1,9 @@
 import type { ActionView } from "@invincible/core";
-import type { Prices } from "@invincible/core/spend";
+import { boundWord, costOf, type Prices, spendTotal, type UsageLine } from "@invincible/core/spend";
 import type { TeamTask } from "@invincible/core/team";
 import { agentOfCaller } from "./roster.ts";
-import { costWords, proofLine } from "./steps.ts";
+import { proofLine, workedFor } from "./steps.ts";
+import { moneyWords } from "./usage.ts";
 
 /*
  * A receipt: after an approval or a ship, one card saying what was done, by whom, with what proof and at what cost (the
@@ -31,13 +32,29 @@ export interface Receipt {
 /** owner/repo from a pull request's address on GitHub (null: elsewhere). */
 const repoOf = (url: string): string | null => /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)\/pull\/\d+/.exec(url)?.[1] ?? null;
 
+/** What a shipped task cost, as its receipt says it: the figure at your prices against its budget where its calls'
+ * spend is known; else what isn't known yet, beside its budget ("not counted yet · budget $3.00"; "no price yet" for a
+ * model you have no price for), never "spend unknown of $3.00"; then how long it ran. */
+export function receiptCost(task: Pick<TeamTask, "record" | "budgetUsd">, prices: Prices): string {
+  const budget = task.budgetUsd !== undefined ? moneyWords(task.budgetUsd) : null;
+  const record = task.record;
+  if (!record) return ["not counted yet", budget ? `budget ${budget}` : null].filter(Boolean).join(" · ");
+  const spent = record.spent as readonly UsageLine[];
+  const total = spendTotal(spent);
+  const cost = costOf(spent, prices);
+  const known = total.calls > 0 && total.unknown < total.calls && !cost.unpriced.length;
+  const money = !total.calls ? "no model calls" : total.unknown === total.calls ? "not counted yet" : cost.unpriced.length ? "no price yet" : `${boundWord(!cost.complete, cost.atMost)}${moneyWords(cost.usd)}${budget ? ` of ${budget}` : ""}`;
+  const ran = record.endedAt - record.startedAt;
+  return [money, !known && budget ? `budget ${budget}` : null, ran >= 500 ? workedFor(ran) : null].filter(Boolean).join(" · ");
+}
+
 /** A task's work shipped as a pull request: its number and title, whose work it was, its proof, what it cost (where
  * your prices are known: null, not yet) and its repository. Null: not shipped. */
 export function shipReceipt(task: Pick<TeamTask, "title" | "shipped" | "status" | "verified" | "record" | "error" | "budgetUsd">, agent: string, prices: Prices | null): Receipt | null {
   const shipped = task.shipped;
   if (!shipped) return null;
   const proof = proofLine(task);
-  const cost = prices ? costWords(task, prices) : "";
+  const cost = prices ? receiptCost(task, prices) : "";
   const repo = repoOf(shipped.url);
   return {
     title: "Pull request opened",
