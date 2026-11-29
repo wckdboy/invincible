@@ -38,6 +38,30 @@ import Testing
         for c in cases.refused { #expect(Ship.refused(c.message) == c.said) }
     }
 
+    /// The node's mark (core's TeamTaskShipped, the lead's word of 29 November 2026) in each shape a node keeps: none; one
+    /// from before (its address and number alone); a pull request's, marked; one sent with no pull request named (its
+    /// branch's address, pull false). What its line says, and whether Ship it is still offered for verified, kept work.
+    @Test func aTasksShippedMarkIsReadInEachShapeANodeKeeps() throws {
+        let url = Bundle(for: Token.self).url(forResource: "core-vectors", withExtension: "json")!
+        let all = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let marks = try #require((all["ship"] as? [String: Any])?["marks"] as? [[String: Any]])
+        #expect(marks.count == 4)
+        for mark in marks {
+            var json: [String: Any] = [
+                "id": "task-aaaaaaaaaaaa", "room": "room-a", "assignee": "ada", "title": "Units", "goal": "Parse them.",
+                "dependsOn": [String](), "status": "done", "verified": true, "progress": "", "error": NSNull(), "updatedAt": 1,
+                "changes": ["files": 2, "artifact": "art_AAAAAAAAAAAAAAAAAAAAAA", "base": "0000000000000000000000000000000000000000"] as [String: Any],
+            ]
+            if let shipped = mark["shipped"] as? [String: Any] { json["shipped"] = shipped }
+            let task = try JSONDecoder().decode(TeamTask.self, from: JSONSerialization.data(withJSONObject: json))
+            let line = mark["line"] as? [String: Any]
+            let got = TaskCard.shipped(task)
+            #expect(got?.text == (line?["text"] as? String), "\(mark)")
+            #expect(got?.url == (line?["url"] as? String), "\(mark)")
+            #expect(TaskCard.actions(task).contains(.ship) == (mark["offered"] as? Bool), "\(mark)")
+        }
+    }
+
     @Test func shipItIsOfferedOnceOnThisDevice() {
         let hold = ShipHold()
         #expect(hold.offered("task-a"))
