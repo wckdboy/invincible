@@ -1,6 +1,6 @@
 {
   "suite": "desktop-model",
-  "note": "C1 step 7's model baseline: five runs of each of the four tasks by each model, on OpenCode Go, held to 18 of 20 passes. 27 November 2026 (12 runs, images from bf67db17) and 28 November (8 runs, from c12cefd9), on Ultra in Kata VMs. GLM-5.3 isn't here until it has five runs of each task.",
+  "note": "C1 step 7's model baseline: five runs of each of the four tasks by each model, on OpenCode Go, held to 18 of 20 passes. 27 November 2026 (12 runs, images from bf67db17) and 28 November (8 runs, from c12cefd9), on Ultra in Kata VMs. GLM-5.3's twenty: 27 November (8), 28 November (7 that ran to their end, from 53a7f466 and c12cefd9) and 29 November (5: terminal, settings and three of the editor, from main 658e07d8).",
   "models": [
     {
       "suite": "desktop-model",
@@ -369,6 +369,191 @@
             "tokens": {
               "input": 6750,
               "output": 658
+            },
+            "failed": 0
+          }
+        }
+      }
+    },
+    {
+      "suite": "desktop-model",
+      "at": "2026-11-29T03:32:12.069Z",
+      "commit": "bf67db17, 53a7f466, c12cefd9, 658e07d8",
+      "model": "opencode-go/glm-5.3",
+      "route": "opencode-go/glm-5.3",
+      "eyes": "opencode-go/kimi-k3.1-pro, opencode-go/kimi-k3",
+      "bar": {
+        "passed": 18,
+        "of": 20
+      },
+      "passed": 20,
+      "of": 20,
+      "held": true,
+      "dollars": {
+        "meter": 0,
+        "upperBound": 0
+      },
+      "tasks": {
+        "form": {
+          "passed": 5,
+          "of": 5,
+          "calls": {
+            "median": 15,
+            "most": 19
+          },
+          "actions": {
+            "median": 28,
+            "most": 28
+          },
+          "callsPerAction": {
+            "median": 0.54,
+            "most": 0.83
+          },
+          "tokens": {
+            "input": 331857,
+            "cached": 304192,
+            "output": 8546,
+            "unreported": 0
+          },
+          "dollars": {
+            "meter": 0,
+            "upperBound": 0
+          },
+          "minutes": {
+            "median": 0.76,
+            "most": 1.17
+          },
+          "eyes": {
+            "calls": {
+              "median": 2,
+              "most": 4
+            },
+            "tokens": {
+              "input": 18343,
+              "output": 3512
+            },
+            "failed": 0
+          }
+        },
+        "terminal": {
+          "passed": 5,
+          "of": 5,
+          "calls": {
+            "median": 8,
+            "most": 9
+          },
+          "actions": {
+            "median": 10,
+            "most": 12
+          },
+          "callsPerAction": {
+            "median": 0.8,
+            "most": 0.9
+          },
+          "tokens": {
+            "input": 133276,
+            "cached": 115264,
+            "output": 4950,
+            "unreported": 0
+          },
+          "dollars": {
+            "meter": 0,
+            "upperBound": 0
+          },
+          "minutes": {
+            "median": 0.56,
+            "most": 0.82
+          },
+          "eyes": {
+            "calls": {
+              "median": 1,
+              "most": 2
+            },
+            "tokens": {
+              "input": 9131,
+              "output": 1835
+            },
+            "failed": 0
+          }
+        },
+        "settings": {
+          "passed": 5,
+          "of": 5,
+          "calls": {
+            "median": 13,
+            "most": 14
+          },
+          "actions": {
+            "median": 25,
+            "most": 32
+          },
+          "callsPerAction": {
+            "median": 0.56,
+            "most": 0.67
+          },
+          "tokens": {
+            "input": 248619,
+            "cached": 224384,
+            "output": 6064,
+            "unreported": 0
+          },
+          "dollars": {
+            "meter": 0,
+            "upperBound": 0
+          },
+          "minutes": {
+            "median": 0.92,
+            "most": 1.25
+          },
+          "eyes": {
+            "calls": {
+              "median": 1,
+              "most": 4
+            },
+            "tokens": {
+              "input": 12179,
+              "output": 1977
+            },
+            "failed": 0
+          }
+        },
+        "editor": {
+          "passed": 5,
+          "of": 5,
+          "calls": {
+            "median": 9,
+            "most": 19
+          },
+          "actions": {
+            "median": 14,
+            "most": 32
+          },
+          "callsPerAction": {
+            "median": 0.75,
+            "most": 1.06
+          },
+          "tokens": {
+            "input": 243786,
+            "cached": 225280,
+            "output": 6007,
+            "unreported": 0
+          },
+          "dollars": {
+            "meter": 0,
+            "upperBound": 0
+          },
+          "minutes": {
+            "median": 0.63,
+            "most": 1.18
+          },
+          "eyes": {
+            "calls": {
+              "median": 2,
+              "most": 5
+            },
+            "tokens": {
+              "input": 13733,
+              "output": 3013
             },
             "failed": 0
           }

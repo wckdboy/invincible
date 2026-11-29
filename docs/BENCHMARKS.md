@@ -314,11 +314,61 @@ everything but the model.
     | glm-5.3, the tree alone; kimi-k3.1-pro | 6 of 6, and one cut at its call cap | 0.55 (0.90) | 1 (2) | 0.99 (1.25) |
 
     The calls: qwen4-max 100, kimi-k3.1-pro 85 (13 of them GLM-5.3's looks), glm-5.3 93, its cap for the day.
-  - **The model baseline** (`bench/baseline/desktop-model.json`), five runs of each task from the two days, the bench's
-    own record of them: qwen4-max 20 of 20 and kimi-k3.1-pro 19 of 20, each over the bar of 18. GLM-5.3 isn't in it
-    until it has its five of each: run to the end, it has form 5, terminal 4, settings 4 and editor 2, all passed; two
-    more were cut, at 01:26 by that refusal and on 28 November by the cap. Its five come on another day's cap, as a
-    baseline of their own.
+  - **29 November 2026, on OpenCode Go, timed.** On Ultra, in Kata VMs from images built from main 658e07d8, on a
+    token scoped to opencode-go alone, each model within 120 calls of the day, paced as on 28 November; none was
+    refused, and the meter read $0 for every run. The load was 0.9 to 9.3 on 32 cores. Five runs of the form for each
+    model, and the five GLM-5.3's baseline lacked (terminal, settings and three of the editor), each timed by a copy of
+    the bench that kept every model call's start, first words and end, and every command's run (the bench keeps a
+    run's whole time alone).
+
+    | Engineer, and its eyes | Passed | Calls per action, median (worst) | Looks a run, median (most) | Minutes a task, median (most) |
+    |---|---|---|---|---|
+    | qwen4-max, which sees; itself | 5 of 5 | 1.00 (1.14) | 0 (0) | 0.54 (0.90) |
+    | kimi-k3.1-pro, which sees; itself | 4 of 5 | 0.89 (1.00) | 0 (1) | 0.63 (0.92) |
+    | glm-5.3, the tree alone; kimi-k3.1-pro | 10 of 10 | 0.76 (1.00) | 0 (2) | 0.59 (0.97) |
+
+    The form against the model baseline's, at the median: qwen4-max 7 calls and 7 actions (12 and 23 there),
+    kimi-k3.1-pro 8 and 10 (7 and 22), glm-5.3 8 and 10 (15 and 28), and one look in the fifteen runs (C0's study had
+    the form at 20 agent turns and 6 looks). Each filled the form in one `desktop fill`, so a run took fewer actions,
+    and its calls per action rose though it made fewer calls.
+
+    The time per action: its turn's (the model's call, the pacer's wait before it and its commands) over the actions in
+    it, its median and p90, then with the pacer's wait taken out; a command's own run in the VM over its actions; and a
+    model call, from its request to its end:
+
+    | Engineer | An action, end to end | Without the pacer's wait | The command's own run | A model call |
+    |---|---|---|---|---|
+    | qwen4-max | 3.5 s, 5.4 s | 2.8 s, 4.4 s | 0.1 s, 0.9 s | 2.9 s, 5.1 s |
+    | kimi-k3.1-pro | 2.6 s, 5.1 s | 2.3 s, 4.3 s | 0.1 s, 0.8 s | 2.3 s, 3.8 s |
+    | glm-5.3 | 1.7 s, 4.8 s | 1.3 s, 3.2 s | 0.1 s, 0.8 s | 1.5 s, 3.4 s |
+
+    A look GLM-5.3 asked of kimi-k3.1-pro took 6.0 s at the median (five of them). Kimi's one miss was its own: its
+    `desktop fill` gave the email as `s` (`Email s`, as the run kept its command), the browser wouldn't send the form
+    for it, and Kimi gave up, calling `s` the supplied email, never typing the address again; the other fourteen fills
+    held every value. Three of the fifteen form runs (kimi-k3.1-pro's first and third, qwen4-max's second) clicked Send
+    by the tree's number alone (`desktop click 18` for its `[18]`), were told only that a click takes two numbers, and
+    clicked a place: Kimi the button's centre from the tree, a call lost each time; Qwen a place of its own, which sent
+    nothing, and four calls went before its `desktop click ref=18`. A click given one number is now told the ref form,
+    with the node that number is in the tree (`desktop click ref=18 clicks push button "Send"`), and nothing is clicked.
+
+    The eyes check (agents' own, `packages/agents/assets/check-card/`: the card's largest heading read, and its eight
+    things placed, each judged in its box with 4 px of margin), five rounds of each, on the card as a look sends it
+    today (1280 by 800, JPEG quality 75, 50,678 bytes) and at 960 by 600 (the same quality, 31,787 bytes):
+
+    | Eyes, and the picture | Read | Placed | From the centres, mean | A read, median | A placing, median | Input tokens a read |
+    |---|---|---|---|---|---|---|
+    | kimi-k3.1-pro, 1280 by 800 | 5 of 5 | 40 of 40 | 11 to 12 px | 1.8 s | 2.6 s | 1,479 |
+    | kimi-k3.1-pro, 960 by 600 | 5 of 5 | 40 of 40 | 12 px | 1.5 s | 2.4 s | 914 |
+    | qwen4-max, 1280 by 800 | 5 of 5 | 40 of 40 | 12 px | 2.7 s | 4.9 s | 1,065 |
+    | qwen4-max, 960 by 600 | 5 of 5 | 40 of 40 | 12 px | 2.0 s | 5.2 s | 635 |
+
+    Qwen's placings at 960 by 600 took 4.4 to 5.7 s, within those at 1280 by 800 (4.0 to 5.9). The calls: qwen4-max 58,
+    kimi-k3.1-pro 65 (5 of them GLM-5.3's looks, 20 the eyes check's), glm-5.3 79.
+  - **The model baseline** (`bench/baseline/desktop-model.json`), five runs of each task, the bench's own record of
+    them, each over the bar of 18: qwen4-max 20 of 20 and kimi-k3.1-pro 19 of 20, from 27 and 28 November; glm-5.3
+    20 of 20, its fifteen run to the end on those days (form 5, terminal 4, settings 4 and editor 2) and five from
+    29 November (terminal, settings and three of the editor). Its two runs cut short, at 01:26 by that refusal and on
+    28 November by the cap, aren't in it.
 - **The shell way's first runs, 28 November 2026.** On Ultra, in Kata VMs from images built from this branch, no
   model, the load 2.4 to 3.9 on 32 cores. Five runs a task, each to its gate:
 
