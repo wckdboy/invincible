@@ -15,6 +15,9 @@ import {
   type UnderwayTask,
   SLACK_APP_MANIFEST,
   type ActionView,
+  type GEvent,
+  type TeamTask,
+  type TeamTaskShipped,
   canonical,
   chooseAgent,
   readModelCheck,
@@ -2024,6 +2027,8 @@ export function createApp(ctx: AppContext) {
     ctx.connectorRequests.onChange(() => liveChanges.poke()),
     ctx.questions?.onChange(() => liveChanges.poke()) ?? (() => {}),
     ctx.sync.onChange(() => liveChanges.poke()),
+    // A ship that went marks its task as it goes (markShipOf).
+    ctx.store.onEmit((event) => markShipOf(event)),
   ];
   ctx.shutdown?.addEventListener(
     "abort",
@@ -2616,6 +2621,49 @@ export function createApp(ctx: AppContext) {
     const task = opts.propose ? teamOf().proposeTask(fields, by) : by === TEAM_PRIMARY ? teamOf().giveOwn(fields) : teamOf().createTask(fields, by);
     return { task, choice, considered };
   }
+  /** Whether an action in the outbox is a ship of this task's work: its kept work, on the branch its ships take (its id's
+   * last eight characters end it: run-cli.ts' taskBranch), whoever filed it. */
+  function shipOfTask(action: ActionView, task: TeamTask): boolean {
+    return action.tool === "ship" && !!task.changes && action.args.artifact === task.changes.artifact && String(action.args.branch ?? "").endsWith(`-${task.id.slice(-8)}`);
+  }
+  /**
+   * The mark a ship that went leaves on its task (core's TeamTaskShipped): its pull request's address and number, as its
+   * receipt names them (its address made from its number where only that is named); where it names none, its branch's on
+   * GitHub, pull false; when, by whom (your agent where it approved it itself), the device of yours that said yes, and
+   * the receipt.
+   */
+  function shippedMark(action: ActionView): TeamTaskShipped {
+    const receipt = action.receipt ?? "";
+    const { owner, repo, branch } = action.args as { owner: string; repo: string; branch: string };
+    const pr = Number(/pull request #(\d+)/.exec(receipt)?.[1]) || null;
+    const pull = /https:\/\/github\.com\/[^\s)]+\/pull\/\d+/.exec(receipt)?.[0] ?? (pr ? `https://github.com/${owner}/${repo}/pull/${pr}` : null);
+    return {
+      url: pull ?? `https://github.com/${owner}/${repo}/tree/${branch}`,
+      pr,
+      pull: pull !== null,
+      at: Date.now(),
+      by: action.self ? "primary" : "you",
+      ...(action.decidedVia ? { device: action.decidedVia } : {}),
+      receipt: receipt.slice(0, 500),
+    };
+  }
+  /** A second ship refused, saying what went: when, by whom, and where (its pull request, or its branch where none was named). */
+  function sentAlready(shipped: TeamTaskShipped): string {
+    const when = shipped.at ? ` on ${new Date(shipped.at).toISOString().slice(0, 16).replace("T", " ")} UTC` : "";
+    const who = shipped.by ? `, by ${shipped.by === "primary" ? "your agent" : "you"}` : "";
+    return `it was sent already${when}${who}: ${shipped.pull === false ? `its branch ${shipped.url}, no pull request named` : shipped.url}`;
+  }
+  /** A ship that went, however it was answered (your tap, your yes in Needs you, your agent's own approval): its task is
+   * marked as it goes, once (this node's own action.done, said as the action ended: Connectors' receipt). */
+  function markShipOf(event: GEvent): void {
+    if (event.kind !== "action.done" || !ctx.team) return;
+    const done = event.body as { id?: string; ok?: boolean };
+    if (!done.ok || !done.id) return;
+    const action = ctx.connectors.actions(10_000).find((a) => a.id === done.id);
+    if (!action || action.tool !== "ship" || action.state !== "done") return;
+    const task = ctx.team.store.tasks().find((t) => shipOfTask(action, t));
+    if (task && !task.shipped) teamOf().markShipped(task.id, shippedMark(action));
+  }
   /* An agent's verified work as a pull request (PLAN #37): filed as its agent's ship, so it is in the outbox that the CI
    * watcher follows (and a failure can go back to that agent). On your word (`yours`: the device you tapped on) you answer
    * it at once; on your agent's (null), it is its own approval where its rule allows (policy.ts ownApproval: a repository
@@ -2626,7 +2674,18 @@ export function createApp(ctx: AppContext) {
     if (!task) throw new HttpError(404, `no task ${input.task}`);
     if (task.status !== "done" || !task.verified || !task.changes) throw new HttpError(409, "only work that was verified, and kept, is shipped");
     if (task.fix) throw new HttpError(409, "a fix goes onto its pull request's branch: its push waits in Needs you");
-    if (task.shipped) throw new HttpError(409, `it was shipped already: ${task.shipped.url}`);
+    // A second ship of it is refused here, whoever asks and from where (the lead's word, 29 November 2026): it went
+    // already (its mark), or one of it waits for your word or is being sent. One that was refused or failed marks nothing.
+    if (task.shipped) throw new HttpError(409, sentAlready(task.shipped));
+    const filed = ctx.connectors.actions(10_000).filter((a) => shipOfTask(a, task));
+    const pending = filed.find((a) => a.state === "waiting" || a.state === "approved");
+    if (pending) throw new HttpError(409, pending.state === "waiting" ? `a ship of it waits for your word in Needs you already (action ${pending.id})` : `a ship of it is being sent already (action ${pending.id})`);
+    const gone = filed.find((a) => a.state === "done");
+    if (gone) {
+      const mark = shippedMark(gone);
+      teamOf().markShipped(task.id, mark);
+      throw new HttpError(409, sentAlready(mark));
+    }
     const artifact = task.changes.artifact;
     let shipment: ShipManifest;
     try {
@@ -2641,30 +2700,31 @@ export function createApp(ctx: AppContext) {
     const title = input.title ?? task.title.slice(0, 120);
     const said = task.output.split("\n\nReview:")[0]!.trim();
     const body = [said, `_Made by @${task.assignee} in task ${task.id}, verified by its gates and an independent reviewer; the work is kept as ${artifact}._`].filter(Boolean).join("\n\n").slice(0, 20_000);
-    const filed = await connectorErrors(() =>
+    const asked = await connectorErrors(() =>
       ctx.connectors.call(
         { connector, tool: "ship", args: { owner: where.owner, repo: where.repo, artifact, branch: taskBranch(title, task.id), title, body }, why: yours ? `Your word, in the app, on @${task.assignee}'s verified work (task ${task.id}).` : `Your agent's word, on @${task.assignee}'s work (task ${task.id}), which its gates and an independent reviewer passed.` },
         { kind: "agent", by: agentLabel(task.assignee), ...(yours ? { yours: true as const } : {}) },
       ),
     );
     let receipt: string;
-    if (filed.status === "done") {
-      if (!filed.result.ok) throw new HttpError(502, `not shipped: ${filed.result.body}`);
-      receipt = filed.result.body;
+    if (asked.status === "done") {
+      if (!asked.result.ok) throw new HttpError(502, `not shipped: ${asked.result.body}`);
+      receipt = asked.result.body;
     } else if (yours) {
-      await connectorErrors(() => ctx.connectors.decide(filed.action, true, yours.kind === "client" ? yours.device : null));
+      await connectorErrors(() => ctx.connectors.decide(asked.action, true, yours.kind === "client" ? yours.device : null));
       // (Its own send, behind any other already under way: never "not sent yet" for a ship that goes out after.)
-      const action = await ctx.connectors.drainFor(filed.action);
+      const action = await ctx.connectors.drainFor(asked.action);
       if (action?.state !== "done") throw new HttpError(502, `not shipped: ${action?.receipt ?? "it hasn't been sent yet (invincible action ls)"}`);
       receipt = action.receipt ?? "";
     } else {
       // Not its to approve there (policy.ts ownApproval): it waits for you, as any of its agents' ships does.
-      teamOf().noteTask(task.id, `Shipping it waits for you: its pull request there isn't your agent's to open (Needs you, action ${filed.action})`.slice(0, 500));
-      return { asked: filed.action };
+      teamOf().noteTask(task.id, `Shipping it waits for you: its pull request there isn't your agent's to open (Needs you, action ${asked.action})`.slice(0, 500));
+      return { asked: asked.action };
     }
+    // (Its mark was left as it went, by its action's receipt: markShipOf. What you're told is the receipt's own: its pull
+    // request's address and number where it names them.)
     const url = /https:\/\/github\.com\/[^\s)]+\/pull\/\d+/.exec(receipt)?.[0] ?? null;
     const pr = Number(/pull request #(\d+)/.exec(receipt)?.[1]) || null;
-    if (url) teamOf().markShipped(task.id, { url, pr });
     teamOf().noteTask(task.id, `${yours ? "Shipped" : "Shipped by your agent itself"} · ${receipt}`.slice(0, 500));
     // Your tap is stepping in (#28); your agent's own ship is not.
     if (yours) steppedIn({ task: task.id }, "approval", "shipped it");

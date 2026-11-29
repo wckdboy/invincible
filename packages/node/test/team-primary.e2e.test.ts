@@ -592,15 +592,16 @@ test("it ships its agents' proven work itself where its rule allows: filed as th
   expect(results(events)[0]!.summary).toContain("only work that was verified, and kept, is shipped");
   expect(told("team_ship")).toContain("https://github.com/amiriteorg/shipyard/pull/7");
   const task = (await api<TeamSnapshot>("team")).tasks.find((t) => t.id === proven)!;
-  expect(task.shipped).toEqual({ url: "https://github.com/amiriteorg/shipyard/pull/7", pr: 7 });
+  // (Its mark says it went by your agent's own word: core's TeamTaskShipped.)
+  expect(task.shipped).toMatchObject({ url: "https://github.com/amiriteorg/shipyard/pull/7", pr: 7, pull: true, by: "primary" });
   expect(task.interventions).toBeUndefined();
   const action = (await api<{ actions: ActionView[] }>("actions")).actions.find((a) => a.tool === "ship" && a.args.artifact === artifact)!;
   // (Its branch ends in its task's id, whose letters include _ and -: TeamTaskId.)
   expect([action.state, action.self, action.note]).toEqual(["done", true, expect.stringMatching(/^Your agent approved it itself: a pull request of the work on a new branch invincible\/parse-si-units-[a-z0-9_-]+, built on main as it stands, in amiriteorg\/shipyard, a repository you gave an agent$/)]);
   expect(toGitHub.slice(before).filter((r) => r === "POST /repos/amiriteorg/shipyard/pulls")).toHaveLength(1);
-  // Shipped once: a second ship of it is refused.
+  // Shipped once: a second ship of it is refused, saying what went (its mark).
   script = [callTool("team_ship", { task: proven }), say("It was shipped already.")];
-  expect(results(await ask("Ship it again."))).toEqual([expect.objectContaining({ name: "team_ship", ok: false, summary: expect.stringContaining("it was shipped already") })]);
+  expect(results(await ask("Ship it again."))).toEqual([expect.objectContaining({ name: "team_ship", ok: false, summary: expect.stringContaining("it was sent already") })]);
 }, 20_000);
 
 // Your word, 27 November 2026 (slice 5): merging is its, on by default, of proven work in the repositories you gave your

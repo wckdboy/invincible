@@ -647,16 +647,31 @@ export interface TeamTask {
   from?: TeamTaskFrom & { commit: string; command: string };
   /** The pull request whose failing checks it fixes (PLAN #29); absent: none. */
   fix?: TeamTaskFix;
-  /** Its pull request, once you shipped its work from an app (PLAN #37; absent: not shipped that way). */
+  /** Where its work went, once a ship of it went (PLAN #37; absent: none did): a second ship is refused by it. */
   shipped?: TeamTaskShipped;
   /** What you and your agent said to it while it ran (TeamSteer), in order; absent: nothing. */
   steers?: TeamSteer[];
 }
 
-/** Where an agent's verified work went as a pull request, on your word: its address, and its number. */
+/**
+ * The mark a ship of an agent's verified work leaves on its task (PLAN #37; the lead's word of 29 November 2026): where it
+ * went, when, by whom, with or without a pull request; the node refuses a second ship by it. `url` is always an address
+ * (the iPhone's apps from before then decode it as one): its pull request's, or where the receipt named none, its branch's
+ * on GitHub, with `pull` false. A mark kept before then holds its address and number alone, and is a pull request's.
+ */
 export interface TeamTaskShipped {
   url: string;
   pr: number | null;
+  /** Whether a pull request was opened: false, sent (its branch pushed) with none named. Absent (before): true. */
+  pull?: boolean;
+  /** When it went (ms). Absent before 29 November 2026, as are `by`, `device` and `receipt`. */
+  at?: number;
+  /** Who sent it: you (your tap, or your yes in Needs you), or your agent on its own word. */
+  by?: "you" | "primary";
+  /** The device of yours that sent it or said yes to it, where one did (absent: the node's own terminal). */
+  device?: string;
+  /** What the connector said of it (at most 500 characters). */
+  receipt?: string;
 }
 
 /** owner/repo of a github.com clone URL, or null. */
