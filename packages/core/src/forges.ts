@@ -183,6 +183,39 @@ export interface UnknownAccount {
   addedAt: number;
 }
 
+/** Your accounts as `GET /api/accounts` answers: metadata alone, never a token. */
+export interface AccountsView {
+  accounts: AccountFacts[];
+  unknown: UnknownAccount[];
+}
+
+/** An account added with a token you made on its forge (yours alone: vault:write, from a device of yours). */
+export const AddAccountInput = z.strictObject({
+  kind: z.enum(FORGE_KINDS),
+  /** Its forge's address, where you open it (a Forgejo's: https://sovware.io); GitHub's is github.com, left out. */
+  url: z.string().max(200).optional(),
+  /** The token: checked on its forge (whose it is), sealed in the vault, sent to that forge alone, never shown again. */
+  token: z.string().min(8).max(1000).regex(/^[\x21-\x7e]+$/, "a token, as its forge gave it"),
+});
+export type AddAccountInput = z.infer<typeof AddAccountInput>;
+
+/** An account's repositories, to add one as a project: a page of them, those whose name holds `query`. */
+export const AccountRepositoriesInput = z.strictObject({ id: AccountId, query: z.string().trim().max(100).optional(), page: z.number().int().min(1).max(100).optional() });
+
+/** One of an account's repositories, as its forge says it. */
+export interface ForgeRepositoryView {
+  /** owner/name. */
+  fullName: string;
+  owner: string;
+  name: string;
+  private: boolean;
+  defaultBranch: string | null;
+  /** Its https address: a project's remote. */
+  cloneUrl: string;
+  webUrl: string;
+  description: string | null;
+}
+
 /** What a repository's identity needs of an account: its forge's kind and address, and its host. */
 export type AccountHost = Pick<AccountFacts, "kind" | "url" | "host">;
 

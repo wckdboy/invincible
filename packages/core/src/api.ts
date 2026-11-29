@@ -18,6 +18,7 @@ import { PricedModel, PriceSchema, SpendLines, type EvalSpent, UsageBudgetInput 
 import { COMPUTER_START, type ComputeUsage, EffortAsk, EffortLevel } from "./compute.ts";
 import { DecisionRequest } from "./decisions.ts";
 import { CancelLookInput, ConversationId, LookLaterInput, ProjectBranchInput, ProjectCommitInput, ProjectGitInput, ProjectId, ProjectInput } from "./chats.ts";
+import { AccountId, AccountRepositoriesInput, AddAccountInput } from "./forges.ts";
 import { AgentId, AgentInput, TeamBacklogInput, TeamMergeInput, TeamOwnDailyInput, TeamPrimaryAgainInput, TeamPrimaryControlInput, TeamChangesInput, TeamCiInput, TeamFirstInput, TeamEngramInput, TeamShipInput, TeamFileInput, TeamFilesInput, TeamRecruitInput, TeamRemoveInput, TeamRoomId, TeamRoomInput, TeamPostInput, TeamSayInput, TeamSeenInput, TeamTaskId, TeamTaskInput, TeamGiveInput, TeamControlInput, TeamOutcomeControlInput, TeamOutcomeInput, TeamSteerInput, TeamWorkspaceRun, AgentModels } from "./team.ts";
 import { RunGates, RunProgressInput } from "./runs.ts";
 import { type StopReason, TURN_ID } from "./turns.ts";
@@ -916,6 +917,15 @@ export const routes = {
   projectClone: { method: "POST", path: "/api/projects/clone", scope: "sandbox", input: ProjectGitInput },
   /** Where checkouts live and work runs (forges.ts EnvironmentView): the fleet's full nodes, and the VMs on them. */
   environments: { method: "GET", path: "/api/environments", scope: "mind:read", input: null },
+  // ---- Your accounts on the forges (forges.ts): metadata in the mind, the token sealed in the vault, yours alone ----
+  /** Your accounts, metadata alone (never a token), and those of a kind this release doesn't know. */
+  accounts: { method: "GET", path: "/api/accounts", scope: "vault:read", input: null },
+  /** One added with a token you made on its forge: checked there (whose it is), then sealed, sent to its forge alone. */
+  addAccount: { method: "POST", path: "/api/accounts", scope: "vault:write", input: AddAccountInput },
+  /** One taken away: its token out of the vault, its record gone. */
+  removeAccount: { method: "POST", path: "/api/accounts/remove", scope: "vault:write", input: z.strictObject({ id: AccountId }) },
+  /** An account's repositories, read with your token (names you may keep private): a scope an agent never holds. */
+  accountRepositories: { method: "POST", path: "/api/accounts/repositories", scope: "vault:write", input: AccountRepositoriesInput },
   createInvite: {
     method: "POST",
     path: "/api/invites",

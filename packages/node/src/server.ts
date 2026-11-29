@@ -63,6 +63,8 @@ import {
   mayCall,
   Preregistration,
   randomId,
+  forgeUrl,
+  type ForgeKind,
   redact,
   registrationDigest,
   sha256B64u,
@@ -170,6 +172,7 @@ import { type AnswerRecord, asideMessages, broughtBack, keepStep, type LiveTurn,
 import { filesFor, UploadError, type Uploads, withAttachments } from "./uploads.ts";
 import { CHANGES_SCRIPT, changesView, fileView, filesView, KEPT_FROM_VIEW, LIST_SCRIPT, LookError, READ_SCRIPT } from "./workspace-look.ts";
 import { actionDone, BRANCH_SCRIPT, CLONE_SCRIPT, CLONE_TIMEOUT, COMMIT_SCRIPT, GIT_SCRIPT, GIT_TIMEOUT, gitView } from "./project-git.ts";
+import { FORGE_NAMES, ForgeError, GITHUB_WEB, repositoriesOf, tokenOrigin, whoAmI } from "./forge-accounts.ts";
 import { GatewaySpend } from "./gateway-spend.ts";
 import { type UsageStore } from "./usage.ts";
 import { awayLines } from "./away.ts";
@@ -976,6 +979,20 @@ export function createApp(ctx: AppContext) {
   function ownerOnly(p: Principal): void {
     if (!isOwner(p)) throw new HttpError(403, "chats are yours alone");
   }
+
+  /** You yourself (an admin, or a device of yours), never an agent or a node, for what's yours alone, in these words. */
+  function yoursAlone(p: Principal, why: string): void {
+    if (!isOwner(p)) throw new HttpError(403, why);
+  }
+  /** Your word, as the log keeps it: yours, from the device you said it on. */
+  const yourWord = (p: Principal) => ({ trust: "owner" as const, ...(p.kind === "client" ? { via: p.device } : {}) });
+  /** What the forges are reached with: the node's fetch (a test's stand-ins), never another. */
+  const forgeFetch: typeof fetch = ctx.fetch ?? fetch;
+  /** A forge's refusal, in its words and status; anything else as it was. */
+  const forgeRefusal = (error: unknown): never => {
+    if (error instanceof ForgeError) throw new HttpError(error.status, error.message);
+    throw error;
+  };
 
   /* ---------- your private data (PRIVATE_CONNECTORS): what an agent's read of the node leaves out ---------- */
 
@@ -3667,6 +3684,35 @@ export function createApp(ctx: AppContext) {
     live: (_input, p, req) => liveStream(p, req),
     fleet: () => fleetView(),
     environments: () => ({ environments: environmentsView() }),
+    // Your accounts on the forges (forge-accounts.ts): metadata in the mind, the token in the vault, yours alone. A full
+    // node holds every scope, so each that changes or reads with a token asks for you yourself: an admin or a device.
+    accounts: () => ({ accounts: ctx.store.accounts(), unknown: ctx.store.unknownAccounts() }),
+    addAccount: async (input, p) => {
+      yoursAlone(p, "only you add an account");
+      const url = input.kind === "github" ? GITHUB_WEB : forgeUrl(input.url ?? "");
+      if (!url) throw new HttpError(400, "a forge's address is https, where you open it (https://sovware.io): no password, query or fragment in it");
+      if (input.kind === "github" && input.url !== undefined && forgeUrl(input.url) !== GITHUB_WEB) throw new HttpError(400, "GitHub's account is github.com's (GitHub Enterprise comes later): leave its address out");
+      const who = await whoAmI(forgeFetch, input.kind, url, input.token).catch(forgeRefusal);
+      // (The same account added again replaces its token: one record each, by its forge and login.)
+      const same = ctx.store.accounts().find((a) => a.kind === input.kind && a.url === url && a.login === who.login);
+      const id = same?.id ?? `ac_${randomId()}`;
+      ctx.vault.set(`account:${id}`, input.token, { label: `${FORGE_NAMES[input.kind as ForgeKind]} · ${who.login}`, origin: tokenOrigin(input.kind, url) });
+      ctx.store.emit(ctx.identity, "account.set", { id, kind: input.kind, url, login: who.login, scopes: who.scopes, via: "token" }, yourWord(p));
+      return { account: ctx.store.accounts().find((a) => a.id === id)! };
+    },
+    removeAccount: (input, p) => {
+      yoursAlone(p, "only you take an account away");
+      if (!ctx.store.lww(`account:${input.id}`)?.value) throw new HttpError(404, `no account ${input.id}`);
+      ctx.vault.delete(`account:${input.id}`);
+      ctx.store.emit(ctx.identity, "account.removed", { id: input.id }, yourWord(p));
+      return { removed: input.id };
+    },
+    accountRepositories: async (input, p) => {
+      yoursAlone(p, "only you list your repositories");
+      const account = ctx.store.accounts().find((a) => a.id === input.id);
+      if (!account || !ctx.vault.has(`account:${account.id}`)) throw new HttpError(404, `no account ${input.id}`);
+      return repositoriesOf(forgeFetch, account.kind, account.url, ctx.vault.reveal(`account:${account.id}`), { ...(input.query ? { query: input.query } : {}), ...(input.page ? { page: input.page } : {}) }).catch(forgeRefusal);
+    },
     recall: (input) => ({ memories: ctx.store.recall(input.q, input.limit ?? 50) }),
     remember: (input, p) => {
       guardAgainstSecrets(input.text, ...(input.tags ?? []));

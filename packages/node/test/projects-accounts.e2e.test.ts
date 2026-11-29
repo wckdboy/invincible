@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type EnvironmentView, type ProjectView, type RouteName, routes } from "@invincible/core";
+import { type AccountFacts, type EnvironmentView, type ForgeRepositoryView, type ProjectView, type RouteName, routes } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -61,8 +61,39 @@ async function as<T = any>(token: string, name: RouteName, input?: unknown): Pro
 }
 const admin = <T = any>(name: RouteName, input?: unknown) => as<T>(home.adminToken(), name, input);
 
+/** Obviously fake tokens, each the only one its stand-in forge takes. */
+const GH_TOKEN = "test-github-FAKE-0123456789abcdef";
+const FJ_TOKEN = "test-forgejo-FAKE-0123456789abcdef";
+const repo = (full: string, at: string, hidden: boolean) => ({
+  full_name: full,
+  name: full.split("/")[1]!,
+  owner: { login: full.split("/")[0]! },
+  private: hidden,
+  default_branch: "main",
+  clone_url: `${at}/${full}.git`,
+  html_url: `${at}/${full}`,
+  description: hidden ? null : "Mirrored here",
+});
+
+/** The stand-in forge: GitHub's API (/gh-api) and its web (/gh-web), and a Forgejo (/fj), each taking its fake token alone. */
+function standIn(req: Request): Response {
+  const url = new URL(req.url);
+  const auth = req.headers.get("authorization");
+  const github = auth === `Bearer ${GH_TOKEN}`;
+  const forgejo = auth === `token ${FJ_TOKEN}`;
+  if (url.pathname === "/gh-api/user") return github ? Response.json({ login: "wckdboy", id: 1 }, { headers: { "x-oauth-scopes": "repo, read:user" } }) : Response.json({ message: "Bad credentials" }, { status: 401 });
+  if (url.pathname === "/gh-api/user/repos") return github ? Response.json([repo("wckdboy/invincible", "https://github.com", false)]) : Response.json({ message: "Bad credentials" }, { status: 401 });
+  if (url.pathname === "/fj/api/v1/user") return forgejo ? Response.json({ login: "wckdboy", id: 7 }) : Response.json({ message: "token is required" }, { status: 401 });
+  if (url.pathname === "/fj/api/v1/repos/search") {
+    if (!forgejo) return Response.json({ message: "token is required" }, { status: 401 });
+    const all = [repo("wckdboy/invincible", "https://forge.example", true), repo("wckdboy/site", "https://forge.example", false)];
+    return Response.json({ ok: true, data: all.filter((one) => one.name.includes(url.searchParams.get("q") ?? "")) });
+  }
+  return Response.json({ message: "Not Found" }, { status: 404 });
+}
+
 beforeAll(async () => {
-  forge = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ message: "Not Found" }, { status: 404 }) });
+  forge = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: standIn });
   const { identity, keystore } = await home.createIdentity("file");
   const store = new LedgerStore(home.ledgerPath);
   const fleet = foundFleet(store, identity, { fleetName: "homelab", nodeName: "keep" });
@@ -140,6 +171,72 @@ describe("environments: where a checkout lives and work runs", () => {
     expect(seen.status).toBe(200);
     expect(seen.body.environments).toEqual([{ id: daemon.identity.id, kind: "node", label: "keep", node: daemon.identity.id, os: "linux", arch: "x64", here: true }]);
     expect((await as(armToken, "environments")).status).toBe(200);
+  });
+});
+
+describe("your accounts on the forges: yours alone, metadata only, the token sealed and sent to its forge alone", () => {
+  let forgejo: AccountFacts;
+
+  test("none at first; a Forgejo's added with a token you made there: checked there, whose it is, then kept", async () => {
+    expect((await admin("accounts")).body).toEqual({ accounts: [], unknown: [] });
+    const added = await admin<{ account: AccountFacts }>("addAccount", { kind: "forgejo", url: "https://forge.example/", token: FJ_TOKEN });
+    expect(added.status).toBe(200);
+    forgejo = added.body.account;
+    expect(forgejo).toEqual({ id: expect.stringMatching(/^ac_[A-Za-z0-9_-]{22}$/), kind: "forgejo", url: "https://forge.example", host: "forge.example", login: "wckdboy", scopes: [], via: "token", addedAt: expect.any(Number) });
+    expect(asked).toContain("https://forge.example/api/v1/user");
+    // Its token is in the vault, under the account's name, sent to its forge's address alone.
+    const secrets = (await admin<{ secrets: { name: string; origin?: string | null }[] }>("secrets")).body.secrets;
+    expect(secrets.find((secret) => secret.name === `account:${forgejo.id}`)).toMatchObject({ origin: "https://forge.example" });
+  });
+
+  test("its forge is a forge now: a project's remote there says Forgejo, and links its page", async () => {
+    const listed = (await admin<{ projects: ProjectView[] }>("projects")).body.projects.find((p) => p.id === "invincible")!;
+    expect(listed.identity).toMatchObject({ provider: "forgejo", webUrl: "https://forge.example/wckdboy/invincible-2" });
+  });
+
+  test("a token its forge refuses is no account, and says so; nor an address that isn't https; an agent adds none", async () => {
+    const refused = await admin<{ error: string }>("addAccount", { kind: "forgejo", url: "https://forge.example", token: "test-forgejo-FAKE-wrong-00000000" });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain("Forgejo refused the token");
+    expect((await admin("addAccount", { kind: "forgejo", url: "http://forge.example", token: FJ_TOKEN })).status).toBe(400);
+    expect((await as(armToken, "addAccount", { kind: "forgejo", url: "https://forge.example", token: FJ_TOKEN })).status).toBe(403);
+    expect((await admin<{ accounts: AccountFacts[] }>("accounts")).body.accounts).toHaveLength(1);
+  });
+
+  test("GitHub's, with a fine-grained or classic token: its login, and what it may do as GitHub says it", async () => {
+    const added = await admin<{ account: AccountFacts }>("addAccount", { kind: "github", token: GH_TOKEN });
+    expect(added.body.account).toMatchObject({ kind: "github", url: "https://github.com", host: "github.com", login: "wckdboy", scopes: ["repo", "read:user"], via: "token" });
+    expect(asked).toContain("https://api.github.com/user");
+    expect((await admin<{ accounts: AccountFacts[] }>("accounts")).body.accounts.map((a) => a.kind)).toEqual(["forgejo", "github"]);
+  });
+
+  test("its repositories, to add one as a project, read with your token: yours alone, an agent's scope never holds it", async () => {
+    const fj = await admin<{ repositories: ForgeRepositoryView[]; more: boolean }>("accountRepositories", { id: forgejo.id, query: "invin" });
+    expect(fj.body).toEqual({
+      repositories: [{ fullName: "wckdboy/invincible", owner: "wckdboy", name: "invincible", private: true, defaultBranch: "main", cloneUrl: "https://forge.example/wckdboy/invincible.git", webUrl: "https://forge.example/wckdboy/invincible", description: null }],
+      more: false,
+    });
+    const github = (await admin<{ accounts: AccountFacts[] }>("accounts")).body.accounts.find((a) => a.kind === "github")!;
+    const gh = await admin<{ repositories: ForgeRepositoryView[] }>("accountRepositories", { id: github.id });
+    expect(gh.body.repositories.map((r) => r.fullName)).toEqual(["wckdboy/invincible"]);
+    expect((await as(armToken, "accountRepositories", { id: forgejo.id })).status).toBe(403);
+    expect((await admin("accountRepositories", { id: `ac_${"N".repeat(22)}` })).status).toBe(404);
+  });
+
+  test("taken away: its record gone, its token out of the vault; an agent takes none away", async () => {
+    expect((await as(armToken, "removeAccount", { id: forgejo.id })).status).toBe(403);
+    expect((await admin("removeAccount", { id: forgejo.id })).status).toBe(200);
+    expect((await admin<{ accounts: AccountFacts[] }>("accounts")).body.accounts.map((a) => a.kind)).toEqual(["github"]);
+    const secrets = (await admin<{ secrets: { name: string }[] }>("secrets")).body.secrets.map((secret) => secret.name);
+    expect(secrets).not.toContain(`account:${forgejo.id}`);
+  });
+
+  test("no answer the node gave, and no line it logged, carries a token", () => {
+    expect(answers.length).toBeGreaterThan(10);
+    for (const token of [GH_TOKEN, FJ_TOKEN]) {
+      expect(answers.filter((text) => text.includes(token))).toEqual([]);
+      expect(logs.filter((line) => line.includes(token))).toEqual([]);
+    }
   });
 });
 
