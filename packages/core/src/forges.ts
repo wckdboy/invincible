@@ -187,6 +187,30 @@ export interface UnknownAccount {
 export interface AccountsView {
   accounts: AccountFacts[];
   unknown: UnknownAccount[];
+  /** Whether GitHub's own sign-in is on: its App's client id given (setAccountApp). Off, a token works. */
+  githubApp: boolean;
+}
+
+/** GitHub's own sign-in for an account: the device flow on the GitHub App you registered (its client id given). */
+export const AccountSignInInput = z.strictObject({ kind: z.literal("github") });
+export const SignInId = z.string().regex(/^si_[A-Za-z0-9_-]{22}$/, "a sign-in's id");
+export const AccountSignInStateInput = z.strictObject({ id: SignInId });
+/** The GitHub App its sign-in runs on: its client id, not a secret (null: none, and GitHub's sign-in is off). */
+export const AccountAppInput = z.strictObject({ kind: z.literal("github"), clientId: z.string().regex(/^[A-Za-z0-9._-]{8,64}$/, "a GitHub App's client id").nullable() });
+
+/**
+ * A sign-in as it stands. `needs-app`: GitHub's own sign-in has no App yet (what's needed is said, and that a token
+ * works); `waiting`: for you to enter `code` at `page` before `expiresAt`; then `added` (with its account), or
+ * `expired`, `denied` or `failed` (why, in your words).
+ */
+export interface AccountSignInView {
+  id: string | null;
+  state: "needs-app" | "waiting" | "added" | "expired" | "denied" | "failed";
+  code?: string;
+  page?: string;
+  expiresAt?: number;
+  account?: AccountFacts;
+  why?: string;
 }
 
 /** An account added with a token you made on its forge (yours alone: vault:write, from a device of yours). */

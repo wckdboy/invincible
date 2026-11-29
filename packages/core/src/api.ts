@@ -18,7 +18,7 @@ import { PricedModel, PriceSchema, SpendLines, type EvalSpent, UsageBudgetInput 
 import { COMPUTER_START, type ComputeUsage, EffortAsk, EffortLevel } from "./compute.ts";
 import { DecisionRequest } from "./decisions.ts";
 import { CancelLookInput, ConversationId, LookLaterInput, ProjectBranchInput, ProjectCommitInput, ProjectGitInput, ProjectId, ProjectInput } from "./chats.ts";
-import { AccountId, AccountRepositoriesInput, AddAccountInput } from "./forges.ts";
+import { AccountAppInput, AccountId, AccountRepositoriesInput, AccountSignInInput, AccountSignInStateInput, AddAccountInput } from "./forges.ts";
 import { AgentId, AgentInput, TeamBacklogInput, TeamMergeInput, TeamOwnDailyInput, TeamPrimaryAgainInput, TeamPrimaryControlInput, TeamChangesInput, TeamCiInput, TeamFirstInput, TeamEngramInput, TeamShipInput, TeamFileInput, TeamFilesInput, TeamRecruitInput, TeamRemoveInput, TeamRoomId, TeamRoomInput, TeamPostInput, TeamSayInput, TeamSeenInput, TeamTaskId, TeamTaskInput, TeamGiveInput, TeamControlInput, TeamOutcomeControlInput, TeamOutcomeInput, TeamSteerInput, TeamWorkspaceRun, AgentModels } from "./team.ts";
 import { RunGates, RunProgressInput } from "./runs.ts";
 import { type StopReason, TURN_ID } from "./turns.ts";
@@ -926,6 +926,12 @@ export const routes = {
   removeAccount: { method: "POST", path: "/api/accounts/remove", scope: "vault:write", input: z.strictObject({ id: AccountId }) },
   /** An account's repositories, read with your token (names you may keep private): a scope an agent never holds. */
   accountRepositories: { method: "POST", path: "/api/accounts/repositories", scope: "vault:write", input: AccountRepositoriesInput },
+  /** GitHub's own sign-in: a code to enter on GitHub's page (the device flow on your GitHub App), or what it needs first. */
+  accountSignIn: { method: "POST", path: "/api/accounts/sign-in", scope: "vault:write", input: AccountSignInInput },
+  /** Where a sign-in stands: waiting for you, or its account added. */
+  accountSignInState: { method: "POST", path: "/api/accounts/sign-in/state", scope: "vault:write", input: AccountSignInStateInput },
+  /** The GitHub App its sign-in runs on: its client id (null: none). */
+  setAccountApp: { method: "POST", path: "/api/accounts/app", scope: "vault:write", input: AccountAppInput },
   createInvite: {
     method: "POST",
     path: "/api/invites",

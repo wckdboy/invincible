@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AccountFacts, type EnvironmentView, type ForgeRepositoryView, type ProjectView, type RouteName, routes } from "@invincible/core";
+import { type AccountFacts, type AccountSignInView, type EnvironmentView, type ForgeRepositoryView, type ProjectView, type RouteName, routes } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -64,6 +64,15 @@ const admin = <T = any>(name: RouteName, input?: unknown) => as<T>(home.adminTok
 /** Obviously fake tokens, each the only one its stand-in forge takes. */
 const GH_TOKEN = "test-github-FAKE-0123456789abcdef";
 const FJ_TOKEN = "test-forgejo-FAKE-0123456789abcdef";
+/** GitHub's own sign-in: the App's client id, the device code, and the tokens it gives and renews (each a fake). */
+const APP_ID = "Iv1.FAKE0000app00000";
+const DEVICE_CODE = "test-device-FAKE-0123456789abcdef";
+const APP_TOKENS = ["test-ghu-FAKE-first-0123456789", "test-ghu-FAKE-second-0123456789"];
+const RENEWALS = ["test-ghr-FAKE-first-0123456789", "test-ghr-FAKE-second-0123456789"];
+/** What GitHub's sign-in was asked: each poll, each renewal (with the renewal it was given). */
+const signInAsks: URLSearchParams[] = [];
+/** Its tokens run out at once (expires_in 1): the next use renews them. */
+let polls = 0;
 const repo = (full: string, at: string, hidden: boolean) => ({
   full_name: full,
   name: full.split("/")[1]!,
@@ -76,13 +85,32 @@ const repo = (full: string, at: string, hidden: boolean) => ({
 });
 
 /** The stand-in forge: GitHub's API (/gh-api) and its web (/gh-web), and a Forgejo (/fj), each taking its fake token alone. */
-function standIn(req: Request): Response {
+async function standIn(req: Request): Promise<Response> {
+  const body = req.method === "POST" ? await req.text() : "";
   const url = new URL(req.url);
   const auth = req.headers.get("authorization");
-  const github = auth === `Bearer ${GH_TOKEN}`;
+  const github = auth === `Bearer ${GH_TOKEN}` || APP_TOKENS.some((token) => auth === `Bearer ${token}`);
   const forgejo = auth === `token ${FJ_TOKEN}`;
   if (url.pathname === "/gh-api/user") return github ? Response.json({ login: "wckdboy", id: 1 }, { headers: { "x-oauth-scopes": "repo, read:user" } }) : Response.json({ message: "Bad credentials" }, { status: 401 });
   if (url.pathname === "/gh-api/user/repos") return github ? Response.json([repo("wckdboy/invincible", "https://github.com", false)]) : Response.json({ message: "Bad credentials" }, { status: 401 });
+  if (url.pathname === "/gh-web/login/device/code") {
+    const form = new URLSearchParams(body);
+    if (form.get("client_id") !== APP_ID) return Response.json({ error: "incorrect_client_credentials" }, { status: 401 });
+    return Response.json({ device_code: DEVICE_CODE, user_code: "WDJB-MJHT", verification_uri: "https://github.com/login/device", expires_in: 900, interval: 1 });
+  }
+  if (url.pathname === "/gh-web/login/oauth/access_token") {
+    const form = new URLSearchParams(body);
+    signInAsks.push(form);
+    if (form.get("client_id") !== APP_ID) return Response.json({ error: "incorrect_client_credentials" });
+    if (form.get("grant_type") === "refresh_token") {
+      if (form.get("refresh_token") !== RENEWALS[0]) return Response.json({ error: "bad_refresh_token" });
+      return Response.json({ access_token: APP_TOKENS[1], token_type: "bearer", expires_in: 28_800, refresh_token: RENEWALS[1], refresh_token_expires_in: 15_811_200 });
+    }
+    if (form.get("device_code") !== DEVICE_CODE) return Response.json({ error: "incorrect_device_code" });
+    // (Waiting for you at first; then you've entered the code.)
+    if (++polls === 1) return Response.json({ error: "authorization_pending" });
+    return Response.json({ access_token: APP_TOKENS[0], token_type: "bearer", expires_in: 1, refresh_token: RENEWALS[0], refresh_token_expires_in: 15_811_200 });
+  }
   if (url.pathname === "/fj/api/v1/user") return forgejo ? Response.json({ login: "wckdboy", id: 7 }) : Response.json({ message: "token is required" }, { status: 401 });
   if (url.pathname === "/fj/api/v1/repos/search") {
     if (!forgejo) return Response.json({ message: "token is required" }, { status: 401 });
@@ -178,7 +206,7 @@ describe("your accounts on the forges: yours alone, metadata only, the token sea
   let forgejo: AccountFacts;
 
   test("none at first; a Forgejo's added with a token you made there: checked there, whose it is, then kept", async () => {
-    expect((await admin("accounts")).body).toEqual({ accounts: [], unknown: [] });
+    expect((await admin("accounts")).body).toEqual({ accounts: [], unknown: [], githubApp: false });
     const added = await admin<{ account: AccountFacts }>("addAccount", { kind: "forgejo", url: "https://forge.example/", token: FJ_TOKEN });
     expect(added.status).toBe(200);
     forgejo = added.body.account;
@@ -231,9 +259,48 @@ describe("your accounts on the forges: yours alone, metadata only, the token sea
     expect(secrets).not.toContain(`account:${forgejo.id}`);
   });
 
+  test("GitHub's own sign-in, before its App is given: what it needs and that a token works meanwhile, said, not an error", async () => {
+    const asked = await admin<AccountSignInView>("accountSignIn", { kind: "github" });
+    expect(asked.status).toBe(200);
+    expect(asked.body).toMatchObject({ id: null, state: "needs-app" });
+    expect(asked.body.why).toContain("client id");
+    expect(asked.body.why).toContain("token");
+    expect((await as(armToken, "accountSignIn", { kind: "github" })).status).toBe(403);
+    expect((await as(armToken, "setAccountApp", { kind: "github", clientId: APP_ID })).status).toBe(403);
+  });
+
+  test("with its App's client id: a code to enter on GitHub's page, waited for, then the account, signed in by GitHub itself", async () => {
+    expect((await admin("setAccountApp", { kind: "github", clientId: APP_ID })).body).toEqual({ githubApp: true });
+    expect((await admin("accounts")).body.githubApp).toBe(true);
+    const started = await admin<AccountSignInView>("accountSignIn", { kind: "github" });
+    // (Its id read before it's matched: Bun's toMatchObject writes its matchers into what it was given.)
+    const id = started.body.id;
+    expect(started.body).toMatchObject({ id: expect.stringMatching(/^si_[A-Za-z0-9_-]{22}$/), state: "waiting", code: "WDJB-MJHT", page: "https://github.com/login/device", expiresAt: expect.any(Number) });
+    let now: AccountSignInView = { id, state: "waiting" };
+    for (let i = 0; i < 50 && now.state === "waiting"; i++) {
+      await Bun.sleep(200);
+      now = (await admin<AccountSignInView>("accountSignInState", { id })).body;
+    }
+    expect(now).toMatchObject({ state: "added", account: { kind: "github", login: "wckdboy", via: "app" } });
+    // (Its record replaced the token's for the same login: one GitHub account.)
+    expect((await admin<{ accounts: AccountFacts[] }>("accounts")).body.accounts.filter((a) => a.kind === "github")).toHaveLength(1);
+    expect((await admin("accountSignInState", { id: "si_" + "N".repeat(22) })).status).toBe(404);
+  });
+
+  test("its token runs out in hours: the next use renews it with GitHub, and keeps the new pair, the old one spent", async () => {
+    await Bun.sleep(1100);
+    const github = (await admin<{ accounts: AccountFacts[] }>("accounts")).body.accounts.find((a) => a.kind === "github")!;
+    const listed = await admin<{ repositories: ForgeRepositoryView[] }>("accountRepositories", { id: github.id });
+    expect(listed.status).toBe(200);
+    expect(signInAsks.filter((form) => form.get("grant_type") === "refresh_token").map((form) => form.get("refresh_token"))).toEqual([RENEWALS[0]!]);
+    // Renewed once: the next use has what it needs.
+    expect((await admin("accountRepositories", { id: github.id })).status).toBe(200);
+    expect(signInAsks.filter((form) => form.get("grant_type") === "refresh_token")).toHaveLength(1);
+  });
+
   test("no answer the node gave, and no line it logged, carries a token", () => {
     expect(answers.length).toBeGreaterThan(10);
-    for (const token of [GH_TOKEN, FJ_TOKEN]) {
+    for (const token of [GH_TOKEN, FJ_TOKEN, DEVICE_CODE, ...APP_TOKENS, ...RENEWALS]) {
       expect(answers.filter((text) => text.includes(token))).toEqual([]);
       expect(logs.filter((line) => line.includes(token))).toEqual([]);
     }

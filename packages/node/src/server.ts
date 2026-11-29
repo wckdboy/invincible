@@ -65,6 +65,7 @@ import {
   randomId,
   forgeUrl,
   type ForgeKind,
+  type AccountFacts,
   redact,
   registrationDigest,
   sha256B64u,
@@ -173,6 +174,7 @@ import { filesFor, UploadError, type Uploads, withAttachments } from "./uploads.
 import { CHANGES_SCRIPT, changesView, fileView, filesView, KEPT_FROM_VIEW, LIST_SCRIPT, LookError, READ_SCRIPT } from "./workspace-look.ts";
 import { actionDone, BRANCH_SCRIPT, CLONE_SCRIPT, CLONE_TIMEOUT, COMMIT_SCRIPT, GIT_SCRIPT, GIT_TIMEOUT, gitView } from "./project-git.ts";
 import { FORGE_NAMES, ForgeError, GITHUB_WEB, repositoriesOf, tokenOrigin, whoAmI } from "./forge-accounts.ts";
+import { type GitHubTokens, GitHubSignIns, renewGitHub } from "./forge-sign-ins.ts";
 import { GatewaySpend } from "./gateway-spend.ts";
 import { type UsageStore } from "./usage.ts";
 import { awayLines } from "./away.ts";
@@ -993,6 +995,65 @@ export function createApp(ctx: AppContext) {
     if (error instanceof ForgeError) throw new HttpError(error.status, error.message);
     throw error;
   };
+  /** The GitHub App GitHub's own sign-in runs on: its client id, in the vault (setAccountApp). */
+  const GITHUB_APP = "forge-app:github";
+  /** An account's renewal (GitHub's sign-in): when its token runs out, the renewal, and when that runs out. */
+  const renewalOf = (id: string) => `account-renew:${id}`;
+  interface Renewal {
+    refresh: string;
+    expiresAt: number | null;
+    refreshExpiresAt: number | null;
+  }
+  const readRenewal = (id: string): Renewal | null => {
+    if (!ctx.vault.has(renewalOf(id))) return null;
+    try {
+      const said = JSON.parse(ctx.vault.reveal(renewalOf(id))) as Partial<Renewal>;
+      return typeof said.refresh === "string" ? { refresh: said.refresh, expiresAt: typeof said.expiresAt === "number" ? said.expiresAt : null, refreshExpiresAt: typeof said.refreshExpiresAt === "number" ? said.refreshExpiresAt : null } : null;
+    } catch {
+      return null;
+    }
+  };
+  /** GitHub's tokens for an account kept: the token where every use reads it, the renewal beside it (or none). */
+  const keepGitHubTokens = (id: string, login: string, tokens: GitHubTokens): void => {
+    ctx.vault.set(`account:${id}`, tokens.access, { label: `GitHub · ${login}`, origin: tokenOrigin("github", GITHUB_WEB) });
+    if (tokens.refresh) ctx.vault.set(renewalOf(id), JSON.stringify({ refresh: tokens.refresh, expiresAt: tokens.expiresAt, refreshExpiresAt: tokens.refreshExpiresAt }), { label: `GitHub · ${login} (its renewal)`, origin: GITHUB_WEB });
+    else ctx.vault.delete(renewalOf(id));
+  };
+  /** What GitHub's sign-in gave, kept as an account of yours: whose the token is, asked of GitHub, then the vault and the mind. */
+  const githubSignIns = new GitHubSignIns({
+    fetch: forgeFetch,
+    log: ctx.log,
+    keep: async (tokens, by) => {
+      const who = await whoAmI(forgeFetch, "github", GITHUB_WEB, tokens.access);
+      const id = ctx.store.accounts().find((a) => a.kind === "github" && a.url === GITHUB_WEB && a.login === who.login)?.id ?? `ac_${randomId()}`;
+      keepGitHubTokens(id, who.login, tokens);
+      ctx.store.emit(ctx.identity, "account.set", { id, kind: "github", url: GITHUB_WEB, login: who.login, scopes: who.scopes, via: "app" }, by);
+      return ctx.store.accounts().find((a) => a.id === id)!;
+    },
+  });
+  /** Renewals under way, one an account (each spends the last renewal: two at once would spend one twice). */
+  const renewing = new Map<string, Promise<string>>();
+  /**
+   * An account's token, for a call to its forge: as the vault keeps it, renewed with GitHub first when it has run out (or
+   * will within a minute), the new pair kept. One that can't be renewed asks you to sign in again.
+   */
+  async function accountToken(account: AccountFacts): Promise<string> {
+    if (!ctx.vault.has(`account:${account.id}`)) throw new HttpError(404, `no token for the account ${account.login} on ${FORGE_NAMES[account.kind]}: add it again`);
+    const renewal = account.kind === "github" ? readRenewal(account.id) : null;
+    if (!renewal || renewal.expiresAt === null || renewal.expiresAt - 60_000 > Date.now()) return ctx.vault.reveal(`account:${account.id}`);
+    const under = renewing.get(account.id);
+    if (under) return under;
+    const work = (async () => {
+      const again = new HttpError(409, `GitHub's sign-in for ${account.login} has run out: sign in again (invincible account sign-in github)`);
+      if (!ctx.vault.has(GITHUB_APP) || (renewal.refreshExpiresAt !== null && renewal.refreshExpiresAt <= Date.now())) throw again;
+      const tokens = await renewGitHub(forgeFetch, ctx.vault.reveal(GITHUB_APP), renewal.refresh, Date.now()).catch(forgeRefusal);
+      if (!tokens) throw again;
+      keepGitHubTokens(account.id, account.login, tokens);
+      return tokens.access;
+    })().finally(() => renewing.delete(account.id));
+    renewing.set(account.id, work);
+    return work;
+  }
 
   /* ---------- your private data (PRIVATE_CONNECTORS): what an agent's read of the node leaves out ---------- */
 
@@ -3686,7 +3747,7 @@ export function createApp(ctx: AppContext) {
     environments: () => ({ environments: environmentsView() }),
     // Your accounts on the forges (forge-accounts.ts): metadata in the mind, the token in the vault, yours alone. A full
     // node holds every scope, so each that changes or reads with a token asks for you yourself: an admin or a device.
-    accounts: () => ({ accounts: ctx.store.accounts(), unknown: ctx.store.unknownAccounts() }),
+    accounts: () => ({ accounts: ctx.store.accounts(), unknown: ctx.store.unknownAccounts(), githubApp: ctx.vault.has(GITHUB_APP) }),
     addAccount: async (input, p) => {
       yoursAlone(p, "only you add an account");
       const url = input.kind === "github" ? GITHUB_WEB : forgeUrl(input.url ?? "");
@@ -3697,6 +3758,8 @@ export function createApp(ctx: AppContext) {
       const same = ctx.store.accounts().find((a) => a.kind === input.kind && a.url === url && a.login === who.login);
       const id = same?.id ?? `ac_${randomId()}`;
       ctx.vault.set(`account:${id}`, input.token, { label: `${FORGE_NAMES[input.kind as ForgeKind]} · ${who.login}`, origin: tokenOrigin(input.kind, url) });
+      // (A token you made doesn't run out as GitHub's sign-in's does: no renewal beside it.)
+      ctx.vault.delete(renewalOf(id));
       ctx.store.emit(ctx.identity, "account.set", { id, kind: input.kind, url, login: who.login, scopes: who.scopes, via: "token" }, yourWord(p));
       return { account: ctx.store.accounts().find((a) => a.id === id)! };
     },
@@ -3704,6 +3767,7 @@ export function createApp(ctx: AppContext) {
       yoursAlone(p, "only you take an account away");
       if (!ctx.store.lww(`account:${input.id}`)?.value) throw new HttpError(404, `no account ${input.id}`);
       ctx.vault.delete(`account:${input.id}`);
+      ctx.vault.delete(renewalOf(input.id));
       ctx.store.emit(ctx.identity, "account.removed", { id: input.id }, yourWord(p));
       return { removed: input.id };
     },
@@ -3711,7 +3775,31 @@ export function createApp(ctx: AppContext) {
       yoursAlone(p, "only you list your repositories");
       const account = ctx.store.accounts().find((a) => a.id === input.id);
       if (!account || !ctx.vault.has(`account:${account.id}`)) throw new HttpError(404, `no account ${input.id}`);
-      return repositoriesOf(forgeFetch, account.kind, account.url, ctx.vault.reveal(`account:${account.id}`), { ...(input.query ? { query: input.query } : {}), ...(input.page ? { page: input.page } : {}) }).catch(forgeRefusal);
+      return repositoriesOf(forgeFetch, account.kind, account.url, await accountToken(account), { ...(input.query ? { query: input.query } : {}), ...(input.page ? { page: input.page } : {}) }).catch(forgeRefusal);
+    },
+    accountSignIn: async (_input, p) => {
+      yoursAlone(p, "only you sign an account in");
+      // (Not an error: what it needs is said, and that a token works meanwhile.)
+      if (!ctx.vault.has(GITHUB_APP)) {
+        return {
+          id: null,
+          state: "needs-app",
+          why: "GitHub's own sign-in runs on a GitHub App of yours: register one on GitHub (Settings, Developer settings, GitHub Apps), turn on its device flow, give it Contents and Pull requests to read and write and Metadata to read, then give its client id (invincible account app github <client-id>). Meanwhile, a token works: invincible account add github",
+        };
+      }
+      return githubSignIns.start(ctx.vault.reveal(GITHUB_APP), yourWord(p)).catch(forgeRefusal);
+    },
+    accountSignInState: (input, p) => {
+      yoursAlone(p, "only you sign an account in");
+      const state = githubSignIns.state(input.id);
+      if (!state) throw new HttpError(404, `no sign-in ${input.id}: it ran out, or this node was started again since`);
+      return state;
+    },
+    setAccountApp: (input, p) => {
+      yoursAlone(p, "only you set the GitHub App its sign-in runs on");
+      if (input.clientId === null) ctx.vault.delete(GITHUB_APP);
+      else ctx.vault.set(GITHUB_APP, input.clientId, { label: "GitHub App: its client id", origin: GITHUB_WEB });
+      return { githubApp: ctx.vault.has(GITHUB_APP) };
     },
     recall: (input) => ({ memories: ctx.store.recall(input.q, input.limit ?? 50) }),
     remember: (input, p) => {
