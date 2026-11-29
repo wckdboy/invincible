@@ -594,7 +594,8 @@ yours alone). It is an enrolment, never a session: the device makes its own P-25
   listed with the pairings (`GET /api/pairings`, Needs you, `invincible pairings`) with a six-digit code the device
   shows too, approved or rejected there. A device never approves its own ask, and never dismisses the alert about its
   own sign-in (`sso-enrolled:<device>`). Rejected or lapsed (a day; a restart forgets the ask, as it forgets
-  invites), the device keeps the everyday scopes; revoke it in Fleet if you don't know it.
+  invites), the device keeps the everyday scopes: grant the rest from a terminal (`invincible grant <device> <scope…>`)
+  if it is yours, revoke it in Fleet if you don't know it.
 - **What a stranger can cost.** The routes under `/connect/` are unauthenticated and rate limited per source and in
   all. A source is the address that connected, or, from a proxy you name (`INVINCIBLE_TRUSTED_PROXIES`), the client
   it forwarded; nobody else's `X-Forwarded-For` or `CF-Connecting-IP` is believed. One source holds at most four
