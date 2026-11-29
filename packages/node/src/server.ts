@@ -175,7 +175,7 @@ import { writeFirst } from "./write-first.ts";
 import { type AnswerRecord, asideMessages, broughtBack, keepStep, type LiveTurn, TurnError, type TurnHub, type TurnSpec } from "./turns.ts";
 import { filesFor, UploadError, type Uploads, withAttachments } from "./uploads.ts";
 import { CHANGES_SCRIPT, changesView, fileView, filesView, KEPT_FROM_VIEW, LIST_SCRIPT, LookError, READ_SCRIPT } from "./workspace-look.ts";
-import { actionDone, BRANCH_SCRIPT, CLONE_INTO_SCRIPT, CLONE_SCRIPT, CLONE_TIMEOUT, COMMIT_SCRIPT, GIT_SCRIPT, GIT_TIMEOUT, gitView, WORKTREE_SCRIPT, worktreeDone } from "./project-git.ts";
+import { actionDone, BRANCH_SCRIPT, CLONE_INTO_SCRIPT, CLONE_SCRIPT, CLONE_TIMEOUT, COMMIT_SCRIPT, GIT_SCRIPT, GIT_TIMEOUT, gitView, unreachableRemote, WORKTREE_SCRIPT, worktreeDone } from "./project-git.ts";
 import { FORGE_NAMES, ForgeError, GITHUB_WEB, repositoriesOf, tokenOrigin, whoAmI } from "./forge-accounts.ts";
 import { ChatPullWatch, PULL_WATCH_MS, PullRefusal } from "./chat-pulls.ts";
 import { type GitHubTokens, GitHubSignIns, renewGitHub } from "./forge-sign-ins.ts";
@@ -4426,7 +4426,8 @@ export function createApp(ctx: AppContext) {
       // Through the git gateway on a lease where an account of yours is on its forge (a repository there has an owner);
       // else at its own address, a public one's.
       const account = identity.owner ? (ctx.store.accounts().find((a) => a.host === identity.host) ?? null) : null;
-      if (!account && !standing.url.startsWith("https://")) throw new HttpError(409, `its remote is reached over ssh, and no key of yours reaches it from a VM: add your account on ${identity.host}, or give it an https remote`);
+      const unreachable = account ? null : unreachableRemote(standing.url, identity.host);
+      if (unreachable) throw new HttpError(409, unreachable);
       const dest = projectCheckout(project.id);
       // A chat's own worktree, where one is asked (the lead's answer 7): your chat, in this project, which gives each chat
       // one. Its folder and branch are the chat's and the project's alone, so the node its computer is on names them too.

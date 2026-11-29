@@ -204,6 +204,17 @@ if r.returncode:
 print(json.dumps({"ok":True,"said":"","base":base}))`;
 
 /** What a worktree's script said: made (from `base`, null when it was there already), or why not, as a conflict to show you. */
+/**
+ * Why a project's remote can't be cloned on your agent's computer with no account of yours on its forge (null: it can,
+ * at its own https address): no key of yours reaches another way from a VM.
+ */
+export function unreachableRemote(url: string, host: string): string | null {
+  if (url.startsWith("https://")) return null;
+  // (git's own protocol has no key to lack: it has no encryption and nothing to tell the host is the host.)
+  if (url.startsWith("git://")) return `its remote is reached over git://, which a VM is never cloned over (no encryption, nothing to tell it's the host's): add your account on ${host}, or give it an https remote`;
+  return `its remote is reached over ssh, and no key of yours reaches it from a VM: add your account on ${host}, or give it an https remote`;
+}
+
 export function worktreeDone(stdout: string): { base: string | null } {
   actionDone(stdout);
   return { base: text(record(stdout).base, 200) };

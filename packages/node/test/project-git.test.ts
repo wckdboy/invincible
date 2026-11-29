@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BranchName } from "@invincible/core";
-import { actionDone, BRANCH_SCRIPT, CLONE_INTO_SCRIPT, CLONE_SCRIPT, COMMIT_SCRIPT, GIT_SCRIPT, gitView, WORKTREE_SCRIPT, worktreeDone } from "../src/project-git.ts";
+import { actionDone, BRANCH_SCRIPT, CLONE_INTO_SCRIPT, CLONE_SCRIPT, COMMIT_SCRIPT, GIT_SCRIPT, gitView, unreachableRemote, WORKTREE_SCRIPT, worktreeDone } from "../src/project-git.ts";
 import { LookError } from "../src/workspace-look.ts";
 
 // Each script here runs as its computer runs it, Python 3 and git as processes of their own, so its time is the
@@ -495,4 +495,14 @@ describe("a project cloned on a lease, or at its own address", () => {
       expect(JSON.parse(await run(WORKTREE_SCRIPT, dest, join(folder(), "w"), "invincible/x", "origin", "remote"))).toEqual({ ok: false, said: "its configuration names a filter (lfs): a worktree's files would be written without it" });
     });
   });
+});
+
+test("a remote it can't clone with no account of yours there says how it's reached: ssh as ssh, git's own protocol as git://", () => {
+  // (The lead's call of 29 November 2026: a git:// remote was refused, rightly, in ssh's words.)
+  expect(unreachableRemote("https://sovware.io/wckdboy/invincible.git", "sovware.io")).toBeNull();
+  expect(unreachableRemote("git@sovware.io:wckdboy/invincible.git", "sovware.io")).toBe("its remote is reached over ssh, and no key of yours reaches it from a VM: add your account on sovware.io, or give it an https remote");
+  expect(unreachableRemote("ssh://git@sovware.io/wckdboy/invincible.git", "sovware.io")).toContain("reached over ssh");
+  const plain = unreachableRemote("git://git.example/wckdboy/invincible.git", "git.example");
+  expect(plain).toBe("its remote is reached over git://, which a VM is never cloned over (no encryption, nothing to tell it's the host's): add your account on git.example, or give it an https remote");
+  expect(plain).not.toContain("ssh");
 });
