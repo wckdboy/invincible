@@ -873,7 +873,47 @@ if r.returncode: sys.exit('its patch does not apply to where its work began: ' +
 made = ran('-C', repo, 'write-tree')
 got = made.stdout.decode().strip()
 if made.returncode or got != tree: sys.exit("its patch doesn't make the tree its gates judged: it makes " + (got or 'no tree'))
-print('ok', tree)`;
+# What ships of it, beside its patch (ship/, as ROUND_CHANGES_SCRIPT makes it), applied to where its work began: a
+# shipment carries files and deletions alone, never a link, a gitlink or a file turned into a link, so where it doesn't
+# make that tree what it leaves out is said, a line after (OG3-5, the review of own-gates-3).
+ship = os.path.join(os.path.dirname(patch), 'ship')
+r = ran('-C', repo, 'read-tree', base)
+if r.returncode: sys.exit('its shipment could not be checked: ' + said(r))
+try:
+    with open(os.path.join(ship, 'manifest.json'), 'rb') as f:
+        files = json.load(f)['files']
+except FileNotFoundError:
+    files = []
+for entry in files:
+    path = entry.get('path') or ''
+    parts = path.split('/')
+    if path.startswith('/') or any(p in ('', '.', '..') or p.lower() == '.git' for p in parts):
+        sys.exit('its shipment names a path no checkout makes')
+    if entry.get('deleted'):
+        r = ran('-C', repo, 'update-index', '--force-remove', '--', path)
+    elif entry.get('mode') not in ('100644', '100755'):
+        sys.exit('its shipment names a mode it never carries')
+    else:
+        blob = ran('-C', repo, 'hash-object', '-w', '--', os.path.join(ship, 'files', *parts))
+        if blob.returncode: sys.exit('its shipment is not all there: ' + said(blob))
+        r = ran('-C', repo, 'update-index', '--add', '--replace', '--cacheinfo', entry['mode'] + ',' + blob.stdout.decode().strip() + ',' + path)
+    if r.returncode: sys.exit('its shipment could not be applied to where its work began: ' + said(r))
+made = ran('-C', repo, 'write-tree')
+shipped = made.stdout.decode().strip()
+if made.returncode or not shipped: sys.exit('its shipment could not be applied to where its work began: ' + said(made))
+print('ok', tree)
+if shipped != tree:
+    raw = ran('-C', repo, 'diff-tree', '-r', '-z', '--no-renames', shipped, tree)
+    if raw.returncode: sys.exit('what its shipment leaves out could not be read: ' + said(raw))
+    fields = raw.stdout.decode(errors='replace').split('\\0')
+    left = []
+    for meta, path in zip(fields[0::2], fields[1::2]):
+        modes = meta.lstrip(':').split(' ')
+        was, now = (modes[0], modes[1]) if len(modes) > 1 else ('', '')
+        if now == '120000': left.append(path + (' (a file turned into a link)' if was in ('100644', '100755') else ' (a link)'))
+        elif now == '160000': left.append(path + ' (a gitlink)')
+        else: left.append(path)
+    print('short', '; '.join(left[:5]) + ('; and %d more' % (len(left) - 5) if len(left) > 5 else ''))`;
 
 /** Where a round's VM keeps what is made of a task's work, and its checks (own-task gates, step 3): its own /work. */
 export const HANDED_ROUND_KEPT = "/work/kept";

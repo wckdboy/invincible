@@ -1960,6 +1960,25 @@ test("an own task with no gates has its round made as its review begins: its evi
   expect(done.output).toContain("Changes: 1 file, kept as artifact-from-round, made in its round's VM from the tree its review was shown.");
 });
 
+/*
+ * The review of own-gates-3's OG3-5: what ships of a task, made in its round, must make the tree it was made from too.
+ * A shipment carries files and deletions alone, so work that makes a link or a gitlink shipped without them, though it
+ * was verified: anything that offers verified work to ship (ship, a fix's push, the apps' Ready to ship) would have sent
+ * another tree. Its round's check now says what it leaves out, and such work isn't verified, its patch kept to read.
+ */
+test("an own task whose shipment, made in its round, leaves out what it can't carry isn't verified, says what, and is kept to read, never offered to ship (own-task gates: OG3-5)", async () => {
+  const { f, agent, REAL, kept } = keptFixture({ check: () => result({ stdout: `ok ${REAL}\nshort link (a link); sub (a gitlink)\n` }) });
+  const done = await f.runtime.executeTask(agent, task, f.context);
+  expect(done.verified).toBe(false);
+  expect(done.output).toContain("Not verified: what ships of it doesn't make the tree its gates judged, as a shipment carries no link or gitlink: it leaves out link (a link); sub (a gitlink)");
+  expect(kept).toHaveLength(1);
+  expect(done.output).toContain("Changes: 1 file, kept as artifact-from-round, made in its round's VM from the tree its gates judged. Not verified: read them before you ship them.");
+  expect(done.output).not.toContain("A pull request, on your word");
+  // (Work whose shipment makes its tree is verified as before: its check says nothing more.)
+  const whole = keptFixture();
+  expect((await whole.f.runtime.executeTask(whole.agent, task, whole.f.context)).verified).toBe(true);
+});
+
 test("an own task with no gates whose round can't be made as its review begins isn't verified, and says why (own-task gates: OG3-1)", async () => {
   const { f, agent, made } = keptFixture({
     make: () => {

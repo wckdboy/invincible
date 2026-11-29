@@ -1098,6 +1098,39 @@ describe("the round of another node's task's gates: its tree, its store, and eac
    * of its rounds. An empty patch is applied as nothing, so its check passes exactly when where the work began is the
    * tree its gates judged.
    */
+  /*
+   * The review of own-gates-3's OG3-5: a shipment carries files and deletions alone (100644, 100755), as ship.ts's does,
+   * never a link, a gitlink or a file turned into a link. Where the work makes one, what ships of it, applied to where it
+   * began, isn't the tree its gates judged, though its patch makes that tree, and its check passed. The check now applies
+   * its shipment too, and says what it leaves out, a line after.
+   */
+  test("its check applies its shipment to where its work began as well, and says what that leaves out: a link, a gitlink, a file turned into a link (own-task gates: OG3-5)", async () => {
+    const w = await worked();
+    // (The tree its gates judged: the work's, with a link and a gitlink added, and app.txt turned into a link.)
+    const index = join(temp("handed-ship-index-"), "index");
+    const git = async (args: string[], input?: string) => {
+      const ran = await spawnText("git", ["-C", w.theirs, ...args], { encoding: "utf8", ...(input === undefined ? {} : { input }), env: { ...process.env, GIT_INDEX_FILE: index } });
+      expect([ran.status, ran.stderr.trim()]).toEqual([0, ""]);
+      return ran.stdout.trim();
+    };
+    await git(["read-tree", w.tree]);
+    const target = await git(["hash-object", "-w", "--stdin"], "new.txt");
+    await git(["update-index", "--add", "--cacheinfo", `120000,${target},link`]);
+    await git(["update-index", "--add", "--cacheinfo", `160000,${"5".repeat(40)},sub`]);
+    await git(["update-index", "--cacheinfo", `120000,${target},app.txt`]);
+    const tree = await git(["write-tree"]);
+    const r = await given(w.theirs, tree, w.base);
+    expect([r.take.status, r.kept.status, r.kept.stdout.trim()]).toEqual([0, 0, tree]);
+    const kept = temp("handed-kept-");
+    const out = join(kept, handedNonce());
+    const made = await sh(handedRoundChanges(w.base, tree, out, "https://github.com/you/project", r.store, kept));
+    expect([made.status, made.stderr]).toEqual([0, ""]);
+    // Its patch makes that tree; its shipment, applied to where the work began, leaves those three out, and says so.
+    const checked = await sh(handedRoundCheck(w.base, tree, join(out, "changes.patch"), join(kept, handedNonce()), r.store, kept));
+    expect([checked.status, checked.stderr]).toEqual([0, ""]);
+    expect(checked.stdout.trim().split("\n")).toEqual([`ok ${tree}`, "short app.txt (a file turned into a link); link (a link); sub (a gitlink)"]);
+  });
+
   test("work that changed nothing makes an empty patch and no shipment, and its check passes exactly when where it began is the tree its gates judged (own-task gates, step 3: OG3-2)", async () => {
     const s = await setUp();
     expect((await s.give()).status).toBe(0);

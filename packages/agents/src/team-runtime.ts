@@ -1986,10 +1986,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       }
       const drifted = worktreeMoved as string | null;
       if (drifted) ctx.emit(`${whoseRound()} · ${drifted}: what its review read, and what is kept of it, is the tree ${roundHolds()}`);
-      const verified = passed && unbound === null;
-      // Its verified work may teach a skill, as its own runs do (it waits for you): told, never waited on. Not work in
-      // sensitive mode: what a skill is made of would go to its models.
-      if (verified && !held) deps.learned?.(agent, task, runEvidence({ run: `team:${task.id}`, goal: task.goal, network: "online", repo: !!agent.repository, agent: coding?.driver.name, outcome, trail }));
+      // (A shipment made in its round that doesn't make the tree it was made from leaves it unverified, below: OG3-5.)
+      let verified = passed && unbound === null;
       // In a repository, the work itself is kept to read and to ship: a patch and a shipment of everything since the
       // start (what the agent committed included), as an artifact on the VM's host. Whatever happens is said.
       let changes: TeamTaskChanges | undefined;
@@ -2001,6 +1999,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         const out = `/work/out/tasks/${task.id}`;
         /** Where what is kept of it was made, where that is its last round's VM (own-task gates, step 3): kept from there. */
         let madeIn: { vm: string; path: string } | null = null;
+        /** What its shipment, made there, leaves out of the tree it was made from (links, gitlinks): OG3-5. */
+        let shipsShort: string | null = null;
         /**
          * An own task's whose gates had rounds (own-task gates, step 3; the review of own-gates-2's OG2-1): made in its last
          * round's VM, by that VM's own user, the node's, once its last count found nothing of a gate's user alive, from
@@ -2016,7 +2016,10 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
           const made = await on.own(handedRoundChanges(base, tree, at, agent.repository!), 600, ctx.signal).catch(failed);
           if (made.exitCode !== 0) return made;
           const checked = await on.own(handedRoundCheck(base, tree, `${at}/changes.patch`, `${HANDED_ROUND_KEPT}/${handedNonce()}`), 600, ctx.signal).catch(failed);
-          if (checked.exitCode !== 0 || checked.stdout.trim() !== `ok ${tree}`) return { exitCode: -1, stdout: "", stderr: said(checked) };
+          const lines = checked.stdout.trim().split("\n");
+          if (checked.exitCode !== 0 || lines[0] !== `ok ${tree}`) return { exitCode: -1, stdout: "", stderr: said(checked) };
+          // (What ships of it, applied to where its work began, made that tree too, or what it leaves out: OG3-5.)
+          shipsShort = lines.find((line) => line.startsWith("short "))?.slice("short ".length, 400) ?? null;
           madeIn = { vm: on.vm, path: at };
           return made;
         };
@@ -2038,6 +2041,15 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
                 ? // (An own task's with rounds whose gates never ran: no round judged a tree, so read in its VM by no profile.)
                   await serially(() => unprofiled(`cd ${quote(root)} && ${changesCommand(out, base)}`, 300, ctx.signal)).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }))
                 : await exec(changesCommand(out, base), 300).catch((error: Error) => ({ exitCode: -1, stdout: "", stderr: error.message }));
+        // What ships of it, made in its round, must make the tree it was made from too, or nothing offers it to ship as
+        // verified: a shipment carries files and deletions, never a link or a gitlink (OG3-5, the review of own-gates-3).
+        // Its patch, which does make that tree, is kept to read.
+        const short = shipsShort as string | null;
+        if (short && verified) {
+          unbound = `what ships of it doesn't make the tree ${heldBy()}, as a shipment carries no link or gitlink: it leaves out ${short}`;
+          verified = false;
+          ctx.emit(`Changes · ${unbound}. It isn't offered to ship; its patch is kept to read`);
+        }
         // (In shadow, the tree its worktree had as what is kept of it was read there, by no profile: beside the tree its
         // rounds judged, what `on` would have kept instead.)
         const keptTree = shadowed && rounds && gatesRan && made.exitCode === 0 ? await timed(() => serially(() => unprofiled(handedTree(root, base, task.id), 300, ctx.signal))).catch(failed) : null;
@@ -2079,6 +2091,9 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         }
         changed = `\nBase: ${base.slice(0, 12)}${fetched === "stale" ? " (the repository could not be fetched: this is the clone as it was)" : fetched === "local" ? " (the clone names no default branch: this is its own HEAD, as earlier work left it)" : ""}\n${changed}`;
       }
+      // Its verified work may teach a skill, as its own runs do (it waits for you): told, never waited on. Not work in
+      // sensitive mode: what a skill is made of would go to its models. (Once what is kept of it is made and checked.)
+      if (verified && !held) deps.learned?.(agent, task, runEvidence({ run: `team:${task.id}`, goal: task.goal, network: "online", repo: !!agent.repository, agent: coding?.driver.name, outcome, trail }));
       // In shadow: what its rounds found, kept with its record and said (once its gates ran: a node with no rounds for it,
       // why). Nothing of theirs decided, and nothing of theirs is kept to ship.
       if (shadowed && offered && gatesRan) {
