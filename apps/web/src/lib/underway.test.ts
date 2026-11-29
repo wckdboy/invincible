@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lookedWords, lookWords, nextLookMs, taskWords, whenWords } from "./underway.ts";
+import { lookedWords, lookWords, nextLookMs, taskFace, taskWords, whenWords } from "./underway.ts";
 
 /* What is under way in a chat, in words (views/underway.ts draws it): its agents' tasks there, its looks that wait. */
 
@@ -15,6 +15,15 @@ describe("what is under way in a chat", () => {
     expect(taskWords({ name: "Max", status: "running", title: "The importer's tests", progress: "" })).toEqual({ who: "Max", state: "at work", what: "The importer's tests" });
     expect(taskWords({ name: "Max", status: "running", title: "x", progress: "12 commands · running bun test\nmore" }).state).toBe("12 commands · running bun test");
     expect(taskWords({ name: "Ada", status: "queued", title: "x", progress: "" }).state).toBe("waiting its turn");
+  });
+
+  test("a task's face is its agent's own glass, as the sidebar draws it, never one its handle picks", () => {
+    const glass = { v: 4, color: "#ffbc63", shape: 3 } as const;
+    const agents = [{ id: "rio", name: "Rio", avatar: glass }];
+    expect(taskFace({ assignee: "rio", name: "Rio" }, agents)).toEqual({ id: "rio", name: "Rio", profile: glass });
+    // (An agent the team no longer holds, or before the team is read: its handle's, as before.)
+    expect(taskFace({ assignee: "gone", name: "Gone" }, agents)).toEqual({ id: "gone", name: "Gone", profile: undefined });
+    expect(taskFace({ assignee: "rio", name: "Rio" }, [])).toEqual({ id: "rio", name: "Rio", profile: undefined });
   });
 
   test("a look: when it looks again and at what; come back, as its own note", () => {

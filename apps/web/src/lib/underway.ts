@@ -20,6 +20,12 @@ export function taskWords(task: Pick<UnderwayTask, "name" | "status" | "title" |
   return { who: task.name, state, what: task.title };
 }
 
+/** A task's face: its agent's own glass, as the team keeps it (the sidebar draws the same), never one its handle picks;
+ * its handle's only where the team doesn't hold the agent (yet). */
+export function taskFace(task: Pick<UnderwayTask, "assignee" | "name">, agents: readonly { id: string; avatar?: unknown }[]): { id: string; name: string; profile: unknown } {
+  return { id: task.assignee, name: task.name, profile: agents.find((agent) => agent.id === task.assignee)?.avatar };
+}
+
 /** A look's line: when it looks again, and what at. */
 export function lookWords(look: Pick<LookView, "at" | "note">, now: number, tz?: string): string {
   return `Looking again at ${whenWords(look.at, now, tz)}: ${look.note}`;

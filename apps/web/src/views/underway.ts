@@ -1,7 +1,7 @@
 import type { GivenTask, LookView, UnderwayView } from "@invincible/core";
 import { isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
-import { lookWords, nextLookMs, taskWords } from "../lib/underway.ts";
+import { lookWords, nextLookMs, taskFace, taskWords } from "../lib/underway.ts";
 import { workerAvatar } from "../ui/avatar.ts";
 import { button } from "../ui/controls.ts";
 import { h, replace } from "../ui/dom.ts";
@@ -43,6 +43,12 @@ export function underway(ctx: Ctx, onGiven?: (conversation: string, given: Given
     timer = stopped || !conversation || ctx.live.streaming.value ? null : setTimeout(() => void ask(), ms);
   };
   const unfollow = ctx.live.follow(["team", "turns"], () => ask(), null, 2000);
+  // Drawn again as the team comes or moves, with what was last said: its agents' faces are their own glass from then on
+  // (taskFace; the row was its handle's while the team wasn't read yet). Its signature keeps a redraw to what changed.
+  let last: UnderwayView | null = null;
+  const unteam = ctx.live.team.subscribe(() => {
+    if (last && !stopped) draw(last);
+  });
 
   async function ask(): Promise<void> {
     if (!conversation || stopped) return;
@@ -65,7 +71,10 @@ export function underway(ctx: Ctx, onGiven?: (conversation: string, given: Given
   }
 
   function draw(view: UnderwayView): void {
-    const signature = JSON.stringify([view.tasks.map((t) => [t.id, t.status, t.progress]), view.looks.map((l) => [l.id, l.at])]);
+    last = view;
+    // (Its agents' faces with it: drawn again once the team holds their glass.)
+    const faces = view.tasks.map((task) => taskFace(task, ctx.live.team.value?.agents ?? []).profile ?? null);
+    const signature = JSON.stringify([view.tasks.map((t) => [t.id, t.status, t.progress]), view.looks.map((l) => [l.id, l.at]), faces]);
     if (signature === shown) return;
     shown = signature;
     el.hidden = !view.tasks.length && !view.looks.length;
@@ -75,7 +84,7 @@ export function underway(ctx: Ctx, onGiven?: (conversation: string, given: Given
       el,
       ...view.tasks.map((task) => {
         const words = taskWords(task);
-        const open = h("button", { type: "button", class: "underway-main", title: `Open ${words.who}'s conversation` }, workerAvatar({ id: task.assignee, name: task.name, size: 24, still: true }), h("span", { class: "underway-words" }, h("span", { class: "underway-who" }, `${words.who} · ${words.state}`), h("span", { class: "underway-what" }, words.what)));
+        const open = h("button", { type: "button", class: "underway-main", title: `Open ${words.who}'s conversation` }, workerAvatar({ ...taskFace(task, ctx.live.team.value?.agents ?? []), size: 24, still: true }), h("span", { class: "underway-words" }, h("span", { class: "underway-who" }, `${words.who} · ${words.state}`), h("span", { class: "underway-what" }, words.what)));
         open.addEventListener("click", () => ctx.navigate("team", { room: task.room }));
         const stop = canStop
           ? button("Stop", {
@@ -134,6 +143,7 @@ export function underway(ctx: Ctx, onGiven?: (conversation: string, given: Given
     stop() {
       stopped = true;
       unfollow();
+      unteam();
       asking?.abort();
       if (timer) clearTimeout(timer);
     },
