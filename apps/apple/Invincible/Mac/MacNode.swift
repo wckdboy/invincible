@@ -116,6 +116,8 @@ struct NodeHome: Sendable {
 
     var configFile: URL { dir.appending(path: "config.json") }
     var adminTokenFile: URL { dir.appending(path: "admin.token") }
+    /// Where the node takes its admin credential from this account's own processes (daemon.ts serveAdminSocket).
+    var adminSocket: URL { dir.appending(path: "admin.sock") }
     var log: URL { dir.appending(path: "logs/node.log") }
 
     /// Whether this Mac is a node: it has been founded or joined (`invincible init`, `invincible join`).
@@ -293,21 +295,25 @@ enum Command {
     }
 }
 
-/// This Mac's own node, spoken to as its owner here: on loopback with its local admin credential, which the node takes
-/// nowhere else (packages/node/src/server.ts). Nothing it answers is cached, and no redirect is followed.
+/// This Mac's own node, spoken to as its owner here: with its local admin credential, over the node's admin socket in its
+/// home, which this account alone can reach (AdminSocket), never over TCP to whatever holds the node's port (the Mac
+/// shell's sixth check, O1). `origin` is still where this Mac pairs with its own node as a device (NodeSetup).
 struct LocalAdmin: Sendable {
     let origin: URL
+    /// Where its credential goes: the node's admin socket.
+    let socket: URL
     let token: String
 
-    init(origin: URL, token: String) {
+    init(origin: URL, socket: URL, token: String) {
         self.origin = origin
+        self.socket = socket
         self.token = token
     }
 
     init(home: NodeHome) throws {
         let config = try home.config()
         guard let origin = URL(string: "http://127.0.0.1:\(config.port)") else { throw NodeHome.Refused(errorDescription: "The node's config names no port it can be reached on.") }
-        try self.init(origin: origin, token: home.adminToken())
+        try self.init(origin: origin, socket: home.adminSocket, token: home.adminToken())
     }
 
     func get<T: Decodable>(_ path: String, as type: T.Type = T.self, timeout: TimeInterval = 10) async throws -> T {
@@ -332,29 +338,12 @@ struct LocalAdmin: Sendable {
     }
 
     private func send(_ method: String, _ path: String, body: Data?, timeout: TimeInterval) async throws -> Data {
-        guard let url = URL(string: path, relativeTo: origin)?.absoluteURL else { throw NodeError(status: 0, message: "\(path) isn't a path on the node") }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
-        request.httpMethod = method
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
-        if let body {
-            request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "content-type")
-        }
-        do {
-            let (data, response) = try await NodeClient.unpinned.data(for: request)
-            let http = response as? HTTPURLResponse
-            let status = http?.statusCode ?? 0
-            guard (200..<300).contains(status) else {
-                let headers = (http?.allHeaderFields ?? [:]).reduce(into: [String: String]()) { headers, field in
-                    if let name = field.key as? String, let value = field.value as? String { headers[name.lowercased()] = value }
-                }
-                throw NodeError.from(status: status, headers: headers, body: data)
-            }
-            return data
-        } catch let error as URLError {
-            if error.code == .cancelled { throw CancellationError() }
-            throw NodeError(status: 0, message: "Nothing answers on \(origin.absoluteString): the node isn't running.", unreachable: true)
-        }
+        guard path.hasPrefix("/"), !path.contains(where: { $0 == " " || $0 == "\r" || $0 == "\n" }) else { throw NodeError(status: 0, message: "\(path) isn't a path on the node") }
+        var headers = [("Authorization", "Bearer \(token)")]
+        if body != nil { headers.append(("Content-Type", "application/json")) }
+        let answer = try await AdminSocket.exchange(path: socket.path, method: method, target: path, headers: headers, body: body, timeout: timeout)
+        guard (200..<300).contains(answer.status) else { throw NodeError.from(status: answer.status, headers: answer.headers, body: answer.body) }
+        return answer.body
     }
 
     private func decode<T: Decodable>(_ data: Data) throws -> T {

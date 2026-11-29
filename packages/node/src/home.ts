@@ -12,6 +12,7 @@ import { loadEnv } from "./env.ts";
  *   ledger.db       this node's replica of the mind (the log + views)
  *   local.db      node-local state that never replicates (gateway tokens)
  *   admin.token   local CLI credential (0600)
+ *   admin.sock    where the admin credential is taken from this account's own processes (0600; daemon.ts serveAdminSocket)
  *   keys.json     device private keys, only when the OS keychain is unavailable (0600)
  *   push-key.json this node's notification key (VAPID), only when the OS keychain is unavailable (0600)
  *   transport-key.json  its Q-AMP transport key (the fabric), only when the OS keychain is unavailable (0600)
@@ -77,6 +78,8 @@ export class Home {
   readonly ledgerPath: string;
   readonly localPath: string;
   readonly adminTokenPath: string;
+  /** The admin credential's own listener, a Unix socket (daemon.ts serveAdminSocket). */
+  readonly adminSocketPath: string;
   readonly keyFilePath: string;
   readonly pushKeyPath: string;
   /** The transport key, only when the OS keychain is unavailable (0600); before the keystore, it was <home>/qamp/node.qamp-key. */
@@ -92,6 +95,7 @@ export class Home {
     this.ledgerPath = join(dir, "ledger.db");
     this.localPath = join(dir, "local.db");
     this.adminTokenPath = join(dir, "admin.token");
+    this.adminSocketPath = join(dir, "admin.sock");
     this.keyFilePath = join(dir, "keys.json");
   }
 

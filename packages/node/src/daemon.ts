@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -332,6 +332,27 @@ export function hasV6Loopback(said: (why: string) => void = () => {}): boolean {
  * by `serve`. Held by another already at any of them, it throws, having let go of the ones it took: a node that couldn't
  * hold [::1] kept 127.0.0.1's (the Mac shell's third check of 28 November 2026, N5).
  */
+/**
+ * The admin credential's own listener: a Unix socket in the node's home, `admin.sock`, which only this account can reach
+ * (the home is 0700, the socket 0600). The Mac app's LocalAdmin sends the credential there and never over TCP to whatever
+ * holds the node's port: another account on the Mac, waiting on the port in a restart's gap, collected it, as the app
+ * asked twice a second for two minutes after a start (the Mac shell's sixth check, O1). One a run before left is taken
+ * back (a node holding this home's ports got this far, so no other runs here). One that can't be made (a home whose path
+ * is too long for a socket's, 104 bytes on a Mac) is said, and the node runs without it: its local clients then reach no
+ * admin route at all, rather than one over TCP.
+ */
+export function serveAdminSocket(path: string, serve: (unix: string) => ReturnType<typeof Bun.serve>, log: (line: string) => void): ReturnType<typeof Bun.serve> | null {
+  try {
+    rmSync(path, { force: true });
+    const server = serve(path);
+    chmodSync(path, 0o600);
+    return server;
+  } catch (error) {
+    log(`[invincible] the admin socket ${path} couldn't be made (${error instanceof Error ? error.message : String(error)}): this node's local clients reach no admin route`);
+    return null;
+  }
+}
+
 export function holdLoopback(
   port: number,
   proxyPort: number,
@@ -1062,6 +1083,11 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   if (advertise !== "127.0.0.1") {
     servers.push(Bun.serve({ hostname: advertise, port, idleTimeout: 255, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "tailnet") }));
   }
+  // The admin credential's own listener, a Unix socket in the home: a local client sends it there, never over TCP to
+  // whatever holds this node's port (serveAdminSocket).
+  // (A Unix socket's server takes no idle timeout: a long answer's own is let go per request, as on loopback: listening.)
+  const adminSocket = serveAdminSocket(home.adminSocketPath, (unix) => Bun.serve({ unix, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "loopback") }), log);
+  if (adminSocket) servers.push(adminSocket);
   // Sandboxes reach this listener (and only this one) on the gateway network's bridge IP. On a Mac that address is the
   // host's only while a VM is attached to the network (the host's keeper holds it once the image is built), so until
   // it can be bound it is tried again every few seconds.
@@ -1281,6 +1307,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       handoffs.close();
       fabric.close();
       await Promise.all(servers.map((s) => s.stop(true)));
+      if (adminSocket) rmSync(home.adminSocketPath, { force: true });
       notifyDb.close();
       chats.close();
       team.store.close();

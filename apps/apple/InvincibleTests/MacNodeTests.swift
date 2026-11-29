@@ -142,7 +142,54 @@ struct MacNodeTests {
         _ = try scratch.write("adm_test-not-a-real-credential\n", to: "admin.token")
         let admin = try LocalAdmin(home: home)
         #expect(admin.origin == URL(string: "http://127.0.0.1:7777"))
+        #expect(admin.socket == home.dir.appending(path: "admin.sock"))
         #expect(admin.token == "adm_test-not-a-real-credential")
+    }
+
+    // The sixth check's O1 and its PoC (mac6-pocs/admin): LocalAdmin sent `Bearer adm_…` to whatever held 127.0.0.1 at the
+    // node's port, twice a second for two minutes after a start or a restart; another account on the Mac, waiting on the
+    // port in a restart's gap, collected it. The credential goes over the node's admin socket alone: what holds the port
+    // is asked nothing.
+    @Test func theAdminCredentialNeverGoesToWhatHoldsTheNodesPort() async throws {
+        let squatter = try await Squatter()
+        defer { squatter.stop() }
+        let scratch = try Scratch()
+        let home = NodeHome(dir: scratch.url)
+        _ = try scratch.write(#"{"v":1,"name":"mini","fleet":null,"port":\#(squatter.port),"keystore":"file","advertise":null}"#, to: "config.json")
+        _ = try scratch.write("adm_test-not-a-real-credential\n", to: "admin.token")
+        let admin = try LocalAdmin(home: home)
+        await #expect(throws: (any Error).self) { _ = try await admin.answering(within: 1.5) }
+        #expect(squatter.asked() == 0, "what held the node's port was asked \(squatter.asked()) times")
+    }
+
+    @Test func theAdminCredentialGoesOverTheNodesAdminSocketInItsHome() async throws {
+        // (A short home: a socket's path holds 104 bytes on a Mac.)
+        let template = try #require(strdup("/tmp/inv-XXXXXX"))
+        defer { free(template) }
+        let dir = try #require(mkdtemp(template).map { String(cString: $0) })
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let home = NodeHome(dir: URL(fileURLWithPath: dir))
+        try Data(#"{"v":1,"name":"mini","fleet":null,"port":9,"keystore":"file","advertise":null}"#.utf8).write(to: home.configFile)
+        try Data("adm_test-not-a-real-credential\n".utf8).write(to: home.adminTokenFile)
+        chmod(home.adminTokenFile.path, 0o600)
+        let said = #"{"device":"admin","kind":"admin","scopes":[],"node":"n_mini","nodeName":"mini","fleet":null,"fleetName":null}"#
+        let node = try AdminSocketStandIn(path: home.dir.appending(path: "admin.sock").path, answer: "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: \(said.utf8.count)\r\nconnection: close\r\n\r\n\(said)")
+        defer { node.stop() }
+        let me = try await LocalAdmin(home: home).get("/api/whoami", as: WhoAmI.self)
+        #expect(me.kind == "admin" && me.nodeName == "mini")
+        let asked = node.asked()
+        #expect(asked.hasPrefix("GET /api/whoami HTTP/1.1\r\n"), "\(asked.prefix(60))")
+        #expect(asked.contains("Authorization: Bearer adm_test-not-a-real-credential\r\n"))
+    }
+
+    @Test func anAdminSocketsAnswerIsReadByItsLengthOrInChunks() throws {
+        let plain = try AdminSocket.parse(Data("HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}tail".utf8))
+        #expect(plain == AdminSocket.Answer(status: 201, headers: ["content-type": "application/json", "content-length": "2"], body: Data("{}".utf8)))
+        let chunked = try AdminSocket.parse(Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n{\"a\"\r\n3;x=1\r\n:1}\r\n0\r\n\r\n".utf8))
+        #expect(chunked.body == Data(#"{"a":1}"#.utf8))
+        #expect(throws: NodeError.self) { try AdminSocket.parse(Data("not http".utf8)) }
+        #expect(throws: NodeError.self) { try AdminSocket.parse(Data("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort".utf8)) }
+        #expect(throws: NodeError.self) { try AdminSocket.parse(Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nshort".utf8)) }
     }
 
     @Test func theAdminCredentialIsReadOnlyWhileItIsThisAccountsAlone() throws {
@@ -414,6 +461,56 @@ struct StayingOnTests {
         #expect(StayingOn.reachable(.on(name: "mini", published: "https://mini.example.test")).holds == true)
         let lines = StayingOn(lines: [StayingOn.runsAtLogin(.on), StayingOn.startsAfterPowerCut(nil), StayingOn.reachable(.absent)])
         #expect(lines.holding == 1)
+    }
+}
+
+/// A node's admin socket as a test stands it in (`admin.sock`): one connection taken, what was asked on it kept, `answer`
+/// sent back, then closed.
+final class AdminSocketStandIn: @unchecked Sendable {
+    private let path: String
+    private let fd: Int32
+    private let lock = NSLock()
+    private var request = Data()
+
+    init(path: String, answer: String) throws {
+        self.path = path
+        var address = sockaddr_un()
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EMFILE) }
+        let bound = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard bound == 0, listen(fd, 4) == 0 else {
+            close(fd)
+            throw POSIXError(.EADDRINUSE)
+        }
+        self.fd = fd
+        let reply = Data(answer.utf8)
+        Thread { [weak self] in
+            let peer = accept(fd, nil, nil)
+            guard peer >= 0 else { return }
+            defer { close(peer) }
+            var got = Data()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while got.range(of: Data("\r\n\r\n".utf8)) == nil {
+                let n = read(peer, &chunk, chunk.count)
+                if n <= 0 { break }
+                got.append(contentsOf: chunk[0..<n])
+            }
+            self?.lock.withLock { self?.request = got }
+            _ = reply.withUnsafeBytes { write(peer, $0.baseAddress!, reply.count) }
+        }.start()
+    }
+
+    /// What was asked, as it came.
+    func asked() -> String { lock.withLock { String(decoding: request, as: UTF8.self) } }
+
+    func stop() {
+        close(fd)
+        unlink(path)
     }
 }
 #endif
