@@ -331,21 +331,24 @@ private fun ConnectorPage(app: AppModel, id: String, back: () -> Unit) {
                 }
                 c.key in setOf("missing", "optional-missing", "wrong-origin") -> Panel {
                     Text("Its key", style = MaterialTheme.typography.titleSmall)
-                    OutlinedTextField(
-                        value = key,
-                        onValueChange = { key = it },
-                        label = { Text("Paste its key") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Button(enabled = !working && key.isNotBlank() && c.secret != null, onClick = {
-                        val value = key.trim()
-                        // Cleared before anything is sent: never shown back.
-                        key = ""
-                        run({ app.client!!.post("/api/secrets", Json.obj("name" to c.secret, "value" to value, "provider" to id)) })
-                    }) { Text("Seal it") }
+                    // (Its field and Seal it kept in view together with the keyboard up: the field alone is what the page shows.)
+                    Column(Modifier.keptInViewWithKeyboard(), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+                        OutlinedTextField(
+                            value = key,
+                            onValueChange = { key = it },
+                            label = { Text("Paste its key") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(enabled = !working && key.isNotBlank() && c.secret != null, onClick = {
+                            val value = key.trim()
+                            // Cleared before anything is sent: never shown back.
+                            key = ""
+                            run({ app.client!!.post("/api/secrets", Json.obj("name" to c.secret, "value" to value, "provider" to id)) })
+                        }) { Text("Seal it") }
+                    }
                     Text(c.keyHelp ?: "Sealed for your full nodes, pinned to ${c.label}'s own address, never shown again.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

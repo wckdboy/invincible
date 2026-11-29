@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,8 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -257,14 +259,19 @@ internal fun GiveDialog(app: AppModel, done: () -> Unit) {
     var said by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    AlertDialog(
+    FormDialog(
+        // (Kept clear of the keyboard, its field whole: Keyboard.kt.)
         onDismissRequest = done,
         title = { Text("Give a task to the agents") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
-                Text("The agent best suited to it takes it. You'll see who in its row.", style = MaterialTheme.typography.bodyMedium)
-                OutlinedTextField(value = goal, onValueChange = { goal = it }, label = { Text("What's to be done") }, minLines = 3, modifier = Modifier.fillMaxWidth())
-                said?.let { Text(it, color = LocalBrand.current.needs) }
+            BoxWithConstraints {
+                // (Three lines where they fit whole with the keyboard up; one where they don't, growing as it is written.)
+                val lines = linesThatFit(3, maxHeight)
+                Column(Modifier.roomForLabels().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+                    Text("The agent best suited to it takes it. You'll see who in its row.", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(value = goal, onValueChange = { goal = it }, label = { Text("What's to be done") }, minLines = lines, modifier = Modifier.fillMaxWidth().keptInViewWithKeyboard())
+                    said?.let { Text(it, color = LocalBrand.current.needs) }
+                }
             }
         },
         confirmButton = {

@@ -25,7 +25,11 @@
  *     word of 28 November 2026: at the list's bottom right, within a thumb's reach); how many aren't, or aren't there;
  *   - New room's Create with the keyboard up: twelve agents on the node, the sheet opened from + as a person opens it, its
  *     name typed on the device's keyboard and an agent ticked; Create's whole button on the screen above the keyboard,
- *     and a tap on it making the room (the lead's word of 28 November 2026: with ten agents it sat below the fold).
+ *     and a tap on it making the room (the lead's word of 28 November 2026: with ten agents it sat below the fold);
+ *   - the forms' actions with the keyboard up, on a small phone with large type: the screen made 360 × 640 dp and its
+ *     type 1.5 times, each form's field typed in on the device's keyboard, its label whole and its action's whole button
+ *     on the screen above the keyboard: Give a task's Give it, Add a key's Seal, a connector's key's Seal it, and Join your node's Ask
+ *     to join with an invite pasted (the lead's word of 29 November 2026, after the iPhone's sat under its keyboard).
  * A number over its limit fails the run (exit 1); a target missed is said in every run. The Mac's load is said beside
  * the numbers: timing on a shared Mac is only as good as its quiet. What was measured is written as each part ends.
  * The renderer that drew the frames (SurfaceFlinger's GLES line) is named beside every number. What moves on screen (the
@@ -42,7 +46,7 @@
  *
  *   bun apps/android/scripts/perf.ts --front http://127.0.0.1:<port> [--serial emulator-5554] [--out results.json]
  *     [--bench sh.invincible.bot.benchmark]   the benchmark build's package
- *     [--only start,rest,screens,said,change,deadlink,scroll,reach,newroom]   these parts alone (all of them without it)
+ *     [--only start,rest,screens,said,change,deadlink,scroll,reach,newroom,keyboard]   these parts alone (all of them without it)
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -55,7 +59,7 @@ const front = arg("front");
 if (!front) throw new Error("--front: the dev node's front, as the app reaches it (http://127.0.0.1:<port>)");
 const serial = arg("serial", "emulator-5554")!;
 const out = arg("out");
-const PARTS = ["start", "rest", "screens", "said", "change", "deadlink", "scroll", "reach", "newroom"] as const;
+const PARTS = ["start", "rest", "screens", "said", "change", "deadlink", "scroll", "reach", "newroom", "keyboard"] as const;
 const only = arg("only")?.split(",").map((part) => part.trim());
 for (const part of only ?? []) if (!(PARTS as readonly string[]).includes(part)) throw new Error(`--only: no part ${part} (${PARTS.join(", ")})`);
 const doing = (part: (typeof PARTS)[number]) => !only || only.includes(part);
@@ -78,6 +82,7 @@ const BUILD_OF: Record<(typeof PARTS)[number], Build> = {
   scroll: "benchmark",
   reach: "benchmark",
   newroom: "benchmark",
+  keyboard: "benchmark",
 };
 const ADB = process.env.ADB ?? `${process.env.HOME}/Library/Android/sdk/platform-tools/adb`;
 const budgets = JSON.parse(readFileSync(join(import.meta.dir, "../perf/Budgets.json"), "utf8")) as Record<string, unknown>;
@@ -432,6 +437,141 @@ if (doing("newroom")) {
   } finally {
     if (had && had !== "null") await adb("shell", "ime", "set", had);
   }
+}
+// The forms' actions with the keyboard up, on a small phone with large type (the lead's word of 29 November 2026: on the
+// iPhone, Join's Ask to join sat under the keyboard, and a tap meant for it landed on a key): the screen made 360 × 640 dp
+// (wm size and density) and its type 1.5 times (font_scale), Gboard shown as for New room once the form is open, and the
+// app started again for each form so it takes them. Each form opened as a person opens it, its first field tapped and typed in, then its action's
+// whole button looked for on the screen above the keyboard: Give a task's Give it (the agents' page, from search), Add a
+// key's Seal (Settings, Keys), a connector's key's Seal it (Settings, Connectors, Cloudflare), and last Join your node's Ask
+// to join, the app's data cleared and an invite of the dev node's pasted, then tapped, so the build is joined again as it
+// was found. How many aren't whole above the keyboard, or (Ask to join) don't join. The screen, its type and the input
+// method are put back as they were.
+if (doing("keyboard")) {
+  const { pkg, activity } = await runOn("keyboard");
+  const GBOARD = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+  const had = { ime: (await adb("shell", "settings", "get", "secure", "default_input_method")).trim(), size: /Override size: (\S+)/.exec(await adb("shell", "wm", "size"))?.[1], density: /Override density: (\d+)/.exec(await adb("shell", "wm", "density"))?.[1], scale: (await adb("shell", "settings", "get", "system", "font_scale")).trim() };
+  const box = (node: string | undefined) => {
+    const at = node ? /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node) : null;
+    return at ? { left: Number(at[1]), top: Number(at[2]), right: Number(at[3]), bottom: Number(at[4]) } : null;
+  };
+  const nodes = async (said?: RegExp): Promise<string[]> => {
+    let all: string[] = [];
+    for (let tries = 0; tries < 6; tries++) {
+      if (tries) await sleep(1000);
+      all = [...(await adb("exec-out", "uiautomator", "dump", "/dev/tty")).matchAll(/<node [^>]*>/g)].map((m) => m[0]);
+      if (!said || all.some((node) => said.test(node))) break;
+    }
+    return all;
+  };
+  /** A tap at the middle of what is said so, the list swiped up to find it if it is further down. */
+  const press = async (said: RegExp, what: string): Promise<void> => {
+    let at = box((await nodes(said)).find((node) => said.test(node)));
+    for (let swipes = 0; !at && swipes < 4; swipes++) {
+      await adb("shell", "input", "swipe", "360", "1000", "360", "400", "300");
+      await sleep(1000);
+      at = box((await nodes(said)).find((node) => said.test(node)));
+    }
+    if (!at) throw new Error(`nothing to press on the screen: ${what}`);
+    await adb("shell", "input", "tap", String(Math.round((at.left + at.right) / 2)), String(Math.round((at.top + at.bottom) / 2)));
+    await sleep(1500);
+  };
+  /** Its field tapped with Gboard shown (navigated to with the device's own input method: Gboard's suggestions garble what
+   * is typed into search), and typed in. */
+  const type = async (text: string) => {
+    await adb("shell", "ime", "set", GBOARD);
+    await press(/class="android\.widget\.EditText"/, "its field");
+    await adb("shell", "input", "text", text);
+    await sleep(2000);
+  };
+  const start = async () => {
+    await adb("shell", "am", "force-stop", pkg);
+    await adb("shell", "am", "start", "-n", activity);
+    await sleep(3500);
+  };
+  /** Its action's whole button on the screen above the keyboard: the least clickable box round its words, as tall as
+   * Material's least (48 dp) at the screen's density, its bottom at or above the keyboard's top. And its field's label
+   * whole: an outlined field's label sits half over its top border, and a scroll's edge cut it through (the lead's word,
+   * 29 November 2026). The accessibility tree clips what it says to what shows, so a cut label is a node shorter than its
+   * line (bodySmall's 16 sp, at the type's 1.5 and the screen's density), or none. */
+  const whole = async (words: RegExp, label: string): Promise<{ whole: boolean; keyboardTop: number | null; action: ReturnType<typeof box>; label: ReturnType<typeof box>; labelWhole: boolean }> => {
+    const ime = /type=ime frame=\[\d+,(\d+)\]\[\d+,\d+\][^\n]*visible=true/.exec(await adb("shell", "dumpsys", "window"));
+    const keyboardTop = ime ? Number(ime[1]) : null;
+    const shown = await nodes(words);
+    const height = box(shown[0])?.bottom ?? NaN;
+    const said = box(shown.find((node) => words.test(node)));
+    const action = !said
+      ? null
+      : (shown
+          .filter((node) => node.includes('clickable="true"'))
+          .map(box)
+          .filter((at): at is NonNullable<typeof at> => at !== null && at.left <= said.left && at.top <= said.top && at.right >= said.right && at.bottom >= said.bottom)
+          .sort((a, b) => (a.right - a.left) * (a.bottom - a.top) - (b.right - b.left) * (b.bottom - b.top))[0] ?? null);
+    const least = Math.floor((48 * 320) / 160) - 2;
+    const labelAt = box(shown.find((node) => node.includes(`text="${label}"`)));
+    const labelWhole = Boolean(labelAt && labelAt.bottom - labelAt.top >= Math.floor((16 * 1.5 * 320) / 160) - 3 && (keyboardTop === null || labelAt.bottom <= keyboardTop));
+    return { whole: Boolean(keyboardTop !== null && action && action.top >= 0 && action.bottom <= keyboardTop && action.bottom <= height && action.bottom - action.top >= least) && labelWhole, keyboardTop, action, label: labelAt, labelWhole };
+  };
+  /** What a person reads on it: its words, or a merged row's description beginning with them ("Agents, Your agents…"). */
+  const said = (label: string) => new RegExp(`(text|content-desc)="${label}(, [^"]*)?"`);
+  const forms: Record<string, unknown> = {};
+  let hidden = 0;
+  try {
+    await adb("shell", "wm", "size", "720x1280");
+    await adb("shell", "wm", "density", "320");
+    await adb("shell", "settings", "put", "system", "font_scale", "1.5");
+    await adb("shell", "ime", "enable", GBOARD);
+    const form = async (name: string, words: RegExp, label: string, open: () => Promise<void>, text: string) => {
+      if (had.ime && had.ime !== "null") await adb("shell", "ime", "set", had.ime);
+      await start();
+      await open();
+      await type(text);
+      const seen = await whole(words, label);
+      forms[name] = seen;
+      if (!seen.whole) hidden++;
+      return seen;
+    };
+    await form("give", said("Give it"), "What's to be done", async () => {
+      await press(said("Search agents, rooms and chats"), "search");
+      await adb("shell", "input", "text", "agents");
+      await sleep(1500);
+      await press(said("Agents"), "the agents' page");
+      await press(said("Give a task"), "Give a task");
+    }, "Tidy%sthe%slogs");
+    await form("key", said("Seal"), "Paste the key", async () => {
+      await press(said("Settings"), "Settings");
+      await press(said("Keys"), "Keys");
+      await press(said("Add a key"), "Add a key");
+    }, "sk-test-0000");
+    await form("connector", said("Seal it"), "Paste its key", async () => {
+      await press(said("Settings"), "Settings");
+      await press(said("Connectors"), "Connectors");
+      await press(said("Cloudflare"), "Cloudflare");
+      if ((await nodes()).some((node) => said("Add Cloudflare").test(node))) await press(said("Add Cloudflare"), "Add Cloudflare");
+    }, "cf-test-0000");
+    // (Last: its data cleared and joined again, so the build is left as it was found.)
+    const invite = (await (await fetch(`${front}/__dev/invite`)).text()).trim();
+    await adb("shell", "pm", "clear", pkg);
+    const join = await form("join", said("Ask to join"), "Invite link", async () => {}, invite);
+    let joined = false;
+    if (join.action) {
+      await adb("shell", "input", "tap", String(Math.round((join.action.left + join.action.right) / 2)), String(Math.round((join.action.top + join.action.bottom) / 2)));
+      for (let tries = 0; tries < 20 && !joined; tries++) {
+        await sleep(1000);
+        joined = (await nodes()).some((node) => said("Settings").test(node));
+      }
+    }
+    forms.joined = joined;
+    if (!joined) hidden++;
+  } finally {
+    if (had.ime && had.ime !== "null") await adb("shell", "ime", "set", had.ime);
+    await adb("shell", "settings", "put", "system", "font_scale", had.scale && had.scale !== "null" ? had.scale : "1.0");
+    await adb("shell", "wm", "size", had.size ?? "reset");
+    await adb("shell", "wm", "density", had.density ?? "reset");
+  }
+  results.keyboardActionsHidden = { hidden, forms };
+  save();
+  checks.push(["keyboardActionsHidden", hidden, undefined, BUILD_OF.keyboard]);
 }
 results.loadAfter = await load();
 

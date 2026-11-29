@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -174,11 +173,12 @@ fun KeysScreen(app: AppModel, back: () -> Unit) {
 
     deleting?.let { key ->
         var typed by remember(key.name) { mutableStateOf("") }
-        AlertDialog(
+        FormDialog(
+            // (Kept clear of the keyboard, its field whole: Keyboard.kt.)
             onDismissRequest = { deleting = null },
             title = { Text("Delete ${key.name}?") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+                Column(Modifier.roomForLabels().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
                     Text("It's removed from the vault on every node, and what uses it stops working until you add a key again. This doesn't revoke it at its provider: do that there if it may have leaked. Type its name to delete it.", style = MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(
                         value = typed,
@@ -186,7 +186,7 @@ fun KeysScreen(app: AppModel, back: () -> Unit) {
                         singleLine = true,
                         placeholder = { Text(key.name, fontFamily = FontFamily.Monospace) },
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().keptInViewWithKeyboard(),
                     )
                 }
             },
@@ -314,11 +314,12 @@ private fun AddKey(
     }
 
     val ready = value.isNotBlank() && !sealing && (replacing != null || Keys.nameOk(name)) && (signIn == null || provider == OWN)
-    AlertDialog(
+    FormDialog(
+        // (Kept clear of the keyboard, its field whole: Keyboard.kt.)
         onDismissRequest = { if (!sealing) close() },
         title = { Text(replacing?.let { "Replace ${it.name}" } ?: "Add a key") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+            Column(Modifier.roomForLabels().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
                 OutlinedTextField(
                     value = value,
                     onValueChange = { value = it; recognise(it) },
@@ -327,7 +328,7 @@ private fun AddKey(
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().keptInViewWithKeyboard(),
                 )
                 signIn?.let {
                     Text("A ${it.tool} sign-in, not a key", style = MaterialTheme.typography.titleSmall, color = LocalBrand.current.failed)
@@ -378,7 +379,7 @@ private fun AddKey(
                             label = { Text(if (needsAddress) "Its address, https://…" else if (provider == OWN) "Only sent to, e.g. https://api.example.com" else "Another address, https://…") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().keptInViewWithKeyboard(),
                         )
                     } else if (mayGiveAnother) {
                         TextButton(onClick = { another = true }) { Text("Another address") }
@@ -393,9 +394,9 @@ private fun AddKey(
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().keptInViewWithKeyboard(),
                     )
-                    OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text("Label") }, placeholder = { Text("e.g. personal account") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text("Label") }, placeholder = { Text("e.g. personal account") }, singleLine = true, modifier = Modifier.fillMaxWidth().keptInViewWithKeyboard())
                 }
                 problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = LocalBrand.current.failed) }
                 Spacer(Modifier.height(Space.s1))

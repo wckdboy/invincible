@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -89,11 +88,12 @@ fun UsageDialog(app: AppModel, m: UsageMeter, close: () -> Unit) {
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    AlertDialog(
+    FormDialog(
+        // (Kept clear of the keyboard, its field whole: Keyboard.kt.)
         onDismissRequest = close,
         title = { Text("Usage") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s3)) {
+            Column(Modifier.roomForLabels().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s3)) {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.s1)) {
                     Text(Usage.spentWords(m.spentUsd, m.complete, m.atMost), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
                     Text(Usage.subline(m), style = MaterialTheme.typography.bodyMedium, color = quiet)
@@ -137,7 +137,7 @@ fun UsageDialog(app: AppModel, m: UsageMeter, close: () -> Unit) {
                         placeholder = { Text("No budget") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().keptInViewWithKeyboard(),
                     )
                     Text("A line to watch, never a stop: work goes on past it. A task's own budget is what stops a task.", style = MaterialTheme.typography.bodySmall, color = quiet)
                     problem?.let { Text(it, color = LocalBrand.current.failed, style = MaterialTheme.typography.bodySmall) }

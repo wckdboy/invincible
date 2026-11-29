@@ -254,11 +254,12 @@ internal fun KeyAsked(k: Json, who: String, seal: (String) -> Unit, dismiss: () 
     }
     if (adding) {
         var value by remember { mutableStateOf("") }
-        AlertDialog(
+        FormDialog(
+            // (Kept clear of the keyboard, its field whole: Keyboard.kt.)
             onDismissRequest = { adding = false },
             title = { Text("Add ${k["name"].string}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+                Column(Modifier.roomForLabels().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
                     Text("It's sealed in your node's vault and never shown again.", style = MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(
                         value = value,
@@ -267,7 +268,7 @@ internal fun KeyAsked(k: Json, who: String, seal: (String) -> Unit, dismiss: () 
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().keptInViewWithKeyboard(),
                     )
                 }
             },

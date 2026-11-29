@@ -107,76 +107,89 @@ fun JoinScreen(app: AppModel) {
         }
     }
 
+    // What it says scrolls; Ask to join is a bar at its foot that rides the keyboard, so it is on the screen above it while
+    // the link is pasted, on a small phone with large type too (the lead's word of 29 November 2026, after the iPhone's sat
+    // under its keyboard; held by scripts/perf.ts's keyboard part).
+    val asking = stage !is Stage.Waiting
     Column(
         Modifier
             .fillMaxSize()
             .systemBarsPadding()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(Space.s6),
-        verticalArrangement = Arrangement.spacedBy(Space.s4),
+            .imePadding(),
     ) {
-        Spacer(Modifier.height(Space.s10))
-        AppMark(56.dp)
-        Text("Join your node", style = MaterialTheme.typography.headlineLargeEmphasized)
-        Text(
-            "On your node, run invincible invite --client, or choose Join a device in the app there. Paste the link it gives you, or open it on this phone.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        when (val s = stage) {
-            is Stage.Waiting -> {
-                Text("Compare this code with the one your node shows, then approve it there.", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    s.code,
-                    fontSize = 44.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.semantics { contentDescription = "The code: ${s.code.replace(" ", "")}" },
-                )
-                Text(
-                    if (s.retrying) "The node isn't answering. Asking again…" else "Waiting for your approval on the node.",
-                    color = if (s.retrying) brand.needs else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-            else -> {
-                OutlinedTextField(
-                    value = link,
-                    onValueChange = { link = it },
-                    label = { Text("Invite link") },
-                    placeholder = { Text("https://…/#pair=gi1.…") },
-                    minLines = 2,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(64) },
-                    label = { Text("This phone's name, as your devices list it") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (s is Stage.Failed) {
-                    Problem(s.why)
-                    if (s.forgetKey) {
-                        OutlinedButton(onClick = { runCatching { DeviceKey.forget() }; stage = Stage.Ready }) { Text("Forget this phone's key") }
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(Space.s6),
+            verticalArrangement = Arrangement.spacedBy(Space.s4),
+        ) {
+            Spacer(Modifier.height(Space.s10))
+            AppMark(56.dp)
+            Text("Join your node", style = MaterialTheme.typography.headlineLargeEmphasized)
+            Text(
+                "On your node, run invincible invite --client, or choose Join a device in the app there. Paste the link it gives you, or open it on this phone.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            when (val s = stage) {
+                is Stage.Waiting -> {
+                    Text("Compare this code with the one your node shows, then approve it there.", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        s.code,
+                        fontSize = 44.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { contentDescription = "The code: ${s.code.replace(" ", "")}" },
+                    )
+                    Text(
+                        if (s.retrying) "The node isn't answering. Asking again…" else "Waiting for your approval on the node.",
+                        color = if (s.retrying) brand.needs else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                else -> {
+                    OutlinedTextField(
+                        value = link,
+                        onValueChange = { link = it },
+                        label = { Text("Invite link") },
+                        placeholder = { Text("https://…/#pair=gi1.…") },
+                        minLines = 2,
+                        // (An invite is long: pasted, it scrolls in its field rather than pushing the rest away.)
+                        maxLines = 4,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it.take(64) },
+                        label = { Text("This phone's name, as your devices list it") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (s is Stage.Failed) {
+                        Problem(s.why)
+                        if (s.forgetKey) {
+                            OutlinedButton(onClick = { runCatching { DeviceKey.forget() }; stage = Stage.Ready }) { Text("Forget this phone's key") }
+                        }
                     }
                 }
-                Button(
-                    onClick = ::join,
-                    enabled = link.isNotBlank() && s != Stage.Asking,
-                    modifier = Modifier.fillMaxWidth().height(Space.touch),
-                ) { Text(if (s == Stage.Asking) "Asking…" else "Ask to join") }
             }
+            Spacer(Modifier.height(Space.s4))
+            Text(
+                "This phone makes a key of its own, kept in its secure hardware and never sent anywhere. Every request it makes is signed with it.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.Start),
+            )
         }
-        Spacer(Modifier.height(Space.s4))
-        Text(
-            "This phone makes a key of its own, kept in its secure hardware and never sent anywhere. Every request it makes is signed with it.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.Start),
-        )
+        if (asking) {
+            Button(
+                onClick = ::join,
+                enabled = link.isNotBlank() && stage != Stage.Asking,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.s6, vertical = Space.s3).height(Space.touch),
+            ) { Text(if (stage == Stage.Asking) "Asking…" else "Ask to join") }
+        }
     }
 }
 
