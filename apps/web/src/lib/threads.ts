@@ -24,6 +24,8 @@ export interface Thread {
   agent: { id: string; name: string; avatar: unknown } | null;
   /** When it last moved. */
   at: number;
+  /** A chat's own worktree's branch, where its project gives it one (null: none, or a task's). */
+  branch: string | null;
 }
 
 export interface ThreadProject {
@@ -33,6 +35,8 @@ export interface ThreadProject {
   project: string | null;
   name: string;
   threads: Thread[];
+  /** Its forge, by its remote that stands for it (its identity's provider: github, forgejo, gitlab, git); null: none known. */
+  forge: string | null;
 }
 
 export interface Threads {
@@ -50,7 +54,7 @@ export function chatState(chat: Pick<ConversationSummary, "state" | "unread">): 
   return state === "resting" && chat.unread ? "unread" : state;
 }
 
-const taskThread = (task: WorkTask): Thread => ({ kind: "task", id: task.id, title: task.title, href: `#/task/${encodeURIComponent(task.id)}`, state: task.state, agent: task.agent, at: task.at });
+const taskThread = (task: WorkTask): Thread => ({ kind: "task", id: task.id, title: task.title, href: `#/task/${encodeURIComponent(task.id)}`, state: task.state, agent: task.agent, at: task.at, branch: null });
 
 const chatThread = (chat: ConversationSummary): Thread => ({
   kind: "chat",
@@ -60,31 +64,47 @@ const chatThread = (chat: ConversationSummary): Thread => ({
   state: chatState(chat),
   agent: null,
   at: chat.updatedAt,
+  branch: chat.worktree?.branch ?? null,
 });
+
+/**
+ * A project's repository, where it is one of its remotes: an address no remote can be, which an older app or node wrote
+ * and the node shows as given, is never one the desk groups by (core's repositoryOf). An older node's view, which names
+ * no remotes, is taken as it says.
+ */
+const repositoryOf = (project: ProjectView): string | null =>
+  project.repo && (project.remotes === undefined || project.remotes.some((remote) => remote.url === project.repo)) ? project.repo : null;
 
 const newest = (a: Thread, b: Thread): number => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 export function threadsOf(input: { work: Pick<Work, "projects" | "other">; projects: readonly ProjectView[]; conversations: readonly ConversationSummary[] }): Threads {
   const groups = new Map<string, ThreadProject>();
-  // Yours first, in the order your node lists them: each under its repository's key (or one of its own, with none).
-  const keyOf = (project: ProjectView): string => (project.repo && projectKey(project.repo)) || `project:${project.id}`;
-  for (const project of input.projects) {
+  // Yours first: those you pinned, in the order you pinned them, then the rest as your node lists them, so none jumps as
+  // work moves (the projects page of 28 November 2026). Archived ones aren't on the desk: Settings → Projects lists them.
+  const keyOf = (project: ProjectView): string => {
+    const repo = repositoryOf(project);
+    return (repo && projectKey(repo)) || `project:${project.id}`;
+  };
+  const live = input.projects.filter((project) => !project.archivedAt);
+  const ordered = [...live.filter((p) => p.pinnedAt).sort((a, b) => (a.pinnedAt ?? 0) - (b.pinnedAt ?? 0)), ...live.filter((p) => !p.pinnedAt)];
+  for (const project of ordered) {
     const key = keyOf(project);
-    if (!groups.has(key)) groups.set(key, { key, project: project.id, name: project.name, threads: [] });
+    if (!groups.has(key)) groups.set(key, { key, project: project.id, name: project.name, threads: [], forge: project.identity?.provider ?? null });
   }
   // The repositories your agents work in that no project of yours names, by name.
   const unnamed = input.work.projects.filter((work) => !groups.has(work.key)).sort((a, b) => a.name.localeCompare(b.name));
-  for (const work of unnamed) groups.set(work.key, { key: work.key, project: null, name: work.name, threads: [] });
+  for (const work of unnamed) groups.set(work.key, { key: work.key, project: null, name: work.name, threads: [], forge: null });
   for (const work of input.work.projects) groups.get(work.key)!.threads.push(...work.tasks.map(taskThread));
-  const other: ThreadProject | null = input.work.other?.tasks.length ? { key: "other", project: null, name: "Other work", threads: input.work.other.tasks.map(taskThread) } : null;
+  const other: ThreadProject | null = input.work.other?.tasks.length ? { key: "other", project: null, name: "Other work", threads: input.work.other.tasks.map(taskThread), forge: null } : null;
 
-  // Your agent's chats: in their project's group, or its own.
-  const byId = new Map(input.projects.map((project) => [project.id, keyOf(project)]));
+  // Your agent's chats: in their project's group, or its own; one in an archived project goes with it, off the desk.
+  const byId = new Map(ordered.map((project) => [project.id, keyOf(project)]));
+  const archived = new Set(input.projects.filter((project) => project.archivedAt).map((project) => project.id));
   const own: Thread[] = [];
   for (const chat of input.conversations) {
     const key = chat.project ? byId.get(chat.project) : undefined;
     if (key) groups.get(key)!.threads.push(chatThread(chat));
-    else own.push(chatThread(chat));
+    else if (!(chat.project && archived.has(chat.project))) own.push(chatThread(chat));
   }
   for (const group of groups.values()) group.threads.sort(newest);
   other?.threads.sort(newest);

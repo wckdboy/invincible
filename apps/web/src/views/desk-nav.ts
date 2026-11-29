@@ -66,9 +66,10 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   const head = h("div", { class: "side-head" }, brand, fresh, search, fold);
 
   // ---- one row: a thread, an agent, your agent ----
-  const rowOf = (opts: { key: string; href: string; run?: () => void; face: HTMLElement | SVGElement; title: string; meta?: string; state: AgentState; label: string; depth?: number }): HTMLElement => {
+  const rowOf = (opts: { key: string; href: string; run?: () => void; face: HTMLElement | SVGElement; title: string; chip?: string; meta?: string; state: AgentState; label: string; depth?: number }): HTMLElement => {
     const attrs = { class: "desk-row", "data-key": opts.key, "data-state": opts.state, "data-depth": opts.depth ? String(opts.depth) : null, title: opts.label, "aria-label": opts.label };
-    const parts = [h("span", { class: "desk-face" }, opts.face), h("span", { class: "desk-title" }, opts.title), opts.meta ? h("span", { class: "desk-meta tnum" }, opts.meta) : null];
+    // (A chat's own branch, where its project gives it a worktree: after its title, as T3 Code's rows show a thread's.)
+    const parts = [h("span", { class: "desk-face" }, opts.face), h("span", { class: "desk-title" }, opts.title), opts.chip ? h("span", { class: "desk-chip mono" }, opts.chip) : null, opts.meta ? h("span", { class: "desk-meta tnum" }, opts.meta) : null];
     return opts.run ? h("button", { ...attrs, type: "button", onclick: () => opts.run?.() }, ...parts) : h("a", { ...attrs, href: opts.href }, ...parts);
   };
   const threadRow = (thread: Thread, now: number, depth = 1): HTMLElement => {
@@ -76,7 +77,9 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
       ? agentMark({ id: thread.agent.id, profile: thread.agent.avatar as never, size: 16, state: markStateOfAgent(thread.state) })
       : guardianMark({ size: 14, state: glassState(markStateOfAgent(thread.state)) });
     const who = thread.agent ? thread.agent.name : "Your agent";
-    return rowOf({ key: `${thread.kind}:${thread.id}`, href: thread.href, face, title: thread.title, meta: age(thread.at, now), state: thread.state, label: `${thread.title}: ${withState(who, thread.state)}, ${age(thread.at, now)}`, depth });
+    // (Its branch's own part, after invincible/, its first six: enough to tell two apart, short enough for a row; whole in its label.)
+    const chip = thread.branch ? thread.branch.replace(/^invincible\//, "").slice(0, 6) : undefined;
+    return rowOf({ key: `${thread.kind}:${thread.id}`, href: thread.href, face, title: thread.title, ...(chip ? { chip } : {}), meta: age(thread.at, now), state: thread.state, label: `${thread.title}: ${withState(who, thread.state)}${thread.branch ? `, on ${thread.branch}` : ""}, ${age(thread.at, now)}`, depth });
   };
   const more = (key: string, hidden: number): HTMLElement =>
     h("button", { type: "button", class: "desk-more", "data-depth": "1", onclick: () => ((open[key] = "all"), keepOpen(open), draw()) }, `Show ${hidden} more`);
@@ -87,7 +90,9 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     const shown = all ? threads : threads.slice(0, SHOWN);
     return [...shown.map((thread) => threadRow(thread, now)), ...(threads.length > SHOWN ? [all ? fewer(key) : more(key, threads.length - SHOWN)] : [])];
   };
-  const groupHead = (key: string, name: string, lead: HTMLElement | SVGElement, count: number, href?: string): HTMLElement => {
+  /** A forge, quietly: its first letters, its name in full when pointed at. */
+  const FORGE_MARKS: Readonly<Record<string, [string, string]>> = { github: ["GH", "GitHub"], forgejo: ["FJ", "Forgejo"], gitlab: ["GL", "GitLab"], git: ["git", "Plain git"] };
+  const groupHead = (key: string, name: string, lead: HTMLElement | SVGElement, count: number, href?: string, forge?: string | null): HTMLElement => {
     const folded = open[key] === "folded";
     const toggle = (): void => {
       if (folded) delete open[key];
@@ -100,6 +105,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
       { class: "desk-group-head" },
       h("button", { type: "button", class: "desk-fold", "aria-expanded": String(!folded), "aria-label": `${folded ? "Show" : "Hide"} ${name}'s threads`, onclick: toggle }, icon("chevron-right", { size: 12 })),
       href ? h("a", { class: "desk-group-name", href }, lead, h("span", { class: "ellipsis" }, name)) : h("span", { class: "desk-group-name" }, lead, h("span", { class: "ellipsis" }, name)),
+      forge && FORGE_MARKS[forge] ? h("span", { class: "desk-forge", title: `On ${FORGE_MARKS[forge]![1]}`, "aria-label": `on ${FORGE_MARKS[forge]![1]}` }, FORGE_MARKS[forge]![0]) : null,
       count ? h("span", { class: "desk-meta tnum" }, String(count)) : null,
     );
   };
@@ -169,7 +175,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     replace(
       projectsSlot,
       heading("Projects", "#/projects", ctx.can("brain:write") ? { label: "New project", run: () => ctx.navigate("projects") } : undefined),
-      ...groups.flatMap((group) => [groupHead(group.key, group.name, icon(group.key === "other" ? "layers" : "folder", { size: 14 }), group.threads.length), ...threadsIn(group.key, group.threads, now)]),
+      ...groups.flatMap((group) => [groupHead(group.key, group.name, icon(group.key === "other" ? "layers" : "folder", { size: 14 }), group.threads.length, undefined, group.forge), ...threadsIn(group.key, group.threads, now)]),
       ...(groups.length ? [] : [h("p", { class: "desk-empty" }, "No projects yet. A project is a repository your agents work in.")]),
     );
 

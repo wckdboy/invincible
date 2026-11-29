@@ -4,7 +4,7 @@ import { b64u } from "@invincible/core/bytes";
 import { desktopBeat } from "@invincible/core/desktop-frames";
 import { clientIdFromKey, nodeIdentity } from "@invincible/core/identity";
 import { nodeProofInput, REQUESTS_NAME_THEIR_NODE_FROM, verifyRequestSignature } from "@invincible/core/request-auth";
-import { ApiError, apiFor, provenWhoami, READING_POSTS, READS_UNDER_OTHER_SCOPES, setNetworkHandler } from "./api.ts";
+import { ApiError, apiFor, provenWhoami, READING_POSTS, READS_UNDER_OTHER_SCOPES, refusalOf, setNetworkHandler } from "./api.ts";
 import type { BrowserIdentity } from "./identity.ts";
 
 /*
@@ -50,6 +50,25 @@ describe("a node that is away", () => {
     const error = await apiFor(identity).post("/api/connectors/call", {}).catch((e: unknown) => e);
     expect((error as ApiError).message).toBe("Forge unreachable: connection refused");
     expect(seen).toEqual([true]);
+  });
+});
+
+describe("what a refusal says", () => {
+  test("an input refused: each issue's reason, by its field, never the value; a node's own words where it said some", async () => {
+    // (As the node answers a project's address with a password in it: the reason, and the field it is in.)
+    const refused = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ error: "invalid input", issues: [{ code: "custom", path: ["remotes", 0, "url"], message: "a password or token in it: a project's address is kept in the log every replica holds" }] }, { status: 400 }) });
+    try {
+      at(refused.port!);
+      const error = (await apiFor(identity).post("/api/projects", {}).catch((e: unknown) => e)) as ApiError;
+      expect([error.status, error.message]).toEqual([400, "a password or token in it: a project's address is kept in the log every replica holds"]);
+      expect(error.issues).toEqual([{ path: "remotes.0.url", message: "a password or token in it: a project's address is kept in the log every replica holds" }]);
+    } finally {
+      refused.stop(true);
+    }
+    expect(refusalOf({ error: "no project x" }, "404")).toEqual({ message: "no project x", issues: [] });
+    expect(refusalOf({}, "500 Internal Server Error")).toEqual({ message: "500 Internal Server Error", issues: [] });
+    // Only a path and a reason are kept of an issue: whatever else one carried is never read.
+    expect(refusalOf({ error: "invalid input", issues: [{ path: ["repo"], message: "plain http: give its https:// address", input: "http://me:secret@x" }] }, "400").issues).toEqual([{ path: "repo", message: "plain http: give its https:// address" }]);
   });
 });
 

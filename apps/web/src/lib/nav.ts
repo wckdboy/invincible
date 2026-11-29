@@ -114,6 +114,11 @@ export function landingOf(route: Route, hash: string): string {
   if (route === "team") return teamHash(teamLocation(hash));
   if (route === "task") return hashOf("task", { task: taskOf(hash) ?? undefined });
   if (route === "inbox") return hashOf("inbox", { approval: approvalFromHash(hash) ?? undefined });
+  // (Settings keeps the group it names, as Team keeps its room: what a reload comes back to. The view knows which are groups.)
+  if (route === "settings") {
+    const group = /^#\/settings\/([a-z]+)(?:[?#]|$)/.exec(hash)?.[1];
+    return group ? `#/settings/${group}` : "#/settings";
+  }
   return `#/${route}`;
 }
 

@@ -67,6 +67,11 @@ describe("the app's places", () => {
     expect(landingOf("task", `#/task/${TASK}`)).toBe(`#/task/${TASK}`);
     expect(landingOf("task", "#/task/nope")).toBe("#/task");
     expect(landingOf("team", "#/agents?room=forge&tab=work")).toBe("#/team?room=forge");
+    // Settings keeps the group it names (the projects page of 28 November 2026: ten groups, each at its own address).
+    expect(landingOf("settings", "#/settings/accounts")).toBe("#/settings/accounts");
+    expect(landingOf("settings", "#/settings/accounts?x=1")).toBe("#/settings/accounts");
+    expect(landingOf("settings", "#/settings/../fleet")).toBe("#/settings");
+    expect(landingOf("settings", "#/settings")).toBe("#/settings");
     expect(landingOf("home", "#/work")).toBe("#/home");
     expect(landingOf("chat", "#/chat?c=cv_abc")).toBe("#/chat");
   });

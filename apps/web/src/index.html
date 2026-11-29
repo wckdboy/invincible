@@ -427,6 +427,9 @@
       }
       .desk-row[data-depth="1"] { padding-left: 26px; }
       .desk-row[aria-current="page"] { background: var(--surface-3); }
+      /* A chat's own branch, and a project's forge: quiet, never louder than the title. */
+      .desk-chip { flex: none; max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; line-height: 16px; padding: 0 5px; border-radius: var(--r-sm); color: var(--text-3); background: var(--surface-2); border: 1px solid var(--border); }
+      .desk-forge { flex: none; font-size: 9.5px; font-weight: 600; letter-spacing: 0.04em; line-height: 14px; padding: 0 4px; border-radius: var(--r-sm); color: var(--text-3); border: 1px solid var(--border); margin-left: 2px; }
       @media (hover: hover) { .desk-row:hover, .desk-more:hover, .desk-foot-link:hover { background: var(--surface-3); } }
       .desk-face { flex: none; display: grid; place-items: center; width: 18px; height: 18px; color: var(--text-3); }
       .desk-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2380,6 +2383,36 @@
       /* ---------- misc ---------- */
       /* The app's own icon, in About. */
       .scope-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: var(--sp-2); }
+
+      /* ---------- Settings, in ten groups: the groups beside the one open; a phone's list, then a group ---------- */
+      .settings-split { display: grid; grid-template-columns: minmax(210px, 264px) minmax(0, 1fr); gap: var(--sp-5); align-items: start; }
+      .settings-sheet .settings-split { grid-template-columns: minmax(178px, 212px) minmax(0, 1fr); gap: var(--sp-4); }
+      .settings-groups { position: sticky; top: var(--sp-3); min-width: 0; }
+      .settings-groups .item[aria-current="page"] { background: var(--surface-3); }
+      .settings-split .settings-groups .item-sub { display: none; }
+      .settings-panel { min-width: 0; display: flex; flex-direction: column; gap: var(--page-gap); }
+      .settings-back { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 550; text-decoration: none; margin: 0 0 var(--sp-3); }
+      .group-rows { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+      .group-note { margin: 0; }
+      .group-subhead { font-size: var(--fs-12); font-weight: 600; color: var(--text-3); margin: var(--sp-2) 0 0; }
+
+      /* ---------- a project's remotes, the one that stands for it, and why one is refused ---------- */
+      .remote-rows { display: flex; flex-direction: column; gap: var(--sp-2); }
+      .remote-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-2); align-items: start; }
+      .remote-stands { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 9px; min-width: 70px; cursor: pointer; }
+      /* (Its words on the remote it marks alone; kept in their place on the others, so a mark moved moves nothing.) */
+      .remote-stands input:not(:checked) + span { visibility: hidden; }
+      .remote-fields { display: grid; grid-template-columns: minmax(84px, 128px) minmax(0, 1fr); gap: var(--sp-2); min-width: 0; }
+      .remote-name-wrap, .remote-url-wrap { min-width: 0; }
+      .field-error { display: flex; gap: 5px; align-items: flex-start; font-size: var(--fs-12); line-height: 1.4; color: var(--danger); margin-top: 5px; }
+      .field-error:empty { display: none; }
+      .field-error svg { flex: none; margin-top: 1px; }
+      .sign-in-code { font-size: var(--fs-20); font-weight: 600; letter-spacing: 0.12em; padding: 6px 14px; border: 1px dashed var(--border-strong); border-radius: var(--r-md); }
+      @media (max-width: 639px) {
+        .remote-row { grid-template-columns: minmax(0, 1fr) auto; }
+        .remote-stands { grid-column: 1 / -1; grid-row: 2; flex-direction: row; justify-content: flex-start; padding-top: 0; min-width: 0; }
+        .remote-fields { grid-template-columns: minmax(0, 1fr); }
+      }
       /* An invite's QR code: white paper whatever the theme (a camera needs the contrast), big enough to scan across a desk. */
       .invite-qr { align-self: center; width: min(240px, 72vw); aspect-ratio: 1; padding: 0; border-radius: var(--r-md); background: #fff; box-shadow: var(--shadow-1); overflow: hidden; }
       .invite-qr svg { display: block; width: 100%; height: 100%; }

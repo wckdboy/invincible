@@ -980,6 +980,35 @@ try {
     if (!sent.ok || !attachedChat) throw new Error(`the kept chat with files wasn't made: ${sent.status}`);
     await until("the kept chat with files to be answered", async () => (await admin("turns")).turns.length === 0);
   }
+  // Projects as T3 Code holds them, where the checkout has them (the projects page of 28 November 2026): one on your
+  // Forgejo with its GitHub mirror, one pinned, one with no repository; an account of yours on each forge, written into
+  // the node's log as a node of its own writes it (never added through addAccount, which asks the real forge whose a
+  // token is); and a chat in one with a worktree of its own. An older checkout makes what its node takes.
+  let projectChat: string | null = null;
+  if (routes.accounts) {
+    await admin("setProject", { id: "invincible", name: "Invincible", remotes: [{ name: "origin", url: "https://sovware.io/wckdboy/invincible.git" }, { name: "github", url: "https://github.com/wckdboy/invincible.git" }] });
+    await admin("setProject", { id: "site", name: "Site", remotes: [{ name: "origin", url: "https://github.com/wckdboy/site.git" }], pinned: true });
+    await admin("setProject", { id: "notes", name: "Notes", mode: "local" });
+    const account = (id: string, kind: string, url: string, scopes: string[]) => started.store.emit(started.identity, "account.set" as never, { id, kind, url, login: "wckdboy", scopes, via: "token" } as never, { trust: "owner" } as never);
+    account("ac_measureForgejoAccount0", "forgejo", "https://sovware.io", ["read:user", "write:repository"]);
+    account("ac_measureGitHubAccount00", "github", "https://github.com", []);
+  } else {
+    await admin("setProject", { id: "invincible", name: "Invincible", repo: "https://sovware.io/wckdboy/invincible.git" });
+    await admin("setProject", { id: "site", name: "Site", repo: "https://github.com/wckdboy/site.git" });
+    await admin("setProject", { id: "notes", name: "Notes" });
+  }
+  {
+    const sent = await fetch(`http://127.0.0.1:${port}${routes.chat!.path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" },
+      body: JSON.stringify({ role: "planner", save: true, tools: false, project: "invincible", messages: [{ role: "user", content: "Make sync resume after a dropped connection." }] }),
+    });
+    projectChat = /"(cv_[A-Za-z0-9_-]{22})"/.exec(await sent.text())?.[1] ?? null;
+    await until("the project's chat to be answered", async () => (await admin("turns")).turns.length === 0);
+    // (Its worktree, as a turn of its makes one on your agent's computer, where the node keeps a chat's.)
+    const chats = started.chats as unknown as { setWorktree?: (id: string, worktree: unknown) => void };
+    if (projectChat && chats.setWorktree) chats.setWorktree(projectChat, { environment: `vm:${started.identity.id}:0123456789`, path: "/work/worktrees/invincible/k3j9x2mq7wte", branch: "invincible/k3j9x2mq7wte", base: "origin/main", at: Date.now() });
+  }
   await admin("runProgress", { run: "measure-1", goal: "Make sync resume after a dropped connection", state: "working", plan: "1. Reproduce the drop.\n2. Resume from the last acknowledged entry.\n3. Run the gate.", step: 3, maxSteps: 30, doing: "bun test packages/link", revisions: 0, gates: [{ command: "bun test packages/link", by: "owner", exitCode: null }] });
   await admin("requestSecret", { name: "github-token", purpose: "To open the pull request for the sync fix." });
   // What it knows of you (with routes any checkout has): a fact you kept, and one it noticed, waiting for you.
@@ -1333,6 +1362,9 @@ try {
     { name: "agent", hash: `#/team?room=${own.ada}` },
     { name: "room", hash: "#/team?room=forge" },
   ].filter((place) => wanted(place.name));
+  // Settings' groups that read the node, each at its own address (the lead's ask of 29 November 2026: every route Settings
+  // reads held in turn): watched only when --places names them, so the scorecard's places stay what they are.
+  for (const group of ["projects", "accounts", "environments", "notifications"]) if (ONLY?.includes(`settings-${group}`)) shiftPlaces.push({ name: `settings-${group}`, hash: `#/settings/${group}` });
   interface Shifted {
     /** The place's score on each load. */
     scores: number[];
@@ -1424,8 +1456,35 @@ try {
       steps?: string[];
       around?: { route: string; before: unknown; after: unknown };
     }
+    /** A button in Settings' open group, by its words (in the row that names `row`, where one is named). */
+    const inPanel = (label: string, row?: string) =>
+      `(() => { const rows = [...document.querySelectorAll(".settings-panel .item")].filter((one) => ${JSON.stringify(row ?? "")} === "" || one.querySelector(".item-title")?.textContent.trim() === ${JSON.stringify(row ?? "")}); const el = (rows.length ? rows : [document.querySelector(".settings-panel")]).flatMap((one) => one ? [...one.querySelectorAll("button")] : []).find((b) => b.textContent.trim() === ${JSON.stringify(label)} || b.getAttribute("aria-label") === ${JSON.stringify(label)}) ?? [...document.querySelectorAll(".settings-panel button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)}); if (!el) throw new Error("nothing to press in Settings: " + ${JSON.stringify(label)}); el.click(); })()`;
     const views: View[] = [
       { name: "agents", hash: "#/team" },
+      // Settings' ten groups and what its new ones hold, and the sheets they open (the projects page of 28 November 2026),
+      // where the checkout has them: at the same addresses an older one shows its own Settings at.
+      { name: "settings-projects", hash: "#/settings/projects", wait: ".settings-panel .list-row, .settings-panel .empty, main .page" },
+      { name: "settings-accounts", hash: "#/settings/accounts", wait: ".settings-panel .list-row, main .page" },
+      { name: "settings-environments", hash: "#/settings/environments", wait: ".settings-panel .list-row, main .page" },
+      ...(routes.accounts
+        ? [
+            { name: "sheet-add-account", hash: "#/settings/accounts", steps: [press("Add an account")], wait: "dialog[open] .segmented" },
+            { name: "sheet-add-account-github-sign-in", hash: "#/settings/accounts", steps: [press("Add an account"), press("Sign in with GitHub")], wait: "dialog[open] .callout" },
+            // (Invincible's: two remotes, the one that stands for it marked.)
+            { name: "sheet-project-remotes", hash: "#/settings/projects", steps: [inPanel("Edit", "Invincible")], wait: "dialog[open] .remote-row + .remote-row" },
+            {
+              name: "sheet-project-refused",
+              hash: "#/settings/projects",
+              steps: [
+                inPanel("New project"),
+                `(() => { const sheet = document.querySelector("dialog[open]"); const set = (el, value) => { el.value = value; el.dispatchEvent(new Event("input", { bubbles: true })); }; set(sheet.querySelector("input.input:not(.remote-name):not(.remote-url)"), "Wiki"); set(sheet.querySelector(".remote-url"), "https://wckdboy:FAKE-measure-token-0000@sovware.io/wckdboy/wiki.git"); })()`,
+                press("Make project"),
+              ],
+              wait: "dialog[open] .field-error:not(:empty)",
+            },
+          ]
+        : []),
+      ...(projectChat ? [{ name: "project-chat", hash: `#/chat?c=${projectChat}`, wait: ".turn.assistant" }] : []),
       // The agents as a list (this device's choice).
       { name: "agents-list", hash: "#/team", prefs: { "invincible:agents-view": "list" } },
       { name: "primary", hash: `#/chat?c=${conversation}`, wait: ".turn.assistant" },

@@ -47,7 +47,7 @@ import { modelsView } from "./views/models.ts";
 import { moreView } from "./views/more.ts";
 import { overviewView } from "./views/overview.ts";
 import { openCreateSandbox, sandboxesView } from "./views/sandboxes.ts";
-import { forgetThisBrowser, openSettingsSheet, settingsView } from "./views/settings.ts";
+import { forgetThisBrowser, groupOf, openSettingsSheet, settingsView } from "./views/settings.ts";
 import { evalsView } from "./views/evals.ts";
 import { teamView } from "./views/team.ts";
 import { homeView } from "./views/home.ts";
@@ -402,9 +402,11 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
     }
     // A tablet opens Settings as a sheet over the list and the chat (I10's structure), its address too.
     if (route === "settings" && tabletWide.matches) {
+      // (The group it named opens in the sheet: read before the address is the chat's.)
+      const group = groupOf(location.hash) ?? undefined;
       history.replaceState(history.state, "", "#/chat");
       render();
-      openSettingsSheet(ctx);
+      openSettingsSheet(ctx, group);
       return;
     }
     viewScope?.dispose();

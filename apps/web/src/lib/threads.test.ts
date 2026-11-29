@@ -61,6 +61,32 @@ describe("threadsOf", () => {
     expect(threads.other?.threads.map((t) => t.id)).toEqual(["o"]);
   });
 
+  test("pinned projects first, in the order you pinned them, then your node's order; archived ones, and their chats, not on the desk", () => {
+    // (The projects page of 28 November 2026: pinned first. After them your node's order still, so none jumps as work moves.)
+    const pinned = (id: string, name: string, at: number) => ({ ...project(id, name, null), pinnedAt: at }) as ProjectView;
+    const archived = { ...project("old", "Old", null), archivedAt: 5 } as ProjectView;
+    const threads = threadsOf({ work: { projects: [], other: null }, projects: [project("a", "Alpha", null), pinned("b", "Beta", 20), archived, pinned("c", "Gamma", 10)], conversations: [chat("c1", 1, "old"), chat("c2", 2, "a")] });
+    expect(threads.projects.map((p) => p.name)).toEqual(["Gamma", "Beta", "Alpha"]);
+    expect(threads.own.map((t) => t.id)).toEqual([]);
+    expect(threads.projects.flatMap((p) => p.threads.map((t) => t.id))).toEqual(["c2"]);
+  });
+
+  test("a chat with a worktree of its own says its branch; a project its forge, by its remote that stands for it", () => {
+    const inv = { ...project("inv", "Invincible", "https://sovware.io/wckdboy/invincible.git"), remotes: [{ name: "origin", url: "https://sovware.io/wckdboy/invincible.git" }], identity: { provider: "forgejo" } } as unknown as ProjectView;
+    const worked = { ...chat("w", 2, "inv"), worktree: { environment: "vm:n_x:0123456789", path: "/work/worktrees/inv/abcdefghijkl", branch: "invincible/abcdefghijkl", base: "origin/main", at: 1 } } as ConversationSummary;
+    const threads = threadsOf({ work: { projects: [], other: null }, projects: [inv], conversations: [worked, chat("plain", 1, "inv")] });
+    expect(threads.projects[0]).toMatchObject({ forge: "forgejo" });
+    expect(threads.projects[0]!.threads.map((t) => [t.id, t.branch])).toEqual([["w", "invincible/abcdefghijkl"], ["plain", null]]);
+  });
+
+  test("an address no remote can be, as an older app wrote it, is never a repository the desk groups by", () => {
+    // (The node shows it without its secret, and among no remotes: the project is its own, its agents' work in no group of it.)
+    const shown = { ...project("wiki", "Wiki", "https://…@sovware.io/wckdboy/wiki.git"), remotes: [] } as unknown as ProjectView;
+    const work: Pick<Work, "projects" | "other"> = { projects: [group("sovware.io/wckdboy/wiki", "wiki", [task("t", 1)])], other: null };
+    const threads = threadsOf({ work, projects: [shown], conversations: [] });
+    expect(threads.projects.map((p) => [p.key, p.name])).toEqual([["project:wiki", "Wiki"], ["sovware.io/wckdboy/wiki", "wiki"]]);
+  });
+
   test("a chat in a project you removed is your agent's own; other work only when there is some", () => {
     const threads = threadsOf({ work: { projects: [], other: { key: "other", name: "Other work", repo: null, host: null, agents: [], tasks: [], running: 0, needs: 0 } }, projects: [], conversations: [chat("c", 1, "gone")] });
     expect(threads.own.map((t) => t.id)).toEqual(["c"]);

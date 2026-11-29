@@ -19,10 +19,30 @@ export class ApiError extends Error {
     message: string,
     /** The node's clock (from its Date header), to tell a skewed device clock from a revoked key. */
     readonly serverTime: number | null = null,
+    /** What an input it refused was refused for, by field (its path and why: never the value, which the node never sends). */
+    readonly issues: readonly Issue[] = [],
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+/** One thing a refused input was refused for: where in it (its path, as "remotes.0.url") and why, in the node's words. */
+export interface Issue {
+  path: string;
+  message: string;
+}
+
+/** What a refusal says, read as the node said it: its issues (where and why, never a value), else its own words. */
+export function refusalOf(payload: { error?: unknown; issues?: unknown }, fallback: string): { message: string; issues: Issue[] } {
+  const issues = (Array.isArray(payload.issues) ? payload.issues : [])
+    .flatMap((one: { path?: unknown; message?: unknown }): Issue[] =>
+      typeof one?.message === "string" ? [{ path: (Array.isArray(one.path) ? one.path : []).filter((part) => typeof part === "string" || typeof part === "number").join("."), message: one.message.slice(0, 300) }] : [],
+    )
+    .slice(0, 12);
+  const error = typeof payload.error === "string" ? payload.error : null;
+  // (The node's "invalid input" is its issues' to say: what each is refused for, the first first.)
+  return { message: issues.length && (!error || error === "invalid input") ? issues.map((one) => one.message).join("; ") : (error ?? fallback), issues };
 }
 
 /** True when the node doesn't have this feature (yet): unknown route, or a capability it lacks. */
@@ -81,9 +101,10 @@ async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", pa
   }
   onNetwork(true);
   if (!response.ok) {
-    const payload = (await response.json().catch(() => ({}))) as { error?: string };
+    const payload = (await response.json().catch(() => ({}))) as { error?: string; issues?: unknown };
     const date = Date.parse(response.headers.get("date") ?? "");
-    const error = new ApiError(response.status, payload.error ?? `${response.status} ${response.statusText}`, Number.isFinite(date) ? date : null);
+    const said = refusalOf(payload, `${response.status} ${response.statusText}`);
+    const error = new ApiError(response.status, said.message, Number.isFinite(date) ? date : null, said.issues);
     if (response.status === 401) onUnauthorized(error);
     throw error;
   }
@@ -104,7 +125,7 @@ export interface Bytes {
  * a room, and watching an agent's desktop.
  * api.test.ts holds the list to the routes. Kept here, not read from the routes, so the app's bundle carries no schema.
  */
-export const READS_UNDER_OTHER_SCOPES = ["/api/doctor", "/api/turns/attach", "/api/conversations/get", "/api/sandboxes/list", "/api/team/trail", "/api/team/steps", "/api/team/room", "/api/team/desktop/stream"] as const;
+export const READS_UNDER_OTHER_SCOPES = ["/api/doctor", "/api/turns/attach", "/api/conversations/get", "/api/sandboxes/list", "/api/team/trail", "/api/team/steps", "/api/team/room", "/api/team/desktop/stream", "/api/accounts/repositories", "/api/accounts/sign-in/state"] as const;
 export const READING_POSTS: ReadonlySet<string> = new Set([
   ...READS_UNDER_OTHER_SCOPES,
   "/api/team/overview",

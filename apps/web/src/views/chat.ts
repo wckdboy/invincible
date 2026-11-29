@@ -179,6 +179,8 @@ interface Current {
   title: string;
   project: string | null;
   pinned: boolean;
+  /** Its own worktree, where its project gives each chat one (absent: none known yet). */
+  worktree?: ConversationSummary["worktree"];
 }
 let current: Current | null = null;
 /** Not kept anywhere: gone when you start another chat or close the tab. */
@@ -205,7 +207,7 @@ function refreshKept(api: Api): Promise<void> {
     try {
       kept = (await api.get<{ conversations: ConversationSummary[] }>("/api/conversations")).conversations;
       const mine = current && kept.find((c) => c.id === current!.id);
-      if (mine) current = { id: mine.id, title: mine.title, project: mine.project, pinned: mine.pinned };
+      if (mine) current = { id: mine.id, title: mine.title, project: mine.project, pinned: mine.pinned, worktree: mine.worktree ?? null };
       for (const fn of keptChanged) fn();
     } catch {
       // A node without chat history yet (or out of reach): chats still work; no recent ones to show.
@@ -285,7 +287,7 @@ function handle(w: Watching, event: ChatStreamEvent): void {
       stopChat();
     }
   } else if (event.type === "conversation") {
-    current = { id: event.id, title: event.title, project: event.project, pinned: current?.pinned ?? false };
+    current = { id: event.id, title: event.title, project: event.project, pinned: current?.pinned ?? false, worktree: current?.id === event.id ? current.worktree : null };
     startIn = null;
     rememberOpenChat(event.id);
     for (const fn of keptChanged) fn();
@@ -456,7 +458,7 @@ export async function openConversation(api: Api, id: string): Promise<void> {
   thread.turns = keptMessages(conversation).map((m) => turnOf(m, conversation.role, thread.nextId++));
   thread.target = null;
   thread.base = null;
-  current = { id: conversation.id, title: conversation.title, project: conversation.project, pinned: conversation.pinned };
+  current = { id: conversation.id, title: conversation.title, project: conversation.project, pinned: conversation.pinned, worktree: (conversation as { worktree?: ConversationSummary["worktree"] }).worktree ?? null };
   temporary = false;
   startIn = null;
   rememberOpenChat(conversation.id);
@@ -1570,6 +1572,10 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
           : h("button", { class: "chat-title", type: "button", title: "Rename", onclick: () => rename() }, current.pinned ? icon("pin", { size: 13, class: "subtle", label: "Pinned" }) : null, h("span", { class: "ellipsis" }, current.title)),
         current.project
           ? h("a", { class: "chip", href: "#/projects", onclick: (e: Event) => { e.preventDefault(); ctx.navigate("projects", { project: current!.project! }); } }, icon("folder", { size: 12 }), projectName(current.project))
+          : null,
+        // Its own worktree, where its project gives each chat one: its branch, and where it is (the lead's answer 7).
+        current.worktree
+          ? h("span", { class: "chip mono", title: `Its own worktree, on your agent's computer: ${current.worktree.path}${current.worktree.base ? `, begun from ${current.worktree.base}` : ""}` }, icon("code", { size: 12 }), current.worktree.branch)
           : null,
       );
     } else if (temporary) {

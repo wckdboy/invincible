@@ -8,6 +8,7 @@ import { confirmAction, openSheet } from "../ui/dialog.ts";
 import { h, replace } from "../ui/dom.ts";
 import { icon } from "../ui/icons.ts";
 import { renderMarkdown } from "../ui/markdown.ts";
+import { editProject } from "./project-edit.ts";
 import { toast } from "../ui/toast.ts";
 
 /*
@@ -15,54 +16,6 @@ import { toast } from "../ui/toast.ts";
  * in its chats, an optional repository, its chats and the memories made in them.
  * Every node knows a project; setting one is yours (brain:write), never an agent's.
  */
-
-/** Make or change a project. Resolves with its id when saved. */
-function editProject(ctx: Ctx, all: ProjectView[], existing?: ProjectView): Promise<string | null> {
-  return new Promise((resolve) => {
-    const name = h("input", { class: "input", type: "text", maxlength: 80, value: existing?.name ?? "", autocomplete: "off", placeholder: "e.g. Rocket engine" });
-    const instructions = h("textarea", { class: "input", rows: 8, maxlength: 8000, placeholder: "What your agent should know and do in this project: goals, conventions, units, what to avoid…" }, existing?.instructions ?? "");
-    const repo = h("input", { class: "input mono", type: "url", maxlength: 300, value: existing?.repo ?? "", placeholder: "https://github.com/you/project (optional)", autocomplete: "off" });
-    const idHint = h("span", { class: "mono" });
-    const problem = h("div");
-    const idOf = () => existing?.id ?? projectIdFrom(name.value, all.map((p) => p.id));
-    const syncId = () => (idHint.textContent = idOf());
-    name.addEventListener("input", syncId);
-    syncId();
-    let done = false;
-    const save = async () => {
-      if (!name.value.trim()) return replace(problem, callout("warn", "Give it a name."));
-      if (repo.value && !/^https:\/\//.test(repo.value)) return replace(problem, callout("warn", "The repository is an https:// address."));
-      try {
-        const id = idOf();
-        await ctx.api.post("/api/projects", { id, name: name.value.trim(), instructions: instructions.value, repo: repo.value.trim() || null });
-        done = true;
-        resolve(id);
-        sheet.close();
-        toast(existing ? "Project saved" : "Project made", { tone: "info" });
-      } catch (error) {
-        replace(problem, callout("danger", errorMessage(error), { title: "Couldn't save it" }));
-      }
-    };
-    const sheet = openSheet({
-      title: existing ? `Edit ${existing.name}` : "New project",
-      description: "Your agent follows its instructions in every chat in it. Every node knows it.",
-      size: "wide",
-      body: h(
-        "form",
-        { class: "stack", onsubmit: (e: Event) => { e.preventDefault(); void save(); } },
-        field("Name", name, { hint: existing ? null : h("span", {}, "Its id: ", idHint) }),
-        field("Instructions", instructions, { hint: "Plain words or Markdown. No keys or passwords: they belong in the vault." }),
-        field("Repository", repo),
-        problem,
-      ),
-      footer: [button("Cancel", { onClick: () => sheet.close() }), button(existing ? "Save" : "Make project", { variant: "primary", onClick: () => void save() })],
-      initialFocus: () => name,
-      onClose: () => {
-        if (!done) resolve(null);
-      },
-    });
-  });
-}
 
 export const projectsView: View = (root, ctx, { scope, opts }) => {
   const canEdit = ctx.can("brain:write");

@@ -204,7 +204,7 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
     if (version === shownProjects) return;
     shownProjects = version;
     const projectRows = list.map((project) =>
-      draw({ key: `project:${project.id}`, href: "#/projects", run: () => ctx.navigate("projects", { project: project.id }), face: () => icon("folder", { size: 16 }), look: "project", name: project.name, line: project.repo ?? "", state: "resting" }),
+      draw({ key: `project:${project.id}`, href: "#/projects", run: () => ctx.navigate("projects", { project: project.id }), face: () => icon("folder", { size: 16 }), look: "project", name: project.name, line: project.identity?.displayName ?? project.repo ?? "", state: "resting" }),
     );
     replace(projects, ...(projectRows.length ? [heading("Projects", "#/projects"), ...projectRows] : []));
   };

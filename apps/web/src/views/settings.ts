@@ -1,3 +1,4 @@
+import type { AnyScope } from "../types.ts";
 import type { Ctx, View } from "../context.ts";
 import { type GuardianStyle, guardianStyle, setGuardianStyle } from "../ui/glass.ts";
 import { forgetIdentity } from "../identity.ts";
@@ -6,14 +7,47 @@ import { chatEnter, type ChatEnterPref, type MotionPref, motionPref, setChatEnte
 import { button, callout, card, copyText, kv, list, listRow, note, pageHead, section, segmented } from "../ui/controls.ts";
 import { confirmAction, openSheet } from "../ui/dialog.ts";
 import { h, replace, Scope } from "../ui/dom.ts";
-import { icon } from "../ui/icons.ts";
+import { icon, type IconName } from "../ui/icons.ts";
 import { appMark } from "../ui/orb.ts";
+import { accountsGroup } from "./accounts.ts";
 import { SCOPE_INFO } from "./fleet.ts";
 import { dropBrowserSubscription, notificationsSection } from "./notifications.ts";
+import { environmentsGroup, projectsGroup } from "./settings-projects.ts";
 
-/* Appearance, this device's identity and permissions, what's kept here, and the way out. */
+/*
+ * Settings, in ten groups (the projects page of 28 November 2026, approved): one list in every app. On a wide screen the
+ * groups sit beside the one open; on a phone the list is a page of its own, and each group another. Each group says
+ * what it holds at once, and what it reads from the node comes into rows that keep their place: nothing on screen moves
+ * once it is there, whichever answer comes late (the lead's ask of 29 November 2026, proved with the measure tool's
+ * --hold, route by route).
+ */
 
 export const APP_VERSION = "0.1.0";
+
+export type SettingsGroup = "projects" | "accounts" | "environments" | "keys" | "providers" | "permissions" | "notifications" | "appearance" | "device" | "about";
+
+/** The ten, in their order: what each is called, its mark, what it holds, and the scope a device needs to see it (null: any). */
+export const SETTINGS_GROUPS: readonly { id: SettingsGroup; label: string; icon: IconName; about: string; scope: AnyScope | null }[] = [
+  { id: "projects", label: "Projects", icon: "folder", about: "Remotes, how chats work, where each is checked out", scope: "mind:read" },
+  { id: "accounts", label: "Accounts and connectors", icon: "plug", about: "GitHub and Forgejo, then your services", scope: "vault:read" },
+  { id: "environments", label: "Environments", icon: "server", about: "Where checkouts live and work runs", scope: "mind:read" },
+  { id: "keys", label: "Keys", icon: "key", about: "Sealed in the vault; no model sees one", scope: "vault:read" },
+  { id: "providers", label: "Providers", icon: "models", about: "Who answers: models, plans and seats", scope: "mind:read" },
+  { id: "permissions", label: "Permissions", icon: "shield", about: "What this device and the others may do", scope: null },
+  { id: "notifications", label: "Notifications", icon: "bell", about: "What reaches you, and when it stays quiet", scope: "mind:read" },
+  { id: "appearance", label: "Appearance", icon: "sun", about: "Theme, motion, your agent's mark, Enter", scope: null },
+  { id: "device", label: "This device", icon: "monitor", about: "Its key, what's kept here, the way out", scope: null },
+  { id: "about", label: "About", icon: "info", about: "This app, and the node it talks to", scope: null },
+];
+
+/** The groups a device may see: its scopes decide, as places' do. */
+export const groupsFor = (can: (scope: AnyScope) => boolean) => SETTINGS_GROUPS.filter((group) => group.scope === null || can(group.scope));
+
+/** The group an address opens (#/settings/<group>), or null for Settings itself. */
+export function groupOf(hash: string): SettingsGroup | null {
+  const named = /^#\/settings\/([a-z]+)(?:[?#]|$)/.exec(hash)?.[1];
+  return SETTINGS_GROUPS.some((group) => group.id === named) ? (named as SettingsGroup) : null;
+}
 
 export async function forgetThisBrowser(): Promise<void> {
   const ok = await confirmAction({
@@ -33,67 +67,114 @@ export async function forgetThisBrowser(): Promise<void> {
 }
 
 /** Settings on a tablet (768-1023 px; I10's structure: "Settings opens as a sheet"), over the list and the chat. */
-export function openSettingsSheet(ctx: Ctx): void {
+export function openSettingsSheet(ctx: Ctx, group?: SettingsGroup): void {
   const scope = new Scope();
   const body = h("div", { class: "settings-sheet" });
   openSheet({ title: "Settings", body, size: "wide", onClose: () => scope.dispose() });
-  settingsView(body, ctx, { scope, opts: { intent: "sheet" } });
+  settingsView(body, ctx, { scope, opts: { intent: "sheet", ...(group ? { group } : {}) } });
 }
 
-export const settingsView: View = (root, ctx, { scope, opts }) => {
-  const theme = segmented<ThemePref>(
-    [
-      { value: "system", label: "System", icon: "monitor" },
-      { value: "light", label: "Light", icon: "sun" },
-      { value: "dark", label: "Dark", icon: "moon" },
-    ],
-    themePref(),
-    setTheme,
-    { label: "Theme" },
-  );
-  const motion = segmented<MotionPref>(
-    [
-      { value: "system", label: "System" },
-      { value: "reduce", label: "Reduced" },
-      { value: "full", label: "Full" },
-    ],
-    motionPref(),
-    setMotion,
-    { label: "Motion" },
-  );
+const row = (label: string, hint: string, control: HTMLElement) => listRow({ title: label, sub: hint, trail: control, wrap: true });
 
-  // Your agent's mark on this device: the bare I-beam in one ink, or in pearl glass (until the owner chooses).
-  const mark = segmented<GuardianStyle>(
-    [
-      { value: "mono", label: "Ink" },
-      { value: "pearl", label: "Pearl glass" },
-    ],
-    guardianStyle(),
-    setGuardianStyle,
-    { label: "Your agent's mark" },
-  );
-
-  // What Enter does when you send a message while it's working (the other is Ctrl or ⌘ with Enter, or its own button).
-  const enter = segmented<ChatEnterPref>(
-    [
-      { value: "steer", label: "Steers it" },
-      { value: "queue", label: "Queues it" },
-    ],
-    chatEnter(),
-    setChatEnter,
-    { label: "Enter while it works" },
-  );
-
-  const row = (label: string, hint: string, control: HTMLElement) => listRow({ title: label, sub: hint, trail: control, wrap: true });
-
-  const known = SCOPE_INFO.filter((s) => s.scope !== "sandbox" || ctx.whoami.scopes.includes("sandbox"));
-  replace(
-    root,
-    h(
-      "div",
-      { class: "page narrow" },
-      // (In its sheet, a tablet's, the sheet's title is its head.)
-      opts.intent === "sheet" ? null : pageHead("Settings", "How your agent looks on this device, and what this device may do."),
+/** Each group's own: drawn into its panel when it opens, its reads kept to its scope (its own, closed as it closes). */
+const GROUPS: Record<SettingsGroup, (panel: HTMLElement, ctx: Ctx, scope: Scope) => void> = {
+  projects: (panel, ctx, scope) => projectsGroup(panel, ctx, scope),
+  accounts: (panel, ctx, scope) => accountsGroup(panel, ctx, scope),
+  environments: (panel, ctx, scope) => environmentsGroup(panel, ctx, scope),
+  keys: (panel) =>
+    replace(
+      panel,
+      section(
+        "Keys",
+        { note: "Your keys for model providers and services, sealed in the vault on your full nodes: your agent and its agents use them through the gateway, and no model, chat or log ever holds one." },
+        list([listRow({ lead: "vault", title: "The vault", sub: "Add a key, see which are set, take one away", href: "#/vault", chevron: true })]),
+      ),
+    ),
+  providers: (panel) =>
+    replace(
+      panel,
+      section(
+        "Providers",
+        { note: "Who answers each role, the providers they come from, and the plans you hold." },
+        list([
+          listRow({ lead: "models", title: "Models", sub: "The roles, their models and the providers behind them", href: "#/models", chevron: true }),
+          listRow({ lead: "user", title: "Seats", sub: "Your Claude, ChatGPT and Gemini plans, as your agents use them", href: "#/seats", chevron: true }),
+        ]),
+      ),
+    ),
+  permissions: (panel, ctx) => {
+    const known = SCOPE_INFO.filter((s) => s.scope !== "sandbox" || ctx.whoami.scopes.includes("sandbox"));
+    replace(
+      panel,
+      section(
+        "What this device may do",
+        {},
+        card(
+          {},
+          h(
+            "div",
+            { class: "scope-list" },
+            ...known.map((s) => {
+              const on = ctx.whoami.scopes.includes(s.scope);
+              return h(
+                "div",
+                { class: `scope ${on ? "on" : "off"}` },
+                icon(on ? "check-circle" : "minus", { size: 15, label: on ? "granted" : "not granted" }),
+                h("div", {}, h("div", { class: "scope-name" }, s.scope), h("div", { class: "tiny subtle" }, s.label)),
+              );
+            }),
+          ),
+          note("Scopes are set when a device is paired. To change them, pair again with a new invite and revoke the old entry."),
+        ),
+      ),
+      ctx.can("mind:read") ? section("Your other devices", {}, list([listRow({ lead: "fleet", title: "Fleet", sub: "Every machine and device, what each may do, and pairing a new one", href: "#/fleet", chevron: true })])) : null,
+      ctx.whoami.scopes.length ? null : callout("warn", "This device has no scopes. Pair it again with a new invite."),
+    );
+  },
+  notifications: (panel, ctx, scope) => replace(panel, notificationsSection(ctx, scope) ?? section("Notifications", { note: "This device may not read the mind, so nothing a notification points to would open here." })),
+  appearance: (panel, ctx) => {
+    const theme = segmented<ThemePref>(
+      [
+        { value: "system", label: "System", icon: "monitor" },
+        { value: "light", label: "Light", icon: "sun" },
+        { value: "dark", label: "Dark", icon: "moon" },
+      ],
+      themePref(),
+      setTheme,
+      { label: "Theme" },
+    );
+    const motion = segmented<MotionPref>(
+      [
+        { value: "system", label: "System" },
+        { value: "reduce", label: "Reduced" },
+        { value: "full", label: "Full" },
+      ],
+      motionPref(),
+      setMotion,
+      { label: "Motion" },
+    );
+    // Your agent's mark on this device: the bare I-beam in one ink, or in pearl glass (until the owner chooses).
+    const mark = segmented<GuardianStyle>(
+      [
+        { value: "mono", label: "Ink" },
+        { value: "pearl", label: "Pearl glass" },
+      ],
+      guardianStyle(),
+      setGuardianStyle,
+      { label: "Your agent's mark" },
+    );
+    // What Enter does when you send a message while it's working (the other is Ctrl or ⌘ with Enter, or its own button).
+    const enter = segmented<ChatEnterPref>(
+      [
+        { value: "steer", label: "Steers it" },
+        { value: "queue", label: "Queues it" },
+      ],
+      chatEnter(),
+      setChatEnter,
+      { label: "Enter while it works" },
+    );
+    replace(
+      panel,
       section("Appearance", {}, list([row("Theme", "Follows your system unless you choose.", theme.el), row("Motion", "Reduced keeps every change instant.", motion.el), row("Your agent's mark", "Its I-beam, in ink or in pearl glass: from the next page you open.", mark.el)])),
       ctx.can("chat")
         ? section(
@@ -108,8 +189,11 @@ export const settingsView: View = (root, ctx, { scope, opts }) => {
             ]),
           )
         : null,
-      // It comes to you: notifications on this device, what it tells you and when it stays silent.
-      notificationsSection(ctx, scope),
+    );
+  },
+  device: (panel, ctx) =>
+    replace(
+      panel,
       section(
         "This device",
         {},
@@ -121,25 +205,6 @@ export const settingsView: View = (root, ctx, { scope, opts }) => {
             ["Talks to", [ctx.whoami.nodeName, h("span", { class: "subtle mono" }, ` · ${location.host}`)]],
             ["Fleet", [ctx.whoami.fleetName ?? "unnamed", h("span", { class: "subtle mono" }, ` · ${shortId(ctx.whoami.fleet, 10)}`)]],
           ]),
-          h(
-            "div",
-            { class: "stack tight" },
-            h("div", { class: "label" }, "What this device may do"),
-            h(
-              "div",
-              { class: "scope-list" },
-              ...known.map((s) => {
-                const on = ctx.whoami.scopes.includes(s.scope);
-                return h(
-                  "div",
-                  { class: `scope ${on ? "on" : "off"}` },
-                  icon(on ? "check-circle" : "minus", { size: 15, label: on ? "granted" : "not granted" }),
-                  h("div", {}, h("div", { class: "scope-name" }, s.scope), h("div", { class: "tiny subtle" }, s.label)),
-                );
-              }),
-            ),
-          ),
-          note("Scopes are set when a device is paired. To change them, pair again with a new invite and revoke the old entry."),
         ),
       ),
       section(
@@ -157,6 +222,10 @@ export const settingsView: View = (root, ctx, { scope, opts }) => {
         {},
         list([listRow({ title: "Forget this browser", sub: "Deletes this browser's device key. Revoke it on the Fleet page too, from any device.", trail: button("Forget this browser…", { variant: "danger", icon: "logout", onClick: () => void forgetThisBrowser() }), wrap: true })], { tone: "danger" }),
       ),
+    ),
+  about: (panel, ctx) =>
+    replace(
+      panel,
       section(
         "About",
         {},
@@ -169,7 +238,64 @@ export const settingsView: View = (root, ctx, { scope, opts }) => {
           }),
         ]),
       ),
-      ctx.whoami.scopes.length ? null : callout("warn", "This device has no scopes. Pair it again with a new invite."),
     ),
-  );
+};
+
+export const settingsView: View = (root, ctx, { scope, opts }) => {
+  const sheet = opts.intent === "sheet";
+  const visible = groupsFor((s) => ctx.can(s));
+  // (A phone is the list, or one group; a wider screen, and the tablet's sheet, both side by side.)
+  const narrow = !sheet && matchMedia("(max-width: 639px)").matches;
+  const asked = (opts as { group?: SettingsGroup }).group ?? groupOf(location.hash);
+  let open: SettingsGroup | null = visible.some((group) => group.id === asked) ? asked : narrow ? null : (visible[0]?.id ?? null);
+
+  const panel = h("div", { class: "settings-panel" });
+  const nav = h("nav", { class: "settings-groups", "aria-label": "Settings" });
+  let groupScope: Scope | null = null;
+  scope.add(() => groupScope?.dispose());
+
+  const drawNav = (): void =>
+    replace(
+      nav,
+      list(
+        visible.map((group) =>
+          listRow({
+            lead: group.icon,
+            title: group.label,
+            sub: group.about,
+            chevron: narrow,
+            ...(sheet ? { onClick: () => show(group.id) } : { href: `#/settings/${group.id}` }),
+          }),
+        ),
+        { nav: "Settings" },
+      ),
+    );
+  const mark = (): void => {
+    // (Its rows, one a group, in the groups' order: the open one marked.)
+    for (const [at, el] of [...nav.querySelectorAll<HTMLElement>(".item")].entries()) {
+      if (visible[at]?.id === open) el.setAttribute("aria-current", "page");
+      else el.removeAttribute("aria-current");
+    }
+  };
+  const show = (group: SettingsGroup | null): void => {
+    open = group;
+    groupScope?.dispose();
+    groupScope = new Scope();
+    if (group) GROUPS[group](panel, ctx, groupScope);
+    else replace(panel);
+    mark();
+    if (narrow) layout();
+  };
+
+  const back = h("a", { class: "settings-back", href: "#/settings" }, icon("chevron-left", { size: 16 }), h("span", {}, "Settings"));
+  const layout = (): void => {
+    const page = h("div", { class: `page settings ${narrow ? "settings-narrow" : "settings-wide"}` });
+    if (!sheet) page.append(narrow && open ? back : pageHead("Settings", "Your projects, accounts and machines, and how your agent looks and talks to you on this device."));
+    if (narrow) page.append(open ? panel : nav);
+    else page.append(h("div", { class: "settings-split" }, nav, panel));
+    replace(root, page);
+  };
+  drawNav();
+  show(open);
+  layout();
 };
