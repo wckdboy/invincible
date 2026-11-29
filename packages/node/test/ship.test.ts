@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type ActionView, type RouteName, routes, type TeamSnapshot } from "@invincible/core";
+import { type ActionView, newNodeIdentity, OWNER_SCOPES, type RouteName, routes, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { signedFetch } from "@invincible/link";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -46,7 +47,7 @@ const SHIPMENT = shipmentFiles(
   { "src/units.ts": "export const k = 1e3;\n", "bin/run": "#!/bin/sh\nbun src/units.ts\n" },
 );
 
-function fakeGitHub(options: { branchExists?: boolean; prFails?: boolean; heads?: Record<string, string>; moveFails?: boolean } = {}) {
+function fakeGitHub(options: { branchExists?: boolean; prFails?: boolean; heads?: Record<string, string>; moveFails?: boolean; prWithoutAddress?: boolean } = {}) {
   const calls: { method: string; path: string; body?: any }[] = [];
   let blobs = 0;
   // Where each branch stands: a new one where it was made, one moved where it was moved to.
@@ -87,7 +88,9 @@ function fakeGitHub(options: { branchExists?: boolean; prFails?: boolean; heads?
     if (path.endsWith("/pulls"))
       return options.prFails
         ? { status: 422, json: { message: "Validation Failed", errors: [{ message: "No commits between main and invincible/units" }] } }
-        : { status: 201, json: { number: 7, html_url: "https://github.com/amiriteorg/shipyard/pull/7" } };
+        : options.prWithoutAddress
+          ? { status: 201, json: {} }
+          : { status: 201, json: { number: 7, html_url: "https://github.com/amiriteorg/shipyard/pull/7" } };
     return { status: 404, json: {} };
   };
   return { calls, github, posts: () => calls.filter((c) => c.method === "POST") };
@@ -339,8 +342,14 @@ describe("the gate, end to end", () => {
   /** One GitHub request kept waiting, its path this, until its test lets it go: a send that is under way meanwhile. */
   let hold: { path: string; reached: () => void; released: Promise<void> } | null = null;
   // Your default branch stands where the shipments began, and so does the pull request's branch a fix begins on.
-  const gh = fakeGitHub({ heads: { main: BASE, "invincible/fixing": BASE } });
+  const ghOptions: NonNullable<Parameters<typeof fakeGitHub>[0]> = { heads: { main: BASE, "invincible/fixing": BASE } };
+  const gh = fakeGitHub(ghOptions);
   let daemon: Daemon;
+  let start: () => Promise<Daemon>;
+  /** A phone of yours beside the terminal: a client device enrolled with your scopes, its requests signed with its key. */
+  const phone = newNodeIdentity();
+  const asPhone = (name: RouteName, input: unknown) =>
+    signedFetch(phone, { id: daemon.identity.id, endpoint: `http://127.0.0.1:${port}` }, routes[name].path, input).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
   let armToken: string;
   let artifact: string;
   const send = (token: string, name: RouteName, input?: unknown) =>
@@ -368,7 +377,9 @@ describe("the gate, end to end", () => {
       const answer = await gh.github((init?.method ?? "GET") as "GET" | "POST" | "PATCH", url.pathname, init?.body ? JSON.parse(String(init.body)) : undefined);
       return Response.json(answer.json, { status: answer.status });
     }) as typeof fetch;
-    daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, fetch: fakeFetch });
+    start = () => startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, fetch: fakeFetch });
+    daemon = await start();
+    daemon.store.emit(daemon.identity, "device.enrolled", { device: phone.id, name: "phone", kind: "client", role: "client", scopes: OWNER_SCOPES });
     armToken = (await send(home.adminToken(), "mintArm", { label: "coder" })).body.token;
     expect((await send(home.adminToken(), "setConnector", { id: "github" })).status).toBe(200);
     expect((await send(home.adminToken(), "setSecret", { name: "github", value: TOKEN, provider: "github" })).status).toBe(200);
@@ -466,10 +477,101 @@ describe("the gate, end to end", () => {
     expect(String(filed?.args.body)).toStartWith("Units parse, kilo to giga.");
     // Said on the task, and not offered again.
     const task = ((await send(home.adminToken(), "team")).body as TeamSnapshot).tasks.find((t) => t.id === id);
-    expect(task?.shipped).toEqual({ url: "https://github.com/amiriteorg/shipyard/pull/7", pr: 7 });
+    expect(task?.shipped).toMatchObject({ url: "https://github.com/amiriteorg/shipyard/pull/7", pr: 7, pull: true, by: "you" });
     expect((await send(home.adminToken(), "shipTeamTask", { task: id })).status).toBe(409);
     // Yours alone: an agent may not.
     expect((await send(armToken, "shipTeamTask", { task: id })).status).toBe(403);
+  });
+
+  // The lead's word (29 November 2026): a second Ship of the same task is refused by the node itself, not only hidden by
+  // the apps. The task keeps a shipped mark (when, by whom, with or without a pull request) of any ship that went, and
+  // a ship while one of the same work waits in Needs you is refused too; a refused ship marks nothing.
+  /** A verified task of Noa's whose work is kept as `art`: what Ship it ships. */
+  const verified = (title: string, art: string): string => {
+    const team = new TeamStore(join(home.dir, "team.db"));
+    try {
+      team.saveAgent({ id: "noa", name: "Noa", repository: "https://github.com/amiriteorg/shipyard" });
+      const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title, goal: `${title}.` });
+      team.finish(work.id, "done", null, { verified: true, output: `${title}: done.\n\nReview: PASS`, changes: { artifact: art, files: 1, base: BASE } });
+      return work.id;
+    } finally {
+      team.close();
+    }
+  };
+  const taskOf = async (id: string): Promise<TeamTask> => ((await send(home.adminToken(), "team")).body as TeamSnapshot).tasks.find((t) => t.id === id)!;
+  const pulls = () => seen.filter((s) => s.method === "POST" && s.url.endsWith("/pulls")).length;
+
+  test("a ship whose receipt names no pull request is marked all the same; a second, from another device of yours, is refused, and nothing goes twice", async () => {
+    const work = verified("Units in the docs", await keep("docs units", [{ path: "docs/units.md" }]));
+    ghOptions.prWithoutAddress = true;
+    try {
+      const before = pulls();
+      const first = await send(home.adminToken(), "shipTeamTask", { task: work });
+      expect(first.status).toBe(200);
+      expect(first.body).toMatchObject({ url: null, pr: null });
+      // Marked: when, by you, no pull request named, its branch for its address (an app reads it as one).
+      const task = await taskOf(work);
+      expect(task.shipped).toMatchObject({ url: `https://github.com/amiriteorg/shipyard/tree/${taskBranch("Units in the docs", work)}`, pr: null, pull: false, by: "you" });
+      expect(task.shipped?.at).toBeGreaterThan(0);
+      expect(task.shipped?.receipt).toContain(taskBranch("Units in the docs", work));
+      // A second, from your phone: refused, saying what went.
+      const second = await asPhone("shipTeamTask", { task: work });
+      expect(second.status).toBe(409);
+      expect(second.body.error).toContain("sent already");
+      expect(pulls()).toBe(before + 1);
+    } finally {
+      ghOptions.prWithoutAddress = false;
+    }
+  });
+
+  test("so is a second from the same app after the node restarts: the mark is kept with the task", async () => {
+    const work = verified("Units after a restart", await keep("restart units", [{ path: "src/restart.ts" }]));
+    ghOptions.prWithoutAddress = true;
+    try {
+      const shipped = await asPhone("shipTeamTask", { task: work });
+      expect(shipped.status).toBe(200);
+      expect((await taskOf(work)).shipped).toMatchObject({ pull: false, by: "you", device: phone.id });
+      await daemon.stop();
+      daemon = await start();
+      const before = pulls();
+      const again = await asPhone("shipTeamTask", { task: work });
+      expect(again.status).toBe(409);
+      expect(again.body.error).toContain("sent already");
+      expect(pulls()).toBe(before);
+    } finally {
+      ghOptions.prWithoutAddress = false;
+    }
+  });
+
+  test("a ship while one of the same work waits in Needs you is refused; approved, that one marks the task as it goes", async () => {
+    const work = verified("Units that wait", await keep("waiting units", [{ path: "src/waiting.ts" }]));
+    const art = (await taskOf(work)).changes!.artifact;
+    const asked = await send(armToken, "callConnector", { connector: "github", tool: "ship", args: { ...ARGS, artifact: art, branch: taskBranch("Units that wait", work) }, why: "its gates passed" });
+    expect(asked.body).toMatchObject({ status: "asked" });
+    const before = pulls();
+    const mine = await send(home.adminToken(), "shipTeamTask", { task: work });
+    expect(mine.status).toBe(409);
+    expect(mine.body.error).toContain(asked.body.action);
+    expect(pulls()).toBe(before);
+    // Approved in Needs you: it goes once, and the task is marked as it went.
+    expect((await send(home.adminToken(), "decideAction", { id: asked.body.action, approve: true })).status).toBe(200);
+    expect(pulls()).toBe(before + 1);
+    expect((await taskOf(work)).shipped).toMatchObject({ url: "https://github.com/amiriteorg/shipyard/pull/7", pr: 7, pull: true });
+    expect((await send(home.adminToken(), "shipTeamTask", { task: work })).status).toBe(409);
+  });
+
+  test("a mark kept before 29 November 2026 (its address and number alone) is read as it was kept, and a ship is refused by it", async () => {
+    const work = verified("Units shipped long ago", await keep("old units", [{ path: "src/old.ts" }]));
+    const team = new TeamStore(join(home.dir, "team.db"));
+    try {
+      team.markShipped(work, { url: "https://github.com/amiriteorg/shipyard/pull/3", pr: 3 });
+    } finally {
+      team.close();
+    }
+    expect((await taskOf(work)).shipped).toEqual({ url: "https://github.com/amiriteorg/shipyard/pull/3", pr: 3 });
+    const again = await send(home.adminToken(), "shipTeamTask", { task: work });
+    expect(again.status).toBe(409);
+    expect(again.body.error).toContain("https://github.com/amiriteorg/shipyard/pull/3");
   });
 
   test("your tap while another approval is being sent waits for its own ship to be sent, and answers with it: never \"not sent yet\" for one that goes out after", async () => {
