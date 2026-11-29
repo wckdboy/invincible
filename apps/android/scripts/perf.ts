@@ -28,6 +28,10 @@
  *     and a tap on it making the room (the lead's word of 28 November 2026: with ten agents it sat below the fold).
  * A number over its limit fails the run (exit 1); a target missed is said in every run. The Mac's load is said beside
  * the numbers: timing on a shared Mac is only as good as its quiet. What was measured is written as each part ends.
+ * The renderer that drew the frames (SurfaceFlinger's GLES line) is named beside every number. What moves on screen (the
+ * scroll's janky frames) is held only where a GPU draws, as on a phone: launch the emulator with -gpu host. On a software
+ * renderer (SwiftShader, which the Device panel's headless boot gets) it is said, marked "software renderer, not a
+ * phone", and not held: there even a list with no faces and no bar was 94.9 % janky (Budgets.json).
  *
  *   bun apps/android/scripts/perf.ts --front http://127.0.0.1:<port> [--serial emulator-5554] [--out results.json]
  *     [--only start,rest,screens,said,change,deadlink,scroll,reach,newroom]   these parts alone (all of them without it)
@@ -102,6 +106,13 @@ async function marks(): Promise<{ next: (pattern: RegExp, within: number) => Pro
 const deviceNow = async () => Number((await adb("shell", "date", "+%s%3N")).trim());
 
 const results: Record<string, unknown> = { load: await load() };
+/** What draws the frames (SurfaceFlinger's GLES line): a GPU's, as a phone's, or a software renderer's, no phone's. */
+const gles = /GLES: (.*)/.exec(await adb("shell", "dumpsys", "SurfaceFlinger"))?.[1]?.trim() ?? "unknown";
+const software = /SwiftShader|llvmpipe|softpipe/i.test(gles);
+const renderer = software ? "a software renderer, not a phone" : `a GPU (${/Translator \(([^)]+)\)/.exec(gles)?.[1] ?? gles})`;
+results.renderer = { gles, software };
+/** What moves on screen, held only where a GPU draws it: on a software renderer the frames are the renderer's own. */
+const DRAWN = new Set(["scrollJankyPercent"]);
 /** What was measured so far, written as each part ends: a later part failing keeps the earlier numbers. */
 const save = () => {
   if (out) writeFileSync(out, JSON.stringify(results, null, 2));
@@ -370,11 +381,14 @@ results.loadAfter = await load();
 let failed = false;
 for (const [name, got, target] of checks) {
   const limit = budgets[name] as number;
-  const over = !Number.isFinite(got) || got > limit;
+  const held = !(software && DRAWN.has(name));
+  const over = held && (!Number.isFinite(got) || got > limit);
   if (over) failed = true;
   const missed = target !== undefined && Number.isFinite(got) && got > target;
-  console.log(`${over ? "OVER " : missed ? "below its limit, target missed" : "met  "}  ${name}: ${got} (limit ${limit}${target !== undefined ? `, target ${target}` : ""})`);
+  const verdict = !held ? "said " : over ? "OVER " : missed ? "below its limit, target missed" : "met  ";
+  console.log(`${verdict}  ${name}: ${got} (limit ${limit}${target !== undefined ? `, target ${target}` : ""}), on ${renderer}${held ? "" : ": not held"}`);
 }
+console.log(`the renderer: ${gles}`);
 console.log(`the Mac's load: ${results.load} before, ${results.loadAfter} after`);
 save();
 process.exit(failed ? 1 : 0);
