@@ -316,6 +316,18 @@ struct WebGo: Equatable {
     private var relays: [String: Task<Void, Never>] = [:]
     private var voiceOverObservation: NSKeyValueObservation?
 
+    /// WebRTC taken out of the page and every frame in it at its start, before any script of theirs runs (the sixth check's
+    /// L2): neither the page's `connect-src` nor the content blocker governs it. RTCPeerConnection, RTCDataChannel and their
+    /// webkit-prefixed forms are gone from the page, from a page the primary made run in its frame, and from a srcdoc frame
+    /// that page makes, and no datagram leaves any of them. (Lockdown Mode holds it off too, but takes the JIT with it,
+    /// which cost the page more than this asks: docs/SECURITY.md.)
+    static let noWebRTC = """
+        for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "webkitRTCDataChannel"]) {
+          try { delete globalThis[name]; } catch {}
+          try { Object.defineProperty(globalThis, name, { value: undefined, writable: false, configurable: false }); } catch {}
+        }
+        """
+
     /// The rules that hold the page off the network, as WebKit compiles them (PageAddress.noNetwork; a test gives others).
     private let noNetwork: String
 
@@ -401,6 +413,8 @@ struct WebGo: Equatable {
             state.refused = nil
             state.older = false
             content.removeAllUserScripts()
+            // (WebRTC out of the page and every frame in it, before any script of theirs runs: WebShell.noWebRTC.)
+            content.addUserScript(WKUserScript(source: Self.noWebRTC, injectionTime: .atDocumentStart, forMainFrameOnly: false))
             content.addUserScript(WKUserScript(source: Self.identity(session, origin: origin), injectionTime: .atDocumentStart, forMainFrameOnly: true))
             web.load(URLRequest(url: PageAddress.url(route), cachePolicy: .reloadIgnoringLocalAndRemoteCacheData))
         }

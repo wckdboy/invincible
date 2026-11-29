@@ -238,9 +238,9 @@ The review also confirmed what held up:
     - **Android verifies the proof off the main thread,** and takes nothing from a node, its primary's name included,
       before the proof holds.
   - **The Mac app's window is the node's own web app** (`Mac/WebShell.swift`), and the page holds no key and loads
-    nothing over the network but through the app (WebRTC aside: below). The app trusts content, not connections (the
-    security review of 28 November 2026, `mac-shell-review.md`, F1 to F6; its re-review, R1 to R4; its third check, N1
-    to N5; its fourth check, M1 and M2; its fifth, P1 to P3):
+    nothing over the network but through the app. The app trusts content, not connections (the security review of 28
+    November 2026, `mac-shell-review.md`, F1 to F6; its re-review, R1 to R4; its third check, N1 to N5; its fourth
+    check, M1 and M2; its fifth, P1 to P3; its sixth, L1 to L5, I1 and O1):
     WebKit keeps a connection pool of its own, so whatever once held the node's port could go on carrying the page's
     requests after the node came back, whatever a proof at the port said.
     - **The page's code is the node's, as the node signed it.** A node signs what it serves of its web app with its
@@ -274,10 +274,18 @@ The review also confirmed what held up:
       or ws(s): a content blocker refuses every such load (rules that don't compile open no page), the page's own policy
       has `connect-src 'none'`, and the web view keeps nothing (a store of its own in memory: no cache, no service
       worker). The page's code reads its node's address from the app (`nodeOrigin`), for an invite or a sign-in's return.
-    - **WebRTC isn't held off.** Neither `connect-src` nor the content blocker governs it, and WebKit's public API has no
-      switch to turn it off in a web view (the macOS 27 SDK's headers name none). The node's signed code uses none; what
-      could is a page the primary made, which runs in its sandboxed frame at your Run (`frame.html`): it can reach the
-      network over WebRTC, and nothing of this Mac's or the node's is in that frame.
+    - **No WebRTC.** Neither `connect-src` nor the content blocker governs it, so a script the app puts at the start of
+      every frame, before any script of the frame's own (`WebShell.noWebRTC`), takes RTCPeerConnection, RTCDataChannel
+      and their webkit-prefixed forms out: none is left in the page, in a page the primary made that runs in its frame
+      at your Run (`frame.html`), or in a srcdoc frame that page makes, and no datagram reaches a stand-in STUN server
+      from any of them (the sixth check's L2: before, 5 did from the page and 5 from the frame). A frame that page makes
+      at about:blank is out of its reach (both are sandboxed, and neither is same-origin), and one at a `javascript:`
+      address runs nothing. Lockdown Mode, WebKit's own switch, would hold WebRTC off too, and the JIT with it (an
+      exploit's usual way into a web view), but in the real app, against a build without it (six rounds against a dev
+      node, its longest chat 2,000 messages), it cost the page a quarter more on each key typed (23 to 29 ms) and each
+      frame of a scroll (26.5 to 33 ms), twice the time to open that chat (15 to 31 ms), 5 % on the first paint (596 to
+      628 ms), and 3.9 to 6.0 ms of the processor a second at rest: the app leaves it off. What remains: a way to WebRTC
+      that WebKit adds under another name.
     - **The key signs nothing for the page.** The bridge has no signing to ask for: the page can have this Mac sign
       nothing, for its node or any other.
     - **Never trusted again in place.** Every end of the node's stream that had said hello, however it ended, and a read

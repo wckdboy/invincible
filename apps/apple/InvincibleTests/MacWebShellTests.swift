@@ -457,6 +457,46 @@ import Testing
         #expect(shell.state.trouble?.hasPrefix("This node's web app is older than one this Mac already took") == true, "\(shell.state.trouble ?? "")")
     }
 
+    // The sixth check's L2 and its PoC (mac6-pocs/webrtc): WebRTC reached the network from the page and from a page the
+    // primary made in its sandboxed frame, governed by neither the page's connect-src nor the content blocker (5 datagrams
+    // to a stand-in STUN server from each). It is taken out of every frame at its start: none in the page, none in a
+    // sandboxed frame it makes after it loaded, none in a srcdoc frame that one makes, and no datagram from any of them.
+    @Test func thePageAndItsFramesHaveNoWebRTC() async throws {
+        let stun = try STUNStandIn()
+        defer { stun.stop() }
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        // (Each tries a peer connection to the stand-in, and says what of WebRTC it has.)
+        let tries = "try{const pc=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:\(stun.port)'}]});pc.createDataChannel('x');pc.createOffer().then((o)=>pc.setLocalDescription(o)).catch(()=>{})}catch(e){}"
+        let kinds = "[typeof RTCPeerConnection, typeof webkitRTCPeerConnection, typeof RTCDataChannel].join(' ')"
+        let child = "<script>\(tries);parent.parent.postMessage('child: '+\(kinds),'*')</script>"
+        let childText = String(decoding: try JSONSerialization.data(withJSONObject: [child]), as: UTF8.self).dropFirst().dropLast()
+        var files = Self.page
+        files["/frame.html"] = ("text/html; charset=utf-8", Data("<!doctype html><body><script>\(tries);parent.postMessage('frame: '+\(kinds),'*');const c=document.createElement('iframe');c.srcdoc=\(childText);document.body.append(c)</script></body>".utf8))
+        node.serve(page: files)
+        let tag = "sh.invincible.bot.tests.shell.webrtc"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await title(shell, becomes: "the node's own") == "the node's own")
+        let inPage = try await shell.web.callAsyncJavaScript("\(tries); return \(kinds)", in: nil, contentWorld: .page) as? String
+        #expect(inPage == "undefined undefined undefined")
+        let inFrames = try await shell.web.callAsyncJavaScript("""
+            return await new Promise((resolve) => {
+              const said = [];
+              addEventListener("message", (event) => { said.push(String(event.data)); if (said.length === 2) resolve(said.sort().join(" | ")); });
+              const frame = document.createElement("iframe");
+              frame.setAttribute("sandbox", "allow-scripts");
+              frame.src = "/frame.html";
+              document.body.append(frame);
+              setTimeout(() => resolve(said.sort().join(" | ") || "no answer"), 5000);
+            });
+            """, in: nil, contentWorld: .page) as? String
+        #expect(inFrames == "child: undefined undefined undefined | frame: undefined undefined undefined")
+        // (Time for what a peer connection asks of a STUN server first.)
+        try await Task.sleep(for: .seconds(3))
+        #expect(stun.heard == 0, "\(stun.heard) datagrams reached the stand-in STUN server")
+    }
+
     @Test func aStreamTheAppMakesForThePageComesInPartsAndEnds() async throws {
         let node = try await LocalNode(.a)
         defer { node.stop() }
@@ -602,5 +642,46 @@ final class V6Relay: @unchecked Sendable {
         let reply = Data("HTTP/1.1 \(answer.status) Relayed\r\ncontent-type: \(type)\r\ncontent-length: \(answer.body.count)\r\nconnection: close\r\n\r\n".utf8) + answer.body
         reply.withUnsafeBytes { _ = send(client, $0.baseAddress, reply.count, 0) }
     }
+}
+
+/// A STUN server's stand-in (the reviewer's PoC, mac6-pocs/webrtc): a UDP socket on 127.0.0.1 that counts what reaches it.
+final class STUNStandIn: @unchecked Sendable {
+    let port: UInt16
+    private let lock = NSLock()
+    private var count = 0
+    private var stopped = false
+
+    init() throws {
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EMFILE) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0 }
+        }
+        guard bound else {
+            close(fd)
+            throw POSIXError(.EADDRINUSE)
+        }
+        // (Each read waits a fifth of a second at most, so the listening ends soon after stop.)
+        var wait = timeval(tv_sec: 0, tv_usec: 200_000)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+        port = UInt16(bigEndian: address.sin_port)
+        Thread { [self] in
+            var buffer = [UInt8](repeating: 0, count: 2048)
+            while !lock.withLock({ stopped }) {
+                if recv(fd, &buffer, buffer.count, 0) > 0 { lock.withLock { count += 1 } }
+            }
+            close(fd)
+        }.start()
+    }
+
+    /// How many datagrams reached it.
+    var heard: Int { lock.withLock { count } }
+
+    func stop() { lock.withLock { stopped = true } }
 }
 #endif

@@ -26,8 +26,8 @@ This page says what it is and does today. The code cites its sections by name (M
       and tries again. Forgetting this Mac, or pairing it again, lets it take its node's web app as at first.
     - The page makes no request of its own: what it asks of its node it asks the app, which makes it as it makes its own
       (signed for the node it pinned, once that node proved itself) and hands the answer back, a stream in parts. WebKit
-      loads nothing over http(s) or ws(s), and keeps nothing; WebRTC it can't hold off (no switch for it). The key signs
-      nothing for the page.
+      loads nothing over http(s) or ws(s), and keeps nothing, and no frame has WebRTC: the app takes it out of each at its
+      start. The key signs nothing for the page.
     - The moment the node is seen gone (its stream ends, however it ends, or a read finds nothing), nothing more is asked
       of it until it proves itself afresh, and what is asked after goes over connections only that proof makes (the
       page's reach probe meanwhile over ones of its own); then the stream opens again. The stream reopened proves nothing
