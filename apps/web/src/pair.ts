@@ -7,6 +7,7 @@ import { hero, renderPairFailed, solo, trustStrip } from "./screens.ts";
 import { button, callout, sasCode as sasDigits } from "./ui/controls.ts";
 import { h, replace } from "./ui/dom.ts";
 import { icon } from "./ui/icons.ts";
+export { handleSsoCallback, renderConnect, renderConnectScreen } from "./connect.ts";
 
 /*
  * Pairing this browser (loaded on demand as /pair.js; it is the only part of

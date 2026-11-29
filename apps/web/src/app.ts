@@ -3,7 +3,7 @@ import { errorMessage } from "./context.ts";
 import { type BrowserIdentity, createIdentity, KeyStoreUnavailable, loadIdentity } from "./identity.ts";
 import { macApp, nodeHost, registersServiceWorker } from "./lib/mac-app.ts";
 import { syncThemeColor } from "./prefs.ts";
-import { renderClockSkew, renderInsecure, renderKeyStoreUnavailable, renderNotYourNode, renderPairFailed, renderRevoked, renderUnreachable, renderWelcome } from "./screens.ts";
+import { renderAccessExpired, renderClockSkew, renderInsecure, renderKeyStoreUnavailable, renderNotYourNode, renderPairFailed, renderRevoked, renderUnreachable, renderWelcome } from "./screens.ts";
 import { openLink } from "./live.ts";
 import { renderShell } from "./shell.ts";
 import type { WhoAmI } from "./types.ts";
@@ -79,6 +79,35 @@ async function boot(): Promise<void> {
     }
     throw error;
   }
+  const onInvite = (invite: string) => {
+    history.replaceState(null, "", `${location.pathname}${location.search}#pair=${invite}`);
+    void boot();
+  };
+
+  // SSO callback arrives in the URL fragment (`#sso=<tx>.<ticket>` or `#sso-error=<code>`):
+  // strip it immediately from history before any async step so the ticket never lingers in history.
+  const ssoTicketMatch = location.hash.match(/[#&]sso=([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)/);
+  const ssoErrorMatch = !ssoTicketMatch ? location.hash.match(/[#&]sso-error=([a-z0-9_-]+)/) : null;
+  if (ssoTicketMatch || ssoErrorMatch) {
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
+    if (!identity?.enrolled) {
+      try {
+        const { handleSsoCallback } = (await import(PAIR_MODULE)) as typeof import("./pair.ts");
+        await handleSsoCallback(
+          root,
+          identity,
+          ssoTicketMatch
+            ? { kind: "ticket", raw: `${ssoTicketMatch[1]!}.${ssoTicketMatch[2]!}`, tx: ssoTicketMatch[1]!, ticket: ssoTicketMatch[2]! }
+            : { kind: "error", code: ssoErrorMatch![1]! },
+          { onInvite, onConnected: () => void boot() },
+        );
+      } catch {
+        renderPairFailed(root, "Your agent was just updated. Reload this page to continue signing in.");
+      }
+      return;
+    }
+  }
+
   const inviteText = location.hash.match(/[#&]pair=([A-Za-z0-9._-]+)/)?.[1];
   if (inviteText) {
     if (identity?.enrolled) {
@@ -96,11 +125,13 @@ async function boot(): Promise<void> {
     }
   }
   if (!identity?.enrolled) {
-    // A pasted invite: the way an app on the Home Screen pairs (links open in the browser, not in it).
-    renderWelcome(root, identity, (invite) => {
-      history.replaceState(null, "", `${location.pathname}${location.search}#pair=${invite}`);
-      void boot();
-    });
+    // Easy Connect (SSO discovery + pasted invite): lazy-loaded with /pair.js; falls back to static welcome if offline.
+    try {
+      const { renderConnect } = (await import(PAIR_MODULE)) as typeof import("./pair.ts");
+      await renderConnect(root, identity, { onInvite, onConnected: () => void boot() });
+    } catch {
+      renderWelcome(root, identity, onInvite);
+    }
     return;
   }
 
@@ -123,7 +154,8 @@ async function boot(): Promise<void> {
     unreachable = 0;
   } catch (error) {
     link.stop();
-    if (error instanceof ApiError && error.status === 401) renderRefused(root, error);
+    if (error instanceof ApiError && error.accessExpired) renderAccessExpired(root);
+    else if (error instanceof ApiError && error.status === 401) renderRefused(root, error);
     else {
       const timedOut = error instanceof DOMException && error.name === "TimeoutError";
       renderUnreachable(root, timedOut ? `No answer from ${nodeHost()} within ${WHOAMI_TIMEOUT_MS / 1000} s.` : errorMessage(error), () => void boot(), unreachable++);

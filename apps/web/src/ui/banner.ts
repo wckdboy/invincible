@@ -89,3 +89,25 @@ export function connectionBanner(el: HTMLElement, retry: () => void, signal: Abo
   addEventListener("offline", course.network, { signal });
   return course.reach;
 }
+
+/**
+ * Floating banner shown when an authenticating edge proxy (Cloudflare Access) expires its browser session
+ * while this browser's device key is still valid. Uses the same floating capsule so nothing on screen moves.
+ */
+export function accessExpiredBanner(el: HTMLElement, reload: () => void = () => location.reload()): () => void {
+  el.hidden = false;
+  let pill: HTMLElement | null = null;
+  return () => {
+    if (pill && pill.isConnected) return;
+    pill = h(
+      "div",
+      { class: "banner-pill entering", "data-tone": "warn", "data-said": "access-expired" },
+      icon("shield", { size: 16 }),
+      h("span", { class: "banner-text" }, "Cloudflare Access session expired — Reload to sign in again."),
+      button("Reload", { size: "sm", variant: "ghost", onClick: reload }),
+    );
+    replace(el, pill);
+    const coming = pill;
+    requestAnimationFrame(() => requestAnimationFrame(() => coming.classList.remove("entering")));
+  };
+}

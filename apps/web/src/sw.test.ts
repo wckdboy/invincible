@@ -114,13 +114,27 @@ describe("opening the app offline", () => {
   test("the app's own page is what's kept, and only it", async () => {
     expect((await navigate("/")).status).toBe(200);
     expect(await stored.get("/")!.clone().text()).toContain("<title>Invincible</title>");
-    // A script, the manifest or a sign-in's return opened in a tab is shown, never kept as the app.
-    for (const path of ["/sw.js", "/manifest.webmanifest", "/oauth/callback?code=fake-code&state=fake-state"]) {
+    // A script or the manifest opened in a tab is shown, never kept as the app.
+    for (const path of ["/sw.js", "/manifest.webmanifest"]) {
       stored.set("/", pages["/"]!());
       expect((await navigate(path)).status).toBe(200);
       const kept = stored.get("/")!;
       expect(await kept.clone().text()).toContain("<title>Invincible</title>");
-      expect(kept.url).not.toContain("fake-code");
+    }
+    // Sign-in and Easy Connect routes are never intercepted or cached by the worker at all.
+    for (const path of [
+      "/oauth/callback?code=fake-code&state=fake-state",
+      "/connect/methods",
+      "/connect/sso/callback/google?code=fake-code&state=fake-state",
+      "/connect/sso/cloudflare/complete?tx=abc",
+    ]) {
+      let intercepted = false;
+      onFetch({
+        request: { method: "GET", mode: "navigate", url: `${ORIGIN}${path}` },
+        respondWith: () => (intercepted = true),
+        waitUntil: () => {},
+      });
+      expect(intercepted).toBe(false);
     }
     stored.delete("/");
     await navigate("/index.html");

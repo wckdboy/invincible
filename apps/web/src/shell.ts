@@ -1,5 +1,5 @@
 import type { ActionView, PairingView } from "@invincible/core";
-import { type Api, nodeReachable, setNetworkHandler } from "./api.ts";
+import { type Api, nodeReachable, setAccessExpiredHandler, setNetworkHandler } from "./api.ts";
 import type { Ctx, NavigateOptions, Route, View } from "./context.ts";
 import type { BrowserIdentity } from "./identity.ts";
 import { startLive } from "./live.ts";
@@ -33,7 +33,7 @@ import { isShowingQuestion, showingAnswer } from "./lib/showing.ts";
 import { badgeMessage, type Badging, showBadge } from "./lib/badge.ts";
 import { readsFor } from "./lib/prefetch.ts";
 import { reachability } from "./lib/reach.ts";
-import { connectionBanner } from "./ui/banner.ts";
+import { accessExpiredBanner, connectionBanner } from "./ui/banner.ts";
 import { syncPush, takeDownWithdrawn } from "./views/notifications.ts";
 import { connectorsView } from "./views/connectors.ts";
 import { findingsView } from "./views/findings.ts";
@@ -367,6 +367,11 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   });
   // The banner under the top bar while the primary can't be reached, and "Reconnected" for a moment once it can (ui/banner.ts).
   const reach = connectionBanner(banner, () => void live.refreshFleet(), lifetime.signal);
+  const showAccessExpired = accessExpiredBanner(banner);
+  setAccessExpiredHandler(() => {
+    if (!lifetime.signal.aborted) showAccessExpired();
+  });
+  lifetime.signal.addEventListener("abort", () => setAccessExpiredHandler(() => {}));
   live.online.subscribe((ok) => {
     reach(ok);
     // Whatever failed while the node was away is asked again, so the page heals by itself.

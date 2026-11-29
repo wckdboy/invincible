@@ -10,7 +10,8 @@ import { h, replace, Scope } from "../ui/dom.ts";
 import { icon, type IconName } from "../ui/icons.ts";
 import { appMark } from "../ui/orb.ts";
 import { accountsGroup } from "./accounts.ts";
-import { SCOPE_INFO } from "./fleet.ts";
+import { easyConnectSection } from "./connect-settings.ts";
+import { openInvite, SCOPE_INFO } from "./fleet.ts";
 import { dropBrowserSubscription, notificationsSection } from "./notifications.ts";
 import { environmentsGroup, projectsGroup } from "./settings-projects.ts";
 import { nodeHost } from "../lib/mac-app.ts";
@@ -105,7 +106,7 @@ const GROUPS: Record<SettingsGroup, (panel: HTMLElement, ctx: Ctx, scope: Scope)
         ]),
       ),
     ),
-  permissions: (panel, ctx) => {
+  permissions: (panel, ctx, scope) => {
     const known = SCOPE_INFO.filter((s) => s.scope !== "sandbox" || ctx.whoami.scopes.includes("sandbox"));
     replace(
       panel,
@@ -130,8 +131,20 @@ const GROUPS: Record<SettingsGroup, (panel: HTMLElement, ctx: Ctx, scope: Scope)
           note("Scopes are set when a device is paired. To change them, pair again with a new invite and revoke the old entry."),
         ),
       ),
-      ctx.can("mind:read") ? section("Your other devices", {}, list([listRow({ lead: "fleet", title: "Fleet", sub: "Every machine and device, what each may do, and pairing a new one", href: "#/fleet", chevron: true })])) : null,
+      ctx.can("mind:read")
+        ? section(
+            "Your other devices",
+            {},
+            list([
+              listRow({ lead: "fleet", title: "Fleet", sub: "Every machine and device, what each may do, and pairing a new one", href: "#/fleet", chevron: true }),
+              ctx.can("fleet:admin")
+                ? listRow({ lead: "phone", title: "Pair a device", sub: "Show a one-time invite or Quick Connect QR code", chevron: true, onClick: () => openInvite(ctx, "client") })
+                : null,
+            ]),
+          )
+        : null,
       ctx.whoami.scopes.length ? null : callout("warn", "This device has no scopes. Pair it again with a new invite."),
+      easyConnectSection(ctx, scope),
     );
   },
   notifications: (panel, ctx, scope) => replace(panel, notificationsSection(ctx, scope) ?? section("Notifications", { note: "This device may not read the mind, so nothing a notification points to would open here." })),

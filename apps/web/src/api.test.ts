@@ -4,7 +4,7 @@ import { b64u } from "@invincible/core/bytes";
 import { desktopBeat } from "@invincible/core/desktop-frames";
 import { clientIdFromKey, nodeIdentity } from "@invincible/core/identity";
 import { nodeProofInput, REQUESTS_NAME_THEIR_NODE_FROM, verifyRequestSignature } from "@invincible/core/request-auth";
-import { ApiError, apiFor, provenWhoami, READING_POSTS, READS_UNDER_OTHER_SCOPES, refusalOf, setNetworkHandler } from "./api.ts";
+import { ApiError, apiFor, connectGet, connectPost, isAccessExpired, provenWhoami, READING_POSTS, READS_UNDER_OTHER_SCOPES, refusalOf, setAccessExpiredHandler, setNetworkHandler, setUnauthorizedHandler } from "./api.ts";
 import type { BrowserIdentity } from "./identity.ts";
 
 /*
@@ -319,5 +319,86 @@ describe("an agent's desktop as a stream of frames", () => {
     })().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 424, message: "this agent has no VM yet" });
+  });
+});
+
+describe("Cloudflare Access session expiry and /connect/* helpers", () => {
+  test("a redirect to cloudflareaccess.com or non-JSON cf-mitigated 403 triggers accessExpired, never onUnauthorized", async () => {
+    let mode: "redirect" | "cf-403" | "json-403" = "redirect";
+    const edge = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => {
+        if (mode === "redirect") {
+          return new Response(null, { status: 302, headers: { location: "https://myteam.cloudflareaccess.com/cdn-cgi/access/login/node.example.test" } });
+        }
+        if (mode === "cf-403") {
+          return new Response("<html>Access required</html>", { status: 403, headers: { "content-type": "text/html", "cf-mitigated": "challenge" } });
+        }
+        return Response.json({ error: "forbidden by node" }, { status: 403 });
+      },
+    });
+    try {
+      at(edge.port!);
+      let expiredCount = 0;
+      let unauthCount = 0;
+      setAccessExpiredHandler(() => expiredCount++);
+      setUnauthorizedHandler(() => unauthCount++);
+
+      const err1 = (await apiFor(identity).get("/api/fleet").catch((e: unknown) => e)) as ApiError;
+      expect(err1).toBeInstanceOf(ApiError);
+      expect(err1.accessExpired).toBe(true);
+      expect(expiredCount).toBe(1);
+      expect(unauthCount).toBe(0);
+
+      mode = "cf-403";
+      const err2 = (await apiFor(identity).get("/api/fleet").catch((e: unknown) => e)) as ApiError;
+      expect(err2.accessExpired).toBe(true);
+      expect(expiredCount).toBe(2);
+      expect(unauthCount).toBe(0);
+
+      // Ordinary JSON 403 from the node is NOT Access expiry.
+      mode = "json-403";
+      const err3 = (await apiFor(identity).get("/api/fleet").catch((e: unknown) => e)) as ApiError;
+      expect(err3.accessExpired).toBe(false);
+      expect(err3.message).toBe("forbidden by node");
+      expect(expiredCount).toBe(2);
+
+      // Browser opaqueredirect response is recognized as Access expiry.
+      expect(isAccessExpired({ type: "opaqueredirect", status: 0, headers: new Headers() } as Response)).toBe(true);
+    } finally {
+      setAccessExpiredHandler(() => {});
+      setUnauthorizedHandler(() => {});
+      edge.stop(true);
+    }
+  });
+
+  test("connectGet and connectPost speak to /connect/* and preserve Date serverTime on 401", async () => {
+    const serverDate = new Date("2026-11-29T12:00:00Z");
+    const node = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        const url = new URL(req.url);
+        if (url.pathname === "/connect/methods") {
+          return Response.json({ v: 1, pair: true, google: true, cloudflare: false, github: true, cloudflareHint: false });
+        }
+        if (url.pathname === "/connect/sso/start") {
+          return Response.json({ error: "timestamp out of window" }, { status: 401, headers: { date: serverDate.toUTCString() } });
+        }
+        return Response.json({ error: "not found" }, { status: 404 });
+      },
+    });
+    try {
+      at(node.port!);
+      const methods = await connectGet<{ google: boolean; github: boolean }>("/connect/methods");
+      expect(methods).toMatchObject({ google: true, github: true });
+      const err = (await connectPost("/connect/sso/start", {}).catch((e: unknown) => e)) as ApiError;
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err.status).toBe(401);
+      expect(err.serverTime).toBe(serverDate.getTime());
+    } finally {
+      node.stop(true);
+    }
   });
 });

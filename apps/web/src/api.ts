@@ -23,6 +23,8 @@ export class ApiError extends Error {
     readonly serverTime: number | null = null,
     /** What an input it refused was refused for, by field (its path and why: never the value, which the node never sends). */
     readonly issues: readonly Issue[] = [],
+    /** True when an edge proxy such as Cloudflare Access intercepted the request because its browser session expired. */
+    readonly accessExpired: boolean = false,
   ) {
     super(message);
     this.name = "ApiError";
@@ -54,9 +56,14 @@ export const isAbort = (error: unknown): boolean => error instanceof DOMExceptio
 
 type Handler = (error: ApiError) => void;
 let onUnauthorized: Handler = () => {};
+let onAccessExpired: () => void = () => {};
 let onNetwork: (ok: boolean) => void = () => {};
 export const setUnauthorizedHandler = (handler: Handler): void => {
   onUnauthorized = handler;
+};
+/** Called when an edge proxy such as Cloudflare Access intercepted an API request because its browser session expired. */
+export const setAccessExpiredHandler = (handler: () => void): void => {
+  onAccessExpired = handler;
 };
 /** Called with false when a request fails at the network layer, true when one succeeds. */
 export const setNetworkHandler = (handler: (ok: boolean) => void): void => {
@@ -66,6 +73,25 @@ export const setNetworkHandler = (handler: (ok: boolean) => void): void => {
 /** A gateway error that isn't the node's own (the node always answers in JSON): the proxy in front of it. */
 const fromProxy = (response: Response): boolean =>
   (response.status === 502 || response.status === 503 || response.status === 504) && !(response.headers.get("content-type") ?? "").includes("application/json");
+
+/**
+ * Cloudflare Access (or a similar authenticating edge in front of `/api/*`) answers an expired browser session with a
+ * cross-origin login redirect (`opaqueredirect` under `redirect: "manual"`, or 3xx pointing at `cloudflareaccess.com`
+ * / `/cdn-cgi/access/`) or a non-JSON 403 carrying `cf-mitigated`. That is NOT a revoked device key.
+ */
+export function isAccessExpired(response: Response): boolean {
+  if (response.type === "opaqueredirect") return true;
+  const ct = (response.headers.get("content-type") ?? "").toLowerCase();
+  const isJson = ct.includes("application/json");
+  if (response.status >= 300 && response.status < 400) {
+    const loc = (response.headers.get("location") ?? "").toLowerCase();
+    return loc.includes("cloudflareaccess.com") || loc.includes("/cdn-cgi/access/");
+  }
+  if (!isJson && response.status === 403) {
+    return Boolean(response.headers.get("cf-mitigated"));
+  }
+  return false;
+}
 
 /** This device's time zone as the node reads it (core's ZONE_HEADER), or nothing where the browser doesn't say. */
 function zoneHeader(): Record<string, string> {
@@ -95,6 +121,7 @@ async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", pa
         body: method === "GET" ? undefined : bytes,
         signal,
         cache: "no-store",
+        redirect: "manual",
       });
     }
   } catch (error) {
@@ -106,6 +133,12 @@ async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", pa
     onNetwork(false);
     await response.body?.cancel().catch(() => {});
     throw new ApiError(response.status, `Your agent's node isn't answering (${response.status}). It may be restarting.`);
+  }
+  if (isAccessExpired(response)) {
+    // An expired Cloudflare Access cookie is an edge session expiry, never a revoked device key.
+    await response.body?.cancel().catch(() => {});
+    onAccessExpired();
+    throw new ApiError(response.status || 401, "Cloudflare Access session expired. Reload to sign in again.", null, [], true);
   }
   onNetwork(true);
   if (!response.ok) {
@@ -130,10 +163,11 @@ export interface Bytes {
  * The POSTs that change nothing: they leave what the places showed as it was (and keep their own answers), where any
  * other POST forgets it all. Every route whose scope is a reading one, and these few that read under another scope:
  * the doctor (it changes nothing), watching a turn, opening a kept chat, listing sandboxes, a task's trail and its steps,
- * a room, watching an agent's desktop, an account's repositories, and its sign-in's state.
+ * a room, watching an agent's desktop, an account's repositories, its sign-in's state, and resolving a GitHub username
+ * for Easy Connect.
  * api.test.ts holds the list to the routes. Kept here, not read from the routes, so the app's bundle carries no schema.
  */
-export const READS_UNDER_OTHER_SCOPES = ["/api/doctor", "/api/turns/attach", "/api/conversations/get", "/api/sandboxes/list", "/api/team/trail", "/api/team/steps", "/api/team/room", "/api/team/desktop/stream", "/api/accounts/repositories", "/api/accounts/sign-in/state"] as const;
+export const READS_UNDER_OTHER_SCOPES = ["/api/doctor", "/api/turns/attach", "/api/conversations/get", "/api/sandboxes/list", "/api/team/trail", "/api/team/steps", "/api/team/room", "/api/team/desktop/stream", "/api/accounts/repositories", "/api/accounts/sign-in/state", "/api/connect/sso/github-user"] as const;
 export const READING_POSTS: ReadonlySet<string> = new Set([
   ...READS_UNDER_OTHER_SCOPES,
   "/api/team/overview",
@@ -371,6 +405,45 @@ export async function pairPost<T>(path: "/link/pair/request" | "/link/pair/statu
   if (!response.ok) throw new ApiError(response.status, payload.error ?? `${response.status}`);
   return payload;
 }
+
+/** Unauthenticated Easy Connect endpoints (`/connect/*`): same-origin, never cached, never following cross-origin redirects. */
+async function connectRequest<T>(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = PAIR_TIMEOUT_MS): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${location.origin}${path}`, {
+      method,
+      headers: method === "POST" ? { "content-type": "application/json" } : undefined,
+      body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    const timedOut = error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
+    throw new ApiError(0, timedOut ? `No answer from ${location.host} within ${Math.round(timeoutMs / 1000)} s` : `Can't reach ${location.host}`);
+  }
+  if (isAccessExpired(response)) {
+    await response.body?.cancel().catch(() => {});
+    throw new ApiError(response.status || 401, "Cloudflare Access session required.", null, [], true);
+  }
+  const payload = (await response.json().catch(() => ({}))) as T & { error?: string; issues?: unknown };
+  if (!response.ok) {
+    const date = Date.parse(response.headers.get("date") ?? "");
+    const said = refusalOf(payload, `${response.status} ${response.statusText}`);
+    throw new ApiError(response.status, said.message, Number.isFinite(date) ? date : null, said.issues);
+  }
+  return payload;
+}
+
+export const connectGet = <T>(path: "/connect/methods", timeoutMs = PAIR_TIMEOUT_MS): Promise<T> =>
+  connectRequest<T>("GET", path, undefined, timeoutMs);
+
+export const connectPost = <T>(
+  path: "/connect/sso/start" | "/connect/sso/finish" | "/connect/sso/cloudflare/verify",
+  body: unknown,
+  timeoutMs = PAIR_TIMEOUT_MS,
+): Promise<T> => connectRequest<T>("POST", path, body, timeoutMs);
 
 /**
  * Can this device reach the node right now? A deliberately empty status request: any

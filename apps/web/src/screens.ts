@@ -274,3 +274,20 @@ export function renderClockSkew(root: HTMLElement, skewMs: number, retry: () => 
 export function renderPairFailed(root: HTMLElement, message: string): void {
   replace(root, solo(hero("That invite didn't work.", message), footer()));
 }
+
+/** Cloudflare Access session expired at the edge: this browser's key is intact; reloading signs back into Access. */
+export function renderAccessExpired(root: HTMLElement): void {
+  document.title = "Session expired · Invincible";
+  replace(
+    root,
+    solo(
+      hero("Cloudflare Access session expired.", "Your device key is fine. Reload this page to sign in through Cloudflare Access again."),
+      h(
+        "section",
+        { class: "card" },
+        h("div", { class: "row centered" }, button("Reload to sign in", { variant: "primary", icon: "retry", onClick: () => location.reload() })),
+      ),
+      footer(),
+    ),
+  );
+}

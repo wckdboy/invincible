@@ -1,5 +1,7 @@
 import type { ComputeNodeView, ComputeView, DeviceView, FleetView, PairingView, PeerStatus, QampGrantView } from "@invincible/core";
+import type { ConnectInfoResponse } from "@invincible/core/connect";
 import { isAbort } from "../api.ts";
+import { easyConnectSection, enabledProviderNames, hasEnabledSso } from "./connect-settings.ts";
 import { capacityBlock, computeBody, slotsTile } from "./fleet-compute.ts";
 import { encodeQr, qrPath } from "@invincible/core/qr";
 import { type Ctx, errorMessage, type View } from "../context.ts";
@@ -300,6 +302,9 @@ export function openInvite(ctx: Ctx, initialKind: "client" | "node" = "client"):
     return;
   }
   let kind = initialKind;
+  let pairTab: "invite" | "quick" = "invite";
+  let connectInfo: ConnectInfoResponse | null = null;
+  let showingInvite = false;
   let access: "owner" | "limited" | "custom" = "owner";
   const chosen = new Set<AnyScope>(["chat", "mind:read"]);
   const body = h("div", { class: "stack loose" });
@@ -307,10 +312,13 @@ export function openInvite(ctx: Ctx, initialKind: "client" | "node" = "client"):
 
   const sheet = openSheet({ title: sheetTitle(), description: "Invites work once and expire in ten minutes.", body });
   const titleEl = sheet.el.querySelector("h2");
+  const descEl = sheet.el.querySelector(".sheet-head .sub");
   const pending = h("div", { class: "stack", "aria-live": "polite" });
   const note = h("div");
   let inviteScope: Scope | null = null;
   let outcome: { name: string; result: "approved" | "rejected" } | null = null;
+
+  const canQuickConnect = () => kind === "client" && hasEnabledSso(connectInfo) && Boolean(connectInfo?.connectUrl);
 
   function scopesFor(): AnyScope[] | undefined {
     if (kind !== "client" || access === "owner") return undefined;
@@ -318,9 +326,65 @@ export function openInvite(ctx: Ctx, initialKind: "client" | "node" = "client"):
     return [...chosen];
   }
 
+  function renderQuickConnect(): void {
+    inviteScope?.dispose();
+    const info = connectInfo!;
+    const providers = enabledProviderNames(info).join(", ");
+    if (titleEl) titleEl.textContent = sheetTitle();
+    if (descEl) descEl.textContent = "Scan or copy this link to sign in with SSO.";
+    const tabControl = segmented(
+      [
+        { value: "invite", label: "One-time invite", icon: "key" },
+        { value: "quick", label: "Quick Connect", icon: "link" },
+      ],
+      pairTab,
+      (value) => {
+        pairTab = value as "invite" | "quick";
+        if (pairTab === "quick") renderQuickConnect();
+        else chooser();
+      },
+      { label: "Pairing method", block: true },
+    );
+    replace(
+      body,
+      tabControl.el,
+      h(
+        "div",
+        { class: "stack tight" },
+        h("div", { class: "label" }, "Scan this on your phone or tablet to sign in"),
+        inviteQr(info.connectUrl!),
+        copyField(info.connectUrl!, "Copy Quick Connect link"),
+        info.publicOrigin ? copyField(`inv connect ${info.publicOrigin}`, "Copy CLI command") : null,
+      ),
+      callout(
+        "info",
+        `Enabled SSO providers: ${providers}. Each device generates its own hardware-backed key and alerts all your devices when it joins. Adding a full machine still requires a one-time terminal invite.`,
+        { icon: "shield-check" },
+      ),
+      h("div", { class: "row between" }, button("Add a machine", { variant: "ghost", icon: "server", onClick: () => { kind = "node"; pairTab = "invite"; chooser(); } }), button("Done", { onClick: () => sheet.close() })),
+    );
+  }
+
   function chooser(): void {
+    showingInvite = false;
     inviteScope?.dispose();
     if (titleEl) titleEl.textContent = sheetTitle();
+    if (descEl) descEl.textContent = "Invites work once and expire in ten minutes.";
+    const tabControl = canQuickConnect()
+      ? segmented(
+          [
+            { value: "invite", label: "One-time invite", icon: "key" },
+            { value: "quick", label: "Quick Connect", icon: "link" },
+          ],
+          pairTab,
+          (value) => {
+            pairTab = value as "invite" | "quick";
+            if (pairTab === "quick") renderQuickConnect();
+            else chooser();
+          },
+          { label: "Pairing method", block: true },
+        )
+      : null;
     const kindControl = segmented(
       [
         { value: "client", label: "Phone or browser", icon: "phone" },
@@ -329,6 +393,7 @@ export function openInvite(ctx: Ctx, initialKind: "client" | "node" = "client"):
       kind,
       (value) => {
         kind = value as "client" | "node";
+        if (kind === "node") pairTab = "invite";
         chooser();
       },
       { label: "What are you adding?", block: true },
@@ -360,6 +425,7 @@ export function openInvite(ctx: Ctx, initialKind: "client" | "node" = "client"):
     replace(note);
     replace(
       body,
+      tabControl ? tabControl.el : null,
       kindControl.el,
       kind === "client"
         ? h("div", { class: "stack tight" }, h("div", { class: "label" }, "What may it do?"), accessControl.el, custom, h("p", { class: "tiny subtle" }, "Least privilege is wise for phones you carry. You can always pair again with more."))
@@ -385,6 +451,7 @@ export function openInvite(ctx: Ctx, initialKind: "client" | "node" = "client"):
   }
 
   function showInvite(invite: InviteResponse, scopes: AnyScope[] | undefined): void {
+    showingInvite = true;
     inviteScope?.dispose();
     inviteScope = sheet.scope.child();
     const ring = h("span", { class: "ring", "aria-hidden": "true" });
@@ -398,8 +465,26 @@ export function openInvite(ctx: Ctx, initialKind: "client" | "node" = "client"):
     tick();
     inviteScope.interval(tick, 1000);
     const value = kind === "client" ? (invite.url ?? invite.invite) : `invincible join ${invite.invite}`;
+    const tabControl = canQuickConnect()
+      ? segmented(
+          [
+            { value: "invite", label: "One-time invite", icon: "key" },
+            { value: "quick", label: "Quick Connect", icon: "link" },
+          ],
+          "invite",
+          (val) => {
+            if (val === "quick") {
+              pairTab = "quick";
+              showingInvite = false;
+              renderQuickConnect();
+            }
+          },
+          { label: "Pairing method", block: true },
+        )
+      : null;
     replace(
       body,
+      tabControl ? tabControl.el : null,
       h(
         "div",
         { class: "stack tight" },
@@ -444,6 +529,15 @@ export function openInvite(ctx: Ctx, initialKind: "client" | "node" = "client"):
   }
 
   chooser();
+  // Quietly check whether Quick Connect (SSO) is enabled: zero extra chrome for invite-only fleets.
+  void ctx.api
+    .get<ConnectInfoResponse>("/api/connect/info", sheet.scope.signal)
+    .then((info) => {
+      if (sheet.scope.disposed) return;
+      connectInfo = info;
+      if (canQuickConnect() && !showingInvite && pairTab === "invite") chooser();
+    })
+    .catch(() => {});
 }
 
 function placementPlayground(ctx: Ctx, scope: Scope): HTMLElement {
@@ -704,8 +798,8 @@ export const fleetView: View = (root, ctx, { scope, opts }) => {
         admin ? [button("Add a machine", { icon: "server", onClick: () => openInvite(ctx, "node") }), button("Pair a device", { variant: "primary", icon: "plus", onClick: () => openInvite(ctx, "client") })] : null,
       ),
       errorBox,
-      // Shown whole once the fleet, its compute and its agents have answered: a node's card grows by its capacity.
-      pageBody(stats, section("Nodes", {}, nodesBox), computeSection, section("Phones and browsers", {}, clientsBox), revokedBox, agentsSection(ctx, scope), section("Placement", {}, placementPlayground(ctx, scope))),
+      // Shown whole once the fleet, its compute, its agents and Easy Connect have answered: a node's card grows by its capacity.
+      pageBody(stats, section("Nodes", {}, nodesBox), computeSection, section("Phones and browsers", {}, clientsBox), revokedBox, easyConnectSection(ctx, scope), agentsSection(ctx, scope), section("Placement", {}, placementPlayground(ctx, scope))),
     ),
   );
 

@@ -8,16 +8,16 @@ import { placeOf, readShowing, SHOWING_QUESTION, SHOWING_WAIT_MS, showsEveryPush
  * The page itself comes from the network first (it carries all the CSS), the
  * cached copy only when the network is slow or gone. Other shell assets are served
  * from cache and refreshed in the background (stale-while-revalidate).
- * Anything under /api, /link or /gw is never cached: those are signed,
- * live requests and always go to the network. The pairing bundle (/pair.js)
+ * Anything under /api, /link, /gw, /connect or /oauth is never cached: those are signed
+ * or live sign-in requests and always go straight to the network. The pairing bundle (/pair.js)
  * is not cached either: pairing needs the network anyway. (The agents are orbs,
  * drawn by the app itself: there are no pictures of them to keep.)
  */
 
-const VERSION = "invincible-shell-v10";
+const VERSION = "invincible-shell-v11";
 // (Not the SVG icons: the app never shows them, a browser fetches its favicon itself, and the installer its icons.)
 const SHELL = ["/", "/app.js", "/boot.js", "/manifest.webmanifest", "/icon-192.png", "/apple-touch-icon.png", "/fonts/geist.woff2"];
-const NEVER_CACHE = ["/api/", "/link/", "/gw/"];
+const NEVER_CACHE = ["/api/", "/link/", "/gw/", "/connect/", "/oauth/"];
 
 interface ExtendableEventLike extends Event {
   waitUntil(promise: Promise<unknown>): void;
