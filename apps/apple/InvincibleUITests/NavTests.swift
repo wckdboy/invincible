@@ -198,6 +198,23 @@ final class NavTests: XCTestCase {
         shown(app, "task.screen")
     }
 
+    /// A chat's link (a notification's, `invincible://chat/<id>`) opens that chat, its last words on screen, on an iPhone
+    /// and an iPad alike: never "This chat couldn't be read" (29 November 2026: following the link let go of it first,
+    /// which cancelled the chat's own read, a CancellationError).
+    @MainActor
+    func testALinkToAChatOpensIt() throws {
+        let node = try DevNode.named()
+        // One of the long chats --heavy keeps: 25 exchanges, the last of yours "SEED 25: where are we with … (25 of 25)".
+        let chat = try XCTUnwrap(try node.seeded().long.first, "The dev node kept no long chat")
+        let app = try opened()
+        app.open(try XCTUnwrap(URL(string: "invincible://chat/\(chat)")))
+        shown(app, "chat.screen")
+        let last = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "(25 of 25)")).firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 15), "The chat's link opened no chat with its last words")
+        let unread = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "This chat couldn't be read")).firstMatch
+        XCTAssertFalse(unread.exists, "The chat's link said it couldn't be read: \(unread.label)")
+    }
+
     /// Back from an agent's chat to Home by the screen's left edge, as a thumb goes back, and by its back button.
     @MainActor
     func testAnAgentsChatGoesBackByTheEdgeAndByItsButton() throws {

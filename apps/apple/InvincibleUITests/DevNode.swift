@@ -85,6 +85,15 @@ struct DevNode {
     /// The dev node's clock, ms.
     func now() throws -> Double { try requests(since: 4e15).now }
 
+    /// The kept chats --heavy made as it began (GET /__dev/chats): three long ones of 25 exchanges, and the one whose answer
+    /// shows what an answer can hold (code, a table, a chart, a page, choices).
+    struct Seeded: Decodable {
+        let long: [String]
+        let shown: String?
+    }
+
+    func seeded() throws -> Seeded { try JSONDecoder().decode(Seeded.self, from: fetch("chats")) }
+
     /// The dev node's own event loop since `since` (its clock, ms): each tick over 1 s late, each minute's worst, and the
     /// worst of the minute it is in now (GET /__dev/lag).
     struct Lag: Decodable {
