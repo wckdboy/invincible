@@ -488,7 +488,7 @@ private fun Who(lead: Lead, text: String) {
  * Allow once (a delete asks once more), Deny, and More: the whole card, with the request itself.
  */
 @Composable
-internal fun AskItem(a: Json, row: Work.Row?, who: String, decide: (Boolean) -> Unit, more: () -> Unit) {
+internal fun AskItem(a: Json, row: Work.Row?, who: String, decide: (Boolean) -> Unit, more: () -> Unit, lead: Boolean = true) {
     val brand = LocalBrand.current
     val kind = a["class"].string
     var confirming by remember { mutableStateOf(false) }
@@ -503,7 +503,7 @@ internal fun AskItem(a: Json, row: Work.Row?, who: String, decide: (Boolean) -> 
             color = if (warn != null) brand.needs else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalAlignment = Alignment.CenterVertically) {
-            ActionButton(if (kind == "delete") "Allow delete…" else "Allow once", { if (kind == "delete") confirming = true else decide(true) })
+            ActionButton(if (kind == "delete") "Allow delete…" else "Allow once", { if (kind == "delete") confirming = true else decide(true) }, primary = lead)
             ActionButton("Deny", { decide(false) }, primary = false)
             TextButton(onClick = more) { Text("More", style = Type.word.copy(fontSize = 14.sp)) }
         }

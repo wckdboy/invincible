@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -219,16 +220,18 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                     facts(task, table.tasks).takeIf { it.isNotEmpty() }?.let { f -> item(key = "facts") { Text(f, style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
                     problem?.let { p -> item(key = "problem") { Problem(p) } }
                     item(key = "work") { WorkDone(task, name, trail.entries, trailRead, table.tasks) }
-                    items(asks, key = { "a:${it["id"].string}" }) { a ->
+                    // (One answer in the ink on the page, as the web's onePrimary: of the decisions it holds, the first; the
+                    // rest outlined, the next taking the ink as the first is answered and goes.)
+                    itemsIndexed(asks, key = { _, a -> "a:${a["id"].string}" }) { i, a ->
                         Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).border(BorderStroke(1.dp, LocalBrand.current.needs.copy(alpha = 0.45f)), MaterialTheme.shapes.large)) {
-                            AskItem(a, null, name, decide = { approve -> scope.launch { runCatching { app.decide(a["id"].string!!, approve) } } }, more = { nav.go("inbox") })
+                            AskItem(a, null, name, decide = { approve -> scope.launch { runCatching { app.decide(a["id"].string!!, approve) } } }, more = { nav.go("inbox") }, lead = i == 0)
                         }
                     }
-                    item(key = "asks") { InPlace(app, task, name, give = { giving = true }) }
+                    item(key = "asks") { InPlace(app, task, name, give = { giving = true }, lead = asks.isEmpty()) }
                     // (An agent's bare "Verified." would say the verdict twice beside its proof, in its own voice: left out.)
                     TaskWords.saidBesideProof(TaskWords.end(task)?.said)?.let { said -> item(key = "said") { Said(task, name, agent?.avatar, said) } }
                     if (task.status == "done" || task.status == "failed") item(key = "proof") {
-                        ProofCard(app, task, name, proof, read = trail.entries.isNotEmpty(), changes, prices, ship = { shipping = true }, again = { giving = true })
+                        ProofCard(app, task, name, proof, read = trail.entries.isNotEmpty(), changes, prices, ship = { shipping = true }, again = { giving = true }, lead = asks.isEmpty())
                     }
                     items(conversation(room, task), key = { "m:${it["id"].string ?: it["createdAt"].long}" }) { m -> Message(m, snapshot.agents) }
                     item(key = "end") { Spacer(Modifier.size(Space.s2)) }
@@ -501,9 +504,10 @@ private fun StepLine(g: Steps.Group) {
     }
 }
 
-/** What only you can move on in place: a proposal to approve, work cut short to resume, stopped work, queued work. */
+/** What only you can move on in place: a proposal to approve, work cut short to resume, stopped work, queued work. [lead]:
+ * whether its first answer may take the ink (not where an ask above holds it). */
 @Composable
-private fun InPlace(app: AppModel, task: TeamTask, name: String, give: () -> Unit) {
+private fun InPlace(app: AppModel, task: TeamTask, name: String, give: () -> Unit, lead: Boolean = true) {
     val scope = rememberCoroutineScope()
     val brand = LocalBrand.current
     @Composable
@@ -518,11 +522,11 @@ private fun InPlace(app: AppModel, task: TeamTask, name: String, give: () -> Uni
     }
     when (task.status) {
         "proposed" -> callout("${task.proposedBy?.let { if (it == "primary") Primary.name else it } ?: name} proposes this. Nothing runs until you approve it.", brand.needs) {
-            ActionButton("Approve", { scope.launch { control(app, task.id, "approve") } })
+            ActionButton("Approve", { scope.launch { control(app, task.id, "approve") } }, primary = lead)
             ActionButton("Decline", { scope.launch { control(app, task.id, "stop") } }, primary = false)
         }
         "interrupted" -> callout("The node was cut off while this ran. Look at what it did, then resume it, or give it again.", brand.needs) {
-            ActionButton("Resume", { scope.launch { control(app, task.id, "resume") } })
+            ActionButton("Resume", { scope.launch { control(app, task.id, "resume") } }, primary = lead)
             ActionButton("Give again…", give, primary = false)
         }
         "stopped" -> callout("Stopped before it was done.", MaterialTheme.colorScheme.onSurfaceVariant) {
@@ -553,7 +557,7 @@ private fun Said(task: TeamTask, name: String, avatar: Json?, said: String) {
  * red only where it failed. [read]: its trail is read, so its verdict is from the trail, else from its record.
  */
 @Composable
-private fun ProofCard(app: AppModel, task: TeamTask, name: String, proof: Steps.Proof, read: Boolean, changes: Json?, prices: Map<String, sh.invincible.bot.core.Price>?, ship: () -> Unit, again: () -> Unit) {
+private fun ProofCard(app: AppModel, task: TeamTask, name: String, proof: Steps.Proof, read: Boolean, changes: Json?, prices: Map<String, sh.invincible.bot.core.Price>?, ship: () -> Unit, again: () -> Unit, lead: Boolean = true) {
     val brand = LocalBrand.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -666,10 +670,10 @@ private fun ProofCard(app: AppModel, task: TeamTask, name: String, proof: Steps.
         val shipped = task.shipped
         if (actions.isNotEmpty() || shipped != null || verified) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
-                if ("ship" in actions) ActionButton("Ship it…", ship, icon = ExternalIcon)
+                if ("ship" in actions) ActionButton("Ship it…", ship, primary = lead, icon = ExternalIcon)
                 if ("resume" in actions) ActionButton("Resume", { scope.launch { control(app, task.id, "resume") } }, primary = false)
                 // Verified work with nothing to ship (no repository, or shipped already) can still be given again, revised.
-                if ("again" in actions || verified) ActionButton("Give again…", again, primary = !verified, icon = RetryIcon)
+                if ("again" in actions || verified) ActionButton("Give again…", again, primary = !verified && lead, icon = RetryIcon)
                 val line = Ship.line(shipped)
                 if (line?.url != null) {
                     TextButton(onClick = { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(line.url))) }, modifier = Modifier.heightIn(min = Space.touch)) {

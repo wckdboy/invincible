@@ -237,8 +237,9 @@ fun rememberFullSheet(): androidx.compose.material3.SheetState =
 
 /**
  * An answer on a card (Approve, Allow once, Give again…): one tap. A filled one for the answer it leads with, an outlined
- * one in a hairline for the others. Drawn 36 dp tall and quiet, as the web's small buttons are; Material keeps its touch
- * target 48 dp all the same.
+ * one in a hairline for the others; and of the decisions a page holds, only the first leads in the ink, as the web's
+ * onePrimary has it (its caller says which: [primary] false for the rest). Drawn 36 dp tall and quiet, as the web's small
+ * buttons are; Material keeps its touch target 48 dp all the same.
  */
 @Composable
 fun ActionButton(text: String, onClick: () -> Unit, primary: Boolean = true, enabled: Boolean = true, icon: ImageVector? = null) {
