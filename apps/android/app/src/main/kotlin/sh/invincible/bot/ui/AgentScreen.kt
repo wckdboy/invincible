@@ -57,6 +57,7 @@ import sh.invincible.bot.core.ChatList
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.AgentState
 import sh.invincible.bot.core.NodeError
+import sh.invincible.bot.core.ResultWords
 import sh.invincible.bot.core.Roster
 import sh.invincible.bot.core.Steps
 import sh.invincible.bot.core.TeamTask
@@ -356,18 +357,47 @@ private fun TaskCard(app: AppModel, t: Json, openTask: (String) -> Unit) {
     val title = t["title"].string ?: ""
     val brand = LocalBrand.current
     if (status != "proposed") {
-        Row(
+        // Ended tasks lead with the result headline (DESIGN.md: 13 sp medium, detail at two lines at most) inside the
+        // same flat borderless row; in-hand tasks stay one compact line.
+        val result = remember(t) {
+            if (status != "done" && status != "failed") null
+            else TaskWords.saidBesideProof(TaskWords.end(TeamTask.of(t))?.said)?.let(ResultWords::of)
+        }
+        Column(
             Modifier
                 .fillMaxWidth()
                 .clickable { t["id"].string?.let(openTask) }
                 .semantics(mergeDescendants = true) { role = Role.Button }
                 .heightIn(min = Space.touch)
-                .padding(horizontal = Space.margin, vertical = Space.s1),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.s2),
+                .padding(horizontal = Space.margin, vertical = Space.s2),
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
         ) {
-            Text(title, style = Type.body, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            Text(TaskWords.word(status), style = Type.meta, color = brand.quiet)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s2),
+            ) {
+                Text(title, style = Type.body, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(TaskWords.word(status), style = Type.meta, color = if (status == "failed") brand.danger else brand.quiet)
+            }
+            result?.headline?.let { headline ->
+                Text(
+                    headline,
+                    style = Type.meta.copy(fontWeight = FontWeight.Medium),
+                    color = brand.ink,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                result.detail?.let { detail ->
+                    Text(
+                        detail,
+                        style = Type.meta,
+                        color = brand.quiet,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
         return
     }

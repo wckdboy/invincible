@@ -67,11 +67,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
+import sh.invincible.bot.core.ResultWords
 import sh.invincible.bot.core.Roster
 import sh.invincible.bot.core.Steps
 import sh.invincible.bot.core.TaskWords
@@ -556,15 +558,52 @@ private fun InPlace(app: AppModel, task: TeamTask, name: String, give: () -> Uni
     }
 }
 
-/** What the agent said of its work: its own words, never the proof. */
+/**
+ * What the agent said of its work (DESIGN.md "The result headline", core/ResultWords.kt): its first sentence as a calm
+ * 18 sp headline, its second sentence a muted detail line, and the rest folded behind More; as plain Markdown where it
+ * opens with no sentence to lead with.
+ */
 @Composable
 private fun Said(task: TeamTask, name: String, avatar: Json?, said: String) {
+    val brand = LocalBrand.current
+    val result = remember(said) { ResultWords.of(said) }
+    var expanded by rememberSaveable(task.id) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(Space.s1), modifier = Modifier.semantics(mergeDescendants = false) { contentDescription = "What $name said" }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AgentMarkView(task.assignee, avatar, 16.dp)
             Text(buildAnnotatedString { withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(name) }; append(" said") }, style = Type.meta)
         }
-        Markdown(said)
+        val headline = result.headline
+        if (headline == null) {
+            Markdown(said)
+        } else {
+            Text(
+                headline,
+                style = Type.title.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.22).sp),
+                color = brand.ink,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            result.detail?.let { detail ->
+                Text(detail, style = Type.body, color = brand.quiet)
+            }
+            result.rest?.let { rest ->
+                Row(
+                    Modifier
+                        .heightIn(min = 44.dp)
+                        .clickable { expanded = !expanded }
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            stateDescription = if (expanded) "Expanded" else "Collapsed"
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("More", style = Type.meta, color = brand.quiet)
+                    Icon(ChevronIcon, null, Modifier.size(14.dp).rotate(if (expanded) 90f else 0f), tint = brand.quiet)
+                }
+                if (expanded) Markdown(rest)
+            }
+        }
     }
 }
 
