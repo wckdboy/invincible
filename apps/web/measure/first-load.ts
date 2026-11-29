@@ -1373,6 +1373,9 @@ try {
   for (const group of ["projects", "accounts", "environments", "keys", "providers", "permissions", "notifications", "appearance", "device", "about"]) {
     if (ONLY?.includes(`settings-${group}`)) shiftPlaces.push({ name: `settings-${group}`, hash: `#/settings/${group}` });
   }
+  // A chat in a project, its own branch and pull request in its bar and its thread marked on the desk (the projects
+  // page's polish, 29 November 2026): watched when --places names it.
+  if (projectChat && ONLY?.includes("project-chat")) shiftPlaces.push({ name: "project-chat", hash: `#/chat?c=${projectChat}` });
   interface Shifted {
     /** The place's score on each load. */
     scores: number[];
@@ -1499,7 +1502,13 @@ try {
             },
           ]
         : []),
-      ...(projectChat ? [{ name: "project-chat", hash: `#/chat?c=${projectChat}`, wait: ".turn.assistant" }] : []),
+      ...(projectChat
+        ? [
+            { name: "project-chat", hash: `#/chat?c=${projectChat}`, wait: ".turn.assistant" },
+            // (Its branch pressed: its worktree said under the bar.)
+            { name: "project-chat-worktree", hash: `#/chat?c=${projectChat}`, steps: [press("invincible/k3j9x2mq7wte")], wait: ".chat-sub-details:not([hidden])" },
+          ]
+        : []),
       // The agents as a list (this device's choice).
       { name: "agents-list", hash: "#/team", prefs: { "invincible:agents-view": "list" } },
       { name: "primary", hash: `#/chat?c=${conversation}`, wait: ".turn.assistant" },
