@@ -12,7 +12,7 @@ import { orbMoodOfState } from "../lib/orb-motion.ts";
 import { agentOfCaller } from "../lib/roster.ts";
 import { costWords, factsOfProof, factsOfRecord, type GateRow, judgedWith, liveStep, type Proof, proofOf, proofSeal, saidBesideProof, type StepGroup, stepGroups, summaryWords, verdictOf, workedLine, workSummary } from "../lib/steps.ts";
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../lib/steer.ts";
-import { handedFrom, sensitiveLine, steppedLine, taskActions, taskEnd } from "../lib/task-card.ts";
+import { handedFrom, sensitiveLine, shippedLine, steppedLine, taskActions, taskEnd } from "../lib/task-card.ts";
 import { shipOffered } from "../lib/ship.ts";
 import { teamSpeaker } from "../lib/team.ts";
 import { changesLine, hunksOf, type ThreadChips, threadChips } from "../lib/threads.ts";
@@ -649,7 +649,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
             ),
             // Verified work with nothing to ship (no repository, or shipped already) can still be given again, revised.
             verified && !actions.includes("again") && canAct ? button("Give again…", { size: "sm", icon: "retry", onClick: () => room && giveTask(ctx, room, giveAgain(task)) }) : null,
-            task.shipped ? h("a", { class: "btn ghost sm", href: task.shipped.url, target: "_blank", rel: "noopener noreferrer" }, icon("external", { size: 14 }), task.shipped.pr ? `Pull request #${task.shipped.pr}` : "Its pull request") : null,
+            task.shipped ? h("a", { class: "btn ghost sm", href: task.shipped.url, target: "_blank", rel: "noopener noreferrer" }, icon("external", { size: 14 }), shippedLine(task)!.text) : null,
           )
         : null,
     );
@@ -779,7 +779,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     const kv = (iconName: IconName | HTMLElement, value: Child, end: Child = null, label?: string) =>
       h("div", { class: "td-row", "aria-label": label ?? null }, h("span", { class: "td-icon", "aria-hidden": "true" }, typeof iconName === "string" ? icon(iconName, { size: 14 }) : iconName), h("span", { class: "td-value ellipsis" }, value), end ? h("span", { class: "td-end" }, end) : null);
     const reviewerWords = { passed: "passed it", "sent back": "sent it back", reading: "is reading it", waits: "waits for the gates", none: "not reached" }[proof.reviewer];
-    const shipWords = task.shipped ? (task.shipped.pr ? `Pull request #${task.shipped.pr}` : "Shipped") : task.status === "done" && task.verified && task.changes && !task.fix ? "Ready to ship" : task.fix ? `Onto ${task.fix.branch} when verified` : task.changes || n.agent?.repository ? "Ship it when verified" : "Nothing to ship: no repository";
+    const shipWords = task.shipped ? (task.shipped.pull === false ? "Sent: its branch" : task.shipped.pr ? `Pull request #${task.shipped.pr}` : "Shipped") : task.status === "done" && task.verified && task.changes && !task.fix ? "Ready to ship" : task.fix ? `Onto ${task.fix.branch} when verified` : task.changes || n.agent?.repository ? "Ship it when verified" : "Nothing to ship: no repository";
     return [
       h(
         "div",

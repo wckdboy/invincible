@@ -119,7 +119,8 @@ export function threadChips(task: Pick<TeamTask, "shipped" | "fix" | "changes">,
   const failed = verdict?.verdict === "failed" || verdict?.verdict === "rejected" || verdict?.verdict === "gave-up";
   const from = task.changes?.base ?? base;
   const fix = task.fix;
-  const shipped = task.shipped?.pr ? { number: task.shipped.pr, url: task.shipped.url } : null;
+  // (A pull request's chip only where one was opened: a ship sent without one has its branch's address.)
+  const shipped = task.shipped?.pr && task.shipped.pull !== false ? { number: task.shipped.pr, url: task.shipped.url } : null;
   return {
     verdict: verdict ? { word: verdict.word, tone: verdict.verdict === "proven" ? "ok" : failed ? "failed" : "neutral", proven: verdict.verdict === "proven" } : null,
     branch: fix ? { text: fix.branch, title: `On ${fix.branch}` } : from ? { text: `from ${from.slice(0, 8)}`, title: `Its work began from ${from}` } : null,

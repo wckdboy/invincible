@@ -32431,6 +32431,55 @@
         "message": "not shipped: the connector's key was refused",
         "said": "Not opened: not shipped: the connector's key was refused"
       }
+    ],
+    "marks": [
+      {
+        "shipped": null,
+        "line": null,
+        "offered": true
+      },
+      {
+        "shipped": {
+          "url": "https://github.com/example/app/pull/3",
+          "pr": 3
+        },
+        "line": {
+          "text": "Pull request #3",
+          "url": "https://github.com/example/app/pull/3"
+        },
+        "offered": false
+      },
+      {
+        "shipped": {
+          "url": "https://github.com/example/app/pull/7",
+          "pr": 7,
+          "pull": true,
+          "at": 1800000000000,
+          "by": "you",
+          "device": "dev_phone",
+          "receipt": "pull request #7: https://github.com/example/app/pull/7"
+        },
+        "line": {
+          "text": "Pull request #7",
+          "url": "https://github.com/example/app/pull/7"
+        },
+        "offered": false
+      },
+      {
+        "shipped": {
+          "url": "https://github.com/example/app/tree/invincible/units-a1b2c3d4",
+          "pr": null,
+          "pull": false,
+          "at": 1800000000000,
+          "by": "primary",
+          "receipt": "pushed invincible/units-a1b2c3d4"
+        },
+        "line": {
+          "text": "Sent: its branch",
+          "url": "https://github.com/example/app/tree/invincible/units-a1b2c3d4"
+        },
+        "offered": false
+      }
     ]
   },
   "highlights": [

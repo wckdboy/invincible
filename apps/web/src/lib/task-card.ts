@@ -158,6 +158,11 @@ export const sensitiveLine = (task: Pick<TeamTask, "models">): string | null => 
 export const keptChanges = (task: Pick<TeamTask, "changes">): { text: string; artifact: string } | null =>
   task.changes ? { text: `${task.changes.files} file${task.changes.files === 1 ? "" : "s"} changed`, artifact: task.changes.artifact } : null;
 
-/** Its pull request, once you shipped it (null: not shipped from an app). */
+/**
+ * Where its work went, once a ship of it went (null: none did), from its mark (core's TeamTaskShipped): its pull request,
+ * or where none was named its branch, sent (`pull` false). A mark from before 29 November 2026 is a pull request's.
+ */
 export const shippedLine = (task: Pick<TeamTask, "shipped">): { text: string; url: string } | null =>
-  task.shipped ? { text: task.shipped.pr ? `Pull request #${task.shipped.pr}` : "Its pull request", url: task.shipped.url } : null;
+  task.shipped
+    ? { text: task.shipped.pull === false ? "Sent: its branch" : task.shipped.pr ? `Pull request #${task.shipped.pr}` : "Its pull request", url: task.shipped.url }
+    : null;

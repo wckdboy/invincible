@@ -1384,9 +1384,25 @@ const shipAnswers: ShipAnswer[] = [
   { receipt: "  ", url: null, pr: null },
   { asked: "act-1" },
 ];
+// A task's shipped mark in each shape a node keeps (core's TeamTaskShipped, the lead's word of 29 November 2026): none; one
+// from before (its address and number alone); a pull request's, marked; one sent with no pull request named (its branch's
+// address). What its line says, and whether Ship it is offered for verified, kept work so marked.
+const shipMarks: (core.TeamTask["shipped"] | null)[] = [
+  null,
+  { url: "https://github.com/example/app/pull/3", pr: 3 },
+  { url: "https://github.com/example/app/pull/7", pr: 7, pull: true, at: 1_800_000_000_000, by: "you", device: "dev_phone", receipt: "pull request #7: https://github.com/example/app/pull/7" },
+  { url: "https://github.com/example/app/tree/invincible/units-a1b2c3d4", pr: null, pull: false, at: 1_800_000_000_000, by: "primary", receipt: "pushed invincible/units-a1b2c3d4" },
+];
+// Verified, kept work: its changes as a node files them (core's TeamTaskChanges).
+const shipChanges: core.TeamTaskChanges = { artifact: "art_AAAAAAAAAAAAAAAAAAAAAA", files: 2, base: "0000000000000000000000000000000000000000" };
 const ship = {
   outcomes: shipAnswers.map((answer) => ({ answer, ...shipOutcome(answer) })),
   refused: ["not shipped: the connector's key was refused"].map((message) => ({ message, said: shipRefused(message) })),
+  marks: shipMarks.map((shipped) => ({
+    shipped,
+    line: shippedLine({ ...(shipped ? { shipped } : {}) }),
+    offered: taskActions({ status: "done", verified: true, changes: shipChanges, ...(shipped ? { shipped } : {}) }).includes("ship"),
+  })),
 };
 
 // ---- where a notice came from, in words (the PWA's lib/notices.ts) ----------------------------------------------------

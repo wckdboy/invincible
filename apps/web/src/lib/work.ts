@@ -370,7 +370,7 @@ function rowOf(task: TeamTask, f: RowFacts): RowState {
     verdict: verdict.verdict,
   });
   if (task.status === "done") {
-    const detail = task.shipped ? (task.shipped.pr ? `PR #${task.shipped.pr}` : "shipped") : task.changes ? `${task.changes.files} file${task.changes.files === 1 ? "" : "s"} kept` : "";
+    const detail = task.shipped ? (task.shipped.pull === false ? "sent" : task.shipped.pr ? `PR #${task.shipped.pr}` : "shipped") : task.changes ? `${task.changes.files} file${task.changes.files === 1 ? "" : "s"} kept` : "";
     return ended(task.verified ? "verified" : "resting", detail);
   }
   const why = firstLine(task.error);
