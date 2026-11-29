@@ -18,7 +18,7 @@ import { nodeTurns, onChatsChanged, startNewChat, unreadChats } from "./chat.ts"
 import { needsCount } from "./needs.ts";
 import { tableOf, tableSources } from "./roster.ts";
 import type { Sidebar } from "./sidebar.ts";
-import { askProjects, projectNames, refreshProjects, workNow, workSources } from "./work-rows.ts";
+import { askProjects, projectNames, projectsAnswered, refreshProjects, workNow, workSources } from "./work-rows.ts";
 import { openDirect } from "./team-forms.ts";
 import { editProject } from "./project-edit.ts";
 
@@ -136,9 +136,10 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   };
 
   let shown = "";
-  // Its rows are drawn first once your agent's chats and the team are both in hand (or a few seconds have gone by), all
-  // at once: drawn as each arrived, your agent's chats pushed what was under them down, on every place (the scorecard's
-  // web suite holds every place still, its sidebar included).
+  // Its rows are drawn first once your agent's chats, the team and your projects are all in hand (or a few seconds have
+  // gone by), all at once: drawn as each arrived, your agent's chats pushed what was under them down, and your projects'
+  // folders took their chats from your agent's and pushed the agents down, on every place (the scorecard's web suite holds
+  // every place still, its sidebar included; a hold on /api/projects moved the laptop's desk 90).
   let chatsRead = !ctx.can("chat");
   let settled = false;
   const settle = (): void => {
@@ -150,7 +151,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     const now = Date.now();
     const snapshot = ctx.live.team.value;
     if (!settled) {
-      if (!chatsRead || (ctx.can("chat") && !snapshot && !ctx.live.teamProblem.value)) return;
+      if (!chatsRead || (ctx.can("chat") && !snapshot && !ctx.live.teamProblem.value) || (ctx.can("mind:read") && !projectsAnswered.value)) return;
       settle();
     }
     const table = tableOf(ctx);
@@ -267,7 +268,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   stops.push(ctx.live.follow(["turns"], () => readChats(), null, 2000));
   // (The chat view says when a chat opens, starts, or is renamed or deleted: the list and the mark follow.)
   stops.push(onChatsChanged(() => (readChats(), mark())));
-  for (const source of [...tableSources(ctx), ...workSources(ctx), ctx.live.inboxLoaded, ctx.live.inboxCount, nodeTurns, unreadChats] as { subscribe(listener: () => void): () => void }[]) stops.push(source.subscribe(redraw));
+  for (const source of [...tableSources(ctx), ...workSources(ctx), ctx.live.inboxLoaded, ctx.live.inboxCount, nodeTurns, unreadChats, projectsAnswered] as { subscribe(listener: () => void): () => void }[]) stops.push(source.subscribe(redraw));
   if (ctx.can("mind:read")) {
     askProjects(ctx);
     // (Your projects in step with the node: one made, changed, pinned, archived or removed, on any device, moves the ledger.)

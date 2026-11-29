@@ -20,13 +20,25 @@ import { signal, type Signal } from "../ui/signal.ts";
 
 /** Your projects (GET /api/projects), for the names a project's rows go by: asked once a session, where this device may read. */
 export const projectNames: Signal<ProjectView[]> = signal<ProjectView[]>([]);
+/**
+ * Whether the node has answered for them yet, with them or a refusal: the desk draws its rows once it has, so a project's
+ * folder never takes its chats from your agent's and pushes the agents down as they arrive (a hold on /api/projects
+ * moved the laptop's desk 90).
+ */
+export const projectsAnswered: Signal<boolean> = signal(false);
 let askedProjects = false;
 export function askProjects(ctx: Ctx): void {
   if (askedProjects || !ctx.can("mind:read")) return;
   askedProjects = true;
   ctx.api.get<{ projects: ProjectView[] }>("/api/projects").then(
-    (answer) => projectNames.set(answer.projects),
-    () => void (askedProjects = false),
+    (answer) => {
+      projectNames.set(answer.projects);
+      projectsAnswered.set(true);
+    },
+    () => {
+      askedProjects = false;
+      projectsAnswered.set(true);
+    },
   );
 }
 
