@@ -1458,6 +1458,21 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
     expect((await callback(await stateOf(yours.res))).status).toBe(303);
   });
 
+  test("a source's limit is the same every minute: ten starts, not eleven, after a quiet minute", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "cloudflare", teamDomain: CF_TEAM, aud: [CF_AUD], allowedEmails: ["owner@example.test"], thisNode: CF_AUD }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    for (let minute = 0; minute < 3; minute++) {
+      let taken = 0;
+      for (let i = 0; i < 15; i++) if ((await h.startFlow(h.makeClient(), "cloudflare", { ip: "192.0.2.44" })).res.status === 200) taken++;
+      expect({ minute, taken }).toEqual({ minute, taken: 10 });
+      h.advance(61_000);
+    }
+  });
+
   test("INVINCIBLE_TRUSTED_PROXIES: addresses only, comma-separated; unset, none is believed", () => {
     expect(loadEnv({ INVINCIBLE_TRUSTED_PROXIES: "127.0.0.1, ::1" }).INVINCIBLE_TRUSTED_PROXIES).toEqual(["127.0.0.1", "::1"]);
     expect(loadEnv({}).INVINCIBLE_TRUSTED_PROXIES).toBeUndefined();

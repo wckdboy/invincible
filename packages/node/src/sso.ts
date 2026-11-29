@@ -280,7 +280,11 @@ class SlidingWindowLimiter {
     let list = byIp.get(ip);
     if (list) {
       while (list.length > 0 && list[0]! <= cutoff) list.shift();
-      if (list.length === 0) byIp.delete(ip);
+      // Emptied: gone from the map, and forgotten here too, or this request's stamp would go into a list no one reads.
+      if (list.length === 0) {
+        byIp.delete(ip);
+        list = undefined;
+      }
     }
     if (list && list.length >= limits.ip) {
       const retryAfterSec = Math.max(1, Math.ceil((list[0]! + RATE_WINDOW_MS - now) / 1000));
