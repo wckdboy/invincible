@@ -10,6 +10,8 @@ struct SignInTests {
 
     /// A node's answers, scripted, and what was sent to it.
     final class Node: ConnectTransport, @unchecked Sendable {
+        /// The address this device asked (the field's, or a link's).
+        var origin = URL(string: "https://keep.example.test")!
         var answers: [String: (Int, String)] = [:]
         private(set) var sent: [(method: String, path: String, body: Data?)] = []
         private let lock = NSLock()
@@ -34,6 +36,17 @@ struct SignInTests {
 
     private func started(_ node: Node, by proven: String? = nil, proof said: String? = nil) {
         node.answers["/connect/sso/start"] = (200, #"{"tx":"\#(tx)","authorizeUrl":"https://github.example.test/login/oauth/authorize?state=x","expiresAt":1797206700000,"node":"\#(proven ?? proof.node)","proof":"\#(said ?? proof.proof)"}"#)
+    }
+
+    /// The node's answer to an app's sign-in, from the node at `origin` (nil: one that doesn't say).
+    private func callback(ticket given: String? = nil, error: String? = nil, origin: String? = "https://keep.example.test") throws -> URL {
+        let said = given.map { "&ticket=\($0)" } ?? error.map { "&error=\($0)" } ?? ""
+        let at = origin.map { "&origin=\($0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")" } ?? ""
+        return try #require(URL(string: "invincible://sso-callback?tx=\(tx)\(said)\(at)"))
+    }
+
+    private let enrolled = { (device: String, node: String, proof: String) in
+        #"{"enrolled":true,"device":"\#(device)","name":"iPhone","scopes":["chat"],"awaiting":null,"fleet":"f","fleetName":null,"node":"\#(node)","nodeName":"keep","primaryName":"Invincible","proof":"\#(proof)"}"#
     }
 
     private func json(_ data: Data?) throws -> [String: JSONValue] {
@@ -91,7 +104,7 @@ struct SignInTests {
         let (signIn, key) = try signIn(node)
         let start = try await signIn.start(.github, name: "iPhone")
         node.answers["/connect/sso/finish"] = (200, #"{"enrolled":true,"device":"\#(signIn.signer.device)","name":"iPhone","scopes":["mind:read","chat"],"awaiting":{"scopes":["fleet:admin","vault:write","brain:write"],"code":"482 913","expiresAt":1797292800000},"fleet":"KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio","fleetName":"homelab","node":"\#(proof.node)","nodeName":"keep","primaryName":"Invincible","proof":"\#(proof.proof)"}"#)
-        let finished = try await signIn.finish(start, callback: #require(URL(string: "invincible://sso-callback?tx=\(tx)&ticket=\(ticket)")))
+        let finished = try await signIn.finish(start, callback: callback(ticket: ticket))
         #expect(finished.awaiting == SignIn.Awaiting(scopes: ["fleet:admin", "vault:write", "brain:write"], code: "482 913", expiresAt: 1_797_292_800_000))
         #expect(finished.nodeName == "keep" && finished.fleetName == "homelab" && finished.scopes == ["mind:read", "chat"])
         let sent = try json(node.sent.last?.body)
@@ -107,7 +120,7 @@ struct SignInTests {
         for (named, said) in [(proof.anotherNode, proof.proof), (proof.node, String(proof.proof.reversed()))] {
             node.answers["/connect/sso/finish"] = (200, #"{"enrolled":true,"device":"\#(signIn.signer.device)","name":"iPhone","scopes":["chat"],"awaiting":null,"fleet":"f","fleetName":null,"node":"\#(named)","nodeName":"keep","primaryName":"Invincible","proof":"\#(said)"}"#)
             do {
-                _ = try await signIn.finish(start, callback: #require(URL(string: "invincible://sso-callback?tx=\(tx)&ticket=\(ticket)")))
+                _ = try await signIn.finish(start, callback: callback(ticket: ticket))
                 Issue.record("an unproven finish was taken")
             } catch SignIn.Stop.unproven {}
         }
@@ -121,15 +134,73 @@ struct SignInTests {
         let sent = node.sent.count
         let other = "BAIDBAUGBwgJCgsMDQ4PEBESExQVFhcY"
         await #expect(throws: SignIn.Stop.refused("The sign-in came back for another sign-in than this one. Start again.")) {
-            _ = try await signIn.finish(start, callback: URL(string: "invincible://sso-callback?tx=\(other)&ticket=\(ticket)")!)
+            _ = try await signIn.finish(start, callback: URL(string: "invincible://sso-callback?tx=\(other)&ticket=\(ticket)&origin=https%3A%2F%2Fkeep.example.test")!)
         }
         await #expect(throws: SignIn.Stop.callback(.accessDenied)) {
-            _ = try await signIn.finish(start, callback: URL(string: "invincible://sso-callback?tx=\(tx)&error=access_denied")!)
+            _ = try await signIn.finish(start, callback: callback(error: "access_denied"))
         }
         await #expect(throws: SignIn.Stop.self) {
             _ = try await signIn.finish(start, callback: URL(string: "invincible://sso-callback?tx=\(tx)&ticket=\(ticket)&error=expired")!)
         }
         #expect(node.sent.count == sent)
+    }
+
+    // H1 of Easy Connect's review (29 November 2026): a relay at an address of its own, forwarding everything to your
+    // node, passes every proof the node gives (it is the node answering), and the device would be enrolled in your fleet
+    // at the relay's address. The node's answer names its own address, which the relay can't rewrite (your browser had it
+    // from the node itself): the sign-in is taken only where that is the address this device asked.
+    @Test func aSignInIsFinishedOnlyWhereItCameBackFromTheAddressThisDeviceAsked() async throws {
+        let node = Node()
+        started(node)
+        let (signIn, _) = try signIn(node)
+        let start = try await signIn.start(.github, name: "iPhone")
+        node.answers["/connect/sso/finish"] = (200, enrolled(signIn.signer.device, proof.node, proof.proof))
+        let sent = node.sent.count
+
+        // From another address than the one asked: refused in plain words, naming both, and nothing is sent on.
+        node.origin = URL(string: "https://keep-example.test")!
+        do {
+            _ = try await signIn.finish(start, callback: callback(ticket: ticket))
+            Issue.record("a sign-in that came back from another address was finished")
+        } catch let stop as SignIn.Stop {
+            let words = stop.errorDescription ?? ""
+            #expect(words.contains("keep.example.test") && words.contains("keep-example.test"), "\(words)")
+        }
+        // One that doesn't say where it came from is refused too: no node of this app's era sends one so (no downgrade).
+        node.origin = URL(string: "https://keep.example.test")!
+        do {
+            _ = try await signIn.finish(start, callback: callback(ticket: ticket, origin: nil))
+            Issue.record("a sign-in that didn't say which address it came from was finished")
+        } catch let stop as SignIn.Stop {
+            #expect(stop.errorDescription?.contains("didn't say which address") == true, "\(stop)")
+        }
+        #expect(node.sent.count == sent)
+
+        // The same address, however it is written: case, a default port, a final dot; a node on this machine at 127.0.0.1.
+        for (asked, said) in [
+            ("https://keep.example.test", "https://keep.example.test"),
+            ("https://keep.example.test", "HTTPS://Keep.Example.Test:443/"),
+            ("https://keep.example.test", "https://keep.example.test."),
+            ("https://keep.example.test.", "https://keep.example.test"),
+            ("https://keep.example.test:8443", "https://keep.example.test:08443"),
+            ("http://127.0.0.1:7777", "http://localhost:7777"),
+        ] {
+            node.origin = try #require(URL(string: asked))
+            let finished = try await signIn.finish(start, callback: callback(ticket: ticket, origin: said))
+            #expect(finished.node == proof.node, "\(asked) \(said)")
+        }
+        // Another port, scheme or name is another address.
+        for (asked, said) in [
+            ("https://keep.example.test", "https://keep.example.test:8443"),
+            ("http://127.0.0.1:7777", "http://127.0.0.1:7778"),
+            ("http://127.0.0.1:7777", "https://127.0.0.1:7777"),
+            ("https://keep.example.test", "https://evil.keep.example.test"),
+        ] {
+            node.origin = try #require(URL(string: asked))
+            await #expect(throws: SignIn.Stop.self, "\(asked) \(said)") {
+                _ = try await signIn.finish(start, callback: callback(ticket: ticket, origin: said))
+            }
+        }
     }
 
     @Test func theNodesRefusalsAreSaidInPlainWords() {

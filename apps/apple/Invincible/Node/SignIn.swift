@@ -3,6 +3,8 @@ import Foundation
 /// The node's unauthenticated `/connect/` routes. Nothing about them is signed in a header: the device signs inside the
 /// bodies (Connect's signing inputs). Nothing answering throws `SignIn.Stop.unreachable`.
 protocol ConnectTransport: Sendable {
+    /// The address asked: a sign-in's answer is taken only where the node's own address in it is this one.
+    var origin: URL { get }
     func send(_ method: String, _ path: String, body: Data?, timeout: TimeInterval) async throws -> (status: Int, body: Data)
 }
 
@@ -132,11 +134,22 @@ struct SignIn: Sendable {
         return Started(tx: answer.tx, authorize: authorize, node: answer.node, verifier: verifier, provider: provider)
     }
 
-    /// Finishes `started` with the node's answer (`invincible://sso-callback?tx=…&ticket=…`): signed for the node the start
-    /// proved, with the verifier, and taken only if that same node proves itself again.
+    /// Finishes `started` with the node's answer (`invincible://sso-callback?tx=…&ticket=…&origin=…`): only where it came
+    /// back from the address this device asked, signed for the node the start proved, with the verifier, and taken only if
+    /// that same node proves itself again.
     func finish(_ started: Started, callback: URL) async throws -> Finished {
-        guard case .ssoCallback(let tx, let ticket, let error, _)? = ConnectLink.parse(callback.absoluteString), JS.same(tx, started.tx) else {
+        guard case .ssoCallback(let tx, let ticket, let error, let origin)? = ConnectLink.parse(callback.absoluteString), JS.same(tx, started.tx) else {
             throw Stop.refused("The sign-in came back for another sign-in than this one. Start again.")
+        }
+        // The node's own address, which its page wrote and your browser had from the node itself: a relay at the address
+        // this device asked, forwarding to your node, can't rewrite it (docs/SECURITY.md, "a relay"). Nothing is sent on
+        // unless it is that address, and never for an answer that names none.
+        let asked = Connect.place(transport.origin)
+        guard let origin, let said = URL(string: origin) else {
+            throw Stop.refused("Your node's answer didn't say which address it came from, so this app can't tell it came from \(asked). Nothing was connected. Update your node, or use an invite.")
+        }
+        guard Self.samePlace(origin, transport.origin) else {
+            throw Stop.refused("This sign-in came back from \(Connect.place(said)), but this app asked \(asked). Something at \(asked) may be passing your node's answers on, so nothing was connected. Use your node's own address.")
         }
         if let error { throw Stop.callback(error) }
         guard let ticket else { throw Stop.callback(.invalidState) }
@@ -155,6 +168,28 @@ struct SignIn: Sendable {
     }
 
     private static let unproven = Stop.unproven("Your node's proof of which node it is didn't hold. Stopping here, to be safe.")
+
+    /// Whether `said`, the node's own address in its answer, is the address `asked`: each written as an origin is
+    /// (ConnectLink.strictOrigin: case and a default port aside), a node on this machine at 127.0.0.1 (Joining.canonical),
+    /// and a host's final dot, which names the same host, aside.
+    static func samePlace(_ said: String, _ asked: URL) -> Bool {
+        guard let one = written(said), let other = written(asked.absoluteString) else { return false }
+        return one == other
+    }
+
+    /// An address written one way (`scheme://host[:port]`), or nil where it isn't an origin.
+    private static func written(_ raw: String) -> String? {
+        guard let strict = ConnectLink.strictOrigin(raw), let url = URL(string: strict), let local = ConnectLink.strictOrigin(Joining.canonical(url).absoluteString),
+              let split = local.range(of: "://") else { return nil }
+        var host = String(local[split.upperBound...])
+        var port = ""
+        if let colon = host.lastIndex(of: ":"), !host.hasSuffix("]") {
+            port = String(host[colon...])
+            host = String(host[..<colon])
+        }
+        if host.count > 1, host.hasSuffix(".") { host.removeLast() }
+        return String(local[..<split.upperBound]) + host + port
+    }
 
     static func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded(.down)) }
 

@@ -94,6 +94,13 @@ enum Connect {
         return Data("\(finishDomain)\n\(CanonicalJSON.value(.object(object)) ?? "")".utf8)
     }
 
+    /// An address in words: its host in full, and its port where it has one ("keep.example.test", "127.0.0.1:7778").
+    static func place(_ origin: URL) -> String {
+        let host = origin.host(percentEncoded: false) ?? origin.absoluteString
+        let named = host.contains(":") ? "[\(host)]" : host
+        return origin.port.map { "\(named):\($0)" } ?? named
+    }
+
     /// SHA-256 of the text's UTF-8, in base64url (core's sha256B64u): the verifier's commitment, the ticket's hash.
     static func sha256(_ text: String) -> String { Data(SHA256.hash(data: Data(text.utf8))).base64URLEncodedString() }
 

@@ -103,6 +103,14 @@ struct ConnectTests {
         #expect(ConnectLink.strictOrigin("https://[0:0:0:0:0:0:0:1]") == nil)
     }
 
+    @Test func anAddressInWordsIsItsHostInFullAndItsPort() throws {
+        #expect(Connect.place(try #require(URL(string: "https://keep.example.test"))) == "keep.example.test")
+        #expect(Connect.place(try #require(URL(string: "http://127.0.0.1:7778"))) == "127.0.0.1:7778")
+        #expect(Connect.place(try #require(URL(string: "https://[::1]:8443"))) == "[::1]:8443")
+        let long = "keep.a-very-long-name-someone-chose-to-look-like-yours.example.test"
+        #expect(Connect.place(try #require(URL(string: "https://\(long)"))) == long)
+    }
+
     @Test func aDeviceNameIsHeldToCoresRule() {
         #expect(Connect.deviceName("  Ada's iPhone  ") == "Ada's iPhone")
         // No control characters, line separators or bidirectional overrides.
