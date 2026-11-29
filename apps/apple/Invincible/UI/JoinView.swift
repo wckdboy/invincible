@@ -36,6 +36,12 @@ struct JoinView: View {
                 }
             }
             .hairlinePage()
+            // Ask to join rides above the keyboard, never under it: in the list, the link typed or pasted with the keyboard
+            // up left it below the fold, under the keyboard (iOS 26.1: the tap landed on the keyboard, and nothing was
+            // asked).
+            .safeAreaInset(edge: .bottom) {
+                if model.stage == .entering || model.stage == .asking { askButton }
+            }
             .screen("join.screen")
             // Asking turning into waiting for your approval is shown moving, unless the device asks for less motion.
             .animation(reduceMotion ? nil : .default, value: model.stage)
@@ -77,24 +83,23 @@ struct JoinView: View {
                 Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.danger)
             }
         }
-        Section {
-            Button {
-                model.ask(app: app)
-            } label: {
-                HStack(spacing: Space.s2) {
-                    if model.stage == .asking { ProgressView().tint(Color.onAccent) }
-                    Text("Ask to join").fontWeight(.semibold)
-                }
-                .foregroundStyle(Prominent.label(dimmed: !(model.canAsk || model.stage == .asking)))
-                .frame(maxWidth: .infinity, minHeight: 34)
+    }
+
+    private var askButton: some View {
+        Button {
+            model.ask(app: app)
+        } label: {
+            HStack(spacing: Space.s2) {
+                if model.stage == .asking { ProgressView().tint(Color.onAccent) }
+                Text("Ask to join").fontWeight(.semibold)
             }
-            .buttonStyle(.glassProminent)
-            .disabled(!model.canAsk)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: Space.s4, leading: Metrics.margin, bottom: Space.s4, trailing: Metrics.margin))
-            .accessibilityIdentifier("ask-to-join")
+            .foregroundStyle(Prominent.label(dimmed: !(model.canAsk || model.stage == .asking)))
+            .frame(maxWidth: .infinity, minHeight: 34)
         }
+        .buttonStyle(.glassProminent)
+        .disabled(!model.canAsk)
+        .padding(Metrics.margin)
+        .accessibilityIdentifier("ask-to-join")
     }
 
     private func waiting(code: String, note: String) -> some View {
