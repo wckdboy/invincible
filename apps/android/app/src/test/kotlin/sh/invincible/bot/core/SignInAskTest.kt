@@ -1,63 +1,50 @@
 package sh.invincible.bot.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * A signed-in device's ask (SignInAsk) said as the web says it (views/fleet.ts' pairingCard, SCOPE_INFO), never as a
- * device asking to join; and offered for approval only where this phone holds every scope it asks for, as the node
- * requires. The approval scopes are core's (the vectors' connect.constants.approvalScopes).
+ * A signed-in device's ask (SignInAsk) held to core's sign-in-ask.ts through the vectors' signInAsks: the providers' names,
+ * every scope's words in their order, and each case's ask (null for a device asking to join), whether this phone may
+ * approve it included.
  */
 class SignInAskTest {
-    private val approval = Fixture.vectors["connect"]!!["constants"]!!["approvalScopes"].list.map { it.string!! }
+    private val v = Fixture.vectors["signInAsks"]!!
 
-    private fun ask(via: String?, scopes: List<String> = approval) = Json.obj(
-        "invite" to "sso.abc",
-        "device" to "d_phone",
-        "name" to "Ada's laptop",
-        "kind" to "client",
-        "sas" to "123456",
-        "requestedAt" to 1_000,
-        "conflict" to false,
-        "via" to via,
-        "scopes" to Json.Arr(scopes.map { Json.of(it) }),
-    )
-
-    @Test fun approvalScopesAreCores() {
-        assertEquals(listOf("fleet:admin", "vault:write", "brain:write"), approval)
+    @Test fun providersAreCores() {
+        assertEquals(v["providers"].fields.map { (k, w) -> k to w.string }.toMap(), SignInAsk.PROVIDER)
     }
 
-    @Test fun aSignInAskIsSaidAsTheWebSaysIt() {
-        val w = SignInAsk.of(ask("google"))!!
-        assertEquals("Ada's laptop signed in with Google", w.caption)
-        val plain = "Invite, approve and revoke devices; decide approvals; dismiss alerts · Add, replace and delete keys · Change providers, the roster, loops and connectors"
-        assertEquals("Asks for: $plain", w.title)
-        assertEquals("Ada's laptop asks for full access", w.heading)
-        assertEquals("Signed in with Google; it has the everyday permissions. Approving also lets it: $plain.", w.detail)
-        assertEquals(approval, w.scopes)
+    @Test fun scopeWordsAreCoresInTheirOrder() {
+        assertEquals(v["scopeWords"].list.map { it["scope"].string!! to it["label"].string!! }, SignInAsk.SCOPE_WORDS)
     }
 
-    @Test fun eachProviderByItsName() {
-        assertEquals("Ada's laptop signed in with GitHub", SignInAsk.of(ask("github"))!!.caption)
-        assertEquals("Ada's laptop signed in with Cloudflare Access", SignInAsk.of(ask("cloudflare"))!!.caption)
-    }
-
-    @Test fun aScopeWithNoWordsIsSaidAsItIs() {
-        assertEquals("Asks for: Add, replace and delete keys · some:new", SignInAsk.of(ask("google", listOf("vault:write", "some:new")))!!.title)
-    }
-
-    @Test fun aDeviceAskingToJoinIsNoSignInAsk() {
-        assertNull(SignInAsk.of(ask(null)))
-    }
-
-    @Test fun approveIsOfferedOnlyWhereThisPhoneHoldsEveryScopeAsked() {
-        assertTrue(SignInAsk.approvable(approval, approval + listOf("chat", "mind:read")))
-        assertFalse(SignInAsk.approvable(approval, listOf("chat", "mind:read", "fleet:admin")))
-        assertFalse(SignInAsk.approvable(approval, emptyList()))
-        // (Not said yet: the node decides, and its refusal is shown in its words.)
-        assertTrue(SignInAsk.approvable(approval, null))
+    @Test fun eachAskIsCores() {
+        val cases = v["cases"].list
+        assertEquals(5, cases.size)
+        for (c in cases) {
+            val h = c["holds"]
+            val holds = if (h == null || h == Json.Null) null else h.list.map { it.string!! }
+            val got = SignInAsk.of(c["row"]!!, holds)
+            val want = c["ask"]
+            val at = c["row"]!!.canonical()
+            if (want == null || want == Json.Null) {
+                assertEquals(at, null, got)
+                continue
+            }
+            assertEquals(
+                at,
+                SignInAsk.Ask(
+                    line = want["line"].string!!,
+                    title = want["title"].string!!,
+                    asksFor = want["asksFor"].list.map { it.string!! },
+                    asks = want["asks"].string!!,
+                    approving = want["approving"].string!!,
+                    codeLine = want["codeLine"].string!!,
+                    mayApprove = want["mayApprove"].bool!!,
+                ),
+                got,
+            )
+        }
     }
 }

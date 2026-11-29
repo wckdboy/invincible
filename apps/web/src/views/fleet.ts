@@ -4,6 +4,7 @@ import { isAbort } from "../api.ts";
 import { easyConnectSection, enabledProviderNames, hasEnabledSso } from "./connect-settings.ts";
 import { capacityBlock, computeBody, slotsTile } from "./fleet-compute.ts";
 import { encodeQr, qrPath } from "@invincible/core/qr";
+import { SCOPE_WORDS, signInAsk } from "@invincible/core/sign-in-ask";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { grantEnds, shortDid } from "../lib/grants.ts";
 import { makesSandboxes } from "../lib/sandbox.ts";
@@ -44,18 +45,8 @@ import { nodeOrigin } from "../lib/mac-app.ts";
 
 /* Every body that shares the one mind: nodes (and what each can carry), client devices, pairing, placement. */
 
-export const SCOPE_INFO: { scope: AnyScope; label: string }[] = [
-  { scope: "chat", label: "Talk to your agent" },
-  { scope: "mind:read", label: "Read memory, fleet, models and activity" },
-  { scope: "mind:write", label: "Remember and forget" },
-  { scope: "vault:read", label: "See secret names (never values)" },
-  { scope: "vault:write", label: "Add, replace and delete keys" },
-  { scope: "brain:write", label: "Change providers, the roster, loops and connectors" },
-  { scope: "gateway:mint", label: "Mint scoped model-gateway tokens" },
-  { scope: "fleet:admin", label: "Invite, approve and revoke devices; decide approvals; dismiss alerts" },
-  { scope: "sandbox", label: "Create and use sandboxes" },
-  { scope: "connect", label: "Run connector tools (never see their keys)" },
-];
+/** What each scope lets a device do, in words: core's, as every surface says them (sign-in-ask.ts). */
+export const SCOPE_INFO: { scope: AnyScope; label: string }[] = [...SCOPE_WORDS];
 
 export function peerOf(fleet: FleetView, id: string): PeerStatus | undefined {
   return fleet.peers.find((p) => p.device === id);
@@ -232,10 +223,10 @@ export function pairingCard(ctx: Ctx, p: PairingView, onDone?: (outcome: "approv
       }
     }),
   );
-  // A device already in the fleet by signing in (Easy Connect) asks for what a sign-in never grants by itself.
-  const signedIn = p.via !== undefined;
-  const asks = signedIn ? `${p.name} asks for full access` : `${p.name} asks to join`;
-  const PROVIDER = { google: "Google", cloudflare: "Cloudflare Access", github: "GitHub" } as const;
+  // A device already in the fleet by signing in (Easy Connect) asks for what a sign-in never grants by itself, in core's
+  // words (sign-in-ask.ts), as every surface says it.
+  const signIn = signInAsk(p, null);
+  const asks = signIn ? signIn.title : `${p.name} asks to join`;
   return h(
     "article",
     { class: `card ${p.conflict ? "danger" : "accent"}`, "aria-label": asks },
@@ -253,8 +244,8 @@ export function pairingCard(ctx: Ctx, p: PairingView, onDone?: (outcome: "approv
           h(
             "div",
             { class: "tiny subtle" },
-            signedIn
-              ? `Signed in with ${PROVIDER[p.via!]}; it has the everyday permissions. Approving also lets it: ${(p.scopes ?? []).map((s) => SCOPE_INFO.find((i) => i.scope === s)?.label ?? s).join(" · ")}.`
+            signIn
+              ? signIn.approving
               : node
                 ? "A machine. It would become a full node."
                 : "A phone or browser.",

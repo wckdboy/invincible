@@ -149,20 +149,19 @@ internal fun Pairing(p: Json, answer: (Boolean) -> Unit) {
     }
 }
 
-/** A signed-in device's ask (SignInAsk): what approving gives it, in the web's words, and its code to compare. Approve only
- * where this phone holds every scope it asks for ([may]); Decline always (the node said no to a device that may not). */
+/** A signed-in device's ask (SignInAsk): what approving gives it, in core's words, and its code to compare. Approve only
+ * where this phone holds every scope it asks for (mayApprove); Decline always (the node says no to a device that may not). */
 @Composable
-internal fun SignedInAsk(p: Json, w: SignInAsk.Words, may: Boolean, answer: (Boolean) -> Unit) {
-    val name = p["name"].string ?: "A device"
-    // (Its heading, w.heading, is the sheet's title.)
+internal fun SignedInAsk(p: Json, w: SignInAsk.Ask, answer: (Boolean) -> Unit) {
+    // (Its title, w.title, is the sheet's.)
     Panel {
-        Text(w.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(w.approving, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
             Text("Its code", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(p["sas"].string ?: "", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.headlineSmallEmphasized)
         }
-        if (may) {
-            Text("Approve only if $name shows exactly this code.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (w.mayApprove) {
+            Text(w.codeLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Decision(no = "Decline", yes = "Approve", onNo = { answer(false) }, onYes = { answer(true) })
         } else {
             Text("Only a device that may do all of this can approve it, and this phone can't: approve it on one that can.", style = MaterialTheme.typography.bodyMedium)

@@ -41,6 +41,7 @@ export * from "./seats.ts";
 export * from "./own-work.ts";
 export * from "./pairing.ts";
 export * from "./qr.ts";
+export * from "./sign-in-ask.ts";
 export * from "./qamp.ts";
 export * from "./cbor.ts";
 export * from "./qdt.ts";

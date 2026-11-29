@@ -30,6 +30,7 @@
     "./secret-scan": "./src/secret-scan.ts",
     "./seat-agents": "./src/seat-agents.ts",
     "./seats": "./src/seats.ts",
+    "./sign-in-ask": "./src/sign-in-ask.ts",
     "./skills": "./src/skills.ts",
     "./spend": "./src/spend.ts",
     "./eval-reports": "./src/eval-reports.ts",

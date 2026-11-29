@@ -2667,6 +2667,36 @@ const connect = (() => {
   };
 })();
 
+// ---- a signed-in device's ask in Needs you (core's sign-in-ask.ts), in every surface's words --------------------------
+// Shape, for the apps:
+//   providers   { google, cloudflare, github }: each provider by its name (SSO_PROVIDER_NAMES)
+//   scopeWords  [{ scope, label }]: what each scope lets a device do, in the order offered (SCOPE_WORDS)
+//   cases       [{ row, holds, ask }]: row is a GET /api/pairings row (PairingView: name, kind, sas, via?, scopes?);
+//               holds the scopes this device holds (null: not known yet); ask is signInAsk(row, holds): null for a device
+//               asking to join (no via), else { line, title, asksFor, asks, approving, codeLine, mayApprove }.
+const signInRow = (via: core.SsoProvider | undefined, scopes: string[] = [...core.SSO_APPROVAL_SCOPES], name = "Ada's laptop") => ({
+  invite: via ? "sso.fake-ask" : "gi1.fake-invite",
+  device: "c_fake",
+  name,
+  kind: "client",
+  sas: "580 485",
+  requestedAt: 1_795_945_200_000,
+  conflict: false,
+  ...(via ? { via, scopes } : {}),
+});
+const everyday = core.CLIENT_DEFAULT_SCOPES.filter((s) => !(core.SSO_APPROVAL_SCOPES as readonly string[]).includes(s));
+const signInAsks = {
+  providers: core.SSO_PROVIDER_NAMES,
+  scopeWords: core.SCOPE_WORDS,
+  cases: [
+    { row: signInRow("google"), holds: [...core.CLIENT_DEFAULT_SCOPES] },
+    { row: signInRow("github"), holds: [...everyday, "fleet:admin", "brain:write"] },
+    { row: signInRow("cloudflare"), holds: null },
+    { row: signInRow("google", ["vault:write", "some:new"], "Bo's phone"), holds: ["vault:write"] },
+    { row: signInRow(undefined), holds: [...core.CLIENT_DEFAULT_SCOPES] },
+  ].map((c) => ({ ...c, ask: core.signInAsk(c.row as Parameters<typeof core.signInAsk>[0], c.holds) })),
+};
+
 const vectors = {
   about: "Made by apps/apple/scripts/vectors.ts from packages/core (and the PWA's roster). Every key here is a fake made for these tests.",
   auth: {
@@ -2739,6 +2769,7 @@ const vectors = {
   computer,
   projectGit,
   connect,
+  signInAsks,
 };
 const text = `${JSON.stringify(vectors, null, 2)}\n`;
 if (Bun.argv.includes("--check")) {

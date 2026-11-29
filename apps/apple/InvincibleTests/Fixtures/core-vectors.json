@@ -47331,5 +47331,222 @@
         "wordDigest": "j8V0XkAAJVPHw84z9jAO8OeLBFF7mXO3Ziz4CjG2tyE"
       }
     ]
+  },
+  "signInAsks": {
+    "providers": {
+      "google": "Google",
+      "cloudflare": "Cloudflare Access",
+      "github": "GitHub"
+    },
+    "scopeWords": [
+      {
+        "scope": "chat",
+        "label": "Talk to your agent"
+      },
+      {
+        "scope": "mind:read",
+        "label": "Read memory, fleet, models and activity"
+      },
+      {
+        "scope": "mind:write",
+        "label": "Remember and forget"
+      },
+      {
+        "scope": "vault:read",
+        "label": "See secret names (never values)"
+      },
+      {
+        "scope": "vault:write",
+        "label": "Add, replace and delete keys"
+      },
+      {
+        "scope": "brain:write",
+        "label": "Change providers, the roster, loops and connectors"
+      },
+      {
+        "scope": "gateway:mint",
+        "label": "Mint scoped model-gateway tokens"
+      },
+      {
+        "scope": "fleet:admin",
+        "label": "Invite, approve and revoke devices; decide approvals; dismiss alerts"
+      },
+      {
+        "scope": "sandbox",
+        "label": "Create and use sandboxes"
+      },
+      {
+        "scope": "connect",
+        "label": "Run connector tools (never see their keys)"
+      }
+    ],
+    "cases": [
+      {
+        "row": {
+          "invite": "sso.fake-ask",
+          "device": "c_fake",
+          "name": "Ada's laptop",
+          "kind": "client",
+          "sas": "580 485",
+          "requestedAt": 1795945200000,
+          "conflict": false,
+          "via": "google",
+          "scopes": [
+            "fleet:admin",
+            "vault:write",
+            "brain:write"
+          ]
+        },
+        "holds": [
+          "mind:read",
+          "mind:write",
+          "chat",
+          "vault:read",
+          "vault:write",
+          "brain:write",
+          "fleet:admin",
+          "sandbox",
+          "connect"
+        ],
+        "ask": {
+          "line": "Ada's laptop signed in with Google",
+          "title": "Ada's laptop asks for full access",
+          "asksFor": [
+            "Invite, approve and revoke devices; decide approvals; dismiss alerts",
+            "Add, replace and delete keys",
+            "Change providers, the roster, loops and connectors"
+          ],
+          "asks": "Asks for: Invite, approve and revoke devices; decide approvals; dismiss alerts · Add, replace and delete keys · Change providers, the roster, loops and connectors",
+          "approving": "Signed in with Google; it has the everyday permissions. Approving also lets it: Invite, approve and revoke devices; decide approvals; dismiss alerts · Add, replace and delete keys · Change providers, the roster, loops and connectors.",
+          "codeLine": "Approve only if Ada's laptop shows exactly this code.",
+          "mayApprove": true
+        }
+      },
+      {
+        "row": {
+          "invite": "sso.fake-ask",
+          "device": "c_fake",
+          "name": "Ada's laptop",
+          "kind": "client",
+          "sas": "580 485",
+          "requestedAt": 1795945200000,
+          "conflict": false,
+          "via": "github",
+          "scopes": [
+            "fleet:admin",
+            "vault:write",
+            "brain:write"
+          ]
+        },
+        "holds": [
+          "mind:read",
+          "mind:write",
+          "chat",
+          "vault:read",
+          "sandbox",
+          "connect",
+          "fleet:admin",
+          "brain:write"
+        ],
+        "ask": {
+          "line": "Ada's laptop signed in with GitHub",
+          "title": "Ada's laptop asks for full access",
+          "asksFor": [
+            "Invite, approve and revoke devices; decide approvals; dismiss alerts",
+            "Add, replace and delete keys",
+            "Change providers, the roster, loops and connectors"
+          ],
+          "asks": "Asks for: Invite, approve and revoke devices; decide approvals; dismiss alerts · Add, replace and delete keys · Change providers, the roster, loops and connectors",
+          "approving": "Signed in with GitHub; it has the everyday permissions. Approving also lets it: Invite, approve and revoke devices; decide approvals; dismiss alerts · Add, replace and delete keys · Change providers, the roster, loops and connectors.",
+          "codeLine": "Approve only if Ada's laptop shows exactly this code.",
+          "mayApprove": false
+        }
+      },
+      {
+        "row": {
+          "invite": "sso.fake-ask",
+          "device": "c_fake",
+          "name": "Ada's laptop",
+          "kind": "client",
+          "sas": "580 485",
+          "requestedAt": 1795945200000,
+          "conflict": false,
+          "via": "cloudflare",
+          "scopes": [
+            "fleet:admin",
+            "vault:write",
+            "brain:write"
+          ]
+        },
+        "holds": null,
+        "ask": {
+          "line": "Ada's laptop signed in with Cloudflare Access",
+          "title": "Ada's laptop asks for full access",
+          "asksFor": [
+            "Invite, approve and revoke devices; decide approvals; dismiss alerts",
+            "Add, replace and delete keys",
+            "Change providers, the roster, loops and connectors"
+          ],
+          "asks": "Asks for: Invite, approve and revoke devices; decide approvals; dismiss alerts · Add, replace and delete keys · Change providers, the roster, loops and connectors",
+          "approving": "Signed in with Cloudflare Access; it has the everyday permissions. Approving also lets it: Invite, approve and revoke devices; decide approvals; dismiss alerts · Add, replace and delete keys · Change providers, the roster, loops and connectors.",
+          "codeLine": "Approve only if Ada's laptop shows exactly this code.",
+          "mayApprove": true
+        }
+      },
+      {
+        "row": {
+          "invite": "sso.fake-ask",
+          "device": "c_fake",
+          "name": "Bo's phone",
+          "kind": "client",
+          "sas": "580 485",
+          "requestedAt": 1795945200000,
+          "conflict": false,
+          "via": "google",
+          "scopes": [
+            "vault:write",
+            "some:new"
+          ]
+        },
+        "holds": [
+          "vault:write"
+        ],
+        "ask": {
+          "line": "Bo's phone signed in with Google",
+          "title": "Bo's phone asks for full access",
+          "asksFor": [
+            "Add, replace and delete keys",
+            "some:new"
+          ],
+          "asks": "Asks for: Add, replace and delete keys · some:new",
+          "approving": "Signed in with Google; it has the everyday permissions. Approving also lets it: Add, replace and delete keys · some:new.",
+          "codeLine": "Approve only if Bo's phone shows exactly this code.",
+          "mayApprove": false
+        }
+      },
+      {
+        "row": {
+          "invite": "gi1.fake-invite",
+          "device": "c_fake",
+          "name": "Ada's laptop",
+          "kind": "client",
+          "sas": "580 485",
+          "requestedAt": 1795945200000,
+          "conflict": false
+        },
+        "holds": [
+          "mind:read",
+          "mind:write",
+          "chat",
+          "vault:read",
+          "vault:write",
+          "brain:write",
+          "fleet:admin",
+          "sandbox",
+          "connect"
+        ],
+        "ask": null
+      }
+    ]
   }
 }

@@ -176,10 +176,10 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
         val answer = { approve: Boolean -> act("p:${p["device"].string}") { app.answerPairing(p["invite"].string!!, p["device"].string!!, approve) }; sheet = null }
         // A device in the fleet already, by signing in (Easy Connect), asking for what a sign-in never grants by itself: said
         // as such, never "asks to join"; Approve only where this phone holds every scope it asks for (the node's rule).
-        val w = SignInAsk.of(p)
+        val w = SignInAsk.of(p, holds)
         if (w != null) {
-            val open = { sheet = w.heading to @Composable { SignedInAsk(p, w, SignInAsk.approvable(w.scopes, holds), answer) } }
-            decisions += Decision("p:${p["invite"].string}:${p["device"].string}", Lead.Icon(ShieldIcon), w.caption, w.title, answer = Answer("Compare…", onClick = open), rest = emptyList(), open = open)
+            val open = { sheet = w.title to @Composable { SignedInAsk(p, w, answer) } }
+            decisions += Decision("p:${p["invite"].string}:${p["device"].string}", Lead.Icon(ShieldIcon), w.line, w.asks, answer = Answer("Compare…", onClick = open), rest = emptyList(), open = open)
             continue
         }
         val compare = { sheet = "$name asks to join" to @Composable { Pairing(p, answer) } }
