@@ -1,3 +1,4 @@
+import type { AccountFacts } from "@invincible/core";
 import { authFor, type GatewayTokens, installedConnector } from "@invincible/models";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
@@ -13,14 +14,24 @@ import type { LedgerEntryInput } from "@invincible/sandbox";
  * (a sandbox's providers can't name one: the contract reserves git:…); the node adds the
  * connector's key on the way to github.com. Pushing is refused: changes leave as a
  * shipment, through approvals (github.ship).
+ *
+ * Your accounts' repositories the same way (the projects page of 28 November 2026): `/git/@<account>/<owner>/<repo>.git`,
+ * a token minted for that one repository through that one account (`git:@<account>:<owner>:<repo>`), sent to the
+ * account's own forge address and nowhere else, its token added on the way as that forge takes one. Fetch only.
  */
 
 /** Where each connector origin's repositories are served over git (fixed in code: a manifest can't point a key elsewhere). */
 export const GIT_HOSTS: Record<string, string> = { "https://api.github.com": "https://github.com" };
 
 const PATH = /^\/git\/([a-z][a-z0-9-]{0,39})\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})\.git\/(info\/refs|git-upload-pack)$/;
+/** An account's: `@` and its id where a connector's name would be (no connector's name begins with one). */
+const ACCOUNT_PATH = /^\/git\/@(ac_[A-Za-z0-9_-]{22})\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})\.git\/(info\/refs|git-upload-pack)$/;
 
 export const gitScope = (connector: string, owner: string, repo: string) => `git:${connector}:${owner}:${repo}`;
+/** A token's one repository through one account of yours. */
+export const accountGitScope = (account: string, owner: string, repo: string) => `git:@${account}:${owner}:${repo}`;
+/** A name in a path that only climbs, or stands still: never a repository's. */
+const dotted = (name: string) => name === "." || name === "..";
 
 export interface GitGatewayContext {
   store: LedgerStore;
@@ -28,6 +39,8 @@ export interface GitGatewayContext {
   tokens: GatewayTokens;
   ledger?: (entry: LedgerEntryInput) => void;
   fetch?: typeof fetch;
+  /** Your accounts: one by its id (null: none, or taken away), and its token for a call (renewed first where it must be). */
+  accounts?: { account(id: string): AccountFacts | null; token(account: AccountFacts): Promise<string> };
 }
 
 const text = (status: number, message: string) => new Response(`${message}\n`, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
@@ -37,6 +50,8 @@ export async function handleGitGateway(req: Request, ctx: GitGatewayContext): Pr
   if (/receive-pack/.test(url.pathname) || url.searchParams.get("service") === "git-receive-pack") {
     return text(403, "this gateway only reads: changes leave as a shipment, through your approval (github.ship)");
   }
+  const ofAccount = url.pathname.match(ACCOUNT_PATH);
+  if (ofAccount) return accountGit(req, url, ofAccount as unknown as [string, string, string, string, string], ctx);
   const match = url.pathname.match(PATH);
   if (!match) return text(404, "use /git/<connector>/<owner>/<repo>.git");
   const [, connector, owner, repo, rest] = match as unknown as [string, string, string, string, string];
@@ -78,5 +93,45 @@ export async function handleGitGateway(req: Request, ctx: GitGatewayContext): Pr
     if (value) out.set(name, value);
   }
   if (!upstream.ok) return text(upstream.status === 401 || upstream.status === 403 ? 403 : upstream.status, `${owner}/${repo}: ${upstream.status} from ${host} (does the token for ${connector} read this repository?)`);
+  return new Response(upstream.body, { status: upstream.status, headers: out });
+}
+
+/** One repository through one account of yours: on its forge's own address alone, its token added as that forge takes one. */
+async function accountGit(req: Request, url: URL, match: [string, string, string, string, string], ctx: GitGatewayContext): Promise<Response> {
+  const [, id, owner, repo, rest] = match;
+  if (dotted(owner) || dotted(repo)) return text(404, "use /git/@<account>/<owner>/<repo>.git");
+  if (rest === "info/refs" && (req.method !== "GET" || url.searchParams.get("service") !== "git-upload-pack")) return text(400, "only git-upload-pack");
+  if (rest === "git-upload-pack" && req.method !== "POST") return text(405, "POST");
+  const bearer = req.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
+  const verdict = ctx.tokens.consume(bearer, accountGitScope(id, owner, repo));
+  if (!verdict.ok) return text(401, verdict.reason);
+  const account = ctx.accounts?.account(id) ?? null;
+  if (!account) return text(404, `no account ${id}`);
+  let key: string;
+  try {
+    key = await ctx.accounts!.token(account);
+  } catch (error) {
+    return text(424, (error as Error).message);
+  }
+  const headers = new Headers({ "user-agent": "git/2 (invincible)" });
+  for (const name of ["accept", "content-type", "content-encoding", "git-protocol"]) {
+    const value = req.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  // (GitHub takes a token as x-access-token's password; a Forgejo, as its login's.)
+  headers.set("authorization", `Basic ${Buffer.from(`${account.kind === "github" ? "x-access-token" : account.login}:${key}`).toString("base64")}`);
+  if (rest === "info/refs") ctx.ledger?.({ class: "read", resource: `account.${id}`, target: `git fetch ${owner}/${repo}`, verdict: "allow", reason: "a VM reads a repository of your account's through the git gateway" });
+  const upstream = await (ctx.fetch ?? fetch)(`${account.url}/${owner}/${repo}.git/${rest}${url.search}`, {
+    method: req.method,
+    headers,
+    body: req.method === "POST" ? await req.arrayBuffer() : undefined,
+    redirect: "manual",
+  });
+  const out = new Headers();
+  for (const name of ["content-type", "cache-control", "expires", "pragma"]) {
+    const value = upstream.headers.get(name);
+    if (value) out.set(name, value);
+  }
+  if (!upstream.ok) return text(upstream.status === 401 || upstream.status === 403 ? 403 : upstream.status, `${owner}/${repo}: ${upstream.status} from ${account.url} (does your account ${account.login} there read this repository?)`);
   return new Response(upstream.body, { status: upstream.status, headers: out });
 }

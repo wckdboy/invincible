@@ -5561,7 +5561,8 @@ export function createApp(ctx: AppContext) {
     // gateway, the git gateway (read-only clones of one repository) and web search.
     if (listener === "sandbox") {
       if (path === "/search") return handleSandboxSearch(req, { tokens: ctx.tokens, ...(ctx.ledger ? { ledger: ctx.ledger } : {}), ...(ctx.fetch ? { fetch: ctx.fetch } : {}), runOf: sandboxRun });
-      if (path.startsWith("/git/")) return handleGitGateway(req, { store: ctx.store, vault: ctx.vault, tokens: ctx.tokens, ...(ctx.ledger ? { ledger: ctx.ledger } : {}), ...(ctx.fetch ? { fetch: ctx.fetch } : {}) });
+      // (Your accounts' repositories too: each by its own forge, its token renewed first where it must be.)
+      if (path.startsWith("/git/")) return handleGitGateway(req, { store: ctx.store, vault: ctx.vault, tokens: ctx.tokens, ...(ctx.ledger ? { ledger: ctx.ledger } : {}), ...(ctx.fetch ? { fetch: ctx.fetch } : {}), accounts: { account: (id) => ctx.store.accounts().find((a) => a.id === id) ?? null, token: accountToken } });
       // (And the key gateway: an API called with a key of yours an agent may use but never see, PLAN #17.)
       if (path.startsWith("/key/")) return handleKeyGateway(req, { vault: ctx.vault, tokens: ctx.tokens, ...(ctx.ledger ? { ledger: ctx.ledger } : {}), ...(ctx.fetch ? { fetch: ctx.fetch } : {}) });
       // (And the tools a task handed over from another node was given there: carried to that node over Q-AMP under the
