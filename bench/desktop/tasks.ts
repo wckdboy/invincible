@@ -194,15 +194,19 @@ const FORM = { name: "Søren Ærø", email: "soren@example.test", plan: "Team", 
 const FORM_VALUES = FORM;
 
 export async function runTask(vm: BenchVm, task: TaskName, policy: Policy, run: number, way?: ModelWay): Promise<TaskRun> {
+  // The commands the task's way gives, each one an agent turn with a model (its actions, its looks, its settles and
+  // its checks of the focus, once each); never the bench's own: its setup, its polls while it waits for what a step
+  // brought, its check of the outcome (`own` false). (29 November 2026: the same settings run polled Chromium's saved
+  // font size 8 times on 416b774 and 3 on main, and the suite's counts moved with them.)
   let commands = 0;
   let looks = 0;
-  const sh = async (command: string, timeout = 120): Promise<Ran> => {
-    commands++;
+  const sh = async (command: string, timeout = 120, own = true): Promise<Ran> => {
+    if (own) commands++;
     return vm.agent(command, timeout);
   };
-  const where = async (args: string): Promise<Record<string, any>> => {
+  const where = async (args: string, own = true): Promise<Record<string, any>> => {
     if (!args.startsWith("focus")) looks++;
-    const r = await sh(`python3 ${IN_VM}/oracle.py ${args}`);
+    const r = await sh(`python3 ${IN_VM}/oracle.py ${args}`, 120, own);
     try {
       return JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "{}");
     } catch {
@@ -252,7 +256,7 @@ export async function runTask(vm: BenchVm, task: TaskName, policy: Policy, run: 
   const settle = () => (careful ? sh(`python3 ${IN_VM}/probe.py settle-full 3 250`) : policy === "settled" ? sh("desktop settle") : Promise.resolve(null));
   const focusIs = async (rx: RegExp, tries = 20) => {
     for (let i = 0; i < tries; i++) {
-      const f = await where("focus");
+      const f = await where("focus", i === 0);
       if (rx.test(String(f.name ?? ""))) return true;
       await Bun.sleep(150);
     }
@@ -265,7 +269,7 @@ export async function runTask(vm: BenchVm, task: TaskName, policy: Policy, run: 
   let why = "";
   try {
     if (task === "form") {
-      const before = (await sh(`ls ${IN_VM}/out/form-*.json 2>/dev/null | wc -l`)).stdout.trim();
+      const before = (await sh(`ls ${IN_VM}/out/form-*.json 2>/dev/null | wc -l`, 120, false)).stdout.trim();
       if (byLoop) await loop("");
       else {
         await sh("desktop open http://127.0.0.1:8000/form.html");
@@ -284,9 +288,9 @@ export async function runTask(vm: BenchVm, task: TaskName, policy: Policy, run: 
       done();
       let got = "";
       for (let i = 0; i < 10; i++) {
-        const after = (await sh(`ls ${IN_VM}/out/form-*.json 2>/dev/null | wc -l`)).stdout.trim();
+        const after = (await sh(`ls ${IN_VM}/out/form-*.json 2>/dev/null | wc -l`, 120, false)).stdout.trim();
         if (after !== before) {
-          got = (await sh(`cat "$(ls ${IN_VM}/out/form-*.json | tail -1)"`)).stdout;
+          got = (await sh(`cat "$(ls ${IN_VM}/out/form-*.json | tail -1)"`, 120, false)).stdout;
           break;
         }
         await Bun.sleep(300);
@@ -311,7 +315,7 @@ export async function runTask(vm: BenchVm, task: TaskName, policy: Policy, run: 
         await sh("desktop key Return");
         let p: Record<string, any> = {};
         for (let i = 0; i < 8; i++) {
-          p = await where("settings-font");
+          p = await where("settings-font", i === 0);
           if (typeof p.x === "number" || p.offscreen) break;
           await Bun.sleep(400);
         }
@@ -326,24 +330,24 @@ export async function runTask(vm: BenchVm, task: TaskName, policy: Policy, run: 
         await sh("desktop key Down Return");
       }
       done();
-      const ui = await where("settings-font");
+      const ui = await where("settings-font", false);
       let saved: unknown = null;
       for (let i = 0; i < 20; i++) {
-        saved = JSON.parse((await sh(`python3 ${IN_VM}/oracle.py pref webkit.webprefs.default_font_size`)).stdout).value;
+        saved = JSON.parse((await sh(`python3 ${IN_VM}/oracle.py pref webkit.webprefs.default_font_size`, 120, false)).stdout).value;
         if (saved === 20) break;
         await Bun.sleep(1000);
       }
       pass = ui.value === "20" && saved === 20;
       why = pass ? "" : `the page says ${ui.value}, Preferences say ${saved}`;
     } else if (task === "terminal") {
-      if ((await sh("command -v xterm")).code !== 0) throw new Error("no terminal on this desktop (xterm isn't in the image)");
-      await sh(`DISPLAY=:1 setsid xterm -geometry 90x20+200+200 >/dev/null 2>&1 & echo $! > ${IN_VM}/out/app.pid; sleep 1`);
+      if ((await sh("command -v xterm", 120, false)).code !== 0) throw new Error("no terminal on this desktop (xterm isn't in the image)");
+      await sh(`DISPLAY=:1 setsid xterm -geometry 90x20+200+200 >/dev/null 2>&1 & echo $! > ${IN_VM}/out/app.pid; sleep 1`, 120, false);
       if (byLoop) await loop(`${IN_VM}/out/t2-${policy}-${run}.txt`);
       else {
         if (careful) {
           let w: Record<string, any> = {};
           for (let i = 0; i < 20; i++) {
-            w = await where("window '^xterm$'");
+            w = await where("window '^xterm$'", i === 0);
             if (typeof w.x === "number") break;
             await Bun.sleep(250);
           }
@@ -358,7 +362,7 @@ export async function runTask(vm: BenchVm, task: TaskName, policy: Policy, run: 
       done();
       let got = "";
       for (let i = 0; i < 10; i++) {
-        const r = await sh(`cat ${IN_VM}/out/t2-${policy}-${run}.txt`);
+        const r = await sh(`cat ${IN_VM}/out/t2-${policy}-${run}.txt`, 120, false);
         if (r.code === 0 && r.stdout.trim()) {
           got = r.stdout.trim();
           break;
@@ -368,15 +372,15 @@ export async function runTask(vm: BenchVm, task: TaskName, policy: Policy, run: 
       pass = got === "42";
       why = pass ? "" : `the file holds ${JSON.stringify(got)}`;
     } else if (task === "editor") {
-      if ((await sh("command -v mousepad")).code !== 0) throw new Error("no editor on this desktop (mousepad isn't in the image)");
+      if ((await sh("command -v mousepad", 120, false)).code !== 0) throw new Error("no editor on this desktop (mousepad isn't in the image)");
       const file = `${IN_VM}/out/t4-${policy}-${run}.txt`;
-      await sh(`DISPLAY=:1 setsid mousepad >/dev/null 2>&1 & echo $! > ${IN_VM}/out/app.pid; sleep 2`);
+      await sh(`DISPLAY=:1 setsid mousepad >/dev/null 2>&1 & echo $! > ${IN_VM}/out/app.pid; sleep 2`, 120, false);
       if (byLoop) await loop(file);
       else {
         if (careful) {
           let w: Record<string, any> = {};
           for (let i = 0; i < 20; i++) {
-            w = await where("window 'Mousepad$'");
+            w = await where("window 'Mousepad$'", i === 0);
             if (typeof w.x === "number" && w.w > 600) break;
             await Bun.sleep(250);
           }
@@ -392,7 +396,7 @@ export async function runTask(vm: BenchVm, task: TaskName, policy: Policy, run: 
         } else {
           let d: Record<string, any> = {};
           for (let i = 0; i < 10; i++) {
-            d = await where("window 'Save As'");
+            d = await where("window 'Save As'", i === 0);
             if (typeof d.x === "number") break;
             await Bun.sleep(300);
           }
@@ -406,7 +410,7 @@ export async function runTask(vm: BenchVm, task: TaskName, policy: Policy, run: 
       done();
       let got = "";
       for (let i = 0; i < 10; i++) {
-        const r = await sh(`cat ${file}`);
+        const r = await sh(`cat ${file}`, 120, false);
         if (r.code === 0) {
           got = r.stdout;
           break;

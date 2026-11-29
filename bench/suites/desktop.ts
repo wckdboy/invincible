@@ -43,7 +43,7 @@ function tasks(ctx: SuiteContext, runs: TaskRun[], n: number, span: [number, num
         const ok = these.filter((r) => r.pass);
         // (Through the loop, its commands and looks would be the stand-in's own reads of the truth: its calls and actions say it.)
         if (policy !== "toolset" && policy !== "shell") {
-          ctx.quality(`desktop.task.${task}.${policy}.commands`, Math.max(...ok.map((r) => r.commands)), "commands", "lower", { note: `${task}, ${policy}: commands a passing run took (each one an agent turn with a model)` });
+          ctx.quality(`desktop.task.${task}.${policy}.commands`, Math.max(...ok.map((r) => r.commands)), "commands", "lower", { note: `${task}, ${policy}: commands a passing run's way gave, each one an agent turn with a model (its actions, its looks, its settles and focus checks, once each; never the bench's own setup, polls or checks of the outcome)` });
           ctx.quality(`desktop.task.${task}.${policy}.looks`, Math.max(...ok.map((r) => r.looks)), "looks", "lower", { note: `${task}, ${policy}: where it would have asked its eyes (each one a model's call)` });
         }
         // Through the loop: a model call a turn, each turn several actions (C1 step 7: one model call per verified action at most).
