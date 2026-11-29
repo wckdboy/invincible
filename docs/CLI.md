@@ -298,7 +298,10 @@ PROOF, DIFF, APPROVE, RECEIPT), and in a terminal its keys at the foot, as `inv`
   - `changes`: null where it has no repository and no changes; `{"error"}` where they can't be read now; otherwise
     `{"files": [{"path", "status", "added", "removed"}], "untracked", "additions", "deletions", "cut"}`.
   - `shipped`: `{"url", "pr"}` once a ship of its work went with a pull request (its address and number), or `{"url",
-    "pr", "pull": false}` where it was sent with none named (its branch's address); otherwise null.
+    "pr", "pull": false}` where it was sent with none named (its branch's address); otherwise null. After them, each only
+    where its node kept it (a ship from 29 November 2026 on): `"at"` (when it went, ms since the epoch), `"by"` (`you`, or
+    `primary`: your agent, on its own word), `"device"` (the id of the device of yours that sent it or said yes to it) and
+    `"receipt"` (what its connector said, as plain text).
 
 ## Events (`--stream`)
 

@@ -1,4 +1,4 @@
-import { githubRepo, plainLine, type TeamChangesView, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { githubRepo, plainLine, plainText, type TeamChangesView, type TeamSnapshot, type TeamTask } from "@invincible/core";
 import { EXIT, usageError } from "./exit.ts";
 import { type Command, type Io, resolveTask } from "./io.ts";
 import { faint } from "./render.ts";
@@ -72,7 +72,7 @@ export const showCommand: Command = async (conn, args, flags, io) => {
         timeline: shown.timeline,
         proof,
         changes: !changes ? null : "error" in changes ? { error: changes.error } : { files: changes.files, untracked: changes.untracked, additions: changes.files.reduce((sum, file) => sum + (file.added ?? 0), 0), deletions: changes.files.reduce((sum, file) => sum + (file.removed ?? 0), 0), cut: changes.cut },
-        shipped: shown.shipped,
+        shipped: shippedJson(shown.shipped, task.shipped),
       })}\n`,
     );
     return EXIT.ok;
@@ -137,6 +137,22 @@ export const showCommand: Command = async (conn, args, flags, io) => {
   };
   return await screenOf(io, { shown, ascii: flags.ascii === true, width, ship, readChanges, at: (to) => (view = to), view: () => view });
 };
+
+/**
+ * --json's shipped: where its work went (url and pr, and pull false for a branch's, as they were), then, each only where its
+ * node kept it, when it went (at, ms), by whom (by), from which device of yours (device), and what its connector said
+ * (receipt, plain text): additive.
+ */
+function shippedJson(shipped: Shown["shipped"], mark: TeamTask["shipped"]): Record<string, unknown> | null {
+  if (!shipped || mark?.url !== shipped.url) return shipped;
+  return {
+    ...shipped,
+    ...(mark.at !== undefined ? { at: mark.at } : {}),
+    ...(mark.by ? { by: mark.by } : {}),
+    ...(mark.device ? { device: mark.device } : {}),
+    ...(mark.receipt ? { receipt: plainText(mark.receipt) } : {}),
+  };
+}
 
 interface Screenful {
   shown: Shown;
