@@ -15,6 +15,12 @@ What a release has to say beyond its commits: what you must do, and by when. The
   - **What you do:** for GitHub's own sign-in, register a GitHub App (Settings, Developer settings, GitHub Apps), turn
     on its device flow, give it Contents and Pull requests to read and write and Metadata to read, then give its client
     id in Settings ▸ Accounts or `invincible account app github <client-id>`. A token works meanwhile.
+  - **What you may see:** a project's remote is cloned through your account only where a device that may use your
+    accounts (one with vault:write, as yours paired with everything are) set it. A project from before this release, or
+    one a device with brain:write alone set, says "cloned without your account" in Settings ▸ Projects and
+    `invincible projects`: save it once from one of yours, and it clones through your account again.
+  - **Also:** a token from `invincible token mint` or `invincible run` with no `--providers` reaches every model
+    provider as before, but no repository (git:…) and no search: name them in `--providers` where a tool needs them.
   - **Where it is said:** docs/ARCHITECTURE.md, "Projects"; docs/SECURITY.md, "Your forge accounts" and "A project's
     checkout through your account".
 - **A project's repository address must be a real remote.**

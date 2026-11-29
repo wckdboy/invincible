@@ -869,13 +869,21 @@ a log, an agent's VM or a model.
   forge, its address, its login, what its token may do, how it was added: core's `events.ts`). Every route answers with
   that alone. The node sends it to that forge's API alone: a Forgejo's address is an https one with no password, query
   or fragment (`ForgeUrl`), a redirect is never followed (`redirect: "error"`), and an answer is read within 20 s and
-  4 MiB. Taking an account away takes its token, and a sign-in's renewal, out of the vault.
+  4 MiB, counted as it comes and cut the byte it passes, never read whole first (`bounded.ts`; GitHub's sign-in, 64 KiB);
+  a forge that stops in time or breaks off is said as the forge's. Taking an account away takes its token, and a
+  sign-in's renewal, out of the vault.
 - **GitHub's own sign-in runs on your GitHub App.** Its client id, which isn't a secret, is given once and kept in the
   vault (`forge-app:github`); until then, the sign-in says what it needs, and that a token works meanwhile. It is GitHub's
   device flow: you enter its code on GitHub's own page (an address GitHub gives that isn't on github.com is never shown),
   while the node waits for it; what it waits with (the device code) is in that process alone, for its minutes, never said
-  to anyone. GitHub's token for eight hours and its renewal for six months are sealed in the vault, and the node renews
-  the token a minute before it runs out; a renewal that ran out says to sign in again.
+  to anyone. GitHub's token for eight hours and its renewal for six months are sealed in the vault as one record, so no
+  node holds one new and one old, and the node renews the token a minute before it runs out; a renewal that ran out says
+  to sign in again.
+- **Renewing on two nodes at once.** Each node renews in its own process, and GitHub spends a renewal on its first use.
+  If two nodes renew together, one gets the new pair and keeps it; GitHub refuses the other, which waits for that pair
+  to reach it through sync, 10 s at most, and takes it. The window is the time a new pair takes to reach the other nodes:
+  a call that waits past 10 s says to sign in again, and the next takes the pair once it arrives. Tested with the other
+  node's pair arriving 400 ms after the refusal; the time sync takes between real nodes isn't measured here.
 - **Your repositories are read through the node, never in a VM or a client:** an account's list of them
   (`accountRepositories`), a project's checkout (the gateway's lease, below), and a chat's pull requests. A repository
   the list names is its forge's own only where its clone and web addresses are both on the account's address, so a
@@ -886,8 +894,11 @@ a log, an agent's VM or a model.
   with a branch or a link that moved this fortnight or have one still open (thirty a round at most; a merged one isn't
   read again), and those you link by their page (`chatPullRequests`, yours alone). A page you link is read on its forge
   first, through your account there: one on a forge no account of yours is on is refused, and one with a name or token
-  in its address is refused without being said back. Each is shown with its page only where that page is on the forge's
-  own web, so no forge's answer can send a chip elsewhere; a title is text, never markup. A chat links ten at most.
+  in its address is refused without being said back. One found from its branch is the repository's own or your fork's:
+  its head is that branch in a repository of the project's owner or of you, never a stranger's fork of the same name
+  (GitHub is asked by head). Each is shown with its page only where that page is on the forge's own web, so no forge's
+  answer can send a chip elsewhere; a title is text, never markup. A chat links ten at most. A branch's is read through
+  your account only where the project's remote was set by one who may use your accounts (below).
 - **Residual risk: a token is as wide as its scopes.** GitHub's classic `repo` reaches every private repository you can;
   a fine-grained token, or the App, can be held to the repositories you choose. A Forgejo token's scopes are the forge's
   word. Each token is sent to its forge over TLS, and the node trusts its certificate as the system does.
@@ -903,13 +914,17 @@ The lead's ruling of 29 November 2026: a credential in a URL never enters the re
 
 - **Every new write holds to it.** A remote, or the address an older app sets (`repo`), is one parseRemote reads: https,
   ssh:// or user@host:path, no password and no user but ssh's login, no query or fragment, no path that climbs, a
-  repository in its path (core's `forges.ts`). An address that isn't is refused with why (`whyNotARemote`), and the
+  repository in its path, and no user, host or path segment beginning with -, which git would read as one of its options
+  (core's `forges.ts`). An address that isn't is refused with why (`whyNotARemote`), and the
   answer never repeats it, nor does a log line. The one-time import leaves such a project behind, saying why.
 - **Old events replay unchanged.** An address an older app or node wrote is kept in the log as it was, so a rebuild and
   every replica agree. The view shows it as given and never uses it as a remote: `projectClone`, a chat's context for
   the model and `inv give --project` take a project's repository only from its remotes (`repositoryOf`).
 - **One with a credential in it is never served again.** Every view shows it with its user and password taken out, and
-  anything shaped like a secret (`shownAddress`), so the CLI and the apps do too. The doctor's `mind.addresses` names each
+  anything shaped like a secret (`shownAddress`), so the CLI and the apps do too. It is read as WHATWG reads an address
+  (trimmed, a user's part split at its last @, a special scheme's slashes as it takes them): a password with an @ in it,
+  a leading space, https:/ with one slash are each found and never shown; one no URL reader reads falls back to git's
+  reading, everything before the last @ ahead of its first / a user's. The doctor's `mind.addresses` names each
   project whose address, as any project.set in the log said it, carries one: a secret every node keeps, whose token is
   to rotate.
 - Tests: `packages/core/test/forges.test.ts` and `projects.test.ts` (each refusal's reason, with no part of the address
@@ -924,9 +939,17 @@ The lead's ruling of 29 November 2026: a credential in a URL never enters the re
   full node may ask this node only for a checkout into its own agent's computer here, told by the VM's run label.
 - **The VM never holds your account's token.** Where an account of yours is on the repository's forge, the clone goes
   through the git gateway on a lease minted for that one repository (`git:@<account>:<owner>:<repo>`: upload-pack alone,
-  to that forge alone; 15 minutes or 200 requests). The lease is written to `.invincible-repository.json` in the VM's
-  HOME, beside its model lease and never over it, read and removed by the clone before anything else, and revoked when
-  the clone ends, whatever happened; what the clone says comes back with it taken out. With no account there, it is
+  to that forge alone; 15 minutes or 200 requests). The lease is written to a file of its own name in the VM's HOME
+  (`.invincible-repository-<random>.json`, core's `REPOSITORY_LEASE_NAME`), beside its model lease and never over it;
+  the clone is given that name and reads only a file of such a name, read and removed before anything else; the lease is
+  revoked when the clone ends, whatever happened; what the clone says comes back with it taken out. One VM's leases go
+  one at a time, from the lease's write to its revoke, so two checkouts at once never read each other's.
+- **Only remotes you set clone through your account.** Who set each remote is recorded beside them (project.defined's
+  `withAccount`): one set by a device that holds `vault:write`, or the admin token, or the import, is cloned through
+  your account; one set by a device that may not (a phone with `brain:write` alone), or before this was recorded, is
+  cloned at its own address, a public repository's alone, and the project says so (`cloneWithoutAccount`, in Settings
+  and `invincible projects`) until one who may sets it again. A device that may not keeps a remote recorded only where
+  it leaves it as it was. With no account there, it is
   cloned at its own https address. An ssh remote with no account is refused: no key of yours reaches it from a VM. A
   git:// one is too, and says so: git's own protocol has no encryption, nothing to tell the host is the host.
 - **A request is at most what git sends for one.** The gateway reads a request to upload-pack as it comes, whole or in
@@ -971,7 +994,7 @@ The lead's ruling of 29 November 2026: a credential in a URL never enters the re
 
 ## Shipping (tested)
 
-- **Reading without a key.** The git gateway serves one repository per token (minted for the run through `gateway:mint`, which agents never hold, and revoked when it ends; a sandbox's providers can't name a repository), fetch only: `git-receive-pack` is refused on every path, a token for another repository or a model token is refused, a request to upload-pack carries at most 4 MB (what git sends for one, measured: "A project's checkout through your account"), and the key is added by the node only for `github.com`, the host fixed in code for GitHub connectors (`packages/node/test/git-gateway.test.ts`).
+- **Reading without a key.** The git gateway serves one repository per token (minted for the run through `gateway:mint`, which agents never hold, and revoked when it ends; a sandbox's providers can't name a repository), fetch only: `git-receive-pack` is refused on every path, a token for another repository or a model token is refused, a token minted with no list of providers reaches no repository and doesn't search (git:… and search are had by naming them alone), the forge is asked with the query the node says itself (git-upload-pack's one service, or none) and never one a sandbox appends, a request to upload-pack carries at most 4 MB (what git sends for one, measured: "A project's checkout through your account"), and the key is added by the node only for `github.com`, the host fixed in code for GitHub connectors (`packages/node/test/git-gateway.test.ts`).
 - **The token on no command line.** Every clone and fetch of the node's own through the gateway gives git the lease's
   header in its environment (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`), never as `-c` on git's command line, which anyone in the
   VM reads in `ps`: an agent's repository as its VM is prepared, a task's setup fetch, an eval's checkout, a project's
