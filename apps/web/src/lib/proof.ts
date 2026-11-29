@@ -1,7 +1,6 @@
 import type { TeamTask } from "@invincible/core/team";
 import { factsOfProof, factsOfRecord, type GateState, type Proof, proofSeal } from "./steps.ts";
-import { shippedPull } from "./receipt.ts";
-import { taskAnswers, taskEnd } from "./task-card.ts";
+import { shippedLine, taskAnswers, taskEnd } from "./task-card.ts";
 import { duration } from "./time.ts";
 
 /*
@@ -54,7 +53,10 @@ export interface ProofSummary {
   /** What it changed, when the caller knows: files, lines added and lines taken away. */
   files: { files: number; added: number | null; removed: number | null } | null;
   /** Its one next step: ship it, give it again, resume it, or open its pull request (null: none). */
-  next: "ship" | "again" | "resume" | "approve" | "pr" | null;
+  next: "ship" | "again" | "resume" | "approve" | "shipped" | null;
+  /** Where its work went, once shipped, in the ship mark's own words and to its address (lib/task-card.ts shippedLine):
+   * its pull request, or its branch, sent. Null: not shipped. */
+  shipped: { text: string; url: string } | null;
 }
 
 const REVIEWER_LINE: Record<Proof["reviewer"], string> = { passed: "reviewer passed it", "sent back": "reviewer sent it back", reading: "reviewer is reading it", waits: "reviewer waits for the gates", none: "reviewer not reached" };
@@ -109,6 +111,7 @@ export function proofSummary(task: ProofSummaryTask, proof: Proof, known: { wher
     caveats,
     files: known.files ?? (task.changes ? { files: task.changes.files, added: null, removed: null } : null),
     // (Its pull request where the node's mark says one; sent as a branch, nothing left to do here: its receipt says it.)
-    next: task.shipped ? (shippedPull(task.shipped) ? "pr" : null) : answer === "ship" || answer === "again" || answer === "resume" || answer === "approve" ? answer : null,
+    shipped: shippedLine(task),
+    next: task.shipped ? "shipped" : answer === "ship" || answer === "again" || answer === "resume" || answer === "approve" ? answer : null,
   };
 }

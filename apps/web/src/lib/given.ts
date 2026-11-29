@@ -1,9 +1,8 @@
 import type { GivenTask } from "@invincible/core";
 import type { Agent, TeamSnapshot, TeamTask } from "@invincible/core/team";
 import { factsOfRecord, verdictOf, workedFor } from "./steps.ts";
-import { shippedPull } from "./receipt.ts";
 import { firstSentence } from "./result.ts";
-import { taskEnd } from "./task-card.ts";
+import { shippedLine, taskEnd } from "./task-card.ts";
 
 /*
  * The tasks your agent gave the agents from a chat, as one compact card under the answer that gave them (the owner's
@@ -31,8 +30,9 @@ export interface GivenRow {
   tone: "passed" | "failed" | "work" | "waiting";
   /** Its verdict where it didn't pass ("Failed · gate 2", "Gave up", "Stopped"); null where it passed or is in hand. */
   verdict: string | null;
-  /** Its work shipped: its pull request, as its row says it ("PR #128"); its receipt is in its thread. Null: not shipped. */
-  pr: string | null;
+  /** Where its work went, once shipped, in the ship mark's own words (lib/task-card.ts shippedLine: "Pull request #128",
+   * "Sent: its branch"); its receipt is in its thread. Null: not shipped. */
+  shipped: string | null;
 }
 
 /** How far a device's clock may be from its node's: an answer begun this much after a task was given still gave it. */
@@ -68,7 +68,7 @@ export function givenRows(ids: readonly string[], team: GivenTeam): GivenRow[] {
     if (!task) return [];
     const agent = team.agents.find((one) => one.id === task.assignee);
     const name = agent?.name ?? team.removed?.find((one) => one.id === task.assignee)?.name ?? task.assignee;
-    const base = { id, assignee: task.assignee, name, avatar: agent?.avatar, pr: task.shipped ? (!shippedPull(task.shipped) ? "Branch sent" : task.shipped.pr !== null ? `PR #${task.shipped.pr}` : "Pull request") : null };
+    const base = { id, assignee: task.assignee, name, avatar: agent?.avatar, shipped: shippedLine(task)?.text ?? null };
     const hand = IN_HAND[task.status];
     if (hand) return [{ ...base, line: task.title, end: hand.end, tone: hand.tone, verdict: null }];
     const said = taskEnd(task)?.said;

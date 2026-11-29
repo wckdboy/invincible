@@ -2247,6 +2247,17 @@ const receipts = {
     { task: givenTask("s6", { title: "Restore the last workspace", record: receiptRecord, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/tree/invincible/restore-last-workspace-x1", pr: null, pull: false } }), agent: "Ada", prices: receiptPrices },
     { task: givenTask("s7", { title: "Restore the last workspace", record: receiptRecord, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128, pull: true } }), agent: "Ada", prices: receiptPrices },
   ].map((c) => ({ ...c, receipt: shipReceipt(c.task, c.agent, c.prices) })),
+  // Batch 61's ship.marks, each through the receipt, the card of the tasks a chat gave and the proof summary: all three
+  // say what the mark's own line says (shippedLine), in every shape a node keeps.
+  marks: shipMarks.map((shipped) => {
+    const marked = givenTask("m", { title: "Restore the last workspace", record: receiptRecord, ...(shipped ? { shipped } : {}) });
+    return {
+      shipped,
+      receipt: shipReceipt(marked, "Ada", null),
+      row: givenRows(["m"], { tasks: [marked], agents: [{ id: "ada", name: "Ada" }] as GivenTeam["agents"] })[0]!.shipped,
+      summary: ((summary) => ({ next: summary.next, shipped: summary.shipped }))(proofSummary(marked as unknown as ProofSummaryTask, proofOf(marked, []))),
+    };
+  }),
   actions: [
     receiptAction({ decidedVia: "c_phone" }),
     receiptAction({ order: { id: "o", label: "Draft PRs on polykrom" } }),

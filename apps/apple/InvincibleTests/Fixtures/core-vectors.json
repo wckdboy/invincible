@@ -41446,6 +41446,7 @@
           "added": 16,
           "removed": 1
         },
+        "shipped": null,
         "next": "ship"
       }
     },
@@ -41509,6 +41510,7 @@
           "Each gate passed before the work too, so none shows it was done: the reviewer decided alone."
         ],
         "files": null,
+        "shipped": null,
         "next": null
       }
     },
@@ -41568,6 +41570,7 @@
         ],
         "caveats": [],
         "files": null,
+        "shipped": null,
         "next": "again"
       }
     },
@@ -41628,6 +41631,7 @@
         ],
         "caveats": [],
         "files": null,
+        "shipped": null,
         "next": null
       }
     },
@@ -41687,6 +41691,7 @@
         ],
         "caveats": [],
         "files": null,
+        "shipped": null,
         "next": null
       }
     },
@@ -41744,6 +41749,7 @@
         ],
         "caveats": [],
         "files": null,
+        "shipped": null,
         "next": null
       }
     },
@@ -41785,6 +41791,7 @@
           "No commands were given to prove it: the reviewer decided alone."
         ],
         "files": null,
+        "shipped": null,
         "next": null
       }
     },
@@ -41845,6 +41852,7 @@
         ],
         "caveats": [],
         "files": null,
+        "shipped": null,
         "next": "again"
       }
     },
@@ -41907,6 +41915,7 @@
         ],
         "caveats": [],
         "files": null,
+        "shipped": null,
         "next": null
       }
     },
@@ -41980,7 +41989,11 @@
           "added": null,
           "removed": null
         },
-        "next": "pr"
+        "shipped": {
+          "text": "Pull request #7",
+          "url": "https://github.com/o/r/pull/7"
+        },
+        "next": "shipped"
       }
     },
     {
@@ -42037,6 +42050,7 @@
         ],
         "caveats": [],
         "files": null,
+        "shipped": null,
         "next": "resume"
       }
     },
@@ -42111,7 +42125,11 @@
           "added": null,
           "removed": null
         },
-        "next": null
+        "shipped": {
+          "text": "Sent: its branch",
+          "url": "https://github.com/o/r/tree/b"
+        },
+        "next": "shipped"
       }
     }
   ],
@@ -42488,7 +42506,7 @@
               "color": "#007745",
               "shape": 3
             },
-            "pr": null,
+            "shipped": null,
             "line": "Implemented workspace recovery and a missing-file fallback.",
             "end": "42s",
             "tone": "passed",
@@ -42498,7 +42516,7 @@
             "id": "b",
             "assignee": "lin",
             "name": "Lin",
-            "pr": null,
+            "shipped": null,
             "line": "Re-run the tests",
             "end": "6m 12s",
             "tone": "passed",
@@ -42527,7 +42545,7 @@
               "color": "#007745",
               "shape": 3
             },
-            "pr": null,
+            "shipped": null,
             "line": "The gate needs a Postgres this VM does not have: bun test db/ exits 1.",
             "end": "1m 30s",
             "tone": "failed",
@@ -42542,7 +42560,7 @@
               "color": "#007745",
               "shape": 3
             },
-            "pr": null,
+            "shipped": null,
             "line": "Make sync resumable",
             "end": "Working",
             "tone": "work",
@@ -42557,7 +42575,7 @@
               "color": "#007745",
               "shape": 3
             },
-            "pr": null,
+            "shipped": null,
             "line": "Then ship it",
             "end": "Queued",
             "tone": "waiting",
@@ -42572,7 +42590,7 @@
               "color": "#007745",
               "shape": 3
             },
-            "pr": null,
+            "shipped": null,
             "line": "Rename the importer",
             "end": "Asks you",
             "tone": "waiting",
@@ -42587,7 +42605,7 @@
               "color": "#007745",
               "shape": 3
             },
-            "pr": null,
+            "shipped": null,
             "line": "Cut off work",
             "end": "30s",
             "tone": "waiting",
@@ -42597,7 +42615,7 @@
             "id": "o",
             "assignee": "old",
             "name": "Old",
-            "pr": null,
+            "shipped": null,
             "line": "Old work",
             "end": "",
             "tone": "failed",
@@ -42621,7 +42639,7 @@
               "color": "#007745",
               "shape": 3
             },
-            "pr": "PR #128",
+            "shipped": "Pull request #128",
             "line": "Task sp",
             "end": "42s",
             "tone": "passed",
@@ -42636,7 +42654,7 @@
               "color": "#007745",
               "shape": 3
             },
-            "pr": "Branch sent",
+            "shipped": "Sent: its branch",
             "line": "Task sb",
             "end": "42s",
             "tone": "passed",
@@ -42895,9 +42913,9 @@
           }
         },
         "receipt": {
-          "title": "Pull request opened",
+          "title": "Pull request #128",
           "passed": true,
-          "line": "#128 · Restore the last workspace",
+          "line": "Restore the last workspace",
           "rows": [
             {
               "label": "Work",
@@ -42980,7 +42998,7 @@
         "agent": "Ada",
         "prices": null,
         "receipt": {
-          "title": "Pull request opened",
+          "title": "Its pull request",
           "passed": true,
           "line": "Restore the last workspace",
           "rows": [
@@ -43088,9 +43106,9 @@
           }
         },
         "receipt": {
-          "title": "Pull request opened",
+          "title": "Pull request #128",
           "passed": true,
-          "line": "#128 · Restore the last workspace",
+          "line": "Restore the last workspace",
           "rows": [
             {
               "label": "Work",
@@ -43174,9 +43192,9 @@
         "agent": "Ada",
         "prices": {},
         "receipt": {
-          "title": "Pull request opened",
+          "title": "Pull request #128",
           "passed": true,
-          "line": "#128 · Restore the last workspace",
+          "line": "Restore the last workspace",
           "rows": [
             {
               "label": "Work",
@@ -43358,9 +43376,9 @@
           }
         },
         "receipt": {
-          "title": "Pull request opened",
+          "title": "Pull request #128",
           "passed": true,
-          "line": "#128 · Restore the last workspace",
+          "line": "Restore the last workspace",
           "rows": [
             {
               "label": "Work",
@@ -43386,6 +43404,146 @@
           "link": {
             "url": "https://github.com/acme/polykrom/pull/128",
             "text": "Open pull request"
+          }
+        }
+      }
+    ],
+    "marks": [
+      {
+        "shipped": null,
+        "receipt": null,
+        "row": null,
+        "summary": {
+          "next": null,
+          "shipped": null
+        }
+      },
+      {
+        "shipped": {
+          "url": "https://github.com/example/app/pull/3",
+          "pr": 3
+        },
+        "receipt": {
+          "title": "Pull request #3",
+          "passed": true,
+          "line": "Restore the last workspace",
+          "rows": [
+            {
+              "label": "Work",
+              "value": "Ada's",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "Proven · 1 of 1 gate passed",
+              "tech": false
+            },
+            {
+              "label": "Where",
+              "value": "example/app",
+              "tech": true
+            }
+          ],
+          "link": {
+            "url": "https://github.com/example/app/pull/3",
+            "text": "Open pull request"
+          }
+        },
+        "row": "Pull request #3",
+        "summary": {
+          "next": "shipped",
+          "shipped": {
+            "text": "Pull request #3",
+            "url": "https://github.com/example/app/pull/3"
+          }
+        }
+      },
+      {
+        "shipped": {
+          "url": "https://github.com/example/app/pull/7",
+          "pr": 7,
+          "pull": true,
+          "at": 1800000000000,
+          "by": "you",
+          "device": "dev_phone",
+          "receipt": "pull request #7: https://github.com/example/app/pull/7"
+        },
+        "receipt": {
+          "title": "Pull request #7",
+          "passed": true,
+          "line": "Restore the last workspace",
+          "rows": [
+            {
+              "label": "Work",
+              "value": "Ada's",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "Proven · 1 of 1 gate passed",
+              "tech": false
+            },
+            {
+              "label": "Where",
+              "value": "example/app",
+              "tech": true
+            }
+          ],
+          "link": {
+            "url": "https://github.com/example/app/pull/7",
+            "text": "Open pull request"
+          }
+        },
+        "row": "Pull request #7",
+        "summary": {
+          "next": "shipped",
+          "shipped": {
+            "text": "Pull request #7",
+            "url": "https://github.com/example/app/pull/7"
+          }
+        }
+      },
+      {
+        "shipped": {
+          "url": "https://github.com/example/app/tree/invincible/units-a1b2c3d4",
+          "pr": null,
+          "pull": false,
+          "at": 1800000000000,
+          "by": "primary",
+          "receipt": "pushed invincible/units-a1b2c3d4"
+        },
+        "receipt": {
+          "title": "Sent: its branch",
+          "passed": true,
+          "line": "Restore the last workspace",
+          "rows": [
+            {
+              "label": "Work",
+              "value": "Ada's",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "Proven · 1 of 1 gate passed",
+              "tech": false
+            },
+            {
+              "label": "Where",
+              "value": "example/app",
+              "tech": true
+            }
+          ],
+          "link": {
+            "url": "https://github.com/example/app/tree/invincible/units-a1b2c3d4",
+            "text": "Open its branch"
+          }
+        },
+        "row": "Sent: its branch",
+        "summary": {
+          "next": "shipped",
+          "shipped": {
+            "text": "Sent: its branch",
+            "url": "https://github.com/example/app/tree/invincible/units-a1b2c3d4"
           }
         }
       }

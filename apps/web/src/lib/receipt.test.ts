@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { ActionView } from "@invincible/core";
 import type { Prices } from "@invincible/core/spend";
 import type { TeamTask } from "@invincible/core/team";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { actionReceipt, shipReceipt } from "./receipt.ts";
+import { givenRows } from "./given.ts";
+import { proofSummary } from "./proof.ts";
+import { proofOf } from "./steps.ts";
 
 const T0 = 1_764_000_000_000;
 const task = (over: Partial<TeamTask> = {}): TeamTask =>
@@ -15,9 +20,9 @@ describe("a receipt: what was done, by whom, with what proof and at what cost, i
   test("shipped work: its pull request, whose work it was, its proof and what it cost", () => {
     const shipped = task({ record, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128 } });
     expect(shipReceipt(shipped, "Ada", PRICES)).toEqual({
-      title: "Pull request opened",
+      title: "Pull request #128",
       passed: true,
-      line: "#128 · Restore the last workspace",
+      line: "Restore the last workspace",
       rows: [
         { label: "Work", value: "Ada's", tech: false },
         { label: "Proof", value: "Proven · 1 of 1 gate passed", tech: false },
@@ -46,7 +51,7 @@ describe("a receipt: what was done, by whom, with what proof and at what cost, i
     expect(branch.rows.find((row) => row.label === "Where")?.value).toBe("acme/polykrom");
     for (const pull of [true, undefined]) {
       const opened = shipReceipt(task({ record, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128, ...(pull === undefined ? {} : { pull }) } as TeamTask["shipped"] }), "Ada", PRICES)!;
-      expect([opened.title, opened.line, opened.link?.text]).toEqual(["Pull request opened", "#128 · Restore the last workspace", "Open pull request"]);
+      expect([opened.title, opened.line, opened.link?.text]).toEqual(["Pull request #128", "Restore the last workspace", "Open pull request"]);
     }
   });
 
@@ -90,5 +95,28 @@ describe("a receipt: what was done, by whom, with what proof and at what cost, i
     // An agent's own call says its name; a loop of yours, its name too.
     expect(actionReceipt(action({ by: "arm:team.0123456789.ada" }), { device: () => null, agent: (id) => (id === "ada" ? "Ada" : null) })!.rows[0]!.value).toBe("Ada");
     expect(actionReceipt(action({ by: "loop:morning" }), NONE)!.rows[0]!.value).toBe("the loop morning");
+  });
+});
+
+describe("one answer everywhere for where shipped work went (the vectors' ship.marks, core's TeamTaskShipped)", () => {
+  // Each mark a node keeps, and what the ship mark's own line says of it (lib/task-card.ts shippedLine), as the vectors hold them.
+  const marks = (JSON.parse(readFileSync(join(import.meta.dir, "../../../apple/InvincibleTests/Fixtures/core-vectors.json"), "utf8")) as { ship: { marks: { shipped: TeamTask["shipped"] | null; line: { text: string; url: string } | null }[] } }).ship.marks;
+
+  test("the receipt, the card of the tasks a chat gave and the proof summary each say what the mark's own line says, in every shape", () => {
+    expect(marks.length).toBeGreaterThanOrEqual(4);
+    for (const { shipped, line } of marks) {
+      const shippedTask = task({ record, ...(shipped ? { shipped } : {}) });
+      const receipt = shipReceipt(shippedTask, "Ada", PRICES);
+      const [row] = givenRows([shippedTask.id], { tasks: [shippedTask], agents: [{ id: "ada", name: "Ada" }] as never[] });
+      const summary = proofSummary(shippedTask, proofOf(shippedTask, []));
+      if (!line) {
+        expect([receipt, row!.shipped, summary.shipped]).toEqual([null, null, null]);
+        continue;
+      }
+      expect([receipt!.title, receipt!.link?.url]).toEqual([line.text, line.url]);
+      expect(row!.shipped).toBe(line.text);
+      expect(summary.shipped).toEqual(line);
+      expect(summary.next).toBe("shipped");
+    }
   });
 });

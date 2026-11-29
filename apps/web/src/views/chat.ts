@@ -893,7 +893,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
                     { class: "given-row", href: hashOf("task", { task: row.id }), "data-tone": row.tone, title: `${row.name}'s task` },
                     agentFace({ id: row.assignee, profile: row.avatar, size: 24 }),
                     h("span", { class: "given-text" }, h("strong", { class: "given-name" }, row.name), h("span", { class: "given-line" }, row.verdict ? h("span", { class: "given-verdict" }, `${row.verdict} · `) : null, row.line)),
-                    row.end || row.pr ? h("span", { class: "tnum given-end" }, [row.pr, row.end].filter(Boolean).join(" · ")) : null,
+                    row.end || row.shipped ? h("span", { class: "tnum given-end" }, [row.shipped, row.end].filter(Boolean).join(" · ")) : null,
                   )
                 : h("a", { class: "given-row", href: hashOf("task", { task: ids[i]! }), "aria-busy": "true", "aria-label": "A task it gave, being read" }, h("span", { class: "given-face-wait", "aria-hidden": "true" }), h("span", { class: "given-text" }, h("span", { class: "skeleton sk-line given-wait" }))),
             ),

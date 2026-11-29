@@ -674,7 +674,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     };
     const open = inspect();
     const shown = changes?.files.slice(0, 6) ?? [];
-    const next = canAct || s.next === "pr"
+    const next = canAct || s.next === "shipped"
       ? s.next === "ship"
         ? shipOffered(task.id)
           ? button("Ship it…", { variant: "primary", icon: "external", onClick: then(() => shipTask(ctx, task)) })
@@ -685,8 +685,8 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
             ? button("Resume", { variant: "primary", icon: "play", onClick: then(() => void controlTeam(ctx, { task: task.id, action: "resume" })) })
             : s.next === "approve"
               ? button("Approve", { variant: "primary", onClick: then(() => void controlTeam(ctx, { task: task.id, action: "approve" })) })
-              : s.next === "pr" && task.shipped
-                ? h("a", { class: "btn primary", href: task.shipped.url, target: "_blank", rel: "noopener noreferrer" }, icon("external", { size: 16 }), h("span", {}, task.shipped.pr ? `Pull request #${task.shipped.pr}` : "Its pull request"))
+              : s.next === "shipped" && s.shipped
+                ? h("a", { class: "btn primary", href: s.shipped.url, target: "_blank", rel: "noopener noreferrer" }, icon("external", { size: 16 }), h("span", {}, s.shipped.text))
                 : null
       : null;
     const cost = prices || !task.record ? costWords(task, prices ?? {}) : "";
