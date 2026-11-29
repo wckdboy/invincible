@@ -41,7 +41,8 @@ import Testing
         #expect(who(try await client.raw("/api/team")) == "node")
         #expect(who(try await Self.whole(client.relay("GET", "/api/team", body: nil))) == "node")
         #expect(who(try await client.raw("/api/team")) == "node")
-        #expect(squatter.asked() <= 1, "the squatter was asked \(squatter.asked()) times")
+        // (Asked once, by the probe, and never after: the sixth check's L5.)
+        #expect(squatter.asked() == 1, "the squatter was asked \(squatter.asked()) times")
     }
 
     // The fifth check's P1: the connections what is asked goes over are made by a proof that held for the node as it is now,
