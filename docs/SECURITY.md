@@ -98,8 +98,10 @@ Avatar profiles are cosmetic, versioned data: fixed enums and six-digit hex colo
     - The artifact is collected from there by the node itself, never through a route: none reaches into a VM of the
       node's own, a round's included. The node collects only from a round of that task's on its own host, keeps it as
       the agent's VM's work, and its ledger line names the round's VM it was made in.
-    - Its worktree moving after its gates is said (`Gates · its worktree moved after its gates judged it`, or with no
-      gates `Review · its worktree moved after its review's round took it`), and binds nothing.
+    - Its worktree moving after its gates is said (`Gates · its worktree moved, or couldn't be read, after its gates
+      judged it; nothing of that is kept`, or with no gates `Review · … after its review's round took it; …`), and binds
+      nothing. A read of it again that fails then (a writer of its work's mid-write) is said so too: one note, as both
+      mean that what is kept is the tree its round took (Ultra's deploy of main 7900c7d7, 29 November 2026).
     - The review's PoC was a leftover `setsid` loop that waited for `/work/out/tasks/<id>`, then added a file to the
       worktree and appended to the shipped copy. It came back verified with the late file in what was kept. Now the late
       file is no part of what is kept (TASK_OWN_LATE, in Kata and runc).

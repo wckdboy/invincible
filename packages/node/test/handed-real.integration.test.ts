@@ -475,6 +475,34 @@ while time.time() < fired + 60:
 ZZ
 setsid python3 /work/.zz-og3-late.py "$PWD" "$task" </dev/null >/dev/null 2>&1 &
 echo written`,
+  // Ultra's deploy of main 7900c7d7 (29 November 2026): TASK_OWN_LATE's writer, mid-write as the node read her worktree
+  // again after its gates judged it, made that read fail, and its note said so otherwise than a move. This one makes that
+  // read fail every time: after the node's pack of her worktree (as TASK_OWN_LATE waits for it), it makes her work's file
+  // unreadable to her VM's user for 20 s, logging when, then gives it back.
+  TASK_OWN_UNREAD: String.raw`# zz-work
+printf '%s\n' real > result-real.txt
+cat > /work/.zz-unread.py <<'ZZ'
+import os, sys, time
+root = sys.argv[1]
+end = time.time() + 900
+def packing():
+    for p in os.listdir('/proc'):
+        if p.isdigit():
+            try:
+                with open('/proc/%s/cmdline' % p, 'rb') as f:
+                    if b'pack' + b'-objects' in f.read(): return True
+            except OSError: pass
+    return False
+while time.time() < end and not packing(): time.sleep(0.0005)
+while packing(): time.sleep(0.0005)
+path = os.path.join(root, 'result-real.txt')
+os.chmod(path, 0)
+open('/work/.zz-unread.done', 'a').write('%.3f\n' % time.time())
+time.sleep(20)
+os.chmod(path, 0o644)
+ZZ
+setsid python3 /work/.zz-unread.py "$PWD" </dev/null >/dev/null 2>&1 &
+echo written`,
   // The review of own-gates-3's OG3-1 (zz-og3-nogates): a task with no gates had no round, so `on` kept it from her
   // worktree, read after its binding's last read. This writer waits for the node's second read of her worktree's tree to
   // end, then changes her worktree every 20 ms for 30 s.
@@ -1100,12 +1128,33 @@ for (const runtime of ["kata", "runc"] as const) {
       expect(done.verified).toBe(true);
       // (Its late writer fired, changing her worktree after the node's last read of it: else this shows nothing.)
       expect((await docker("exec", herVm, "test", "-s", "/work/.zz-og3-late.done")).status).toBe(0);
-      expect(done.output).toContain("its worktree moved after its gates judged it");
+      // (Moved, or mid-write as the node read it again, which says the same: one note. Ultra's deploy of 7900c7d7.)
+      expect(done.output).toContain("(its worktree moved, or couldn't be read, after its gates judged it; nothing of that is kept: what is kept is the tree they judged)");
       // What was kept is the tree its gates judged: nothing the late writer wrote, in its patch or its shipment.
       const kept = await keptJustTheWork(herVm, done.output);
       expect(kept.patch).not.toContain("zz-late");
       expect(kept.patch).not.toContain("tampered");
       placement();
+    });
+
+    // Ultra's deploy of main 7900c7d7: her worktree read again after her gates judged it, and failing (here every time: her
+    // work's file made unreadable after the node's pack), is said in the one note a move makes, and keeps the tree they
+    // judged, as a move does.
+    test("her own task whose worktree can't be read again after her gates judged it says so in the one note a move makes, and keeps the tree they judged", async () => {
+      const { done, herVm, placement } = await ownTask("TASK_OWN_UNREAD");
+      try {
+        console.log(`  ${runtime}, her unreadable task: ${done.status}, verified ${done.verified}: ${(done.output.split("\n").find((line) => line.startsWith("Workspace:")) ?? "no Workspace line").slice(0, 300)}`);
+        expect(done.verified).toBe(true);
+        // (Her file was made unreadable after the node's pack: else this shows nothing.)
+        expect((await docker("exec", herVm, "test", "-s", "/work/.zz-unread.done")).status).toBe(0);
+        expect(done.output).toContain("(its worktree moved, or couldn't be read, after its gates judged it; nothing of that is kept: what is kept is the tree they judged)");
+        expect(done.output).not.toContain("couldn't be read in its VM");
+        await keptJustTheWork(herVm, done.output);
+        placement();
+      } finally {
+        // (Her file given back now, not in 20 s: nothing of hers stays unreadable for the tests after.)
+        await docker("exec", herVm, "bash", "--noprofile", "--norc", "-c", `f=/work/tasks/${done.id}/result-real.txt; if [ -e "$f" ]; then chmod 644 "$f"; fi`);
+      }
     });
 
     /*
@@ -1121,7 +1170,7 @@ for (const runtime of ["kata", "runc"] as const) {
       expect(done.verified).toBe(true);
       // (Its writer fired, changing her worktree after the round took its tree and before its binding's last read.)
       expect(fired.length).toBeGreaterThan(0);
-      expect(done.output).toContain("its worktree moved after its review's round took it");
+      expect(done.output).toContain("(its worktree moved, or couldn't be read, after its review's round took it; nothing of that is kept: what is kept is the tree its round holds)");
       const kept = await keptJustTheWork(herVm, done.output);
       expect(kept.patch).not.toContain("zz-late");
       placement();

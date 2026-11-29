@@ -1329,7 +1329,12 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       const lastUnrounded = (): typeof unrounded => unrounded;
       /** What made the tree its round holds, as said: its gates' run, or its review (OG3-1). */
       const heldBy = (): string => (reviewRound ? "its review was shown" : "its gates judged");
-      const movedAfter = (): string => (reviewRound ? "its worktree moved after its review's round took it" : "its worktree moved after its gates judged it");
+      /**
+       * Its worktree since its round took the tree it holds: moved, or couldn't be read (a writer of its work's mid-write as
+       * the node reads it again: Ultra's deploy of main 7900c7d7), which say one thing, so one note says both. What is kept
+       * is the tree its round took, and nothing of its worktree since, either way.
+       */
+      const movedAfter = (): string => `its worktree moved, or couldn't be read, after ${reviewRound ? "its review's round took it" : "its gates judged it"}; nothing of that is kept`;
       const roundHolds = (): string => (reviewRound ? "its round holds" : "they judged");
       const whoseRound = (): string => (reviewRound ? "Review" : "Gates");
       /**
@@ -1821,8 +1826,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
                     reviewed = { tree: judged.tree };
                     readInRound = true;
                     moved = null;
-                    const unread = "why" in now ? now.why : null;
-                    if (unread !== null || ("tree" in now && now.tree !== judged.tree)) worktreeMoved ??= unread ?? movedAfter();
+                    if ("why" in now || now.tree !== judged.tree) worktreeMoved ??= movedAfter();
                     return;
                   }
                   reviewed = now;
@@ -1985,7 +1989,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
           // (An own task's review that read the tree its gates judged, in their round, passed that tree, which is what is
           // kept: its worktree since is said, and binds nothing. Own-task gates, step 3.)
           if (!own && (readInRound as boolean)) {
-            if (now.exitCode !== 0 || now.stdout.trim() !== shown.tree) worktreeMoved ??= now.exitCode !== 0 ? `its worktree couldn't be read in its VM: ${redact(now.stderr || now.stdout).trim().split("\n").at(-1)?.slice(0, 200) ?? "no reason given"}` : movedAfter();
+            if (now.exitCode !== 0 || now.stdout.trim() !== shown.tree) worktreeMoved ??= movedAfter();
           } else if (now.exitCode !== 0) unbound = `its workspace ${side} couldn't be read: ${redact(now.stderr || now.stdout).trim().split("\n").at(-1)?.slice(0, 200) ?? "no reason given"}`;
           else if (now.stdout.trim() !== shown.tree) unbound = `its workspace ${side} isn't the tree its review was shown`;
         }

@@ -1744,9 +1744,9 @@ for (const changes of [null, "after its gates"] as const) {
     // said, and doesn't unbind it. Before, step 2's binding: "its workspace changed between when its gates began and its
     // review", and not verified.)
     expect([changes, done.verified]).toEqual([changes, true]);
-    const said = lines.filter((line) => line.startsWith("Gates · its worktree moved after its gates judged it"));
+    const said = lines.filter((line) => line.startsWith("Gates · its worktree moved, or couldn't be read, after its gates judged it; nothing of that is kept"));
     expect([changes, said.length]).toEqual([changes, changes ? 1 : 0]);
-    if (changes) expect(done.output).toContain("(its worktree moved after its gates judged it: what is kept is the tree they judged)");
+    if (changes) expect(done.output).toContain("(its worktree moved, or couldn't be read, after its gates judged it; nothing of that is kept: what is kept is the tree they judged)");
   });
 }
 
@@ -1849,13 +1849,41 @@ const ownRoundsOf = (exit: (command: string) => number, ran: string[] = []): Own
 });
 
 /*
+ * Ultra's deploy of main 7900c7d7 (29 November 2026): TASK_OWN_LATE's writer, mid-write as the node read her worktree again
+ * after its gates judged it, made that read fail, and the note said "its workspace's tree couldn't be read in its VM: …",
+ * not that it moved: one fact said two ways, as the read's timing fell. Both mean what is kept is the tree its round took,
+ * and nothing of her worktree since; so a read again that fails once its round took that tree is its worktree moved, said
+ * in one note that covers both. (A read as its gates begin that fails is another matter: they judge nothing.)
+ */
+for (const fails of ["as its review begins", "at its binding's last read", "with no gates, as its review's round took it"] as const) {
+  test(`an own task whose worktree can't be read again once its round took its tree (${fails}) says so in the one note a move makes: it moved or couldn't be read, and nothing of that is kept (own-task gates, step 3)`, async () => {
+    const noGates = fails.startsWith("with no gates");
+    // (Its worktree's reads once its round took its tree: its gates' second round's, after the work, or with none its
+    // review's. The first is its review's, the next its binding's last.)
+    let since = 0;
+    const failAt = fails === "at its binding's last read" ? 2 : 1;
+    const k = keptFixture({ treeRead: (made) => (made < (noGates ? 1 : 2) ? undefined : ++since === failAt ? result({ exitCode: 1, stderr: "could not read its workspace" }) : undefined) });
+    const lines: string[] = [];
+    const done = await k.f.runtime.executeTask(k.agent, noGates ? { ...task, gates: [] } : task, { ...k.f.context, emit: (line: string) => void lines.push(line) });
+    const note = noGates ? "its worktree moved, or couldn't be read, after its review's round took it; nothing of that is kept" : "its worktree moved, or couldn't be read, after its gates judged it; nothing of that is kept";
+    expect(since).toBeGreaterThanOrEqual(failAt);
+    expect(done.verified).toBe(true);
+    expect(lines.filter((line) => line.startsWith(`${noGates ? "Review" : "Gates"} · its work`))).toEqual([`${noGates ? "Review" : "Gates"} · ${note}: what its review read, and what is kept of it, is the tree ${noGates ? "its round holds" : "they judged"}`]);
+    expect(lines.filter((line) => line.includes("couldn't be read in its VM"))).toEqual([]);
+    expect(done.output).toContain(`(${note}: what is kept is the tree ${noGates ? "its round holds" : "they judged"})`);
+    // (What is kept is made in its round, from the tree it took, as ever.)
+    expect(k.kept).toEqual([{ path: expect.stringMatching(/^\/work\/kept\/[0-9a-f]{32}$/), from: "round-vm", task: task.id }]);
+  });
+}
+
+/*
  * Own-task gates, step 3 (the review of own-gates-2's OG2-1): what was kept of an own task whose gates had rounds was read
  * from its worktree after its binding's last read, so a process its work left could change it there, and it was kept as
  * verified. Now it is made in its last round's VM, by that VM's own user, once its last count found nothing of a gate's
  * user alive, from where its work began and the tree its gates judged; its patch is checked there, in a fresh copy, to
  * make that tree; and it is kept from there.
  */
-const keptFixture = (round: { left?: (uid: number) => string; check?: () => ExecResult; make?: () => void } = {}) => {
+const keptFixture = (round: { left?: (uid: number) => string; check?: () => ExecResult; make?: () => void; treeRead?: (made: number) => ExecResult | undefined } = {}) => {
   const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
   const REAL = "7".repeat(40);
   const agent = { ...member, repository: "https://github.com/you/project", rounds: "on" as const };
@@ -1884,7 +1912,8 @@ const keptFixture = (round: { left?: (uid: number) => string; check?: () => Exec
       return result({ stdout: "0" });
     },
     ownRounds: async () => ({
-      exec: async (command: string) => (inVm.push(command), unprofiledReads.push(command), result({ stdout: command.includes("from_commit") ? `${OWN_BASE} fetched` : command.includes(".tree-index") ? REAL : "1" })),
+      // (Its worktree's tree, read by no profile: `treeRead`, given how many rounds were made by then, may answer otherwise.)
+      exec: async (command: string) => (inVm.push(command), unprofiledReads.push(command), (command.includes(".tree-index") ? round.treeRead?.(made) : undefined) ?? result({ stdout: command.includes("from_commit") ? `${OWN_BASE} fetched` : command.includes(".tree-index") ? REAL : "1" })),
       round: async (_take: string, store: string) => (made++, round.make?.(), {
         taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
         cache: null,
