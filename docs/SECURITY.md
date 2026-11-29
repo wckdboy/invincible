@@ -569,18 +569,24 @@ yours alone). It is an enrolment, never a session: the device makes its own P-25
 - **Google trusts** an RS256 id token from Google's keys (`iss`, `aud`/`azp`, the nonce, PKCE, issued within ten
   minutes) whose email is verified and on the allowlist. Its `sub` is pinned: yours where you set one, else the first
   seen for that email on that node (local.db), so another Google account that comes to hold the address is refused,
-  and you're told (an alert at most hourly per email, which never names it).
+  and you're told (an alert at most hourly per email, which never names it). The pin is that node's alone: on a node
+  you have never signed in through, the first account it sees for the email is the one it pins, so set the `sub`
+  yourself where more than one node offers Google sign-in.
 - **GitHub trusts** the numeric user id `api.github.com/user` returns for the OAuth token (PKCE), a `User`, on the
   allowlist; never the login, which can be renamed and taken.
 - **Cloudflare Access trusts** an RS256 Access JWT from the team's keys, from the `Cf-Access-Jwt-Assertion` header the
   edge adds, never the `CF_Authorization` cookie or `Cf-Access-Authenticated-User-Email`. It must be a person's (no
   `common_name`, a non-empty `sub`: a service token never enrols), for an allowlisted email, issued within five
-  minutes (`CLOUDFLARE_MAX_IAT_AGE_SEC`), and used once (its SHA-256 kept in local.db until it would be too old
-  anyway). A node takes Cloudflare sign-in only once you turn it on there (`--this-node <AUD>`, or the web form), and
+  minutes (`CLOUDFLARE_MAX_IAT_AGE_SEC`), and used once: spent by Connect on the confirmation page (or by the web app's
+  own verify call), never by a page shown, so a link someone sent you and you declined leaves your token yours; its
+  SHA-256 is kept in local.db to the end of the last second the verifier would still take it. A node takes Cloudflare sign-in only once you turn it on there (`--this-node <AUD>`, or the web form), and
   only a token for that node's own Access application: a policy that reaches another node from the fleet turns
   nothing on there. Give each node its own Access application (its hostname, the path `/connect/sso/cloudflare/*`)
   with the shortest session duration; never a wildcard one, whose token is good on every host it covers. An AUD tag
-  can't show which kind it is, so this is said, in the CLI and the form, and not checked.
+  can't show which kind it is, so this is said, in the CLI and the form, and not checked. An Access application token
+  may keep the `iat` of your sign-in to Access for the whole session: with a session longer than five minutes, a
+  Cloudflare sign-in later than that is refused as too old (signing out of Access, `/cdn-cgi/access/logout`, and in
+  again gives a fresh one). Not yet checked against a real Access application.
 - **Nothing is issued until you confirm, on the node's own page.** Anyone can start a sign-in for their own device and
   send you its link (login CSRF). After the provider, the node's page names the device, when the sign-in started and
   from which address, and this browser's address (loudly, when they differ), and issues the ticket only on that
@@ -592,14 +598,18 @@ yours alone). It is an enrolment, never a session: the device makes its own P-25
   holds its keys or changes how your agent acts on its own (`fleet:admin`, `vault:write`, `brain:write`: core's
   `SSO_APPROVAL_SCOPES`) waits for your approval from a device that already holds `fleet:admin`, on pairing's own path:
   listed with the pairings (`GET /api/pairings`, Needs you, `invincible pairings`) with a six-digit code the device
-  shows too, approved or rejected there. A device never approves its own ask, and never dismisses the alert about its
-  own sign-in (`sso-enrolled:<device>`). Rejected or lapsed (a day; a restart forgets the ask, as it forgets
+  shows too, approved or rejected there. A device never approves its own ask, never dismisses the alert about its
+  own sign-in (`sso-enrolled:<device>`), and approves only an ask whose every scope it holds itself, as an invite
+  carries only what its maker holds. The ask is held by the node the device signed in through: approve it from a
+  device connected to that node, or with `invincible pairings` there; the others don't list it. Rejected or lapsed (a day; a restart forgets the ask, as it forgets
   invites), the device keeps the everyday scopes: grant the rest from a terminal (`invincible grant <device> <scope…>`)
   if it is yours, revoke it in Fleet if you don't know it.
 - **What a stranger can cost.** The routes under `/connect/` are unauthenticated and rate limited per source and in
   all. A source is the address that connected, or, from a proxy you name (`INVINCIBLE_TRUSTED_PROXIES`), the client
   it forwarded; nobody else's `X-Forwarded-For` or `CF-Connecting-IP` is believed. One source holds at most four
-  pending sign-ins (64 in all), and past either the oldest makes room, so none can lock you out by filling them. A
+  pending sign-ins (64 in all), and past either the oldest still pending (not yet back from its provider) makes room,
+  never refusing yours; a sign-in past its provider, on its confirmation page, is never pushed out. Behind a proxy you
+  haven't named, a stranger's starts share your source, so they can push out yours while it is at its provider. A
   refused sign-in is counted on its node alone (local.db, by provider, reason and hour, shown as "refused today"),
   never written to the replicated mind; what replicates is your configuration and a device that enrolled.
 - **`inv connect` and Cloudflare's service token.** A node behind Access's strict edge needs a service token on every
