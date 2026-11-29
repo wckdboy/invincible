@@ -303,6 +303,8 @@ describe("a checkout's own git settings, held off", () => {
  */
 describe("a project cloned on a lease, or at its own address", () => {
   const TOKEN = "test-only-repository-lease-0123456789";
+  /** The lease's own file in HOME, as the node names one (core's REPOSITORY_LEASE_NAME, the security review's F2). */
+  const LEASE_NAME = ".invincible-repository-testOnlyLease000.json";
   const REMOTES = JSON.stringify([
     ["origin", "https://forge.example/wckdboy/invincible.git"],
     ["github", "https://github.com/wckdboy/invincible.git"],
@@ -374,15 +376,15 @@ describe("a project cloned on a lease, or at its own address", () => {
     writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${argv}'\ncase "\${GIT_CONFIG_VALUE_0-}" in *'${TOKEN}'*) echo lease >> '${argv}.env';; esac\nexec '${Bun.which("git")}' "$@"\n`);
     chmodSync(join(bin, "git"), 0o755);
     try {
-      writeFileSync(join(home, ".invincible-repository.json"), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: `${at.url}/invincible.git` }));
+      writeFileSync(join(home, LEASE_NAME), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: `${at.url}/invincible.git` }));
       const dest = join(folder(), "projects", "invincible");
-      const ran = await spawned(["python3", "-I", "-c", CLONE_INTO_SCRIPT, dest, "origin", REMOTES, "lease"], { stdout: "pipe", stderr: "pipe", env: { ...env, PATH: `${bin}:${process.env.PATH}` } });
+      const ran = await spawned(["python3", "-I", "-c", CLONE_INTO_SCRIPT, dest, "origin", REMOTES, `lease:${LEASE_NAME}`], { stdout: "pipe", stderr: "pipe", env: { ...env, PATH: `${bin}:${process.env.PATH}` } });
       expect(JSON.parse(ran.stdout.toString())).toEqual({ ok: true, said: "" });
       expect(readFileSync(argv, "utf8")).toContain("clone --origin origin");
       expect(readFileSync(argv, "utf8")).not.toContain(TOKEN);
       // The clone alone had it, in its environment; the remotes set after it, none.
       expect(readFileSync(`${argv}.env`, "utf8").trim().split("\n")).toEqual(["lease"]);
-      expect(existsSync(join(home, ".invincible-repository.json"))).toBe(false);
+      expect(existsSync(join(home, LEASE_NAME))).toBe(false);
       expect(at.asked.length).toBeGreaterThan(0);
       expect(at.asked.every((auth) => auth === `Bearer ${TOKEN}`)).toBe(true);
       expect(await git(dest, "remote", "-v")).toBe(
@@ -400,15 +402,28 @@ describe("a project cloned on a lease, or at its own address", () => {
     }
   });
 
+  test("a lease is read only from a file of its own name in HOME: a name that isn't one, or a path, is refused before anything is read", async () => {
+    // (The security review of 29 November 2026, F2: a lease named per lease, and the command given its name.)
+    const dest = join(folder(), "projects", "invincible");
+    writeFileSync(join(home, ".invincible-gateway.json"), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN }));
+    for (const name of ["../.invincible-gateway.json", ".invincible-gateway.json", ".invincible-repository.json", `.invincible-repository-${"x".repeat(15)}.json`, `/tmp/${LEASE_NAME}`]) {
+      expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "origin", REMOTES, `lease:${name}`))).toEqual({ ok: false, said: "its lease's name isn't one" });
+      expect(JSON.parse(await run(WORKTREE_SCRIPT, dest, join(folder(), "w"), "invincible/x", "origin", `lease:${name}`))).toEqual({ ok: false, said: "its lease's name isn't one" });
+    }
+    // (The model's lease, beside it, is never touched.)
+    expect(existsSync(join(home, ".invincible-gateway.json"))).toBe(true);
+    rmSync(join(home, ".invincible-gateway.json"));
+  });
+
   test("with no lease there, nothing is cloned and it says why; into a folder that has something, it is refused, its lease removed all the same", async () => {
     const dest = join(folder(), "projects", "invincible");
-    expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "origin", REMOTES, "lease"))).toEqual({ ok: false, said: "its lease on the repository isn't there: ask again" });
+    expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "origin", REMOTES, `lease:${LEASE_NAME}`))).toEqual({ ok: false, said: "its lease on the repository isn't there: ask again" });
     expect(existsSync(dest)).toBe(false);
     const full = folder();
     writeFileSync(join(full, "x"), "x");
-    writeFileSync(join(home, ".invincible-repository.json"), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: "http://127.0.0.1:9/invincible.git" }));
-    expect(JSON.parse(await run(CLONE_INTO_SCRIPT, full, "origin", REMOTES, "lease"))).toEqual({ ok: false, said: "the checkout is there already" });
-    expect(existsSync(join(home, ".invincible-repository.json"))).toBe(false);
+    writeFileSync(join(home, LEASE_NAME), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: "http://127.0.0.1:9/invincible.git" }));
+    expect(JSON.parse(await run(CLONE_INTO_SCRIPT, full, "origin", REMOTES, `lease:${LEASE_NAME}`))).toEqual({ ok: false, said: "the checkout is there already" });
+    expect(existsSync(join(home, LEASE_NAME))).toBe(false);
   });
 
   test("a public one at its own address: cloned, its remotes as you set them, the one that stands for it named as you named it", async () => {
@@ -430,9 +445,9 @@ describe("a project cloned on a lease, or at its own address", () => {
     async function checkedOut(): Promise<{ at: ReturnType<typeof gateway>; bare: string; dest: string }> {
       const root = await served();
       const at = gateway(root);
-      writeFileSync(join(home, ".invincible-repository.json"), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: `${at.url}/invincible.git` }));
+      writeFileSync(join(home, LEASE_NAME), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: `${at.url}/invincible.git` }));
       const dest = join(folder(), "projects", "invincible");
-      expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "origin", REMOTES, "lease"))).toEqual({ ok: true, said: "" });
+      expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "origin", REMOTES, `lease:${LEASE_NAME}`))).toEqual({ ok: true, said: "" });
       return { at, bare: join(root, "invincible.git"), dest };
     }
     /** A commit on the served repository's main after the clone: what a worktree from origin begins at, once fetched. */
@@ -451,12 +466,12 @@ describe("a project cloned on a lease, or at its own address", () => {
       try {
         const before = await git(dest, "rev-parse", "HEAD");
         const later = await pushedAfter(bare);
-        writeFileSync(join(home, ".invincible-repository.json"), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: `${at.url}/invincible.git` }));
+        writeFileSync(join(home, LEASE_NAME), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: `${at.url}/invincible.git` }));
         const path = join(folder(), "worktrees", "invincible", "abcdefghijkl");
-        const said = JSON.parse(await run(WORKTREE_SCRIPT, dest, path, "invincible/abcdefghijkl", "origin", "lease"));
+        const said = JSON.parse(await run(WORKTREE_SCRIPT, dest, path, "invincible/abcdefghijkl", "origin", `lease:${LEASE_NAME}`));
         expect(said).toEqual({ ok: true, said: "", base: "origin/main" });
         expect(worktreeDone(JSON.stringify(said))).toEqual({ base: "origin/main" });
-        expect(existsSync(join(home, ".invincible-repository.json"))).toBe(false);
+        expect(existsSync(join(home, LEASE_NAME))).toBe(false);
         expect(await git(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("invincible/abcdefghijkl");
         expect(await git(path, "rev-parse", "HEAD")).toBe(later);
         expect(readFileSync(join(path, "later.ts"), "utf8")).toBe("export const later = 1;\n");
@@ -490,7 +505,7 @@ describe("a project cloned on a lease, or at its own address", () => {
       const taken = folder();
       writeFileSync(join(taken, "x"), "x");
       expect(JSON.parse(await run(WORKTREE_SCRIPT, dest, taken, "invincible/x", "origin", "remote"))).toEqual({ ok: false, said: "its folder is there already, and isn't this chat's worktree" });
-      expect(JSON.parse(await run(WORKTREE_SCRIPT, dest, join(folder(), "w"), "invincible/x", "origin", "lease"))).toEqual({ ok: false, said: "its lease on the repository isn't there: ask again" });
+      expect(JSON.parse(await run(WORKTREE_SCRIPT, dest, join(folder(), "w"), "invincible/x", "origin", `lease:${LEASE_NAME}`))).toEqual({ ok: false, said: "its lease on the repository isn't there: ask again" });
       await git(dest, "config", "filter.lfs.smudge", "git-lfs smudge -- %f");
       expect(JSON.parse(await run(WORKTREE_SCRIPT, dest, join(folder(), "w"), "invincible/x", "origin", "remote"))).toEqual({ ok: false, said: "its configuration names a filter (lfs): a worktree's files would be written without it" });
     });

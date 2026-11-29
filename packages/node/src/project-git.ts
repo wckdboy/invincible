@@ -1,5 +1,5 @@
 import { HELD_GIT } from "@invincible/agents";
-import { type ProjectGitView, redact, REPOSITORY_LEASE_FILE } from "@invincible/core";
+import { type ProjectGitView, redact } from "@invincible/core";
 import { LookError } from "./workspace-look.ts";
 
 /*
@@ -22,7 +22,14 @@ import { LookError } from "./workspace-look.ts";
  * they are, and a switch or a commit is refused (`unwritten`), as either would write its files without it (an LFS
  * pointer, a file git-crypt encrypts). A repository whose configuration names another worktree is refused (`refused`).
  */
-const HELD = `${HELD_GIT}def unwritten(root):
+const HELD = `${HELD_GIT}def leaseFile(source):
+    # (lease:<name>: a repository lease's own file in HOME, its name core's REPOSITORY_LEASE_NAME, never a path.)
+    import re
+    name=source[len('lease:'):]
+    if not re.fullmatch(r'\\.invincible-repository-[A-Za-z0-9_-]{16,64}\\.json',name):
+        print(json.dumps({"ok":False,"said":"its lease's name isn't one"}));sys.exit(0)
+    return os.path.join(os.path.expanduser('~'),name)
+def unwritten(root):
     f=filters(root)
     return "this checkout's configuration names a filter ("+", ".join(f)[:200]+"), and what you ask here runs none: a switch would check its files out, and a commit keep them, without it" if f else None
 `;
@@ -110,8 +117,9 @@ print(json.dumps({"ok":r.returncode==0,"said":(r.stderr or r.stdout).decode(erro
 
 /**
  * `python3 -I -c CLONE_INTO <checkout> <standing> <remotes JSON> <source>`: a project's first clone with its remotes as
- * you set them (the projects page of 28 November 2026). `source` is `lease`: its repository through the git gateway, on
- * the lease the node wrote in the VM's HOME (core's REPOSITORY_LEASE_FILE), read and removed before anything else, its
+ * you set them (the projects page of 28 November 2026). `source` is `lease:<name>`: its repository through the git
+ * gateway, on the lease the node wrote in the VM's HOME in that file of its own (core's REPOSITORY_LEASE_NAME, F2), read
+ * and removed before anything else, its
  * token a header of the clone alone, by HTTP or HTTPS alone (held git's LEASE_OFF), never in the repository's
  * configuration. The header reaches git in its environment (GIT_CONFIG_COUNT/KEY/VALUE), never on its command line,
  * which another user of the VM reads in `ps` (the lead's ask of 29 November 2026, measured on Linux: as `-c`, one of
@@ -122,8 +130,8 @@ print(json.dumps({"ok":r.returncode==0,"said":(r.stderr or r.stdout).decode(erro
 export const CLONE_INTO_SCRIPT = `${HELD}dest,standing,remotes,source=sys.argv[1],sys.argv[2],json.loads(sys.argv[3]),sys.argv[4]
 header=[]
 lease={}
-if source=='lease':
-    lease=os.path.join(os.path.expanduser('~'),'${REPOSITORY_LEASE_FILE}')
+if source.startswith('lease:'):
+    lease=leaseFile(source)
     try:
         d=json.load(open(lease))
     except (OSError,ValueError):
@@ -151,15 +159,17 @@ print(json.dumps({"ok":True,"said":""}))`;
  * `python3 -I -c WORKTREE <checkout> <path> <branch> <standing> <source>`: a chat's own worktree (the lead's answer 7,
  * 28 November 2026: a worktree a chat, from origin, where a project has a remote, so chats working at once never share
  * a checkout). Fetched first, from the remote that stands for the project: through the git gateway on the lease the node
- * wrote (`source` is `lease`: read and removed first, its header in git's environment, HTTP or HTTPS alone), or at the
+ * wrote (`source` is `lease:<name>`, its file of its own: read and removed first, its header in git's environment, HTTP
+ * or HTTPS alone), or at the
  * remote's own address (`remote`). Its branch then begins at that remote's default branch as it is now, in its own folder
  * beside the checkout, which stays as it was. One already there on its branch is answered so; anything else in its
  * folder, a checkout not there yet, or a filter its configuration names (a worktree's files would be written without
  * it) is refused, saying why.
  */
 export const WORKTREE_SCRIPT = `${HELD}checkout,path,branch,standing,source=sys.argv[1:6]
-if source=='lease':
-    lease=os.path.join(os.path.expanduser('~'),'${REPOSITORY_LEASE_FILE}')
+leasing=source.startswith('lease:')
+if leasing:
+    lease=leaseFile(source)
     try:
         d=json.load(open(lease))
     except (OSError,ValueError):
@@ -181,8 +191,8 @@ f=filters(checkout)
 if f:
     print(json.dumps({"ok":False,"said":"its configuration names a filter ("+", ".join(f)[:200]+"): a worktree's files would be written without it"}));sys.exit(0)
 # (The lease's header after the filters the held git holds off, in the environment: never on a command line.)
-env=held_env(checkout,extra=leased(d.get('INVINCIBLE_TOKEN','')) if source=='lease' else ())
-if source=='lease':
+env=held_env(checkout,extra=leased(d.get('INVINCIBLE_TOKEN','')) if leasing else ())
+if leasing:
     url,off=d.get('INVINCIBLE_REPO_URL',''),HELD_OFF
 else:
     url,off=standing,RUN_OFF

@@ -32,8 +32,12 @@ export const VM_BUN_CACHE = "/cache/bun";
 export const LEASE_FILE = ".invincible-gateway.json";
 /**
  * A VM's lease on one repository through the git gateway (a project's clone on your agent's computer): beside its model
- * lease, in a file of its own, so it never takes that one's place; read and removed by the one command it was for.
+ * lease, in a file of its own, so it never takes that one's place; read and removed by the one command it was for, which
+ * is given its name. Each lease has a name of its own (the security review of 29 November 2026, F2: two checkouts at once
+ * on one VM shared one name, so one clone read the other's lease and was built from the other's repository).
  */
-export const REPOSITORY_LEASE_FILE = ".invincible-repository.json";
+export const REPOSITORY_LEASE_PREFIX = ".invincible-repository-";
+/** A repository lease's file name, as its command is given it: a name in the VM's HOME, never a path. */
+export const REPOSITORY_LEASE_NAME = /^\.invincible-repository-[A-Za-z0-9_-]{16,64}\.json$/;
 /** Where the agent's notes (Engram) are kept, in its HOME: in layout 2 a tree of their own in its store, mounted there. */
 export const NOTES_DIR = ".memory/engram";

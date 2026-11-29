@@ -4441,9 +4441,11 @@ export function createApp(ctx: AppContext) {
         }
         worktree = chatWorktreeOf(project.id, input.chat);
       }
-      const clone = worktree
-        ? ["python3", "-I", "-c", WORKTREE_SCRIPT, dest, worktree.path, worktree.branch, identity.remote, account ? "lease" : "remote"]
-        : ["python3", "-I", "-c", CLONE_INTO_SCRIPT, dest, identity.remote, JSON.stringify(project.remotes.map((remote) => [remote.name, remote.url])), account ? "lease" : standing.url];
+      // (Its source: the lease's own file, named as it is written (lease:<name>, F2), or the remote's own address.)
+      const cloneFrom = (source: string) =>
+        worktree
+          ? ["python3", "-I", "-c", WORKTREE_SCRIPT, dest, worktree.path, worktree.branch, identity.remote, source]
+          : ["python3", "-I", "-c", CLONE_INTO_SCRIPT, dest, identity.remote, JSON.stringify(project.remotes.map((remote) => [remote.name, remote.url])), source];
       return longRunning(looked(async () => {
         // The clone itself, on the node its computer is on: that node mints the lease, its gateway the one its VM reaches.
         const cloned = await onNode<{ said: string }>(p, vm.node, routes.projectCheckout.path, { id: project.id, on: environment, ...(input.chat !== undefined ? { chat: input.chat } : {}) }, async () => {
@@ -4452,8 +4454,8 @@ export function createApp(ctx: AppContext) {
           outOfReach(view);
           if (!view || view.run !== its) throw new HttpError(409, "a project's checkout goes in your agent's computer alone");
           const ran = account
-            ? await sandbox.withRepositoryLease(vm.id, accountGitScope(account.id, identity.owner, identity.name), `/git/@${account.id}/${identity.owner}/${identity.name}.git`, clone, CLONE_TIMEOUT)
-            : await sandbox.exec(vm.id, clone, CLONE_TIMEOUT);
+            ? await sandbox.withRepositoryLease(vm.id, accountGitScope(account.id, identity.owner, identity.name), `/git/@${account.id}/${identity.owner}/${identity.name}.git`, (lease) => cloneFrom(`lease:${lease}`), CLONE_TIMEOUT)
+            : await sandbox.exec(vm.id, cloneFrom(worktree ? "remote" : standing.url), CLONE_TIMEOUT);
           if (ran.exitCode !== 0) throw new HttpError(502, `the clone couldn't run in its computer: ${redact(ran.stderr || ran.stdout).trim().slice(0, 300) || `it ended with ${ran.exitCode}`}`);
           return { said: ran.stdout };
         }, { sandbox: vm.id });

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { avatarExpression, b64u, bodyFingerprint, ceilingThreads, clientIdFromKey, KERNEL, type LedgerEntry, newNodeIdentity, type NoticeView, REFERENCE_SINGLE, REPOSITORY_LEASE_FILE, routes, type Scope, sha256B64u, signRequest, teamArmLabel, type RouteName, type SandboxView, type TeamEngramStatus, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
+import { avatarExpression, b64u, bodyFingerprint, ceilingThreads, clientIdFromKey, KERNEL, type LedgerEntry, newNodeIdentity, type NoticeView, REFERENCE_SINGLE, REPOSITORY_LEASE_NAME, routes, type Scope, sha256B64u, signRequest, teamArmLabel, type RouteName, type SandboxView, type TeamEngramStatus, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
 import { signInWindowsOf, windowsOf } from "@invincible/models";
 import { requestPairing, waitForApproval } from "@invincible/link";
 import { enrollDevice, foundFleet, LedgerStore, revokeDevice } from "@invincible/ledger";
@@ -184,6 +184,11 @@ beforeAll(async () => {
   const mind = new LedgerStore(home.ledgerPath);
   const fleet = foundFleet(mind, identity, { fleetName: "team-vms", nodeName: "keep" }); mind.close();
   home.writeConfig({ v: 1, name: "keep", fleet, port, keystore, advertise: "127.0.0.1" });
+  /** The lease a clone was given by name (lease:<name>), as the node wrote it a moment before in its own file (F2). */
+  const leaseOf = (command: string[]) => {
+    const named = String(command.at(-1)).startsWith("lease:") ? String(command.at(-1)).slice("lease:".length) : null;
+    return named ? [...events].reverse().find((event) => event.kind === "lease" && event.text.split("\n").at(-1) === named) : undefined;
+  };
   /** What this Docker says to a command in a VM, as its scripts print. */
   const answer = async (command: string[]): Promise<{ code: number; stdout: string; stderr?: string }> => {
     const text = command.join("\n");
@@ -198,15 +203,15 @@ beforeAll(async () => {
     if (text.includes("hold-its")) { hisEntered = true; await hisHold; }
     // A project's clone, and a look at its checkout, answered as their scripts print (project-git.ts).
     if (text.includes("'worktree','add'")) {
-      const lease = command.at(-1) === "lease" ? [...events].reverse().find((event) => event.kind === "lease" && event.text.includes(REPOSITORY_LEASE_FILE)) : undefined;
-      const token = lease ? (JSON.parse(Buffer.from(lease.text.split("\n").at(-1)!, "base64").toString()) as { INVINCIBLE_TOKEN: string }).INVINCIBLE_TOKEN : null;
+      const lease = leaseOf(command);
+      const token = lease ? (JSON.parse(Buffer.from(lease.text.split("\n").at(-2)!, "base64").toString()) as { INVINCIBLE_TOKEN: string }).INVINCIBLE_TOKEN : null;
       worktreesAdded.push({ command, token: token ? tokenRow(token) : null });
       return { code: 0, stdout: JSON.stringify({ ok: true, said: "", base: "origin/main" }) };
     }
     if (text.includes("'clone','--origin'")) {
       // (Its lease, where it has one, as the node wrote it a moment before: the scope its token has while the clone runs.)
-      const lease = command.at(-1) === "lease" ? [...events].reverse().find((event) => event.kind === "lease" && event.text.includes(REPOSITORY_LEASE_FILE)) : undefined;
-      const token = lease ? (JSON.parse(Buffer.from(lease.text.split("\n").at(-1)!, "base64").toString()) as { INVINCIBLE_TOKEN: string }).INVINCIBLE_TOKEN : null;
+      const lease = leaseOf(command);
+      const token = lease ? (JSON.parse(Buffer.from(lease.text.split("\n").at(-2)!, "base64").toString()) as { INVINCIBLE_TOKEN: string }).INVINCIBLE_TOKEN : null;
       clonesInto.push({ command, token: token ? tokenRow(token) : null });
       return { code: 0, stdout: JSON.stringify({ ok: true, said: "" }) };
     }
@@ -884,15 +889,17 @@ test("a project cloned on your agent's computer: on a lease for its one reposito
     const its = events.slice(before).filter((event) => event.target === `invincible-sbx-${computer.id}`);
     const leases = its.filter((event) => event.kind === "lease");
     expect(leases).toHaveLength(1);
-    expect(leases[0]!.text).toContain(`'${REPOSITORY_LEASE_FILE}'`);
+    // (Named for that lease alone, F2.)
+    const leaseName = leases[0]!.text.split("\n").at(-1)!;
+    expect(leaseName).toMatch(REPOSITORY_LEASE_NAME);
     expect(leases[0]!.text).not.toContain(".invincible-gateway.json");
-    const lease = JSON.parse(Buffer.from(leases[0]!.text.split("\n").at(-1)!, "base64").toString()) as { INVINCIBLE_TOKEN: string; INVINCIBLE_REPO_URL: string };
+    const lease = JSON.parse(Buffer.from(leases[0]!.text.split("\n").at(-2)!, "base64").toString()) as { INVINCIBLE_TOKEN: string; INVINCIBLE_REPO_URL: string };
     expect(lease.INVINCIBLE_REPO_URL).toEndWith(`/git/@${account.id}/wckdboy/invincible.git`);
     // While the clone ran, its token read that repository alone; once it ended, it was revoked.
     expect(clonesInto.at(-1)!.token).toEqual({ providers: [`git:@${account.id}:wckdboy:invincible`] });
     expect(tokenRow(lease.INVINCIBLE_TOKEN)).toBeNull();
     // The clone was given its remotes as you set them, the one that stands for it by its name, and no token, yours or the lease's.
-    expect(clonesInto.at(-1)!.command.slice(-4)).toEqual(["/work/projects/inv", "origin", JSON.stringify(remotes.map((remote) => [remote.name, remote.url])), "lease"]);
+    expect(clonesInto.at(-1)!.command.slice(-4)).toEqual(["/work/projects/inv", "origin", JSON.stringify(remotes.map((remote) => [remote.name, remote.url])), `lease:${leaseName}`]);
     expect(its.filter((event) => event.kind !== "lease").map((event) => event.text).join("\n")).not.toContain(lease.INVINCIBLE_TOKEN);
     expect(its.map((event) => event.text).join("\n")).not.toContain(GITHUB_TOKEN);
     // Recorded where it is, so every node knows.
@@ -902,7 +909,7 @@ test("a project cloned on your agent's computer: on a lease for its one reposito
     // A repository on a host with no account of yours: at its own address, with no lease at all.
     const plain = events.length;
     expect(await api("projectCheckout", { id: "site", on: environment })).toMatchObject({ checkout: "/work/projects/site" });
-    expect(events.slice(plain).some((event) => event.kind === "lease" && event.text.includes(REPOSITORY_LEASE_FILE))).toBe(false);
+    expect(events.slice(plain).some((event) => event.kind === "lease" && REPOSITORY_LEASE_NAME.test(event.text.split("\n").at(-1) ?? ""))).toBe(false);
     expect(clonesInto.at(-1)).toEqual({ command: expect.arrayContaining(["/work/projects/site", "origin", "https://example.test/team/site.git"]), token: null });
 
     // What it refuses before anything runs: an ssh remote with no account (no key of yours reaches it from a VM), no
@@ -935,7 +942,7 @@ test("a chat's own worktree: from origin, through the lease where your account i
     expect(await api("projectCheckout", { id: "inv", chat: chat.id })).toMatchObject({ checkout: path, state: "ready" });
     // Fetched first on a lease for its one repository, revoked after; the project's checkout, then its own folder and branch.
     const made = worktreesAdded.at(-1)!;
-    expect(made.command.slice(-5)).toEqual(["/work/projects/inv", path, branch, "origin", "lease"]);
+    expect(made.command.slice(-5)).toEqual(["/work/projects/inv", path, branch, "origin", expect.stringMatching(/^lease:\.invincible-repository-[A-Za-z0-9_-]{16,64}\.json$/)]);
     expect(made.token).toEqual({ providers: [`git:@${account.id}:wckdboy:invincible`] });
     // Kept beside the chat, on this node, and in what its summary says.
     expect(daemon.chats.summary(chat.id)?.worktree).toMatchObject({ environment, path, branch, base: "origin/main" });

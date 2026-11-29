@@ -1,6 +1,6 @@
 import { chownSync, existsSync, mkdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type ActionClass, COMPUTER_START, type Decision, decide, type ExecResult, isGateUid, isReservedGatewayScope, LEASE_FILE, MAC_VM_OVERHEAD, REPOSITORY_LEASE_FILE, NOTES_DIR, randomBytes, redact, type SandboxNetwork, type SandboxView, type SeatKind, TeamWorkspaceRun, VM_OVERHEAD, type VmOverhead, WORKSPACE_OWN } from "@invincible/core";
+import { type ActionClass, b64u, COMPUTER_START, type Decision, decide, type ExecResult, isGateUid, isReservedGatewayScope, LEASE_FILE, MAC_VM_OVERHEAD, REPOSITORY_LEASE_NAME, REPOSITORY_LEASE_PREFIX, NOTES_DIR, randomBytes, redact, type SandboxNetwork, type SandboxView, type SeatKind, TeamWorkspaceRun, VM_OVERHEAD, type VmOverhead, WORKSPACE_OWN } from "@invincible/core";
 import { gateLeftArgs, gateSweepArgs, gateUsers } from "./gate.ts";
 import { FILL_PROXY_SOCKET, FILLER_UID, fillerArgs } from "./install-cache.ts";
 import { REGISTRY, type RegistryProxy, registryProxy } from "./registry-proxy.ts";
@@ -660,7 +660,7 @@ async function readCapped(stream: ReadableStream<Uint8Array>, max: number): Prom
 /** The lease's write in the VM (python3 -I -c, its JSON as base64 the one argument): atomic, in its HOME. */
 const LEASE_WRITE = `import os,sys,base64,tempfile; h=os.path.expanduser('~'); f,p=tempfile.mkstemp(prefix='.invincible-gateway-',dir=h); os.write(f,base64.b64decode(sys.argv[1])); os.fsync(f); os.close(f); os.replace(p,os.path.join(h,'${LEASE_FILE}'))`;
 /** The same, for a lease on one repository (withRepositoryLease): a file of its own, beside the model lease, never over it. */
-const REPOSITORY_LEASE_WRITE = `import os,sys,base64,tempfile; h=os.path.expanduser('~'); f,p=tempfile.mkstemp(prefix='.invincible-gateway-',dir=h); os.write(f,base64.b64decode(sys.argv[1])); os.fsync(f); os.close(f); os.replace(p,os.path.join(h,'${REPOSITORY_LEASE_FILE}'))`;
+const REPOSITORY_LEASE_WRITE = `import os,re,sys,base64,tempfile; h=os.path.expanduser('~'); n=sys.argv[2]; assert re.fullmatch(r'\\.invincible-repository-[A-Za-z0-9_-]{16,64}\\.json',n); f,p=tempfile.mkstemp(prefix='.invincible-gateway-',dir=h); os.write(f,base64.b64decode(sys.argv[1])); os.fsync(f); os.close(f); os.replace(p,os.path.join(h,n))`;
 /** The exit of STOP_THEN_LEASE when its command failed: no lease was written. */
 const NOT_STOPPED = 86;
 /**
@@ -1561,41 +1561,60 @@ export class SandboxHost {
     }
   }
 
-  /** A lease on one repository written in a VM's HOME (core's REPOSITORY_LEASE_FILE), beside its model lease: its held
-   * command session goes on, as that lease does (writeLease ends one). Whether it was. */
-  private async writeRepositoryLease(id: string, env: Record<string, string>): Promise<boolean> {
+  /** A lease on one repository written in a VM's HOME, in its own file (`name`, core's REPOSITORY_LEASE_NAME), beside
+   * its model lease: its held command session goes on, as that lease does (writeLease ends one). Whether it was. */
+  private async writeRepositoryLease(id: string, name: string, env: Record<string, string>): Promise<boolean> {
+    if (!REPOSITORY_LEASE_NAME.test(name)) return false;
     const payload = Buffer.from(JSON.stringify(env)).toString("base64");
     try {
-      return (await this.docker(this.commandArgs(id, ["python3", "-I", "-c", REPOSITORY_LEASE_WRITE, payload], 30), 45_000)).code === 0;
+      return (await this.docker(this.commandArgs(id, ["python3", "-I", "-c", REPOSITORY_LEASE_WRITE, payload, name], 30), 45_000)).code === 0;
     } catch {
       return false;
     }
   }
 
+  /** Each VM's turn with a lease on one repository: from the lease's write to its revoke, one at a time (F2). */
+  private readonly repositoryTurns = new Map<string, Promise<void>>();
+
   /**
    * Owner only. A command run in a VM, an agent's included (your agent's computer), with a lease on one repository
    * through the git gateway (the projects page of 28 November 2026): minted for that repository alone (`scope`, git:…),
-   * written in the VM's HOME in a file of its own beside its model lease (REPOSITORY_LEASE_FILE: never that one, which the
-   * VM goes on using), read and removed by the command, given it in no argument, and taken out of what the command says,
-   * then revoked once the command ends, whatever happened. `gitPath`: the gateway's path for the repository. The command
-   * runs as exec runs one (the VM busy while it does, a ledger line of it).
+   * written in the VM's HOME in a file of its own beside its model lease (never that one, which the VM goes on using),
+   * named for this lease alone (core's REPOSITORY_LEASE_NAME), read and removed by the command, which is given its name
+   * (`cmd(name)`: no secret, the token is in the file alone), and taken out of what the command says, then revoked once
+   * the command ends, whatever happened. One at a time on a VM, from the lease's write to its revoke (the security review
+   * of 29 November 2026, F2: two at once shared one file, and one clone was built from the other's repository).
+   * `gitPath`: the gateway's path for the repository. The command runs as exec runs one (the VM busy while it does, a
+   * ledger line of it).
    */
-  async withRepositoryLease(id: string, scope: string, gitPath: string, cmd: string[], timeoutSec: number): Promise<ExecResult> {
+  async withRepositoryLease(id: string, scope: string, gitPath: string, cmd: (lease: string) => string[], timeoutSec: number): Promise<ExecResult> {
     if (!/^git:/.test(scope) || !/^\/git\/[^\s]+\.git$/.test(gitPath)) throw new SandboxError("a lease on one repository is a git: scope and its gateway path", 400);
-    const sandbox = await this.get(id);
-    if (!sandbox) throw new SandboxError("no such sandbox on this node", 404);
-    if (sandbox.network === "isolated") throw new SandboxError("a VM with no network can't reach the git gateway", 409);
-    if (sandbox.status !== "running") throw new SandboxError(`its VM is ${sandbox.status}`, 409);
-    const minted = this.opts.tokens.mint({ label: `sandbox:${id}`, providers: [scope], ttlMinutes: 15, maxRequests: 200 });
+    const before = this.repositoryTurns.get(id) ?? Promise.resolve();
+    let finished!: () => void;
+    const mine = new Promise<void>((resolve) => (finished = resolve));
+    const turn = before.then(() => mine);
+    this.repositoryTurns.set(id, turn);
+    await before;
     try {
-      const { INVINCIBLE_GATEWAY } = gatewayEnv(minted.token, []);
-      if (!(await this.writeRepositoryLease(id, { INVINCIBLE_TOKEN: minted.token, INVINCIBLE_REPO_URL: `${INVINCIBLE_GATEWAY!.replace(/\/gw$/, "")}${gitPath}` }))) {
-        throw new SandboxError("could not give the VM its lease on the repository", 424);
+      const sandbox = await this.get(id);
+      if (!sandbox) throw new SandboxError("no such sandbox on this node", 404);
+      if (sandbox.network === "isolated") throw new SandboxError("a VM with no network can't reach the git gateway", 409);
+      if (sandbox.status !== "running") throw new SandboxError(`its VM is ${sandbox.status}`, 409);
+      const name = `${REPOSITORY_LEASE_PREFIX}${b64u(randomBytes(12))}.json`;
+      const minted = this.opts.tokens.mint({ label: `sandbox:${id}`, providers: [scope], ttlMinutes: 15, maxRequests: 200 });
+      try {
+        const { INVINCIBLE_GATEWAY } = gatewayEnv(minted.token, []);
+        if (!(await this.writeRepositoryLease(id, name, { INVINCIBLE_TOKEN: minted.token, INVINCIBLE_REPO_URL: `${INVINCIBLE_GATEWAY!.replace(/\/gw$/, "")}${gitPath}` }))) {
+          throw new SandboxError("could not give the VM its lease on the repository", 424);
+        }
+        const ran = await this.exec(id, cmd(name), timeoutSec);
+        return { ...ran, stdout: ran.stdout.replaceAll(minted.token, "…"), stderr: ran.stderr.replaceAll(minted.token, "…") };
+      } finally {
+        this.opts.tokens.revoke(minted.info.hash);
       }
-      const ran = await this.exec(id, cmd, timeoutSec);
-      return { ...ran, stdout: ran.stdout.replaceAll(minted.token, "…"), stderr: ran.stderr.replaceAll(minted.token, "…") };
     } finally {
-      this.opts.tokens.revoke(minted.info.hash);
+      finished();
+      if (this.repositoryTurns.get(id) === turn) this.repositoryTurns.delete(id);
     }
   }
 

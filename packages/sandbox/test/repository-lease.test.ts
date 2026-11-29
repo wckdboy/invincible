@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LEASE_FILE, REPOSITORY_LEASE_FILE } from "@invincible/core";
+import { LEASE_FILE, REPOSITORY_LEASE_NAME } from "@invincible/core";
 import { containerName, LABEL, SandboxHost, type TokenMinter } from "../src/index.ts";
 
 /*
@@ -14,7 +14,9 @@ import { containerName, LABEL, SandboxHost, type TokenMinter } from "../src/inde
 const ID = "0123456789";
 const SCOPE = `git:@ac_${"F".repeat(22)}:wckdboy:invincible`;
 const PATH = `/git/@ac_${"F".repeat(22)}/wckdboy/invincible.git`;
-const CMD = ["python3", "-I", "-c", "print('cloned')", "/work/projects/invincible"];
+/** The clone, given its lease's name (lease:<name>): its checkout's folder last. */
+const CMD = (lease: string) => ["python3", "-I", "-c", "print('cloned')", `lease:${lease}`, "/work/projects/invincible"];
+const DEST = "/work/projects/invincible";
 const lease = (n: number) => `test-only-repository-lease-${n}`;
 
 function computer(said: { run?: { code: number; stdout?: string; stderr?: string }; failWrite?: boolean; reach?: string } = {}) {
@@ -39,7 +41,7 @@ function computer(said: { run?: { code: number; stdout?: string; stderr?: string
       commands.push(args);
       if (args[0] === "ps") return { code: 0, stdout: ID, stderr: "" };
       if (args[0] === "inspect") return { code: 0, stdout: JSON.stringify([{ Config: { Labels: labels, Image: "invincible/sandbox:1" }, State: { Status: "running" } }]), stderr: "" };
-      if (args[0] === "exec" && args.at(-1) === CMD.at(-1)) {
+      if (args[0] === "exec" && args.at(-1) === DEST) {
         events.push("run");
         return { stdout: "", stderr: "", ...(said.run ?? { code: 0, stdout: "cloned\n" }) };
       }
@@ -59,15 +61,16 @@ describe("a command with a lease on one repository, in an agent's VM", () => {
     expect(await f.host.withRepositoryLease(ID, SCOPE, PATH, CMD, 600)).toMatchObject({ exitCode: 0, stdout: "cloned\n" });
     expect(f.minted).toEqual([{ label: `sandbox:${ID}`, providers: [SCOPE], ttlMinutes: 15, maxRequests: 200 }]);
     expect(f.events).toEqual(["mint", "write", "run", "revoke:test-only-repository-hash-1"]);
-    const write = f.commands.find((args) => args[0] === "exec" && args.at(-1) !== CMD.at(-1))!;
+    const write = f.commands.find((args) => args[0] === "exec" && args.at(-1) !== DEST)!;
     expect(write.slice(0, 4)).toEqual(["exec", "--workdir", "/work", containerName(ID)]);
-    // (Its own file, never the model lease the VM keeps using.)
-    expect(write.join(" ")).toContain(`'${REPOSITORY_LEASE_FILE}'`);
+    // (Its own file, named for it alone, never the model lease the VM keeps using.)
+    const name = write.at(-1)!;
+    expect(name).toMatch(REPOSITORY_LEASE_NAME);
     expect(write.join(" ")).not.toContain(LEASE_FILE);
-    expect(JSON.parse(Buffer.from(write.at(-1)!, "base64").toString())).toEqual({ INVINCIBLE_TOKEN: lease(1), INVINCIBLE_REPO_URL: `http://172.31.248.1:7402${PATH}` });
-    // The command is what it was given, with no lease in it.
-    const run = f.commands.find((args) => args[0] === "exec" && args.at(-1) === CMD.at(-1))!;
-    expect(run.slice(-CMD.length)).toEqual(CMD);
+    expect(JSON.parse(Buffer.from(write.at(-2)!, "base64").toString())).toEqual({ INVINCIBLE_TOKEN: lease(1), INVINCIBLE_REPO_URL: `http://172.31.248.1:7402${PATH}` });
+    // The command is what it was given, its lease's name in it (no secret), never the lease.
+    const run = f.commands.find((args) => args[0] === "exec" && args.at(-1) === DEST)!;
+    expect(run.slice(-CMD(name).length)).toEqual(CMD(name));
     expect(run.join(" ")).not.toContain(lease(1));
     // It ran as exec runs a command: a ledger line of it, with no lease in it.
     expect(f.ledgered.map((entry) => entry.resource)).toEqual(["sandbox.exec"]);
@@ -93,5 +96,55 @@ describe("a command with a lease on one repository, in an agent's VM", () => {
     await expect(wide.host.withRepositoryLease(ID, "anthropic", PATH, CMD, 600)).rejects.toMatchObject({ status: 400 });
     await expect(wide.host.withRepositoryLease(ID, SCOPE, "/gw/anthropic", CMD, 600)).rejects.toMatchObject({ status: 400 });
     expect(wide.minted).toEqual([]);
+  });
+});
+
+describe("two at once on one VM (the security review of 29 November 2026, F2)", () => {
+  test("each command reads its own lease, never another's, one at a time: a lease's write, its command and its revoke before the next", async () => {
+    // (Two chats' first turns in two projects at once: the reviewer's lease-race. The VM's HOME as files by name: a lease
+    // written to its own file, read and removed by the command that names it.)
+    const home = new Map<string, string>();
+    const events: string[] = [];
+    let n = 0;
+    const labels = { [LABEL]: "1", [`${LABEL}.id`]: ID, [`${LABEL}.node`]: "test", [`${LABEL}.run`]: "team:primary", [`${LABEL}.network`]: "online", [`${LABEL}.isolation`]: "vm", [`${LABEL}.providers`]: "search" };
+    const host = new SandboxHost({
+      node: "test", maxCpus: 8, maxMemoryGb: 16,
+      tokens: { mint: () => ({ token: lease(++n), info: { hash: `test-only-repository-hash-${n}` } }), revoke: (hash) => (events.push(`revoke:${hash.slice(-1)}`), true) },
+      ledger: () => {},
+      runner: async (args) => {
+        if (args[0] === "ps") return { code: 0, stdout: ID, stderr: "" };
+        if (args[0] === "inspect") return { code: 0, stdout: JSON.stringify([{ Config: { Labels: labels, Image: "invincible/sandbox:1" }, State: { Status: "running" } }]), stderr: "" };
+        if (args[0] === "exec" && String(args.at(-1)).startsWith("/work/projects/")) {
+          // The clone: python starts, then reads and removes the lease it was named.
+          await Bun.sleep(40);
+          const named = String(args.at(-2)).slice("lease:".length);
+          const read = home.get(named) ?? null;
+          home.delete(named);
+          events.push(`run:${String(args.at(-1)).split("/").at(-1)}`);
+          return { code: 0, stdout: `${args.at(-1)} cloned from ${read ? (JSON.parse(read) as { INVINCIBLE_REPO_URL: string }).INVINCIBLE_REPO_URL : "(no lease)"}\n`, stderr: "" };
+        }
+        if (args[0] === "exec") {
+          await Bun.sleep(20);
+          home.set(String(args.at(-1)), Buffer.from(String(args.at(-2)), "base64").toString());
+          events.push("write");
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        return { code: 0, stdout: "", stderr: "" };
+      },
+    });
+    const A = `git:@ac_${"A".repeat(22)}:owner:public-site`;
+    const B = `git:@ac_${"B".repeat(22)}:client-org:private-app`;
+    const clone = (dest: string) => (name: string) => ["python3", "-I", "-c", "CLONE_INTO", `lease:${name}`, dest];
+    const first = host.withRepositoryLease(ID, A, `/git/@ac_${"A".repeat(22)}/owner/public-site.git`, clone("/work/projects/public-site"), 600);
+    await Bun.sleep(5);
+    const second = host.withRepositoryLease(ID, B, `/git/@ac_${"B".repeat(22)}/client-org/private-app.git`, clone("/work/projects/private-app"), 600);
+    const said = (await Promise.all([first, second])).map((ran) => ran.stdout.trim());
+    expect(said).toEqual([
+      `/work/projects/public-site cloned from http://172.31.248.1:7402/git/@ac_${"A".repeat(22)}/owner/public-site.git`,
+      `/work/projects/private-app cloned from http://172.31.248.1:7402/git/@ac_${"B".repeat(22)}/client-org/private-app.git`,
+    ]);
+    // (One at a time: the first's write, command and revoke, then the second's; nothing left behind in HOME.)
+    expect(events).toEqual(["write", "run:public-site", "revoke:1", "write", "run:private-app", "revoke:2"]);
+    expect([...home.keys()]).toEqual([]);
   });
 });
