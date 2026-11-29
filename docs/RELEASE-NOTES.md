@@ -4,6 +4,13 @@ What a release has to say beyond its commits: what you must do, and by when. The
 
 ## Next
 
+- **A task's work is shipped once.**
+  - **What changes:** the node marks a task as a ship of its work goes: when, by whom, from which device, its receipt,
+    and whether a pull request was named. A second ship of it is refused, saying what went. The apps say a ship that
+    named no pull request as "Sent: its branch".
+  - **What you may see:** an app from before this release shows such a ship as its pull request, and its link opens the
+    branch.
+  - **Where it is said:** docs/ARCHITECTURE.md, "Shipping".
 - **A Gemini plan as a seat: Google AI Pro or Ultra, signed in with Google's Antigravity CLI (agy), as T3 Code drives it.**
   - **What changes:** a seat of a new kind, `google-antigravity` (the web's "Add a Gemini plan", `inv seat add gemini`),
     and a harness, Antigravity, that an agent may be given. Its card opens Google's own sign-in page; the code the page

@@ -514,6 +514,15 @@ The run loop is carried and renamed (§10), the most proven part of it:
         (Debian's `libopenh264-cisco8`, from contrib), or another codec.
 - **Shipping:** a run's verified changes become a pull request. Its CI and the review comments come back to the same
   task.
+  - **A task's work ships once.** A ship of it that went marks the task (core's `TeamTaskShipped`), however it was
+    answered: your tap, your yes in Needs you, or your agent's own approval. The mark holds:
+    - its address, always one: its pull request's, or its branch's where the receipt named no pull request (`pull`
+      false);
+    - when, and by whom: you, or your agent;
+    - the device of yours that said yes, and the receipt.
+  - A mark from before 29 November 2026 holds its address and number alone, and is read as a pull request's.
+  - A second ship of the task is refused (409), saying what went. So is one while a ship of it waits for your word or is
+    being sent. A ship that was refused or failed marks nothing, so the work may be shipped again.
 - **Each agent's glass:** its shape and its colour (core's `glass.ts`; the look in DESIGN.md), the node's to give, once,
   as the agent joins (after the agents here before it, by the designer's rule: `assignGlass`), and saved as its avatar,
   `{v: 4, color, shape}`. Agents from before the glass get theirs once, in the order they joined (the team store's
