@@ -66,8 +66,9 @@ sealed class TimelineItem(val key: String) {
 }
 
 /**
- * An item of the list that is home (HomeList): your agent pinned first, then every agent and room by its own key
- * ("person:<handle>", "room:<id>": core's HomeRow).
+ * An item of the list that is home (HomeList): the card that says it can't reach this phone when the app is closed, at the
+ * top while that is so (app.reach; the iPhone's and the web's), then your agent pinned, then every agent and room by its
+ * own key ("person:<handle>", "room:<id>": core's HomeRow).
  */
 sealed class HomeItem(val key: String) {
     /** The card that says Invincible can't reach this phone when the app is closed (ReachCard). */
@@ -78,6 +79,7 @@ sealed class HomeItem(val key: String) {
     companion object {
         /** What the list holds, by whether it can reach this phone ([reach]: app.reach) and the rows it draws. */
         fun of(reach: AppModel.ReachCard?, rows: List<HomeRow>): List<HomeItem> = buildList {
+            if (reach != null) add(Reach)
             add(Primary)
             rows.forEach { add(Row(it)) }
         }
