@@ -3813,7 +3813,11 @@ export function createApp(ctx: AppContext) {
     environments: () => ({ environments: environmentsView() }),
     // Your accounts on the forges (forge-accounts.ts): metadata in the mind, the token in the vault, yours alone. A full
     // node holds every scope, so each that changes or reads with a token asks for you yourself: an admin or a device.
-    accounts: () => ({ accounts: ctx.store.accounts(), unknown: ctx.store.unknownAccounts(), githubApp: ctx.vault.has(GITHUB_APP) }),
+    accounts: (_input, p) => {
+      // (Yours alone, as adding one is: an agent's scope holds vault:read, and needs none of your logins, hosts or scopes.)
+      yoursAlone(p, "only you list your accounts");
+      return { accounts: ctx.store.accounts(), unknown: ctx.store.unknownAccounts(), githubApp: ctx.vault.has(GITHUB_APP) };
+    },
     addAccount: async (input, p) => {
       yoursAlone(p, "only you add an account");
       const url = input.kind === "github" ? GITHUB_WEB : forgeUrl(input.url ?? "");

@@ -284,6 +284,12 @@ describe("your accounts on the forges: yours alone, metadata only, the token sea
     expect((await admin<{ accounts: AccountFacts[] }>("accounts")).body.accounts.map((a) => a.kind)).toEqual(["forgejo", "github"]);
   });
 
+  test("listed to you alone: an agent reads none of them, not their logins, hosts or scopes (the lead's call, 29 November 2026)", async () => {
+    const tried = await as<{ error: string }>(armToken, "accounts");
+    expect(tried.status).toBe(403);
+    expect(JSON.stringify(tried.body)).not.toContain("wckdboy");
+  });
+
   test("its repositories, to add one as a project, read with your token: yours alone, an agent's scope never holds it", async () => {
     const fj = await admin<{ repositories: ForgeRepositoryView[]; more: boolean }>("accountRepositories", { id: forgejo.id, query: "invin" });
     expect(fj.body).toEqual({
