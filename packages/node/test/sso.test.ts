@@ -60,6 +60,13 @@ function signHs256Jwt(secretKey: Buffer | string, header: Record<string, unknown
   return `${h}.${p}.${sig}`;
 }
 
+/** The hidden fields of the node's confirmation page (tx and its confirm token), or null where there is no such form. */
+function confirmFields(html: string): { tx: string; confirm: string } | null {
+  const tx = html.match(/name="tx" value="([A-Za-z0-9_-]+)"/)?.[1];
+  const confirm = html.match(/name="confirm" value="([A-Za-z0-9_-]+)"/)?.[1];
+  return tx && confirm ? { tx, confirm } : null;
+}
+
 // ---- Test harness ----------------------------------------------------------
 
 const NODE_ORIGIN = "https://node.example.test";
@@ -227,6 +234,22 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
     return res;
   }
 
+  /**
+   * A provider's return, as your browser goes on from it: where the node's page asks you to confirm the device, you
+   * confirm it there (a same-origin post of that page's form). Anything else is returned as it came.
+   */
+  async function callback(path: string, opts: { headers?: Record<string, string>; peer?: string | null } = {}): Promise<Response> {
+    const res = await req("GET", path, opts);
+    if (res.status !== 200 || !(res.headers.get("content-type") ?? "").includes("text/html")) return res;
+    const form = confirmFields(await res.clone().text());
+    if (!form) return res;
+    return req("POST", "/connect/sso/confirm", {
+      body: new URLSearchParams({ ...form, action: "connect" }).toString(),
+      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
+      peer: opts.peer ?? null,
+    });
+  }
+
   function makeClient() {
     const secret = newClientSecret();
     const id = clientIdentity(secret);
@@ -300,6 +323,7 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
     mock,
     logs,
     req,
+    callback,
     makeClient,
     startFlow,
     finishFlow,
@@ -411,17 +435,17 @@ describe("Easy Connect: Google OIDC end-to-end + sub pinning", () => {
     h.mock.lastNonceSeen = authUrl.searchParams.get("nonce")!;
 
     // Callback verifies Google id_token and redirects strictly to NODE_ORIGIN/#sso=<tx>.<ticket>
-    const cbRes = await h.req("GET", `/connect/sso/callback/google?code=FAKE-AUTH-CODE-123&state=${encodeURIComponent(state)}`, {
+    const cbRes = await h.callback(`/connect/sso/callback/google?code=FAKE-AUTH-CODE-123&state=${encodeURIComponent(state)}`, {
       headers: { host: "evil.example.test" },
     });
-    expect(cbRes.status).toBe(302);
+    expect(cbRes.status).toBe(303); // confirmed on the node's page, then on to the return
     expect(cbRes.headers.get("cache-control")).toBe("no-store");
     const loc = cbRes.headers.get("location")!;
     expect(loc.startsWith(`${NODE_ORIGIN}/#sso=${start.tx}.`)).toBe(true);
     const ticket = loc.slice(`${NODE_ORIGIN}/#sso=${start.tx}.`.length);
 
     // Callback cannot be replayed!
-    const replayCb = await h.req("GET", `/connect/sso/callback/google?code=FAKE-AUTH-CODE-123&state=${encodeURIComponent(state)}`);
+    const replayCb = await h.callback(`/connect/sso/callback/google?code=FAKE-AUTH-CODE-123&state=${encodeURIComponent(state)}`);
     expect(replayCb.status).toBe(400);
 
     // Finish enrolls device as client only
@@ -481,7 +505,7 @@ describe("Easy Connect: Google OIDC end-to-end + sub pinning", () => {
       iat: Math.floor(h.getNow() / 1000) - 5,
       exp: Math.floor(h.getNow() / 1000) + 300,
     });
-    const cbDenied = await h.req("GET", `/connect/sso/callback/google?code=c2&state=${encodeURIComponent(u2.searchParams.get("state")!)}`);
+    const cbDenied = await h.callback(`/connect/sso/callback/google?code=c2&state=${encodeURIComponent(u2.searchParams.get("state")!)}`);
     expect(cbDenied.status).toBe(302);
     expect(cbDenied.headers.get("location")).toBe(`invincible://sso-callback?tx=${s2.tx}&error=access_denied`);
   });
@@ -497,7 +521,7 @@ describe("Easy Connect: Google OIDC end-to-end + sub pinning", () => {
     const start = await (await h.startFlow(client, "google", { returnTo: "code" })).res.json();
     const u = new URL(start.authorizeUrl);
     h.mock.lastNonceSeen = u.searchParams.get("nonce")!;
-    const cb = await h.req("GET", `/connect/sso/callback/google?code=abc&state=${encodeURIComponent(u.searchParams.get("state")!)}`);
+    const cb = await h.callback(`/connect/sso/callback/google?code=abc&state=${encodeURIComponent(u.searchParams.get("state")!)}`);
     expect(cb.status).toBe(200);
     expect(cb.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(cb.headers.get("cache-control")).toBe("no-store");
@@ -508,6 +532,88 @@ describe("Easy Connect: Google OIDC end-to-end + sub pinning", () => {
     expect(txId).toBe(start.tx);
     const { res: fin } = await h.finishFlow(client, { tx: txId!, ticket: ticket! });
     expect(fin.status).toBe(200);
+  });
+});
+
+describe("Easy Connect: nothing is issued until you confirm, on the node's own page, the device you're connecting", () => {
+  test("a sign-in someone else started: the page after the provider names the device, when and where it started, and holds no code", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_SECRET, allowed: [{ id: 583231 }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    // Someone starts a sign-in for their own device, from their own address, and sends you its link.
+    const attacker = h.makeClient();
+    const started = await (await h.startFlow(attacker, "github", { returnTo: "code", name: "Attacker Laptop", ip: "203.0.113.66" })).res.json();
+    h.advance(40_000);
+    // You open it and sign in with GitHub as yourself, from your own address.
+    const page = await h.req("GET", `/connect/sso/callback/github?code=c&state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}`, {
+      headers: { "cf-connecting-ip": "192.0.2.10" },
+      peer: TRUSTED_PROXY,
+    });
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    // It names the device, when it started and from where, and says it came from elsewhere than this browser.
+    expect(html).toContain("Attacker Laptop");
+    expect(html).toContain("12:00:00 UTC");
+    expect(html).toContain("203.0.113.66");
+    expect(html).toContain("192.0.2.10");
+    expect(html).toContain("a different address");
+    expect(html).toMatch(/only if you started this/i);
+    // And holds nothing that finishes the sign-in: no completion code, no ticket.
+    expect(html).not.toContain("<pre>");
+    expect(html).not.toMatch(new RegExp(`${started.tx}\\.[A-Za-z0-9_-]{43}`));
+    // Its form may post back to this node alone; and the page names its origin to it.
+    expect(page.headers.get("content-security-policy")).toContain("form-action 'self'");
+    const form = confirmFields(html);
+    expect(form).not.toBeNull();
+
+    // A cross-site post (a page of someone else's submitting the form for you), or one with another's token: refused.
+    expect((await h.req("POST", "/connect/sso/confirm", { body: new URLSearchParams({ ...form!, action: "connect" }).toString(), headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    expect((await h.req("POST", "/connect/sso/confirm", { body: new URLSearchParams({ ...form!, action: "connect" }).toString(), headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://evil.example.test" } })).status).toBe(403);
+    expect((await h.req("POST", "/connect/sso/confirm", { body: new URLSearchParams({ ...form!, confirm: b64u(randomBytes(32)), action: "connect" }).toString(), headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" } })).status).toBe(400);
+    // Nothing was issued meanwhile: the attacker's finish has nothing to finish with.
+    expect((await h.finishFlow(attacker, { tx: started.tx, ticket: b64u(randomBytes(32)) })).res.status).toBe(401);
+
+    // "It wasn't me": nothing is issued, and the sign-in is gone.
+    const cancelled = await h.req("POST", "/connect/sso/confirm", { body: new URLSearchParams({ ...form!, action: "cancel" }).toString(), headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" } });
+    expect(await cancelled.text()).not.toContain("<pre>");
+    expect((await h.req("POST", "/connect/sso/confirm", { body: new URLSearchParams({ ...form!, action: "connect" }).toString(), headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" } })).status).toBe(400);
+    expect(h.store.device(attacker.id)).toBeNull();
+  });
+
+  test("your own sign-in: confirmed on the page, the code (or the return) follows, and the code says not to share it", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_SECRET, allowed: [{ id: 583231 }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const mine = h.makeClient();
+    const started = await (await h.startFlow(mine, "github", { returnTo: "code", name: "My Laptop", ip: "192.0.2.10" })).res.json();
+    const page = await h.req("GET", `/connect/sso/callback/github?code=c&state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}`, {
+      headers: { "cf-connecting-ip": "192.0.2.10" },
+      peer: TRUSTED_PROXY,
+    });
+    const html = await page.text();
+    expect(html).not.toContain("a different address");
+    const done = await h.req("POST", "/connect/sso/confirm", { body: new URLSearchParams({ ...confirmFields(html)!, action: "connect" }).toString(), headers: { "content-type": "application/x-www-form-urlencoded", origin: NODE_ORIGIN } });
+    expect(done.status).toBe(200);
+    const codePage = await done.text();
+    expect(codePage).toContain("My Laptop");
+    expect(codePage).toMatch(/don't share this code/i);
+    const ticket = codePage.match(/<pre>[^.<]+\.([^<]+)<\/pre>/)![1]!;
+    expect((await h.finishFlow(mine, { tx: started.tx, ticket })).res.status).toBe(200);
+
+    // A native return: confirmed, then a 303 to the app's own scheme, which the page's form-action allows.
+    const app = h.makeClient();
+    const s2 = await (await h.startFlow(app, "github", { returnTo: "native" })).res.json();
+    const p2 = await h.req("GET", `/connect/sso/callback/github?code=c2&state=${encodeURIComponent(new URL(s2.authorizeUrl).searchParams.get("state")!)}`);
+    expect(p2.headers.get("content-security-policy")).toContain("form-action 'self' invincible:");
+    const r2 = await h.req("POST", "/connect/sso/confirm", { body: new URLSearchParams({ ...confirmFields(await p2.text())!, action: "connect" }).toString(), headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" } });
+    expect(r2.status).toBe(303);
+    expect(r2.headers.get("location")).toStartWith(`invincible://sso-callback?tx=${s2.tx}&ticket=`);
   });
 });
 
@@ -534,7 +640,7 @@ describe("Easy Connect: Google's first account ID is pinned on this node", () =>
         iat: Math.floor(h.getNow() / 1000) - 5,
         exp: Math.floor(h.getNow() / 1000) + 300,
       });
-      const cb = await h.req("GET", `/connect/sso/callback/google?code=c&state=${encodeURIComponent(authUrl.searchParams.get("state")!)}`);
+      const cb = await h.callback(`/connect/sso/callback/google?code=c&state=${encodeURIComponent(authUrl.searchParams.get("state")!)}`);
       return { client, location: cb.headers.get("location") ?? "" };
     };
     const alerts = () => h.store.eventsSince({}, 1000).events.filter((e) => e.kind === "notice.raised" && String((e.body as { key: string }).key).startsWith("sso-sub-changed:"));
@@ -639,10 +745,10 @@ describe("Easy Connect: Cloudflare Access (web zero-reload + native handoff + se
     // 2. Native handoff (GET /connect/sso/cloudflare/complete?tx=...) with the JWT the edge adds (never the cookie)
     const nativeClient = h.makeClient();
     const sNative = await (await h.startFlow(nativeClient, "cloudflare", { returnTo: "native" })).res.json();
-    const completeRes = await h.req("GET", `/connect/sso/cloudflare/complete?tx=${sNative.tx}`, {
+    const completeRes = await h.callback(`/connect/sso/cloudflare/complete?tx=${sNative.tx}`, {
       headers: { cookie: "other=1", "cf-access-jwt-assertion": makeCfJwt() },
     });
-    expect(completeRes.status).toBe(302);
+    expect(completeRes.status).toBe(303);
     const nativeLoc = new URL(completeRes.headers.get("location")!);
     expect(nativeLoc.protocol).toBe("invincible:");
     expect(nativeLoc.host).toBe("sso-callback");
@@ -692,7 +798,7 @@ describe("Easy Connect: refusals stay on the node that refused", () => {
       for (let i = 0; i < 6; i++) {
         const started = await (await h.startFlow(h.makeClient(), "github", { returnTo: "native", ip: `192.0.2.${i + 1}` })).res.json();
         const state = new URL(started.authorizeUrl).searchParams.get("state")!;
-        const cb = await h.req("GET", `/connect/sso/callback/github?code=c&state=${encodeURIComponent(state)}`);
+        const cb = await h.callback(`/connect/sso/callback/github?code=c&state=${encodeURIComponent(state)}`);
         expect(cb.headers.get("location")).toContain("error=access_denied");
         refusedGithub++;
       }
@@ -705,7 +811,7 @@ describe("Easy Connect: refusals stay on the node that refused", () => {
       const authUrl = new URL(started.authorizeUrl);
       h.mock.lastNonceSeen = authUrl.searchParams.get("nonce")!;
       h.mock.googleIdTokenClaims = ({ nonce }) => ({ iss: "https://accounts.google.com", aud: GOOGLE_CLIENT_ID, sub: "300000000000000000003", nonce, iat: Math.floor(h.getNow() / 1000) - 5, exp: Math.floor(h.getNow() / 1000) + 300, ...claims });
-      const cb = await h.req("GET", `/connect/sso/callback/google?code=c&state=${encodeURIComponent(authUrl.searchParams.get("state")!)}`);
+      const cb = await h.callback(`/connect/sso/callback/google?code=c&state=${encodeURIComponent(authUrl.searchParams.get("state")!)}`);
       expect(cb.headers.get("location")).toContain("error=access_denied");
     }
 
@@ -713,7 +819,7 @@ describe("Easy Connect: refusals stay on the node that refused", () => {
     h.mock.githubUser = { id: 583231, login: "owner", type: "User" };
     const victim = h.makeClient();
     const started = await (await h.startFlow(victim, "github", { returnTo: "native" })).res.json();
-    const cb = await h.req("GET", `/connect/sso/callback/github?code=c&state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}`);
+    const cb = await h.callback(`/connect/sso/callback/github?code=c&state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}`);
     const ticket = new URL(cb.headers.get("location")!).searchParams.get("ticket")!;
     expect((await h.finishFlow(h.makeClient(), { tx: started.tx, ticket })).res.status).toBe(401);
 
@@ -761,7 +867,7 @@ describe("Easy Connect: a Cloudflare Access token is fresh, used once, from Clou
       const client = h.makeClient();
       const started = await (await h.startFlow(client, "cloudflare", { returnTo: "native" })).res.json();
       if (!started.tx) return { status: "start refused", enrolled: false };
-      const done = await h.req("GET", `/connect/sso/cloudflare/complete?tx=${started.tx}`, { headers });
+      const done = await h.callback(`/connect/sso/cloudflare/complete?tx=${started.tx}`, { headers });
       const loc = new URL(done.headers.get("location") ?? "invincible://sso-callback");
       const ticket = loc.searchParams.get("ticket");
       if (!ticket) return { status: loc.searchParams.get("error") ?? String(done.status), enrolled: false };
@@ -867,8 +973,8 @@ describe("Easy Connect: GitHub OAuth + immutable numeric ID (rename-safe)", () =
     const cliClient = h.makeClient();
     const s1 = await (await h.startFlow(cliClient, "github", { returnTo: "cli-loopback", loopbackPort: 45123 })).res.json();
     const u1 = new URL(s1.authorizeUrl);
-    const cb1 = await h.req("GET", `/connect/sso/callback/github?code=ghcode1&state=${encodeURIComponent(u1.searchParams.get("state")!)}`);
-    expect(cb1.status).toBe(302);
+    const cb1 = await h.callback(`/connect/sso/callback/github?code=ghcode1&state=${encodeURIComponent(u1.searchParams.get("state")!)}`);
+    expect(cb1.status).toBe(303);
     const loc1 = new URL(cb1.headers.get("location")!);
     expect(loc1.origin).toBe("http://127.0.0.1:45123");
     expect((await h.finishFlow(cliClient, { tx: loc1.searchParams.get("tx")!, ticket: loc1.searchParams.get("ticket")! })).res.status).toBe(200);
@@ -878,7 +984,7 @@ describe("Easy Connect: GitHub OAuth + immutable numeric ID (rename-safe)", () =
     const squatter = h.makeClient();
     const s2 = await (await h.startFlow(squatter, "github", { returnTo: "native" })).res.json();
     const u2 = new URL(s2.authorizeUrl);
-    const cb2 = await h.req("GET", `/connect/sso/callback/github?code=ghcode2&state=${encodeURIComponent(u2.searchParams.get("state")!)}`);
+    const cb2 = await h.callback(`/connect/sso/callback/github?code=ghcode2&state=${encodeURIComponent(u2.searchParams.get("state")!)}`);
     expect(cb2.status).toBe(302);
     expect(cb2.headers.get("location")).toBe(`invincible://sso-callback?tx=${s2.tx}&error=access_denied`);
 
@@ -887,7 +993,7 @@ describe("Easy Connect: GitHub OAuth + immutable numeric ID (rename-safe)", () =
     const bot = h.makeClient();
     const s3 = await (await h.startFlow(bot, "github", { returnTo: "native" })).res.json();
     const u3 = new URL(s3.authorizeUrl);
-    const cb3 = await h.req("GET", `/connect/sso/callback/github?code=ghcode3&state=${encodeURIComponent(u3.searchParams.get("state")!)}`);
+    const cb3 = await h.callback(`/connect/sso/callback/github?code=ghcode3&state=${encodeURIComponent(u3.searchParams.get("state")!)}`);
     expect(cb3.status).toBe(302);
     expect(cb3.headers.get("location")).toBe(`invincible://sso-callback?tx=${s3.tx}&error=access_denied`);
   });
@@ -912,7 +1018,7 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
       const nonce = u.searchParams.get("nonce")!;
       h.mock.lastNonceSeen = nonce;
       setup(nonce);
-      const cb = await h.req("GET", `/connect/sso/callback/google?code=c&state=${encodeURIComponent(u.searchParams.get("state")!)}`, {
+      const cb = await h.callback(`/connect/sso/callback/google?code=c&state=${encodeURIComponent(u.searchParams.get("state")!)}`, {
         headers: { "cf-connecting-ip": `192.0.2.${Math.floor(Math.random() * 200) + 1}` },
       });
       return cb.headers.get("location") ?? "";
@@ -1102,7 +1208,7 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
     const s1 = await (await h.startFlow(victim, "google", { returnTo: "native" })).res.json();
     const u1 = new URL(s1.authorizeUrl);
     h.mock.lastNonceSeen = u1.searchParams.get("nonce")!;
-    const cb1 = await h.req("GET", `/connect/sso/callback/google?code=c1&state=${encodeURIComponent(u1.searchParams.get("state")!)}`);
+    const cb1 = await h.callback(`/connect/sso/callback/google?code=c1&state=${encodeURIComponent(u1.searchParams.get("state")!)}`);
     const ticket1 = new URL(cb1.headers.get("location")!).searchParams.get("ticket")!;
 
     // Attacker tries to claim victim's ticket with attacker's key
@@ -1117,7 +1223,7 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
     const s2 = await (await h.startFlow(victim, "google", { returnTo: "web" })).res.json();
     const u2 = new URL(s2.authorizeUrl);
     h.mock.lastNonceSeen = u2.searchParams.get("nonce")!;
-    const cb2 = await h.req("GET", `/connect/sso/callback/google?code=c2&state=${encodeURIComponent(u2.searchParams.get("state")!)}`);
+    const cb2 = await h.callback(`/connect/sso/callback/google?code=c2&state=${encodeURIComponent(u2.searchParams.get("state")!)}`);
     const ticket2 = cb2.headers.get("location")!.split("#sso=")[1]!.split(".")[1]!;
     const wrongVerifier = await h.finishFlow(victim, { tx: s2.tx, ticket: ticket2, clientVerifier: b64u(randomBytes(32)) });
     expect(wrongVerifier.res.status).toBe(401);
@@ -1146,7 +1252,7 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
     const sT = await (await h.startFlow(cToctou, "google", { returnTo: "native" })).res.json();
     const uT = new URL(sT.authorizeUrl);
     h.mock.lastNonceSeen = uT.searchParams.get("nonce")!;
-    const cbT = await h.req("GET", `/connect/sso/callback/google?code=cT&state=${encodeURIComponent(uT.searchParams.get("state")!)}`);
+    const cbT = await h.callback(`/connect/sso/callback/google?code=cT&state=${encodeURIComponent(uT.searchParams.get("state")!)}`);
     const ticketT = new URL(cbT.headers.get("location")!).searchParams.get("ticket")!;
     // Owner disables Google SSO mid-flow
     h.sso.removeProvider("google", CLIENT_DEFAULT_SCOPES, { trust: "owner" });
@@ -1163,7 +1269,7 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
     const sSync = await (await h.startFlow(cSync, "google", { returnTo: "native", ip: "192.0.2.50" })).res.json();
     const uSync = new URL(sSync.authorizeUrl);
     h.mock.lastNonceSeen = uSync.searchParams.get("nonce")!;
-    const cbSync = await h.req("GET", `/connect/sso/callback/google?code=cS&state=${encodeURIComponent(uSync.searchParams.get("state")!)}`, {
+    const cbSync = await h.callback(`/connect/sso/callback/google?code=cS&state=${encodeURIComponent(uSync.searchParams.get("state")!)}`, {
       headers: { "cf-connecting-ip": "192.0.2.50" },
     });
     const ticketSync = new URL(cbSync.headers.get("location")!).searchParams.get("ticket")!;
@@ -1238,7 +1344,7 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
       { trust: "owner" },
     );
     const stateOf = async (started: Response) => new URL(((await started.json()) as { authorizeUrl: string }).authorizeUrl).searchParams.get("state")!;
-    const callback = (state: string) => h.req("GET", `/connect/sso/callback/github?code=c&state=${encodeURIComponent(state)}`);
+    const callback = (state: string) => h.callback(`/connect/sso/callback/github?code=c&state=${encodeURIComponent(state)}`);
 
     // 1. One client that isn't the proxy, a new X-Forwarded-For / CF-Connecting-IP on every request: one source to the
     //    node, held to one source's rate (10 a minute), however it names itself.
@@ -1255,7 +1361,7 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
     const states: string[] = [];
     for (let i = 0; i < 5; i++) states.push(await stateOf((await h.startFlow(h.makeClient(), "github", { ip: "192.0.2.77" })).res));
     expect((await callback(states[0]!)).status).toBe(400); // made room: "expired or already used"
-    expect((await callback(states[4]!)).status).toBe(302);
+    expect((await callback(states[4]!)).status).toBe(303);
 
     // 3. Many sources fill every pending slot: your own start is still taken (the oldest of the busiest source goes).
     h.advance(61_000);
@@ -1268,7 +1374,7 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
     }
     const yours = await h.startFlow(h.makeClient(), "github", { ip: "192.0.2.10" });
     expect(yours.res.status).toBe(200);
-    expect((await callback(await stateOf(yours.res))).status).toBe(302);
+    expect((await callback(await stateOf(yours.res))).status).toBe(303);
   });
 
   test("INVINCIBLE_TRUSTED_PROXIES: addresses only, comma-separated; unset, none is believed", () => {
@@ -1286,7 +1392,7 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
     );
     const owner = h.makeClient();
     const started = await (await h.startFlow(owner, "github", { returnTo: "code" })).res.json();
-    const page = await (await h.req("GET", `/connect/sso/callback/github?code=c&state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}`)).text();
+    const page = await (await h.callback(`/connect/sso/callback/github?code=c&state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}`)).text();
     const ticket = page.match(/<pre>[^.<]+\.([^<]+)<\/pre>/)![1]!;
     // Someone who saw the sign-in's id (it is in the link) but not the ticket tries to finish it, with the owner's
     // device id and with their own.
@@ -1451,11 +1557,21 @@ describe("Easy Connect: live daemon HTTP server integration (/api/connect/* auth
 
       const authUrl = new URL(started.authorizeUrl);
       nonceSeen = authUrl.searchParams.get("nonce")!;
-      const cbRes = await fetch(
+      const page = await fetch(
         `${proxyOrigin}/connect/sso/callback/google?code=live-code&state=${encodeURIComponent(authUrl.searchParams.get("state")!)}`,
         { redirect: "manual" },
       );
-      expect(cbRes.status).toBe(302);
+      // The node's own page names the device; confirming it there (a same-origin post) issues the ticket.
+      expect(page.status).toBe(200);
+      const pageHtml = await page.text();
+      expect(pageHtml).toContain("Live Client");
+      const cbRes = await fetch(`${proxyOrigin}/connect/sso/confirm`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", origin: proxyOrigin },
+        body: new URLSearchParams({ ...confirmFields(pageHtml)!, action: "connect" }).toString(),
+        redirect: "manual",
+      });
+      expect(cbRes.status).toBe(303);
       const ticket = cbRes.headers.get("location")!.split("#sso=")[1]!.split(".")[1]!;
 
       const c2 = nodeChallenge();

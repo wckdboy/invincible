@@ -78,6 +78,24 @@ function makeAdminClient(): ConnectAdminClient {
   };
 }
 
+/**
+ * The browser's part after the provider: the node's page names the device, and you confirm it there (a same-origin
+ * post of its form). The answer: a 303 on to the return, or (a manual sign-in) the page with the completion code.
+ */
+async function confirmInBrowser(callbackUrl: string): Promise<Response> {
+  const page = await fetch(callbackUrl, { redirect: "manual" });
+  const html = await page.text();
+  const tx = html.match(/name="tx" value="([A-Za-z0-9_-]+)"/)?.[1];
+  const confirm = html.match(/name="confirm" value="([A-Za-z0-9_-]+)"/)?.[1];
+  if (!tx || !confirm) throw new Error(`no confirmation page (${page.status})`);
+  return fetch(`${new URL(callbackUrl).origin}/connect/sso/confirm`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: new URL(callbackUrl).origin },
+    body: new URLSearchParams({ tx, confirm, action: "connect" }).toString(),
+    redirect: "manual",
+  });
+}
+
 function makeInvIo(opts: { env: Record<string, string | undefined>; isTty?: boolean; readLine?: (prompt: string) => Promise<string | null> }) {
   let stdout = "";
   let stderr = "";
@@ -287,11 +305,8 @@ describe("inv connect (client CLI)", () => {
         // Simulate owner completing Google OAuth in browser -> node redirects to 127.0.0.1:<port>/sso-callback
         const u = new URL(authorizeUrl);
         lastNonce = u.searchParams.get("nonce")!;
-        const cb = await fetch(
-          `${proxyOrigin}/connect/sso/callback/google?code=cli-g-code&state=${encodeURIComponent(u.searchParams.get("state")!)}`,
-          { redirect: "manual" },
-        );
-        expect(cb.status).toBe(302);
+        const cb = await confirmInBrowser(`${proxyOrigin}/connect/sso/callback/google?code=cli-g-code&state=${encodeURIComponent(u.searchParams.get("state")!)}`);
+        expect(cb.status).toBe(303);
         const loopbackUrl = cb.headers.get("location")!;
         expect(loopbackUrl.startsWith("http://127.0.0.1:")).toBe(true);
         const browserDone = await fetch(loopbackUrl);
@@ -342,11 +357,10 @@ describe("inv connect (client CLI)", () => {
       readLine: async () => {
         // Complete GitHub callback -> node returns HTML page containing <pre>tx.ticket</pre>
         const u = new URL(capturedAuthUrl);
-        const cb = await fetch(
-          `${proxyOrigin}/connect/sso/callback/github?code=cli-gh-code&state=${encodeURIComponent(u.searchParams.get("state")!)}`,
-        );
+        const cb = await confirmInBrowser(`${proxyOrigin}/connect/sso/callback/github?code=cli-gh-code&state=${encodeURIComponent(u.searchParams.get("state")!)}`);
         expect(cb.status).toBe(200);
         const html = await cb.text();
+        expect(html).toContain("SSH Box");
         return html.match(/<pre>([^<]+)<\/pre>/)![1]!;
       },
     });
@@ -422,10 +436,7 @@ describe("inv connect (client CLI)", () => {
       openBrowser: async (authorizeUrl) => {
         const u = new URL(authorizeUrl);
         lastNonce = u.searchParams.get("nonce")!;
-        const cb = await fetch(
-          `${proxyOrigin}/connect/sso/callback/google?code=edge-code&state=${encodeURIComponent(u.searchParams.get("state")!)}`,
-          { redirect: "manual" },
-        );
+        const cb = await confirmInBrowser(`${proxyOrigin}/connect/sso/callback/google?code=edge-code&state=${encodeURIComponent(u.searchParams.get("state")!)}`);
         await fetch(cb.headers.get("location")!);
       },
     });
@@ -498,7 +509,7 @@ describe("inv connect (client CLI)", () => {
       openBrowser: async (authorizeUrl) => {
         const u = new URL(authorizeUrl);
         lastNonce = u.searchParams.get("nonce")!;
-        const cb = await fetch(`${proxyOrigin}/connect/sso/callback/google?code=edge-saved&state=${encodeURIComponent(u.searchParams.get("state")!)}`, { redirect: "manual" });
+        const cb = await confirmInBrowser(`${proxyOrigin}/connect/sso/callback/google?code=edge-saved&state=${encodeURIComponent(u.searchParams.get("state")!)}`);
         await fetch(cb.headers.get("location")!);
       },
     });

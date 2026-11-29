@@ -599,6 +599,7 @@ export const CLOUDFLARE_BYPASS_PATHS = [
   "/link/pair/*",
   "/connect/methods",
   "/connect/sso/start",
+  "/connect/sso/confirm",
   "/connect/sso/finish",
   "/connect/sso/callback/*",
 ] as const;

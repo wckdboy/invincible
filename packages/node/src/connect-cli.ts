@@ -1,4 +1,6 @@
 import {
+  CLOUDFLARE_ACCESS_PATH,
+  CLOUDFLARE_BYPASS_PATHS,
   type ConnectInfoResponse,
   encodeQr,
   PublicOrigin,
@@ -260,7 +262,7 @@ Secrets are read via hidden prompt or --secret-stdin — never as a CLI argument
         if (flags.json) io.log(JSON.stringify(result));
         else {
           io.log(`Configured ${io.bold("Cloudflare Access")} SSO (${result.enabled ? "enabled" : "disabled"}); ${thisNode ? "this node takes it, for its own application" : "this node doesn't take it"}.`);
-          io.log("  Protect /connect/sso/cloudflare/* with Cloudflare Access (Human Allow), and Bypass /api/*, /link/pair/*, /connect/methods, /connect/sso/start, /connect/sso/finish, /connect/sso/callback/*.");
+          io.log(`  Protect ${CLOUDFLARE_ACCESS_PATH} with Cloudflare Access (Human Allow), and Bypass ${CLOUDFLARE_BYPASS_PATHS.join(", ")}.`);
           io.log(`  ${io.bold("One Access application per node")}, never a wildcard one (its token is good on every host it covers), with the`);
           io.log("  shortest session duration: a token is taken only within five minutes of being issued, and once.");
         }

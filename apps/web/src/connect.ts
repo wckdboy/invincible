@@ -697,6 +697,7 @@ function renderCompletionCodeScreen(root: HTMLElement, rawCode: string, onStartO
     h(
       "section",
       { class: "card" },
+      callout("warn", "Don't share this code with anyone. Paste it only into the Invincible app on this device, and only if you started this sign-in there yourself: whoever pastes it first connects their device to your fleet.", { title: "Only for your own app" }),
       h("div", { class: "connect-code-box mono", tabindex: 0 }, rawCode),
       copyBtn,
       h("p", { class: "tiny subtle centered" }, "Works once and expires in 90 seconds. Only the app that started sign-in can use it."),

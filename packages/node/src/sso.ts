@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import {
   b64u,
+  B64u32,
   buildConnectUrl,
   CLOUDFLARE_ACCESS_PATH,
   CLOUDFLARE_BYPASS_PATHS,
@@ -238,7 +239,9 @@ interface SsoTx {
   pkceVerifier?: string;
   oidcNonce?: string;
   redirectUri?: string;
-  state: "pending" | "verifying" | "verified";
+  /** confirming: the provider said who you are; the node's page waits for you to confirm the device (confirmHash). */
+  state: "pending" | "verifying" | "confirming" | "verified";
+  confirmHash?: string;
   ticketHash?: string;
   ticketExpiresAt?: number;
   subjectHash?: string;
@@ -339,23 +342,45 @@ function connectJson(body: unknown, status = 200, extraHeaders: Record<string, s
   });
 }
 
-function connectHtml(title: string, bodyHtml: string, status = 200): Response {
-  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)} — Invincible</title><style>body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;margin:0;padding:40px 20px;color:#0a0a0b;background:#fafafa}@media(prefers-color-scheme:dark){body{color:#ededef;background:#09090b}}main{max-width:440px;margin:0 auto}h1{font-size:20px;font-weight:600;margin:0 0 8px}p{margin:0 0 16px;color:#52525b}@media(prefers-color-scheme:dark){p{color:#a1a1aa}}pre{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;padding:12px 14px;border:1px solid #e4e4e7;border-radius:8px;background:#fff;word-break:break-all;user-select:all;margin:0 0 16px}@media(prefers-color-scheme:dark){pre{border-color:#27272a;background:#111113}}.hint{font-size:13px}</style><main><h1>${escapeHtml(title)}</h1>${bodyHtml}</main>`;
+/**
+ * `formAction`: the confirmation page's form posts to this node, and its answer goes on to the sign-in's own return
+ * (browsers hold a form's redirect to form-action too), so the CSP names exactly those. Every other page posts nowhere.
+ * Its referrer policy is strict-origin, so the browser sends the Origin its post is checked by (no-referrer sends "null").
+ */
+function connectHtml(title: string, bodyHtml: string, status = 200, formAction: string | null = null): Response {
+  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)} — Invincible</title><style>body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;margin:0;padding:40px 20px;color:#0a0a0b;background:#fafafa}@media(prefers-color-scheme:dark){body{color:#ededef;background:#09090b}}main{max-width:440px;margin:0 auto}h1{font-size:20px;font-weight:600;margin:0 0 8px}p{margin:0 0 16px;color:#52525b}@media(prefers-color-scheme:dark){p{color:#a1a1aa}}pre{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;padding:12px 14px;border:1px solid #e4e4e7;border-radius:8px;background:#fff;word-break:break-all;user-select:all;margin:0 0 16px}@media(prefers-color-scheme:dark){pre{border-color:#27272a;background:#111113}}.hint{font-size:13px}dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0 0 16px}dt{color:#71717a}dd{margin:0;word-break:break-word;font-variant-numeric:tabular-nums}.warn{color:#b45309;font-weight:600}@media(prefers-color-scheme:dark){.warn{color:#fbbf24}}form{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}button{font:inherit;min-height:44px;padding:10px 16px;border-radius:8px;border:1px solid #d4d4d8;background:#fff;color:#0a0a0b;cursor:pointer}button.primary{background:#0a0a0b;color:#fafafa;border-color:#0a0a0b}@media(prefers-color-scheme:dark){button{background:#18181b;color:#ededef;border-color:#3f3f46}button.primary{background:#ededef;color:#09090b;border-color:#ededef}}</style><main><h1>${escapeHtml(title)}</h1>${bodyHtml}</main>`;
   return new Response(html, {
     status,
     headers: {
       "content-type": "text/html; charset=utf-8",
-      "content-security-policy": CONNECT_HTML_CSP,
+      "content-security-policy": formAction === null ? CONNECT_HTML_CSP : CONNECT_HTML_CSP.replace("form-action 'none'", `form-action ${formAction}`),
       ...CONNECT_HEADERS,
+      ...(formAction === null ? {} : { "referrer-policy": "strict-origin" }),
     },
   });
 }
 
-function connectRedirect(location: string): Response {
+/** 302 for a provider's return; 303 for the answer to the confirmation page's post (the next request is a GET). */
+function connectRedirect(location: string, status: 302 | 303 = 302): Response {
   return new Response(null, {
-    status: 302,
+    status,
     headers: { location, ...CONNECT_HEADERS },
   });
+}
+
+/** How the confirmation page says where a request came from (sourceOf). */
+function placeOf(source: string): string {
+  if (source === "unknown") return "an address this node can't see";
+  if (source === "127.0.0.1" || source === "::1" || source === "::ffff:127.0.0.1") return "this node's own machine (or a proxy in front of it that isn't named as trusted)";
+  return source;
+}
+
+const isAddress = (source: string): boolean => placeOf(source) === source;
+
+function agoOf(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 90) return `${s} seconds ago`;
+  return `${Math.round(s / 60)} minutes ago`;
 }
 
 const ADDRESS = /^[0-9A-Fa-f:.]{2,45}$/;
@@ -775,6 +800,7 @@ export class SsoService {
       return this.handleCloudflareComplete(req, source);
     }
     if (req.method === "POST" && path === "/connect/sso/cloudflare/verify") return this.handleCloudflareVerify(req, source);
+    if (req.method === "POST" && path === "/connect/sso/confirm") return this.handleConfirm(req, source);
     if (req.method === "POST" && path === "/connect/sso/finish") return this.handleFinish(req, source);
     return null;
   }
@@ -981,39 +1007,128 @@ export class SsoService {
     return { tx: matched, pkceVerifier, ...(oidcNonce !== undefined ? { oidcNonce } : {}), redirectUri };
   }
 
-  private async callbackOutcome(tx: SsoTx, result: { ok: true; ticket: string } | { ok: false; error: SsoCallbackErrorCode }): Promise<Response> {
+  private async callbackOutcome(tx: SsoTx, result: { ok: true; ticket: string } | { ok: false; error: SsoCallbackErrorCode }, status: 302 | 303 = 302): Promise<Response> {
     const { origin } = await this.opts.getOrigin();
     if (!result.ok) {
       this.txs.delete(tx.tx);
       if (tx.returnTo === "native") {
-        return connectRedirect(`invincible://sso-callback?tx=${encodeURIComponent(tx.tx)}&error=${result.error}`);
+        return connectRedirect(`invincible://sso-callback?tx=${encodeURIComponent(tx.tx)}&error=${result.error}`, status);
       }
       if (tx.returnTo === "cli-loopback" && tx.loopbackPort !== undefined) {
-        return connectRedirect(`http://127.0.0.1:${tx.loopbackPort}/sso-callback?tx=${encodeURIComponent(tx.tx)}&error=${result.error}`);
+        return connectRedirect(`http://127.0.0.1:${tx.loopbackPort}/sso-callback?tx=${encodeURIComponent(tx.tx)}&error=${result.error}`, status);
       }
       if (tx.returnTo === "web" && origin) {
-        return connectRedirect(`${origin}/#sso-error=${result.error}`);
+        return connectRedirect(`${origin}/#sso-error=${result.error}`, status);
       }
       return connectHtml("Could not sign in", `<p>Sign-in did not complete (${escapeHtml(result.error)}). Return to Invincible and try again.</p>`, 403);
     }
 
     if (tx.returnTo === "native") {
-      return connectRedirect(`invincible://sso-callback?tx=${encodeURIComponent(tx.tx)}&ticket=${encodeURIComponent(result.ticket)}`);
+      return connectRedirect(`invincible://sso-callback?tx=${encodeURIComponent(tx.tx)}&ticket=${encodeURIComponent(result.ticket)}`, status);
     }
     if (tx.returnTo === "cli-loopback" && tx.loopbackPort !== undefined) {
-      return connectRedirect(`http://127.0.0.1:${tx.loopbackPort}/sso-callback?tx=${encodeURIComponent(tx.tx)}&ticket=${encodeURIComponent(result.ticket)}`);
+      return connectRedirect(`http://127.0.0.1:${tx.loopbackPort}/sso-callback?tx=${encodeURIComponent(tx.tx)}&ticket=${encodeURIComponent(result.ticket)}`, status);
     }
     if (tx.returnTo === "web" && origin) {
       // Fragment keeps ticket out of server logs and Referer headers; cleared immediately via history.replaceState.
-      return connectRedirect(`${origin}/#sso=${encodeURIComponent(tx.tx)}.${encodeURIComponent(result.ticket)}`);
+      return connectRedirect(`${origin}/#sso=${encodeURIComponent(tx.tx)}.${encodeURIComponent(result.ticket)}`, status);
     }
     // `code` (SSH / headless CLI manual paste or fallback)
     const code = `${tx.tx}.${result.ticket}`;
     return connectHtml(
-      "Sign-in verified",
-      `<p>Paste this one-time completion code back into Invincible within 90 seconds:</p><pre>${escapeHtml(code)}</pre><p class="hint">This code is single-use and bound to the device that started sign-in.</p>`,
+      "Sign-in confirmed",
+      `<p>Paste this one-time completion code into Invincible on <strong>${escapeHtml(tx.name)}</strong> within 90 seconds:</p><pre>${escapeHtml(code)}</pre><p class="warn">Don't share this code with anyone. Whoever pastes it first connects their device to your fleet.</p><p class="hint">It works once, for the device that started this sign-in.</p>`,
       200,
     );
+  }
+
+  /** Where a sign-in's answer may go after its confirmation: this node, and the return it named. */
+  private async formActionFor(tx: SsoTx): Promise<string> {
+    const { origin } = await this.opts.getOrigin();
+    if (tx.returnTo === "native") return "'self' invincible:";
+    if (tx.returnTo === "cli-loopback" && tx.loopbackPort !== undefined) return `'self' http://127.0.0.1:${tx.loopbackPort}`;
+    if (tx.returnTo === "web" && origin) return `'self' ${origin}`;
+    return "'self'";
+  }
+
+  /**
+   * The provider said who you are; nothing is issued yet. The node's own page names the device that started this
+   * sign-in, when and from where (and where this browser is), and issues the ticket only when you confirm it here, by a
+   * same-origin post carrying this page's one-time token (handleConfirm). A sign-in someone else started and sent you
+   * the link to ends here, unless you choose to connect their device.
+   */
+  private async confirmPage(tx: SsoTx, subjectHash: string, browser: string): Promise<Response> {
+    const now = this.now();
+    const confirm = b64u(randomBytes(32));
+    tx.confirmHash = sha256B64u(confirm);
+    tx.subjectHash = subjectHash;
+    tx.state = "confirming";
+    const startedAt = `${new Date(tx.createdAt).toISOString().slice(11, 19)} UTC`;
+    const elsewhere = isAddress(tx.source) && isAddress(browser) && tx.source !== browser;
+    const body = [
+      `<p>A device asks to join your Invincible fleet with your ${escapeHtml(PROVIDER_TITLES[tx.provider])} sign-in. Connect it only if you started this yourself, on that device, just now.</p>`,
+      "<dl>",
+      `<dt>Device</dt><dd><strong>${escapeHtml(tx.name)}</strong></dd>`,
+      `<dt>Started</dt><dd>${escapeHtml(startedAt)}, ${escapeHtml(agoOf(now - tx.createdAt))}</dd>`,
+      `<dt>From</dt><dd>${escapeHtml(placeOf(tx.source))}</dd>`,
+      `<dt>This browser</dt><dd>${escapeHtml(placeOf(browser))}</dd>`,
+      "</dl>",
+      elsewhere ? `<p class="warn">It was started from a different address than this browser's. If someone sent you this link, choose "It wasn't me".</p>` : "",
+      `<form method="post" action="/connect/sso/confirm"><input type="hidden" name="tx" value="${escapeHtml(tx.tx)}"><input type="hidden" name="confirm" value="${escapeHtml(confirm)}"><button class="primary" type="submit" name="action" value="connect">Connect ${escapeHtml(tx.name)}</button><button type="submit" name="action" value="cancel">It wasn't me</button></form>`,
+      `<p class="hint">Nothing is connected until you choose. If someone sent you this link, don't connect it, and don't share any code that follows.</p>`,
+    ].join("");
+    return connectHtml("Connect this device?", body, 200, await this.formActionFor(tx));
+  }
+
+  /** A same-origin request (Sec-Fetch-Site, else an Origin of this node's), or why not. */
+  private async crossSite(req: Request): Promise<string | null> {
+    const { origin: publicOrigin } = await this.opts.getOrigin();
+    const fetchSite = req.headers.get("sec-fetch-site")?.toLowerCase() ?? null;
+    const reqOrigin = req.headers.get("origin");
+    if (fetchSite !== null && fetchSite !== "same-origin") return "cross-site request rejected";
+    if (reqOrigin !== null && (!publicOrigin || reqOrigin !== publicOrigin)) return "origin mismatch";
+    if (fetchSite !== "same-origin" && (!publicOrigin || reqOrigin !== publicOrigin)) return "same-origin proof required";
+    return null;
+  }
+
+  /** The confirmation page's post: its token, from this node's own page, then the ticket (or nothing, on "It wasn't me"). */
+  private async handleConfirm(req: Request, source: string): Promise<Response> {
+    const limited = this.checkRate("callback", source);
+    if (limited) return limited;
+    const now = this.now();
+    this.sweep(now);
+
+    const mediaType = (req.headers.get("content-type")?.toLowerCase() ?? "").split(";")[0]?.trim();
+    if (mediaType !== "application/x-www-form-urlencoded") return connectHtml("Not confirmed", "<p>Confirm from the sign-in page itself.</p>", 415);
+    const why = await this.crossSite(req);
+    if (why) return connectHtml("Not confirmed", "<p>Confirm from the sign-in page this node showed you, not from another site.</p>", 403);
+
+    let form: URLSearchParams;
+    try {
+      form = new URLSearchParams(await readBoundedText(req as unknown as Response, MAX_CONNECT_BODY_BYTES));
+    } catch {
+      return connectHtml("Not confirmed", "<p>That request was too large.</p>", 413);
+    }
+    const one = (key: string): string | null => (form.getAll(key).length === 1 ? form.get(key) : null);
+    const txId = TxId.safeParse(one("tx"));
+    const confirm = B64u32.safeParse(one("confirm"));
+    const action = one("action");
+    const expired = connectHtml("Sign-in expired", "<p>This sign-in expired or was already confirmed. Return to Invincible and try again.</p>", 400);
+    if (!txId.success || !confirm.success || (action !== "connect" && action !== "cancel")) return expired;
+    const tx = this.txs.get(txId.data);
+    if (!tx || tx.state !== "confirming" || !tx.confirmHash || !tx.subjectHash || now > tx.expiresAt || !constantEqual(sha256B64u(confirm.data), tx.confirmHash)) return expired;
+    tx.confirmHash = undefined;
+
+    if (action === "cancel") {
+      this.refuse(tx.provider, "declined on the confirmation page");
+      if (tx.returnTo === "code") {
+        this.txs.delete(tx.tx);
+        return connectHtml("Not connected", `<p>${escapeHtml(tx.name)} was not connected. Nothing was issued for it.</p>`, 200);
+      }
+      return this.callbackOutcome(tx, { ok: false, error: "access_denied" }, 303);
+    }
+    const ticket = this.issueTicket(tx, tx.subjectHash);
+    return this.callbackOutcome(tx, { ok: true, ticket }, 303);
   }
 
   private issueTicket(tx: SsoTx, subjectHash: string): string {
@@ -1152,8 +1267,7 @@ export class SsoService {
       return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
     }
 
-    const ticket = this.issueTicket(tx, subHash);
-    return this.callbackOutcome(tx, { ok: true, ticket });
+    return this.confirmPage(tx, subHash, source);
   }
 
   private async handleGithubCallback(req: Request, source: string): Promise<Response> {
@@ -1244,11 +1358,11 @@ export class SsoService {
       return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
     }
 
-    const ticket = this.issueTicket(tx, subHash);
-    return this.callbackOutcome(tx, { ok: true, ticket });
+    return this.confirmPage(tx, subHash, source);
   }
 
-  private async verifyCloudflareRequest(req: Request, tx: SsoTx): Promise<{ ok: true; ticket: string } | { ok: false; error: SsoCallbackErrorCode; status: number }> {
+  /** The edge's word on who signed in, checked; the caller decides what follows (a confirmation page, or the app's own). */
+  private async verifyCloudflareRequest(req: Request): Promise<{ ok: true; subjectHash: string } | { ok: false; error: SsoCallbackErrorCode; status: number }> {
     const jwt = extractCloudflareJwt(req);
     if (!jwt) {
       return { ok: false, error: "access_denied", status: 401 };
@@ -1325,8 +1439,7 @@ export class SsoService {
       return { ok: false, error: "access_denied", status: 401 };
     }
 
-    const ticket = this.issueTicket(tx, subHash);
-    return { ok: true, ticket };
+    return { ok: true, subjectHash: subHash };
   }
 
   private async handleCloudflareComplete(req: Request, source: string): Promise<Response> {
@@ -1348,8 +1461,9 @@ export class SsoService {
     }
     tx.state = "verifying";
 
-    const verified = await this.verifyCloudflareRequest(req, tx);
-    return this.callbackOutcome(tx, verified.ok ? { ok: true, ticket: verified.ticket } : { ok: false, error: verified.error });
+    const verified = await this.verifyCloudflareRequest(req);
+    if (!verified.ok) return this.callbackOutcome(tx, { ok: false, error: verified.error });
+    return this.confirmPage(tx, verified.subjectHash, source);
   }
 
   private async handleCloudflareVerify(req: Request, source: string): Promise<Response> {
@@ -1359,23 +1473,15 @@ export class SsoService {
     const now = this.now();
     this.sweep(now);
 
-    // Same-origin CSRF guard: require JSON Content-Type AND Sec-Fetch-Site: same-origin or matching Origin.
+    // Same-origin CSRF guard: require JSON Content-Type AND Sec-Fetch-Site: same-origin or matching Origin. This is the
+    // web app's own call, for a sign-in it started in this same browser (returnTo "web"): its same-origin post is the
+    // confirmation, so no page is shown.
     const mediaType = (req.headers.get("content-type")?.toLowerCase() ?? "").split(";")[0]?.trim();
     if (mediaType !== "application/json") {
       return connectJson({ error: "application/json required" }, 415);
     }
-    const { origin: publicOrigin } = await this.opts.getOrigin();
-    const fetchSite = req.headers.get("sec-fetch-site")?.toLowerCase() ?? null;
-    const reqOrigin = req.headers.get("origin");
-    if (fetchSite !== null && fetchSite !== "same-origin") {
-      return connectJson({ error: "cross-site request rejected" }, 403);
-    }
-    if (reqOrigin !== null && (!publicOrigin || reqOrigin !== publicOrigin)) {
-      return connectJson({ error: "origin mismatch" }, 403);
-    }
-    if (fetchSite !== "same-origin" && (!publicOrigin || reqOrigin !== publicOrigin)) {
-      return connectJson({ error: "same-origin proof required" }, 403);
-    }
+    const why = await this.crossSite(req);
+    if (why) return connectJson({ error: why }, 403);
 
     let raw: unknown;
     try {
@@ -1396,12 +1502,12 @@ export class SsoService {
     }
     tx.state = "verifying";
 
-    const verified = await this.verifyCloudflareRequest(req, tx);
+    const verified = await this.verifyCloudflareRequest(req);
     if (!verified.ok) {
       this.txs.delete(tx.tx);
       return connectJson({ error: "Cloudflare Access verification failed", code: verified.error }, verified.status);
     }
-    return connectJson({ tx: tx.tx, ticket: verified.ticket });
+    return connectJson({ tx: tx.tx, ticket: this.issueTicket(tx, verified.subjectHash) });
   }
 
   private async handleFinish(req: Request, source: string): Promise<Response> {
