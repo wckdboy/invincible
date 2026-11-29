@@ -859,8 +859,9 @@ The projects page of 28 November 2026 (approved): accounts are yours alone, and 
 a log, an agent's VM or a model.
 
 - **Yours alone.** Adding one, GitHub's sign-in, giving its GitHub App, taking one away and listing its repositories
-  need `vault:write` and a device of yours or the admin token (`yoursAlone`); listing them needs `vault:read`. An agent
-  is refused by its scope and again by the route. The ledger takes `account.set` and `account.removed` from a full node
+  need `vault:write`, and listing them `vault:read`; each needs a device of yours or the admin token (`yoursAlone`). An
+  agent is refused by its scope and again by the route: its token holds `vault:read` by default, and still reads none of
+  your accounts' logins, hosts or scopes (the lead's call, 29 November 2026). The ledger takes `account.set` and `account.removed` from a full node
   alone, as your word alone (`trust: owner`), as it takes a grant.
 - **A token goes to the node once, and from it to its forge alone.** At a terminal it is typed into a hidden prompt,
   never a flag (`invincible account add`); in an app, into a hidden field, cleared once sent or refused. The node checks
@@ -926,7 +927,13 @@ The lead's ruling of 29 November 2026: a credential in a URL never enters the re
   to that forge alone; 15 minutes or 200 requests). The lease is written to `.invincible-repository.json` in the VM's
   HOME, beside its model lease and never over it, read and removed by the clone before anything else, and revoked when
   the clone ends, whatever happened; what the clone says comes back with it taken out. With no account there, it is
-  cloned at its own https address. An ssh remote with no account is refused: no key of yours reaches it from a VM.
+  cloned at its own https address. An ssh remote with no account is refused: no key of yours reaches it from a VM. A
+  git:// one is too, and says so: git's own protocol has no encryption, nothing to tell the host is the host.
+- **A request is at most what git sends for one.** The gateway reads a request to upload-pack as it comes, whole or in
+  chunks, and refuses it (413) the byte it passes 4 MB: nothing past it is read, and nothing of it reaches the forge.
+  Measured with git 2.55 against its own http-backend, a ref a clone wants or a commit a fetch offers is about 50 bytes:
+  a clone wanting 20,000 refs sent 1,000,174 bytes, a fetch whose 100,000 commits share nothing with the remote
+  1,090,465 at most. The connector's path takes the same cap.
 - **Residual risk: the lease while the clone runs.** git takes the lease's header in its environment
   (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`), never on its command line. Measured on Linux (git 2.47.3, 29 November 2026), another
   user of the VM read the token in none of its `ps` lines, /proc command lines or environments, where `-c` put it in
@@ -964,7 +971,7 @@ The lead's ruling of 29 November 2026: a credential in a URL never enters the re
 
 ## Shipping (tested)
 
-- **Reading without a key.** The git gateway serves one repository per token (minted for the run through `gateway:mint`, which agents never hold, and revoked when it ends; a sandbox's providers can't name a repository), fetch only: `git-receive-pack` is refused on every path, a token for another repository or a model token is refused, and the key is added by the node only for `github.com`, the host fixed in code for GitHub connectors (`packages/node/test/git-gateway.test.ts`).
+- **Reading without a key.** The git gateway serves one repository per token (minted for the run through `gateway:mint`, which agents never hold, and revoked when it ends; a sandbox's providers can't name a repository), fetch only: `git-receive-pack` is refused on every path, a token for another repository or a model token is refused, a request to upload-pack carries at most 4 MB (what git sends for one, measured: "A project's checkout through your account"), and the key is added by the node only for `github.com`, the host fixed in code for GitHub connectors (`packages/node/test/git-gateway.test.ts`).
 - **The token on no command line.** Every clone and fetch of the node's own through the gateway gives git the lease's
   header in its environment (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`), never as `-c` on git's command line, which anyone in the
   VM reads in `ps`: an agent's repository as its VM is prepared, a task's setup fetch, an eval's checkout, a project's
