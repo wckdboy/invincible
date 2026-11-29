@@ -374,7 +374,8 @@ function openProviderSheet(
       ? h(
           "div",
           { class: "stack tight" },
-          h("div", { class: "label" }, "Observed Google account IDs (node-local)"),
+          h("div", { class: "label" }, "Google account IDs pinned on this node"),
+          h("p", { class: "tiny subtle" }, "The first account seen for each email here. Another account signing in with that email is refused. Pin it to hold it on every node."),
           ...unpinnedObserved.map((item) => {
             const pinBtn = button("Pin account ID", { size: "sm" });
             pinBtn.addEventListener("click", () => {

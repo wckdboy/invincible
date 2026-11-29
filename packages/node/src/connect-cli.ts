@@ -156,8 +156,8 @@ Secrets are read via hidden prompt or --secret-stdin — never as a CLI argument
         io.log(`  Client ID: ${g.clientId ?? "—"} · Secret: ${g.hasSecret ? "sealed in vault" : "missing"} · Allowlist: ${g.allowed.length} email(s) (${pinnedCount} pinned)`);
         for (const entry of g.allowed) {
           if (entry.observedSub && !entry.sub) {
-            io.log(`  Observed account ID for ${entry.email}: ${entry.observedSub} ${io.dim("(unpinned)")}`);
-            io.log(io.dim(`    Pin with: invincible connect sso set google --client-id ${g.clientId} --allow ${entry.email} --pin-sub ${entry.observedSub}`));
+            io.log(`  Account ID for ${entry.email}: ${entry.observedSub} ${io.dim("(first seen here, pinned on this node only: another account with that email is refused)")}`);
+            io.log(io.dim(`    Pin it for the whole fleet: invincible connect sso set google --client-id ${g.clientId} --allow ${entry.email} --pin-sub ${entry.observedSub}`));
           }
         }
       }

@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import {
   b64u,
   buildConnectUrl,
@@ -75,6 +75,7 @@ const MAX_CONNECT_BODY_BYTES = 16 * 1024;
 const MAX_UPSTREAM_BODY_BYTES = 64 * 1024;
 const UPSTREAM_TIMEOUT_MS = 10_000;
 const GOOGLE_MAX_IAT_AGE_SEC = 600; // 10 minutes
+const SUB_ALERT_EVERY_MS = 60 * 60_000; // "another account signed in as your email": once an hour at most, per email
 const RATE_WINDOW_MS = 60_000;
 const MAX_RATE_IPS = 4096;
 
@@ -121,18 +122,39 @@ export class SsoError extends Error {
   }
 }
 
-/** Node-local storage for observed Google OIDC `sub` claims (kept in local.db, never replicated). */
+/** Easy Connect's node-local state (local.db, never replicated): the Google account IDs pinned here, alerts' last times. */
 export class SsoLocalStore {
   constructor(private readonly db: Database) {
     db.exec("CREATE TABLE IF NOT EXISTS sso_observed_subs (email TEXT PRIMARY KEY, sub TEXT NOT NULL, observed_at INTEGER NOT NULL)");
+    db.exec("CREATE TABLE IF NOT EXISTS sso_alerts (key TEXT PRIMARY KEY, at INTEGER NOT NULL)");
   }
 
+  /** Your own pin (the allowlist's `sub`) is this node's pin too: it replaces whatever was seen here first. */
   recordObservedSub(email: string, sub: string, now = Date.now()): void {
     this.db
       .query(
         "INSERT INTO sso_observed_subs (email, sub, observed_at) VALUES (?, ?, ?) ON CONFLICT (email) DO UPDATE SET sub = excluded.sub, observed_at = excluded.observed_at",
       )
       .run(email.trim().toLowerCase(), sub, now);
+  }
+
+  /**
+   * An allowlisted email with no `sub` of yours: the first Google account ID seen for it on this node is kept, never
+   * overwritten. "changed": this one isn't it (another account now holds that address), and is refused.
+   */
+  pinFirstSub(email: string, sub: string, now = Date.now()): "pinned" | "same" | "changed" {
+    const key = email.trim().toLowerCase();
+    const inserted = this.db.query("INSERT INTO sso_observed_subs (email, sub, observed_at) VALUES (?, ?, ?) ON CONFLICT (email) DO NOTHING").run(key, sub, now);
+    if (inserted.changes === 1) return "pinned";
+    return this.observedSub(key) === sub ? "same" : "changed";
+  }
+
+  /** Whether an alert under `key` may be raised now: at most one per `everyMs` (then it is marked raised). */
+  alertDue(key: string, now: number, everyMs: number): boolean {
+    const last = this.db.query<{ at: number }, [string]>("SELECT at FROM sso_alerts WHERE key = ?").get(key)?.at;
+    if (last !== undefined && now - last < everyMs) return false;
+    this.db.query("INSERT INTO sso_alerts (key, at) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET at = excluded.at").run(key, now);
+    return true;
   }
 
   observedSub(email: string): string | null {
@@ -323,8 +345,11 @@ export class SsoService {
   private readonly endpoints: SsoEndpoints;
   private readonly doFetch: typeof fetch;
   private readonly now: () => number;
+  /** local.db's Easy Connect tables; in memory where the node gave none (tests). */
+  private readonly local: SsoLocalStore;
 
   constructor(private readonly opts: SsoServiceOptions) {
+    this.local = opts.local ?? new SsoLocalStore(new Database(":memory:"));
     this.doFetch = opts.fetch ?? fetch;
     this.now = opts.now ?? Date.now;
     this.endpoints = { ...DEFAULT_ENDPOINTS, ...opts.endpoints };
@@ -433,7 +458,7 @@ export class SsoService {
           allowed: (googlePolicy?.allowed ?? []).map((entry) => ({
             email: entry.email,
             sub: entry.sub ?? null,
-            observedSub: this.opts.local?.observedSub(entry.email) ?? null,
+            observedSub: this.local.observedSub(entry.email),
           })),
           scopes: googleMeta?.scopes ?? [...SSO_DEFAULT_SCOPES],
           callbackUrl: this.callbackUrlFor("google", origin),
@@ -557,7 +582,7 @@ export class SsoService {
     }
     this.purgeProvider(provider);
     deleteSsoVaultRecord(this.opts.vault, provider);
-    if (provider === "google") this.opts.local?.clearObservedSubs();
+    if (provider === "google") this.local.clearObservedSubs();
     this.opts.store.emit(this.opts.identity, "sso.removed", { provider }, prov);
     this.recordLedger({
       target: provider,
@@ -982,8 +1007,36 @@ export class SsoService {
       return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
     }
 
-    // Record observed sub locally (never in replicated ledger) so owner can one-click pin it.
-    this.opts.local?.recordObservedSub(normalizedEmail, claims.sub, this.now());
+    if (allowEntry.sub !== undefined) {
+      // Your pin matched: it is this node's too.
+      this.local.recordObservedSub(normalizedEmail, claims.sub, this.now());
+    } else if (this.local.pinFirstSub(normalizedEmail, claims.sub, this.now()) === "changed") {
+      // Not the Google account first seen for this address here: a reassigned Workspace address, or a new account that
+      // took it. Refused, and you're told (once an hour at most; the email itself never goes in the log).
+      this.recordLedger({
+        target: tx.device,
+        verdict: "deny",
+        reason: "Google account ID differs from the one first seen for this email",
+        detail: `provider=google subject=h:${subHash}`,
+      });
+      const emailHash = this.subjectHash("google", `email:${normalizedEmail}`);
+      if (this.local.alertDue(`sso-sub-changed:google:${emailHash}`, this.now(), SUB_ALERT_EVERY_MS)) {
+        try {
+          this.opts.store.emit(this.opts.identity, "notice.raised", {
+            key: `sso-sub-changed:google:${emailHash}`,
+            severity: "alert",
+            title: "Another Google account signed in with one of your Easy Connect emails",
+            body: `Refused on ${this.opts.nodeName}: its Google account ID isn't the one first seen for that address here. If you made that account yourself, pin its ID in Easy Connect's Google allowlist.`,
+            source: "connect.sso",
+            node: this.opts.identity.id,
+            at: this.now(),
+          });
+        } catch {
+          /* the refusal stands whether or not the alert could be written */
+        }
+      }
+      return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
+    }
 
     const ticket = this.issueTicket(tx, subHash);
     return this.callbackOutcome(tx, { ok: true, ticket });

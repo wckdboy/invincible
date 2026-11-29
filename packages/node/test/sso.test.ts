@@ -505,6 +505,66 @@ describe("Easy Connect: Google OIDC end-to-end + sub pinning", () => {
   });
 });
 
+describe("Easy Connect: Google's first account ID is pinned on this node", () => {
+  test("with no sub in the allowlist, the first sub seen is kept; another account for the same email is refused and you're told", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_SECRET, allowed: [{ email: "owner@example.test" }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const signIn = async (sub: string) => {
+      const client = h.makeClient();
+      const started = await (await h.startFlow(client, "google", { returnTo: "native" })).res.json();
+      const authUrl = new URL(started.authorizeUrl);
+      h.mock.lastNonceSeen = authUrl.searchParams.get("nonce")!;
+      h.mock.googleIdTokenClaims = ({ nonce }) => ({
+        iss: "https://accounts.google.com",
+        aud: GOOGLE_CLIENT_ID,
+        sub,
+        email: "owner@example.test",
+        email_verified: true,
+        nonce,
+        iat: Math.floor(h.getNow() / 1000) - 5,
+        exp: Math.floor(h.getNow() / 1000) + 300,
+      });
+      const cb = await h.req("GET", `/connect/sso/callback/google?code=c&state=${encodeURIComponent(authUrl.searchParams.get("state")!)}`);
+      return { client, location: cb.headers.get("location") ?? "" };
+    };
+    const alerts = () => h.store.eventsSince({}, 1000).events.filter((e) => e.kind === "notice.raised" && String((e.body as { key: string }).key).startsWith("sso-sub-changed:"));
+
+    const first = await signIn("100000000000000000001");
+    expect(first.location).toContain("ticket=");
+    expect(h.local.observedSub("owner@example.test")).toBe("100000000000000000001");
+
+    h.advance(61_000);
+    const second = await signIn("200000000000000000002");
+    expect(second.location).toContain("error=access_denied");
+    // The first stays pinned, never overwritten by the one refused.
+    expect(h.local.observedSub("owner@example.test")).toBe("100000000000000000001");
+    // You're told once (an alert, never the email itself in the log), however often it is tried within the hour.
+    expect(alerts()).toHaveLength(1);
+    expect(JSON.stringify(alerts())).not.toContain("owner@example.test");
+    h.advance(61_000);
+    expect((await signIn("200000000000000000002")).location).toContain("error=access_denied");
+    expect(alerts()).toHaveLength(1);
+
+    // The first account still signs in.
+    h.advance(61_000);
+    expect((await signIn("100000000000000000001")).location).toContain("ticket=");
+
+    // A sub you pin in the allowlist is the one that counts, and becomes this node's pin too.
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, allowed: [{ email: "owner@example.test", sub: "200000000000000000002" }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    h.advance(61_000);
+    expect((await signIn("200000000000000000002")).location).toContain("ticket=");
+    expect(h.local.observedSub("owner@example.test")).toBe("200000000000000000002");
+  });
+});
+
 describe("Easy Connect: Cloudflare Access (web zero-reload + native handoff + service_token rejection)", () => {
   test("zero-reload web verify + native complete + cookie fallback + CSRF guard + rejects service_token", async () => {
     const h = createHarness();

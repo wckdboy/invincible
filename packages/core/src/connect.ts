@@ -624,7 +624,10 @@ export interface SsoFinishResponse {
 export interface GoogleAllowView {
   email: string;
   sub: string | null;
-  /** Last Google OIDC `sub` observed on this node (local.db only, never replicated). */
+  /**
+   * The Google OIDC `sub` this node keeps for the email (local.db only, never replicated): yours where `sub` is set, else
+   * the first one seen here, which then holds: another account signing in with that email is refused.
+   */
   observedSub: string | null;
 }
 
