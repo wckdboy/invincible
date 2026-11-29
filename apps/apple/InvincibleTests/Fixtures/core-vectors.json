@@ -46819,6 +46819,64 @@
       "ticketTtlMs": 90000,
       "jwtSkewSec": 60,
       "cloudflareMaxIatAgeSec": 300,
+      "approvalScopes": [
+        "fleet:admin",
+        "vault:write",
+        "brain:write"
+      ],
+      "approvalTtlMs": 86400000,
+      "scopesSplit": [
+        {
+          "configured": [
+            "mind:read",
+            "mind:write",
+            "chat",
+            "vault:read",
+            "vault:write",
+            "brain:write",
+            "fleet:admin",
+            "sandbox",
+            "connect"
+          ],
+          "now": [
+            "mind:read",
+            "mind:write",
+            "chat",
+            "vault:read",
+            "sandbox",
+            "connect"
+          ],
+          "awaiting": [
+            "vault:write",
+            "brain:write",
+            "fleet:admin"
+          ]
+        },
+        {
+          "configured": [
+            "mind:read",
+            "chat"
+          ],
+          "now": [
+            "mind:read",
+            "chat"
+          ],
+          "awaiting": []
+        },
+        {
+          "configured": [
+            "chat",
+            "fleet:admin",
+            "gateway:mint"
+          ],
+          "now": [
+            "chat"
+          ],
+          "awaiting": [
+            "fleet:admin"
+          ]
+        }
+      ],
       "maxPending": 64
     },
     "links": [

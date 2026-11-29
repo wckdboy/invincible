@@ -23,7 +23,8 @@ import {
   ssoStartSigningInput,
   verifyNodeProof,
 } from "@invincible/core";
-import { enrollDevice, foundFleet, LedgerStore, Vault, writeSsoVaultRecord } from "@invincible/ledger";
+import { enrollDevice, foundFleet, LedgerStore, revokeDevice, Vault, writeSsoVaultRecord } from "@invincible/ledger";
+import { PairingHost } from "@invincible/link";
 import type { Capabilities } from "../src/capabilities.ts";
 import { startDaemon } from "../src/daemon.ts";
 import { loadEnv } from "../src/env.ts";
@@ -107,6 +108,8 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
   const vault = new Vault(store, identity);
   const localDb = new Database(":memory:", { strict: true });
   const local = new SsoLocalStore(localDb);
+  // Where a device asks you for what it may only do once you approve it: pairing's own Needs-you path.
+  const pairing = new PairingHost(store, identity, NODE_ORIGIN, () => now);
 
   const mock: MockIdpState = {
     googleJwksKeys: [jwkOf(RSA_2048.publicKey, "g-kid-1")],
@@ -218,6 +221,7 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
     onEnrolled: () => enrolledCallbacks++,
     // The proxy in front of this node (cloudflared, say) connects from here: only its forwarded client address counts.
     trustedProxies: [TRUSTED_PROXY],
+    approvals: pairing,
   });
 
   async function req(method: string, path: string, opts: { body?: unknown; headers?: Record<string, string>; peer?: string | null } = {}): Promise<Response> {
@@ -324,6 +328,7 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
     logs,
     req,
     callback,
+    pairing,
     makeClient,
     startFlow,
     finishFlow,
@@ -532,6 +537,82 @@ describe("Easy Connect: Google OIDC end-to-end + sub pinning", () => {
     expect(txId).toBe(start.tx);
     const { res: fin } = await h.finishFlow(client, { tx: txId!, ticket: ticket! });
     expect(fin.status).toBe(200);
+  });
+});
+
+describe("Easy Connect: what a sign-in can't do until you approve it, as a pairing", () => {
+  const OWNER_ONLY = ["fleet:admin", "vault:write", "brain:write", "gateway:mint"];
+  async function enrolled(h: ReturnType<typeof createHarness>, name = "New Phone") {
+    const client = h.makeClient();
+    const started = await (await h.startFlow(client, "github", { returnTo: "native", name })).res.json();
+    const cb = await h.callback(`/connect/sso/callback/github?code=c&state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}`);
+    const ticket = new URL(cb.headers.get("location")!).searchParams.get("ticket")!;
+    const { res } = await h.finishFlow(client, { tx: started.tx, ticket });
+    expect(res.status).toBe(200);
+    return { client, finished: (await res.json()) as { scopes: string[]; awaiting: { scopes: string[]; code: string; expiresAt: number } | null } };
+  }
+
+  test("enrolled at once with the everyday scopes; fleet:admin, vault:write and brain:write wait in Needs you, with a code to compare", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_SECRET, allowed: [{ id: 583231 }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const { client, finished } = await enrolled(h);
+    // Granted now: none that runs the fleet, holds its keys or changes how your agent works.
+    for (const scope of OWNER_ONLY) {
+      expect(finished.scopes).not.toContain(scope);
+      expect(h.store.activeDevice(client.id)!.scopes).not.toContain(scope);
+    }
+    expect(finished.scopes).toContain("chat");
+    // The rest waits for you, where a pairing waits: the same list, the same approve and reject.
+    expect(finished.awaiting!.scopes.sort()).toEqual(["brain:write", "fleet:admin", "vault:write"]);
+    expect(finished.awaiting!.code).toMatch(/^\d{3} \d{3}$/);
+    const asking = h.pairing.pending().find((p) => p.device === client.id)!;
+    expect(asking).toMatchObject({ name: "New Phone", kind: "client", sas: finished.awaiting!.code, conflict: false, via: "github" });
+    expect(asking.scopes!.sort()).toEqual(["brain:write", "fleet:admin", "vault:write"]);
+    // The notice says so.
+    const notice = h.store.eventsSince({}, 1000).events.find((e) => e.kind === "notice.raised" && (e.body as { key: string }).key === `sso-enrolled:${client.id}`);
+    expect((notice!.body as { body: string }).body).toContain("approve");
+
+    // Approved (from a device that may): it holds them now, and nothing waits any more.
+    h.pairing.approve(asking.invite, client.id);
+    const now = h.store.activeDevice(client.id)!.scopes;
+    for (const scope of ["fleet:admin", "vault:write", "brain:write"] as const) expect(now).toContain(scope);
+    expect(now).not.toContain("gateway:mint");
+    expect(h.pairing.pending().find((p) => p.device === client.id)).toBeUndefined();
+  });
+
+  test("rejected, it keeps the everyday scopes alone; with no one to ask (no approvals), nothing more is ever granted by itself", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_SECRET, allowed: [{ id: 583231 }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const { client } = await enrolled(h);
+    const asking = h.pairing.pending().find((p) => p.device === client.id)!;
+    h.pairing.reject(asking.invite, client.id);
+    expect(h.store.activeDevice(client.id)!.scopes).not.toContain("fleet:admin");
+    expect(() => h.pairing.approve(asking.invite, client.id)).toThrow();
+    expect(h.store.activeDevice(client.id)!.scopes).not.toContain("fleet:admin");
+
+    // A request revoked before it was approved: approving it grants nothing.
+    const second = await enrolled(h, "Second Phone");
+    const asked = h.pairing.pending().find((p) => p.device === second.client.id)!;
+    revokeDevice(h.store, h.identity, second.client.id, "lost");
+    expect(() => h.pairing.approve(asked.invite, second.client.id)).toThrow();
+
+    // A policy whose scopes hold none of the owner's: nothing waits.
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, allowed: [{ id: 583231 }], scopes: ["chat", "mind:read"] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const plain = await enrolled(h, "Reader");
+    expect(plain.finished.scopes.sort()).toEqual(["chat", "mind:read"]);
+    expect(plain.finished.awaiting).toBeNull();
   });
 });
 
@@ -1603,6 +1684,31 @@ describe("Easy Connect: live daemon HTTP server integration (/api/connect/* auth
       expect(who.kind).toBe("client");
       expect(who.scopes).not.toContain("gateway:mint");
       expect(verifyNodeProof(who.node, c3, who.proof)).toBe(true);
+
+      // 5. What a sign-in never grants by itself waits in Needs you, as a pairing does; the device can't see it there.
+      expect(who.scopes).not.toContain("fleet:admin");
+      const awaiting = (finished as unknown as { awaiting: { scopes: string[]; code: string } }).awaiting;
+      expect(awaiting.scopes).toContain("fleet:admin");
+      const signed = async (method: "GET" | "POST", path: string, body?: unknown) => {
+        const bytes = body === undefined ? new Uint8Array() : new TextEncoder().encode(JSON.stringify(body));
+        const headers = await signRequest(client.id, client.sign, method, path, bytes, Date.now(), started.node);
+        return fetch(`${proxyOrigin}${path}`, { method, headers: { ...headers, ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: bytes }) });
+      };
+      expect((await signed("GET", "/api/pairings")).status).toBe(403);
+      const admin = async (method: "GET" | "POST", path: string, body?: unknown) =>
+        fetch(`${loopback}${path}`, { method, headers: { authorization: `Bearer ${adminToken}`, ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      const { pairings } = (await (await admin("GET", "/api/pairings")).json()) as { pairings: { invite: string; device: string; sas: string; via?: string; scopes?: string[] }[] };
+      const asking = pairings.find((p) => p.device === client.id)!;
+      expect(asking).toMatchObject({ sas: awaiting.code, via: "google" });
+      // Approved from a device that holds fleet:admin (here, the terminal): it may do the rest now.
+      expect((await admin("POST", "/api/pairings/approve", { invite: asking.invite, device: client.id })).status).toBe(200);
+      const c4 = nodeChallenge();
+      const who2 = (await (await signed("GET", `/api/whoami?challenge=${encodeURIComponent(c4)}`)).json()) as { scopes: string[] };
+      expect(who2.scopes).toContain("fleet:admin");
+      // The notice that it joined is never its own to dismiss, even now that it may dismiss others; another device may.
+      const key = `sso-enrolled:${client.id}`;
+      expect((await signed("POST", "/api/notices/dismiss", { key })).status).toBe(403);
+      expect((await admin("POST", "/api/notices/dismiss", { key })).status).toBe(200);
     } finally {
       await daemon.stop();
       rmSync(dir, { recursive: true, force: true });

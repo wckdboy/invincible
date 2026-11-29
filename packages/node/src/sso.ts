@@ -30,11 +30,14 @@ import {
   SSO_TX_TTL_MS,
   type SsoCallbackErrorCode,
   type SsoConfigResponse,
+  type SsoAwaitingApproval,
+  ssoEnrolledNoticeKey,
   SsoFinishInput,
   type SsoFinishResponse,
   ssoPolicyDigest,
   ssoPolicyFromInput,
   type SsoProvider,
+  ssoScopesSplit,
   ssoSecretName,
   type SsoSetInput,
   SsoStartInput,
@@ -62,7 +65,8 @@ import { JwksCache, JwtVerifyError, readBoundedText } from "./jwks.ts";
  *   - Hardened verifiers for Google OIDC (RS256 + PKCE + nonce + email_verified + optional sub pin),
  *     Cloudflare Access (RS256 + iss + aud + a person's app token + allowlist; rejects service tokens), and
  *     GitHub OAuth (PKCE + api.github.com/user immutable numeric id + type==="User").
- *   - Enrolls exclusively `kind: "client"` devices (never full nodes, never `gateway:mint`).
+ *   - Enrolls exclusively `kind: "client"` devices (never full nodes, never `gateway:mint`), with the everyday scopes at
+ *     once: fleet:admin, vault:write and brain:write wait for your approval, as a pairing does (core's SSO_APPROVAL_SCOPES).
  *   - Zero tokens, codes, tickets, or raw emails ever logged or persisted in the replicated ledger; a refused sign-in is
  *     counted on its node alone (local.db), so a stranger's attempts cost the fleet's log nothing.
  */
@@ -323,6 +327,11 @@ export interface SsoServiceOptions {
    * Name one only when every request reaching it from there came through that proxy. Default: none.
    */
   trustedProxies?: readonly string[];
+  /**
+   * Where what a sign-in never grants by itself waits for your approval: pairing's own asks (link's PairingHost), listed
+   * and decided with the pairings. Absent: those scopes are never granted by a sign-in.
+   */
+  approvals?: { awaitScopes(req: { device: string; name: string; via: SsoProvider; scopes: Scope[] }): { code: string; expiresAt: number } };
 }
 
 const PROVIDER_TITLES: Record<SsoProvider, string> = {
@@ -1565,8 +1574,12 @@ export class SsoService {
       return connectJson({ error: "device is already enrolled" }, 409);
     }
 
-    const scopes = live.scopes.filter((s) => s !== "gateway:mint");
-    if (scopes.length === 0) {
+    // A sign-in grants the everyday scopes of its policy at once; those that run the fleet, hold its keys or change how
+    // your agent works wait for your approval from a device that holds fleet:admin, as a pairing's do (core's
+    // SSO_APPROVAL_SCOPES; the asks are pairing's own, approved where pairings are). gateway:mint never.
+    const { now: scopes, awaiting: awaitingScopes } = ssoScopesSplit(live.scopes);
+    const approvals = awaitingScopes.length > 0 ? this.opts.approvals : undefined;
+    if (scopes.length === 0 && !approvals) {
       return connectJson({ error: "no valid client scopes configured" }, 403);
     }
 
@@ -1577,6 +1590,11 @@ export class SsoService {
       scopes,
       prov: { trust: "owner", source: `sso:${tx.provider}:${tx.subjectHash ?? "unknown"}` },
     });
+    let awaiting: SsoAwaitingApproval | null = null;
+    if (approvals) {
+      const asked = approvals.awaitScopes({ device: tx.device, name: tx.name, via: tx.provider, scopes: awaitingScopes });
+      awaiting = { scopes: awaitingScopes, code: asked.code, expiresAt: asked.expiresAt };
+    }
 
     this.recordLedger({
       target: tx.device,
@@ -1587,11 +1605,14 @@ export class SsoService {
 
     // High-priority owner alert across the fleet & push notifications.
     try {
+      // Keyed by the device itself, which may never dismiss it (server.ts dismissNotice): it is about that device.
       this.opts.store.emit(this.opts.identity, "notice.raised", {
-        key: `sso-enrolled:${shortId(tx.device)}`,
+        key: ssoEnrolledNoticeKey(tx.device),
         severity: "alert",
         title: `New device '${tx.name}' connected via ${PROVIDER_TITLES[tx.provider]}`,
-        body: `Connected via ${PROVIDER_TITLES[tx.provider]} SSO (${scopes.length} scopes). Revoke in Fleet if unexpected.`,
+        body: awaiting
+          ? `Connected via ${PROVIDER_TITLES[tx.provider]} SSO with ${scopes.length} everyday scopes. It asks for ${awaiting.scopes.join(", ")}: approve that in Needs you only if it shows ${awaiting.code}. Revoke it in Fleet if unexpected.`
+          : `Connected via ${PROVIDER_TITLES[tx.provider]} SSO (${scopes.length} scopes). Revoke in Fleet if unexpected.`,
         source: "connect.sso",
         at: now,
       });
@@ -1607,6 +1628,7 @@ export class SsoService {
       device: tx.device,
       name: tx.name,
       scopes,
+      awaiting,
       fleet: this.opts.store.fleet!,
       fleetName: this.opts.store.genesis?.name ?? null,
       node: this.opts.identity.id,

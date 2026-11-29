@@ -118,7 +118,7 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   const live = startLive(base.api, can, {
     onNewPairing(pairing: PairingView) {
       if (current === "inbox") return;
-      toast(`${pairing.name} asks to join`, {
+      toast(pairing.via ? `${pairing.name} asks for full access` : `${pairing.name} asks to join`, {
         description: "Compare the six-digit code before you approve.",
         action: { label: "Review", run: () => ctx.navigate("inbox") },
         duration: 12_000,

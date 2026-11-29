@@ -2654,6 +2654,10 @@ const connect = (() => {
       ticketTtlMs: core.SSO_TICKET_TTL_MS,
       jwtSkewSec: core.SSO_JWT_SKEW_SEC,
       cloudflareMaxIatAgeSec: core.CLOUDFLARE_MAX_IAT_AGE_SEC,
+      // What a sign-in never grants by itself (it waits for approval, as a pairing does), and for how long.
+      approvalScopes: core.SSO_APPROVAL_SCOPES,
+      approvalTtlMs: core.SSO_APPROVAL_TTL_MS,
+      scopesSplit: [core.CLIENT_DEFAULT_SCOPES, ["mind:read", "chat"], ["chat", "fleet:admin", "gateway:mint"]].map((configured) => ({ configured, ...core.ssoScopesSplit(configured as core.Scope[]) })),
       maxPending: core.SSO_MAX_PENDING,
     },
     links: linkCases,

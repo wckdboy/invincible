@@ -1,5 +1,6 @@
 import {
   approvalProof,
+  b64u,
   encodeInvite,
   INVITE_TTL_MS,
   type Invite,
@@ -12,8 +13,11 @@ import {
   pairProof,
   PairRequest,
   proofMatches,
+  randomBytes,
   sasCode,
   type Scope,
+  SSO_APPROVAL_TTL_MS,
+  type SsoProvider,
   statusProof,
 } from "@invincible/core";
 import { enrollDevice, type LedgerStore } from "@invincible/ledger";
@@ -40,6 +44,18 @@ interface InviteRecord {
   done: boolean;
 }
 
+/** A device enrolled by signing in (Easy Connect) that asks for the scopes a sign-in never grants by itself. */
+interface ScopeRequest {
+  device: string;
+  name: string;
+  via: SsoProvider;
+  scopes: Scope[];
+  sas: string;
+  requestedAt: number;
+  expiresAt: number;
+  status: "pending" | "approved" | "rejected";
+}
+
 export class PairingError extends Error {
   constructor(
     message: string,
@@ -55,6 +71,8 @@ export class PairingError extends Error {
  */
 export class PairingHost {
   private readonly invites = new Map<string, InviteRecord>();
+  /** Easy Connect's asks for more, by id ("sso.…"): listed, approved and rejected with the pairings, where you decide them. */
+  private readonly asks = new Map<string, ScopeRequest>();
 
   constructor(
     private readonly store: LedgerStore,
@@ -138,9 +156,32 @@ export class PairingHost {
     };
   }
 
+  /**
+   * A device just enrolled by signing in, with fewer scopes than its policy names: the rest wait here for your approval
+   * from a device that holds fleet:admin, beside the pairings (one ask per device; a new one replaces it). Its code is
+   * shown on the device that asks and in Needs you: approve only where both read the same. In memory, as invites are:
+   * a restart forgets the ask, and the device keeps what it was granted at once.
+   */
+  awaitScopes(req: { device: string; name: string; via: SsoProvider; scopes: Scope[] }): { code: string; expiresAt: number } {
+    this.sweep();
+    for (const [id, ask] of this.asks) if (ask.device === req.device) this.asks.delete(id);
+    const bytes = randomBytes(4);
+    const n = (((bytes[0]! << 24) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>> 0) % 1_000_000;
+    const digits = n.toString().padStart(6, "0");
+    const code = `${digits.slice(0, 3)} ${digits.slice(3)}`;
+    const requestedAt = this.now();
+    const expiresAt = requestedAt + SSO_APPROVAL_TTL_MS;
+    this.asks.set(`sso.${b64u(randomBytes(18))}`, { device: req.device, name: req.name, via: req.via, scopes: [...req.scopes], sas: code, requestedAt, expiresAt, status: "pending" });
+    return { code, expiresAt };
+  }
+
   pending(): PairingView[] {
     this.sweep();
     const out: PairingView[] = [];
+    for (const [id, ask] of this.asks) {
+      if (ask.status !== "pending") continue;
+      out.push({ invite: id, device: ask.device, name: ask.name, kind: "client", sas: ask.sas, requestedAt: ask.requestedAt, conflict: false, via: ask.via, scopes: [...ask.scopes] });
+    }
     for (const record of this.invites.values()) {
       for (const r of record.requests.values()) {
         if (r.status !== "pending") continue;
@@ -159,6 +200,20 @@ export class PairingHost {
   }
 
   approve(inviteId: string, device: string): void {
+    const ask = this.asks.get(inviteId);
+    if (ask) {
+      if (ask.device !== device || ask.status !== "pending" || ask.expiresAt <= this.now()) throw new PairingError("nothing to approve", 404);
+      // Granted to the device as it stands now: revoked meanwhile, nothing is.
+      const active = this.store.activeDevice(device);
+      if (!active) {
+        ask.status = "rejected";
+        throw new PairingError("that device was revoked: nothing to approve", 409);
+      }
+      this.store.emit(this.identity, "device.scoped", { device, scopes: [...new Set([...active.scopes, ...ask.scopes])] });
+      ask.status = "approved";
+      this.onEnrolled(device);
+      return;
+    }
     const record = this.record(inviteId);
     const pending = record.requests.get(device);
     if (!pending || pending.status !== "pending") throw new PairingError("nothing to approve", 404);
@@ -176,6 +231,11 @@ export class PairingHost {
   }
 
   reject(inviteId: string, device: string): void {
+    const ask = this.asks.get(inviteId);
+    if (ask) {
+      if (ask.device === device && ask.status === "pending") ask.status = "rejected";
+      return;
+    }
     const pending = this.record(inviteId).requests.get(device);
     if (pending) pending.status = "rejected";
   }
@@ -183,5 +243,6 @@ export class PairingHost {
   private sweep(): void {
     const now = this.now();
     for (const [id, record] of this.invites) if (record.expiresAt + 60_000 < now) this.invites.delete(id);
+    for (const [id, ask] of this.asks) if (ask.expiresAt <= now || (ask.status !== "pending" && ask.requestedAt + 60_000 < now)) this.asks.delete(id);
   }
 }

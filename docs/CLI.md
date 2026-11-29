@@ -43,6 +43,10 @@ uses an invite; an invite or a `#pair=` link given to it is passed to `inv pair`
 - It makes a new P-256 key, signs the start and the finish with it, and checks the node's proof of its id on both.
   In a terminal it waits on `127.0.0.1` for the browser's return; over SSH, piped, or with `--manual`, it prints the
   sign-in link and you paste the completion code back.
+- Signed in, it may do the everyday things at once. What a sign-in never grants by itself (`fleet:admin`,
+  `vault:write`, `brain:write`) waits for your approval on a device that already holds `fleet:admin`, as a pairing
+  does: `inv connect` prints a code of six digits, and the request waits in Needs you and in `invincible pairings`
+  beside the same code (`invincible approve <invite> <device>`).
 - A node behind Cloudflare Access's strict edge needs a service token on every request:
   `INVINCIBLE_CF_ACCESS_CLIENT_ID`, `INVINCIBLE_CF_ACCESS_CLIENT_SECRET` and `INVINCIBLE_CF_ACCESS_ORIGIN`, the one
   origin it is for. It is sent there alone: a link or a QR code naming another origin never gets it, and without the

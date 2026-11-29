@@ -407,6 +407,9 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
     const envToken = cli.envCfEdgeToken(opts.env);
     if (envToken && envToken.origin === origin) cli.saveCfEdgeToken(envToken.origin, envToken.clientId, envToken.clientSecret);
     io.say(`Connected to ${pairing.nodeName ?? origin}${finish.fleetName ? ` in ${finish.fleetName}` : ""} via ${PROVIDER_NAMES[provider]}. It may: ${me.scopes.join(", ")}. inv shows the board.`);
+    if (finish.awaiting) {
+      io.say(`It asks for ${finish.awaiting.scopes.join(", ")} too: approve that on a device of yours that already may (Needs you in an app, or \`invincible pairings\` on a node), only where it shows ${finish.awaiting.code}.`);
+    }
     return {
       node: pairing.node,
       nodeName: pairing.nodeName,

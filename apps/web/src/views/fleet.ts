@@ -232,9 +232,13 @@ export function pairingCard(ctx: Ctx, p: PairingView, onDone?: (outcome: "approv
       }
     }),
   );
+  // A device already in the fleet by signing in (Easy Connect) asks for what a sign-in never grants by itself.
+  const signedIn = p.via !== undefined;
+  const asks = signedIn ? `${p.name} asks for full access` : `${p.name} asks to join`;
+  const PROVIDER = { google: "Google", cloudflare: "Cloudflare Access", github: "GitHub" } as const;
   return h(
     "article",
-    { class: `card ${p.conflict ? "danger" : "accent"}`, "aria-label": `${p.name} asks to join` },
+    { class: `card ${p.conflict ? "danger" : "accent"}`, "aria-label": asks },
     h(
       "div",
       { class: "card-body stack" },
@@ -245,8 +249,17 @@ export function pairingCard(ctx: Ctx, p: PairingView, onDone?: (outcome: "approv
         h(
           "div",
           { class: "grow" },
-          h("div", { class: "strong" }, `${p.name} asks to join`),
-          h("div", { class: "tiny subtle" }, node ? "A machine. It would become a full node." : "A phone or browser.", ` Asked ${relativeTime(p.requestedAt)}.`),
+          h("div", { class: "strong" }, asks),
+          h(
+            "div",
+            { class: "tiny subtle" },
+            signedIn
+              ? `Signed in with ${PROVIDER[p.via!]}; it has the everyday permissions. Approving also lets it: ${(p.scopes ?? []).map((s) => SCOPE_INFO.find((i) => i.scope === s)?.label ?? s).join(" · ")}.`
+              : node
+                ? "A machine. It would become a full node."
+                : "A phone or browser.",
+            ` Asked ${relativeTime(p.requestedAt)}.`,
+          ),
         ),
       ),
       sasCode(p.sas),

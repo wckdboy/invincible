@@ -1045,7 +1045,11 @@ Next:
     case "pairings": {
       const { pairings } = await new Admin(home).call("pairings");
       if (!pairings.length) console.log("No pending pairings.");
-      for (const p of pairings) console.log(`${p.sas}  ${p.name} (${p.kind})  invite=${p.invite} device=${p.device}${p.conflict ? "  ⚠ conflict" : ""}`);
+      for (const p of pairings) {
+        // A device signed in by Easy Connect asking for what a sign-in never grants by itself: approve it as a pairing.
+        const what = p.via ? `signed in with ${p.via}, asks for ${(p.scopes ?? []).join(", ")}` : p.kind;
+        console.log(`${p.sas}  ${p.name} (${what})  invite=${p.invite} device=${p.device}${p.conflict ? "  ⚠ conflict" : ""}`);
+      }
       return;
     }
     case "approve":

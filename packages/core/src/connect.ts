@@ -94,7 +94,27 @@ export const PublicOrigin = z
 /** Client scopes permitted for SSO enrollment: never includes gateway:mint. */
 export type SsoScope = Exclude<Scope, "gateway:mint">;
 export const SsoScope = Scope.refine((s): s is SsoScope => s !== "gateway:mint", "SSO cannot grant gateway:mint");
+/** What a device signed in by SSO may do once you approve it: every client scope but gateway:mint (its policy may name fewer). */
 export const SSO_DEFAULT_SCOPES: readonly SsoScope[] = CLIENT_DEFAULT_SCOPES.filter((s): s is SsoScope => s !== "gateway:mint");
+
+/**
+ * The scopes a sign-in never grants by itself: running the fleet (devices, approvals, notices), the vault's keys, and how
+ * your agent thinks and acts on its own. A device signed in by SSO gets the rest of its policy's scopes at once; these
+ * wait for your approval from a device that already holds fleet:admin, as a paired device's whole set does (pairing's
+ * Needs-you path: GET /api/pairings, POST /api/pairings/approve). gateway:mint is never granted by SSO at all.
+ */
+export const SSO_APPROVAL_SCOPES: readonly Scope[] = ["fleet:admin", "vault:write", "brain:write"];
+/** How long a device signed in by SSO waits for that approval (then it keeps what it was granted at once). */
+export const SSO_APPROVAL_TTL_MS = 24 * 60 * 60_000;
+
+/** A policy's scopes split: what a sign-in grants at once, and what waits for your approval. */
+export function ssoScopesSplit(configured: readonly Scope[]): { now: Scope[]; awaiting: Scope[] } {
+  const usable = configured.filter((s) => s !== "gateway:mint");
+  return { now: usable.filter((s) => !SSO_APPROVAL_SCOPES.includes(s)), awaiting: usable.filter((s) => SSO_APPROVAL_SCOPES.includes(s)) };
+}
+
+/** The alert raised when a device enrolls by SSO; the device it is about may never dismiss it. */
+export const ssoEnrolledNoticeKey = (device: string): string => `sso-enrolled:${device}`;
 export const SsoScopes = z
   .array(SsoScope)
   .min(1)
@@ -623,11 +643,22 @@ export interface SsoStartResponse {
   proof: string;
 }
 
+/** What a device signed in by SSO waits for: the scopes, and the code your approving device shows beside them. */
+export interface SsoAwaitingApproval {
+  scopes: Scope[];
+  /** Six digits, "123 456": approve only where the request shows the same. */
+  code: string;
+  expiresAt: number;
+}
+
 export interface SsoFinishResponse {
   enrolled: true;
   device: string;
   name: string;
+  /** What it may do now. */
   scopes: Scope[];
+  /** What waits for your approval on a device that holds fleet:admin (null: nothing waits). */
+  awaiting: SsoAwaitingApproval | null;
   fleet: string;
   fleetName: string | null;
   node: string;

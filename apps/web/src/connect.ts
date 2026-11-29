@@ -2,6 +2,7 @@ import { b64u, utf8 } from "@invincible/core/bytes";
 import {
   type ConnectMethodsResponse,
   parseConnectLink,
+  type SsoAwaitingApproval,
   type SsoCallbackErrorCode,
   type SsoFinishResponse,
   ssoFinishSigningInput,
@@ -26,7 +27,7 @@ import { isIos, pairingNote } from "./lib/push.ts";
 import { greeting } from "./lib/time.ts";
 import { shortId } from "./lib/text.ts";
 import { hero, inviteFrom, renderClockSkew, solo, trustStrip } from "./screens.ts";
-import { busy, button, callout, copyField, copyText, onePrimary } from "./ui/controls.ts";
+import { busy, button, callout, copyField, copyText, onePrimary, sasCode as sasDigits } from "./ui/controls.ts";
 import { h, replace, svg } from "./ui/dom.ts";
 import { icon } from "./ui/icons.ts";
 
@@ -258,6 +259,35 @@ export async function finishSsoTransaction(
   return finished;
 }
 
+/**
+ * Signed in, with some of its permissions waiting for your approval (fleet:admin, vault:write, brain:write: core's
+ * SSO_APPROVAL_SCOPES): the code to approve it by, on a device that already may, before going on into the app.
+ */
+function renderAwaitingApproval(root: HTMLElement, awaiting: SsoAwaitingApproval, onContinue: () => void): void {
+  document.title = "Approve full access · Invincible";
+  const screen = solo(
+    hero("Connected. One more step for full access.", "This device can talk to your agent and read now. To manage your fleet, its keys and how your agent works too, approve it on a device you already have."),
+    h(
+      "section",
+      { class: "card stack" },
+      h("div", { class: "label" }, "Approve it only where it shows this code"),
+      sasDigits(awaiting.code),
+      h("p", { class: "small muted" }, "In Needs you on that device, or with invincible pairings on a node. Everything else here works meanwhile."),
+      button("Continue", { variant: "primary", block: true, onClick: onContinue }),
+    ),
+  );
+  screen.querySelector(".solo-card")?.classList.add("connect-card");
+  replace(root, screen);
+  onePrimary(root);
+}
+
+/** On into the app once signed in; first the code to approve the rest by, where some of its permissions wait. */
+function connected(root: HTMLElement, finished: SsoFinishResponse, onConnected: () => void, afterMs = 0): void {
+  if (finished.awaiting) renderAwaitingApproval(root, finished.awaiting, onConnected);
+  else if (afterMs > 0) setTimeout(onConnected, afterMs);
+  else onConnected();
+}
+
 const DEFAULT_METHODS: ConnectMethodsResponse = {
   v: 1,
   pair: true,
@@ -370,9 +400,9 @@ export function renderConnectScreen(
             const verified = await connectPost<{ tx: string; ticket: string }>("/connect/sso/cloudflare/verify", {
               tx: start.tx,
             });
-            await finishSsoTransaction(id, pending, verified.ticket);
+            const finished = await finishSsoTransaction(id, pending, verified.ticket);
             replace(statusBox, callout("ok", "Signed in and verified. Welcome to the fleet.", { icon: "shield-check" }));
-            setTimeout(callbacks.onConnected, 450);
+            connected(root, finished, callbacks.onConnected, 450);
             return;
           } catch (verifyErr) {
             if (verifyErr instanceof ApiError && verifyErr.accessExpired) {
@@ -528,9 +558,9 @@ export function renderConnectScreen(
           void busy(codeSubmit, async () => {
             try {
               const id = await ensureIdentity();
-              await finishSsoTransaction(id, active, parsedCode.ticket);
+              const finished = await finishSsoTransaction(id, active, parsedCode.ticket);
               replace(statusBox, callout("ok", "Signed in and verified. Welcome to the fleet.", { icon: "shield-check" }));
-              setTimeout(callbacks.onConnected, 450);
+              connected(root, finished, callbacks.onConnected, 450);
             } catch (error) {
               handleClockOrError(error, () => location.reload());
             }
@@ -741,8 +771,7 @@ export async function handleSsoCallback(
   );
 
   try {
-    await finishSsoTransaction(identity, pending, callback.ticket);
-    callbacks.onConnected();
+    connected(root, await finishSsoTransaction(identity, pending, callback.ticket), callbacks.onConnected);
   } catch (error) {
     clearPendingSso();
     if (error instanceof ApiError && error.status === 401 && error.serverTime !== null) {

@@ -1785,6 +1785,12 @@ export interface PairingView {
   sas: string;
   requestedAt: number;
   conflict: boolean;
+  /**
+   * A device already enrolled by signing in (Easy Connect, connect.ts) that asks for what a sign-in never grants by
+   * itself: the provider it signed in with, and the scopes approving it gives. Absent: a pairing's request to join.
+   */
+  via?: "google" | "cloudflare" | "github";
+  scopes?: Scope[];
 }
 
 export interface SandboxView {

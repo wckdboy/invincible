@@ -160,6 +160,7 @@ import {
   SEAT_HARNESS as SEAT_HARNESS_OF,
   LEASE_FILE,
   ROUND_SOURCE,
+  ssoEnrolledNoticeKey,
 } from "@invincible/core";
 import { AGENTS, acpDriver, ENGRAM_PROBE, ENGRAM_VERSION, agentCleanupCommand, chooseAgentModels, endLeftovers, sweepLeftovers, engramFound, checkModel, eyesForVm, clip, type Trip, tellsAfter, tripOf } from "@invincible/agents";
 import { CATALOG, isEmbeddingModel, roleModels, ROLES, workRole, chat, decide, DecisionError, GatewayTokens, installedConnector, installedConnectors, keyState, type OAuthEndpoints, handleGateway, offeredModels, originOf, parseRef, planOf, PLAN_PROVIDERS, PRESETS, preset, providerRecord, providerViews, resolveProvider, roster, SIGN_INS, signIn, signInWindowsOf, windowsOf, choreRole, Steering, countable, paidFor, nowLine, PRIMARY_NAME, Pacer } from "@invincible/models";
@@ -1560,6 +1561,8 @@ export function createApp(ctx: AppContext) {
     ...(ctx.ssoEndpoints ? { endpoints: ctx.ssoEndpoints } : {}),
     ...(ctx.ssoNow ? { now: ctx.ssoNow } : {}),
     ...(ctx.trustedProxies ? { trustedProxies: ctx.trustedProxies } : {}),
+    // What a sign-in never grants by itself waits where pairings wait: approved by a device that holds fleet:admin.
+    approvals: ctx.pairing,
     log: ctx.log,
     onEnrolled: () => {
       liveChanges.poke();
@@ -4564,6 +4567,8 @@ export function createApp(ctx: AppContext) {
       if (pending?.kind === "node" && p.kind === "client") {
         throw new HttpError(403, "approve new machines from a terminal on an existing node (`invincible pairings`)");
       }
+      // A device never approves its own ask (a device signed in by Easy Connect asking for more): another of yours does.
+      if (p.device === input.device) throw new HttpError(403, "a device can't approve its own access: approve it from another device of yours");
       ctx.pairing.approve(input.invite, input.device);
       return { ok: true };
     },
@@ -5183,8 +5188,10 @@ export function createApp(ctx: AppContext) {
     },
     loopRuns: (input, p) => ({ runs: runsAsRead(ctx.store.loopRuns(input.name, input.limit ?? 20).map(runView), p) }),
     notices: (_input, p) => ({ notices: noticesAsRead(noticeViews(), p) }),
-    dismissNotice: (input) => {
+    dismissNotice: (input, p) => {
       if (!ctx.store.lww(`notice:${input.key}`)?.value) throw new HttpError(404, "no such notice");
+      // The alert that a device joined by signing in is about that device: never its to dismiss.
+      if (input.key === ssoEnrolledNoticeKey(p.device)) throw new HttpError(403, "a device can't dismiss the notice about its own sign-in: dismiss it from another device of yours");
       ctx.store.emit(ctx.identity, "notice.dismissed", { key: input.key });
       return { ok: true };
     },
