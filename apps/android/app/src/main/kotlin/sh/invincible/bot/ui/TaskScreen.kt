@@ -31,12 +31,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,7 +53,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -76,7 +73,6 @@ import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
 import sh.invincible.bot.core.Roster
-import sh.invincible.bot.core.Ship
 import sh.invincible.bot.core.Steps
 import sh.invincible.bot.core.TaskWords
 import sh.invincible.bot.core.TeamTask
@@ -109,9 +105,6 @@ private const val EVERY_MS = 1500L
  * left it while the app is open. */
 private var detailsShown by mutableStateOf(false)
 
-/** Whether a task's proof is open past its first line: as this device last left a proof, while the app is open. */
-private var proofOpen by mutableStateOf(false)
-
 @Composable
 fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolean) {
     val table by app.table.collectAsState()
@@ -127,6 +120,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
     var changes by remember(id) { mutableStateOf<Json?>(null) }
     var problem by remember(id) { mutableStateOf<String?>(null) }
     var sheet by remember { mutableStateOf(false) }
+    var proofSheet by remember(id) { mutableStateOf(false) }
     var giving by remember { mutableStateOf(false) }
     var shipping by remember { mutableStateOf(false) }
     // Ship it… on its notification (behind the phone's unlock): its ship is asked as the page opens, where it can be.
@@ -231,7 +225,17 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                     // (An agent's bare "Verified." would say the verdict twice beside its proof, in its own voice: left out.)
                     TaskWords.saidBesideProof(TaskWords.end(task)?.said)?.let { said -> item(key = "said") { Said(task, name, agent?.avatar, said) } }
                     if (task.status == "done" || task.status == "failed") item(key = "proof") {
-                        ProofCard(app, task, name, proof, read = trail.entries.isNotEmpty(), changes, prices, ship = { shipping = true }, again = { giving = true }, lead = asks.isEmpty())
+                        ProofStrip(
+                            app = app,
+                            task = task,
+                            proof = proof,
+                            changes = changes,
+                            onOpen = { proofSheet = true },
+                            ship = { shipping = true },
+                            again = { giving = true },
+                            resume = { scope.launch { control(app, task.id, "resume") } },
+                            lead = asks.isEmpty(),
+                        )
                     }
                     items(conversation(room, task), key = { "m:${it["id"].string ?: it["createdAt"].long}" }) { m -> Message(m, snapshot.agents) }
                     item(key = "end") { Spacer(Modifier.size(Space.s2)) }
@@ -288,6 +292,21 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                 details()
             }
         }
+    }
+    if (proofSheet) {
+        ProofSummarySheet(
+            app = app,
+            task = task,
+            proof = proof,
+            changes = changes,
+            prices = prices,
+            where = vmNodeName(app, agent?.workspace),
+            ship = { shipping = true },
+            again = { giving = true },
+            resume = { scope.launch { control(app, task.id, "resume") } },
+            approve = { scope.launch { control(app, task.id, "approve") } },
+            onDismiss = { proofSheet = false },
+        )
     }
     if (giving) GiveAgainDialog(app, task, opened = { newId -> giving = false; nav.replace(Nav.task(newId)) }) { giving = false }
     if (shipping) ShipDialog(app, Json.obj("id" to task.id, "title" to task.title, "changes" to task.changes?.let { Json.obj("files" to it.files) })) { shipping = false }
@@ -549,144 +568,6 @@ private fun Said(task: TeamTask, name: String, avatar: Json?, said: String) {
     }
 }
 
-/**
- * What proves it, apart from what the agent says: its verdict as its proof allows (Proven, Reviewed, not proven, Failed ·
- * gate 2…, never "Verified" above a warning that its gates proved nothing) and what that rests on, the ways a pass can say
- * less than it seems, each gate's command and how it ended, the reviewer that didn't write it, what it changed, its cost,
- * and what can be done with it (Ship it, Give again, Resume, its pull request). Filled one step off the page, no outline:
- * red only where it failed. [read]: its trail is read, so its verdict is from the trail, else from its record.
- */
-@Composable
-private fun ProofCard(app: AppModel, task: TeamTask, name: String, proof: Steps.Proof, read: Boolean, changes: Json?, prices: Map<String, sh.invincible.bot.core.Price>?, ship: () -> Unit, again: () -> Unit, lead: Boolean = true) {
-    val brand = LocalBrand.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val verified = task.status == "done" && task.verified
-    val end = TaskWords.end(task)
-    val said = Steps.verdict(task.status, task.verified, task.error, task.record, if (read) Steps.facts(proof) else Steps.facts(task.record))
-    val kind = said?.verdict
-    val failed = kind?.wrong == true
-    val word = said?.word ?: if (verified) "Reviewed" else "Not verified"
-    val why = when (kind) {
-        Steps.Verdict.PROVEN -> "A gate that failed before the work passes now, and a reviewer that didn't write it passed it."
-        Steps.Verdict.REVIEWED -> "The reviewer passed it; no gate shows the work was done."
-        Steps.Verdict.STOPPED -> TaskWords.because("It stopped where it was.", word)
-        null -> null
-        else -> TaskWords.because(end?.why ?: "Its gates or the review did not pass.", word)
-    }
-    val tone = if (failed) brand.danger else if (kind == Steps.Verdict.PROVEN) brand.ink else brand.quiet
-    // (Ship it is offered once on this phone: never while one is under way, nor again once answered: core's Ship.Hold.)
-    val held by app.ships.tasks.collectAsState()
-    val actions = TaskWords.actions(task).filter { it != "ship" || task.id !in held }
-    val files = task.changes?.files ?: changes?.get("files")?.list?.size ?: 0
-    val added = changes?.get("files")?.list?.sumOf { it["added"].int ?: 0 }
-    val removed = changes?.get("files")?.list?.sumOf { it["removed"].int ?: 0 }
-    val caveats = listOfNotNull(
-        if (proof.sameModel) "The review was by the same model that did the work: no other reviewer model could answer." else null,
-        if (proof.provesNothing) (if (verified) "Each gate passed before the work too, so none shows it was done: the reviewer decided alone." else "Each gate passes before any work, so none can show this work was done.") else null,
-        if (proof.gates.isEmpty() && verified) "No commands were given to prove it: the reviewer decided alone." else null,
-    )
-    val shape = MaterialTheme.shapes.large
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(brand.raised)
-            .padding(Space.s4)
-            .semantics { contentDescription = listOfNotNull(word, why).joinToString(". ") },
-        verticalArrangement = Arrangement.spacedBy(Space.s3),
-    ) {
-        // Its first line (I10's 16dae258): its verdict, its gates' count and what it kept, a mark where a warning is said
-        // inside; it opens, as this device last left a proof.
-        val gatesSaid = proof.gates.takeIf { it.isNotEmpty() }?.let { "${proof.passed} of ${it.size} gate${if (it.size == 1) "" else "s"} passed" }
-        val keptSaid = if (files > 0) "$files file${if (files == 1) "" else "s"} kept" else null
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = Space.touch)
-                .clip(MaterialTheme.shapes.small)
-                .clickable { proofOpen = !proofOpen }
-                .semantics(mergeDescendants = true) {
-                    role = androidx.compose.ui.semantics.Role.Button
-                    stateDescription = if (proofOpen) "Open" else "Closed"
-                },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.s2),
-        ) {
-            Box(Modifier.size(22.dp).clip(CircleShape).background(tone), contentAlignment = Alignment.Center) {
-                Icon(if (kind == Steps.Verdict.PROVEN) CheckIcon else if (failed) CrossIcon else DashIcon, null, Modifier.size(14.dp), tint = if (failed) Color.White else brand.paper)
-            }
-            Text(
-                buildAnnotatedString {
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = if (failed) brand.danger else brand.ink)) { append(word) }
-                    for (part in listOfNotNull(gatesSaid, keptSaid)) withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" · $part") }
-                },
-                style = Type.rowTitle,
-                modifier = Modifier.weight(1f),
-            )
-            if (caveats.isNotEmpty()) Icon(InfoIcon, contentDescription = "A warning inside", modifier = Modifier.size(16.dp), tint = brand.needs)
-            Icon(ChevronIcon, null, Modifier.size(18.dp).rotate(if (proofOpen) 90f else 0f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (proofOpen) {
-        why?.let { Text(it, style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (task.steered) Text("Judged against its brief and your steer.", style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        for (c in caveats) Row(horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
-            Icon(InfoIcon, null, Modifier.size(15.dp).padding(top = 2.dp), tint = brand.quiet)
-            Text(c, style = Type.meta)
-        }
-        if (proof.gates.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) { for (gate in proof.gates) GateLine(gate, stacked = true) }
-        proof.review?.let { r ->
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
-                Icon(ReviewIcon, null, Modifier.size(15.dp).padding(top = 2.dp), tint = if (r.verdict == "pass") brand.done else brand.needs)
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(if (r.verdict == "pass") "The reviewer passed it" else "The reviewer sent it back") }
-                        r.notes.lineSequence().firstOrNull()?.takeIf { it.isNotBlank() }?.let { append(": “${it.take(200)}”") }
-                    },
-                    style = Type.meta,
-                )
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s3)) {
-            Text(
-                buildAnnotatedString {
-                    if (files > 0) {
-                        append("$files file${if (files == 1) "" else "s"}")
-                        if (added != null && removed != null) {
-                            append(" ")
-                            withStyle(SpanStyle(color = brand.done)) { append("+$added") }
-                            append(" ")
-                            withStyle(SpanStyle(color = brand.failed)) { append("−$removed") }
-                        } else append(" kept")
-                    } else withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append("No changes kept") }
-                },
-                style = Type.meta,
-                modifier = Modifier.weight(1f),
-            )
-            Text(if (prices != null || task.record == null) Steps.costWords(task.budgetUsd, task.record, prices ?: emptyMap()) else "", style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        }
-        // Its answers stand under it, open or not.
-        val shipped = task.shipped
-        if (actions.isNotEmpty() || shipped != null || verified) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
-                if ("ship" in actions) ActionButton("Ship it…", ship, primary = lead, icon = ExternalIcon)
-                if ("resume" in actions) ActionButton("Resume", { scope.launch { control(app, task.id, "resume") } }, primary = false)
-                // Verified work with nothing to ship (no repository, or shipped already) can still be given again, revised.
-                if ("again" in actions || verified) ActionButton("Give again…", again, primary = !verified && lead, icon = RetryIcon)
-                val line = Ship.line(shipped)
-                if (line?.url != null) {
-                    TextButton(onClick = { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(line.url))) }, modifier = Modifier.heightIn(min = Space.touch)) {
-                        Icon(ExternalIcon, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(Space.s1))
-                        Text(line.text)
-                    }
-                }
-            }
-        }
-    }
-}
-
 /** The state a task's agent's mark shows in its thread, by how the task stands. */
 private fun markStateOf(status: String): AgentMark.State = when (status) {
     "running" -> AgentMark.State.WORKING
@@ -874,7 +755,14 @@ private fun Details(app: AppModel, task: TeamTask, name: String, proof: Steps.Pr
         }
         if (proof.gates.isEmpty()) Text("No commands were given to prove it: the independent reviewer decides alone.", style = Type.meta, color = quiet, modifier = Modifier.padding(horizontal = Space.s4))
         Hairline(Modifier.padding(top = Space.s3))
-        label("This task", if (prices != null || task.record == null) Steps.costWords(task.budgetUsd, task.record, prices ?: emptyMap()).ifEmpty { "no budget" } else "")
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.s4).padding(top = Space.s3, bottom = Space.s1).semantics(mergeDescendants = true) { heading() },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("THIS TASK", style = Type.eyebrow, color = quiet)
+            Text(if (prices != null || task.record == null) Steps.costWords(task.budgetUsd, task.record, prices ?: emptyMap()).ifEmpty { "no budget" } else "", style = Type.meta, color = quiet)
+        }
         for (d in dependents) row(LayersIcon, { Text("“${d.title}” waits on it", style = Type.meta, maxLines = 1, overflow = TextOverflow.Ellipsis) }) { Text(d.status, style = Type.small, color = quiet) }
         row(ExternalIcon, { Text(shipWords, style = Type.meta.copy(fontSize = Type.body.fontSize)) })
         if (direct != null) TextButton(onClick = { nav.go(Nav.agent(task.assignee)) }, modifier = Modifier.padding(horizontal = Space.s2)) { Text("$name's page") }

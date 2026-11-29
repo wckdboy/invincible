@@ -123,6 +123,8 @@ object Type {
     val meta = TextStyle(fontSize = 13.sp, lineHeight = 17.sp, letterSpacing = 0.sp, fontFeatureSettings = tnum)
     val small = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.1.sp, fontFeatureSettings = tnum)
     val word = TextStyle(fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp, fontFeatureSettings = tnum)
+    /** A section's quiet head, in capitals (DESIGN.md: 11 sp semibold sans, tracked 0.06 em). Used only where DESIGN.md names it. */
+    val eyebrow = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.66.sp, fontFeatureSettings = tnum)
     /** A machine value on its own line or in a meta line. */
     val mono = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, letterSpacing = 0.sp)
     /** A machine value inside a sentence (an approval's code, a key's address). */

@@ -200,16 +200,18 @@ data class Table(
     }
 }
 
-/** How the fleet stands, for the machine chip: how many of its nodes are online. */
-data class FleetLook(val nodes: Int, val online: Int) {
+/** How the fleet stands, for the machine chip and node/device names: how many nodes are online, and each device's name. */
+data class FleetLook(val nodes: Int, val online: Int, val names: Map<String, String> = emptyMap()) {
     companion object {
-        /** GET /api/fleet: its nodes (not revoked), and which are online (this node is, the others as their peers say). */
+        /** GET /api/fleet: its nodes (not revoked), which are online (this node is, the others as their peers say), and their names. */
         fun of(j: Json): FleetLook {
             val self = j["self"].string
-            val nodes = j["devices"].list.filter { it["kind"].string == "node" && (it["revokedAt"] == null || it["revokedAt"] == Json.Null) }
+            val devices = j["devices"].list
+            val nodes = devices.filter { it["kind"].string == "node" && (it["revokedAt"] == null || it["revokedAt"] == Json.Null) }
             val peers = j["peers"].list
             val online = nodes.count { d -> d["id"].string == self || peers.any { it["device"].string == d["id"].string && it["online"].bool == true } }
-            return FleetLook(nodes.size, online)
+            val names = devices.mapNotNull { d -> d["id"].string?.let { id -> d["name"].string?.takeIf { it.isNotEmpty() }?.let { id to it } } }.toMap()
+            return FleetLook(nodes.size, online, names)
         }
     }
 }
