@@ -253,7 +253,9 @@ The review also confirmed what held up:
       another, or whose bundle isn't its own, gets no page, and the window says so; a node from before, which signs no
       bundle, is said to be older, and the classic window still works with it. An answer with a key twice is no bundle,
       to the app and to core alike (`JSONValue.strict`, `json-strict.ts`): JSONDecoder took such a key's first value and
-      JSON.parse its last (the sixth check's I1).
+      JSON.parse its last (the sixth check's I1). The two read every text alike: keys compared by their UTF-16 code
+      units, a `\u`'s four characters hex digits, at most 512 deep, and no number past what a double holds (the seventh
+      check's I3; its texts are in the parity vectors).
     - **Nothing older than what this Mac took.** The bundle says when the node built it (`built`, ms since 1970: as the
       node's run first signs it), signed with the rest. The app keeps the newest it took from each node it pinned, for
       good, and takes nothing built before it: a bundle the node signed once, kept by whatever held its port and said

@@ -1659,6 +1659,78 @@
         "text": "{\"bundle\":{\"built\":1795856400000,\"bui\\u006ct\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\"}",
         "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
         "takes": false
+      },
+      {
+        "name": "a key at the top as é, then as e with its accent apart: two keys",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\",\"é\":1,\"é\":2}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": true
+      },
+      {
+        "name": "a key at the top as K, then as the Kelvin sign: two keys",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\",\"K\":1,\"K\":2}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": true
+      },
+      {
+        "name": "built, then Built, at the top: two keys",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\",\"built\":1,\"Built\":2}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": true
+      },
+      {
+        "name": "a key twice in an object at the top",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\",\"x\":{\"y\":1,\"y\":2}}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a sign where a \\u's hex digit goes",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\",\"\\u+041\":1}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a minus where a \\u's hex digit goes",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\",\"\\u-000\":1}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a number past what a double holds, at the top",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\",\"x\":1e400}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "512 deep",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\",\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": true
+      },
+      {
+        "name": "513 deep",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\",\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "514 deep",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\",\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a byte-order mark before it",
+        "text": "﻿{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\"}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "built spelled with a sign in its \\u, signed as built",
+        "text": "{\"bundle\":{\"\\u+062uilt\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\"}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
       }
     ]
   },

@@ -2452,6 +2452,26 @@ const webBundle = (() => {
     { name: "built twice, the other past 2^53", text: asText(plain.replace(once, `${once},"built":9e15`)), pinned: theNode.id, takes: false },
     { name: "a key twice, once spelled with an escape", text: asText(plain.replace(once, `${once},"bui\\u006ct":${built}`)), pinned: theNode.id, takes: false },
   ];
+  // What the two strict readers read apart before the seventh check (I3, the twelve texts of its PoC, mac7-pocs/built): each
+  // but the last adds what nothing signs at the top. Keys are compared by their UTF-16 code units on both sides, so one
+  // character spelled two ways is two keys; a \u whose four aren't hex digits is no escape; 512 deep at most on both; a
+  // number past what a double holds is none.
+  const top = (extra: string) => `${asText(plain).slice(0, -1)},${extra}}`;
+  const nest = (n: number) => "[".repeat(n) + "]".repeat(n);
+  texts.push(
+    { name: "a key at the top as \u00e9, then as e with its accent apart: two keys", text: top('"\u00e9":1,"e\u0301":2'), pinned: theNode.id, takes: true },
+    { name: "a key at the top as K, then as the Kelvin sign: two keys", text: top('"K":1,"\u212a":2'), pinned: theNode.id, takes: true },
+    { name: "built, then Built, at the top: two keys", text: top('"built":1,"Built":2'), pinned: theNode.id, takes: true },
+    { name: "a key twice in an object at the top", text: top('"x":{"y":1,"y":2}'), pinned: theNode.id, takes: false },
+    { name: "a sign where a \\u's hex digit goes", text: top('"\\u+041":1'), pinned: theNode.id, takes: false },
+    { name: "a minus where a \\u's hex digit goes", text: top('"\\u-000":1'), pinned: theNode.id, takes: false },
+    { name: "a number past what a double holds, at the top", text: top('"x":1e400'), pinned: theNode.id, takes: false },
+    { name: "512 deep", text: top(`"x":${nest(511)}`), pinned: theNode.id, takes: true },
+    { name: "513 deep", text: top(`"x":${nest(512)}`), pinned: theNode.id, takes: false },
+    { name: "514 deep", text: top(`"x":${nest(513)}`), pinned: theNode.id, takes: false },
+    { name: "a byte-order mark before it", text: `\ufeff${asText(plain)}`, pinned: theNode.id, takes: false },
+    { name: "built spelled with a sign in its \\u, signed as built", text: asText(plain.replace(once, `"\\u+062uilt":${built}`)), pinned: theNode.id, takes: false },
+  );
   for (const item of texts) if ((core.verifyWebBundleText(item.text, item.pinned) !== null) !== item.takes) fail(`core's verifyWebBundleText ${item.takes ? "refuses" : "takes"} ${item.name}`);
   const paths = ["/", "/app.js", "/index.html", "/fonts/geist-regular.woff2", "/.well-known/a", "/a/", "/a-b_c.d/e", "app.js", "", "//app.js", "/a//b", "/./a", "/a/.", "/../a", "/a/..", "/a/../b", "/a b", "/a?b", "/a#b", "/é", `/${"a".repeat(200)}`, `/${"a".repeat(201)}`].map((path) => ({ path, ok: core.WEB_BUNDLE_PATH.test(path) }));
   return {

@@ -81,8 +81,12 @@ extension JSONValue {
     }
 }
 
-/// JSON read strictly (JSONValue.strict): RFC 8259's grammar, a string's escapes read (a lone surrogate refused, as
-/// JSONDecoder refuses it), nesting at most 512 deep, and no object with a key twice.
+/// JSON read strictly (JSONValue.strict), as core's parseStrictJson reads it (json-strict.ts; the Mac shell's seventh check,
+/// I3, made the two agree): RFC 8259's grammar; a string's escapes read, each \u's four characters hex digits (no sign) and
+/// a lone surrogate refused; nesting at most 512 deep; no number past what a double holds; and no object with a key twice,
+/// keys compared by their UTF-16 code units, as JavaScript compares them, so one character spelled two ways (é, and e with
+/// its accent apart) is two keys. (The object it gives keeps such keys as Swift's String does, one: only where a signature
+/// covers it could that change what is read, and there the signature, made over the text's own keys, no longer holds.)
 private struct StrictJSON {
     let bytes: [UInt8]
     var at = 0
@@ -124,6 +128,7 @@ private struct StrictJSON {
         depth += 1
         defer { depth -= 1 }
         var fields: [String: JSONValue] = [:]
+        var keys = Set<[UInt16]>()
         skip()
         if at < bytes.count, bytes[at] == UInt8(ascii: "}") {
             at += 1
@@ -131,7 +136,7 @@ private struct StrictJSON {
         }
         while true {
             skip()
-            guard at < bytes.count, bytes[at] == UInt8(ascii: "\""), let key = string(), fields[key] == nil else { return nil }
+            guard at < bytes.count, bytes[at] == UInt8(ascii: "\""), let key = string(), keys.insert(Array(key.utf16)).inserted else { return nil }
             skip()
             guard at < bytes.count, bytes[at] == UInt8(ascii: ":") else { return nil }
             at += 1
@@ -225,13 +230,29 @@ private struct StrictJSON {
             case UInt8(ascii: "r"): units.append(0x0D)
             case UInt8(ascii: "t"): units.append(0x09)
             case UInt8(ascii: "u"):
-                guard at + 4 <= bytes.count, let unit = UInt16(String(decoding: bytes[at..<at + 4], as: UTF8.self), radix: 16) else { return nil }
+                // (Four hex digits, each one: UInt16(_:radix:) would take a sign where a digit goes, "\u+041" as A.)
+                guard at + 4 <= bytes.count else { return nil }
+                var unit: UInt16 = 0
+                for byte in bytes[at..<at + 4] {
+                    guard let digit = Self.hexDigit(byte) else { return nil }
+                    unit = unit << 4 | digit
+                }
                 units.append(unit)
                 at += 4
             default: return nil
             }
         }
         return nil
+    }
+
+    /// A hex digit's value, or nil for any other byte.
+    private static func hexDigit(_ byte: UInt8) -> UInt16? {
+        switch byte {
+        case 0x30...0x39: UInt16(byte - 0x30)
+        case 0x41...0x46: UInt16(byte - 0x41 + 10)
+        case 0x61...0x66: UInt16(byte - 0x61 + 10)
+        default: nil
+        }
     }
 
     /// A number as RFC 8259 writes one, read as JSONDecoder reads it, a Double.

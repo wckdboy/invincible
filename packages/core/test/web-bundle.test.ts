@@ -126,4 +126,18 @@ describe("the node's web app, signed", () => {
       expect(() => parseStrictJson(bad), bad).toThrow();
     }
   });
+
+  // The seventh check's I3 and its PoC (mac7-pocs/built): the app's reader and this one read some texts apart. Now as the
+  // app reads them: keys compared by their UTF-16 code units, a \u's four characters hex digits, at most 512 deep, and a
+  // number past what a double holds no number.
+  test("strict JSON reads as the app reads it: keys by their code units, at most 512 deep, no number past a double", () => {
+    expect(parseStrictJson('{"\u00e9":1,"e\u0301":2}')).toEqual({ "\u00e9": 1, "e\u0301": 2 });
+    expect(parseStrictJson('{"K":1,"\u212a":2}')).toEqual({ K: 1, "\u212a": 2 });
+    const nest = (n: number) => "[".repeat(n) + "]".repeat(n);
+    expect(() => parseStrictJson(nest(512))).not.toThrow();
+    expect(() => parseStrictJson(`[${nest(511)}]`)).not.toThrow();
+    for (const bad of [nest(513), `{"x":${nest(512)}}`, '{"x":1e400}', "[-1e400]", '{"\\u+041":1}', '{"\\u-000":1}']) {
+      expect(() => parseStrictJson(bad), bad.slice(0, 40)).toThrow();
+    }
+  });
 });
