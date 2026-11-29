@@ -139,6 +139,11 @@ describe("inv show, printed once", () => {
     expect(said.changes.files).toHaveLength(2);
     expect([said.changes.additions, said.changes.deletions]).toEqual([3, 1]);
     expect(said.shipped).toEqual({ url: URL_128, pr: 128 });
+    // Sent with no pull request named (the node's mark, pull false): said so; a pull request's mark is as it was.
+    const branch = "https://github.com/example-owner/invincible/tree/invincible/fix-it-c3d4e5f6";
+    const sentIo = testIo({});
+    expect(await showCommand(node({ task: { shipped: { url: branch, pr: null, pull: false, at: T0, by: "you" } } }).conn, [ID], flags({ json: true }), sentIo)).toBe(EXIT.ok);
+    expect(JSON.parse(sentIo.stdout()).shipped).toEqual({ url: branch, pr: null, pull: false });
   });
 
   test("what it takes: --view run, proof, diff, approve or receipt; --width 32 at least; its words beside the others' in help", async () => {

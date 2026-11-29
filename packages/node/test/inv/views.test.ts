@@ -219,6 +219,25 @@ describe("inv show's views", () => {
     expect(text("receipt")).toContain(" No pull request yet: a asks to open one.");
   });
 
+  // The node's mark (core's TeamTaskShipped, the lead's word of 29 November 2026): where a ship's receipt named no pull
+  // request, its address is its branch's, pull false. Said as sent, as the apps say it, never as a pull request opened.
+  test("the receipt of work sent with no pull request named: said as sent, by its branch's address, never as a pull request", () => {
+    const t = shown().task;
+    const branch = taskBranch(t.title, t.id);
+    const url = `https://github.com/example-owner/invincible/tree/${branch}`;
+    for (const s of [shown({ shipped: { url, pr: null, pull: false } }), shown({ taskOver: { shipped: { url, pr: null, pull: false, at: T0, by: "you", receipt: `pushed ${branch}` } } })]) {
+      const out = text("receipt", s);
+      expect(out[3]).toMatch(/^ ┌─ Sent: its branch ─+┐$/);
+      const box = out.join("\n");
+      for (const line of ["repo    example-owner/invincible", `branch  ${branch}`, "no pull request named: nothing is merged"]) expect(box).toContain(line);
+      // (Its whole address where the terminal is wide enough for it.)
+      expect(text("receipt", s, { ...PLAIN_LOOK, width: 140 }).join("\n")).toContain(`url     ${url}`);
+      expect(box).not.toContain("Pull request");
+      // (Approving it shows its receipt: y isn't offered.)
+      expect(text("approve", s).join("\n")).not.toContain("y opens it");
+    }
+  });
+
   test("--ascii --width 42: ASCII alone, each mark in the column it took, no line wider than 42; the track narrowed, the keys on two lines", () => {
     const narrow: Look = { color: false, width: 42, ascii: true, cut: true };
     const s = shown({ shipped: { url: "https://github.com/example-owner/invincible/pull/128", pr: 128 } });
