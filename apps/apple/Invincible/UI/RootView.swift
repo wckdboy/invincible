@@ -147,7 +147,10 @@ struct PhoneRoot: View {
     /// A notification you tapped: its place over the list, or the chat it names.
     private func follow() async {
         guard let opened = PushCenter.shared.opened else { return }
-        PushCenter.shared.opened = nil
+        // Let go of it once it is followed, never first: this task runs by it (.task(id:)), and letting go first cancelled
+        // the task at its first wait, a chat's read among them ("This chat couldn't be read", a CancellationError; 29
+        // November 2026). One that came while it was followed stays, to follow next.
+        defer { if PushCenter.shared.opened == opened { PushCenter.shared.opened = nil } }
         switch opened {
         // What needs you: your agent's chat, whose ••• lists every ask at once.
         case .inbox: path = [NeedsCard.place]
@@ -266,7 +269,10 @@ struct SplitPlaces: View {
     /// A notification you tapped: its place, and the primary's chat when it names one.
     private func follow() async {
         guard let opened = PushCenter.shared.opened else { return }
-        PushCenter.shared.opened = nil
+        // Let go of it once it is followed, never first: this task runs by it (.task(id:)), and letting go first cancelled
+        // the task at its first wait, a chat's read among them ("This chat couldn't be read", a CancellationError; 29
+        // November 2026). One that came while it was followed stays, to follow next.
+        defer { if PushCenter.shared.opened == opened { PushCenter.shared.opened = nil } }
         switch opened {
         // What needs you: your agent's chat, whose ••• lists every ask at once, as on an iPhone.
         case .inbox: place = NeedsCard.place
