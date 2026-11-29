@@ -3718,7 +3718,8 @@ test("an agent whose VM has a desktop is told so, and how to operate it; one wit
     return String(f.bodies[1].messages.find((m: any) => m.role === "user").content);
   };
   const desk = await told(true);
-  expect(desk).toContain("This VM has a desktop: a display (1280 by 800), a browser, a terminal and an editor, which you operate with the `desktop` command (open an address, read the page as text, start the terminal or the editor with `desktop app`, take a screenshot, click, type, press keys). `desktop help` lists it.");
+  // (Each verb by its form, so its work needs no `desktop help`, which is named for the rest: 29 November 2026.)
+  expect(desk).toContain("This VM has a desktop: a display (1280 by 800), a browser, a terminal and an editor, which you operate with the `desktop` command. Its verbs: `desktop open https://example.test/form`; `desktop text` (the page in front, as text); `desktop tree` (what can be acted on, each with its ref); `desktop find button Send`; `desktop fill Email kim@example.test`; `desktop click 640 450` or `desktop click ref=12` (then right, double or triple for another click); `desktop type 'Kim Example'`; `desktop key ctrl+l Return`; `desktop scroll down 3`; `desktop app terminal` (or editor); `desktop shot /work/screen.png`; `desktop windows`; `desktop focus` (a window's name brings it forward); `desktop dialog accept` (or dismiss). `desktop help` says the rest.");
   // An app scripted first (C1 step 7); on the screen, the tree's words before its pixels.
   expect(desk).toContain("Where an app can be scripted (its files, its command line, its API), script it: the screen is for what only the screen can do.");
   expect(desk).toContain('To find something on the screen, ask `desktop find` first (`desktop find button "Send"` says where it is), then `desktop tree` (what can be acted on in the window with the focus).');

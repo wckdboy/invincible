@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { actsOnDesktop, desktopArgv, desktopBriefing, plainWords } from "../src/desktop-command.ts";
+import { readFileSync } from "node:fs";
+import { actsOnDesktop, desktopArgv, desktopBriefing, LOOKING, plainWords, VERB_FORMS } from "../src/desktop-command.ts";
 
 /*
  * Which of an agent's commands its VM's held desktop session runs (no login shell, a few milliseconds) and which stay
@@ -92,6 +93,26 @@ test("eyes that answer places in a space of their own are told it beside their n
   expect(desktopArgv('desktop look "Where is Send?"', "vision/model-1", null)).toEqual(["look", "--eyes", "vision/model-1", "Where is Send?"]);
   // A space that isn't one is never handed on: the look goes as it would without one.
   expect(desktopArgv('desktop look "Where is Send?"', "vision/model-1", "inches; reboot")).toEqual(["look", "--eyes", "vision/model-1", "Where is Send?"]);
+});
+
+test("an agent with a desktop is told each verb's form, in 300 tokens at most, so its work needs no desktop help, which is still named for the rest", () => {
+  // (29 November 2026: 14 of 20 model runs asked `desktop help` first, the briefing naming no verb's form.)
+  const told = desktopBriefing();
+  for (const form of ["`desktop open https://", "`desktop text`", "`desktop tree`", "`desktop find button Send`", "`desktop fill Email kim@example.test`", "`desktop click 640 450`", "`desktop click ref=12`", "`desktop type ", "`desktop key ctrl+l Return`", "`desktop scroll down 3`", "`desktop app terminal`", "`desktop shot ", "`desktop windows`", "`desktop focus`", "`desktop dialog accept`"]) expect(told).toContain(form);
+  expect(told).toContain(VERB_FORMS);
+  expect(told).toContain("`desktop help` says the rest.");
+  // (In tokens as the bench counts them: characters over four.)
+  expect(VERB_FORMS.length / 4).toBeLessThanOrEqual(300);
+  expect(told).not.toMatch(/[<>]/);
+});
+
+test("every verb the briefing gives an agent is one deskd has: its own help, read from its source, names each", () => {
+  const source = readFileSync(new URL("../../../sandbox/desktop/deskd.py", import.meta.url), "utf8");
+  const help = /^HELP = """([\s\S]*?)"""/m.exec(source)![1]!;
+  const verbs = new Set(["help", ...[...help.matchAll(/desktop ([a-z_]+)/g)].map((m) => m[1]!)]);
+  const given = [...desktopBriefing(LOOKING).matchAll(/`desktop ([a-z_]+)/g)].map((m) => m[1]!);
+  expect(given.length).toBeGreaterThan(15);
+  expect(given.filter((verb) => !verbs.has(verb))).toEqual([]);
 });
 
 test("an agent with a desktop is told the owner can take it over: its desktop commands then wait, and one that waits too long exits 75 and says so (C1 step 9)", () => {
