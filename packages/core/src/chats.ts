@@ -91,9 +91,15 @@ export interface ProjectDefinition {
   /** When you pinned it, or archived it (ms), as it first happened; null: it isn't. */
   pinnedAt: number | null;
   archivedAt: number | null;
+  /**
+   * The remotes set by one who may use your accounts (vault:write): only these are cloned through your account (the
+   * lead's call of 29 November 2026, F9). One set by a device that may not, or one from before this was recorded, is
+   * cloned at its own address, a public repository's alone, until one who may sets it again.
+   */
+  withAccount: string[];
 }
 
-export const EMPTY_DEFINITION: ProjectDefinition = { remotes: [], canonical: null, mode: null, model: null, icon: null, pinnedAt: null, archivedAt: null };
+export const EMPTY_DEFINITION: ProjectDefinition = { remotes: [], canonical: null, mode: null, model: null, icon: null, pinnedAt: null, archivedAt: null, withAccount: [] };
 
 /** project.set's body, as the log holds it. */
 export interface ProjectSetBody {
@@ -127,6 +133,8 @@ export function readProjectDefinition(raw: unknown): ProjectDefinition {
     icon: icon.success ? icon.data : null,
     pinnedAt: when(said.pinnedAt),
     archivedAt: when(said.archivedAt),
+    // (Names of its remotes alone; anything else passed over.)
+    withAccount: Array.isArray(said.withAccount) ? [...new Set(said.withAccount.filter((name): name is string => typeof name === "string" && remotes.some((remote) => remote.name === name)))] : [],
   };
 }
 
@@ -155,7 +163,7 @@ function withRepo(definition: ProjectDefinition, repo: string | null): ProjectDe
  * archiving keep when they first happened. project.set's `repo` is then the standing remote's https address, so an older
  * app reads it as before.
  */
-export function applyProjectInput(current: { set: ProjectSetBody; definition: ProjectDefinition } | null, input: ProjectInput, now: number): { set: ProjectSetBody; definition: ProjectDefinition } {
+export function applyProjectInput(current: { set: ProjectSetBody; definition: ProjectDefinition } | null, input: ProjectInput, now: number, mayUseAccounts = false): { set: ProjectSetBody; definition: ProjectDefinition } {
   const was = current?.definition ?? EMPTY_DEFINITION;
   let definition: ProjectDefinition = { ...was, ...(input.canonical !== undefined ? { canonical: input.canonical } : {}) };
   if (input.remotes !== undefined) definition = { ...definition, remotes: input.remotes };
@@ -169,6 +177,10 @@ export function applyProjectInput(current: { set: ProjectSetBody; definition: Pr
     pinnedAt: input.pinned === undefined ? was.pinnedAt : input.pinned ? (was.pinnedAt ?? now) : null,
     archivedAt: input.archived === undefined ? was.archivedAt : input.archived ? (was.archivedAt ?? now) : null,
   };
+  // Who set each remote (F9): set by one who may use your accounts, each is theirs to clone through your account; by one
+  // who may not, a remote stays so only where it was already and is left as it was (its name and its address).
+  const stays = (remote: Remote): boolean => was.withAccount.includes(remote.name) && was.remotes.some((one) => one.name === remote.name && one.url === remote.url);
+  definition = { ...definition, withAccount: definition.remotes.filter((remote) => mayUseAccounts || stays(remote)).map((remote) => remote.name) };
   const repo = standingHttps(definition);
   return { set: { id: input.id, name: input.name, instructions: input.instructions ?? current?.set.instructions ?? "", ...(repo ? { repo } : {}) }, definition };
 }
@@ -182,6 +194,7 @@ export const definitionOf = (view: ProjectView): ProjectDefinition => ({
   icon: view.icon,
   pinnedAt: view.pinnedAt,
   archivedAt: view.archivedAt,
+  withAccount: view.withAccount,
 });
 
 /** What a project's view says of project.set. */
@@ -217,6 +230,14 @@ export interface ProjectView {
   archivedAt: number | null;
   /** Where clones of it live, by environment. */
   checkouts: ProjectCheckoutView[];
+  /** Its remotes set by one who may use your accounts: only these are cloned through your account (F9). */
+  withAccount: string[];
+  /**
+   * An account of yours is on its forge, but the remote that stands for it was set by a device that may not use your
+   * accounts, or before who set it was recorded: it is cloned at its own address, a public repository's alone, until one
+   * who may sets it again (F9).
+   */
+  cloneWithoutAccount: boolean;
 }
 
 /** A project's registers in the mind: project.set (and when), project.defined (and when; null: a project from before), its checkouts. */
@@ -261,6 +282,8 @@ export function projectView(registers: ProjectRegisters, accounts: readonly Acco
     pinnedAt: definition.pinnedAt,
     archivedAt: definition.archivedAt,
     checkouts: [...registers.checkouts],
+    withAccount: definition.withAccount,
+    cloneWithoutAccount: identity !== null && identity.owner !== "" && accounts.some((account) => account.host === identity.host) && !definition.withAccount.includes(identity.remote),
   };
 }
 

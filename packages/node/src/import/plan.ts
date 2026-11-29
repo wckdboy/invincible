@@ -6,6 +6,7 @@ import {
   canonical,
   ConnectorManifest,
   ConversationId,
+  EMPTY_DEFINITION,
   findSecrets,
   type Json,
   type NodeIdentity,
@@ -282,7 +283,13 @@ export function makePlan(source: GalahadHome, target: TargetView, opts: { node: 
       continue;
     }
     const state = against(`project:${project.id}`, project);
-    items.push({ kind: "projects", name: project.id, state, ...(state === "bring" ? { write: (into: Into) => void into.store.emit(into.identity, "project.set", project) } : {}) });
+    // (Its repository yours: the import runs as you, who may use your accounts, so it's cloned through your account where
+    // one of yours is on its forge, as one you set; the lead's call of 29 November 2026, F9.)
+    const write = (into: Into): void => {
+      into.store.emit(into.identity, "project.set", project);
+      if (project.repo) into.store.emit(into.identity, "project.defined", { id: project.id, definition: { ...EMPTY_DEFINITION, remotes: [{ name: "origin", url: project.repo }], withAccount: ["origin"] } as unknown as Record<string, Json> });
+    };
+    items.push({ kind: "projects", name: project.id, state, ...(state === "bring" ? { write } : {}) });
   }
 
   // ---- connectors: who may use one names agents by their labels, made from the node that runs them ----

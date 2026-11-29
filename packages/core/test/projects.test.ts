@@ -156,3 +156,46 @@ describe("what you set: a whole new project, or a change to one", () => {
     expect(ProjectInput.safeParse({ id: "x", name: "X", repo: origin, remotes: [{ name: "origin", url: origin }] }).success).toBe(false);
   });
 });
+
+describe("which remotes clone through your account: those set by one who may use your accounts (the lead's call, 29 November 2026, F9)", () => {
+  const origin = "https://sovware.io/wckdboy/invincible.git";
+  const elsewhere = "https://sovware.io/wckdboy/private.git";
+  const mirror = "https://github.com/wckdboy/invincible.git";
+  const both = { id: "invincible", name: "Invincible", remotes: [{ name: "origin", url: origin }, { name: "github", url: mirror }] };
+
+  test("set by one who may (vault:write): each of its remotes recorded as one your account clones; by one who may not, none", () => {
+    expect(applyProjectInput(null, ProjectInput.parse(both), T, true).definition.withAccount).toEqual(["origin", "github"]);
+    expect(applyProjectInput(null, ProjectInput.parse(both), T, false).definition.withAccount).toEqual([]);
+    // (Not said: none, as a device that may not set it.)
+    expect(applyProjectInput(null, ProjectInput.parse(both), T).definition.withAccount).toEqual([]);
+  });
+
+  test("a remote one who may not points elsewhere is no longer one your account clones; one they leave as it was stays", () => {
+    const yours = applyProjectInput(null, ProjectInput.parse(both), T, true);
+    expect(applyProjectInput(yours, ProjectInput.parse({ id: "invincible", name: "Renamed" }), T, false).definition.withAccount).toEqual(["origin", "github"]);
+    const moved = applyProjectInput(yours, ProjectInput.parse({ ...both, remotes: [{ name: "origin", url: elsewhere }, { name: "github", url: mirror }] }), T, false);
+    expect(moved.definition.withAccount).toEqual(["github"]);
+    // (An older app's address, from one who may not: the same.)
+    expect(applyProjectInput(yours, ProjectInput.parse({ id: "invincible", name: "Invincible", repo: elsewhere }), T, false).definition.withAccount).toEqual(["github"]);
+    // Saved again by one who may: yours again.
+    expect(applyProjectInput(moved, ProjectInput.parse({ ...both, remotes: [{ name: "origin", url: elsewhere }, { name: "github", url: mirror }] }), T, true).definition.withAccount).toEqual(["origin", "github"]);
+  });
+
+  test("its view says when its remote won't clone through your account, one of yours on its forge: a project from before too", () => {
+    const theirs = applyProjectInput(null, ProjectInput.parse(both), T, false);
+    const registers = { set: theirs.set, setAt: T, defined: { definition: theirs.definition, at: T }, checkouts: [] };
+    expect(projectView(registers, fixtures.accounts as never)).toMatchObject({ withAccount: [], cloneWithoutAccount: true });
+    // (No account of yours on its forge: it's cloned at its own address all the same, nothing to say.)
+    expect(projectView(registers, [])).toMatchObject({ cloneWithoutAccount: false });
+    const yours = applyProjectInput(null, ProjectInput.parse(both), T, true);
+    expect(projectView({ ...registers, defined: { definition: yours.definition, at: T } }, fixtures.accounts as never)).toMatchObject({ withAccount: ["origin", "github"], cloneWithoutAccount: false });
+    // (One from before this was recorded: who set it isn't known, so the same as one who may not, until you save it.)
+    expect(projectView(fixtures.old.registers, fixtures.accounts as never)).toMatchObject({ withAccount: [] });
+  });
+
+  test("read leniently: a name that isn't one of its remotes, or isn't a name, is passed over", () => {
+    const read = readProjectDefinition({ remotes: [{ name: "origin", url: origin }], withAccount: ["origin", "nowhere", 7, null] });
+    expect(read.withAccount).toEqual(["origin"]);
+    expect(readProjectDefinition({ remotes: [{ name: "origin", url: origin }], withAccount: "origin" }).withAccount).toEqual([]);
+  });
+});

@@ -92,7 +92,10 @@ export class ChatPullWatch {
     const had = chat.pulls ?? [];
     const accounts = this.deps.accounts();
     let branch = had.find((p) => p.source === "branch") ?? null;
-    const identity = chat.worktree && chat.project ? (this.deps.projects().find((p) => p.id === chat.project)?.identity ?? null) : null;
+    // (Its forge read through your account only where the remote that stands for it was set by one who may use your
+    // accounts: F9, as its clone.)
+    const project = chat.worktree && chat.project ? this.deps.projects().find((p) => p.id === chat.project) : undefined;
+    const identity = project?.identity && project.withAccount.includes(project.identity.remote) ? project.identity : null;
     const account = identity?.owner ? accounts.find((a) => a.host === identity.host) : undefined;
     if (chat.worktree && identity?.owner && account && branch?.state !== "merged") {
       // (Its branch's, from the repository's owner or your fork: never a stranger's fork of the same branch's name, F6.)
@@ -154,7 +157,8 @@ export class ChatPullWatch {
     const hosts = new Set(accounts.map((a) => a.host));
     const projects = new Map(this.deps.projects().map((p) => [p.id, p]));
     const askable = (c: ConversationSummary): boolean => {
-      const identity = c.worktree && c.project ? projects.get(c.project)?.identity : null;
+      const project = c.worktree && c.project ? projects.get(c.project) : undefined;
+      const identity = project?.identity && project.withAccount.includes(project.identity.remote) ? project.identity : null;
       const branch = c.pulls?.find((p) => p.source === "branch");
       if (identity?.owner && hosts.has(identity.host) && branch?.state !== "merged") return true;
       return Boolean(c.pulls?.some((p) => p.source === "linked" && p.state !== "merged" && !("why" in pullPage(p.url, accounts))));

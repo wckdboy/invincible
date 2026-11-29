@@ -153,6 +153,8 @@ export async function projectsCommand(api: Api, flags: Flags): Promise<void> {
     const marks = [p.pinnedAt ? "pinned" : null, p.archivedAt ? "archived" : null].filter(Boolean).join(", ");
     console.log(`  ${p.id.padEnd(20)} ${p.name}  ${dim(`${where} · ${mode}${out}${marks ? ` · ${marks}` : ""}`)}`);
     if (p.remotes.length > 1 || (p.remotes.length === 1 && p.canonical)) console.log(dim(`  ${"".padEnd(20)} remotes: ${p.remotes.map((r) => (r.name === p.identity?.remote ? `${r.name} (stands for it)` : r.name)).join(", ")}`));
+    // (Its remote set by a device that can't use your accounts: cloned at its own address, until set again, F9.)
+    if (p.cloneWithoutAccount) console.log(dim(`  ${"".padEnd(20)} cloned without your account: its remote was set by a device that can't use your accounts; set it again from one that can (invincible project set ${p.id} --name …)`));
   }
 }
 

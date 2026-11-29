@@ -172,3 +172,9 @@ test("a pull request linked to a chat by its page, and unlinked: the node reads 
   await expect(chatLinkCommand(api, "link", ["c_1"])).rejects.toThrow("usage: invincible chat link <chat id> <its page");
   expect(asked).toHaveLength(2);
 });
+
+test("projects: one whose remote won't clone through your account says so, and how to have it (F9)", async () => {
+  const { api } = node({ projects: { projects: [{ ...PROJECT, cloneWithoutAccount: true, withAccount: [] }] } });
+  const text = await printed(() => projectsCommand(api, {}));
+  expect(text).toContain("cloned without your account: its remote was set by a device that can't use your accounts; set it again from one that can (invincible project set invincible --name …)");
+});

@@ -173,6 +173,10 @@ describe("what comes, kind by kind", () => {
     const { store } = await opened(home);
     expect(store.lww("project:app")!.value).toEqual({ id: "app", name: "The app", instructions: "Run bun test before you say done.", repo: "https://github.com/example/app" });
     expect(store.lww("project:site")!.value).toEqual({ id: "site", name: "The site", instructions: "" });
+    // (Its repository yours: the import runs as you, who may use your accounts, so it's cloned through your account where
+    // one of yours is on its forge, as one you set; the lead's call of 29 November 2026, F9.)
+    expect(store.lww<{ definition: { withAccount: string[]; remotes: unknown[] } }>("project-def:app")!.value?.definition).toMatchObject({ remotes: [{ name: "origin", url: "https://github.com/example/app" }], withAccount: ["origin"] });
+    expect(store.lww("project-def:site")).toBeNull();
     store.close();
   });
 

@@ -50,7 +50,9 @@
       "icon": null,
       "pinnedAt": null,
       "archivedAt": null,
-      "checkouts": []
+      "checkouts": [],
+      "withAccount": [],
+      "cloneWithoutAccount": false
     }
   },
   "oldNoRepo": {
@@ -80,7 +82,9 @@
       "icon": null,
       "pinnedAt": null,
       "archivedAt": null,
-      "checkouts": []
+      "checkouts": [],
+      "withAccount": [],
+      "cloneWithoutAccount": false
     }
   },
   "oldQuery": {
@@ -111,7 +115,9 @@
       "icon": null,
       "pinnedAt": null,
       "archivedAt": null,
-      "checkouts": []
+      "checkouts": [],
+      "withAccount": [],
+      "cloneWithoutAccount": false
     }
   },
   "oldCredentials": {
@@ -142,7 +148,9 @@
       "icon": null,
       "pinnedAt": null,
       "archivedAt": null,
-      "checkouts": []
+      "checkouts": [],
+      "withAccount": [],
+      "cloneWithoutAccount": false
     }
   },
   "oldCredentialsAt": {
@@ -173,7 +181,9 @@
       "icon": null,
       "pinnedAt": null,
       "archivedAt": null,
-      "checkouts": []
+      "checkouts": [],
+      "withAccount": [],
+      "cloneWithoutAccount": false
     }
   },
   "oldCredentialsSpace": {
@@ -204,7 +214,9 @@
       "icon": null,
       "pinnedAt": null,
       "archivedAt": null,
-      "checkouts": []
+      "checkouts": [],
+      "withAccount": [],
+      "cloneWithoutAccount": false
     }
   },
   "oldCredentialsSlash": {
@@ -235,7 +247,9 @@
       "icon": null,
       "pinnedAt": null,
       "archivedAt": null,
-      "checkouts": []
+      "checkouts": [],
+      "withAccount": [],
+      "cloneWithoutAccount": false
     }
   },
   "new": {
@@ -268,7 +282,11 @@
             "color": "blue"
           },
           "pinnedAt": 1795000001000,
-          "archivedAt": null
+          "archivedAt": null,
+          "withAccount": [
+            "origin",
+            "github"
+          ]
         },
         "at": 1795000002000
       },
@@ -330,7 +348,12 @@
           "path": "/work/projects/invincible",
           "at": 1795000003000
         }
-      ]
+      ],
+      "withAccount": [
+        "origin",
+        "github"
+      ],
+      "cloneWithoutAccount": false
     }
   }
 }

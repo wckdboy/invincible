@@ -24,6 +24,14 @@ export function projectLine(project: Pick<ProjectView, "identity" | "repo" | "mo
   return `${where} · ${project.mode === "worktree" ? "a worktree a chat" : "one checkout its chats share"}`;
 }
 
+/**
+ * What a project says where its remote won't clone through your account although one of yours is on its forge: its
+ * remote was set by a device that can't use your accounts (the lead's call of 29 November 2026, F9), and how to have it.
+ */
+export function projectNote(project: Pick<ProjectView, "cloneWithoutAccount">): string | null {
+  return project.cloneWithoutAccount ? "Cloned at its own address, a public repository's alone: its remote was set by a device that can't use your accounts. Save it here to clone it through yours." : null;
+}
+
 /** Projects as Settings lists them: pinned first, then the rest in the node's order; archived ones apart, after. */
 export function projectsInOrder(projects: readonly ProjectView[]): { shown: ProjectView[]; archived: ProjectView[] } {
   const live = projects.filter((p) => !p.archivedAt);
@@ -92,6 +100,7 @@ export function projectsGroup(panel: HTMLElement, ctx: Ctx, scope: Scope): void 
         project.archivedAt ? badge("Archived", "neutral", "archive") : null,
         project.checkouts.length ? badge(`Checked out on ${project.checkouts.length}`, "ok") : null,
       ].filter((one): one is HTMLElement => one !== null),
+      ...(projectNote(project) ? { body: h("p", { class: "tiny subtle" }, projectNote(project)) } : {}),
       trail: maySet
         ? h(
             "div",

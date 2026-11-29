@@ -4,7 +4,7 @@ import { ApiError } from "../api.ts";
 import { accountLine } from "./accounts.ts";
 import { issuesByField, projectInputOf } from "./project-edit.ts";
 import { groupOf, groupsFor, SETTINGS_GROUPS } from "./settings.ts";
-import { environmentLine, projectFromRepository, projectLine, projectsInOrder } from "./settings-projects.ts";
+import { environmentLine, projectFromRepository, projectLine, projectNote, projectsInOrder } from "./settings-projects.ts";
 
 /*
  * Settings in ten groups, and what its new ones hold (the projects page of 28 November 2026, approved): the groups and
@@ -102,5 +102,12 @@ describe("accounts and environments, as their rows say them", () => {
     const names = new Map([[ultra.node, "ultra"]]);
     expect(environmentLine(ultra, names)).toBe("A node · linux x64 · the one you're talking to");
     expect(environmentLine(computer, names)).toBe("A VM on ultra · linux");
+  });
+});
+
+describe("a project whose remote won't clone through your account (the lead's call, 29 November 2026, F9)", () => {
+  test("says so, and how to have it: saved here, by a device that may use your accounts", () => {
+    expect(projectNote({ cloneWithoutAccount: true })).toBe("Cloned at its own address, a public repository's alone: its remote was set by a device that can't use your accounts. Save it here to clone it through yours.");
+    expect(projectNote({ cloneWithoutAccount: false })).toBeNull();
   });
 });

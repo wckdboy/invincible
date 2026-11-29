@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AccountFacts, type AccountSignInView, type EnvironmentView, type ForgeRepositoryView, type ProjectView, type RouteName, routes } from "@invincible/core";
+import { type AccountFacts, type AccountSignInView, clientIdFromKey, type EnvironmentView, type ForgeRepositoryView, type ProjectView, type RouteName, routes, signRequest, utf8 } from "@invincible/core";
+import { requestPairing, waitForApproval } from "@invincible/link";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -381,5 +382,40 @@ describe("a chat's pull requests, linked by their page", () => {
     // (Its scope is never an agent's, and it reads your repositories through your token: yours alone.)
     expect((await as(armToken, "chatPullRequests", { chat: chat.id, url: "https://github.com/wckdboy/site/pull/12" })).status).toBe(403);
     expect(daemon.chats.summary(chat.id)?.pulls).toEqual([]);
+  });
+});
+
+describe("a remote set by a device that may not use your accounts is cloned without them (the lead's call, 29 November 2026, F9)", () => {
+  test("a phone with brain:write and chat but not vault:write: its remote is no account's; set again by you, it is; pointed elsewhere by it, no more", async () => {
+    const keys = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])) as CryptoKeyPair;
+    const device = clientIdFromKey(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)));
+    const { invite } = (await admin<{ invite: string }>("createInvite", { kind: "client", scopes: ["mind:read", "brain:write", "chat"] })).body;
+    const join = await requestPairing(invite, { device, name: "phone", kind: "client" });
+    const { pairings } = (await admin<{ pairings: { invite: string; device: string }[] }>("pairings")).body;
+    await admin("approvePairing", { invite: pairings.find((one) => one.device === device)!.invite, device });
+    await waitForApproval(join, { intervalMs: 50 });
+    const phone = async (name: RouteName, input: unknown): Promise<{ status: number; body: { project: ProjectView } }> => {
+      const route = routes[name];
+      const bytes = utf8(JSON.stringify(input));
+      const headers = await signRequest(device, async (m) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m)), route.method, route.path, bytes);
+      const response = await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { ...headers, "content-type": "application/json" }, body: bytes });
+      return { status: response.status, body: (await response.json()) as { project: ProjectView } };
+    };
+    // (Your GitHub account is on its forge: the one this file added.)
+    const remotes = [{ name: "origin", url: "https://github.com/wckdboy/phoned.git" }];
+    const set = await phone("setProject", { id: "phoned", name: "Phoned", remotes });
+    expect(set.status).toBe(200);
+    expect(set.body.project).toMatchObject({ withAccount: [], cloneWithoutAccount: true });
+    try {
+      // You, saving it again as it is: its remote yours.
+      expect((await admin<{ project: ProjectView }>("setProject", { id: "phoned", name: "Phoned" })).body.project).toMatchObject({ withAccount: ["origin"], cloneWithoutAccount: false });
+      // Renamed by the phone, its remote as it was: still yours.
+      expect((await phone("setProject", { id: "phoned", name: "Phoned again" })).body.project).toMatchObject({ withAccount: ["origin"] });
+      // Pointed elsewhere by the phone: no account's again.
+      const moved = await phone("setProject", { id: "phoned", name: "Phoned", remotes: [{ name: "origin", url: "https://github.com/wckdboy/private.git" }] });
+      expect(moved.body.project).toMatchObject({ withAccount: [], cloneWithoutAccount: true });
+    } finally {
+      await admin("removeProject", { id: "phoned" });
+    }
   });
 });

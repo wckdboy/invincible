@@ -11,7 +11,8 @@ import { ChatPullWatch, PullRefusal, pullPage } from "../src/chat-pulls.ts";
 const TOKEN = "FAKE-chat-pulls-token-0000";
 const GITHUB: AccountFacts = { id: `ac_${"G".repeat(22)}`, kind: "github", url: "https://github.com", host: "github.com", login: "wckdboy", scopes: [], via: "token", addedAt: 1 };
 const FORGEJO: AccountFacts = { id: `ac_${"F".repeat(22)}`, kind: "forgejo", url: "https://forge.example/git", host: "forge.example", login: "wckdboy", scopes: [], via: "token", addedAt: 1 };
-const PROJECT = { id: "inv", identity: { canonicalKey: "forge.example/git/wckdboy/invincible", provider: "forgejo", host: "forge.example", owner: "wckdboy", name: "invincible", displayName: "wckdboy/invincible", webUrl: "https://forge.example/git/wckdboy/invincible", remote: "origin", others: [] } } as unknown as ProjectView;
+// (Its remote set by one who may use your accounts: read through your account, F9.)
+const PROJECT = { id: "inv", withAccount: ["origin"], identity: { canonicalKey: "forge.example/git/wckdboy/invincible", provider: "forgejo", host: "forge.example", owner: "wckdboy", name: "invincible", displayName: "wckdboy/invincible", webUrl: "https://forge.example/git/wckdboy/invincible", remote: "origin", others: [] } } as unknown as ProjectView;
 const NOW = 1_795_000_000_000;
 const DAY = 24 * 60 * 60_000;
 const worktree = (tag: string) => ({ environment: "vm:n_x:0123456789", path: `/work/worktrees/inv/${tag}`, branch: `invincible/${tag}`, base: "origin/main", at: 1 });
@@ -162,6 +163,14 @@ describe("read again every 3 minutes", () => {
     const linked: ChatPull = { number: 7, state: "open", url: "https://github.com/wckdboy/site/pull/7", title: "", source: "linked", at: 1 };
     const gone = setup([chatOf("l", { project: null, pulls: [linked] })], {}, { accounts: [FORGEJO] });
     expect(gone.watch.due()).toEqual([]);
+  });
+
+  test("a project whose remote wasn't set by one who may use your accounts: its branch isn't read through your account (F9)", async () => {
+    const theirs = { ...PROJECT, withAccount: [] } as unknown as ProjectView;
+    const { watch, asked } = setup([chatOf("c", { worktree: worktree("abcdefghijkl") })], {}, { projects: [theirs] });
+    expect(watch.due()).toEqual([]);
+    expect(await watch.refresh(watch.due()[0] ?? chatOf("c", { worktree: worktree("abcdefghijkl") }))).toEqual([]);
+    expect(asked).toEqual([]);
   });
 
   test("a round reads each; one that can't be read is kept as it was, and said once, not every round", async () => {

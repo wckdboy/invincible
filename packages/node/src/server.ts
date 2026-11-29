@@ -4354,12 +4354,13 @@ export function createApp(ctx: AppContext) {
       return { ok: true };
     },
     projects: () => ({ projects: projectsView() }),
-    setProject: (input) => {
+    setProject: (input, p) => {
       guardAgainstSecrets(input.name, input.instructions ?? "", input.repo ?? "", ...(input.remotes ?? []).map((remote: { url: string }) => remote.url));
       // What you set, on what it was (core's applyProjectInput): its name, instructions and address in project.set, as an
       // older node reads them; its remotes and defaults in project.defined beside it (T3 Code's structure).
       const was = projectsView().find((x) => x.id === input.id) ?? null;
-      const next = applyProjectInput(was ? { set: setOf(was), definition: definitionOf(was) } : null, input, Date.now());
+      // (Its remotes cloned through your account only where one who may use your accounts set them: F9, the lead's call.)
+      const next = applyProjectInput(was ? { set: setOf(was), definition: definitionOf(was) } : null, input, Date.now(), p.scopes.includes("vault:write"));
       ctx.store.emit(ctx.identity, "project.set", next.set);
       ctx.store.emit(ctx.identity, "project.defined", { id: input.id, definition: next.definition as unknown as Record<string, Json> });
       // (Made again after it was removed: the checkouts its last life left say nothing of this one.)
@@ -4423,9 +4424,9 @@ export function createApp(ctx: AppContext) {
       const identity = project.identity;
       const standing = identity ? (project.remotes.find((remote) => remote.name === identity.remote) ?? null) : null;
       if (!identity || !standing) throw new HttpError(409, "this project has no remote to clone: give it one");
-      // Through the git gateway on a lease where an account of yours is on its forge (a repository there has an owner);
-      // else at its own address, a public one's.
-      const account = identity.owner ? (ctx.store.accounts().find((a) => a.host === identity.host) ?? null) : null;
+      // Through the git gateway on a lease where an account of yours is on its forge (a repository there has an owner) and
+      // its remote was set by one who may use your accounts (F9); else at its own address, a public one's.
+      const account = identity.owner && project.withAccount.includes(identity.remote) ? (ctx.store.accounts().find((a) => a.host === identity.host) ?? null) : null;
       const unreachable = account ? null : unreachableRemote(standing.url, identity.host);
       if (unreachable) throw new HttpError(409, unreachable);
       const dest = projectCheckout(project.id);
