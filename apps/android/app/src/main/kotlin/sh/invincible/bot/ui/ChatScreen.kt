@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.heading
@@ -64,6 +65,7 @@ import sh.invincible.bot.core.get
 import sh.invincible.bot.core.string
 import sh.invincible.bot.core.Primary
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.platform.testTag
 
 /**
  * The primary's chat, as Grok Bot's (I10's phone-gaps, the lead's defaults of 28 November 2026): its bar, the conversation,
@@ -201,8 +203,19 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
             notice = notice != null,
             problem = problem != null,
         )
-        LazyColumn(Modifier.weight(1f), state = list) {
+        // (Each item tagged by what it is, for perf.ts' chatopen part: how much of the chat on screen is the conversation as
+        // it opens, and whether its latest exchange shows. Your latest message and all after it are the latest exchange.)
+        val latestYours = bubbles.indexOfLast { it.role == "user" }
+        LazyColumn(Modifier.weight(1f).testTag("chat.list"), state = list) {
             items(shown, key = { it.key }) { item ->
+                val tag = when (item) {
+                    is ChatItem.Message -> if (latestYours >= 0 && item.index >= latestYours) "chat.latest" else "chat.message"
+                    ChatItem.Needs -> "chat.needs"
+                    ChatItem.Away -> "chat.away"
+                    ChatItem.Welcome, ChatItem.Suggestions, ChatItem.Recent -> "chat.welcome"
+                    else -> "chat.other"
+                }
+                Box(Modifier.fillMaxWidth().testTag(tag)) {
                 when (item) {
                 // (Its latest kept chat being read: said so, in place of the welcome, which would only be replaced.)
                 ChatItem.Reading -> Text("Reading your latest chat…", style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.s2))
@@ -256,6 +269,7 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
                 ChatItem.Queued -> QueueLine(queue.size, held, live) { queueShown = true }
                 ChatItem.Notice -> notice?.let { (title, detail) -> NoticeLine(title, detail, chat::dismissNotice) }
                 ChatItem.Problem -> problem?.let { Problem(it) }
+                }
                 }
             }
         }

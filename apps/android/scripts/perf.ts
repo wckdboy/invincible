@@ -32,7 +32,10 @@
  *   - the forms' actions with the keyboard up, on a small phone with large type: the screen made 360 × 640 dp and its
  *     type 1.5 times, each form's field typed in on the device's keyboard, its label whole and its action's whole button
  *     on the screen above the keyboard: Give a task's Give it, Add a key's Seal, a connector's key's Seal it, and Join your node's Ask
- *     to join with an invite pasted (the lead's word of 29 November 2026, after the iPhone's sat under its keyboard).
+ *     to join with an invite pasted (the lead's word of 29 November 2026, after the iPhone's sat under its keyboard);
+ *   - your agent's chat as it opens: --heavy's 25-exchange chat by its link from a cold start, with what waits on you, at
+ *     the emulator's own size and at 360 × 640 dp: how much of the chat's list the conversation takes, what takes the
+ *     rest, and whether its latest exchange (your latest message and what came after) starts on the screen;
  * A number over its limit fails the run (exit 1); a target missed is said in every run. The Mac's load is said beside
  * the numbers: timing on a shared Mac is only as good as its quiet. What was measured is written as each part ends.
  * The renderer that drew the frames (SurfaceFlinger's GLES line) is named beside every number. What moves on screen (the
@@ -49,7 +52,7 @@
  *
  *   bun apps/android/scripts/perf.ts --front http://127.0.0.1:<port> [--serial emulator-5554] [--out results.json]
  *     [--bench sh.invincible.bot.benchmark]   the benchmark build's package
- *     [--only start,ready,rest,screens,said,change,deadlink,scroll,reach,newroom,keyboard]   these parts alone (all of them without it)
+ *     [--only start,ready,rest,screens,said,change,deadlink,scroll,reach,newroom,keyboard,chatopen]   these parts alone (all of them without it)
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -62,7 +65,7 @@ const front = arg("front");
 if (!front) throw new Error("--front: the dev node's front, as the app reaches it (http://127.0.0.1:<port>)");
 const serial = arg("serial", "emulator-5554")!;
 const out = arg("out");
-const PARTS = ["start", "ready", "rest", "screens", "said", "change", "deadlink", "scroll", "reach", "newroom", "keyboard"] as const;
+const PARTS = ["start", "ready", "rest", "screens", "said", "change", "deadlink", "scroll", "reach", "newroom", "keyboard", "chatopen"] as const;
 const only = arg("only")?.split(",").map((part) => part.trim());
 for (const part of only ?? []) if (!(PARTS as readonly string[]).includes(part)) throw new Error(`--only: no part ${part} (${PARTS.join(", ")})`);
 const doing = (part: (typeof PARTS)[number]) => !only || only.includes(part);
@@ -87,6 +90,7 @@ const BUILD_OF: Record<(typeof PARTS)[number], Build> = {
   reach: "benchmark",
   newroom: "benchmark",
   keyboard: "benchmark",
+  chatopen: "benchmark",
 };
 const ADB = process.env.ADB ?? `${process.env.HOME}/Library/Android/sdk/platform-tools/adb`;
 const budgets = JSON.parse(readFileSync(join(import.meta.dir, "../perf/Budgets.json"), "utf8")) as Record<string, unknown>;
@@ -630,6 +634,68 @@ if (doing("keyboard")) {
   results.keyboardActionsHidden = { hidden, forms };
   save();
   checks.push(["keyboardActionsHidden", hidden, undefined, BUILD_OF.keyboard]);
+}
+// Your agent's chat as it opens (the lead's word of 29 November 2026: a person should open on the conversation, as
+// Grok's does): --heavy's 25-exchange chat by its link from a cold start, with what waits on you there, at the emulator's
+// own size and at 360 × 640 dp. The chat's items are tagged by what each is (ChatScreen: chat.message, chat.latest for
+// your latest message and what came after it, chat.needs, chat.away, chat.welcome, chat.other in chat.list), and the
+// accessibility tree clips each to what shows: the share of the list's height the conversation takes, what takes the
+// rest, whether any of the latest exchange is on the screen, and whether what waits is. Its share is said; a size with no
+// part of the latest exchange on the screen is counted (chatOpenLatestHidden), and one where asks wait but none is on the
+// screen (chatOpenAsksHidden): until 30 November 2026 a small phone showed a screen of asks and none of the conversation,
+// or, where the asks came after the chat had scrolled to its end, the conversation and no word of them.
+if (doing("chatopen")) {
+  const { pkg, activity } = await runOn("chatopen");
+  const chats = (await (await fetch(`${front}/__dev/chats`)).json()) as { long: string[]; shown: string | null };
+  if (!chats.long[0]) throw new Error("chatopen: no kept chat on the node to open (start the dev node with --heavy)");
+  const box = (node: string | undefined) => {
+    const at = node ? /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node) : null;
+    return at ? { left: Number(at[1]), top: Number(at[2]), right: Number(at[3]), bottom: Number(at[4]) } : null;
+  };
+  const had = { size: /Override size: (\S+)/.exec(await adb("shell", "wm", "size"))?.[1], density: /Override density: (\d+)/.exec(await adb("shell", "wm", "density"))?.[1] };
+  const sizes: Record<string, unknown> = {};
+  let hidden = 0;
+  let asksHidden = 0;
+  // (What waits on you in your agent's chat: --heavy's release bot's posts, held for your approval, among the rest.)
+  const waiting = (((await (await fetch(`${front}/__dev/approvals`)).json()) as { ids: string[] }).ids.length ?? 0) > 0;
+  try {
+    for (const [name, size, density] of [["own", null, null], ["small", "720x1280", "320"]] as const) {
+      await adb("shell", "wm", "size", size ?? had.size ?? "reset");
+      await adb("shell", "wm", "density", density ?? had.density ?? "reset");
+      await adb("shell", "am", "force-stop", pkg);
+      await sleep(1500);
+      await adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", `invincible://chat/${chats.long[0]}`, "-n", activity);
+      // (Read, and what waits on you drawn under it: what a person sees once it has settled. Read too soon, before its
+      // asks were known, it once said the conversation took the whole list, and the asks came a moment later.)
+      const dump = async () => [...(await adb("exec-out", "uiautomator", "dump", "/dev/tty")).matchAll(/<node [^>]*>/g)].map((m) => m[0]);
+      // (Its asks come after its turns: what shows once both have come, 15 s on.)
+      await sleep(15_000);
+      const nodes = await dump();
+      const tagged = (tag: string) => nodes.filter((node) => node.includes(`resource-id="${tag}"`)).map(box).filter((b): b is NonNullable<typeof b> => b !== null);
+      const list = tagged("chat.list")[0];
+      if (!list) throw new Error(`chatopen (${name}): the chat's list isn't on the screen`);
+      const height = list.bottom - list.top;
+      const share = (tag: string) => Math.round((tagged(tag).reduce((sum, b) => sum + (b.bottom - b.top), 0) / height) * 1000) / 10;
+      const latest = tagged("chat.latest");
+      const latestShown = latest.some((b) => b.bottom - b.top > 0);
+      const latestStarts = latest.length > 0 && latest[0]!.top > list.top + 1;
+      const asksShown = tagged("chat.needs").some((b) => b.bottom - b.top > 0);
+      if (!latestShown) hidden += 1;
+      if (waiting && !asksShown) asksHidden += 1;
+      const seen = { listHeight: height, conversationPercent: Math.round((share("chat.message") + share("chat.latest")) * 10) / 10, latestPercent: share("chat.latest"), needsPercent: share("chat.needs"), awayPercent: share("chat.away"), welcomePercent: share("chat.welcome"), otherPercent: share("chat.other"), latestShown, latestStarts, asksShown };
+      sizes[name] = seen;
+      console.log(`chat open (${name}): the conversation ${seen.conversationPercent} % of the list (its latest exchange ${seen.latestPercent} %${latestStarts ? ", its start on the screen" : ""}), what waits ${seen.needsPercent} %${waiting && !asksShown ? " (asks wait, none on the screen)" : ""}, away ${seen.awayPercent} %, welcome ${seen.welcomePercent} %, other ${seen.otherPercent} %`);
+    }
+  } finally {
+    await adb("shell", "wm", "size", had.size ?? "reset");
+    await adb("shell", "wm", "density", had.density ?? "reset");
+  }
+  results.chatOpen = { chat: chats.long[0], waiting, sizes };
+  results.chatOpenLatestHidden = hidden;
+  results.chatOpenAsksHidden = asksHidden;
+  save();
+  checks.push(["chatOpenLatestHidden", hidden, undefined, BUILD_OF.chatopen]);
+  checks.push(["chatOpenAsksHidden", asksHidden, undefined, BUILD_OF.chatopen]);
 }
 results.loadAfter = await load();
 

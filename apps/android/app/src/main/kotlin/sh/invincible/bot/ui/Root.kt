@@ -44,6 +44,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -145,6 +147,8 @@ fun Root(app: AppModel) {
 
     val content: @Composable () -> Unit = { Box(
         Modifier
+            // (Its test tags are the accessibility tree's resource ids, which perf.ts reads: the chat's items, by what each is.)
+            .semantics { testTagsAsResourceId = true }
             .fillMaxSize()
             .background(brand.paper)
             .windowInsetsPadding(WindowInsets.safeDrawing)
