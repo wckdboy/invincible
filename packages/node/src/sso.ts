@@ -200,6 +200,12 @@ export class SsoLocalStore {
    * A credential's first use (its SHA-256, kept until `until`, after which it is refused for its age anyway): true the
    * first time, false for every use after. Survives a restart.
    */
+  /** Whether a credential's one use was spent already (and is still remembered: see claimOnce). */
+  isClaimed(hash: string, now = Date.now()): boolean {
+    const row = this.db.query<{ until: number }, [string]>("SELECT until FROM sso_used_tokens WHERE hash = ?").get(hash);
+    return row != null && row.until >= now;
+  }
+
   claimOnce(hash: string, until: number, now = Date.now()): boolean {
     this.db.query("DELETE FROM sso_used_tokens WHERE until < ?").run(now);
     return this.db.query("INSERT INTO sso_used_tokens (hash, until) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING").run(hash, until).changes === 1;
@@ -246,6 +252,8 @@ interface SsoTx {
   /** confirming: the provider said who you are; the node's page waits for you to confirm the device (confirmHash). */
   state: "pending" | "verifying" | "confirming" | "verified";
   confirmHash?: string;
+  /** A Cloudflare sign-in's token, verified when its page was shown: spent by Connect (claimOnce), never by the page. */
+  cfOnce?: { hash: string; until: number };
   ticketHash?: string;
   ticketExpiresAt?: number;
   subjectHash?: string;
@@ -1140,6 +1148,7 @@ export class SsoService {
       }
       return this.callbackOutcome(tx, { ok: false, error: "access_denied" }, 303);
     }
+    if (tx.cfOnce && !this.spend(tx.cfOnce)) return this.callbackOutcome(tx, { ok: false, error: "access_denied" }, 303);
     const ticket = this.issueTicket(tx, tx.subjectHash);
     return this.callbackOutcome(tx, { ok: true, ticket }, 303);
   }
@@ -1375,7 +1384,7 @@ export class SsoService {
   }
 
   /** The edge's word on who signed in, checked; the caller decides what follows (a confirmation page, or the app's own). */
-  private async verifyCloudflareRequest(req: Request): Promise<{ ok: true; subjectHash: string } | { ok: false; error: SsoCallbackErrorCode; status: number }> {
+  private async verifyCloudflareRequest(req: Request): Promise<{ ok: true; subjectHash: string; once: { hash: string; until: number } } | { ok: false; error: SsoCallbackErrorCode; status: number }> {
     const jwt = extractCloudflareJwt(req);
     if (!jwt) {
       return { ok: false, error: "access_denied", status: 401 };
@@ -1443,16 +1452,26 @@ export class SsoService {
       return { ok: false, error: "access_denied", status: 403 };
     }
 
-    // Once: the token's SHA-256 is kept (local.db) until it would be refused for its age anyway.
+    // Once: the token's SHA-256 is kept (local.db) for as long as the verifier would take it: until the end of the last
+    // whole second in which neither exp nor the age limit, each with its skew, refuses it (jwks.ts compares whole
+    // seconds). Spent by Connect, or by the web app's own verify call, never by a page shown (spend).
     const iat = claims.iat as number;
     const exp = typeof claims.exp === "number" ? claims.exp : iat;
-    const until = Math.min(exp, iat + CLOUDFLARE_MAX_IAT_AGE_SEC + SSO_JWT_SKEW_SEC) * 1000;
-    if (!this.local.claimOnce(sha256B64u(`cloudflare|${jwt}`), until, this.now())) {
+    const until = (Math.min(exp + SSO_JWT_SKEW_SEC, iat + CLOUDFLARE_MAX_IAT_AGE_SEC + SSO_JWT_SKEW_SEC) + 1) * 1000;
+    const once = { hash: sha256B64u(`cloudflare|${jwt}`), until };
+    if (this.local.isClaimed(once.hash, this.now())) {
       this.refuse("cloudflare", "Access token already used");
       return { ok: false, error: "access_denied", status: 401 };
     }
 
-    return { ok: true, subjectHash: subHash };
+    return { ok: true, subjectHash: subHash, once };
+  }
+
+  /** A Cloudflare token's one use, spent: false (and refused, as a reuse) when it was spent already. */
+  private spend(once: { hash: string; until: number }): boolean {
+    if (this.local.claimOnce(once.hash, once.until, this.now())) return true;
+    this.refuse("cloudflare", "Access token already used");
+    return false;
   }
 
   private async handleCloudflareComplete(req: Request, source: string): Promise<Response> {
@@ -1476,6 +1495,7 @@ export class SsoService {
 
     const verified = await this.verifyCloudflareRequest(req);
     if (!verified.ok) return this.callbackOutcome(tx, { ok: false, error: verified.error });
+    tx.cfOnce = verified.once;
     return this.confirmPage(tx, verified.subjectHash, source);
   }
 
@@ -1516,9 +1536,9 @@ export class SsoService {
     tx.state = "verifying";
 
     const verified = await this.verifyCloudflareRequest(req);
-    if (!verified.ok) {
+    if (!verified.ok || !this.spend(verified.once)) {
       this.txs.delete(tx.tx);
-      return connectJson({ error: "Cloudflare Access verification failed", code: verified.error }, verified.status);
+      return connectJson({ error: "Cloudflare Access verification failed", code: verified.ok ? "access_denied" : verified.error }, verified.ok ? 401 : verified.status);
     }
     return connectJson({ tx: tx.tx, ticket: this.issueTicket(tx, verified.subjectHash) });
   }

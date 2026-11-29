@@ -12,6 +12,7 @@ import {
   newNodeIdentity,
   nodeChallenge,
   randomBytes,
+  SCOPES,
   sha256B64u,
   signP256,
   signRequest,
@@ -577,7 +578,7 @@ describe("Easy Connect: what a sign-in can't do until you approve it, as a pairi
     expect((notice!.body as { body: string }).body).toContain("approve");
 
     // Approved (from a device that may): it holds them now, and nothing waits any more.
-    h.pairing.approve(asking.invite, client.id);
+    h.pairing.approve(asking.invite, client.id, { scopes: SCOPES });
     const now = h.store.activeDevice(client.id)!.scopes;
     for (const scope of ["fleet:admin", "vault:write", "brain:write"] as const) expect(now).toContain(scope);
     expect(now).not.toContain("gateway:mint");
@@ -595,14 +596,14 @@ describe("Easy Connect: what a sign-in can't do until you approve it, as a pairi
     const asking = h.pairing.pending().find((p) => p.device === client.id)!;
     h.pairing.reject(asking.invite, client.id);
     expect(h.store.activeDevice(client.id)!.scopes).not.toContain("fleet:admin");
-    expect(() => h.pairing.approve(asking.invite, client.id)).toThrow();
+    expect(() => h.pairing.approve(asking.invite, client.id, { scopes: SCOPES })).toThrow();
     expect(h.store.activeDevice(client.id)!.scopes).not.toContain("fleet:admin");
 
     // A request revoked before it was approved: approving it grants nothing.
     const second = await enrolled(h, "Second Phone");
     const asked = h.pairing.pending().find((p) => p.device === second.client.id)!;
     revokeDevice(h.store, h.identity, second.client.id, "lost");
-    expect(() => h.pairing.approve(asked.invite, second.client.id)).toThrow();
+    expect(() => h.pairing.approve(asked.invite, second.client.id, { scopes: SCOPES })).toThrow();
 
     // A policy whose scopes hold none of the owner's: nothing waits.
     await h.sso.setProvider(
@@ -992,6 +993,71 @@ describe("Easy Connect: a Cloudflare Access token is fresh, used once, from Clou
     expect(cfg.providers.cloudflare.thisNode).toBeNull();
     expect(cfg.providers.cloudflare.healthy).toBe(false);
     expect(cfg.providers.cloudflare.issue).toContain("this node");
+  });
+
+  // The re-check of 29 November 2026, N1: the used token was forgotten at min(exp, iat + age limit + skew), while the
+  // verifier took it until min(exp + skew, iat + age limit + skew), in whole seconds: a token used once enrolled again
+  // in that gap.
+  test("a used token stays used for as long as it would be taken: past its exp by the skew, and to the end of its last second", async () => {
+    const { h, token, attempt } = await cfHarness();
+    const at = (second: number) => h.advance(second * 1000 - h.getNow());
+    const s = Math.floor(h.getNow() / 1000);
+
+    // Short-lived: exp 2 minutes after iat. Used at once; at exp + 25 s it would still be taken, so it is still used.
+    const short = token({ iat: s - 5, exp: s + 120 });
+    expect(await attempt({ "cf-access-jwt-assertion": short })).toEqual({ status: "200", enrolled: true });
+    at(s + 145);
+    expect(await attempt({ "cf-access-jwt-assertion": short })).toMatchObject({ enrolled: false });
+
+    // Long-lived: an hour's exp, held to its age limit. Half a second into its last second, still used.
+    const t = Math.floor(h.getNow() / 1000);
+    const long = token({ iat: t - 5, exp: t + 3600 });
+    expect(await attempt({ "cf-access-jwt-assertion": long })).toEqual({ status: "200", enrolled: true });
+    at(t - 5 + 360);
+    h.advance(500);
+    expect(await attempt({ "cf-access-jwt-assertion": long })).toMatchObject({ enrolled: false });
+  });
+
+  // The re-check's N5: the token was spent when the page was shown, so declining a link someone sent you spent yours.
+  test("a link someone else started, opened and declined, leaves your token yours: your own sign-in with it right after enrolls", async () => {
+    const { h, token, attempt } = await cfHarness();
+    const yours = token();
+    const attacker = h.makeClient();
+    const started = (await (await h.startFlow(attacker, "cloudflare", { returnTo: "native", name: "Attacker Laptop" })).res.json()) as { tx: string };
+    const page = await h.req("GET", `/connect/sso/cloudflare/complete?tx=${started.tx}`, { headers: { "cf-access-jwt-assertion": yours } });
+    expect(page.status).toBe(200);
+    const form = confirmFields(await page.text());
+    expect(form).not.toBeNull();
+    const declined = await h.req("POST", "/connect/sso/confirm", {
+      body: new URLSearchParams({ ...form!, action: "cancel" }).toString(),
+      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
+    });
+    expect(declined.status).toBe(303);
+    expect(h.store.device(attacker.id)).toBeNull();
+    h.advance(30_000);
+    expect(await attempt({ "cf-access-jwt-assertion": yours })).toEqual({ status: "200", enrolled: true });
+  });
+
+  test("a token shown on two pages is spent by the first Connect: the second page's Connect issues nothing", async () => {
+    const { h, token } = await cfHarness();
+    const one = token();
+    const pageOf = async () => {
+      const client = h.makeClient();
+      const started = (await (await h.startFlow(client, "cloudflare", { returnTo: "native" })).res.json()) as { tx: string };
+      const page = await h.req("GET", `/connect/sso/cloudflare/complete?tx=${started.tx}`, { headers: { "cf-access-jwt-assertion": one } });
+      return confirmFields(await page.text())!;
+    };
+    const [first, second] = [await pageOf(), await pageOf()];
+    const connect = (form: { tx: string; confirm: string }) =>
+      h.req("POST", "/connect/sso/confirm", {
+        body: new URLSearchParams({ ...form, action: "connect" }).toString(),
+        headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
+      });
+    const ticketOf = (res: Response) => new URL(res.headers.get("location") ?? "invincible://sso-callback").searchParams.get("ticket");
+    expect(ticketOf(await connect(first))).not.toBeNull();
+    const again = await connect(second);
+    expect(ticketOf(again)).toBeNull();
+    expect(new URL(again.headers.get("location") ?? "invincible://x").searchParams.get("error")).toBe("access_denied");
   });
 });
 
