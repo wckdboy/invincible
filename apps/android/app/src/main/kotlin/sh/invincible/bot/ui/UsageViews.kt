@@ -32,7 +32,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,7 +105,7 @@ fun UsageDialog(app: AppModel, m: UsageMeter, close: () -> Unit) {
                         Text("What cost most", style = MaterialTheme.typography.labelLarge)
                         m.top.forEach { top ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(top.model, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+                                Text(top.model, style = Type.mono, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
                                 Text(top.usd?.let(Usage::money) ?: "${Usage.tokens(top.tokens)} tokens", style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(start = Space.s2))
                             }
                         }

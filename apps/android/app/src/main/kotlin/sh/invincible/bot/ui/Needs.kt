@@ -369,7 +369,7 @@ private fun AskMessage(d: Decision, busy: Boolean) {
             Text(d.who, style = Type.meta, color = brand.quiet, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
                 androidx.compose.ui.text.buildAnnotatedString {
-                    d.code?.let { withStyle(androidx.compose.ui.text.SpanStyle(fontFamily = Type.mono.fontFamily)) { append(it) }; if (d.what.isNotEmpty()) append(" · ") }
+                    d.code?.let { withStyle(Type.monoInline) { append(it) }; if (d.what.isNotEmpty()) append(" · ") }
                     append(d.what)
                 },
                 style = Type.body,
@@ -428,7 +428,7 @@ private fun DecisionRow(d: Decision, busy: Boolean) {
                 Text(d.who, style = Type.meta, color = brand.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     androidx.compose.ui.text.buildAnnotatedString {
-                        d.code?.let { withStyle(androidx.compose.ui.text.SpanStyle(fontFamily = Type.mono.fontFamily)) { append(it) }; if (d.what.isNotEmpty()) append(" · ") }
+                        d.code?.let { withStyle(Type.monoInline) { append(it) }; if (d.what.isNotEmpty()) append(" · ") }
                         append(d.what)
                     },
                     style = Type.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),

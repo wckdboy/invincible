@@ -37,6 +37,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.Json
@@ -216,13 +218,14 @@ private fun KeyRow(key: Sealed, plan: Providers.Plan?, open: () -> Unit) = Colum
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
             Text(key.name, style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Monospace)
-            key.hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            key.hint?.let { Text(it, style = Type.mono, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         key.label?.takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         plan?.let { Text(it.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         // Keys are pinned: shown so you can see exactly where this one may ever go.
         if (key.origin != null) {
-            Text("only to ${key.origin.replace(Regex("^https?://"), "")}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // (Its address a machine value inside the words: mono there alone.)
+            Text(buildAnnotatedString { append("only to "); withStyle(Type.monoInline) { append(key.origin.replace(Regex("^https?://"), "")) } }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             Text("pinned nowhere: never used", style = MaterialTheme.typography.bodySmall, color = LocalBrand.current.failed)
         }
@@ -332,7 +335,7 @@ private fun AddKey(
                 }
                 if (replacing != null) {
                     Text(replacing.name, style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Monospace)
-                    replacing.origin?.let { Text("Only to $it", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+                    replacing.origin?.let { Text(buildAnnotatedString { append("Only to "); withStyle(Type.monoInline) { append(it) } }, style = MaterialTheme.typography.bodySmall) }
                     Text("The new key takes its place, pinned where the old one was.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     Box {

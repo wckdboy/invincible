@@ -50,6 +50,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -286,7 +289,8 @@ private fun NodeLine(app: AppModel) {
     val fleet by app.fleet.collectAsState()
     val brand = LocalBrand.current
     val reached = sh.invincible.bot.core.reachShown(link, refused = sh.invincible.bot.core.refusalShown(problem) != null)
-    val name = paired?.nodeName ?: paired?.fleetName ?: "This node"
+    val named = paired?.nodeName ?: paired?.fleetName
+    val name = named ?: "This node"
     val online = fleet?.takeIf { it.nodes > 1 }?.let { "${it.online}/${it.nodes} online" }
     val words = when (reached) {
         true -> "Connected"
@@ -307,7 +311,18 @@ private fun NodeLine(app: AppModel) {
         }
         // (Its word beside its name, never at the line's end, where it would sit under + as if it were its label.)
         Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s1)) {
-            Text(listOfNotNull(name, online).joinToString(" · "), Modifier.weight(1f, fill = false), style = Type.mono.copy(fontSize = 12.sp, lineHeight = NODE_LINE.value.sp), color = brand.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // (Its name a machine value, in mono; how many are online beside it a count, in the sans: DESIGN.md's "Type".)
+            Text(
+                buildAnnotatedString {
+                    if (named != null) withStyle(SpanStyle(fontFamily = Type.mono.fontFamily, letterSpacing = 0.sp)) { append(named) } else append(name)
+                    online?.let { append(" · $it") }
+                },
+                Modifier.weight(1f, fill = false),
+                style = Type.small.copy(lineHeight = NODE_LINE.value.sp),
+                color = brand.quiet,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text("· $words", style = Type.small, color = brand.quiet, maxLines = 1)
         }
     }

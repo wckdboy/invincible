@@ -360,7 +360,7 @@ private fun ConnectorPage(app: AppModel, id: String, back: () -> Unit) {
                 for (m in merging) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = Space.s1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
-                            Text(m.repository, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+                            Text(m.repository, style = Type.mono)
                             Text(if (m.on) "Merges itself" else "Off: the merge is yours", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         // Your switch for its own merging there (POST /api/team/merge, yours alone: fleet:admin).
@@ -374,7 +374,7 @@ private fun ConnectorPage(app: AppModel, id: String, back: () -> Unit) {
                 for (tool in c.tools) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = Space.s1), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
-                            Text(tool.name, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                            Text(tool.name, style = Type.mono, modifier = Modifier.weight(1f))
                             Text(Connectors.classLine(tool), style = MaterialTheme.typography.labelSmall, color = if (tool.asks) LocalBrand.current.needs else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (tool.description.isNotEmpty()) Text(tool.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)

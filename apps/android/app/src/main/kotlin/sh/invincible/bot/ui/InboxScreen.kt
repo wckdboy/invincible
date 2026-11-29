@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.app.Inbox
@@ -68,10 +69,15 @@ internal fun LoopDrafted(d: Json, add: () -> Unit, dismiss: () -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Panel {
         Text(label ?: name, style = MaterialTheme.typography.titleMediumEmphasized)
-        if (label != null) Text(name, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = quiet)
+        if (label != null) Text(name, style = Type.mono, color = quiet)
+        // (Its schedule, its zone and the node it runs on are machine values, in mono; the words between, the sans.)
         Text(
-            (if (schedule == "never") "Only when woken" else schedule + if (tz != "UTC") " ($tz)" else "") + (d["on"].string?.let { " on $it" } ?: ""),
-            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            androidx.compose.ui.text.buildAnnotatedString {
+                if (schedule == "never") append("Only when woken")
+                else withStyle(Type.monoInline) { append(schedule + if (tz != "UTC") " ($tz)" else "") }
+                d["on"].string?.let { node -> append(" on "); withStyle(Type.monoInline) { append(node) } }
+            },
+            style = MaterialTheme.typography.bodyMedium,
         )
         Text(Loops.describeTask(d["task"]), style = MaterialTheme.typography.bodyMedium)
         Loops.describeWakes(d["wakes"].list, d["cooldownMs"].double).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -120,7 +126,7 @@ internal fun HookSecret(name: String, secret: String, done: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
                 Text("Its secret, shown this once. Keep it where the sender keeps its keys; a new one, from the loop on a computer, retires it.")
-                androidx.compose.foundation.text.selection.SelectionContainer { Text(secret, fontFamily = FontFamily.Monospace) }
+                androidx.compose.foundation.text.selection.SelectionContainer { Text(secret, style = Type.mono) }
             }
         },
         confirmButton = { TextButton(onClick = done) { Text("Done") } },
@@ -168,7 +174,7 @@ internal fun Approval(a: Json, who: String, answer: (Boolean) -> Unit) {
         }
         a["why"].string?.let { Text("Why: $it", style = MaterialTheme.typography.bodyMedium) }
         TextButton(onClick = { shown = !shown }) { Text(if (shown) "Hide the request" else "Read the request") }
-        if (shown) Text(a["args"]?.let(::pretty) ?: "{}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+        if (shown) Text(a["args"]?.let(::pretty) ?: "{}", style = Type.mono)
         Text(if (left > 60_000) "No answer within ${within(left)} is a no." else "It expires now: no answer is a no.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Decision(no = "Decline", yes = "Approve", onNo = { answer(false) }, onYes = { answer(true) })
     }
@@ -345,7 +351,7 @@ internal fun Notice(n: Json, dismiss: () -> Unit) {
             Text(n["title"].string ?: "", style = MaterialTheme.typography.titleMediumEmphasized)
         }
         for (line in (n["body"].string ?: "").split("\n")) {
-            if (line.startsWith("$ ")) Text(line, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+            if (line.startsWith("$ ")) Text(line, style = Type.mono)
             else if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodyMedium)
         }
         val ago = (System.currentTimeMillis() - (n["at"].long ?: System.currentTimeMillis())).coerceAtLeast(0)

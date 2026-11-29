@@ -785,7 +785,7 @@ private fun LiveLine(entries: List<TrailEntry>, stop: () -> Unit) {
             buildAnnotatedString {
                 if (step.command) {
                     append("Running ")
-                    withStyle(SpanStyle(fontFamily = Type.mono.fontFamily)) { append(step.text) }
+                    withStyle(Type.monoInline) { append(step.text) }
                 } else append(step.text)
             },
             style = Type.meta.copy(fontSize = Type.body.fontSize),
