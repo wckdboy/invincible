@@ -660,6 +660,78 @@ describe("Easy Connect: Cloudflare Access (web zero-reload + native handoff + se
   });
 });
 
+describe("Easy Connect: refusals stay on the node that refused", () => {
+  test("a stranger's refused sign-ins write nothing to the replicated log; this node counts them, by provider and reason", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_SECRET, allowed: [{ id: 583231 }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_SECRET, allowed: [{ email: "owner@example.test" }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const replicated = () => h.store.eventsSince({}, 10_000).events.length;
+    const before = replicated();
+
+    // GitHub: an account not on the allowlist, and one that isn't a user, many times over.
+    let refusedGithub = 0;
+    for (const user of [{ id: 777777, login: "stranger", type: "User" }, { id: 888888, login: "acme", type: "Organization" }]) {
+      h.mock.githubUser = user;
+      for (let i = 0; i < 6; i++) {
+        const started = await (await h.startFlow(h.makeClient(), "github", { returnTo: "native", ip: `192.0.2.${i + 1}` })).res.json();
+        const state = new URL(started.authorizeUrl).searchParams.get("state")!;
+        const cb = await h.req("GET", `/connect/sso/callback/github?code=c&state=${encodeURIComponent(state)}`);
+        expect(cb.headers.get("location")).toContain("error=access_denied");
+        refusedGithub++;
+      }
+      h.advance(61_000);
+    }
+
+    // Google: an email not on the allowlist, and one not verified.
+    for (const claims of [{ email: "stranger@example.test", email_verified: true }, { email: "owner@example.test", email_verified: false }]) {
+      const started = await (await h.startFlow(h.makeClient(), "google", { returnTo: "native" })).res.json();
+      const authUrl = new URL(started.authorizeUrl);
+      h.mock.lastNonceSeen = authUrl.searchParams.get("nonce")!;
+      h.mock.googleIdTokenClaims = ({ nonce }) => ({ iss: "https://accounts.google.com", aud: GOOGLE_CLIENT_ID, sub: "300000000000000000003", nonce, iat: Math.floor(h.getNow() / 1000) - 5, exp: Math.floor(h.getNow() / 1000) + 300, ...claims });
+      const cb = await h.req("GET", `/connect/sso/callback/google?code=c&state=${encodeURIComponent(authUrl.searchParams.get("state")!)}`);
+      expect(cb.headers.get("location")).toContain("error=access_denied");
+    }
+
+    // A finish whose proof fails (the ticket held, the device key not).
+    h.mock.githubUser = { id: 583231, login: "owner", type: "User" };
+    const victim = h.makeClient();
+    const started = await (await h.startFlow(victim, "github", { returnTo: "native" })).res.json();
+    const cb = await h.req("GET", `/connect/sso/callback/github?code=c&state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}`);
+    const ticket = new URL(cb.headers.get("location")!).searchParams.get("ticket")!;
+    expect((await h.finishFlow(h.makeClient(), { tx: started.tx, ticket })).res.status).toBe(401);
+
+    // Not one event more in the log every node replicates and keeps.
+    expect(replicated()).toBe(before);
+    expect(h.store.device(victim.id)).toBeNull();
+
+    // This node keeps the count, in local.db, and shows it to you.
+    const cfg = await h.sso.getConfig();
+    expect(cfg.providers.github.refusals.lastDay).toBe(refusedGithub + 1);
+    expect(cfg.providers.google.refusals.lastDay).toBe(2);
+    expect(cfg.providers.github.refusals.lastAt).toBe(h.getNow());
+    expect(cfg.providers.cloudflare.refusals).toEqual({ lastDay: 0, lastAt: null });
+    // A day on, they have aged out of the day's count.
+    h.advance(25 * 60 * 60_000);
+    expect((await h.sso.getConfig()).providers.github.refusals.lastDay).toBe(0);
+
+    // What you do, and a device that does enroll, are still in the log for every node.
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, allowed: [{ id: 583231 }, { id: 583232 }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    expect(h.store.eventsSince({}, 10_000).events.filter((e) => e.kind === "ledger.recorded").length).toBeGreaterThan(0);
+  });
+});
+
 describe("Easy Connect: Cloudflare Access service tokens never enroll", () => {
   test("a token with a common_name, or with an empty or missing sub, is refused even when it names an allowlisted email", async () => {
     const h = createHarness();

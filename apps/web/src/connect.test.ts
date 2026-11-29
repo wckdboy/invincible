@@ -120,6 +120,7 @@ describe("Easy Connect Settings helpers", () => {
         ],
         scopes: ["chat"],
         callbackUrl: "https://node.example.test/connect/sso/callback/google",
+        refusals: { lastDay: 0, lastAt: null },
       }),
     ).toBe("2 emails · 1 pinned");
 
@@ -137,8 +138,9 @@ describe("Easy Connect Settings helpers", () => {
         callbackUrl: null,
         accessPath: "/connect/sso/cloudflare/*",
         bypassPaths: ["/api/*"],
+        refusals: { lastDay: 3, lastAt: 1_797_206_400_000 },
       }),
-    ).toBe("acme.cloudflareaccess.com · 1 email");
+    ).toBe("acme.cloudflareaccess.com · 1 email · 3 refused today");
 
     expect(
       ssoRowSummary({
@@ -152,6 +154,7 @@ describe("Easy Connect Settings helpers", () => {
         allowed: [],
         scopes: [],
         callbackUrl: null,
+        refusals: { lastDay: 0, lastAt: null },
       }),
     ).toBe("Sign in with your GitHub account");
 

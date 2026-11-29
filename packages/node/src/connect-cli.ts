@@ -149,7 +149,7 @@ Secrets are read via hidden prompt or --secret-stdin — never as a CLI argument
       io.log(`Public origin: ${cfg.publicOrigin ? `${io.bold(cfg.publicOrigin)} ${io.dim(`(${cfg.originSource})`)}` : io.dim("not set (run `invincible connect origin https://…`)")}\n`);
 
       const g = cfg.providers.google;
-      io.log(`${io.bold("Google")}  ${providerStatus(g.configured, g.enabled, g.issue, io.dim)}`);
+      io.log(`${io.bold("Google")}  ${providerStatus(g.configured, g.enabled, g.issue, io.dim, g.refusals)}`);
       if (g.callbackUrl) io.log(`  Callback URL: ${g.callbackUrl}`);
       if (g.configured) {
         const pinnedCount = g.allowed.filter((a) => a.sub !== null).length;
@@ -164,7 +164,7 @@ Secrets are read via hidden prompt or --secret-stdin — never as a CLI argument
       io.log("");
 
       const cf = cfg.providers.cloudflare;
-      io.log(`${io.bold("Cloudflare Access")}  ${providerStatus(cf.configured, cf.enabled, cf.issue, io.dim)}`);
+      io.log(`${io.bold("Cloudflare Access")}  ${providerStatus(cf.configured, cf.enabled, cf.issue, io.dim, cf.refusals)}`);
       io.log(`  Access Allow path: ${cf.accessPath}`);
       io.log(`  Bypass paths: ${cf.bypassPaths.join(", ")}`);
       if (cf.configured) {
@@ -173,7 +173,7 @@ Secrets are read via hidden prompt or --secret-stdin — never as a CLI argument
       io.log("");
 
       const gh = cfg.providers.github;
-      io.log(`${io.bold("GitHub")}  ${providerStatus(gh.configured, gh.enabled, gh.issue, io.dim)}`);
+      io.log(`${io.bold("GitHub")}  ${providerStatus(gh.configured, gh.enabled, gh.issue, io.dim, gh.refusals)}`);
       if (gh.callbackUrl) io.log(`  Callback URL: ${gh.callbackUrl}`);
       if (gh.configured) {
         io.log(`  Client ID: ${gh.clientId ?? "—"} · Secret: ${gh.hasSecret ? "sealed in vault" : "missing"} · Allowlist: ${gh.allowed.length} GitHub user ID(s)`);
@@ -317,10 +317,12 @@ Secrets are read via hidden prompt or --secret-stdin — never as a CLI argument
   throw new Error(`unknown connect subcommand "${sub}" (expected origin, sso, or qr)`);
 }
 
-function providerStatus(configured: boolean, enabled: boolean, issue: string | null, dim: (s: string) => string): string {
+function providerStatus(configured: boolean, enabled: boolean, issue: string | null, dim: (s: string) => string, refusals?: { lastDay: number } | undefined): string {
   if (!configured) return dim("Off");
   if (issue) return `Issue: ${issue}`;
-  return enabled ? "Enabled" : dim("Disabled");
+  // Sign-ins this node refused in the last day: counted here alone, never in the fleet's log.
+  const refused = refusals?.lastDay ? dim(` · ${refusals.lastDay} refused on this node today`) : "";
+  return `${enabled ? "Enabled" : dim("Disabled")}${refused}`;
 }
 
 async function readOptionalClientSecret(

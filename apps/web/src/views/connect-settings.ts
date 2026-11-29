@@ -69,16 +69,18 @@ export function ssoRowSummary(
 ): string {
   if (!view.configured) return PROVIDER_META[view.provider].tagline;
   if (!view.healthy && view.issue) return view.issue;
+  // Sign-ins this node refused in the last day (counted here alone, never in the fleet's log).
+  const refused = view.refusals?.lastDay ? ` · ${view.refusals.lastDay} refused today` : "";
   if (view.provider === "google") {
     const pinned = view.allowed.filter((e) => e.sub).length;
     const base = plural(view.allowed.length, "email");
-    return pinned ? `${base} · ${pinned} pinned` : base;
+    return `${pinned ? `${base} · ${pinned} pinned` : base}${refused}`;
   }
   if (view.provider === "cloudflare") {
     const team = view.teamDomain ? `${view.teamDomain}.cloudflareaccess.com` : "Cloudflare";
-    return `${team} · ${plural(view.allowedEmails.length, "email")}`;
+    return `${team} · ${plural(view.allowedEmails.length, "email")}${refused}`;
   }
-  return plural(view.allowed.length, "GitHub user");
+  return `${plural(view.allowed.length, "GitHub user")}${refused}`;
 }
 
 /** Normalize user input such as `https://myteam.cloudflareaccess.com/` to `myteam`. */

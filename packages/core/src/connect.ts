@@ -621,6 +621,14 @@ export interface SsoFinishResponse {
   proof: string;
 }
 
+/** Sign-ins this node refused for a provider (counted in its local.db by the hour, never replicated). */
+export interface SsoRefusalsView {
+  /** How many in the last 24 hours. */
+  lastDay: number;
+  /** When the last one was (null: none in the 30 days kept). */
+  lastAt: number | null;
+}
+
 export interface GoogleAllowView {
   email: string;
   sub: string | null;
@@ -647,6 +655,7 @@ export interface SsoGoogleConfigView {
   allowed: GoogleAllowView[];
   scopes: Scope[];
   callbackUrl: string | null;
+  refusals: SsoRefusalsView;
 }
 
 export interface SsoCloudflareConfigView {
@@ -660,6 +669,7 @@ export interface SsoCloudflareConfigView {
   allowedEmails: string[];
   scopes: Scope[];
   callbackUrl: string | null;
+  refusals: SsoRefusalsView;
   accessPath: string;
   bypassPaths: readonly string[];
 }
@@ -675,6 +685,7 @@ export interface SsoGithubConfigView {
   allowed: GithubAllowView[];
   scopes: Scope[];
   callbackUrl: string | null;
+  refusals: SsoRefusalsView;
 }
 
 export interface SsoConfigResponse {

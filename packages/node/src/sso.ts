@@ -58,7 +58,8 @@ import { JwksCache, JwtVerifyError, readBoundedText } from "./jwks.ts";
  *     Cloudflare Access (RS256 + iss + aud + a person's app token + allowlist; rejects service tokens), and
  *     GitHub OAuth (PKCE + api.github.com/user immutable numeric id + type==="User").
  *   - Enrolls exclusively `kind: "client"` devices (never full nodes, never `gateway:mint`).
- *   - Zero tokens, codes, tickets, or raw emails ever logged or persisted in the replicated ledger.
+ *   - Zero tokens, codes, tickets, or raw emails ever logged or persisted in the replicated ledger; a refused sign-in is
+ *     counted on its node alone (local.db), so a stranger's attempts cost the fleet's log nothing.
  */
 
 export const CONNECT_HEADERS: Record<string, string> = {
@@ -75,6 +76,7 @@ const MAX_CONNECT_BODY_BYTES = 16 * 1024;
 const MAX_UPSTREAM_BODY_BYTES = 64 * 1024;
 const UPSTREAM_TIMEOUT_MS = 10_000;
 const GOOGLE_MAX_IAT_AGE_SEC = 600; // 10 minutes
+const REFUSALS_KEPT_MS = 30 * 24 * 60 * 60_000; // a refused sign-in's hourly count is kept 30 days on its node
 const SUB_ALERT_EVERY_MS = 60 * 60_000; // "another account signed in as your email": once an hour at most, per email
 const RATE_WINDOW_MS = 60_000;
 const MAX_RATE_IPS = 4096;
@@ -127,6 +129,9 @@ export class SsoLocalStore {
   constructor(private readonly db: Database) {
     db.exec("CREATE TABLE IF NOT EXISTS sso_observed_subs (email TEXT PRIMARY KEY, sub TEXT NOT NULL, observed_at INTEGER NOT NULL)");
     db.exec("CREATE TABLE IF NOT EXISTS sso_alerts (key TEXT PRIMARY KEY, at INTEGER NOT NULL)");
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS sso_refusals (provider TEXT NOT NULL, reason TEXT NOT NULL, hour INTEGER NOT NULL, count INTEGER NOT NULL, last_at INTEGER NOT NULL, PRIMARY KEY (provider, reason, hour))",
+    );
   }
 
   /** Your own pin (the allowlist's `sub`) is this node's pin too: it replaces whatever was seen here first. */
@@ -147,6 +152,27 @@ export class SsoLocalStore {
     const inserted = this.db.query("INSERT INTO sso_observed_subs (email, sub, observed_at) VALUES (?, ?, ?) ON CONFLICT (email) DO NOTHING").run(key, sub, now);
     if (inserted.changes === 1) return "pinned";
     return this.observedSub(key) === sub ? "same" : "changed";
+  }
+
+  /** One more refused sign-in, in its hour's row; the count that hour now holds. Rows past REFUSALS_KEPT_MS go. */
+  recordRefusal(provider: SsoProvider, reason: string, now = Date.now()): number {
+    const hour = Math.floor(now / 3_600_000);
+    this.db.query("DELETE FROM sso_refusals WHERE hour < ?").run(Math.floor((now - REFUSALS_KEPT_MS) / 3_600_000));
+    const row = this.db
+      .query<{ count: number }, [string, string, number, number]>(
+        "INSERT INTO sso_refusals (provider, reason, hour, count, last_at) VALUES (?, ?, ?, 1, ?4) ON CONFLICT (provider, reason, hour) DO UPDATE SET count = count + 1, last_at = ?4 RETURNING count",
+      )
+      .get(provider, reason.slice(0, 120), hour, now);
+    return row?.count ?? 1;
+  }
+
+  /** A provider's refusals in the last 24 hours (by the hour), and when the last was. */
+  refusals(provider: SsoProvider, now = Date.now()): { lastDay: number; lastAt: number | null } {
+    const since = Math.floor((now - 24 * 3_600_000) / 3_600_000);
+    const row = this.db
+      .query<{ n: number | null; last: number | null }, [string, number]>("SELECT SUM(count) AS n, MAX(last_at) AS last FROM sso_refusals WHERE provider = ? AND hour > ?")
+      .get(provider, since);
+    return { lastDay: row?.n ?? 0, lastAt: row?.last ?? null };
   }
 
   /** Whether an alert under `key` may be raised now: at most one per `everyMs` (then it is marked raised). */
@@ -391,9 +417,23 @@ export class SsoService {
     return `${origin}/connect/sso/callback/${provider}`;
   }
 
+  /**
+   * A sign-in refused: counted on this node alone (local.db, by provider, reason and hour), never in the replicated log.
+   * Anyone can start one, so what they cost the fleet is a counter here, not an event every node keeps for ever; the
+   * first of each hour's kind is logged.
+   */
+  private refuse(provider: SsoProvider, reason: string): void {
+    try {
+      if (this.local.recordRefusal(provider, reason, this.now()) === 1) this.opts.log(`connect.sso: refused a ${provider} sign-in (${reason})`);
+    } catch {
+      /* never fail a refusal because its count couldn't be kept */
+    }
+  }
+
+  /** What you did, and a device that enrolled: in the replicated log, for every node. */
   private recordLedger(entry: {
     target: string;
-    verdict: "allow" | "deny";
+    verdict: "allow";
     reason: string;
     detail?: string;
   }): void {
@@ -462,6 +502,7 @@ export class SsoService {
           })),
           scopes: googleMeta?.scopes ?? [...SSO_DEFAULT_SCOPES],
           callbackUrl: this.callbackUrlFor("google", origin),
+          refusals: this.local.refusals("google", this.now()),
         },
         cloudflare: {
           provider: "cloudflare",
@@ -479,6 +520,7 @@ export class SsoService {
           allowedEmails: cfPolicy?.allowedEmails ?? [],
           scopes: cfMeta?.scopes ?? [...SSO_DEFAULT_SCOPES],
           callbackUrl: this.callbackUrlFor("cloudflare", origin),
+          refusals: this.local.refusals("cloudflare", this.now()),
           accessPath: CLOUDFLARE_ACCESS_PATH,
           bypassPaths: CLOUDFLARE_BYPASS_PATHS,
         },
@@ -501,6 +543,7 @@ export class SsoService {
           })),
           scopes: ghMeta?.scopes ?? [...SSO_DEFAULT_SCOPES],
           callbackUrl: this.callbackUrlFor("github", origin),
+          refusals: this.local.refusals("github", this.now()),
         },
       },
     };
@@ -976,12 +1019,7 @@ export class SsoService {
       return this.callbackOutcome(tx, { ok: false, error: "invalid_state" });
     }
     if (claims.email_verified !== true || typeof claims.email !== "string" || typeof claims.sub !== "string" || !claims.sub) {
-      this.recordLedger({
-        target: tx.device,
-        verdict: "deny",
-        reason: "Google account email not verified",
-        detail: "provider=google",
-      });
+      this.refuse("google", "Google account email not verified");
       return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
     }
 
@@ -989,21 +1027,11 @@ export class SsoService {
     const subHash = this.subjectHash("google", claims.sub);
     const allowEntry = cfg.policy.allowed.find((e) => e.email === normalizedEmail);
     if (!allowEntry) {
-      this.recordLedger({
-        target: tx.device,
-        verdict: "deny",
-        reason: "identity not in allowlist",
-        detail: `provider=google subject=h:${subHash}`,
-      });
+      this.refuse("google", "identity not in allowlist");
       return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
     }
     if (allowEntry.sub !== undefined && !constantEqual(claims.sub, allowEntry.sub)) {
-      this.recordLedger({
-        target: tx.device,
-        verdict: "deny",
-        reason: "Google account ID mismatch",
-        detail: `provider=google subject=h:${subHash}`,
-      });
+      this.refuse("google", "Google account ID mismatch");
       return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
     }
 
@@ -1013,12 +1041,7 @@ export class SsoService {
     } else if (this.local.pinFirstSub(normalizedEmail, claims.sub, this.now()) === "changed") {
       // Not the Google account first seen for this address here: a reassigned Workspace address, or a new account that
       // took it. Refused, and you're told (once an hour at most; the email itself never goes in the log).
-      this.recordLedger({
-        target: tx.device,
-        verdict: "deny",
-        reason: "Google account ID differs from the one first seen for this email",
-        detail: `provider=google subject=h:${subHash}`,
-      });
+      this.refuse("google", "Google account ID differs from the one first seen for this email");
       const emailHash = this.subjectHash("google", `email:${normalizedEmail}`);
       if (this.local.alertDue(`sso-sub-changed:google:${emailHash}`, this.now(), SUB_ALERT_EVERY_MS)) {
         try {
@@ -1120,23 +1143,13 @@ export class SsoService {
 
     // Authorize strictly by immutable numeric GitHub id + type === "User" (NEVER mutable login).
     if (user.type !== "User" || typeof user.id !== "number" || !Number.isSafeInteger(user.id) || user.id <= 0) {
-      this.recordLedger({
-        target: tx.device,
-        verdict: "deny",
-        reason: "GitHub identity invalid or not a User",
-        detail: "provider=github",
-      });
+      this.refuse("github", "GitHub identity invalid or not a User");
       return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
     }
 
     const subHash = this.subjectHash("github", String(user.id));
     if (!cfg.policy.allowed.some((entry) => entry.id === user.id)) {
-      this.recordLedger({
-        target: tx.device,
-        verdict: "deny",
-        reason: "identity not in allowlist",
-        detail: `provider=github subject=h:${subHash}`,
-      });
+      this.refuse("github", "identity not in allowlist");
       return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
     }
 
@@ -1189,12 +1202,7 @@ export class SsoService {
     // token, with no common_name at all, and a non-empty sub.
     const serviceToken = "common_name" in claims || typeof claims.sub !== "string" || claims.sub.length === 0;
     if (claims.type !== "app" || serviceToken) {
-      this.recordLedger({
-        target: tx.device,
-        verdict: "deny",
-        reason: "Cloudflare service tokens cannot enroll devices",
-        detail: "provider=cloudflare",
-      });
+      this.refuse("cloudflare", "Cloudflare service tokens cannot enroll devices");
       return { ok: false, error: "access_denied", status: 403 };
     }
 
@@ -1205,12 +1213,7 @@ export class SsoService {
     const email = claims.email.trim().toLowerCase();
     const subHash = this.subjectHash("cloudflare", claims.sub as string);
     if (!cfPolicy.allowedEmails.includes(email)) {
-      this.recordLedger({
-        target: tx.device,
-        verdict: "deny",
-        reason: "identity not in allowlist",
-        detail: `provider=cloudflare subject=h:${subHash}`,
-      });
+      this.refuse("cloudflare", "identity not in allowlist");
       return { ok: false, error: "access_denied", status: 403 };
     }
 
@@ -1332,24 +1335,14 @@ export class SsoService {
     const sigOk = verifySsoFinishSignature(input, this.opts.identity.id);
 
     if (!deviceOk || !ticketOk || !verifierOk || !sigOk) {
-      this.recordLedger({
-        target: input.device,
-        verdict: "deny",
-        reason: "SSO finish proof failed",
-        detail: `provider=${tx.provider}${tx.subjectHash ? ` subject=h:${tx.subjectHash}` : ""}`,
-      });
+      this.refuse(tx.provider, "SSO finish proof failed");
       return connectJson({ error: "SSO proof verification failed" }, 401);
     }
 
     // Re-check live policy & policyDigest (TOCTOU guard, including synced updates from other nodes).
     const live = readVerifiedSsoConfig(this.opts.store, this.opts.vault, tx.provider);
     if (live.status !== "ok" || !live.enabled || !constantEqual(live.policyDigest, tx.policyDigest)) {
-      this.recordLedger({
-        target: tx.device,
-        verdict: "deny",
-        reason: "SSO policy changed or disabled before finish",
-        detail: `provider=${tx.provider}`,
-      });
+      this.refuse(tx.provider, "SSO policy changed or disabled before finish");
       return connectJson({ error: "SSO provider was disabled or updated; try signing in again" }, 403);
     }
 
