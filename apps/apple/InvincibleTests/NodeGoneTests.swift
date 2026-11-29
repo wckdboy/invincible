@@ -68,12 +68,12 @@ import Testing
     /// A delegate for a task that is never sent.
     private final class Unasked: NSObject, URLSessionDataDelegate {}
 
-    /// How many proofs held, counted on the proving thread.
-    private final class Proofs: @unchecked Sendable {
+    /// A counter read across threads (how many proofs held, how many requests finished).
+    private final class Counter: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
-        func add() { lock.withLock { count += 1 } }
-        var held: Int { lock.withLock { count } }
+        @discardableResult func add() -> Int { lock.withLock { count += 1; return count } }
+        var value: Int { lock.withLock { count } }
     }
 
     // The sixth check's L1 and its PoC (mac6-pocs/race): a proof that holds lets the session before it go, and a request
@@ -86,32 +86,37 @@ import Testing
         // (Nothing listens at port 9: each request is refused at once, so as many as can be are asked.)
         let client = NodeClient(origin: try #require(URL(string: "http://127.0.0.1:9")), signer: FakeSigner(key: P256.Signing.PrivateKey()), pin: pin)
         let end = Date.now.addingTimeInterval(8)
-        let proofs = Proofs()
+        let proofs = Counter()
+        let asked = Counter()
+        let finished = Counter()
         let proving = Thread {
+            defer { finished.add() }
             while Date.now < end {
                 autoreleasepool { pin.proved(at: pin.epoch) }
-                proofs.add()
+                let held = proofs.add()
+                // On the iPhone Simulator, an unpaced spin retires URLSessions faster than CFNetwork drains them, so
+                // the eight readers starve behind the invalidation backlog until after `end` (only 8 requests total).
+                // Keep proofs racing ahead of requests without outrunning the queue.
+                while Date.now < end && held > asked.value * 4 + 32 {
+                    Thread.sleep(forTimeInterval: 0.0005)
+                }
             }
         }
         proving.start()
-        let asked = await withTaskGroup(of: Int.self) { group in
+        await withTaskGroup(of: Void.self) { group in
             for _ in 0..<8 {
                 group.addTask {
-                    var asked = 0
                     while Date.now < end {
                         _ = try? await client.raw("/api/team")
-                        asked += 1
+                        asked.add()
                     }
-                    return asked
                 }
             }
-            var all = 0
-            for await each in group { all += each }
-            return all
         }
+        while finished.value == 0 { try? await Task.sleep(for: .milliseconds(5)) }
         // (And proofs held all the while: one that stopped early would let any request pass.)
-        #expect(asked > 100, "only \(asked) requests were asked")
-        #expect(proofs.held > 1_000, "only \(proofs.held) proofs held while \(asked) requests were asked")
+        #expect(asked.value > 100, "only \(asked.value) requests were asked")
+        #expect(proofs.value > 1_000, "only \(proofs.value) proofs held while \(asked.value) requests were asked")
     }
 
     // The seventh check's N1 and its PoC (mac7-pocs/cancel): a request cancelled while its body was still coming gave the
