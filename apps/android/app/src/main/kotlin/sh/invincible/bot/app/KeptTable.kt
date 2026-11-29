@@ -26,7 +26,7 @@ object KeptTable {
      * for a row) and no others: an agent's standing instructions, its working notes, the keys it may use, a task's whole
      * brief are not the team's. (An agent's repository names its tasks' project; when it was made places its row in the
      * list that is home until it has done anything; a task's start says how long it has been at work; a shipped task
-     * keeps its pull request's number.)
+     * keeps its pull request's number, and whether one was opened.)
      */
     private val FIELDS = mapOf(
         "agents" to setOf("id", "name", "role", "enabled", "dailyTurns", "turnsToday", "createdBy", "avatar", "workspace", "repository", "createdAt"),
@@ -84,13 +84,13 @@ object KeptTable {
         return Json.Obj(kept)
     }
 
-    /** An item with the fields it may keep (a task's changes: how many files, nothing of what they were; its pull request:
-     * its number, not where it is). */
+    /** An item with the fields it may keep (a task's changes: how many files, nothing of what they were; where it was
+     * shipped: its pull request's number and whether one was opened, not where it is, who sent it or its receipt). */
     private fun only(item: Json.Obj, allowed: Set<String>): Json.Obj = Json.Obj(
         item.fields.filterKeys { it in allowed }.mapValues { (key, value) ->
             when {
                 key == "changes" && value is Json.Obj -> Json.Obj(value.fields.filterKeys { it == "files" })
-                key == "shipped" && value is Json.Obj -> Json.Obj(value.fields.filterKeys { it == "pr" })
+                key == "shipped" && value is Json.Obj -> Json.Obj(value.fields.filterKeys { it == "pr" || it == "pull" })
                 else -> value
             }
         },

@@ -35,8 +35,10 @@ object Ship {
     /** A task's line for where its work went, and its address (null where it wasn't kept: KeptTable). */
     data class Line(val text: String, val url: String?)
 
-    /** Its pull request's line, once you shipped its work (null: not shipped from an app). */
-    fun line(shipped: TeamTask.Shipped?): Line? = shipped?.let { Line(it.pr?.let { n -> "Pull request #$n" } ?: "Its pull request", it.url) }
+    /** Where a task's work went, once a ship of it went (null: none did), as the PWA's shippedLine says it (the vectors'
+     * ship.marks): its pull request, or where none was named its branch, sent. */
+    fun line(shipped: TeamTask.Shipped?): Line? =
+        shipped?.let { Line(if (!it.pull) "Sent: its branch" else it.pr?.let { n -> "Pull request #$n" } ?: "Its pull request", it.url) }
 
     /** The tasks whose Ship it is under way on this phone, or was answered here (one for the app, AppModel.ships). */
     class Hold {

@@ -74,8 +74,12 @@ data class TeamTask(
     /** What it changed in its repository, where that was kept: how many files, and from which commit. */
     data class Changes(val files: Int, val base: String?)
 
-    /** Its pull request, once you shipped its work (its number: null where the forge gave none). */
-    data class Shipped(val url: String?, val pr: Int?)
+    /**
+     * Where its work went, once a ship of it went (core's TeamTaskShipped): its pull request's address and number (null
+     * where none was named), or where none was named its branch's address, [pull] false. A mark from before 29 November
+     * 2026 holds an address and a number alone: a pull request's. (Its address: null where it wasn't kept, KeptTable.)
+     */
+    data class Shipped(val url: String?, val pr: Int?, val pull: Boolean = true)
 
     /** The pull request whose failing checks it fixes. */
     data class Fix(val branch: String, val pr: Int?)
@@ -107,7 +111,7 @@ data class TeamTask(
                 changes = (j["changes"] as? Json.Obj)?.let { c -> c["files"].int?.let { Changes(it, c["base"].string) } },
                 givenBy = j["givenBy"].string,
                 proposedBy = j["proposedBy"].string,
-                shipped = (j["shipped"] as? Json.Obj)?.let { s -> Shipped(s["url"].string, s["pr"].int) },
+                shipped = (j["shipped"] as? Json.Obj)?.let { s -> Shipped(s["url"].string, s["pr"].int, s["pull"].bool ?: true) },
                 fix = (j["fix"] as? Json.Obj)?.let { f -> Fix(f["branch"].string ?: "", f["pr"].int) },
                 from = (j["from"] as? Json.Obj)?.let { f -> From(f["task"].string, f["step"].int ?: 0) },
                 outcome = j["outcome"].string,
@@ -423,7 +427,7 @@ object Work {
         if (task.status == "done") {
             val shipped = task.shipped
             val changes = task.changes
-            val detail = if (shipped != null) (if (shipped.pr != null && shipped.pr != 0) "PR #${shipped.pr}" else "shipped") else if (changes != null) "${changes.files} file${if (changes.files == 1) "" else "s"} kept" else ""
+            val detail = if (shipped != null) (if (!shipped.pull) "sent" else if (shipped.pr != null && shipped.pr != 0) "PR #${shipped.pr}" else "shipped") else if (changes != null) "${changes.files} file${if (changes.files == 1) "" else "s"} kept" else ""
             return endedRow(if (task.verified) AgentState.VERIFIED else AgentState.RESTING, detail)
         }
         val why = JsText.firstLine(task.error)

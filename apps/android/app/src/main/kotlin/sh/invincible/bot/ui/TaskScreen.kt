@@ -812,7 +812,7 @@ private fun Details(app: AppModel, task: TeamTask, name: String, proof: Steps.Pr
     val reviewer = mapOf("passed" to "passed it", "sent back" to "sent it back", "reading" to "is reading it", "waits" to "waits for the gates", "none" to "not reached")[proof.reviewer] ?: proof.reviewer
     val agent = table.snapshot?.agents?.firstOrNull { it.id == task.assignee }
     val shipWords = when {
-        task.shipped != null -> task.shipped.pr?.let { "Pull request #$it" } ?: "Shipped"
+        task.shipped != null -> if (!task.shipped.pull) "Sent: its branch" else task.shipped.pr?.let { "Pull request #$it" } ?: "Shipped"
         task.status == "done" && task.verified && task.changes != null && task.fix == null -> "Ready to ship"
         task.fix != null -> "Onto ${task.fix.branch} when verified"
         task.changes != null || agent?.repository != null -> "Ship it when verified"
