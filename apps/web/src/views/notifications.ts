@@ -4,7 +4,7 @@ import { type Ctx, errorMessage } from "../context.ts";
 import { activitiesLine, clockProblem, digestLine, isIos, keyBytes, lostLine, perDayProblem, PUSH_STATE_TEXT, type PushEnv, type PushState, pushState, pushSync, quietLine, reachCard, reachDismissed, sameKey, todayLine, toTakeDown, WHAT_IS_SENT } from "../lib/push.ts";
 import { relativeTime } from "../lib/time.ts";
 import { putReachAway, reachPutAway } from "../prefs.ts";
-import { busy, button, callout, list, listRow, note as noteLine, section, switchControl } from "../ui/controls.ts";
+import { busy, button, callout, list, listRow, note as noteLine, section, skeletonRows, switchControl } from "../ui/controls.ts";
 import { h, replace, type Scope } from "../ui/dom.ts";
 import { icon } from "../ui/icons.ts";
 
@@ -248,11 +248,13 @@ export function notificationsSection(ctx: Ctx, scope: Scope): HTMLElement | null
   // A device that can't read the mind couldn't open anything a notification points to.
   if (!ctx.can("mind:read")) return null;
   const maySet = ctx.can("brain:write");
-  // Drawn whole from the first frame, its controls off until the node has said how things stand (the node's defaults
-  // meanwhile): nothing under the section moves when it answers.
+  // Its head from the first frame; its cards whole once the node and this device have both said how things stand, in a
+  // placeholder's place (Settings' own group since 29 November 2026, nothing under it): drawn first with the node's
+  // defaults, their words re-wrapped when it answered and moved what followed them, 55 on a phone (the held measure).
   const deviceCard = h("div", { class: "card rows" });
   const nodeCards = h("div", { class: "stack" });
-  const el = section("Notifications", {}, deviceCard, nodeCards);
+  const waiting = skeletonRows(3);
+  const el = section("Notifications", {}, waiting);
   let view: NotifyView | null = null;
   let state: PushState = "off";
   /** What the last thing you did here came to, said under the switch. */
@@ -381,6 +383,7 @@ export function notificationsSection(ctx: Ctx, scope: Scope): HTMLElement | null
   const render = (): void => {
     renderDevice();
     renderNode();
+    if (waiting.isConnected) waiting.replaceWith(deviceCard, nodeCards);
   };
 
   async function refresh(): Promise<void> {
@@ -391,6 +394,7 @@ export function notificationsSection(ctx: Ctx, scope: Scope): HTMLElement | null
       // A node from before notifications: nothing to set here yet.
       if (isUnavailable(error)) {
         el.hidden = true;
+        waiting.remove();
         return;
       }
       say(`Couldn't read the notification settings: ${errorMessage(error)}`, true);
@@ -442,7 +446,6 @@ export function notificationsSection(ctx: Ctx, scope: Scope): HTMLElement | null
     if (!scope.disposed) render();
   }
 
-  render();
   void refresh();
   // Read again when the node says your notifications changed (a device turned on, one sent, your settings set elsewhere);
   // not under your hands while you edit here: then once you leave the section.
