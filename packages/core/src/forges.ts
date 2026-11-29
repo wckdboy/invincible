@@ -249,6 +249,23 @@ export function repositoryIdentity(remotes: readonly { name: string; url: string
   };
 }
 
+/**
+ * An environment as the apps show one (`GET /api/environments`): no entity of its own, but what the fleet records already.
+ * A full node (its name, and its system as its profile says it), or a VM on one: your agent's computer, an agent's VM.
+ */
+export interface EnvironmentView {
+  /** A node's id, or vm:<node>:<workspace>. */
+  id: string;
+  kind: "node" | "vm";
+  label: string;
+  /** The node it is, or is on. */
+  node: string;
+  os: string | null;
+  arch: string | null;
+  /** On the node that answered. */
+  here: boolean;
+}
+
 /** An environment: a node of the fleet by its id, or a VM on one (`vm:<node>:<workspace>`: your agent's computer, an agent's). */
 export const EnvironmentId = z.string().regex(/^(?:n_[A-Za-z0-9_-]{43}|vm:n_[A-Za-z0-9_-]{43}:[a-f0-9]{10})$/, "a node's id, or vm:<node>:<workspace>");
 

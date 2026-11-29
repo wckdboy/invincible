@@ -45,6 +45,10 @@ import {
   type ProjectView,
   type ProjectSetBody,
   projectView,
+  applyProjectInput,
+  definitionOf,
+  setOf,
+  type EnvironmentView,
   projectCheckout,
   type StoredStep,
   SyncRequest,
@@ -716,6 +720,29 @@ export function createApp(ctx: AppContext) {
       endpoint: d.profile?.endpoint ?? null,
       caps: d.id === ctx.identity.id ? (ctx.caps() as unknown as Record<string, unknown>) : (d.profile?.caps ?? null),
     }));
+  }
+
+  /**
+   * Where checkouts live and work runs (core's EnvironmentView): no entity of its own, but what the fleet records. Its
+   * full nodes, each with its system as its profile says it (this one's own, as it measured it), then the VMs on them:
+   * your agent's computer, and each agent's.
+   */
+  function environmentsView(): EnvironmentView[] {
+    const word = (value: unknown): string | null => (typeof value === "string" && value.length > 0 && value.length <= 40 ? value : null);
+    const nodes = ctx.store
+      .devices()
+      .filter((d) => d.kind === "node" && d.role === "full")
+      .map((d): EnvironmentView => {
+        const caps = d.id === ctx.identity.id ? (ctx.caps() as unknown as Record<string, unknown>) : (d.profile?.caps ?? {});
+        return { id: d.id, kind: "node", label: d.name, node: d.id, os: word(caps.os), arch: word(caps.arch), here: d.id === ctx.identity.id };
+      });
+    const vm = (at: { node: string; id: string }, label: string): EnvironmentView => ({ id: `vm:${at.node}:${at.id}`, kind: "vm", label, node: at.node, os: "linux", arch: null, here: at.node === ctx.identity.id });
+    const computer = ctx.team?.store.computer() ?? null;
+    const vms = [
+      ...(computer ? [vm(computer, "Your agent's computer")] : []),
+      ...(ctx.team?.store.agents() ?? []).flatMap((agent) => (agent.workspace ? [vm(agent.workspace, `${agent.name}'s VM`)] : [])),
+    ];
+    return [...nodes, ...vms];
   }
 
   function fleetView(): FleetView {
@@ -3639,6 +3666,7 @@ export function createApp(ctx: AppContext) {
     }),
     live: (_input, p, req) => liveStream(p, req),
     fleet: () => fleetView(),
+    environments: () => ({ environments: environmentsView() }),
     recall: (input) => ({ memories: ctx.store.recall(input.q, input.limit ?? 50) }),
     remember: (input, p) => {
       guardAgainstSecrets(input.text, ...(input.tags ?? []));
@@ -4116,15 +4144,15 @@ export function createApp(ctx: AppContext) {
     },
     projects: () => ({ projects: projectsView() }),
     setProject: (input) => {
-      guardAgainstSecrets(input.name, input.instructions ?? "", input.repo ?? "");
-      const existing = projectsView().find((x) => x.id === input.id);
-      const repo = input.repo === undefined ? existing?.repo : input.repo;
-      ctx.store.emit(ctx.identity, "project.set", {
-        id: input.id,
-        name: input.name,
-        instructions: input.instructions ?? existing?.instructions ?? "",
-        ...(repo ? { repo } : {}),
-      });
+      guardAgainstSecrets(input.name, input.instructions ?? "", input.repo ?? "", ...(input.remotes ?? []).map((remote: { url: string }) => remote.url));
+      // What you set, on what it was (core's applyProjectInput): its name, instructions and address in project.set, as an
+      // older node reads them; its remotes and defaults in project.defined beside it (T3 Code's structure).
+      const was = projectsView().find((x) => x.id === input.id) ?? null;
+      const next = applyProjectInput(was ? { set: setOf(was), definition: definitionOf(was) } : null, input, Date.now());
+      ctx.store.emit(ctx.identity, "project.set", next.set);
+      ctx.store.emit(ctx.identity, "project.defined", { id: input.id, definition: next.definition as unknown as Record<string, Json> });
+      // (Made again after it was removed: the checkouts its last life left say nothing of this one.)
+      if (!was) for (const old of ctx.store.projectCheckouts(input.id)) ctx.store.emit(ctx.identity, "project.checkout", { id: input.id, environment: old.environment, path: null });
       return { project: projectsView().find((x) => x.id === input.id)! };
     },
     // The Build view's git (project-git.ts), yours alone: each a fixed script in its computer, on the project's checkout.

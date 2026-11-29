@@ -914,6 +914,8 @@ export const routes = {
   projectCommit: { method: "POST", path: "/api/projects/commit", scope: "sandbox", input: ProjectCommitInput },
   /** Clone its repository into its checkout, the first time. */
   projectClone: { method: "POST", path: "/api/projects/clone", scope: "sandbox", input: ProjectGitInput },
+  /** Where checkouts live and work runs (forges.ts EnvironmentView): the fleet's full nodes, and the VMs on them. */
+  environments: { method: "GET", path: "/api/environments", scope: "mind:read", input: null },
   createInvite: {
     method: "POST",
     path: "/api/invites",

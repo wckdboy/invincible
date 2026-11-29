@@ -159,6 +159,20 @@ export function applyProjectInput(current: { set: ProjectSetBody; definition: Pr
   return { set: { id: input.id, name: input.name, instructions: input.instructions ?? current?.set.instructions ?? "", ...(repo ? { repo } : {}) }, definition };
 }
 
+/** What a project's view says of its definition: what setProject changes (its name and instructions are project.set's). */
+export const definitionOf = (view: ProjectView): ProjectDefinition => ({
+  remotes: view.remotes,
+  canonical: view.canonical,
+  mode: view.modeChosen ? view.mode : null,
+  model: view.model,
+  icon: view.icon,
+  pinnedAt: view.pinnedAt,
+  archivedAt: view.archivedAt,
+});
+
+/** What a project's view says of project.set. */
+export const setOf = (view: ProjectView): ProjectSetBody => ({ id: view.id, name: view.name, instructions: view.instructions, ...(view.repo ? { repo: view.repo } : {}) });
+
 /** Where a clone of it lives (project.checkout): an environment, and the path there. */
 export interface ProjectCheckoutView {
   environment: string;
