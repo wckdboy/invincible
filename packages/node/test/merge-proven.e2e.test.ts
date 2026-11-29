@@ -34,6 +34,8 @@ const onBranch = new Map<string, string[]>();
 const merged: { number: number; into: string; body: any }[] = [];
 let nextPull = 7;
 let made = 0;
+/** A read GitHub holds until the test lets it go (its path; once): to come between a call and what it waits on. */
+let hold: { path: string; reached: () => void; released: Promise<void> } | null = null;
 /** Each commit GitHub makes gets its own sha: 0x01ccc…, 0x02ccc…, … */
 const newCommit = () => `${(++made).toString(16).padStart(2, "0")}${"c".repeat(38)}`;
 const github = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -45,6 +47,12 @@ const github = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const nf = () => Response.json({ message: "Not Found" }, { status: 404 });
   if (!url.pathname.startsWith(at)) return nf();
   const path = url.pathname.slice(at.length);
+  if (hold && method === "GET" && url.pathname === hold.path) {
+    const held = hold;
+    hold = null;
+    held.reached();
+    await held.released;
+  }
   if (method === "GET" && path === "") return Response.json({ full_name: "amiriteorg/shipyard", private: false, fork: false, default_branch: "main", owner: { login: "amiriteorg", id: 600, type: "Organization" }, allow_merge_commit: false, allow_squash_merge: true, allow_rebase_merge: false });
   const ref = /^\/git\/ref\/heads\/(.+)$/.exec(path);
   if (method === "GET" && ref) {
@@ -274,4 +282,30 @@ test("N8: work whose gates failed is never shipped, though its work was kept", a
   expect(results.map((r) => [r.name, r.ok])).toEqual([["team_ship", false]]);
   expect(results[0]!.summary).toContain("only work that was verified, and kept, is shipped");
   expect(pulls.size).toBe(before);
+}, 30_000);
+
+// The lead's word, 29 November 2026: a second ship of the same task, from any path, gets the same 409 while one is in
+// flight. Your agent's own ship (team_ship) reads GitHub for its own approval before it is filed: your tap then, too.
+test("a tap on Ship it while your agent's own ship of the task is being filed (its approval reading GitHub) is refused, and the work goes once", async () => {
+  const work = ended("Units in flight", await keep("in flight", MAIN, { "src/flight.ts": "export const k = 1e3;\n" }), true);
+  const before = pulls.size;
+  let reached!: () => void;
+  const reading = new Promise<void>((resolve) => (reached = resolve));
+  let release!: () => void;
+  hold = { path: "/repos/amiriteorg/shipyard/git/ref/heads/main", reached, released: new Promise<void>((resolve) => (release = resolve)) };
+  script = [callTool("team_ship", { task: work }), say("Shipped.")];
+  const own = ask("Ship the units.");
+  try {
+    await reading;
+    // Your tap while its own approval reads where main stands: refused, as one under way is; nothing is filed or sent.
+    const tap = await request("shipTeamTask", { task: work });
+    expect(tap.status).toBe(409);
+    expect(((await tap.json()) as { error: string }).error).toContain("a ship of it is being sent already");
+  } finally {
+    hold = null;
+    release();
+  }
+  expect((await own).map((r) => [r.name, r.ok])).toEqual([["team_ship", true]]);
+  expect(pulls.size).toBe(before + 1);
+  expect((await api<TeamSnapshot>("team")).tasks.find((t) => t.id === work)!.shipped).toMatchObject({ pull: true, by: "primary" });
 }, 30_000);

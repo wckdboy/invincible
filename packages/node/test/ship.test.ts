@@ -575,6 +575,47 @@ describe("the gate, end to end", () => {
     expect((await send(home.adminToken(), "shipTeamTask", { task: work })).status).toBe(409);
   });
 
+  // The lead's word, 29 November 2026: from any path, a second ship of the same task gets the same 409 while one is in
+  // flight. An agent's own call, its own to approve, reads GitHub before it is filed: your tap then is refused.
+  test("an agent's own ship of a task, while its approval reads GitHub, refuses your tap; once it went, so is its own second", async () => {
+    const work = verified("Units in flight", await keep("flight units", [{ path: "src/flight.ts" }]));
+    const args = { ...ARGS, artifact: (await taskOf(work)).changes!.artifact, branch: taskBranch("Units in flight", work) };
+    const noa = { kind: "agent" as const, by: "team.0123456789.noa" };
+    const before = pulls();
+    let reached!: () => void;
+    const reading = new Promise<void>((resolve) => (reached = resolve));
+    let release!: () => void;
+    hold = { path: "/repos/amiriteorg/shipyard/git/ref/heads/main", reached, released: new Promise<void>((resolve) => (release = resolve)) };
+    const own = daemon.connectors.call({ connector: "github", tool: "ship", args, why: "its gates and its reviewer passed" }, noa);
+    try {
+      await reading;
+      hold = null;
+      const tap = await send(home.adminToken(), "shipTeamTask", { task: work });
+      expect(tap.status).toBe(409);
+      expect(tap.body.error).toContain("a ship of it is being sent already");
+    } finally {
+      hold = null;
+      release();
+    }
+    expect(await own).toMatchObject({ status: "done", own: expect.any(String) });
+    expect(pulls()).toBe(before + 1);
+    expect((await taskOf(work)).shipped).toMatchObject({ pull: true, by: "primary" });
+    // Its second, by its own call: refused as yours is, saying what went; nothing more is sent.
+    await expect(daemon.connectors.call({ connector: "github", tool: "ship", args, why: "again" }, noa)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("it was sent already") });
+    expect(pulls()).toBe(before + 1);
+  });
+
+  test("an agent's own ship of a task while a ship of it waits for your word in Needs you is refused, though it is its own to approve", async () => {
+    const work = verified("Units that wait twice", await keep("twice units", [{ path: "src/twice.ts" }]));
+    const args = { ...ARGS, artifact: (await taskOf(work)).changes!.artifact, branch: taskBranch("Units that wait twice", work) };
+    const asked = await send(armToken, "callConnector", { connector: "github", tool: "ship", args, why: "its gates passed" });
+    expect(asked.body).toMatchObject({ status: "asked" });
+    const before = pulls();
+    const own = daemon.connectors.call({ connector: "github", tool: "ship", args, why: "its gates and its reviewer passed" }, { kind: "agent", by: "team.0123456789.noa" });
+    await expect(own).rejects.toMatchObject({ status: 409, message: expect.stringContaining(`waits for your word in Needs you already (action ${asked.body.action})`) });
+    expect(pulls()).toBe(before);
+  });
+
   test("a mark kept before 29 November 2026 (its address and number alone) is read as it was kept, and a ship is refused by it", async () => {
     const work = verified("Units shipped long ago", await keep("old units", [{ path: "src/old.ts" }]));
     const team = new TeamStore(join(home.dir, "team.db"));
