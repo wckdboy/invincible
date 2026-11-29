@@ -61,6 +61,7 @@ import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
 import sh.invincible.bot.core.Receipts
 import sh.invincible.bot.core.Roster
+import sh.invincible.bot.core.SignInAsk
 import sh.invincible.bot.core.Work
 import sh.invincible.bot.core.get
 import sh.invincible.bot.core.long
@@ -100,6 +101,8 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
     val scope = rememberCoroutineScope()
     var said by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // (What this phone may do on its node: a signed-in device's ask is this phone's to approve only if it holds it all.)
+    val holds by app.scopes.collectAsState()
     var sheet by remember { mutableStateOf<Pair<String, @Composable () -> Unit>?>(null) }
     var confirming by remember { mutableStateOf<Json?>(null) }
     // A loop a webhook wakes, just added: its secret, said this once.
@@ -170,7 +173,16 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
     for (a in waiting.filter { (it["id"].string ?: "") !in shown }) decisions += approval(a, null)
     for (p in inbox.pairings) {
         val name = p["name"].string ?: "A device"
-        val compare = { sheet = "$name asks to join" to @Composable { Pairing(p) { approve -> act("p:${p["device"].string}") { app.answerPairing(p["invite"].string!!, p["device"].string!!, approve) }; sheet = null } } }
+        val answer = { approve: Boolean -> act("p:${p["device"].string}") { app.answerPairing(p["invite"].string!!, p["device"].string!!, approve) }; sheet = null }
+        // A device in the fleet already, by signing in (Easy Connect), asking for what a sign-in never grants by itself: said
+        // as such, never "asks to join"; Approve only where this phone holds every scope it asks for (the node's rule).
+        val w = SignInAsk.of(p)
+        if (w != null) {
+            val open = { sheet = w.heading to @Composable { SignedInAsk(p, w, SignInAsk.approvable(w.scopes, holds), answer) } }
+            decisions += Decision("p:${p["invite"].string}:${p["device"].string}", Lead.Icon(ShieldIcon), w.caption, w.title, answer = Answer("Compare…", onClick = open), rest = emptyList(), open = open)
+            continue
+        }
+        val compare = { sheet = "$name asks to join" to @Composable { Pairing(p, answer) } }
         decisions += Decision("p:${p["invite"].string}:${p["device"].string}", Lead.Icon(PlusIcon), if (p["kind"].string == "node") "A machine asks to join" else "A device asks to join", name, answer = Answer("Compare…", onClick = compare), rest = emptyList(), open = compare)
     }
     for (k in inbox.keys) {

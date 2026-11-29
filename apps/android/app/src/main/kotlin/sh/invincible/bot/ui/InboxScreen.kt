@@ -45,6 +45,7 @@ import sh.invincible.bot.app.Table
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.Loops
 import sh.invincible.bot.core.Roster
+import sh.invincible.bot.core.SignInAsk
 import sh.invincible.bot.core.bool
 import sh.invincible.bot.core.double
 import sh.invincible.bot.core.get
@@ -145,6 +146,28 @@ internal fun Pairing(p: Json, answer: (Boolean) -> Unit) {
         Text("Approve only if this is the code that device shows.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (p["conflict"].bool == true) Text("Two devices asked with one invite: approving either is refused.", color = LocalBrand.current.failed)
         Decision(no = "Decline", yes = "Approve", onNo = { answer(false) }, onYes = { answer(true) })
+    }
+}
+
+/** A signed-in device's ask (SignInAsk): what approving gives it, in the web's words, and its code to compare. Approve only
+ * where this phone holds every scope it asks for ([may]); Decline always (the node said no to a device that may not). */
+@Composable
+internal fun SignedInAsk(p: Json, w: SignInAsk.Words, may: Boolean, answer: (Boolean) -> Unit) {
+    val name = p["name"].string ?: "A device"
+    // (Its heading, w.heading, is the sheet's title.)
+    Panel {
+        Text(w.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
+            Text("Its code", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(p["sas"].string ?: "", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.headlineSmallEmphasized)
+        }
+        if (may) {
+            Text("Approve only if $name shows exactly this code.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Decision(no = "Decline", yes = "Approve", onNo = { answer(false) }, onYes = { answer(true) })
+        } else {
+            Text("Only a device that may do all of this can approve it, and this phone can't: approve it on one that can.", style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { answer(false) }) { Text("Decline") }
+        }
     }
 }
 
