@@ -561,6 +561,9 @@ struct WebGo: Equatable {
             var whole = Data()
             do {
                 for try await part in relayed.parts { whole.append(part) }
+            } catch is CancellationError {
+                // (Cancelled mid-body: the page is told it was aborted, as before its head came, and never given half.)
+                return (["aborted": true], nil)
             } catch {
                 return (["network": error.localizedDescription], nil)
             }

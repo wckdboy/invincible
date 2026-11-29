@@ -429,10 +429,11 @@ struct NodeClient: Sendable {
         } else {
             task = try pin.task(for: request, delegate: relay)
         }
-        let parts = AsyncThrowingStream<Data, any Error> { continuation in
+        let stream = AsyncThrowingStream<Data, any Error> { continuation in
             relay.parts = continuation
             continuation.onTermination = { _ in task.cancel() }
         }
+        let parts = Parts(stream: stream, whole: { relay.whole })
         task.resume()
         own?.finishTasksAndInvalidate()
         do {
@@ -452,8 +453,8 @@ struct NodeClient: Sendable {
     struct Relayed: Sendable {
         let status: Int
         let headers: [String: String]
-        /// Its body, in parts as they come.
-        let parts: AsyncThrowingStream<Data, any Error>
+        /// Its body, in parts as they come: stopped before its end, it throws (Parts).
+        let parts: Parts
     }
 
     /// `request` sent, its answer's body whole: on `session` (a proof's own), else on this pairing's connections, its task
@@ -480,13 +481,14 @@ struct NodeClient: Sendable {
 
     /// `request` on this pairing's connections, as it is answered: its head, and its body in parts as they come; ending the
     /// parts' stream (its reader gone) ends the request. Its task is made by the pin, under its lock (NodePin.task).
-    private func exchange(_ request: URLRequest) async throws -> (response: HTTPURLResponse, parts: AsyncThrowingStream<Data, any Error>) {
+    private func exchange(_ request: URLRequest) async throws -> (response: HTTPURLResponse, parts: Parts) {
         let delegate = RelayTask()
         let task = try pin.task(for: request, delegate: delegate)
-        let parts = AsyncThrowingStream<Data, any Error> { continuation in
+        let stream = AsyncThrowingStream<Data, any Error> { continuation in
             delegate.parts = continuation
             continuation.onTermination = { _ in task.cancel() }
         }
+        let parts = Parts(stream: stream, whole: { delegate.whole })
         task.resume()
         do {
             let response = try await withTaskCancellationHandler { try await delegate.head() } onCancel: { task.cancel() }
@@ -498,7 +500,7 @@ struct NodeClient: Sendable {
     }
 
     /// What an answer that refused said: its first 64 KiB, as much as came.
-    private static func said(_ parts: AsyncThrowingStream<Data, any Error>) async -> Data {
+    private static func said(_ parts: Parts) async -> Data {
         var said = Data()
         do {
             for try await part in parts where said.count < 65_536 { said.append(part) }
@@ -575,13 +577,43 @@ struct NodeClient: Sendable {
     }
 }
 
+/// A request's body in parts as they come (its task's RelayTask). It ends as if whole only where the answer did; stopped any
+/// other way (its reader cancelled, its task gone) it throws, CancellationError or why, never ends early as a whole answer:
+/// a picture whose view went away mid-body was otherwise kept as its first half, and a cancelled read of your chats said as
+/// one the app couldn't read (the Mac shell's seventh check, N1).
+struct Parts: AsyncSequence, Sendable {
+    typealias Element = Data
+    fileprivate let stream: AsyncThrowingStream<Data, any Error>
+    /// Whether the answer came to its own end.
+    fileprivate let whole: @Sendable () -> Bool
+
+    struct AsyncIterator: AsyncIteratorProtocol {
+        fileprivate var parts: AsyncThrowingStream<Data, any Error>.AsyncIterator
+        fileprivate let whole: @Sendable () -> Bool
+
+        mutating func next() async throws -> Data? {
+            if let part = try await parts.next() { return part }
+            guard whole() else {
+                throw Task.isCancelled ? CancellationError() : NodeError(status: 0, message: "The node's answer stopped before its end.", unreachable: true)
+            }
+            return nil
+        }
+    }
+
+    func makeAsyncIterator() -> AsyncIterator { AsyncIterator(parts: stream.makeAsyncIterator(), whole: whole) }
+}
+
 /// One request the app relays for its window's page: its answer's head once it comes, then its body's parts as they come
 /// (a delegate of its own, so each part is handed on as the network brings it), and never a redirect.
 private final class RelayTask: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var answered: Result<HTTPURLResponse, any Error>?
     private var waiting: CheckedContinuation<HTTPURLResponse, any Error>?
+    private var ended = false
     var parts: AsyncThrowingStream<Data, any Error>.Continuation?
+
+    /// Whether the answer came to its own end: its task completed with no error (Parts ends as if whole there alone).
+    var whole: Bool { lock.withLock { ended } }
 
     /// The answer's head, once it comes (or why none will).
     func head() async throws -> HTTPURLResponse {
@@ -616,7 +648,12 @@ private final class RelayTask: NSObject, URLSessionDataDelegate, @unchecked Send
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         settle(.failure(error ?? URLError(.badServerResponse)))
-        if let error { parts?.finish(throwing: error) } else { parts?.finish() }
+        if let error {
+            parts?.finish(throwing: error)
+        } else {
+            lock.withLock { ended = true }
+            parts?.finish()
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {

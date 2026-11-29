@@ -114,6 +114,46 @@ import Testing
         #expect(proofs.held > 1_000, "only \(proofs.held) proofs held while \(asked) requests were asked")
     }
 
+    // The seventh check's N1 and its PoC (mac7-pocs/cancel): a request cancelled while its body was still coming gave the
+    // bytes so far as the whole answer, with no error, since a cancelled `for try await` just ends; a picture whose view
+    // went away was then kept as its first half until the app quit. Cancelled once its head and half its body are in, each
+    // way of asking throws CancellationError, the page's relay too, and a picture's look keeps nothing.
+    @Test func aRequestCancelledMidBodyThrowsAndKeepsNothing() async throws {
+        let server = try await HalfAnswer()
+        defer { server.stop() }
+        let client = NodeClient(origin: try #require(URL(string: "http://127.0.0.1:\(server.port)")), signer: FakeSigner(key: P256.Signing.PrivateKey()), pin: NodePin("n", proven: true))
+        struct Asked: Encodable { let id: String }
+        let ways: [(String, @Sendable () async throws -> Void)] = [
+            ("raw", { _ = try await client.raw("/api/uploads/get") }),
+            ("bytes", { _ = try await client.bytes("/api/uploads/get", Asked(id: "half")) }),
+            ("get", { let _: [String: Int] = try await client.get("/api/team") }),
+            ("relay", { _ = try await Self.whole(try await client.relay("GET", "/api/uploads/get", body: nil)) }),
+        ]
+        for (way, asking) in ways {
+            let before = server.halves()
+            let asked = Task { try await asking() }
+            try await Self.halfIsIn(server, after: before)
+            asked.cancel()
+            await #expect(throws: CancellationError.self, "\(way) cancelled mid-body") { try await asked.value }
+        }
+        // A picture's look, asked and cancelled so, keeps nothing: it is asked again when the picture is shown again.
+        let looks = AttachmentLooks()
+        let picture = AttachmentRef(id: "half", name: "half.png", type: "image/png", bytes: HalfAnswer.length)
+        let before = server.halves()
+        let loading = Task { await looks.load(picture, with: client) }
+        try await Self.halfIsIn(server, after: before)
+        loading.cancel()
+        await loading.value
+        #expect(looks.data(picture.id) == nil, "a picture cancelled mid-body was kept as \(looks.data(picture.id)?.count ?? 0) bytes")
+    }
+
+    /// Once the server has sent half a body since `before`, and a moment more for it to be read.
+    private static func halfIsIn(_ server: HalfAnswer, after before: Int) async throws {
+        for _ in 0..<500 where server.halves() == before { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(server.halves() > before, "the half body was never sent")
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
     /// A relayed answer's body, whole.
     private static func whole(_ relayed: NodeClient.Relayed) async throws -> Data {
         var data = Data()
@@ -222,6 +262,75 @@ final class Squatter: @unchecked Sendable {
             }
             if complete || error != nil { return connection.cancel() }
             self.read(connection, had: buffer)
+        }
+    }
+}
+
+/// A node that answers 200, says its body is `length` bytes, sends half of it, and then holds the connection (the seventh
+/// check's PoC, mac7-pocs/cancel/slow.ts: a picture on a slow link).
+final class HalfAnswer: @unchecked Sendable {
+    static let length = 200_000
+    let port: UInt16
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "sh.invincible.bot.tests.half-answer")
+    private let lock = NSLock()
+    private var sent = 0
+    private var connections: [NWConnection] = []
+    private final class Box: @unchecked Sendable { weak var server: HalfAnswer? }
+
+    init() async throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try NWListener(using: parameters)
+        let box = Box()
+        listener.newConnectionHandler = { connection in box.server?.serve(connection) }
+        let queue = self.queue
+        port = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt16, any Error>) in
+            let once = NSLock()
+            nonisolated(unsafe) var done = false
+            listener.stateUpdateHandler = { state in
+                let answer: Result<UInt16, any Error>
+                switch state {
+                case .ready: answer = .success(listener.port?.rawValue ?? 0)
+                case .failed(let error): answer = .failure(error)
+                default: return
+                }
+                if once.withLock({ defer { done = true }; return !done }) { continuation.resume(with: answer) }
+            }
+            listener.start(queue: queue)
+        }
+        self.listener = listener
+        box.server = self
+    }
+
+    /// How many half bodies it has sent.
+    func halves() -> Int { lock.withLock { sent } }
+
+    func stop() {
+        listener.cancel()
+        for connection in lock.withLock({ connections }) { connection.cancel() }
+    }
+
+    private func serve(_ connection: NWConnection) {
+        lock.withLock { connections.append(connection) }
+        connection.start(queue: queue)
+        read(connection, had: Data())
+    }
+
+    /// The request's head, then the answer's head and half its body; the rest never comes.
+    private func read(_ connection: NWConnection, had: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, complete, error in
+            guard let self else { return connection.cancel() }
+            var buffer = had
+            if let data { buffer.append(data) }
+            guard buffer.range(of: Data("\r\n\r\n".utf8)) != nil else {
+                if complete || error != nil { return connection.cancel() }
+                return self.read(connection, had: buffer)
+            }
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ncontent-length: \(Self.length)\r\n\r\n"
+            connection.send(content: Data(head.utf8) + Data(count: Self.length / 2), completion: .contentProcessed { [weak self] _ in
+                self?.lock.withLock { self?.sent += 1 }
+            })
         }
     }
 }

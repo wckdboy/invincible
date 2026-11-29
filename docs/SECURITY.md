@@ -296,13 +296,16 @@ The review also confirmed what held up:
       goes over a session of its own, let go once it is answered (the fifth check's P1: one the probe made had carried
       every signed request after the proof to a squatter). What was under way ends on the connections it had, and a
       connection made before the proof, whatever it reached, carries nothing after it. A proof asked before the node was
-      seen gone counts for nothing. Once a proof holds, the stream is opened again, after it. Each request's task is made
-      under the pin's lock, so a proof that lets a session go never meets a request about to use it (one made on a
-      session let go aborted the app: the sixth check's L1). What remains: a node gone between a proof and the app's
-      seeing it leaves its port to whatever takes it meanwhile, which then answers what the app asks, signed for the node
-      and of no use at any other. Its stream's end shows the node gone, three beats at most; but the stream reopened after
-      a proof proves nothing itself, so if what took the port answers the stream too (a hello, then beats), the node is
-      not seen gone until the next proof: a pull to refresh, Try Again, a page opened (the sixth check's L3).
+      seen gone counts for nothing. Once a proof holds, the stream is opened again, after it. Each request's task is
+      made under the pin's lock, so a proof that lets a session go never meets a request about to use it (one made on a
+      session let go aborted the app: the sixth check's L1). A request stopped before its answer's end, its reader
+      cancelled or its connection gone, ends in an error, never as half an answer taken for whole (the seventh check's
+      N1: a picture whose view went away mid-body was kept as its first half). What remains: a node gone between a proof
+      and the app's seeing it leaves its port to whatever takes it meanwhile, which then answers what the app asks,
+      signed for the node and of no use at any other. Its stream's end shows the node gone, three beats at most; but the
+      stream reopened after a proof proves nothing itself, so if what took the port answers the stream too (a hello,
+      then beats), the node is not seen gone until the next proof: a pull to refresh, Try Again, a page opened (the
+      sixth check's L3).
     - **This Mac's own node at 127.0.0.1.** Paired at http://localhost, `localhost.` or [::1] (an invite link made at
       localhost carries its address), the app speaks to the node at 127.0.0.1, which the node holds, from the pairing on,
       and a pairing kept from before is read so (`Joining.canonical`): its own requests (the menu bar's, a notification's),
