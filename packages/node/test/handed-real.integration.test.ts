@@ -9,6 +9,7 @@ import { DEFAULT_IMAGE, type DockerRunner, KATA_RUNTIME, LABEL } from "@invincib
 import type { Measure } from "../src/compute/service.ts";
 import { HAVE_QAMP, type Pair, sandboxCaps, startPair, until } from "./fabric-pair.ts";
 import { spawnText } from "../../../bench/spawned.ts";
+import { dockerCalls, placer } from "./docker-calls.ts";
 
 /*
  * Another node's task, end to end on real VMs: two nodes over real Q-AMP sidecars (fabric-pair.ts), alpha handing a task
@@ -108,6 +109,26 @@ kind=\${args[0]}
   *gate-faker*|*PROFILE*|*zz-work*) kind=work;; *"test -f result-real.txt"*) kind=gate;; *"> result-real.txt"*) kind=work;;
 esac
 printf '%s %s %s (+%s ms here)\\n' "$asked" "$kind" "$(printf '%q ' "\${args[@]:0:12}" | cut -c1-300)" "$(( $(date +%s%3N) - asked ))" >> "$LOG"
+# (And in a file of its own, for where it ran: its container, an exec's first word after its options or a run's --name,
+# and for one it makes, its labels. The test places each call by those labels: docker-calls.ts.)
+target=-; labels=-
+case \${args[0]} in
+  exec)
+    skip=0
+    for a in "\${args[@]:1}"; do
+      if [ $skip = 1 ]; then skip=0; continue; fi
+      case $a in -e|--env|--env-file|-u|--user|-w|--workdir|--detach-keys) skip=1;; -*) ;; *) target=$a; break;; esac
+    done;;
+  run)
+    got=(); next=
+    for a in "\${args[@]:1}"; do
+      if [ "$next" = name ]; then target=$a; next=; continue; fi
+      if [ "$next" = label ]; then got+=("$a"); next=; continue; fi
+      case $a in --name) next=name;; --name=*) target=\${a#--name=};; --label|-l) next=label;; --label=*) got+=("\${a#--label=}");; esac
+    done
+    [ \${#got[@]} -gt 0 ] && labels=$(IFS=,; printf '%s' "\${got[*]}");;
+esac
+printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$asked" "$kind" "$target" "$labels" "$(printf '%q ' "\${args[@]:0:12}" | cut -c1-300)" >> "$LOG.calls"
 case \${args[0]} in
   ps|inspect) set -o pipefail; "$REAL" "\${args[@]}" | sed "s/\${PREFIX}sbx-/invincible-sbx-/g"; exit $?;;
   volume) case \${args[1]} in ls|inspect) set -o pipefail; "$REAL" "\${args[@]}" | sed "s/\${PREFIX}sbx-/invincible-sbx-/g"; exit $?;; esac;;
@@ -637,14 +658,19 @@ for (const runtime of ["kata", "runc"] as const) {
       expect(workIn.length).toBeGreaterThan(0);
       expect(workIn.every((line) => !line.includes(herVm))).toBe(true);
       expect((await docker("ps", "-a", "--filter", `label=${LABEL}.node=${pair.b.identity.id}`, "--filter", `label=${LABEL}.task`, "--format", "{{.Names}}")).stdout.trim()).toBe("");
-      // Where each ran: the task's VM, and each round's VM (the eleventh review's ruling), by the names Docker was asked.
-      const named = (line: string) => new RegExp(`${PREFIX}sbx-[0-9a-f]+`).exec(line)?.[0] ?? "";
-      const taskName = named(taskVm!.line);
-      const roundNames = new Set(calls.filter((c) => c.kind === "run-gate" && c.at >= handedAt).map((c) => named(c.line)));
-      const placed = (kinds: string[]) => [...new Set(calls.filter((c) => c.at >= handedAt && kinds.includes(c.kind)).map((c) => (named(c.line) === taskName ? "task's" : roundNames.has(named(c.line)) ? "round's" : "other")))];
-      console.log(`  rounds: ${roundNames.size}; its gates, copies and sweeps ran in: ${placed(["gate", "copy", "sweep"]).join(", ") || "none"}; its work in: ${placed(["work"]).join(", ")}`);
+      // Where each ran (the eleventh review's ruling): its task's own VM, a round of its, or another's, by the labels Docker
+      // gave its container as it was made (docker-calls.ts), never by whether its making was logged in its window.
+      const made = dockerCalls(readFileSync(`${log}.calls`, "utf8"));
+      const place = placer(made, { task: done.task ?? "", her: herVm, label: LABEL });
+      const mine = made.filter((c) => c.at >= handedAt);
+      const placed = (kinds: string[]) => [...new Set(mine.filter((c) => kinds.includes(c.kind)).map(place))];
+      const rounds = new Set(mine.filter((c) => c.kind === "run-gate" && place(c) === "round's").map((c) => c.target));
+      console.log(`  rounds: ${rounds.size}; its gates, copies and sweeps ran in: ${placed(["gate", "copy", "sweep"]).join(", ") || "none"}; its work in: ${placed(["work"]).join(", ")}`);
       const placement = () => {
-        expect(roundNames.size).toBeGreaterThan(0);
+        // (Every call placed elsewhere, printed: what ran where, and when.)
+        const astray = mine.filter((c) => (["gate", "copy", "sweep", "count", "store"].includes(c.kind) && place(c) !== "round's") || (["work", "pack", "tar"].includes(c.kind) && place(c) !== "task's"));
+        if (astray.length) console.log(`  placed elsewhere:\n${astray.map((c) => `    ${String(c.at - handedAt).padStart(6)} ms  ${place(c).padEnd(7)}  ${c.line.split("\t").slice(1).join("  ")}`).join("\n")}`);
+        expect(rounds.size).toBeGreaterThan(0);
         expect(placed(["gate", "copy", "sweep", "count", "store"])).toEqual(["round's"]);
         expect(placed(["work", "pack", "tar"]).filter((p) => p !== "task's")).toEqual([]);
       };
@@ -670,9 +696,14 @@ for (const runtime of ["kata", "runc"] as const) {
         const [at, kind] = line.split(" ");
         return { at: Number(at), kind: kind!, line };
       }).filter((c) => c.at >= givenAt);
-      const named = (line: string) => new RegExp(`${PREFIX}sbx-[0-9a-f]+`).exec(line)?.[0] ?? "";
-      const roundNames = new Set(calls.filter((c) => c.kind === "run-gate").map((c) => named(c.line)));
-      const placed = (kinds: string[]) => [...new Set(calls.filter((c) => kinds.includes(c.kind)).map((c) => (named(c.line) === herVm ? "hers" : roundNames.has(named(c.line)) ? "round's" : "other")))];
+      // Where each ran: her VM, a round of this task's, or another's, by the labels Docker gave its container as it was made
+      // (docker-calls.ts), never by whether its making was logged in its window: Ultra refused main 6263884a on a placement
+      // read that way, which said "other" and couldn't say which call it was.
+      const made = dockerCalls(readFileSync(`${log}.calls`, "utf8"));
+      const place = placer(made, { task: task.id, her: herVm, label: LABEL });
+      const mine = made.filter((c) => c.at >= givenAt);
+      const placed = (kinds: string[]) => [...new Set(mine.filter((c) => kinds.includes(c.kind)).map(place))];
+      const roundNames = new Set(mine.filter((c) => c.kind === "run-gate" && place(c) === "round's").map((c) => c.target));
       const first = (kind: string) => calls.find((c) => c.kind === kind)?.at;
       const last = (kind: string) => calls.filter((c) => c.kind === kind).at(-1)?.at;
       const timeline: [string, number | undefined][] = [
@@ -698,6 +729,9 @@ for (const runtime of ["kata", "runc"] as const) {
       expect(calls.filter((c) => c.kind === "run-task")).toEqual([]);
       expect((await docker("ps", "-a", "--filter", `label=${LABEL}.node=${pair.b.identity.id}`, "--filter", `label=${LABEL}.gate=1`, "--format", "{{.Names}}")).stdout.trim()).toBe("");
       const placement = () => {
+        // (Every call placed elsewhere, printed: what ran where, and when.)
+        const astray = mine.filter((c) => (["gate", "copy", "sweep", "count", "store"].includes(c.kind) && place(c) !== "round's") || (c.kind === "work" && place(c) !== "hers"));
+        if (astray.length) console.log(`  placed elsewhere:\n${astray.map((c) => `    ${String(c.at - givenAt).padStart(6)} ms  ${place(c).padEnd(7)}  ${c.line.split("\t").slice(1).join("  ")}`).join("\n")}`);
         expect(roundNames.size).toBeGreaterThan(0);
         expect(placed(["gate", "copy", "sweep", "count", "store"])).toEqual(["round's"]);
         expect(placed(["work"])).toEqual(["hers"]);
