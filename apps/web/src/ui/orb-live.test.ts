@@ -144,8 +144,8 @@ describe("your agent's mark", () => {
     expect(drawn.attrs.class).toBe("guardian-mark gm-pearl agent-glass gl-pool orb orb-mark");
     expect(drawn.attrs.style).toContain(`--ga:light-dark(${GLASS_PEARL.light.a}, ${GLASS_PEARL.dark.a});--gb:light-dark(${GLASS_PEARL.light.b}, ${GLASS_PEARL.dark.b})`);
     const uses = drawn.children[0]!.children;
-    // (Its blur of the face alone; the face in its finished form, its edge and depth behind it: GLASS_FINISH.)
-    expect(uses.map((use) => [use.attrs.href, use.attrs.fill, use.attrs.filter])).toEqual([["#gs-ibeam", "url(#gp-pearl)", "url(#gl-blur)"], ["#gf-ibeam", "url(#gp-pearl)", undefined]]);
+    // (As before the finish: your agent's mark takes none. Its blur and its face, both the plain I-beam.)
+    expect(uses.map((use) => [use.attrs.href, use.attrs.fill, use.attrs.filter])).toEqual([["#gs-ibeam", "url(#gp-pearl)", "url(#gl-blur)"], ["#gs-ibeam", "url(#gp-pearl)", undefined]]);
     expect((orb({ size: 20 }) as unknown as Node_).attrs.class).toBe("guardian-mark gm-pearl agent-glass orb orb-mark");
     // No tile behind it on any page (the owner's word, 27 November 2026), and no shadow under it: core's pearl is inked on a
     // light page (its light stops), so it reads on paper as it is.

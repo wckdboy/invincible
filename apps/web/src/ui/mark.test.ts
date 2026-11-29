@@ -90,8 +90,7 @@ describe("the page's sprite", () => {
       expect(depth!.attrs.style).toBe(edge!.attrs.style!.replaceAll("--gl-edge", "--gl-depth"));
       expect(face!.attrs.style).toBeUndefined();
     }
-    expect(byId("gf-ibeam").children).toHaveLength(3);
-    for (const id of [...GLASS_RAMPS.map((_, n) => String(n)), "pearl"]) {
+    for (const id of GLASS_RAMPS.map((_, n) => String(n))) {
       const layers = byId(`gp-${id}`).children.map((rect) => rect.attrs.fill);
       expect(layers).toEqual(["gl", "gc", "gw", "gd", "gn"].map((layer) => `url(#${layer}-${id})`));
       const sheen = byId(`gn-${id}`);
@@ -112,10 +111,23 @@ describe("the page's sprite", () => {
     expect(uses(28)).toEqual([`#gf-${n}`]);
     // The blur is of the face alone: its edge and depth are the glass's, not its glow's.
     expect(uses(GLASS_GLOW.blur.minSize)).toEqual([`#gs-${n}`, `#gf-${n}`]);
-    const pearl = (size: number) => ((guardianMark({ size, style: "pearl" }) as unknown as { children: { children: { attrs: Record<string, string> }[] }[] }).children[0]!.children.map((use) => use.attrs.href));
-    expect(pearl(16)).toEqual(["#gs-ibeam-s"]);
-    expect(pearl(28)).toEqual(["#gf-ibeam"]);
-    expect(pearl(48)).toEqual(["#gs-ibeam", "#gf-ibeam"]);
+  });
+
+  test("your agent's mark takes no finish (the owner's word: no shadow under it): its pearl is the I-beam alone, flat, in the paint it had, on every page", () => {
+    const drawn = (size: number) => (guardianMark({ size, style: "pearl" }) as unknown as { children: { children: { attrs: Record<string, string> }[] }[] }).children[0]!.children.map((use) => [use.attrs.href, use.attrs.fill, use.attrs.filter ?? null]);
+    // As before the finish: its plain I-beam at every size, its blurred copy from 40 px, painted in pearl.
+    expect(drawn(16)).toEqual([["#gs-ibeam-s", "url(#gp-pearl)", null]]);
+    expect(drawn(GLASS_FINISH.minSize)).toEqual([["#gs-ibeam", "url(#gp-pearl)", null]]);
+    expect(drawn(28)).toEqual([["#gs-ibeam", "url(#gp-pearl)", null]]);
+    expect(drawn(48)).toEqual([["#gs-ibeam", "url(#gp-pearl)", "url(#gl-blur)"], ["#gs-ibeam", "url(#gp-pearl)", null]]);
+    // The sprite holds no finished I-beam, and the pearl's paint is its four layers alone: no sheen across it.
+    const defs = body[0]!.children[0]!;
+    const byId = (id: string) => defs.children.find((el) => el.attrs.id === id);
+    expect(byId("gf-ibeam")).toBeUndefined();
+    expect(byId("gn-pearl")).toBeUndefined();
+    expect(byId("gp-pearl")!.children.map((rect) => rect.attrs.fill)).toEqual(["gl", "gc", "gw", "gd"].map((layer) => `url(#${layer}-pearl)`));
+    // Nor an edge or a depth for it in the stylesheet.
+    expect(GLASS_CSS).not.toContain(".gm-pearl {");
   });
 
   test("working, needs you and failed are their own; idle, queued, paused and done are idle (the word says which)", () => {
@@ -155,8 +167,6 @@ describe("its stylesheet", () => {
       const f = glassFinish(ramp);
       expect(GLASS_CSS).toContain(`.agent-glass[data-ramp="${ramp.id}"] { --gl-edge: light-dark(${hex(f.edge.color.light, f.edge.opacity.light)}, ${hex(f.edge.color.dark, f.edge.opacity.dark)}); --gl-depth: light-dark(${hex(f.depth.color.light, f.depth.opacity.light)}, ${hex(f.depth.color.dark, f.depth.opacity.dark)}); }`);
     }
-    const pearl = glassFinish(GLASS_PEARL);
-    expect(GLASS_CSS).toContain(`.gm-pearl { --gl-edge: light-dark(${hex(pearl.edge.color.light, pearl.edge.opacity.light)}, ${hex(pearl.edge.color.dark, pearl.edge.opacity.dark)}); --gl-depth: light-dark(${hex(pearl.depth.color.light, pearl.depth.opacity.light)}, ${hex(pearl.depth.color.dark, pearl.depth.opacity.dark)}); }`);
     // Still: nothing of it moves (the stylesheet's animations are its breaths and its nudge, as before).
     expect(GLASS_CSS.match(/animation:/g)).toHaveLength(7);
   });

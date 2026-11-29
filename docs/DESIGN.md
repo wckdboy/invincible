@@ -62,7 +62,8 @@ every size. Nothing of it moves. The web draws it once a page, in the sprite: ea
 edge and depth, their colours `--gl-edge` and `--gl-depth`, named once in the stylesheet by the face's ramp), and the
 sheen as each paint's fifth layer; a face is one `<use>` of it as before (its blur, from 40 px, is of the face alone),
 so fifty faces still cost fifty uses. The site's SVG carries the same. **For the natives** (the vectors'
-`glass.finish`: the constants, then each ramp's `glassFinish` in the palette's order, then the pearl's): from
+`glass.finish`: the constants, then each ramp's `glassFinish` in the palette's order; never your agent's mark, whose
+pearl stays as it was, flat, with no edge, depth or sheen, on every page: the owner's word, no shadow under it): from
 `minSize`, fill the shape (or stroke a tube) at `edge.offset` in `edge.color` at `edge.opacity` for the page, then at
 `depth.offset` in `depth.color`, then the face as now; and add the sheen as the paint's last layer, a linear blend over
 the box from `sheen.from` to `sheen.to` (box units), each stop `[at, weight]` in `sheen.color` at `weight ×

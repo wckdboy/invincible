@@ -45,8 +45,9 @@ function finishedOf(s: GlassShape): SVGElement[] {
   return [lip(edge.offset, "--gl-edge"), lip(depth.offset, "--gl-depth"), shapeOf(s, false)];
 }
 
-/** A ramp's paint (GLASS_PAINT): its four layers over the shape's 100-unit box, and its finish's sheen over them, as one pattern. */
-function paintOf(id: string, ramp: GlassRamp): SVGElement[] {
+/** A ramp's paint (GLASS_PAINT): its four layers over the shape's 100-unit box, and its finish's sheen over them, as one
+ * pattern. `withSheen` false: the four alone (your agent's pearl, which takes no finish). */
+function paintOf(id: string, ramp: GlassRamp, withSheen = true): SVGElement[] {
   const p = GLASS_PAINT;
   const at = (n: number) => String(n / 100);
   const shade = (a: number, b: number) => svg("stop", { offset: "0", style: `stop-color:light-dark(${alpha(ramp.light.deep, a)}, ${alpha(ramp.dark.deep, b)})` });
@@ -58,8 +59,8 @@ function paintOf(id: string, ramp: GlassRamp): SVGElement[] {
     svg("radialGradient", { id: `gc-${id}`, cx: at(p.accent.at[0]), cy: at(p.accent.at[1]), r: at(p.accent.r) }, stopOf(0, ramp, "accent", p.accent.opacity), stopOf(1, ramp, "accent", 0)),
     svg("radialGradient", { id: `gw-${id}`, cx: at(p.highlight.at[0]), cy: at(p.highlight.at[1]), r: at(p.highlight.r) }, ...p.highlight.stops.map(([o, a]) => stopOf(o, ramp, "highlight", a))),
     svg("radialGradient", { id: `gd-${id}`, cx: at(p.shade.at[0]), cy: at(p.shade.at[1]), r: at(p.shade.r) }, shade(p.shade.opacity.light, p.shade.opacity.dark), stopOf(1, ramp, "deep", 0)),
-    svg("linearGradient", { id: `gn-${id}`, x1: at(sheen.from[0]), y1: at(sheen.from[1]), x2: at(sheen.to[0]), y2: at(sheen.to[1]) }, ...sheen.stops.map(sheenStop)),
-    svg("pattern", { id: `gp-${id}`, patternUnits: "userSpaceOnUse", width: "100", height: "100" }, ...["gl", "gc", "gw", "gd", "gn"].map((layer) => svg("rect", { width: "100", height: "100", fill: `url(#${layer}-${id})` }))),
+    ...(withSheen ? [svg("linearGradient", { id: `gn-${id}`, x1: at(sheen.from[0]), y1: at(sheen.from[1]), x2: at(sheen.to[0]), y2: at(sheen.to[1]) }, ...sheen.stops.map(sheenStop))] : []),
+    svg("pattern", { id: `gp-${id}`, patternUnits: "userSpaceOnUse", width: "100", height: "100" }, ...["gl", "gc", "gw", "gd", ...(withSheen ? ["gn"] : [])].map((layer) => svg("rect", { width: "100", height: "100", fill: `url(#${layer}-${id})` }))),
   ];
 }
 
@@ -114,7 +115,6 @@ export const GLASS_CSS = `
 [data-state="idle"] > .gl-dot { --gl-dot-c: var(--gl-surface, var(--bg)); box-shadow: inset 0 0 0 ${GLASS_DOT.idleRing}px light-dark(${GLASS_DOT.colors.idle.light}, ${GLASS_DOT.colors.idle.dark}), 0 0 0 var(--gl-dot-cut) var(--gl-surface, var(--bg)); }
 .guardian-mark.gm-mono polygon { fill: var(--accent); }
 ${GLASS_RAMPS.map((ramp) => `.agent-glass[data-ramp="${ramp.id}"] { ${finishColours(ramp)} }`).join("\n")}
-.gm-pearl { ${finishColours(GLASS_PEARL)} }
 `;
 
 /** The page's sprite and styles, made once, the first time a glass is drawn (none where there is no page: the tests'). */
@@ -126,9 +126,9 @@ function ensureSprite(): void {
     ...GLASS_SHAPES.flatMap((s, n) => [svg("g", { id: `gs-${n}` }, shapeOf(s, false)), svg("g", { id: `gs-${n}-s` }, shapeOf(s, true)), svg("g", { id: `gf-${n}` }, ...finishedOf(s))]),
     svg("g", { id: "gs-ibeam" }, shapeOf(GLASS_IBEAM, false)),
     svg("g", { id: "gs-ibeam-s" }, shapeOf(GLASS_IBEAM, true)),
-    svg("g", { id: "gf-ibeam" }, ...finishedOf(GLASS_IBEAM)),
     ...GLASS_RAMPS.flatMap((ramp, n) => paintOf(String(n), ramp)),
-    ...paintOf("pearl", GLASS_PEARL),
+    // (Your agent's pearl takes no finish: the owner's word, no shadow under it. Its paint is the four layers it had.)
+    ...paintOf("pearl", GLASS_PEARL, false),
     svg("filter", { id: "gl-blur", x: "-45%", y: "-45%", width: "190%", height: "190%" }, svg("feGaussianBlur", { stdDeviation: String(GLASS_GLOW.blur.radius) })),
   );
   const sprite = svg("svg", { id: SPRITE, width: "0", height: "0", "aria-hidden": "true", focusable: "false", style: "position:absolute;width:0;height:0;overflow:hidden" }, defs);
@@ -153,9 +153,10 @@ const clampSize = (size: number): number => (Number.isFinite(size) ? Math.round(
 const named = (label: string | undefined) => (label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" });
 
 /** A face's uses of the sprite: its shape (`shape`: "3" or "ibeam") in its form for its size, and from 40 px its blur,
- * which is of the face alone (its edge and depth are the glass's, not its glow's). */
-function glassUse(shape: string, size: number, paint: string): SVGElement[] {
-  const form = size <= 16 ? `#gs-${shape}-s` : size >= GLASS_FINISH.minSize ? `#gf-${shape}` : `#gs-${shape}`;
+ * which is of the face alone (its edge and depth are the glass's, not its glow's). `finished` false: its plain form at every
+ * size (your agent's pearl, which takes no finish). */
+function glassUse(shape: string, size: number, paint: string, finished = true): SVGElement[] {
+  const form = size <= 16 ? `#gs-${shape}-s` : finished && size >= GLASS_FINISH.minSize ? `#gf-${shape}` : `#gs-${shape}`;
   const use = (href: string, extra: Record<string, string> = {}) => svg("use", { href, fill: paint, stroke: paint, ...extra });
   return size >= GLASS_GLOW.blur.minSize ? [use(`#gs-${shape}`, { class: "gl-blur", filter: "url(#gl-blur)" }), use(form)] : [use(form)];
 }
@@ -252,7 +253,7 @@ export function guardianMark(options: { size: number; label?: string; style?: Gu
     return h(
       "span",
       { class: `guardian-mark gm-pearl agent-glass${pool}${extra}`, style: `--orb-size:${size}px;--ga:${ld(GLASS_PEARL, "a")};--gb:${ld(GLASS_PEARL, "b")}${dotted}`, ...state, ...named(options.label) },
-      svg("svg", { viewBox: "0 0 100 100", "aria-hidden": "true", focusable: "false" }, ...glassUse("ibeam", size, "url(#gp-pearl)")),
+      svg("svg", { viewBox: "0 0 100 100", "aria-hidden": "true", focusable: "false" }, ...glassUse("ibeam", size, "url(#gp-pearl)", false)),
       ...dot,
     );
   }

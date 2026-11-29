@@ -41450,69 +41450,7 @@
             }
           }
         }
-      ],
-      "pearl": {
-        "edge": {
-          "offset": [
-            -0.54,
-            -0.72
-          ],
-          "color": {
-            "light": "#9a9ea9",
-            "dark": "#f9fcff"
-          },
-          "opacity": {
-            "light": 0.85,
-            "dark": 0.75
-          }
-        },
-        "depth": {
-          "offset": [
-            1.32,
-            1.76
-          ],
-          "color": {
-            "light": "#0b0d11",
-            "dark": "#343e4d"
-          },
-          "opacity": {
-            "light": 0.38,
-            "dark": 0.9
-          }
-        },
-        "sheen": {
-          "from": [
-            20,
-            10
-          ],
-          "to": [
-            80,
-            90
-          ],
-          "color": {
-            "light": "#9a9ea9",
-            "dark": "#f9fcff"
-          },
-          "stops": [
-            [
-              0.18,
-              0
-            ],
-            [
-              0.31,
-              1
-            ],
-            [
-              0.44,
-              0
-            ]
-          ],
-          "opacity": {
-            "light": 0.32,
-            "dark": 0.26
-          }
-        }
-      }
+      ]
     },
     "dot": {
       "colors": {
