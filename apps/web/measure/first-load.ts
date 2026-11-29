@@ -33,6 +33,9 @@ import { spawned } from "../../../bench/spawned.ts";
  *                   cumulative layout shift), with what moved. --shift-runs n opens each that many times (default 3).
  *     --places a,b  only these places (their names as the report gives them: overview, agent, sheet-add-key…), for
  *                   --shots and --shifts
+ *     --hold <path>=<ms>  every request to that path (as /api/away) held that long before it goes, by the page or its
+ *                   service worker: what comes late, as on a Mac under load, comes late every time (a shift that only a
+ *                   slow answer shows, shown on purpose)
  *     --rest        only what Chat and the agents cost at rest, and what they and a task's thread ask the node for
  *                   (below): no page loads are measured
  *     --desktop-frames <file>  Rio's desktop live: a recording of a desktop's stream (core's desktop-frames.ts) replayed
@@ -96,6 +99,9 @@ const GALLERY = flag("gallery");
 const SHIFTS = process.argv.includes("--shifts");
 const SHIFT_RUNS = Math.max(1, Number(flag("shift-runs") ?? 3));
 const ONLY = flag("places")?.split(",").map((name) => name.trim());
+/** --hold <path>=<ms>: requests to a path held that long before they go (CDP's Fetch, on the page and its workers). */
+const HOLD = ((given) => (given && /^\/\S+=\d+$/.test(given) ? { path: given.slice(0, given.lastIndexOf("=")), ms: Number(given.slice(given.lastIndexOf("=") + 1)) } : null))(flag("hold"));
+if (flag("hold") && !HOLD) throw new Error("--hold: a path and how long, as /api/away=1500");
 /** Whether a place named so is to be shot or watched (--places). */
 const wanted = (name: string): boolean => !ONLY || ONLY.includes(name);
 const MOVES = Math.max(0, Number(flag("moves") ?? 0));
@@ -972,6 +978,8 @@ try {
   let profile: Profile = "laptop";
   let lastTraffic = Date.now();
   const line = (name: Profile) => ({ offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1, ...(PROFILES[name].network ?? {}) });
+  /** How many requests --hold held: said at the end, so a hold that caught nothing is never taken for one that did. */
+  let holds = 0;
   browser.on(({ method, params, sessionId }) => {
     if (method === "Target.attachedToTarget" && params.targetInfo.type === "service_worker") {
       // A service worker waits for us at its start, so none of its requests are missed, and it is on the same line as the page.
@@ -979,6 +987,7 @@ try {
       starting.set(params.sessionId, Date.now());
       void browser
         .send("Network.enable", {}, params.sessionId)
+        .then(() => (HOLD ? browser.send("Fetch.enable", { patterns: [{ urlPattern: `*${HOLD.path}*` }] }, params.sessionId) : undefined))
         .then(() => browser.send("Network.emulateNetworkConditions", line(profile), params.sessionId))
         .then(() => browser.send("Runtime.runIfWaitingForDebugger", {}, params.sessionId))
         .then(() => void starting.delete(params.sessionId))
@@ -988,6 +997,12 @@ try {
     if (method === "Target.detachedFromTarget") {
       workers.delete(params.sessionId);
       starting.delete(params.sessionId);
+    }
+    // (--hold: a held request goes once its time is up.)
+    if (method === "Fetch.requestPaused" && HOLD) {
+      holds++;
+      setTimeout(() => void browser.send("Fetch.continueRequest", { requestId: params.requestId }, sessionId).catch(() => {}), HOLD.ms);
+      return;
     }
     if (!method.startsWith("Network.") || (sessionId !== page && !workers.has(sessionId ?? ""))) return;
     const key = `${sessionId}:${params.requestId}`;
@@ -1009,6 +1024,7 @@ try {
   });
   await browser.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "service_worker" }] });
   for (const domain of ["Page", "Runtime", "Network", "Performance"]) await browser.send(`${domain}.enable`, {}, page);
+  if (HOLD) await browser.send("Fetch.enable", { patterns: [{ urlPattern: `*${HOLD.path}*` }] }, page);
   await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${watchPage.toString()})()` }, page);
   const evaluate = async <T = any>(expression: string): Promise<T> => {
     const { result, exceptionDetails } = await browser.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, page);
@@ -1633,6 +1649,7 @@ try {
       return `${name} asks the node ${asked.requests} times a minute at rest${asked.requests ? `: ${Object.entries(asked.paths).map(([path, n]) => `${path} ${n}`).join(", ")}` : ""}${why.length ? ` (on a timer: ${why.join("; ")})` : ""}.`;
     }),
   ];
+  if (HOLD) console.log(`--hold: ${holds} request${holds === 1 ? "" : "s"} to ${HOLD.path} held ${HOLD.ms} ms each.`);
   if (REST) {
     console.log(`\nThe PWA at ${revision}${dirty} (${REPO}), in ${(await browser.send("Browser.getVersion")).product}.`);
     console.log(restLines().join("\n"));
