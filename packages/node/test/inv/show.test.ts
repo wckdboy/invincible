@@ -209,6 +209,20 @@ describe("inv show, in a terminal", () => {
     }
   });
 
+  test("the terminal is raw before its first frame is drawn: a key pressed as the frame appears is read, never echoed onto it", async () => {
+    let shownWhenRaw = null as string | null;
+    const io = terminal([], {
+      keys: async function* () {
+        // (Where a terminal is made raw: as its keys are first read.)
+        shownWhenRaw = io.stdout();
+        yield "q";
+      },
+    });
+    expect(await showCommand(node().conn, [ID], flags(), io)).toBe(EXIT.ok);
+    expect(shownWhenRaw).toBe("\x1b[?1049h\x1b[?25l");
+    expect(io.stdout()).toContain("\x1b[H\x1b[2J");
+  });
+
   test("an interrupt from elsewhere (a signal: raw, the terminal sends Ctrl-C as a key) leaves as q does, waiting on no key", async () => {
     let interrupt = null as (() => void) | null;
     let waiting!: () => void;

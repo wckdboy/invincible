@@ -131,8 +131,11 @@ async function screenOf(io: Io, s: Screenful): Promise<number> {
   // (Raw, the terminal sends Ctrl-C as a key. An interrupt from elsewhere, a signal, leaves as q does, and waits on no key.)
   let leave!: () => void;
   const left = new Promise<null>((resolve) => (leave = () => resolve(null)));
-  let reading = false;
   io.out("\x1b[?1049h\x1b[?25l");
+  // (Its keys read, so the terminal raw, before its first frame: a key pressed as it appears is read, never echoed onto it.)
+  let pulled = keys.next();
+  /** Whether a read of a key is still out (the reader can't be stopped until it ends). */
+  let reading = true;
   const unhook = io.onInterrupt(() => leave());
   const release = io.onResize((now) => {
     size = now;
@@ -141,8 +144,7 @@ async function screenOf(io: Io, s: Screenful): Promise<number> {
   try {
     draw();
     for (;;) {
-      reading = true;
-      const next = await Promise.race([keys.next(), left]);
+      const next = await Promise.race([pulled, left]);
       if (!next || next.done) return EXIT.ok;
       reading = false;
       for (const key of next.value.match(KEY) ?? []) {
@@ -174,6 +176,8 @@ async function screenOf(io: Io, s: Screenful): Promise<number> {
           draw();
         }
       }
+      pulled = keys.next();
+      reading = true;
     }
   } finally {
     unhook();
