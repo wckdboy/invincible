@@ -41,7 +41,8 @@ import java.util.Locale
  * The tasks your agent gave the agents from a chat, as one compact card under the answer that gave them (DESIGN.md
  * "The tasks it gave, as one card", core/Given.kt): an eyebrow head with the count and standing, one 56 dp row per
  * task (still 24 dp face, name, verdict + one-line result or title, trailing shipped mark and duration/state in
- * tabular sans), and a matching-height quiet row while a task isn't in the team yet so nothing shifts. Still.
+ * tabular sans), a matching-height quiet row while a task isn't in the team yet so nothing shifts, and the run
+ * timeline folded at its foot (RunTimelineView). Still.
  */
 
 @Composable
@@ -80,6 +81,9 @@ internal fun GivenCard(
                 GivenWaitingRow { openTask(id) }
             }
         }
+        // (The run as one picture, folded: drawn once opened. Its fold is there from the first frame, so nothing moves.)
+        HorizontalDivider(color = brand.line, thickness = 0.5.dp)
+        RunTimelineFold(ids, tasks, agents)
         if (footer != null) {
             HorizontalDivider(color = brand.line, thickness = 0.5.dp)
             footer()

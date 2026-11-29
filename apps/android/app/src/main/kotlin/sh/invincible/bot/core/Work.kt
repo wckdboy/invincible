@@ -54,7 +54,12 @@ data class TeamTask(
     val interventions: Map<String, Int> = emptyMap(),
     /** It was steered while it ran (POST /api/team/steer): its proof was judged against its brief and the steer. */
     val steered: Boolean = false,
+    /** What was said to it while it ran, and by whom ("owner": you; else your agent), oldest first. */
+    val steers: List<Steer> = emptyList(),
 ) {
+    /** One steer: when, who said it, and what. */
+    data class Steer(val at: Long, val by: String, val text: String)
+
     /** What its run came to, once it ended in the agent's hands: when it began and ended, how, its model calls, and what
      * proves it (null: a record from before the runner kept that). */
     data class Record(val startedAt: Long, val endedAt: Long, val ended: String, val spent: List<UsageLine>, val proof: Proof? = null) {
@@ -118,6 +123,7 @@ data class TeamTask(
                 models = j["models"].list.mapNotNull { it.string },
                 interventions = j["interventions"].fields.mapNotNull { (k, v) -> v.int?.let { k to it } }.toMap(),
                 steered = j["steers"].list.isNotEmpty(),
+                steers = j["steers"].list.mapNotNull { s -> s["at"].long?.let { Steer(it, s["by"].string ?: "", s["text"].string ?: "") } },
             )
         }
 
