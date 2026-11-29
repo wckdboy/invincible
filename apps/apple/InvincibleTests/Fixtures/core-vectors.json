@@ -41370,6 +41370,677 @@
       }
     ]
   },
+  "proofSummaries": [
+    {
+      "name": "proven",
+      "task": {
+        "status": "done",
+        "verified": true,
+        "error": null,
+        "output": "",
+        "gates": [
+          "bun test packages/link",
+          "bun run typecheck"
+        ],
+        "changes": {
+          "artifact": "art_aaaaaaaaaaaaaaaaaaaaaa",
+          "files": 3,
+          "base": "0000000000000000000000000000000000000000"
+        }
+      },
+      "lines": [
+        "Gates · 1. bun test packages/link\n2. bun run typecheck",
+        "Gates before the work · 1. exit 1 · bun test packages/link\n2. exit 0 · bun run typecheck",
+        "Submitted for review · it resumes",
+        "Gate 1/2 · exit 0 · bun test packages/link\nexit 0 · 1200 ms\n14 pass",
+        "Gate 2/2 · exit 0 · bun run typecheck",
+        "Review · pass\nResumes from the last acknowledged chunk."
+      ],
+      "known": {
+        "where": "keep",
+        "files": {
+          "files": 3,
+          "added": 16,
+          "removed": 1
+        }
+      },
+      "summary": {
+        "headline": "Proven",
+        "passed": true,
+        "by": "a gate that failed before the work passes now, and a reviewer that didn't write it passed it",
+        "line": "2 of 2 gates passed · reviewer passed it",
+        "where": "keep",
+        "segments": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "done": 3,
+        "of": 3,
+        "checks": [
+          {
+            "kind": "gate",
+            "title": "bun test packages/link",
+            "facts": "exit 0 · 10 s · 14 pass",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "gate",
+            "title": "bun run typecheck",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "review",
+            "title": "Independent review",
+            "facts": "“Resumes from the last acknowledged chunk.”",
+            "word": "Passed",
+            "state": "passed"
+          }
+        ],
+        "caveats": [],
+        "files": {
+          "files": 3,
+          "added": 16,
+          "removed": 1
+        },
+        "next": "ship"
+      }
+    },
+    {
+      "name": "passed before the work",
+      "task": {
+        "status": "done",
+        "verified": true,
+        "error": null,
+        "output": "",
+        "gates": [
+          "bun test packages/link",
+          "bun run typecheck"
+        ]
+      },
+      "lines": [
+        "Gates before the work · 1. exit 0 · bun test packages/link\n2. exit 0 · bun run typecheck",
+        "Submitted for review · done",
+        "Gate 1/2 · exit 0 · bun test packages/link",
+        "Gate 2/2 · exit 0 · bun run typecheck",
+        "Review · pass\nLooks right."
+      ],
+      "known": {},
+      "summary": {
+        "headline": "Reviewed, not proven",
+        "passed": true,
+        "by": "its reviewer passed it; what its gates can't show is said below",
+        "line": "2 of 2 gates passed · reviewer passed it",
+        "where": null,
+        "segments": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "done": 3,
+        "of": 3,
+        "checks": [
+          {
+            "kind": "gate",
+            "title": "bun test packages/link",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "gate",
+            "title": "bun run typecheck",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "review",
+            "title": "Independent review",
+            "facts": "“Looks right.”",
+            "word": "Passed",
+            "state": "passed"
+          }
+        ],
+        "caveats": [
+          "Each gate passed before the work too, so none shows it was done: the reviewer decided alone."
+        ],
+        "files": null,
+        "next": null
+      }
+    },
+    {
+      "name": "failed gate 2",
+      "task": {
+        "status": "failed",
+        "verified": false,
+        "error": "unverified",
+        "output": "",
+        "gates": [
+          "bun test packages/link",
+          "bun run typecheck"
+        ]
+      },
+      "lines": [
+        "Submitted for review · x",
+        "Gate 1/2 · exit 0 · bun test packages/link",
+        "Gate 2/2 · exit 2 · bun run typecheck\nsrc/a.ts(3,1): error TS2304"
+      ],
+      "known": {},
+      "summary": {
+        "headline": "Failed · gate 2",
+        "passed": false,
+        "by": "Not verified: its gates or the independent review did not pass.",
+        "line": "1 of 2 gates passed · reviewer not reached",
+        "where": null,
+        "segments": [
+          "passed",
+          "failed",
+          "waiting"
+        ],
+        "done": 1,
+        "of": 3,
+        "checks": [
+          {
+            "kind": "gate",
+            "title": "bun test packages/link",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "gate",
+            "title": "bun run typecheck",
+            "facts": "exit 2 · 10 s · src/a.ts(3,1): error TS2304",
+            "word": "Failed",
+            "state": "failed"
+          },
+          {
+            "kind": "review",
+            "title": "Independent review",
+            "facts": "",
+            "word": "Not reached",
+            "state": "waiting"
+          }
+        ],
+        "caveats": [],
+        "files": null,
+        "next": "again"
+      }
+    },
+    {
+      "name": "running a gate",
+      "task": {
+        "status": "running",
+        "verified": false,
+        "error": null,
+        "output": "",
+        "gates": [
+          "bun test packages/link",
+          "bun run typecheck"
+        ]
+      },
+      "lines": [
+        "Submitted for review · x",
+        "Gate 1/2 · exit 0 · bun test packages/link"
+      ],
+      "known": {
+        "where": "this node"
+      },
+      "summary": {
+        "headline": "Running its gates",
+        "passed": null,
+        "by": null,
+        "line": "1 of 2 gates passed · reviewer waits for the gates",
+        "where": "this node",
+        "segments": [
+          "passed",
+          "running",
+          "waiting"
+        ],
+        "done": 1,
+        "of": 3,
+        "checks": [
+          {
+            "kind": "gate",
+            "title": "bun test packages/link",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "gate",
+            "title": "bun run typecheck",
+            "facts": "",
+            "word": "Running",
+            "state": "running"
+          },
+          {
+            "kind": "review",
+            "title": "Independent review",
+            "facts": "",
+            "word": "Waits",
+            "state": "waiting"
+          }
+        ],
+        "caveats": [],
+        "files": null,
+        "next": null
+      }
+    },
+    {
+      "name": "the reviewer reading",
+      "task": {
+        "status": "running",
+        "verified": false,
+        "error": null,
+        "output": "",
+        "gates": [
+          "bun test packages/link",
+          "bun run typecheck"
+        ]
+      },
+      "lines": [
+        "Submitted for review · x",
+        "Gate 1/2 · exit 0 · bun test packages/link",
+        "Gate 2/2 · exit 0 · bun run typecheck"
+      ],
+      "known": {},
+      "summary": {
+        "headline": "The reviewer is reading it",
+        "passed": null,
+        "by": null,
+        "line": "2 of 2 gates passed · reviewer is reading it",
+        "where": null,
+        "segments": [
+          "passed",
+          "passed",
+          "running"
+        ],
+        "done": 2,
+        "of": 3,
+        "checks": [
+          {
+            "kind": "gate",
+            "title": "bun test packages/link",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "gate",
+            "title": "bun run typecheck",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "review",
+            "title": "Independent review",
+            "facts": "",
+            "word": "Reading",
+            "state": "running"
+          }
+        ],
+        "caveats": [],
+        "files": null,
+        "next": null
+      }
+    },
+    {
+      "name": "not checked yet",
+      "task": {
+        "status": "running",
+        "verified": false,
+        "error": null,
+        "output": "",
+        "gates": [
+          "bun test packages/link",
+          "bun run typecheck"
+        ]
+      },
+      "lines": [
+        "Plan · x"
+      ],
+      "known": {},
+      "summary": {
+        "headline": "Not checked yet",
+        "passed": null,
+        "by": null,
+        "line": "0 of 2 gates passed · reviewer waits for the gates",
+        "where": null,
+        "segments": [
+          "waiting",
+          "waiting",
+          "waiting"
+        ],
+        "done": 0,
+        "of": 3,
+        "checks": [
+          {
+            "kind": "gate",
+            "title": "bun test packages/link",
+            "facts": "",
+            "word": "Next",
+            "state": "waiting"
+          },
+          {
+            "kind": "gate",
+            "title": "bun run typecheck",
+            "facts": "",
+            "word": "Next",
+            "state": "waiting"
+          },
+          {
+            "kind": "review",
+            "title": "Independent review",
+            "facts": "",
+            "word": "Waits",
+            "state": "waiting"
+          }
+        ],
+        "caveats": [],
+        "files": null,
+        "next": null
+      }
+    },
+    {
+      "name": "no gates",
+      "task": {
+        "status": "done",
+        "verified": true,
+        "error": null,
+        "output": "",
+        "gates": []
+      },
+      "lines": [
+        "Submitted for review · x",
+        "Review · pass\nok"
+      ],
+      "known": {},
+      "summary": {
+        "headline": "Reviewed, not proven",
+        "passed": true,
+        "by": "its reviewer passed it; what its gates can't show is said below",
+        "line": "No gates · reviewer passed it",
+        "where": null,
+        "segments": [
+          "passed"
+        ],
+        "done": 1,
+        "of": 1,
+        "checks": [
+          {
+            "kind": "review",
+            "title": "Independent review",
+            "facts": "“ok”",
+            "word": "Passed",
+            "state": "passed"
+          }
+        ],
+        "caveats": [
+          "No commands were given to prove it: the reviewer decided alone."
+        ],
+        "files": null,
+        "next": null
+      }
+    },
+    {
+      "name": "sent back",
+      "task": {
+        "status": "failed",
+        "verified": false,
+        "error": "unverified",
+        "output": "",
+        "gates": [
+          "bun test packages/link",
+          "bun run typecheck"
+        ]
+      },
+      "lines": [
+        "Submitted for review · x",
+        "Gate 1/2 · exit 0 · a",
+        "Gate 2/2 · exit 0 · b",
+        "Review · revise\nThe banner is not wired."
+      ],
+      "known": {},
+      "summary": {
+        "headline": "Sent back",
+        "passed": false,
+        "by": "Not verified: its gates or the independent review did not pass.",
+        "line": "2 of 2 gates passed · reviewer sent it back",
+        "where": null,
+        "segments": [
+          "passed",
+          "passed",
+          "failed"
+        ],
+        "done": 2,
+        "of": 3,
+        "checks": [
+          {
+            "kind": "gate",
+            "title": "bun test packages/link",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "gate",
+            "title": "bun run typecheck",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "review",
+            "title": "Independent review",
+            "facts": "“The banner is not wired.”",
+            "word": "Sent back",
+            "state": "failed"
+          }
+        ],
+        "caveats": [],
+        "files": null,
+        "next": "again"
+      }
+    },
+    {
+      "name": "the same model reviewed it",
+      "task": {
+        "status": "done",
+        "verified": true,
+        "error": null,
+        "output": "",
+        "gates": [
+          "bun test packages/link",
+          "bun run typecheck"
+        ]
+      },
+      "lines": [
+        "Gates before the work · 1. exit 1 · bun test packages/link\n2. exit 0 · bun run typecheck",
+        "Submitted for review · x",
+        "Gate 1/2 · exit 0 · bun test packages/link",
+        "Gate 2/2 · exit 0 · bun run typecheck",
+        "Review · by the same model that did the work (a/b): no other reviewer model could answer",
+        "Review · pass\nok"
+      ],
+      "known": {},
+      "summary": {
+        "headline": "Reviewed, not proven",
+        "passed": true,
+        "by": "its reviewer passed it; what its gates can't show is said below",
+        "line": "2 of 2 gates passed · reviewer passed it",
+        "where": null,
+        "segments": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "done": 3,
+        "of": 3,
+        "checks": [
+          {
+            "kind": "gate",
+            "title": "bun test packages/link",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "gate",
+            "title": "bun run typecheck",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "review",
+            "title": "Independent review",
+            "facts": "by the same model that did the work · “ok”",
+            "word": "Passed",
+            "state": "passed"
+          }
+        ],
+        "caveats": [],
+        "files": null,
+        "next": null
+      }
+    },
+    {
+      "name": "shipped",
+      "task": {
+        "status": "done",
+        "verified": true,
+        "error": null,
+        "output": "",
+        "gates": [
+          "bun test packages/link",
+          "bun run typecheck"
+        ],
+        "changes": {
+          "artifact": "art_aaaaaaaaaaaaaaaaaaaaaa",
+          "files": 3,
+          "base": "0000000000000000000000000000000000000000"
+        },
+        "shipped": {
+          "url": "https://github.com/o/r/pull/7",
+          "pr": 7
+        }
+      },
+      "lines": [
+        "Submitted for review · x",
+        "Gate 1/2 · exit 0 · a",
+        "Gate 2/2 · exit 0 · b",
+        "Review · pass\nok"
+      ],
+      "known": {},
+      "summary": {
+        "headline": "Reviewed, not proven",
+        "passed": true,
+        "by": "its reviewer passed it; what its gates can't show is said below",
+        "line": "2 of 2 gates passed · reviewer passed it",
+        "where": null,
+        "segments": [
+          "passed",
+          "passed",
+          "passed"
+        ],
+        "done": 3,
+        "of": 3,
+        "checks": [
+          {
+            "kind": "gate",
+            "title": "bun test packages/link",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "gate",
+            "title": "bun run typecheck",
+            "facts": "exit 0 · 10 s",
+            "word": "Passed",
+            "state": "passed"
+          },
+          {
+            "kind": "review",
+            "title": "Independent review",
+            "facts": "“ok”",
+            "word": "Passed",
+            "state": "passed"
+          }
+        ],
+        "caveats": [],
+        "files": {
+          "files": 3,
+          "added": null,
+          "removed": null
+        },
+        "next": "pr"
+      }
+    },
+    {
+      "name": "stopped",
+      "task": {
+        "status": "stopped",
+        "verified": false,
+        "error": null,
+        "output": "",
+        "gates": [
+          "bun test packages/link",
+          "bun run typecheck"
+        ]
+      },
+      "lines": [
+        "Plan · x"
+      ],
+      "known": {},
+      "summary": {
+        "headline": "Stopped",
+        "passed": false,
+        "by": null,
+        "line": "0 of 2 gates passed · reviewer not reached",
+        "where": null,
+        "segments": [
+          "waiting",
+          "waiting",
+          "waiting"
+        ],
+        "done": 0,
+        "of": 3,
+        "checks": [
+          {
+            "kind": "gate",
+            "title": "bun test packages/link",
+            "facts": "",
+            "word": "Not run",
+            "state": "waiting"
+          },
+          {
+            "kind": "gate",
+            "title": "bun run typecheck",
+            "facts": "",
+            "word": "Not run",
+            "state": "waiting"
+          },
+          {
+            "kind": "review",
+            "title": "Independent review",
+            "facts": "",
+            "word": "Not reached",
+            "state": "waiting"
+          }
+        ],
+        "caveats": [],
+        "files": null,
+        "next": "resume"
+      }
+    }
+  ],
   "loops": {
     "tasks": [
       {

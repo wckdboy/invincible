@@ -124,6 +124,8 @@
         --fs-body: 14px;
         --fs-input: 14px;
         --fs-input-mono: 13px; /* a monospace face reads larger at the same size */
+        /* Type roles (DESIGN.md, Type): an eyebrow's size and tracking, and a technical fact's size, in the mono face. */
+        --fs-eyebrow: 11px; --track-eyebrow: 0.08em; --fs-tech: 12px;
 
         /* Space, radii, sizes */
         --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px; --sp-12: 48px; --sp-16: 64px;
@@ -210,6 +212,10 @@
       /* Figures that change keep their width: counts, times, badges ("3 chats", "2 min ago"). */
       .tnum, .badge, time { font-variant-numeric: tabular-nums; }
       .mono { font-family: var(--font-mono); font-size: 0.92em; }
+      /* An eyebrow: a quiet label of context above what it heads ("PROOF", "CHANGED FILES"), in capitals, set apart. */
+      .eyebrow { margin: 0; color: var(--text-3); font: 500 var(--fs-eyebrow)/16px var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; }
+      /* A technical fact (a node, a branch, a command's exit, a time, a count, an id) in the mono face, a size down. */
+      .tech { font-family: var(--font-mono); font-size: var(--fs-tech); font-variant-numeric: tabular-nums; }
       /* A command people copy: never broken inside itself (`invincible invite --client` on a phone). */
       .cmd { white-space: nowrap; }
       .muted { color: var(--text-2); }
@@ -1475,34 +1481,15 @@
       /* What proves it, apart from the agent's words: its own ground and edge in its verdict's colour. */
       .proof { --verdict: var(--ok); display: flex; flex-direction: column; margin-top: var(--sp-1); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
       .proof[data-verdict="failed"] { --verdict: var(--failed); }
-      .proof > * + *, .proof-body > * { border-top: 1px solid var(--border); }
-      /* Its one line (the owner's word, 27 November 2026): its verdict's mark and word, what its gates came to and what it
-         changed, a warning's mark where one is said inside, and the fold's chevron. */
-      .proof-seal { display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; padding: 0 14px; list-style: none; cursor: pointer; font-size: var(--fs-14); line-height: 20px; -webkit-user-select: none; user-select: none; }
-      .proof-seal::-webkit-details-marker { display: none; }
+      .proof > * + * { border-top: 1px solid var(--border); }
+      /* Its verdict on one line, which opens its summary (a desk's panel, a phone's sheet). */
+      .proof-seal { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: 44px; padding: 0 14px; border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-14); line-height: 20px; text-align: left; cursor: pointer; -webkit-user-select: none; user-select: none; }
       .proof-seal strong { flex: none; color: var(--verdict); font-weight: 650; letter-spacing: -0.005em; }
       .proof-sum { flex: 0 1 auto; min-width: 0; color: var(--text-2); }
       .proof-warned { flex: none; display: grid; place-items: center; color: var(--warn); }
-      .proof-seal .chev { flex: none; margin-left: auto; color: var(--text-3); transition: transform var(--d-1) var(--ease-out); }
-      .proof-fold[open] > .proof-seal .chev { transform: rotate(90deg); }
+      .proof-seal .chev { flex: none; margin-left: auto; color: var(--text-3); }
       @media (hover: hover) { .proof-seal:hover { background: var(--surface-2); } }
-      .proof-by { padding: 9px 14px; color: var(--text-2); font-size: var(--fs-13); line-height: 1.45; }
       .proof-mark { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--verdict); color: var(--bg); }
-      .proof-caveat { display: flex; align-items: flex-start; gap: var(--sp-2); padding: 8px 14px; color: var(--warn); font-size: var(--fs-12); line-height: 1.45; }
-      .proof-caveat > svg { flex: none; margin-top: 1px; }
-      .proof-gates { display: flex; flex-direction: column; margin: 0; padding: 4px 0; list-style: none; }
-      .proof-gate { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: var(--sp-2); padding: 6px 16px; font-size: var(--fs-12); }
-      .proof-gate-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-      .proof-gate code { font-family: var(--font-mono); font-size: var(--fs-13); color: var(--text); overflow-wrap: anywhere; }
-      .proof-gate-mark { display: grid; place-items: center; margin-top: 2px; color: var(--text-3); }
-      .proof-gate[data-state="passed"] .proof-gate-mark { color: var(--ok); }
-      .proof-gate[data-state="failed"] .proof-gate-mark, .proof-gate[data-state="failed"] .proof-gate-said { color: var(--failed); }
-      .proof-gate-said { color: var(--text-3); overflow-wrap: anywhere; }
-      .proof-review { display: flex; align-items: flex-start; gap: var(--sp-2); padding: 9px 14px; font-size: var(--fs-13); color: var(--text-2); line-height: 1.45; }
-      .proof-review > svg { flex: none; margin-top: 2px; color: var(--text-3); }
-      .proof-review strong { color: var(--text); font-weight: 600; }
-      .proof-facts { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; padding: 9px 14px; font-size: var(--fs-13); }
-      .proof-changes { display: inline-flex; align-items: center; gap: 4px; }
       .proof-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: 12px 16px 14px; }
       .proof-acts > .btn { border-radius: var(--r-full); padding-inline: 16px; font-weight: 650; }
       .proof-acts > .btn:not(.primary) { --btn-bg: var(--surface); }
@@ -1542,13 +1529,52 @@
       .td-end { flex: none; color: var(--text-2); font-size: var(--fs-12); }
       .td-seg { flex: none; display: inline-flex; gap: 2px; }
       .td-label { display: flex; justify-content: space-between; gap: var(--sp-2); margin-bottom: 2px; font-size: var(--fs-12); font-weight: 600; color: var(--text-3); }
-      .td-gate { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); min-height: 26px; font-size: var(--fs-12); }
-      .td-gate code { font-family: var(--font-mono); font-size: 11.5px; }
-      .td-gate[data-state="passed"] .td-icon { color: var(--ok); }
-      .td-gate[data-state="failed"] .td-icon { color: var(--failed); }
-      .td-gate[data-state="running"] .td-icon { color: var(--work); }
-      .td-gate[data-state="waiting"] code { color: var(--text-3); }
-      .td-note { font-size: var(--fs-12); color: var(--text-3); line-height: 1.45; }
+      .td-proof { padding: 14px 16px 18px; }
+      /* A task's proof, summarised (views/task.ts summaryView, lib/proof.ts; DESIGN.md, the proof summary): its verdict as
+         a title, a segment for each check and how many passed, each check with its result in a word, the files it changed,
+         what it cost and its one next step. Still: nothing in it moves. */
+      .ps { --verdict: var(--ok); display: flex; flex-direction: column; gap: var(--sp-3); }
+      .ps[data-passed="false"] { --verdict: var(--failed); }
+      .ps-head { display: flex; flex-direction: column; gap: 2px; }
+      /* (A sheet's own title says "Proof" already.) */
+      .sheet-body .ps-head > .eyebrow { display: none; }
+      .ps-title { display: flex; align-items: center; gap: var(--sp-2); margin: 4px 0 2px; color: var(--verdict); font-size: var(--fs-20); font-weight: 650; line-height: 26px; letter-spacing: -0.015em; }
+      .ps-mark { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--verdict); color: var(--bg); }
+      .ps-line { margin: 0; color: var(--text-2); font-size: var(--fs-13); line-height: 18px; }
+      .ps-line .tech { color: var(--text-3); }
+      .ps-by { margin: 2px 0 0; color: var(--text-3); font-size: var(--fs-12); line-height: 1.45; }
+      .ps-meter { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); }
+      .ps-segs { flex: 1; display: flex; gap: 3px; min-width: 0; }
+      .ps-seg { flex: 1; height: 6px; border-radius: 3px; background: var(--surface-3); }
+      .ps-seg[data-state="passed"] { background: var(--ok); }
+      .ps-seg[data-state="failed"] { background: var(--failed); }
+      .ps-seg[data-state="running"] { background: color-mix(in srgb, var(--work) 40%, var(--surface-3)); }
+      .ps-count { flex: none; color: var(--text-2); }
+      .ps-checks { display: flex; flex-direction: column; margin: 0; padding: 0; border-top: 1px solid var(--border); list-style: none; }
+      .ps-check { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: start; gap: var(--sp-2); padding: 10px 0; border-bottom: 1px solid var(--border); }
+      .ps-check-mark { display: grid; place-items: center; width: 18px; height: 18px; color: var(--text-3); }
+      .ps-check[data-state="passed"] .ps-check-mark { color: var(--ok); }
+      .ps-check[data-state="failed"] :is(.ps-check-mark, .ps-word) { color: var(--failed); }
+      .ps-check-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      .ps-check-title { color: var(--text); font-size: var(--fs-13); font-weight: 550; line-height: 18px; overflow-wrap: anywhere; }
+      code.ps-check-title { font-family: var(--font-mono); font-size: var(--fs-tech); font-weight: 450; }
+      .ps-check-facts, .ps-check-said { color: var(--text-3); font-size: var(--fs-12); line-height: 1.45; overflow-wrap: anywhere; }
+      .ps-check-facts { font-size: 11.5px; }
+      .ps-word { color: var(--text-2); font: 500 10.5px/18px var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; white-space: nowrap; }
+      .ps-check[data-state="waiting"] .ps-word { color: var(--text-3); }
+      .ps-note, .ps-caveat { display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0; color: var(--text-2); font-size: var(--fs-12); line-height: 1.45; }
+      .ps-caveat { color: var(--warn); }
+      :is(.ps-note, .ps-caveat) > svg { flex: none; margin-top: 1px; }
+      .ps-files { display: flex; flex-direction: column; }
+      .ps-files-head { display: flex; justify-content: space-between; gap: var(--sp-2); margin-bottom: 4px; }
+      .ps-files-head .tech { letter-spacing: 0; text-transform: none; }
+      .ps-file { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); min-height: 28px; color: var(--text-3); }
+      .ps-path { color: var(--text); }
+      .ps-more { margin: 2px 0 0; color: var(--text-3); font-size: var(--fs-12); }
+      .ps-inspect { justify-content: space-between; width: 100%; margin-top: var(--sp-2); }
+      .ps-foot { display: flex; flex-direction: column; gap: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+      .ps-cost { margin: 0; color: var(--text-3); }
+      .ps-next > .btn { width: 100%; }
       @media (min-width: 768px) {
         .thread-head { padding: 0 var(--sp-3) 0 var(--sp-5); min-height: 48px; }
         .thread-head-face { order: -1; }

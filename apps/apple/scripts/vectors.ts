@@ -53,6 +53,7 @@ import { budgetFrom } from "../../web/src/lib/give.ts";
 import { applyEvent, ASIDE_ANSWERING, ASIDE_FAILED, ASIDE_NOTHING_YET, asideNote, asideOf, asidePlaceholder, BRING_BACK_FAILED, beginTurn, broughtBackWords, busyPlaceholder, composerAction, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keptDiffers, NOT_KEPT, queueHead, shownAgain, steeringLine, turnOf, undeliveredWords } from "../../web/src/lib/turns.ts";
 import { chatStateWords } from "../../../packages/core/src/turns.ts";
 import { atAGlance, attended, byAttention, doingNow, failedGate, inboxBeyond, inProject, NEW_FOR_MS, projectBadge, projectKey, seenOnOpen, shortSpan, spentSince, type Attended } from "../../web/src/lib/work.ts";
+import { proofSummary, type ProofSummaryTask } from "../../web/src/lib/proof.ts";
 import { commandKind, costWords, factsOfRecord, gateRows, judgedWith, liveStep, proofOf, reviewOf, sameModelReview, stepGroups, steersOf, summaryWords, verdictOf, workedFor, workSummary, proofLine } from "../../web/src/lib/steps.ts";
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../../web/src/lib/steer.ts";
 import { MARK_BOX, MARK_POLYGON, MARK_RECTS } from "../../../scripts/mark.ts";
@@ -2100,6 +2101,52 @@ const glass = {
   ],
 };
 
+// ---- a task's proof, summarised (lib/proof.ts): what the desk's panel and a phone's sheet open on, from its trail --------
+// Each case: the task as the summary reads it, its gates, its trail's lines (one each 10 s from P0), what the caller knew
+// (the node its VM is on, the files it changed), and the summary: its verdict as a headline, what it rests on, a segment
+// for each check, each check's result word, its caveats and its one next step.
+const P0 = 1_764_000_000_000;
+const proofTrail = (...texts: string[]) => texts.map((text, i) => ({ n: i + 1, at: P0 + i * 10_000, text }));
+const PROOF_GATES = ["bun test packages/link", "bun run typecheck"];
+const proofTask = (over: Partial<ProofSummaryTask> = {}): ProofSummaryTask => ({ status: "done", verified: true, error: null, output: "", gates: PROOF_GATES, ...over });
+const PROOF_CHANGES = { artifact: `art_${"a".repeat(22)}`, files: 3, base: "0".repeat(40) };
+const proofCases: { name: string; task: ProofSummaryTask; lines: string[]; known: Parameters<typeof proofSummary>[2] }[] = [
+  {
+    name: "proven",
+    task: proofTask({ changes: PROOF_CHANGES }),
+    lines: [
+      "Gates · 1. bun test packages/link\n2. bun run typecheck",
+      "Gates before the work · 1. exit 1 · bun test packages/link\n2. exit 0 · bun run typecheck",
+      "Submitted for review · it resumes",
+      "Gate 1/2 · exit 0 · bun test packages/link\nexit 0 · 1200 ms\n14 pass",
+      "Gate 2/2 · exit 0 · bun run typecheck",
+      "Review · pass\nResumes from the last acknowledged chunk.",
+    ],
+    known: { where: "keep", files: { files: 3, added: 16, removed: 1 } },
+  },
+  {
+    name: "passed before the work",
+    task: proofTask(),
+    lines: ["Gates before the work · 1. exit 0 · bun test packages/link\n2. exit 0 · bun run typecheck", "Submitted for review · done", "Gate 1/2 · exit 0 · bun test packages/link", "Gate 2/2 · exit 0 · bun run typecheck", "Review · pass\nLooks right."],
+    known: {},
+  },
+  { name: "failed gate 2", task: proofTask({ status: "failed", verified: false, error: "unverified" }), lines: ["Submitted for review · x", "Gate 1/2 · exit 0 · bun test packages/link", "Gate 2/2 · exit 2 · bun run typecheck\nsrc/a.ts(3,1): error TS2304"], known: {} },
+  { name: "running a gate", task: proofTask({ status: "running", verified: false }), lines: ["Submitted for review · x", "Gate 1/2 · exit 0 · bun test packages/link"], known: { where: "this node" } },
+  { name: "the reviewer reading", task: proofTask({ status: "running", verified: false }), lines: ["Submitted for review · x", "Gate 1/2 · exit 0 · bun test packages/link", "Gate 2/2 · exit 0 · bun run typecheck"], known: {} },
+  { name: "not checked yet", task: proofTask({ status: "running", verified: false }), lines: ["Plan · x"], known: {} },
+  { name: "no gates", task: proofTask({ gates: [] }), lines: ["Submitted for review · x", "Review · pass\nok"], known: {} },
+  { name: "sent back", task: proofTask({ status: "failed", verified: false, error: "unverified" }), lines: ["Submitted for review · x", "Gate 1/2 · exit 0 · a", "Gate 2/2 · exit 0 · b", "Review · revise\nThe banner is not wired."], known: {} },
+  {
+    name: "the same model reviewed it",
+    task: proofTask(),
+    lines: ["Gates before the work · 1. exit 1 · bun test packages/link\n2. exit 0 · bun run typecheck", "Submitted for review · x", "Gate 1/2 · exit 0 · bun test packages/link", "Gate 2/2 · exit 0 · bun run typecheck", "Review · by the same model that did the work (a/b): no other reviewer model could answer", "Review · pass\nok"],
+    known: {},
+  },
+  { name: "shipped", task: proofTask({ changes: PROOF_CHANGES, shipped: { url: "https://github.com/o/r/pull/7", pr: 7 } }), lines: ["Submitted for review · x", "Gate 1/2 · exit 0 · a", "Gate 2/2 · exit 0 · b", "Review · pass\nok"], known: {} },
+  { name: "stopped", task: proofTask({ status: "stopped", verified: false }), lines: ["Plan · x"], known: {} },
+];
+const proofSummaries = proofCases.map(({ name, task, lines, known }) => ({ name, task, lines, known, summary: proofSummary(task, proofOf(task, proofTrail(...lines)), known) }));
+
 // ---- a loop's task and what wakes it, in words (lib/loops.ts, lib/wakes.ts): a loop it drafted, in Needs you --------
 const loops = {
   tasks: [
@@ -2254,6 +2301,7 @@ const vectors = {
   liveActivities,
   marks,
   glass,
+  proofSummaries,
   loops,
   seats,
   computer,

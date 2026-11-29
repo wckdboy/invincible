@@ -10,7 +10,8 @@ import { keyWords } from "../lib/keys.ts";
 import { hashOf } from "../lib/nav.ts";
 import { orbMoodOfState } from "../lib/orb-motion.ts";
 import { agentOfCaller } from "../lib/roster.ts";
-import { costWords, factsOfProof, factsOfRecord, type GateRow, judgedWith, liveStep, type Proof, proofOf, proofSeal, saidBesideProof, type StepGroup, stepGroups, summaryWords, verdictOf, workedLine, workSummary } from "../lib/steps.ts";
+import { costWords, factsOfProof, factsOfRecord, type GateRow, judgedWith, liveStep, type Proof, proofOf, saidBesideProof, type StepGroup, stepGroups, summaryWords, verdictOf, workedLine, workSummary } from "../lib/steps.ts";
+import { proofSummary } from "../lib/proof.ts";
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../lib/steer.ts";
 import { handedFrom, sensitiveLine, shippedLine, steppedLine, taskActions, taskEnd } from "../lib/task-card.ts";
 import { shipOffered } from "../lib/ship.ts";
@@ -167,8 +168,6 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
   let changesUnread = false;
   let marked = "";
   let shownDetails = taskDetailsShown();
-  /** Whether its proof is open (its one line, opened: kept as the thread is drawn again). */
-  let proofOpen = false;
   let sending = false;
   let headVersion = "";
   let threadVersion = "";
@@ -404,6 +403,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     setTaskDetailsShown(shownDetails);
     drawHead(now()!, true);
     drawDetails(true);
+    drawThread(true);
   };
   const detailsToggle = (): HTMLButtonElement => {
     const toggle = button(shownDetails ? "Hide the details" : "Show the details", {
@@ -552,89 +552,42 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     );
   };
 
-  /** What proves it, apart from what the agent says: the Verified card, or why it isn't verified. */
+  /** Whether its proof's summary is on screen beside the thread (a desk's panel on Proof, or the details beside it), and
+   * so holds its one next step: the thread's proof card then shows only its line, so a screen has one accent. */
+  const summaryShown = (): boolean => wide.matches && shownDetails && (!desk.matches || panelTab === "proof");
+
+  /** What proves it, apart from what the agent says: its verdict on one line (the owner's word, 27 November 2026: "Proof
+   * is one line with its verdict, expandable"), which opens its summary (summaryView): on a desk in its panel, beside
+   * the thread from 768 px, in a sheet on a phone. Its answers under it, unless the summary beside it holds them. */
   function proofCard(n: Now, proof: Proof): HTMLElement | null {
     const task = n.task;
     if (task.status !== "done" && task.status !== "failed") return null;
     const verified = task.status === "done" && task.verified;
-    const end = taskEnd(task);
-    const seal = proofSeal(task, factsOfRecord(task.record) ?? factsOfProof(proof), end?.why ?? "") ?? { word: verified ? "Reviewed" : "Not verified", by: end?.why ?? "", passed: verified };
-    const files = task.changes?.files ?? changes?.files.length ?? 0;
-    const added = changes ? changes.files.reduce((sum, file) => sum + (file.added ?? 0), 0) : null;
-    const removed = changes ? changes.files.reduce((sum, file) => sum + (file.removed ?? 0), 0) : null;
+    const s = proofSummary(task, proof, { files: changedFiles() });
+    const files = s.files?.files ?? 0;
     // (Ship it is offered once on this device: never while one is under way, nor again once answered, lib/ship.ts.)
     const actions = canAct ? taskActions(task).filter((action) => action !== "ship" || shipOffered(task.id)) : [];
     const room = n.snapshot.rooms.find((one) => one.id === task.room);
-    const caveats = [
-      proof.sameModel ? "The review was by the same model that did the work: no other reviewer model could answer." : null,
-      proof.provesNothing ? (verified ? "Each gate passed before the work too, so none shows it was done: the reviewer decided alone." : "Each gate passes before any work, so none can show this work was done.") : null,
-      !proof.gates.length && verified ? "No commands were given to prove it: the reviewer decided alone." : null,
-    ].filter((line): line is string => line !== null);
-    const review = proof.review;
-    // Steered work was judged against its brief and its steers, in order: said beside the verdict.
-    const judged = judgedLine(judgedWith(trail.entries), task.steers ?? []);
-    // One line with its verdict (the owner's word, 27 November 2026: "Proof is one line with its verdict, expandable"):
-    // what its gates came to and what it changed beside the word, a warning's mark where one is said inside; opened, the
-    // verdict's reason, its gates whole, the reviewer's words and what it cost. What to do with it stays out, under it.
+    const warned = s.caveats.length > 0 || proof.sameModel;
     const passed = proof.gates.filter((gate) => gate.state === "passed").length;
     const summary = [
       proof.gates.length ? `${passed} of ${proof.gates.length} ${proof.gates.length === 1 ? "gate" : "gates"} passed` : null,
-      files ? `${files} ${files === 1 ? "file" : "files"}${added !== null ? ` +${added} −${removed}` : ""}` : null,
+      files ? `${files} ${files === 1 ? "file" : "files"}${s.files?.added != null ? ` +${s.files.added} −${s.files.removed}` : ""}` : null,
     ].filter((part): part is string => part !== null);
     return h(
       "section",
-      { class: "proof", "data-verdict": verified ? "verified" : "failed", "aria-label": seal.by ? `${seal.word}: ${seal.by}` : seal.word },
+      { class: "proof", "data-verdict": verified ? "verified" : "failed", "aria-label": s.by ? `${s.headline}: ${s.by}` : s.headline },
       h(
-        "details",
-        { class: "proof-fold", open: proofOpen, ontoggle: (event: Event) => (proofOpen = (event.currentTarget as HTMLDetailsElement).open) },
-        h(
-          "summary",
-          { class: "proof-seal" },
-          h("span", { class: "proof-mark", "aria-hidden": "true" }, icon(seal.passed ? "check" : "x", { size: 12 })),
-          // The verdict that follows the proof (the iPhone's words): never "Verified" above a warning that its gates proved nothing.
-          h("strong", {}, seal.word),
-          summary.length ? h("span", { class: "proof-sum tnum ellipsis" }, ` · ${summary.join(" · ")}`) : null,
-          caveats.length ? h("span", { class: "proof-warned", title: caveats.join(" "), "aria-label": "A warning, inside" }, icon("alert", { size: 13 })) : null,
-          icon("chevron-right", { size: 14, class: "chev" }),
-        ),
-        h(
-          "div",
-          { class: "proof-body" },
-          seal.by ? h("p", { class: "proof-by" }, seal.by) : null,
-          ...caveats.map((line) => h("p", { class: "proof-caveat" }, icon("alert", { size: 13 }), h("span", {}, line))),
-          proof.gates.length
-            ? h(
-                "ol",
-                { class: "proof-gates", "aria-label": "Its gates" },
-                ...proof.gates.map((gate) =>
-                  h(
-                    "li",
-                    { class: "proof-gate", "data-state": gate.state },
-                    h("span", { class: "proof-gate-mark", "aria-label": gate.state }, icon(GATE_ICON[gate.state], { size: 12 })),
-                    // The command whole and what it said under it, never cut (the iPhone's): a gate is the proof.
-                    h("span", { class: "proof-gate-text" }, h("code", {}, gate.command), h("span", { class: "proof-gate-said tnum" }, gate.exit !== null ? [`exit ${gate.exit}`, gateTime(gate.ms), gate.said || null].filter(Boolean).join(" · ") : "not run")),
-                  ),
-                ),
-              )
-            : null,
-          review ? h("p", { class: "proof-review" }, icon("review", { size: 13 }), h("span", {}, h("strong", {}, review.verdict === "pass" ? "The reviewer passed it" : "The reviewer sent it back"), review.notes ? `: “${review.notes.split("\n")[0]!.slice(0, 200)}”` : "")) : null,
-          review && judged ? h("p", { class: "proof-review proof-steered" }, icon("arrow-up", { size: 13 }), h("span", {}, judged)) : null,
-          h(
-            "div",
-            { class: "proof-facts" },
-            files
-              ? h(
-                  "span",
-                  { class: "proof-changes" },
-                  n.agent && ctx.can("sandbox") ? h("button", { type: "button", class: "link-button", onclick: () => openWorkspace(ctx, { id: task.assignee, name: n.name }, "changes", task.id) }, `${files} file${files === 1 ? "" : "s"} · Review`, icon("chevron-right", { size: 12 })) : `${files} file${files === 1 ? "" : "s"} kept`,
-                  added !== null ? h("span", { class: "tnum proof-diff" }, " ", h("span", { "data-tone": "ok", class: "toned" }, `+${added}`), " ", h("span", { "data-tone": "failed", class: "toned" }, `−${removed}`)) : null,
-                )
-              : h("span", { class: "subtle" }, "No changes kept"),
-            h("span", { class: "tnum subtle" }, prices || !task.record ? costWords(task, prices ?? {}) : ""),
-          ),
-        ),
+        "button",
+        { type: "button", class: "proof-seal", "aria-haspopup": wide.matches ? null : "dialog", title: "Its proof", onclick: () => openProof() },
+        h("span", { class: "proof-mark", "aria-hidden": "true" }, icon(s.passed ? "check" : "x", { size: 12 })),
+        // The verdict that follows the proof (the iPhone's words): never "Verified" above a warning that its gates proved nothing.
+        h("strong", {}, s.headline),
+        summary.length ? h("span", { class: "proof-sum tnum ellipsis" }, ` · ${summary.join(" · ")}`) : null,
+        warned ? h("span", { class: "proof-warned", title: [...s.caveats, proof.sameModel ? "The review was by the same model that did the work: no other reviewer model could answer." : null].filter(Boolean).join(" "), "aria-label": "A warning, in its proof" }, icon("alert", { size: 13 })) : null,
+        icon("chevron-right", { size: 14, class: "chev" }),
       ),
-      actions.length || task.shipped
+      (actions.length || task.shipped) && !summaryShown()
         ? h(
             "div",
             { class: "proof-acts" },
@@ -655,6 +608,145 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     );
   }
 
+  /** What it changed, counted, where this device read it (null: not read; the task's own count stands in). */
+  function changedFiles(): { files: number; added: number | null; removed: number | null } | null {
+    if (!changes) return null;
+    return { files: changes.files.length, added: changes.files.reduce((sum, file) => sum + (file.added ?? 0), 0), removed: changes.files.reduce((sum, file) => sum + (file.removed ?? 0), 0) };
+  }
+
+  /** The name of the node its agent's VM is on (null: it has none). */
+  function vmNode(n: Now): string | null {
+    const vm = n.agent?.workspace ?? null;
+    if (!vm) return null;
+    return ctx.live.fleet.value?.devices.find((device) => device.id === vm.node)?.name ?? (vm.node === ctx.whoami.node ? "this node" : "another node");
+  }
+
+  /** Its proof's summary opened: a desk's panel on Proof, the details beside the thread from 768 px, or a sheet on a phone. */
+  function openProof(): void {
+    const n = now();
+    if (!n) return;
+    if (!wide.matches) {
+      const sheet = openSheet({ title: "Proof", description: n.task.title, body: summaryView(n, proofOf(n.task, trail.entries), () => sheet.close()) });
+      return;
+    }
+    if (desk.matches && panelTab !== "proof") {
+      panelTab = "proof";
+      keepPanelTab(panelTab);
+    }
+    if (!shownDetails) {
+      shownDetails = true;
+      setTaskDetailsShown(true);
+      drawHead(n, true);
+    }
+    drawDetails(true);
+    drawThread(true);
+    details.querySelector(".ps")?.scrollIntoView({ block: "nearest" });
+  }
+
+  /**
+   * Its proof, summarised (lib/proof.ts proofSummary): its verdict as a title, what it rests on, a segment for each check
+   * and how many passed, each gate and the review with its result in a word, what can make a pass say less, the files
+   * it changed with Inspect diff, what it cost, and its one next step in ink. `done`: what opening another sheet from it
+   * closes first (a phone's sheet).
+   */
+  function summaryView(n: Now, proof: Proof, done?: () => void): HTMLElement {
+    const task = n.task;
+    const s = proofSummary(task, proof, { where: vmNode(n), files: changedFiles() });
+    const room = n.snapshot.rooms.find((one) => one.id === task.room);
+    const judged = proof.review ? judgedLine(judgedWith(trail.entries), task.steers ?? []) : null;
+    const then = (act: () => void) => () => {
+      done?.();
+      act();
+    };
+    // Inspect diff: a desk's Changes tab; elsewhere its agent's Workspace, on its changes; else what it kept.
+    const inspect = (): (() => void) | null => {
+      if (desk.matches && wide.matches && !done) return () => {
+        panelTab = "changes";
+        keepPanelTab(panelTab);
+        drawDetails(true);
+        drawThread(true);
+      };
+      if (n.agent && ctx.can("sandbox") && (changes || task.changes)) return then(() => openWorkspace(ctx, { id: task.assignee, name: n.name }, "changes", task.id));
+      if (task.changes && ctx.can("mind:read")) return then(() => ctx.navigate("artifacts", { intent: task.changes!.artifact }));
+      return null;
+    };
+    const open = inspect();
+    const shown = changes?.files.slice(0, 6) ?? [];
+    const next = canAct || s.next === "pr"
+      ? s.next === "ship"
+        ? shipOffered(task.id)
+          ? button("Ship it…", { variant: "primary", icon: "external", onClick: then(() => shipTask(ctx, task)) })
+          : null
+        : s.next === "again"
+          ? button("Give again…", { variant: "primary", icon: "retry", onClick: then(() => room && giveTask(ctx, room, giveAgain(task))) })
+          : s.next === "resume"
+            ? button("Resume", { variant: "primary", icon: "play", onClick: then(() => void controlTeam(ctx, { task: task.id, action: "resume" })) })
+            : s.next === "approve"
+              ? button("Approve", { variant: "primary", onClick: then(() => void controlTeam(ctx, { task: task.id, action: "approve" })) })
+              : s.next === "pr" && task.shipped
+                ? h("a", { class: "btn primary", href: task.shipped.url, target: "_blank", rel: "noopener noreferrer" }, icon("external", { size: 16 }), h("span", {}, task.shipped.pr ? `Pull request #${task.shipped.pr}` : "Its pull request"))
+                : null
+      : null;
+    const cost = prices || !task.record ? costWords(task, prices ?? {}) : "";
+    return h(
+      "section",
+      { class: "ps", "data-passed": s.passed === null ? null : String(s.passed), "aria-label": `Its proof: ${s.headline}` },
+      h(
+        "div",
+        { class: "ps-head" },
+        h("p", { class: "eyebrow" }, "Proof"),
+        h("h3", { class: "ps-title" }, s.passed !== null ? h("span", { class: "ps-mark", "aria-hidden": "true" }, icon(s.passed ? "check" : "x", { size: 12 })) : null, h("span", {}, s.headline)),
+        h("p", { class: "ps-line" }, s.line, s.where ? h("span", { class: "tech" }, ` · on ${s.where}`) : null),
+        s.by ? h("p", { class: "ps-by" }, s.by[0]!.toUpperCase() + s.by.slice(1) + (/[.!?”]$/.test(s.by) ? "" : ".")) : null,
+        h(
+          "div",
+          { class: "ps-meter", role: "img", "aria-label": `${s.done} of ${s.of} checks passed` },
+          h("span", { class: "ps-segs" }, ...s.segments.map((state) => h("span", { class: "ps-seg", "data-state": state }))),
+          h("span", { class: "tech ps-count" }, `${s.done} / ${s.of}`),
+        ),
+      ),
+      h(
+        "ol",
+        { class: "ps-checks", "aria-label": "Its checks" },
+        ...s.checks.map((check) =>
+          h(
+            "li",
+            { class: "ps-check", "data-state": check.state, "data-kind": check.kind },
+            h("span", { class: "ps-check-mark", "aria-hidden": "true" }, icon(GATE_ICON[check.state], { size: 12 })),
+            h(
+              "span",
+              { class: "ps-check-text" },
+              check.kind === "gate" ? h("code", { class: "ps-check-title" }, check.title) : h("span", { class: "ps-check-title" }, check.title),
+              check.facts ? h("span", { class: check.kind === "gate" ? "tech ps-check-facts" : "ps-check-said" }, check.facts) : null,
+            ),
+            h("span", { class: "ps-word" }, check.word),
+          ),
+        ),
+      ),
+      judged ? h("p", { class: "ps-note" }, icon("arrow-up", { size: 13 }), h("span", {}, judged)) : null,
+      ...s.caveats.map((line) => h("p", { class: "ps-caveat" }, icon("alert", { size: 13 }), h("span", {}, line))),
+      s.files && s.files.files
+        ? h(
+            "div",
+            { class: "ps-files" },
+            h("p", { class: "eyebrow ps-files-head" }, h("span", {}, "Changed files"), s.files.added !== null ? h("span", { class: "tech" }, h("span", { class: "tok-added-text" }, `+${s.files.added}`), " ", h("span", { class: "tok-removed-text" }, `−${s.files.removed}`)) : h("span", { class: "tech" }, `${s.files.files}`)),
+            ...shown.map((file) =>
+              h(
+                "div",
+                { class: "ps-file" },
+                icon("file", { size: 13 }),
+                h("span", { class: "tech ps-path ellipsis", title: file.path }, file.path),
+                file.added === null ? h("span", { class: "tech" }, "binary") : h("span", { class: "tech" }, file.added ? h("span", { class: "tok-added-text" }, `+${file.added}`) : null, file.added && file.removed ? " " : null, file.removed ? h("span", { class: "tok-removed-text" }, `−${file.removed}`) : null),
+              ),
+            ),
+            changes && changes.files.length > shown.length ? h("p", { class: "ps-more" }, `and ${changes.files.length - shown.length} more`) : !changes ? h("p", { class: "ps-more" }, `${s.files.files} file${s.files.files === 1 ? "" : "s"} kept`) : null,
+            open ? h("button", { type: "button", class: "btn ps-inspect", onclick: open }, h("span", {}, "Inspect diff"), icon("chevron-right", { size: 14 })) : null,
+          )
+        : null,
+      cost || next ? h("div", { class: "ps-foot" }, cost ? h("p", { class: "tech ps-cost" }, cost) : null, next ? h("div", { class: "ps-next" }, next) : null) : null,
+    );
+  }
+
   function drawThread(force = false): void {
     const n = now();
     if (!n) return;
@@ -671,7 +763,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     const talk = conversationOf(room, task);
     const dependents = n.snapshot.tasks.filter((other) => other.dependsOn.includes(task.id));
     const waitsFor = task.status === "queued" ? task.dependsOn.map((dep) => n.snapshot.tasks.find((other) => other.id === dep)).filter((other): other is TeamTask => Boolean(other && !(other.status === "done" && other.verified))) : [];
-    const version = JSON.stringify([task, entries.length, entries.at(-1)?.n, asks.map((a) => a.id), talk.map((m) => m.id), Boolean(prices), changes?.files.length, n.name, n.project.name, dependents.map((d) => [d.id, d.status]), Math.floor(Date.now() / 60_000)]);
+    const version = JSON.stringify([task, entries.length, entries.at(-1)?.n, asks.map((a) => a.id), talk.map((m) => m.id), Boolean(prices), changes?.files.length, summaryShown(), n.name, n.project.name, dependents.map((d) => [d.id, d.status]), Math.floor(Date.now() / 60_000)]);
     if (version === threadVersion && !force) return;
     threadVersion = version;
     const from = handedFrom(task.givenBy);
@@ -778,7 +870,6 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     const dependents = n.snapshot.tasks.filter((other) => other.dependsOn.includes(task.id));
     const kv = (iconName: IconName | HTMLElement, value: Child, end: Child = null, label?: string) =>
       h("div", { class: "td-row", "aria-label": label ?? null }, h("span", { class: "td-icon", "aria-hidden": "true" }, typeof iconName === "string" ? icon(iconName, { size: 14 }) : iconName), h("span", { class: "td-value ellipsis" }, value), end ? h("span", { class: "td-end" }, end) : null);
-    const reviewerWords = { passed: "passed it", "sent back": "sent it back", reading: "is reading it", waits: "waits for the gates", none: "not reached" }[proof.reviewer];
     const shipWords = task.shipped ? (task.shipped.pull === false ? "Sent: its branch" : task.shipped.pr ? `Pull request #${task.shipped.pr}` : "Shipped") : task.status === "done" && task.verified && task.changes && !task.fix ? "Ready to ship" : task.fix ? `Onto ${task.fix.branch} when verified` : task.changes || n.agent?.repository ? "Ship it when verified" : "Nothing to ship: no repository";
     return [
       h(
@@ -807,21 +898,8 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
             : null,
         ),
       ),
-      h(
-        "div",
-        { class: "td-sec" },
-        h("div", { class: "td-label" }, h("span", {}, proof.gates.length ? `Gates · ${proof.passed} of ${proof.gates.length} passed` : "No gates"), h("span", {}, `Reviewer ${reviewerWords}`)),
-        ...proof.gates.map((gate) =>
-          h(
-            "div",
-            { class: "td-gate", "data-state": gate.state },
-            h("span", { class: "td-icon", "aria-label": gate.state }, icon(GATE_ICON[gate.state], { size: 12 })),
-            h("code", { class: "ellipsis" }, gate.command),
-            h("span", { class: "td-end tnum" }, gate.state === "running" ? "running" : gate.state === "waiting" ? (task.status === "running" ? "next" : "not run") : (gateTime(gate.ms) ?? `exit ${gate.exit}`)),
-          ),
-        ),
-        !proof.gates.length ? h("p", { class: "td-note" }, "No commands were given to prove it: the independent reviewer decides alone.") : null,
-      ),
+      // Its proof, summarised: the same on a desk's Proof tab, beside the thread, and in a phone's sheet.
+      h("div", { class: "td-sec td-proof" }, summaryView(n, proof)),
       h(
         "div",
         { class: "td-sec" },
@@ -847,6 +925,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
             panelTab = tab;
             keepPanelTab(tab);
             drawDetails(true);
+            drawThread(true);
           },
         },
         PANEL_WORDS[tab],

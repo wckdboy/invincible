@@ -1362,6 +1362,9 @@ try {
     // The sheets and forms the places open, and the modes a place has: what opens each (a button's words, or a script).
     const press = (...labels: string[]) =>
       `(() => { const all = [...document.querySelectorAll("button, a.btn, [role=option]")].filter((el) => el.getClientRects().length); const el = ${JSON.stringify(labels)}.map((label) => all.find((b) => b.textContent.trim() === label || b.getAttribute("aria-label") === label)).find(Boolean); if (!el) throw new Error("nothing to press: " + ${JSON.stringify(labels.join(" / "))}); el.click(); })()`;
+    // A task's proof line pressed once its thread has drawn it (since 29 November 2026 a button that opens its summary:
+    // a phone's sheet, a desk's panel on Proof); an older checkout's line is a fold, opened by the step before it.
+    const PROOF_SEAL = `new Promise((done) => { const at = Date.now(); const look = () => { const seal = document.querySelector("button.proof-seal"); if (seal) { seal.click(); done(true); } else if (Date.now() - at > 15000) done(false); else setTimeout(look, 100); }; look(); })`;
     // (⌘ on a Mac, Ctrl elsewhere, as the app reads them: lib/keys.ts. Both at once is neither, a Mac's ⌃⌘ the system's.)
     const key = (k: string, meta = false) =>
       `(() => { const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent); document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, code: ${JSON.stringify(/^[a-z]$/i.test(k) ? `Key${k.toUpperCase()}` : /^[0-9]$/.test(k) ? `Digit${k}` : "")}, metaKey: ${meta} && mac, ctrlKey: ${meta} && !mac, bubbles: true })); })()`;
@@ -1405,14 +1408,18 @@ try {
       { name: "task-verified", hash: `#/task/${kept.id}`, wait: ".thread-page .proof" },
       // Its work opened: each step, and where a steer reached it (where the checkout steers), in whose words.
       { name: "task-verified-steps", hash: `#/task/${kept.id}`, wait: ".thread-page .proof", steps: [`document.querySelector(".thread-worked")?.setAttribute("open", "")`] },
-      // Its proof opened (since 27 November 2026 one line with its verdict, opened for its gates, its reviewer and its cost).
-      { name: "task-verified-proof", hash: `#/task/${kept.id}`, wait: ".thread-page .proof", steps: [`document.querySelector(".proof-fold")?.setAttribute("open", "")`] },
+      // Its proof opened (since 27 November 2026 one line with its verdict, opened for its gates, its reviewer and its cost;
+      // since 29 November its line opens its summary: a phone's sheet, a desk's panel on Proof).
+      { name: "task-verified-proof", hash: `#/task/${kept.id}`, wait: ".thread-page .proof", steps: [`document.querySelector(".proof-fold")?.setAttribute("open", "")`, PROOF_SEAL] },
       { name: "task-failed", hash: `#/task/${failing.id}`, wait: ".thread-page .proof" },
+      { name: "task-failed-proof", hash: `#/task/${failing.id}`, wait: ".thread-page .proof", steps: [`document.querySelector(".proof-fold")?.setAttribute("open", "")`, PROOF_SEAL] },
       // A desk's (from 1024 px, since 28 November 2026): its details docked beside it, on what it changed with a file's
       // diff opened, on its proof, and at work on the rest. (Narrower, its details are the card or the sheet, as ever.)
       { name: "task-verified-panel", hash: `#/task/${kept.id}`, wait: ".thread-page .dp-changes", prefs: { "invincible:task-details": "shown", "invincible:task-panel": "changes" }, steps: [`document.querySelector("details.dp-file")?.setAttribute("open", "")`] },
       { name: "task-verified-panel-proof", hash: `#/task/${kept.id}`, wait: ".thread-page .proof", prefs: { "invincible:task-details": "shown", "invincible:task-panel": "proof" } },
       { name: "task-running-panel", hash: `#/task/${first.id}`, wait: ".thread-page .thread-steps", prefs: { "invincible:task-details": "shown", "invincible:task-panel": "details" } },
+      { name: "task-running-panel-proof", hash: `#/task/${first.id}`, wait: ".thread-page .thread-steps", prefs: { "invincible:task-details": "shown", "invincible:task-panel": "proof" } },
+      { name: "task-failed-panel-proof", hash: `#/task/${failing.id}`, wait: ".thread-page .proof", prefs: { "invincible:task-details": "shown", "invincible:task-panel": "proof" } },
       // In the Mac app's window (data-shell="mac", which its shell sets): its own buttons over the sidebar's head, the
       // sidebar shown and folded away. (The buttons themselves are the window's: here the place they are kept clear of.)
       { name: "mac-task-running", hash: `#/task/${first.id}`, wait: ".thread-page .thread-steps", steps: [`document.documentElement.dataset.shell = "mac"`] },
