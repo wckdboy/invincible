@@ -23,7 +23,8 @@ export type SsoProvider = z.infer<typeof SsoProvider>;
 export const SSO_TX_TTL_MS = 5 * 60_000; // 5 min overall transaction TTL
 export const SSO_TICKET_TTL_MS = 90_000; // 90 s completion window after IdP callback
 export const SSO_JWT_SKEW_SEC = 60; // +/- 60 s JWT exp/nbf/iat tolerance
-export const SSO_MAX_PENDING = 64; // max simultaneous in-memory pending flows
+export const SSO_MAX_PENDING = 64; // max simultaneous in-memory pending flows (past it the oldest makes room)
+export const SSO_MAX_PENDING_PER_SOURCE = 4; // one source's pending flows (past it its own oldest makes room)
 export const SSO_START_DOMAIN = "invincible-sso-start/v1";
 export const SSO_FINISH_DOMAIN = "invincible-sso-finish/v1";
 

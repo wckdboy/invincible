@@ -1119,6 +1119,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     setPublicOrigin,
     ...(opts.ssoEndpoints ? { ssoEndpoints: opts.ssoEndpoints } : {}),
     ...(opts.ssoNow ? { ssoNow: opts.ssoNow } : {}),
+    ...(env.INVINCIBLE_TRUSTED_PROXIES ? { trustedProxies: env.INVINCIBLE_TRUSTED_PROXIES } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
   });
 

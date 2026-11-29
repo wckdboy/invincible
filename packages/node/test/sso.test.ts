@@ -26,6 +26,7 @@ import {
 import { enrollDevice, foundFleet, LedgerStore, Vault, writeSsoVaultRecord } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { startDaemon } from "../src/daemon.ts";
+import { loadEnv } from "../src/env.ts";
 import { Home } from "../src/home.ts";
 import { JwksCache, JwtVerifyError } from "../src/jwks.ts";
 import { type SsoEndpoints, SsoLocalStore, SsoService } from "../src/sso.ts";
@@ -68,6 +69,7 @@ const GITHUB_CLIENT_ID = "Iv1.0123456789abcdef";
 const GITHUB_SECRET = "FAKE-github-client-secret-value-001";
 const CF_TEAM = "acme-team";
 const CF_AUD = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const TRUSTED_PROXY = "127.0.0.1";
 
 interface MockIdpState {
   googleJwksKeys: ReturnType<typeof jwkOf>[];
@@ -207,9 +209,11 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
     now: () => now,
     log: (msg) => logs.push(msg),
     onEnrolled: () => enrolledCallbacks++,
+    // The proxy in front of this node (cloudflared, say) connects from here: only its forwarded client address counts.
+    trustedProxies: [TRUSTED_PROXY],
   });
 
-  async function req(method: string, path: string, opts: { body?: unknown; headers?: Record<string, string> } = {}): Promise<Response> {
+  async function req(method: string, path: string, opts: { body?: unknown; headers?: Record<string, string>; peer?: string | null } = {}): Promise<Response> {
     const headers: Record<string, string> = { ...(opts.headers ?? {}) };
     let bodyText: string | undefined;
     if (opts.body !== undefined) {
@@ -218,7 +222,7 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
     }
     const request = new Request(`${NODE_ORIGIN}${path}`, { method, headers, ...(bodyText !== undefined ? { body: bodyText } : {}) });
     const pathname = new URL(request.url).pathname;
-    const res = await sso.handleRequest(request, pathname);
+    const res = await sso.handleRequest(request, pathname, opts.peer ?? null);
     if (!res) throw new Error(`no route for ${method} ${pathname}`);
     return res;
   }
@@ -234,7 +238,7 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
   async function startFlow(
     client: ReturnType<typeof makeClient>,
     provider: "google" | "cloudflare" | "github",
-    opts: { returnTo?: "web" | "native" | "cli-loopback" | "code"; loopbackPort?: number; name?: string; ts?: number; ip?: string; extraHeaders?: Record<string, string> } = {},
+    opts: { returnTo?: "web" | "native" | "cli-loopback" | "code"; loopbackPort?: number; name?: string; ts?: number; ip?: string; peer?: string; extraHeaders?: Record<string, string> } = {},
   ) {
     const challenge = nodeChallenge();
     const fields = {
@@ -250,7 +254,8 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
     const sig = b64u(signP256(client.secret, ssoStartSigningInput(fields)));
     const headers: Record<string, string> = { ...(opts.extraHeaders ?? {}) };
     if (opts.ip) headers["cf-connecting-ip"] = opts.ip;
-    const res = await req("POST", "/connect/sso/start", { body: { ...fields, sig }, headers });
+    // A client address given came through the trusted proxy; else the request reached the node from opts.peer.
+    const res = await req("POST", "/connect/sso/start", { body: { ...fields, sig }, headers, peer: opts.ip ? TRUSTED_PROXY : (opts.peer ?? null) });
     return { res, challenge, fields, sig };
   }
 
@@ -270,6 +275,7 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
     const headers: Record<string, string> = {};
     if (args.ip) headers["cf-connecting-ip"] = args.ip;
     const res = await req("POST", "/connect/sso/finish", {
+      ...(args.ip ? { peer: TRUSTED_PROXY } : {}),
       body: {
         tx: args.tx,
         ticket: args.ticket,
@@ -1149,10 +1155,76 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
     for (let i = 0; i < SSO_MAX_PENDING - 60; i++) {
       expect((await h.startFlow(h.makeClient(), "cloudflare", { ip: `203.0.113.${i + 1}` })).res.status).toBe(200);
     }
-    // 65th pending tx (within 5 min TTL) hits SSO_MAX_PENDING cap -> 429 Retry-After!
+    // The 65th pending tx (within the 5 min TTL) is taken: the oldest pending one makes room (review finding 6).
     const overflow = await h.startFlow(h.makeClient(), "cloudflare", { ip: "203.0.113.200" });
-    expect(overflow.res.status).toBe(429);
-    expect(overflow.res.headers.get("retry-after")).toBe("30");
+    expect(overflow.res.status).toBe(200);
+  });
+
+  test("forwarded addresses count only from the trusted proxy; pending sign-ins are capped per source and the oldest make room", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_SECRET, allowed: [{ id: 583231 }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const stateOf = async (started: Response) => new URL(((await started.json()) as { authorizeUrl: string }).authorizeUrl).searchParams.get("state")!;
+    const callback = (state: string) => h.req("GET", `/connect/sso/callback/github?code=c&state=${encodeURIComponent(state)}`);
+
+    // 1. One client that isn't the proxy, a new X-Forwarded-For / CF-Connecting-IP on every request: one source to the
+    //    node, held to one source's rate (10 a minute), however it names itself.
+    let taken = 0;
+    for (let i = 0; i < 30; i++) {
+      const spoofed = `198.51.100.${i + 1}`;
+      const { res } = await h.startFlow(h.makeClient(), "github", { peer: "192.0.2.200", extraHeaders: { "x-forwarded-for": spoofed, "cf-connecting-ip": spoofed } });
+      if (res.status === 200) taken++;
+    }
+    expect(taken).toBe(10);
+
+    // 2. One source holds at most four sign-ins pending: its fifth makes room by its own oldest, never anyone else's.
+    h.advance(61_000);
+    const states: string[] = [];
+    for (let i = 0; i < 5; i++) states.push(await stateOf((await h.startFlow(h.makeClient(), "github", { ip: "192.0.2.77" })).res));
+    expect((await callback(states[0]!)).status).toBe(400); // made room: "expired or already used"
+    expect((await callback(states[4]!)).status).toBe(302);
+
+    // 3. Many sources fill every pending slot: your own start is still taken (the oldest of the busiest source goes).
+    h.advance(61_000);
+    for (let round = 0; round < 4; round++) {
+      for (let i = 0; i < 30; i++) {
+        const { res } = await h.startFlow(h.makeClient(), "github", { ip: `203.0.113.${round * 30 + i + 1}` });
+        if (res.status !== 200) break;
+      }
+      h.advance(61_000);
+    }
+    const yours = await h.startFlow(h.makeClient(), "github", { ip: "192.0.2.10" });
+    expect(yours.res.status).toBe(200);
+    expect((await callback(await stateOf(yours.res))).status).toBe(302);
+  });
+
+  test("INVINCIBLE_TRUSTED_PROXIES: addresses only, comma-separated; unset, none is believed", () => {
+    expect(loadEnv({ INVINCIBLE_TRUSTED_PROXIES: "127.0.0.1, ::1" }).INVINCIBLE_TRUSTED_PROXIES).toEqual(["127.0.0.1", "::1"]);
+    expect(loadEnv({}).INVINCIBLE_TRUSTED_PROXIES).toBeUndefined();
+    expect(() => loadEnv({ INVINCIBLE_TRUSTED_PROXIES: "proxy.example.test" })).toThrow("INVINCIBLE_TRUSTED_PROXIES");
+  });
+
+  test("a finish that can't show the ticket leaves the sign-in alone: only one that holds it uses it up", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_SECRET, allowed: [{ id: 583231 }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const owner = h.makeClient();
+    const started = await (await h.startFlow(owner, "github", { returnTo: "code" })).res.json();
+    const page = await (await h.req("GET", `/connect/sso/callback/github?code=c&state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}`)).text();
+    const ticket = page.match(/<pre>[^.<]+\.([^<]+)<\/pre>/)![1]!;
+    // Someone who saw the sign-in's id (it is in the link) but not the ticket tries to finish it, with the owner's
+    // device id and with their own.
+    const stranger = h.makeClient();
+    expect((await h.finishFlow(stranger, { tx: started.tx, ticket: b64u(randomBytes(32)) })).res.status).toBe(401);
+    expect((await h.finishFlow(owner, { tx: started.tx, ticket: b64u(randomBytes(32)), signWith: stranger.secret })).res.status).toBe(401);
+    // The owner's own finish still goes through.
+    expect((await h.finishFlow(owner, { tx: started.tx, ticket })).res.status).toBe(200);
   });
 });
 

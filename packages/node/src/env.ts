@@ -67,6 +67,16 @@ const Env = z.object({
   INVINCIBLE_TURN_MINUTES: z.coerce.number().min(1).max(720).optional(),
   /** Canonical HTTPS origin for this node (Easy Connect SSO callbacks & Quick Connect QR; never derived from HTTP Host). */
   INVINCIBLE_PUBLIC_ORIGIN: PublicOrigin.optional(),
+  /**
+   * Proxies in front of this node whose forwarded client address Easy Connect believes for its rate limits and pending
+   * cap (comma-separated addresses they connect from, e.g. 127.0.0.1 for a local cloudflared). Name one only when
+   * every request reaching the node from there came through that proxy. Unset: forwarding headers are never believed.
+   */
+  INVINCIBLE_TRUSTED_PROXIES: z
+    .string()
+    .transform((raw) => raw.split(",").map((a) => a.trim()).filter(Boolean))
+    .pipe(z.array(z.string().regex(/^[0-9A-Fa-f:.]{2,45}$/, "an IP address")).max(8))
+    .optional(),
 });
 
 export type Env = z.infer<typeof Env>;

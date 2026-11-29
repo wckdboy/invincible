@@ -346,6 +346,8 @@ export interface AppContext {
   ssoEndpoints?: Partial<SsoEndpoints>;
   /** Clock override for Easy Connect SSO (tests: skew, TTL, rate-limit determinism). */
   ssoNow?: () => number;
+  /** Proxies whose forwarded client address Easy Connect believes (INVINCIBLE_TRUSTED_PROXIES; default none). */
+  trustedProxies?: readonly string[];
   /** Aborted when the node stops: what would otherwise hold it up (a doctor's full check under way) ends. */
   shutdown?: AbortSignal;
   /** How often the chats' pull requests are read again (chat-pulls.ts; false: never, for tests). Only with `shutdown`. */
@@ -458,9 +460,10 @@ export async function longRunning<T>(work: Promise<T>, graceMs = 300, heartbeatM
  * a clone past the node's 255 s was cut, and the work with it. Every other answer keeps the timer.
  */
 export const listening =
-  (app: (req: Request, listener: Listener) => Promise<Response>, listener: Listener) =>
-  async (req: Request, server: { timeout(req: Request, seconds: number): void }): Promise<Response> => {
-    const answer = await app(req, listener);
+  (app: (req: Request, listener: Listener, peer?: string | null) => Promise<Response>, listener: Listener) =>
+  async (req: Request, server: { timeout(req: Request, seconds: number): void; requestIP?(req: Request): { address: string } | null }): Promise<Response> => {
+    // (The address that connected: Easy Connect's rate limits and pending cap count by it, sso.ts sourceOf.)
+    const answer = await app(req, listener, server.requestIP?.(req)?.address ?? null);
     if (lasting.has(answer)) server.timeout(req, 0);
     return answer;
   };
@@ -1556,6 +1559,7 @@ export function createApp(ctx: AppContext) {
     ...(ctx.fetch ? { fetch: ctx.fetch } : {}),
     ...(ctx.ssoEndpoints ? { endpoints: ctx.ssoEndpoints } : {}),
     ...(ctx.ssoNow ? { now: ctx.ssoNow } : {}),
+    ...(ctx.trustedProxies ? { trustedProxies: ctx.trustedProxies } : {}),
     log: ctx.log,
     onEnrolled: () => {
       liveChanges.poke();
@@ -5798,7 +5802,7 @@ export function createApp(ctx: AppContext) {
   /** The run that holds one of this node's sandboxes, as its host says (a gateway token names only its sandbox). */
   const sandboxRun = async (id: string): Promise<string | undefined> => (await ctx.sandbox?.get(id))?.run || undefined;
 
-  async function handle(req: Request, listener: Listener): Promise<Response> {
+  async function handle(req: Request, listener: Listener, peer: string | null): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
 
@@ -5837,7 +5841,7 @@ export function createApp(ctx: AppContext) {
       return json(ctx.pairing.status(input.invite, input.device, input.proof));
     }
     if (path.startsWith("/connect/")) {
-      const ssoResponse = await sso.handleRequest(req, path);
+      const ssoResponse = await sso.handleRequest(req, path, peer);
       if (ssoResponse) return ssoResponse;
       throw new HttpError(404, "not found");
     }
@@ -5881,9 +5885,9 @@ export function createApp(ctx: AppContext) {
 
   // What the catalog has added to connectors you installed is offered to you as this node starts.
   offerNewTools();
-  return async (req: Request, listener: Listener): Promise<Response> => {
+  return async (req: Request, listener: Listener, peer: string | null = null): Promise<Response> => {
     try {
-      return await handle(req, listener);
+      return await handle(req, listener, peer);
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
       if (error instanceof SsoError) return new Response(JSON.stringify({ error: error.message }), { status: error.status, headers: { "content-type": "application/json", ...SECURITY_HEADERS, "cache-control": "no-store", ...error.headers } });

@@ -21,6 +21,7 @@ import {
   shortId,
   SSO_DEFAULT_SCOPES,
   SSO_MAX_PENDING,
+  SSO_MAX_PENDING_PER_SOURCE,
   SSO_PROVIDERS,
   SSO_TICKET_TTL_MS,
   SSO_TX_TTL_MS,
@@ -198,6 +199,8 @@ export class SsoLocalStore {
 
 interface SsoTx {
   tx: string;
+  /** Where its start came from (sourceOf): the pending cap is per source. */
+  source: string;
   provider: SsoProvider;
   device: string;
   name: string;
@@ -288,6 +291,11 @@ export interface SsoServiceOptions {
   now?: () => number;
   log: (message: string) => void;
   onEnrolled?: () => void;
+  /**
+   * Addresses of the proxies in front of this node whose forwarded client address is believed (INVINCIBLE_TRUSTED_PROXIES).
+   * Name one only when every request reaching it from there came through that proxy. Default: none.
+   */
+  trustedProxies?: readonly string[];
 }
 
 const PROVIDER_TITLES: Record<SsoProvider, string> = {
@@ -326,15 +334,22 @@ function connectRedirect(location: string): Response {
   });
 }
 
-function clientIpOf(req: Request): string {
-  const cf = req.headers.get("cf-connecting-ip")?.trim();
-  if (cf && cf.length <= 64) return cf;
-  const xff = req.headers.get("x-forwarded-for");
-  if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first && first.length <= 64) return first;
+const ADDRESS = /^[0-9A-Fa-f:.]{2,45}$/;
+
+/**
+ * Where a request came from, for rate limits and the pending cap: the address that connected (`peer`), unless that is a
+ * proxy you named (INVINCIBLE_TRUSTED_PROXIES): then the client address it forwarded (CF-Connecting-IP, else the last
+ * X-Forwarded-For hop, the one it added). Anyone else's forwarding headers are their own words and are ignored.
+ */
+function sourceOf(req: Request, peer: string | null, trusted: ReadonlySet<string>): string {
+  if (peer && trusted.has(peer)) {
+    const cf = req.headers.get("cf-connecting-ip")?.trim();
+    if (cf && ADDRESS.test(cf)) return cf;
+    const hops = req.headers.get("x-forwarded-for")?.split(",") ?? [];
+    const last = hops[hops.length - 1]?.trim();
+    if (last && ADDRESS.test(last)) return last;
   }
-  return "direct";
+  return peer ?? "unknown";
 }
 
 function readCookie(cookieHeader: string | null, name: string): string | null {
@@ -373,9 +388,11 @@ export class SsoService {
   private readonly now: () => number;
   /** local.db's Easy Connect tables; in memory where the node gave none (tests). */
   private readonly local: SsoLocalStore;
+  private readonly trusted: ReadonlySet<string>;
 
   constructor(private readonly opts: SsoServiceOptions) {
     this.local = opts.local ?? new SsoLocalStore(new Database(":memory:"));
+    this.trusted = new Set(opts.trustedProxies ?? []);
     this.doFetch = opts.fetch ?? fetch;
     this.now = opts.now ?? Date.now;
     this.endpoints = { ...DEFAULT_ENDPOINTS, ...opts.endpoints };
@@ -396,8 +413,8 @@ export class SsoService {
     }
   }
 
-  private checkRate(bucket: RateBucket, req: Request): Response | null {
-    const result = this.limiter.check(bucket, clientIpOf(req), this.now());
+  private checkRate(bucket: RateBucket, source: string): Response | null {
+    const result = this.limiter.check(bucket, source, this.now());
     if (result.allowed) return null;
     return connectJson({ error: "too many requests, try again shortly" }, 429, {
       "retry-after": String(result.retryAfterSec),
@@ -698,17 +715,43 @@ export class SsoService {
 
   // ---- Unauthenticated /connect/* HTTP endpoints --------------------------
 
-  async handleRequest(req: Request, path: string): Promise<Response | null> {
-    if (req.method === "GET" && path === "/connect/methods") return this.handleMethods(req);
-    if (req.method === "POST" && path === "/connect/sso/start") return this.handleStart(req);
-    if (req.method === "GET" && path === "/connect/sso/callback/google") return this.handleGoogleCallback(req);
-    if (req.method === "GET" && path === "/connect/sso/callback/github") return this.handleGithubCallback(req);
+  /** `peer`: the address that connected (the server's requestIP), null where unknown. */
+  async handleRequest(req: Request, path: string, peer: string | null = null): Promise<Response | null> {
+    const source = sourceOf(req, peer, this.trusted);
+    if (req.method === "GET" && path === "/connect/methods") return this.handleMethods(req, source);
+    if (req.method === "POST" && path === "/connect/sso/start") return this.handleStart(req, source);
+    if (req.method === "GET" && path === "/connect/sso/callback/google") return this.handleGoogleCallback(req, source);
+    if (req.method === "GET" && path === "/connect/sso/callback/github") return this.handleGithubCallback(req, source);
     if (req.method === "GET" && (path === "/connect/sso/cloudflare/complete" || path === "/connect/sso/cloudflare/start")) {
-      return this.handleCloudflareComplete(req);
+      return this.handleCloudflareComplete(req, source);
     }
-    if (req.method === "POST" && path === "/connect/sso/cloudflare/verify") return this.handleCloudflareVerify(req);
-    if (req.method === "POST" && path === "/connect/sso/finish") return this.handleFinish(req);
+    if (req.method === "POST" && path === "/connect/sso/cloudflare/verify") return this.handleCloudflareVerify(req, source);
+    if (req.method === "POST" && path === "/connect/sso/finish") return this.handleFinish(req, source);
     return null;
+  }
+
+  /**
+   * Room for one more pending sign-in from `source`, never by refusing it: past SSO_MAX_PENDING_PER_SOURCE its own
+   * oldest goes; with every slot taken, the oldest of the source holding the most. One client can't lock you out.
+   */
+  private makeRoom(source: string): void {
+    const bySource = new Map<string, SsoTx[]>();
+    for (const tx of this.txs.values()) {
+      const list = bySource.get(tx.source) ?? [];
+      list.push(tx);
+      bySource.set(tx.source, list);
+    }
+    const own = bySource.get(source) ?? [];
+    if (own.length >= SSO_MAX_PENDING_PER_SOURCE) {
+      const oldest = own.reduce((a, b) => (b.createdAt < a.createdAt ? b : a));
+      this.txs.delete(oldest.tx);
+      return;
+    }
+    if (this.txs.size < SSO_MAX_PENDING) return;
+    let busiest: SsoTx[] = [];
+    for (const list of bySource.values()) if (list.length > busiest.length) busiest = list;
+    const oldest = busiest.reduce((a, b) => (b.createdAt < a.createdAt ? b : a));
+    this.txs.delete(oldest.tx);
   }
 
   private async readJsonBody(req: Request): Promise<unknown> {
@@ -722,8 +765,8 @@ export class SsoService {
     }
   }
 
-  private async handleMethods(req: Request): Promise<Response> {
-    const limited = this.checkRate("methods", req);
+  private async handleMethods(req: Request, source: string): Promise<Response> {
+    const limited = this.checkRate("methods", source);
     if (limited) return limited;
     this.sweep(this.now());
 
@@ -744,8 +787,8 @@ export class SsoService {
     return connectJson(payload);
   }
 
-  private async handleStart(req: Request): Promise<Response> {
-    const limited = this.checkRate("start", req);
+  private async handleStart(req: Request, source: string): Promise<Response> {
+    const limited = this.checkRate("start", source);
     if (limited) return limited;
 
     const now = this.now();
@@ -788,14 +831,13 @@ export class SsoService {
       return connectJson({ error: "SSO provider is not enabled" }, 403);
     }
 
-    if (this.txs.size >= SSO_MAX_PENDING) {
-      return connectJson({ error: "too many pending sign-ins, try again shortly" }, 429, { "retry-after": "30" });
-    }
+    this.makeRoom(source);
 
     const txId = b64u(randomBytes(24));
     const expiresAt = now + SSO_TX_TTL_MS;
     const tx: SsoTx = {
       tx: txId,
+      source,
       provider: input.provider,
       device: input.device,
       name: input.name,
@@ -935,8 +977,8 @@ export class SsoService {
     return ticket;
   }
 
-  private async handleGoogleCallback(req: Request): Promise<Response> {
-    const limited = this.checkRate("callback", req);
+  private async handleGoogleCallback(req: Request, source: string): Promise<Response> {
+    const limited = this.checkRate("callback", source);
     if (limited) return limited;
 
     const url = new URL(req.url);
@@ -1065,8 +1107,8 @@ export class SsoService {
     return this.callbackOutcome(tx, { ok: true, ticket });
   }
 
-  private async handleGithubCallback(req: Request): Promise<Response> {
-    const limited = this.checkRate("callback", req);
+  private async handleGithubCallback(req: Request, source: string): Promise<Response> {
+    const limited = this.checkRate("callback", source);
     if (limited) return limited;
 
     const url = new URL(req.url);
@@ -1221,8 +1263,8 @@ export class SsoService {
     return { ok: true, ticket };
   }
 
-  private async handleCloudflareComplete(req: Request): Promise<Response> {
-    const limited = this.checkRate("callback", req);
+  private async handleCloudflareComplete(req: Request, source: string): Promise<Response> {
+    const limited = this.checkRate("callback", source);
     if (limited) return limited;
 
     const now = this.now();
@@ -1244,8 +1286,8 @@ export class SsoService {
     return this.callbackOutcome(tx, verified.ok ? { ok: true, ticket: verified.ticket } : { ok: false, error: verified.error });
   }
 
-  private async handleCloudflareVerify(req: Request): Promise<Response> {
-    const limited = this.checkRate("callback", req);
+  private async handleCloudflareVerify(req: Request, source: string): Promise<Response> {
+    const limited = this.checkRate("callback", source);
     if (limited) return limited;
 
     const now = this.now();
@@ -1296,8 +1338,8 @@ export class SsoService {
     return connectJson({ tx: tx.tx, ticket: verified.ticket });
   }
 
-  private async handleFinish(req: Request): Promise<Response> {
-    const limited = this.checkRate("finish", req);
+  private async handleFinish(req: Request, source: string): Promise<Response> {
+    const limited = this.checkRate("finish", source);
     if (limited) return limited;
 
     const now = this.now();
@@ -1321,16 +1363,17 @@ export class SsoService {
       return connectJson({ error: "clock skew exceeds 60 s" }, 401, { date: new Date(now).toUTCString() });
     }
 
-    // Consume transaction atomically before verification (single-use even on failure).
+    // Checked before anything is changed: a finish that can't show the ticket (anyone who saw the sign-in's id, which a
+    // link carries) leaves the sign-in as it was. One that holds the ticket uses it up, whatever else it gets wrong.
     const tx = this.txs.get(input.tx);
-    this.txs.delete(input.tx);
-
     if (!tx || tx.state !== "verified" || !tx.ticketHash || !tx.ticketExpiresAt || now > tx.ticketExpiresAt || now > tx.expiresAt) {
       return connectJson({ error: "SSO transaction expired or invalid" }, 401);
     }
+    const ticketOk = constantEqual(sha256B64u(input.ticket), tx.ticketHash);
+    if (!ticketOk) return connectJson({ error: "SSO proof verification failed" }, 401);
+    this.txs.delete(input.tx);
 
     const deviceOk = constantEqual(tx.device, input.device);
-    const ticketOk = constantEqual(sha256B64u(input.ticket), tx.ticketHash);
     const verifierOk = constantEqual(sha256B64u(input.clientVerifier), tx.clientCommitment);
     const sigOk = verifySsoFinishSignature(input, this.opts.identity.id);
 
