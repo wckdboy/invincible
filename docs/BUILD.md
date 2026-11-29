@@ -8,7 +8,11 @@ terminal there. It's on the Mac alone, and everything in it happens in the prima
 
 - **Open it** with File ▸ Build with Invincible (⇧⌘B), or Build in the sidebar, under Home. It needs the Mac paired.
 - **A project** is a repository it works on: a name, its repository and your instructions (New Project). Its checkout is
-  `/work/projects/<id>` in its computer (core's `projectCheckout`); with no repository, it starts one there.
+  `/work/projects/<id>` in its computer (core's `projectCheckout`); with no repository, it starts one there. Settings ▸
+  Projects, in the web app and at a terminal (`invincible project set`), holds the rest of it: every remote, the one
+  that stands for it (the repository this window sets is that one's address), how its chats work and its model. Where
+  it gives each chat a worktree, a thread works in its own beside the checkout (`/work/worktrees/<project>/<tag>`, on
+  `invincible/<tag>`), made at its first answer.
 - **A thread** is a kept chat in that project, one for each piece of work (New Thread). Each answer there is told the
   project, its repository, your instructions and up to ten of its memories, and that its checkout is there: to work on a
   branch of its own for each piece of work, and to leave its changes uncommitted until you ask. The chat is its usual
@@ -39,8 +43,8 @@ terminal there. It's on the Mac alone, and everything in it happens in the prima
 
 ## Not yet
 
-- No push, pull, merge or pull request: what it commits stays in the checkout.
-- One checkout per project, so its threads share one branch at a time.
-- A commit runs the repository's own hooks, in its computer: only Changes holds the repository's configuration off.
+- No push, pull or merge, and no pull request opened: what it commits stays in the checkout.
+- This window doesn't show a thread's own worktree or its pull requests yet (the web app and the CLI do): its Changes
+  and terminal are the project's checkout's.
 - The terminal opens only when its computer is on the node this Mac is paired with; terminals aren't relayed.
 - The iPhone, the iPad, the web and Android have no Build. The web has Projects, and its computer's sheet in the chat.

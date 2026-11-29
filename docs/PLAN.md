@@ -30,6 +30,10 @@ What the owner uses every day, built on the carried engine around the new model.
 
 - Agents as profiles (role, harness, models, sandbox), and projects with their defaults. Each task is a thread with its
   runs, steps, gates, review, proof and cost.
+- 🔨 Projects as T3 Code structures them (the projects page of 28 November 2026, approved): remotes and the identity
+  they give, your forge accounts (GitHub, a Forgejo), environments, a worktree a chat, a chat's pull requests, and
+  Settings in ten groups. Built for core, the node, the CLI and the web on its branch; then the native apps, pushing
+  and a Forgejo's PR state, then GitLab.
 - The primary orchestrates: it decides who does what, gives the work, follows it to its proof, ships it, and comes
   back with the result.
 - The web app on the redesign's interface, around your agent (named by you at first run) and the work by attention.

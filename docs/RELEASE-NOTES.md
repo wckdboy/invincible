@@ -4,13 +4,19 @@ What a release has to say beyond its commits: what you must do, and by when. The
 
 ## Next
 
-- **A task's work is shipped once.**
-  - **What changes:** the node marks a task as a ship of its work goes: when, by whom, from which device, its receipt,
-    and whether a pull request was named. A second ship of it is refused, saying what went. The apps say a ship that
-    named no pull request as "Sent: its branch".
-  - **What you may see:** an app from before this release shows such a ship as its pull request, and its link opens the
-    branch.
-  - **Where it is said:** docs/ARCHITECTURE.md, "Shipping".
+- **Projects as T3 Code holds them, your forge accounts, and Settings in ten groups.**
+  - **What changes:** a project has its remotes, the one that stands for it, and how its chats work: where it has a
+    remote, each chat works in a worktree of its own, on its own branch (`invincible/<tag>`), unless you choose one
+    checkout. Add your GitHub account (a token, or GitHub's own sign-in once you give the client id of a GitHub App of
+    yours) and a Forgejo's (a token): your agents then clone, and see the pull requests of, the repositories they hold,
+    through the node, which keeps each token sealed. A chat says its pull request: found from its branch, or linked by
+    you (⋯ ▸ Pull requests…, `invincible chat link`). Settings has ten groups, Projects, Accounts and connectors and
+    Environments first; the desk groups your chats by project.
+  - **What you do:** for GitHub's own sign-in, register a GitHub App (Settings, Developer settings, GitHub Apps), turn
+    on its device flow, give it Contents and Pull requests to read and write and Metadata to read, then give its client
+    id in Settings ▸ Accounts or `invincible account app github <client-id>`. A token works meanwhile.
+  - **Where it is said:** docs/ARCHITECTURE.md, "Projects"; docs/SECURITY.md, "Your forge accounts" and "A project's
+    checkout through your account".
 - **A project's repository address must be a real remote.**
   - **What changes:** a project is set with its remotes, as T3 Code holds them, and the address an older app sets
     (`repo`) must be one too. Refused, and said why, never said back: a password or token in it, plain http, a query or
@@ -21,6 +27,13 @@ What a release has to say beyond its commits: what you must do, and by when. The
     address carried a password or token, `invincible doctor` says a secret sits in the log. Every node keeps the log, so
     rotate that token on its forge.
   - **Where it is said:** docs/SECURITY.md, "A project's repository address".
+- **A task's work is shipped once.**
+  - **What changes:** the node marks a task as a ship of its work goes: when, by whom, from which device, its receipt,
+    and whether a pull request was named. A second ship of it is refused, saying what went. The apps say a ship that
+    named no pull request as "Sent: its branch".
+  - **What you may see:** an app from before this release shows such a ship as its pull request, and its link opens the
+    branch.
+  - **Where it is said:** docs/ARCHITECTURE.md, "Shipping".
 - **A Gemini plan as a seat: Google AI Pro or Ultra, signed in with Google's Antigravity CLI (agy), as T3 Code drives it.**
   - **What changes:** a seat of a new kind, `google-antigravity` (the web's "Add a Gemini plan", `inv seat add gemini`),
     and a harness, Antigravity, that an agent may be given. Its card opens Google's own sign-in page; the code the page

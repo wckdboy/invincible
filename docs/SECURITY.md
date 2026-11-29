@@ -853,6 +853,45 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
   with Git LFS in it, a filter of its own or one it includes has its status read, and its switch and commit refused,
   naming the filter; one naming another worktree is refused).
 
+## Your forge accounts (tested)
+
+The projects page of 28 November 2026 (approved): accounts are yours alone, and no token leaves the vault for a client,
+a log, an agent's VM or a model.
+
+- **Yours alone.** Adding one, GitHub's sign-in, giving its GitHub App, taking one away and listing its repositories
+  need `vault:write` and a device of yours or the admin token (`yoursAlone`); listing them needs `vault:read`. An agent
+  is refused by its scope and again by the route. The ledger takes `account.set` and `account.removed` from a full node
+  alone, as your word alone (`trust: owner`), as it takes a grant.
+- **A token goes to the node once, and from it to its forge alone.** At a terminal it is typed into a hidden prompt,
+  never a flag (`invincible account add`); in an app, into a hidden field, cleared once sent or refused. The node checks
+  it on its forge (`whoAmI`), seals it in the vault (`account:<id>`), and the log keeps only what the account is (its
+  forge, its address, its login, what its token may do, how it was added: core's `events.ts`). Every route answers with
+  that alone. The node sends it to that forge's API alone: a Forgejo's address is an https one with no password, query
+  or fragment (`ForgeUrl`), a redirect is never followed (`redirect: "error"`), and an answer is read within 20 s and
+  4 MiB. Taking an account away takes its token, and a sign-in's renewal, out of the vault.
+- **GitHub's own sign-in runs on your GitHub App.** Its client id, which isn't a secret, is given once and kept in the
+  vault (`forge-app:github`); until then, the sign-in says what it needs, and that a token works meanwhile. It is GitHub's
+  device flow: you enter its code on GitHub's own page (an address GitHub gives that isn't on github.com is never shown),
+  while the node waits for it; what it waits with (the device code) is in that process alone, for its minutes, never said
+  to anyone. GitHub's token for eight hours and its renewal for six months are sealed in the vault, and the node renews
+  the token a minute before it runs out; a renewal that ran out says to sign in again.
+- **Your repositories are read through the node, never in a VM or a client:** an account's list of them
+  (`accountRepositories`), a project's checkout (the gateway's lease, below), and a chat's pull requests.
+- **A chat's pull requests** (`chat-pulls.ts`): the one found from its own branch, read every 3 minutes for the chats
+  with a branch or a link that moved this fortnight or have one still open (thirty a round at most; a merged one isn't
+  read again), and those you link by their page (`chatPullRequests`, yours alone). A page you link is read on its forge
+  first, through your account there: one on a forge no account of yours is on is refused, and one with a name or token
+  in its address is refused without being said back. Each is shown with its page only where that page is on the forge's
+  own web, so no forge's answer can send a chip elsewhere; a title is text, never markup. A chat links ten at most.
+- **Residual risk: a token is as wide as its scopes.** GitHub's classic `repo` reaches every private repository you can;
+  a fine-grained token, or the App, can be held to the repositories you choose. A Forgejo token's scopes are the forge's
+  word. Each token is sent to its forge over TLS, and the node trusts its certificate as the system does.
+- Tests: `packages/core/test/forges.test.ts`, `packages/node/test/projects-accounts.e2e.test.ts` (a stand-in for both
+  forges' APIs and GitHub's device flow; every token, device code and renewal in no answer of any route and no log
+  line; an agent refused), `packages/node/test/forge-pulls.test.ts` and `chat-pulls.test.ts` (a chat's pull requests: a
+  page elsewhere, a fork's head, a refusal, a page with a token in it never said back), `packages/node/test/project-cli.test.ts`
+  (a token typed hidden, never a flag, never printed).
+
 ## A project's repository address (tested)
 
 The lead's ruling of 29 November 2026: a credential in a URL never enters the replicated log.
@@ -892,6 +931,11 @@ The lead's ruling of 29 November 2026: a credential in a URL never enters the re
   or 200 requests, and is revoked when the clone ends.
 - **Recorded where it lives.** The node you asked records `project.checkout`. It is a full node, and the ledger takes a
   checkout from full nodes alone, so every node knows where a clone of it is.
+- **A chat's own worktree is made the same way.** At a chat's first turn, where its project gives each chat a worktree,
+  the checkout fetches its remote that stands for it through the gateway on a lease of the same kind (its header in
+  git's environment, the lease file read and removed first), or at the remote's own address with no account there; then
+  the worktree begins at that remote's default branch, beside the checkout (`WORKTREE_SCRIPT`). A filter the checkout's
+  configuration names, a folder that isn't the chat's, or a checkout not there yet is refused, saying why.
 - Tests: `packages/sandbox/test/repository-lease.test.ts` (the lease's one scope, its own file, revoked after and taken
   out of what the command says; none for a VM with no network), `packages/node/test/project-git.test.ts` (a stand-in
   gateway on git http-backend: the clone through the lease, its token in no command line git is given, the remotes as

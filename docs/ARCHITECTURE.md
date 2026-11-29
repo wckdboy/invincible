@@ -29,7 +29,9 @@ clients … super modern, sleek, and future focused."*
 | **Agent** | A profile the primary runs work with: a role (coder, researcher, reviewer, planner, operator), a harness (the native loop, Claude Code, Codex, OpenCode, any ACP agent), models, and a sandbox. |
 | **Task** | A unit of work: a goal, a project, its gates, a budget. Its states are proposed, queued, running, asking, verified, failed, stopped and done. |
 | **Run** | One agent working one task in one sandbox: its steps, its gates' results, the review, the cost, the changes. A task may take several runs (again from a step, on another node). |
-| **Project** | A repository or workspace, with its default agent, gates and budget. |
+| **Project** | A repository your agents work in, as T3 Code holds one: its remotes, the one that stands for it (its identity: forge, owner and name), how its chats work (a worktree a chat, or one checkout they share), the model they begin on, your instructions, pinned or archived. Every node knows it; its checkouts are kept by environment. |
+| **Account** | Yours on a forge (GitHub, or a Forgejo such as sovware.io): its token sealed in the vault and sent to that forge alone, by the node. |
+| **Environment** | Where a checkout lives and work runs: a full node of the fleet, or a VM on one. Derived from the fleet: nothing of its own. |
 | **Chat** | A conversation with the primary. A task is a thread of its own, opened from the chat it came from. |
 | **Node** | A machine running Invincible: a server, a desktop, a Mac mini. It hosts the primary, agents' sandboxes, or both. |
 | **Client** | An app on a device of yours: iPhone, iPad, Mac, Android, the web, the CLI. |
@@ -161,6 +163,19 @@ Its event kinds are Invincible's own (`chat.*`, `task.*`, `run.*`, `project.*`, 
   or declined it only says is yours; what the task's run said reaches it fenced as the task's output; a node writes first
   at most 6 times an hour; and it is yours to turn off (`invincible agents first off`). Loops and triggers (a schedule, a
   webhook, a failed CI run) wake it.
+- **Projects** (the projects page of 28 November 2026, as T3 Code structures them; core's `forges.ts` and `chats.ts`):
+  - a project's identity comes from its remotes, computed in core the same on every replica: the one you mark, else
+    upstream, else origin, else the first by name (its `canonicalKey`, as `sovware.io/wckdboy/invincible`). An address
+    is a real remote, never one with a password or token in it (SECURITY.md, "A project's repository address");
+  - its checkout is on your agent's computer (`/work/projects/<id>`), cloned through the node's git gateway on a lease
+    for that one repository where an account of yours is on its forge;
+  - a chat in it works in a worktree of its own (`/work/worktrees/<project>/<tag>`, on `invincible/<tag>`, begun from its
+    remote's default branch) where it has a remote and you didn't choose one checkout: made at the chat's first turn,
+    kept beside the chat in `chats.db`, the model told to work there;
+  - a chat's pull requests: the one found from its branch through your account, read every 3 minutes, and those you link
+    by their page, each kept beside the chat (`chat-pulls.ts`);
+  - Settings holds them, with your accounts and the environments (Projects, Accounts and connectors, Environments), as
+    the CLI does (`invincible account`, `project set`, `projects`, `environments`, `chat link`).
 
 ## 6. Agents, tasks and runs
 
