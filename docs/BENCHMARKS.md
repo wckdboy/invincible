@@ -367,6 +367,24 @@ everything but the model.
 
     Qwen's placings at 960 by 600 took 4.4 to 5.7 s, within those at 1280 by 800 (4.0 to 5.9). The calls: qwen4-max 58,
     kimi-k3.1-pro 65 (5 of them GLM-5.3's looks, 20 the eyes check's), glm-5.3 79.
+  - **The look at 960 by 600, 29 November 2026.** A look sends its eyes the screen at three quarters (deskd's LOOK, by
+    TurboJPEG's own scaling as it decodes), and the eyes' check measures a model on the check card as a look sends it
+    (`card-look.jpg`, the very bytes of that day's 960 by 600 form). In the desktop image on Ultra, at one CPU, on the
+    card: a look's picture was 1280 by 800, 50,756 bytes, 0.95 ms to encode; it is 960 by 600, 31,784 bytes, 3.9 ms to
+    make. Then the product's own check (agents' `checkModel`), the commit before (the card at 1280 by 800) and the
+    one after (960 by 600) in turn, through the node's gateway on OpenCode Go, five rounds, each part asked alone:
+
+    | Eyes, and the picture | Read | Placed | From the centres, mean | A read, median (spread) | A placing, median (spread) | Input tokens: a read, a placing |
+    |---|---|---|---|---|---|---|
+    | kimi-k3.1-pro, 1280 by 800 | 5 of 5 | 40 of 40 | 12 px | 1.4 s (1.4 to 1.9) | 2.3 s (1.9 to 3.7) | 1,479, 1,585 |
+    | kimi-k3.1-pro, 960 by 600 | 5 of 5 | 40 of 40 | 12 px | 1.5 s (1.5 to 1.6) | 2.4 s (2.1 to 2.7) | 914, 1,019 |
+    | qwen4-max, 1280 by 800 | 5 of 5 | 40 of 40 | 11 to 12 px | 2.7 s (2.5 to 2.9) | 5.2 s (4.8 to 6.0) | 1,065, 1,176 |
+    | qwen4-max, 960 by 600 | 5 of 5 | 40 of 40 | 12 px | 2.2 s (2.0 to 2.6) | 5.8 s (4.8 to 6.2) | 635, 745 |
+
+    Every read and every placing landed at both sizes, on 36 to 40 % fewer input tokens, and no time was slower beyond
+    its spread (Qwen's placings: medians of 5.2 and 5.8 s, spreads of 4.8 to 6.0 and 4.8 to 6.2). The token was scoped
+    to opencode-go alone, at 20 calls a model (kimi-k3.1-pro's day came to 85, qwen4-max's to 78), and revoked after;
+    the load was 0.6 to 1.6 on 32 cores. The model runs with it come on the next cap.
   - **The model baseline** (`bench/baseline/desktop-model.json`), five runs of each task, the bench's own record of
     them, each over the bar of 18: qwen4-max 20 of 20 and kimi-k3.1-pro 19 of 20, from 27 and 28 November; glm-5.3
     20 of 20, its fifteen run to the end on those days (form 5, terminal 4, settings 4 and editor 2) and five from
