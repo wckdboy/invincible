@@ -179,10 +179,13 @@ export async function repositoriesOf(fetchFn: typeof fetch, kind: ForgeKind, url
   if (answer.status !== 200) throw new ForgeError(502, `${FORGE_NAMES[kind]} answered ${answer.status} when asked for your repositories`);
   const list = kind === "github" ? answer.body : (answer.body as { data?: unknown } | null)?.data;
   if (!Array.isArray(list)) throw new ForgeError(502, `${FORGE_NAMES[kind]} answered with no list of repositories`);
+  // (Its own alone: a repository whose addresses are on another host than the account's forge is none of its, so
+  // "Add it" never points a project of yours somewhere its forge only named.)
+  const own = (one: ForgeRepositoryView): boolean => one.cloneUrl.startsWith(`${url}/`) && one.webUrl.startsWith(`${url}/`);
   const repositories = list
     .slice(0, PAGE)
     .map(repositoryOf)
-    .filter((one): one is ForgeRepositoryView => one !== null && (!query || one.fullName.toLowerCase().includes(query)));
+    .filter((one): one is ForgeRepositoryView => one !== null && own(one) && (!query || one.fullName.toLowerCase().includes(query)));
   const more = kind === "github" ? /rel="next"/.test(answer.headers.get("link") ?? "") : list.length >= PAGE;
   return { repositories, more };
 }

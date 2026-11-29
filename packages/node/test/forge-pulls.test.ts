@@ -85,3 +85,10 @@ test("what a forge says is shown as text: no control or direction character of i
   const { repositories } = await repositoriesOf(fetchFn, "github", "https://github.com", TOKEN, {});
   expect(repositories.map((r) => r.description)).toEqual(["Sync ]52;c;ZXZpbA== resumes now"]);
 });
+
+test("an account's repositories are its forge's own: one whose addresses are on another host is no repository of its", async () => {
+  const repo = (name: string, host: string) => ({ full_name: `wckdboy/${name}`, name, owner: { login: "wckdboy" }, private: false, default_branch: "main", clone_url: `https://${host}/wckdboy/${name}.git`, html_url: `https://${host}/wckdboy/${name}` });
+  const { fetchFn } = forge({ "/api/v1/repos/search": { ok: true, data: [repo("mine", "sovware.example"), repo("elsewhere", "github.com"), { ...repo("split", "sovware.example"), html_url: "https://elsewhere.example/wckdboy/split" }] } });
+  const { repositories } = await repositoriesOf(fetchFn, "forgejo", "https://sovware.example", TOKEN, {});
+  expect(repositories.map((r) => r.fullName)).toEqual(["wckdboy/mine"]);
+});
