@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type TeamChangesView, taskBranch, type TeamTask } from "@invincible/core";
+import { type TeamChangesView, taskBranch, type TeamTask, type TeamTaskShipped } from "@invincible/core";
 import { proofFor } from "../../src/inv/proof.ts";
 import { proofLines } from "../../src/inv/render.ts";
 import { type Look, type Shown, screenLines, timelineOf, type ViewName, viewScreen } from "../../src/inv/views.ts";
@@ -236,6 +236,27 @@ describe("inv show's views", () => {
       // (Approving it shows its receipt: y isn't offered.)
       expect(text("approve", s).join("\n")).not.toContain("y opens it");
     }
+  });
+
+  // What the node's mark keeps besides where it went (core's TeamTaskShipped): when, by whom, from which device of yours,
+  // and what its connector said. A mark from before keeps none of it, and none is said.
+  test("the receipt reads its node's mark: when it went, by whom and from which device, and what its connector said", () => {
+    const url = "https://github.com/example-owner/invincible/pull/128";
+    const at = Date.UTC(2026, 10, 29, 7, 58);
+    const box = (mark: Partial<TeamTaskShipped>, devices?: Record<string, string>) => text("receipt", shown({ taskOver: { shipped: { url, pr: 128, pull: true, ...mark } }, ...(devices ? { devices } : {}) })).join("\n");
+    const yours = box({ at, by: "you", device: "d_phone", receipt: `Opened pull request #128: ${url}` }, { d_phone: "Ada's iPhone" });
+    expect(yours).toContain("when    2026-11-29 07:58 UTC");
+    expect(yours).toContain("by      you, from Ada's iPhone");
+    expect(yours).toContain(`receipt Opened pull request #128: ${url}`);
+    expect(box({ at, by: "you", device: "d_this" }, { d_this: "this terminal" })).toContain("by      you, from this terminal");
+    expect(box({ at, by: "you", device: "d_gone" })).toContain("by      you, from device d_gone");
+    expect(box({ at, by: "you" })).toContain("by      you, from the node's own terminal");
+    expect(box({ at, by: "primary" })).toContain("by      your agent, on its own word");
+    // A mark from before: where it went, alone.
+    const before = text("receipt", shown({ taskOver: { shipped: { url, pr: 128 } } })).join("\n");
+    for (const label of ["when    ", "by      ", "receipt "]) expect(before).not.toContain(`│ ${label}`);
+    // What its connector said is plain text, as anything from outside is.
+    expect(box({ at, by: "you", receipt: "opened \x1b[2J#128\x1b]52;c;cGF5\x07" })).toContain("receipt opened [2J#128]52;c;cGF5");
   });
 
   test("--ascii --width 42: ASCII alone, each mark in the column it took, no line wider than 42; the track narrowed, the keys on two lines", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { RouteName, TeamChangesView, TeamTask } from "@invincible/core";
+import { type RouteName, type TeamChangesView, type TeamTask, taskBranch } from "@invincible/core";
 import type { NodeClient } from "../../src/inv/client.ts";
 import type { Connection } from "../../src/inv/connect.ts";
 import { CliError, EXIT } from "../../src/inv/exit.ts";
@@ -34,7 +34,7 @@ const changes: TeamChangesView = {
 };
 
 /** A node with one task, done and verified unless `over` says otherwise; what it is asked, kept. */
-function node(over: { task?: Partial<TeamTask>; ship?: () => unknown } = {}) {
+function node(over: { task?: Partial<TeamTask>; ship?: (task: TeamTask) => unknown } = {}) {
   const asked: { name: RouteName; input: unknown }[] = [];
   const one = task({
     status: "done",
@@ -66,7 +66,7 @@ function node(over: { task?: Partial<TeamTask>; ship?: () => unknown } = {}) {
         case "teamChanges":
           return changes as T;
         case "shipTeamTask": {
-          const said = over.ship?.();
+          const said = over.ship?.(one);
           if (said instanceof Error) throw said;
           return (said ?? { receipt: `Opened pull request #128: ${URL_128}`, url: URL_128, pr: 128 }) as T;
         }
@@ -222,6 +222,48 @@ describe("inv show, in a terminal", () => {
       expect(last).not.toMatch(/Pull request( #\d+)? opened/);
       expect(n.names().filter((name) => name === "shipTeamTask")).toHaveLength(1);
     }
+  });
+
+  // The node marks the task as its ship goes (core's TeamTaskShipped): inv reads the receipt from that mark, as it is kept.
+  test("after y, the receipt is what its node marked: when it went, by you from this terminal, and what its connector said", async () => {
+    const branch = `https://github.com/example-owner/invincible/tree/${taskBranch("Fix the flaky link sync test", ID)}`;
+    for (const mark of [
+      { url: URL_128, pr: 128, pull: true, at: T0 + 90_000, by: "you" as const, device: "d", receipt: `Opened pull request #128: ${URL_128}` },
+      { url: branch, pr: null, pull: false, at: T0 + 90_000, by: "you" as const, device: "d", receipt: "pushed its branch" },
+    ]) {
+      const n = node({
+        ship: (one) => {
+          one.shipped = mark;
+          return mark.pull ? undefined : { receipt: mark.receipt, url: null, pr: null };
+        },
+      });
+      const io = terminal(["a", "y", "q"]);
+      expect(await showCommand(n.conn, [ID], flags(), io)).toBe(EXIT.ok);
+      const last = lastFrame(io.stdout());
+      expect([mark.url, viewOf(last)]).toEqual([mark.url, "RECEIPT"]);
+      expect(last).toContain(mark.pull ? "Pull request #128 opened" : "Sent: its branch");
+      expect(last).toContain("by      you, from this terminal");
+      expect(last).toContain(`when    ${new Date(T0 + 90_000).toISOString().slice(0, 16).replace("T", " ")} UTC`);
+      expect(last).toContain(`receipt ${mark.receipt}`);
+      expect(n.names().filter((name) => name === "shipTeamTask")).toHaveLength(1);
+    }
+  });
+
+  test("a second ship refused, another device's having gone first: what went, as its node marked it, and that y sent nothing", async () => {
+    const mark = { url: URL_128, pr: 128, pull: true, at: T0 + 60_000, by: "you" as const, device: "d_phone", receipt: "Opened pull request #128" };
+    const n = node({
+      ship: (one) => {
+        one.shipped = mark;
+        return new CliError(`it was sent already on 2026-11-26 12:01 UTC, by you: ${URL_128}`);
+      },
+    });
+    const io = terminal(["a", "y", "q"]);
+    expect(await showCommand(n.conn, [ID], flags(), io)).toBe(EXIT.ok);
+    const last = lastFrame(io.stdout());
+    expect(viewOf(last)).toBe("RECEIPT");
+    expect(last).toContain("Pull request #128 opened");
+    expect(last).toContain("by      you, from device d_phone");
+    expect(last).toContain("Not sent again: it was sent already");
   });
 
   test("q, Esc and Ctrl-C each leave at once, with 0, the screen as it was", async () => {
