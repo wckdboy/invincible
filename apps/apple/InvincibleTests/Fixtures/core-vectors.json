@@ -32374,6 +32374,65 @@
       "from": "something-new"
     }
   ],
+  "ship": {
+    "outcomes": [
+      {
+        "answer": {
+          "receipt": "Opened pull request #12: https://github.com/example/app/pull/12",
+          "url": "https://github.com/example/app/pull/12",
+          "pr": 12
+        },
+        "shipped": {
+          "url": "https://github.com/example/app/pull/12",
+          "pr": 12
+        },
+        "said": "Pull request #12 opened"
+      },
+      {
+        "answer": {
+          "receipt": "https://github.com/example/app/pull/7",
+          "url": "https://github.com/example/app/pull/7",
+          "pr": null
+        },
+        "shipped": {
+          "url": "https://github.com/example/app/pull/7",
+          "pr": null
+        },
+        "said": "Pull request opened"
+      },
+      {
+        "answer": {
+          "receipt": "Pushed invincible/fix-sync-1a2b; the pull request wasn't opened",
+          "url": null,
+          "pr": null
+        },
+        "shipped": null,
+        "said": "Sent. Its receipt: Pushed invincible/fix-sync-1a2b; the pull request wasn't opened"
+      },
+      {
+        "answer": {
+          "receipt": "  ",
+          "url": null,
+          "pr": null
+        },
+        "shipped": null,
+        "said": "Sent. Its receipt names no pull request."
+      },
+      {
+        "answer": {
+          "asked": "act-1"
+        },
+        "shipped": null,
+        "said": "It waits for your word in Needs you."
+      }
+    ],
+    "refused": [
+      {
+        "message": "not shipped: the connector's key was refused",
+        "said": "Not opened: not shipped: the connector's key was refused"
+      }
+    ]
+  },
   "highlights": [
     {
       "lang": "swift",

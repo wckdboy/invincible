@@ -5,6 +5,7 @@ import { hashOf } from "../lib/nav.ts";
 import { STEER_WORDS } from "../lib/steer.ts";
 import { because, saidBesideProof } from "../lib/steps.ts";
 import { gatesLine, givenLine, keptChanges, latestLine, proposedLine, sensitiveLine, shippedLine, steppedLine, type TaskAction, taskAnswers, taskEnd, taskStanding } from "../lib/task-card.ts";
+import { shipOffered } from "../lib/ship.ts";
 import { relativeTime } from "../lib/time.ts";
 import { button } from "../ui/controls.ts";
 import { openSheet } from "../ui/dialog.ts";
@@ -112,7 +113,8 @@ export function taskCard(ctx: Ctx, task: TeamTask, o: CardOptions): HTMLElement 
   const waiting = task.status === "queued" ? o.dependencies.filter((dependency) => !dependency.satisfied) : [];
   const gates = task.status === "proposed" ? gatesLine(task.gates) : null;
   const answers = o.canAct ? taskAnswers(task) : { prominent: null, rest: [] };
-  const prominent = answers.prominent;
+  // (Ship it is offered once on this device: never while one is under way, nor again once answered, lib/ship.ts.)
+  const prominent = answers.prominent === "ship" && !shipOffered(task.id) ? null : answers.prominent;
   const answer = prominent ? button(ANSWER[prominent].label, { size: "sm", onClick: () => o.act(prominent) }) : null;
   answer?.classList.add("answer");
   const again = prominent === "again" || answers.rest.includes("again");

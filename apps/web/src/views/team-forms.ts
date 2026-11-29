@@ -8,7 +8,7 @@ import { type Ctx, errorMessage } from "../context.ts";
 import { hasDesktop, hasHardware } from "../lib/desktop.ts";
 import { budgetFrom, gatesFrom, type Given, giveInput, givenTo } from "../lib/give.ts";
 import { growWords } from "../lib/sandbox.ts";
-import { shipOutcome, type ShipAnswer } from "../lib/ship.ts";
+import { shipAnswered, shipOffered, shipOutcome, shipRefused, shipUnderWay, type ShipAnswer } from "../lib/ship.ts";
 import { STEER_WORDS } from "../lib/steer.ts";
 import { HANDLE_PATTERN, HARNESS, type AgentModelChoice, agentModelChoices, agentModelsLine, agentRoleLine, agentRoles, removalPlan, takenHandles, agentId, toggleAgentModel } from "../lib/team.ts";
 import { asCaps, type RoleSpec } from "../types.ts";
@@ -271,12 +271,27 @@ export function editNotes(ctx: Ctx, person: Agent): void {
   });
 }
 
-/** An agent's verified work as a pull request, on your word: its title yours to change, then opened with the connector's key. */
+/**
+ * An agent's verified work as a pull request, on your word: its title yours to change, then opened with the connector's
+ * key. What came of it is said as the node says it (lib/ship.ts): its pull request, with its link, only where the node
+ * names one; sent, with its receipt; or waiting on your word. Once sent it isn't offered again on this device.
+ */
 export function shipTask(ctx: Ctx, task: TeamTask): void {
+  // (Under way or answered already: a second would send the work twice.)
+  if (!shipOffered(task.id)) return;
   const title = h("input", { class: "input", required: true, maxlength: 120, value: task.title.slice(0, 120) });
   const files = task.changes ? `${task.changes.files} file${task.changes.files === 1 ? "" : "s"}` : "Its changes";
   editor(ctx, "Ship it as a pull request?", `${files}, on a new invincible/… branch of its repository, as it was verified. Its checks are followed after.`, [field("Pull request title", title)], "Open pull request", async () => {
-    const { shipped, said } = shipOutcome(await ctx.api.post<ShipAnswer>("/api/team/ship", { task: task.id, title: title.value.trim() }));
+    shipUnderWay(task.id);
+    let answer: ShipAnswer;
+    try {
+      answer = await ctx.api.post<ShipAnswer>("/api/team/ship", { task: task.id, title: title.value.trim() });
+    } catch (failure) {
+      shipAnswered(task.id, false);
+      throw new Error(shipRefused(errorMessage(failure)));
+    }
+    shipAnswered(task.id, true);
+    const { shipped, said } = shipOutcome(answer);
     toast(said, { tone: "info", ...(shipped ? { action: { label: "Open", run: () => window.open(shipped.url, "_blank", "noopener") } } : {}) });
   });
 }

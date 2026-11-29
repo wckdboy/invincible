@@ -43,6 +43,7 @@ import { PRESETS, SIGN_INS } from "../../../packages/models/src/providers.ts";
 import { applePayload } from "../../../packages/node/src/apns-send.ts";
 import { CLONE_TIMEOUT, GIT_TIMEOUT } from "../../../packages/node/src/project-git.ts";
 import { againGoal, timeline, timelineTasks } from "../../web/src/lib/timeline.ts";
+import { shipOutcome, shipRefused, type ShipAnswer } from "../../web/src/lib/ship.ts";
 import { activityLine, activityOf, activityOthers, activityShort } from "../../web/src/lib/live-activity.ts";
 import { describeTask } from "../../web/src/lib/loops.ts";
 import { describeWakes } from "../../web/src/lib/wakes.ts";
@@ -1374,6 +1375,20 @@ const timelines = {
   cards: adaTasks.map((t) => ({ id: t.id, word: taskWord(t), badge: taskBadge(t), end: taskEnd(t), actions: taskActions(t), given: givenLine(t), sensitive: sensitiveLine(t), kept: keptChanges(t)?.text ?? null, proposed: proposedLine(t, t.proposedBy === "ada" ? "Ada" : null), stepped: steppedLine(t), shipped: shippedLine(t)?.text ?? null, again: againGoal(t) })),
 };
 
+// ---- what came of Ship it, as the node says it (the PWA's lib/ship.ts): its pull request only where the receipt names
+// one, else sent with its receipt, or waiting on your word; refused, in the node's words -----------------------------------
+const shipAnswers: ShipAnswer[] = [
+  { receipt: "Opened pull request #12: https://github.com/example/app/pull/12", url: "https://github.com/example/app/pull/12", pr: 12 },
+  { receipt: "https://github.com/example/app/pull/7", url: "https://github.com/example/app/pull/7", pr: null },
+  { receipt: "Pushed invincible/fix-sync-1a2b; the pull request wasn't opened", url: null, pr: null },
+  { receipt: "  ", url: null, pr: null },
+  { asked: "act-1" },
+];
+const ship = {
+  outcomes: shipAnswers.map((answer) => ({ answer, ...shipOutcome(answer) })),
+  refused: ["not shipped: the connector's key was refused"].map((message) => ({ message, said: shipRefused(message) })),
+};
+
 // ---- where a notice came from, in words (the PWA's lib/notices.ts) ----------------------------------------------------
 const notices = ["rule:pushes", "loop:morning", "heartbeat", "ci", "compute", "routing", "rule:a:b", "rule:", ":x", "constructor:x", "something-new"].map((source) => ({ source, from: noticeFrom(source) }));
 
@@ -2208,6 +2223,7 @@ const vectors = {
   blocks,
   timelines,
   notices,
+  ship,
   highlights,
   notifyReach,
   notifyQuiet,

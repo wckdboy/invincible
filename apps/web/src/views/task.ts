@@ -13,6 +13,7 @@ import { agentOfCaller } from "../lib/roster.ts";
 import { costWords, factsOfProof, factsOfRecord, type GateRow, judgedWith, liveStep, type Proof, proofOf, proofSeal, saidBesideProof, type StepGroup, stepGroups, summaryWords, verdictOf, workedLine, workSummary } from "../lib/steps.ts";
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../lib/steer.ts";
 import { handedFrom, sensitiveLine, steppedLine, taskActions, taskEnd } from "../lib/task-card.ts";
+import { shipOffered } from "../lib/ship.ts";
 import { teamSpeaker } from "../lib/team.ts";
 import { changesLine, hunksOf, type ThreadChips, threadChips } from "../lib/threads.ts";
 import { giveAgain } from "../lib/timeline.ts";
@@ -561,7 +562,8 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     const files = task.changes?.files ?? changes?.files.length ?? 0;
     const added = changes ? changes.files.reduce((sum, file) => sum + (file.added ?? 0), 0) : null;
     const removed = changes ? changes.files.reduce((sum, file) => sum + (file.removed ?? 0), 0) : null;
-    const actions = canAct ? taskActions(task) : [];
+    // (Ship it is offered once on this device: never while one is under way, nor again once answered, lib/ship.ts.)
+    const actions = canAct ? taskActions(task).filter((action) => action !== "ship" || shipOffered(task.id)) : [];
     const room = n.snapshot.rooms.find((one) => one.id === task.room);
     const caveats = [
       proof.sameModel ? "The review was by the same model that did the work: no other reviewer model could answer." : null,
