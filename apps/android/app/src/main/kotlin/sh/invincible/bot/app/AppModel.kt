@@ -316,6 +316,8 @@ class AppModel(context: Context) {
 
     /** A task whose notification's Ship it… was pressed: its ship is asked as its page opens. */
     val shipAsked = MutableStateFlow<String?>(null)
+    /** Which tasks' Ship it is under way on this phone, or was answered here: not offered again (core's Ship.Hold). */
+    val ships = sh.invincible.bot.core.Ship.Hold()
 
     /** The app is on screen (its activity started): what asks the node again and again asks only then. */
     val front = MutableStateFlow(false)

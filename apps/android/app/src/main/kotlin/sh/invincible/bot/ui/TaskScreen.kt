@@ -132,7 +132,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
     LaunchedEffect(shipAsked, task) {
         if (shipAsked != id || task == null) return@LaunchedEffect
         app.shipAsked.value = null
-        if ("ship" in TaskWords.actions(task)) shipping = true
+        if ("ship" in TaskWords.actions(task) && app.ships.offered(task.id)) shipping = true
     }
     val list = rememberLazyListState()
     val status = task?.status
@@ -570,7 +570,9 @@ private fun ProofCard(app: AppModel, task: TeamTask, name: String, proof: Steps.
         else -> TaskWords.because(end?.why ?: "Its gates or the review did not pass.", word)
     }
     val tone = if (failed) brand.danger else if (kind == Steps.Verdict.PROVEN) brand.ink else brand.quiet
-    val actions = TaskWords.actions(task)
+    // (Ship it is offered once on this phone: never while one is under way, nor again once answered: core's Ship.Hold.)
+    val held by app.ships.tasks.collectAsState()
+    val actions = TaskWords.actions(task).filter { it != "ship" || task.id !in held }
     val files = task.changes?.files ?: changes?.get("files")?.list?.size ?: 0
     val added = changes?.get("files")?.list?.sumOf { it["added"].int ?: 0 }
     val removed = changes?.get("files")?.list?.sumOf { it["removed"].int ?: 0 }

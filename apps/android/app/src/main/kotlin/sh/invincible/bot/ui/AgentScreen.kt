@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
@@ -424,37 +425,69 @@ internal fun taskLine(status: String, word: String?, error: String?, progress: S
     return TaskLine(text, ended && why != null)
 }
 
-/** An agent's verified work as a pull request: its title first (the task's, to change), on a new branch, as it was verified. */
+/**
+ * An agent's verified work as a pull request: its title first (the task's, to change), on a new branch, as it was
+ * verified. What came of it is said as the node says it (core's Ship, the PWA's lib/ship.ts): its pull request, with its
+ * link, only where the node names one; sent, with its receipt; or waiting on your word. Sent once: its button holds while
+ * it is under way, and the task's Ship it isn't offered again on this phone (app.ships); refused, nothing went, and it
+ * may be sent again.
+ */
 @Composable
 internal fun ShipDialog(app: AppModel, t: Json, done: () -> Unit) {
+    val id = t["id"].string
     var title by remember { mutableStateOf((t["title"].string ?: "").take(120)) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var sending by remember { mutableStateOf(false) }
+    var outcome by remember { mutableStateOf<sh.invincible.bot.core.Ship.Outcome?>(null) }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val files = t["changes"]["files"].int
+    val said = outcome
     androidx.compose.material3.AlertDialog(
         onDismissRequest = done,
         title = { Text("Ship it as a pull request?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
-                Text("${files?.let { "$it file${if (it == 1) "" else "s"}" } ?: "Its changes"}, on a new invincible/… branch of its repository, as it was verified. Its checks are followed after.", style = MaterialTheme.typography.bodyMedium)
-                androidx.compose.material3.OutlinedTextField(value = title, onValueChange = { title = it.take(120) }, label = { Text("Pull request title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                problem?.let { Text(it, color = LocalBrand.current.failed) }
+                if (said != null) {
+                    // (What came of it, said once: TalkBack reads it as it comes.)
+                    Text(said.said, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+                } else {
+                    Text("${files?.let { "$it file${if (it == 1) "" else "s"}" } ?: "Its changes"}, on a new invincible/… branch of its repository, as it was verified. Its checks are followed after.", style = MaterialTheme.typography.bodyMedium)
+                    androidx.compose.material3.OutlinedTextField(value = title, onValueChange = { title = it.take(120) }, label = { Text("Pull request title") }, singleLine = true, enabled = !sending, modifier = Modifier.fillMaxWidth())
+                    problem?.let { Text(it, color = LocalBrand.current.failed) }
+                }
             }
         },
         confirmButton = {
-            TextButton(enabled = title.isNotBlank(), onClick = {
-                scope.launch {
-                    try {
-                        app.client?.post("/api/team/ship", Json.obj("task" to t["id"].string, "title" to title.trim()))
-                        app.refresh()
-                        done()
-                    } catch (e: NodeError) {
-                        problem = e.message
+            when {
+                said?.shipped != null -> TextButton(onClick = {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(said.shipped.url)))
+                    done()
+                }) { Text("Open") }
+                said != null -> TextButton(onClick = done) { Text("Done") }
+                else -> TextButton(enabled = title.isNotBlank() && !sending && id != null, onClick = {
+                    if (id == null || sending || !app.ships.offered(id)) return@TextButton
+                    val client = app.client ?: return@TextButton
+                    sending = true
+                    problem = null
+                    app.ships.underWay(id)
+                    scope.launch {
+                        try {
+                            val answer = client.post("/api/team/ship", Json.obj("task" to id, "title" to title.trim()))
+                            app.ships.answered(id, sent = true)
+                            outcome = sh.invincible.bot.core.Ship.outcome(answer)
+                            app.refresh()
+                        } catch (e: NodeError) {
+                            app.ships.answered(id, sent = false)
+                            problem = sh.invincible.bot.core.Ship.refused(e.message ?: "the node didn't say why")
+                        } finally {
+                            sending = false
+                        }
                     }
-                }
-            }) { Text("Open pull request") }
+                }) { Text("Open pull request") }
+            }
         },
-        dismissButton = { TextButton(onClick = done) { Text("Cancel") } },
+        dismissButton = { if (said?.shipped != null) TextButton(onClick = done) { Text("Done") } else if (said == null) TextButton(onClick = done) { Text("Cancel") } },
     )
 }
 
