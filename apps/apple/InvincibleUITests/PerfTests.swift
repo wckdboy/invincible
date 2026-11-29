@@ -125,9 +125,15 @@ final class PerfTests: XCTestCase {
     /// A minute at rest with a stall in it, as a busy Mac or a busy node makes one (26 November 2026: CI's Mac at a load
     /// of 480 failed testRequestsAtRest): the node silent until the app takes its stream for dead (three beats) and opens
     /// another, then reached again at once. The stream resumes, so the app asks nothing again but the stream; before, it
-    /// read every route again (13 requests). The link is cut as soon as the app has opened its new stream, not after a
+    /// read every route again (13 requests). The link is cut as soon as the app reaches for its node again, not after a
     /// fixed time: one cut longer could outlast the app's wait for the new stream's hello (HELLO_WAIT), which is the
     /// stream being down, and every route read on a timer is what down means.
+    ///
+    /// Since the Mac shell's fourth check (M1, 28 November 2026), a stream that ended is the node seen gone: the app asks
+    /// nothing of it before a fresh proof (whoami, over a session of its own), and opens its stream after that. So what
+    /// it reaches for first is its proof, never its stream, and a link held dead until a stream came was held 30 s, long
+    /// enough to be down (CI 290: 29 requests, every route twice). A stall's minute is the proof and the stream, resumed:
+    /// rest's 2 still holds it.
     @MainActor
     func testRequestsThroughAStall() throws {
         let node = try DevNode.named()
@@ -139,9 +145,12 @@ final class PerfTests: XCTestCase {
         defer { _ = try? node.blackhole(false) }
         settle(20)
         let stalled = try node.blackhole(true)
-        let reopened = try node.held("/api/live", within: 30)
+        let reached = try node.held(["/api/whoami", "/api/live"], within: 30)
         let lifted = try node.blackhole(false)
-        XCTAssertTrue(reopened, "The app didn't open its stream again within 30 s of a dead link")
+        XCTAssertNotNil(reached, "The app didn't reach for its node again (its proof or its stream) within 30 s of a dead link")
+        if reached != nil {
+            XCTAssertTrue(try node.asked("/api/live", since: lifted, within: 10), "The app reached for its node (\(reached ?? "")) but didn't open its stream again within 10 s of the link coming back")
+        }
         settle(max(0, 60 - Date().timeIntervalSince(start)))
         let asked = try node.requests(since: since).requests
         let byPath = Self.byRoute(asked)

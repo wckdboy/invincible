@@ -60,11 +60,24 @@ struct DevNode {
 
     struct NotQuiet: Error {}
 
-    /// Until the dead link holds a request of the app's for `path` (its query aside): whether one came within `within` s.
-    func held(_ path: String, within: TimeInterval) throws -> Bool {
+    /// Until the dead link holds a request of the app's for one of `paths` (its query aside): the one it held first, or nil
+    /// if none came within `within` s.
+    func held(_ paths: [String], within: TimeInterval) throws -> String? {
         let deadline = Date().addingTimeInterval(within)
         while Date() < deadline {
-            if try requests(since: 4e15).waiting?.contains(where: { $0.path == path || $0.path.hasPrefix(path + "?") }) == true { return true }
+            let waiting = try requests(since: 4e15).waiting ?? []
+            if let path = paths.first(where: { path in waiting.contains { $0.path == path || $0.path.hasPrefix(path + "?") } }) { return path }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        return nil
+    }
+
+    /// Until the app has asked for `path` (its query aside) since `since` (the dev node's clock, ms): whether it did within
+    /// `within` s.
+    func asked(_ path: String, since: Double, within: TimeInterval) throws -> Bool {
+        let deadline = Date().addingTimeInterval(within)
+        while Date() < deadline {
+            if try requests(since: since).requests.contains(where: { $0.path == path || $0.path.hasPrefix(path + "?") }) { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
         return false
