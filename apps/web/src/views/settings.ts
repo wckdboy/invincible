@@ -281,8 +281,13 @@ export const settingsView: View = (root, ctx, { scope, opts }) => {
     open = group;
     groupScope?.dispose();
     groupScope = new Scope();
-    if (group) GROUPS[group](panel, ctx, groupScope);
-    else replace(panel);
+    if (group) {
+      GROUPS[group](panel, ctx, groupScope);
+      // (On a phone a group is a page, its name its heading: its first part's heading, where it says the same, is left
+      // to a screen reader, so nothing is said twice.)
+      const first = panel.querySelector<HTMLElement>(":scope > .section:first-child > .section-head > h2");
+      if (narrow && first && first.textContent === visible.find((one) => one.id === group)?.label) first.classList.add("sr-only");
+    } else replace(panel);
     mark();
     if (narrow) layout();
   };
@@ -290,7 +295,9 @@ export const settingsView: View = (root, ctx, { scope, opts }) => {
   const back = h("a", { class: "settings-back", href: "#/settings" }, icon("chevron-left", { size: 16 }), h("span", {}, "Settings"));
   const layout = (): void => {
     const page = h("div", { class: `page settings ${narrow ? "settings-narrow" : "settings-wide"}` });
-    if (!sheet) page.append(narrow && open ? back : pageHead("Settings", "Your projects, accounts and machines, and how your agent looks and talks to you on this device."));
+    // (Every page has its heading: a phone's group its own name, under the way back to Settings.)
+    const group = narrow && open ? visible.find((one) => one.id === open) : undefined;
+    if (!sheet) page.append(...(group ? [back, pageHead(group.label)] : [pageHead("Settings", "Your projects, accounts and machines, and how your agent looks and talks to you on this device.")]));
     if (narrow) page.append(open ? panel : nav);
     else page.append(h("div", { class: "settings-split" }, nav, panel));
     replace(root, page);
