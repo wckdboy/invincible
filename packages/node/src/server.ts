@@ -4569,7 +4569,7 @@ export function createApp(ctx: AppContext) {
       }
       // A device never approves its own ask (a device signed in by Easy Connect asking for more): another of yours does.
       if (p.device === input.device) throw new HttpError(403, "a device can't approve its own access: approve it from another device of yours");
-      ctx.pairing.approve(input.invite, input.device);
+      ctx.pairing.approve(input.invite, input.device, { scopes: p.scopes });
       return { ok: true };
     },
     rejectPairing: (input) => {

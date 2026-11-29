@@ -53,15 +53,37 @@ describe("a device signed in by Easy Connect asking for more", () => {
     // A day on, it has lapsed: nothing to approve, and the device keeps what it had.
     now += SSO_APPROVAL_TTL_MS + 1;
     expect(pairing.pending()).toEqual([]);
-    expect(() => pairing.approve(listed[0]!.invite, device)).toThrow();
+    expect(() => pairing.approve(listed[0]!.invite, device, { scopes: OWNER })).toThrow();
     expect(store.activeDevice(device)!.scopes).toEqual(["chat", "mind:read"]);
 
     // Asked again and approved: its scopes are what it had and what it asked for.
     pairing.awaitScopes({ device, name: "Phone", via: "github", scopes: ["vault:write"] });
     const again = pairing.pending()[0]!;
-    expect(() => pairing.approve(again.invite, clientIdentity(newClientSecret()).id)).toThrow("nothing to approve");
-    pairing.approve(again.invite, device);
+    expect(() => pairing.approve(again.invite, clientIdentity(newClientSecret()).id, { scopes: OWNER })).toThrow("nothing to approve");
+    pairing.approve(again.invite, device, { scopes: OWNER });
     expect([...store.activeDevice(device)!.scopes].sort()).toEqual(["chat", "mind:read", "vault:write"]);
     expect(pairing.pending()).toEqual([]);
   });
+
+  // The re-check of 29 November 2026, N3: approve() never saw who approved, so a device with fleet:admin but without
+  // vault:write could grant vault:write (an invite, createInvite, carries only what its maker holds).
+  test("is approved only by a device that holds every scope it asks for; one that doesn't leaves it waiting", () => {
+    const store = new LedgerStore(":memory:");
+    const identity = newNodeIdentity();
+    foundFleet(store, identity, { fleetName: "homelab", nodeName: "here" });
+    const pairing = new PairingHost(store, identity, "https://node.example.test", () => Date.UTC(2026, 10, 29, 12, 0));
+    const device = clientIdentity(newClientSecret()).id;
+    enrollDevice(store, identity, { device, name: "Phone", kind: "client", scopes: ["chat", "mind:read"] });
+
+    pairing.awaitScopes({ device, name: "Phone", via: "google", scopes: ["fleet:admin", "vault:write", "brain:write"] });
+    const ask = pairing.pending()[0]!;
+    expect(() => pairing.approve(ask.invite, device, { scopes: ["chat", "mind:read", "fleet:admin"] })).toThrow(/vault:write/);
+    expect(store.activeDevice(device)!.scopes).toEqual(["chat", "mind:read"]);
+    expect(pairing.pending()).toHaveLength(1);
+
+    pairing.approve(ask.invite, device, { scopes: OWNER });
+    expect([...store.activeDevice(device)!.scopes].sort()).toEqual(["brain:write", "chat", "fleet:admin", "mind:read", "vault:write"]);
+  });
 });
+
+const OWNER = ["chat", "mind:read", "fleet:admin", "vault:write", "brain:write"] as const;
