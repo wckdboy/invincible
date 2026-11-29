@@ -1185,7 +1185,11 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       // (The node's switch for the VM's notes store, read once: what's asked of the VM and what the task is told agree.)
       const notesOn = deps.engram?.() === true && !handed;
       const mark = `__invincible_start_${randomId(12).replace(/[^A-Za-z0-9]/g, "")}`;
-      const startedWith = own ? null : startParts(mark, await inRepo(startCommand(mark, { setup, ...(ownName ? { config: ownName } : {}), engram: notesOn }), (agent.repository ? 420 : 120) + 90, ctx.signal));
+      // (An own task's whose rounds decide starts by no profile, as every read its verdict is bound to: where its work
+      // began, which its setup says, is the HEAD of its review's evidence in its round and the base of its patch and its
+      // shipment, and a login profile an earlier task's work wrote could name another commit. OG3-7.)
+      const starts = decides && agent.repository ? unprofiled : inRepo;
+      const startedWith = own ? null : startParts(mark, await starts(startCommand(mark, { setup, ...(ownName ? { config: ownName } : {}), engram: notesOn }), (agent.repository ? 420 : 120) + 90, ctx.signal));
       const ready = startedWith ? startedWith.get("setup")! : await inRepo(setup, agent.repository ? 420 : 120, ctx.signal);
       if (ready.exitCode !== 0) throw new Error(`Workspace not ready: ${redact(ready.stderr || ready.stdout)}`);
       // In a repository: the commit the work starts from, and whether the repository could be fetched for it.

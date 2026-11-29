@@ -1648,7 +1648,7 @@ test("an own task whose node gives it rounds runs its gates there, never in its 
     },
     ownRounds: async () => ({
       // (The node's own reads in its VM, by no profile: its worktree's tree.)
-      exec: async (command: string) => (said.push({ via: "bare", command }), result({ stdout: command.includes(".tree-index") ? "7".repeat(40) : "1" })),
+      exec: async (command: string) => (said.push({ via: "bare", command }), result({ stdout: command.includes("from_commit") ? `${OWN_BASE} fetched` : command.includes(".tree-index") ? "7".repeat(40) : "1" })),
       round: async (take: string, store: string) => {
         said.push({ via: "take", command: take }, { via: "store", command: store });
         return {
@@ -1720,7 +1720,7 @@ for (const changes of [null, "after its gates"] as const) {
       },
       ownRounds: async () => ({
         // Its worktree's tree, read in its VM by no profile: the same throughout, or another once its gates have run on it.
-        exec: async (command: string) => result({ stdout: command.includes(".tree-index") ? (changes && gated ? "8".repeat(40) : "7".repeat(40)) : "1" }),
+        exec: async (command: string) => result({ stdout: command.includes("from_commit") ? `${OWN_BASE} fetched` : command.includes(".tree-index") ? (changes && gated ? "8".repeat(40) : "7".repeat(40)) : "1" }),
         round: async (_take: string, store: string) => ({
           taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
           cache: null,
@@ -1782,7 +1782,7 @@ test("an own task whose gates have rounds reads what they judge and what its rev
     },
     ownRounds: async () => ({
       // The same VM by no profile: its worktree's own tree.
-      exec: async (command: string) => (bare.push(command), result({ stdout: command.includes(".tree-index") ? REAL : "1" })),
+      exec: async (command: string) => (bare.push(command), result({ stdout: command.includes("from_commit") ? `${OWN_BASE} fetched` : command.includes(".tree-index") ? REAL : "1" })),
       round: async (take: string, store: string) => {
         taken.push(take);
         return {
@@ -1866,6 +1866,9 @@ const keptFixture = (round: { left?: (uid: number) => string; check?: () => Exec
   const inRound: string[] = [];
   /** Each command its round ran as a gate's user (its gates, the node's checks, its review's evidence), and its copies. */
   const asGates: { command: string; uid: number }[] = [];
+  /** Its VM's commands through the login shell (the runtime's exec), and the node's there by no profile (its rounds' exec). */
+  const profiled: string[] = [];
+  const unprofiledReads: string[] = [];
   const kept: { path: string; from?: string; task?: string }[] = [];
   const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
     agent: () => agent,
@@ -1874,13 +1877,14 @@ const keptFixture = (round: { left?: (uid: number) => string; check?: () => Exec
     keep: async (_m: Agent, path: string, _label: string, from?: { vm: string; task: string }) => (kept.push({ path, ...(from ? { from: from.vm, task: from.task } : {}) }), "artifact-from-round"),
     exec: async (_m: Agent, command: string) => {
       inVm.push(command);
+      profiled.push(command);
       if (plain(command).includes("echo one")) worked = true;
       if (command.includes("from_commit")) return result({ stdout: `${OWN_BASE} fetched` });
       if (command.includes("--allow-empty")) return result({ stdout: `0 ${REAL}` });
       return result({ stdout: "0" });
     },
     ownRounds: async () => ({
-      exec: async (command: string) => (inVm.push(command), result({ stdout: command.includes(".tree-index") ? REAL : "1" })),
+      exec: async (command: string) => (inVm.push(command), unprofiledReads.push(command), result({ stdout: command.includes("from_commit") ? `${OWN_BASE} fetched` : command.includes(".tree-index") ? REAL : "1" })),
       round: async (_take: string, store: string) => (made++, round.make?.(), {
         taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
         cache: null,
@@ -1899,7 +1903,7 @@ const keptFixture = (round: { left?: (uid: number) => string; check?: () => Exec
     }),
   });
   f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
-  return { f, agent, OWN_BASE, REAL, inVm, inRound, asGates, kept, made: () => made };
+  return { f, agent, OWN_BASE, REAL, inVm, inRound, asGates, kept, made: () => made, profiled, unprofiledReads };
 };
 
 test("an own task whose gates had rounds keeps what its last round's VM makes of it, from where its work began and the tree they judged, never from its worktree (own-task gates, step 3: OG2-1)", async () => {
@@ -1958,6 +1962,22 @@ test("an own task with no gates has its round made as its review begins: its evi
   expect(kept).toEqual([{ path: expect.stringMatching(/^\/work\/kept\/[0-9a-f]{32}$/), from: "round-vm", task: task.id }]);
   expect(inVm.filter((c) => c.includes("/work/out/tasks/"))).toEqual([]);
   expect(done.output).toContain("Changes: 1 file, kept as artifact-from-round, made in its round's VM from the tree its review was shown.");
+});
+
+/*
+ * The review of own-gates-3's OG3-7: an own task's setup, which says where its work began, ran through its agent's login
+ * shell (`bash -lc`), whose profile its earlier work could write: with rounds deciding, that commit is the HEAD of its
+ * review's evidence in its round and the base of its patch and its shipment, so a profile naming another would show its
+ * reviewer only what changed since that one. Where rounds decide, its start runs by no profile.
+ */
+test("an own task whose rounds decide starts by no profile: its setup, which says where its work began, never runs through its agent's login shell (own-task gates: OG3-7)", async () => {
+  const { f, agent, OWN_BASE, profiled, unprofiledReads, inRound } = keptFixture();
+  const done = await f.runtime.executeTask(agent, task, f.context);
+  expect(done.verified).toBe(true);
+  expect(unprofiledReads.filter((c) => c.includes("from_task, from_commit"))).toHaveLength(1);
+  expect(profiled.filter((c) => c.includes("from_task, from_commit"))).toEqual([]);
+  // (And what it says is where its work began, for its round: what is kept is made from there.)
+  expect(inRound.some((c) => c.includes("not a keeping of its work") && c.includes(` '${OWN_BASE}' `))).toBe(true);
 });
 
 /*
@@ -4144,7 +4164,7 @@ test("held commands with an own task's gates in rounds: the engineer's own still
     },
     ownRounds: async () => ({
       // The node's reads in the agent's VM by no profile: never an exec of the runtime's, so never held.
-      exec: async (command: string) => (bare.push(command), result({ stdout: command.includes(".tree-index") ? REAL : "1" })),
+      exec: async (command: string) => (bare.push(command), result({ stdout: command.includes("from_commit") ? `${OWN_BASE} fetched` : command.includes(".tree-index") ? REAL : "1" })),
       round: async (_take: string, store: string) => ({
         taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
         cache: null,
