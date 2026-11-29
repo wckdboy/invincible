@@ -60,6 +60,11 @@ export interface DoctorFacts {
      * re-check of the v2 stack, D1). Absent: not looked at.
      */
     weakKeys?: { id: string; name: string; through?: string }[];
+    /**
+     * Projects whose repository address in the log, as some project.set said it, carries a password or token (core's
+     * credentialsIn): every replica keeps it (the lead's ruling of 29 November 2026). By name alone. Absent: not looked at.
+     */
+    secretAddresses?: { project: string; name: string }[];
     /** The time of the newest event held, by its own clock stamp. */
     newestEventAt: number | null;
     /**
@@ -315,6 +320,18 @@ export function diagnose(f: DoctorFacts): Diagnosis[] {
       `Revoke each (${f.mind.weakKeys.map((d) => `invincible revoke ${d.id}`).join("; ")}): its head is pinned, and nothing signed as it afterwards counts. Then pair again any device of yours among them, through a node whose key holds the rule.`,
     );
   } else if (f.mind.weakKeys) add("mind", "mind.keys", "ok", "every device's key holds Ed25519's strict rule, and none was enrolled through one that fails it");
+
+  if (f.mind.secretAddresses?.length) {
+    const names = f.mind.secretAddresses.map((p) => p.name);
+    add(
+      "mind",
+      "mind.addresses",
+      "broken",
+      `${names.join(", ")}: ${names.length === 1 ? "its" : "their"} repository address in the log carries a password or token, and every replica keeps it`,
+      "Rotate that token on its forge now: the log can't forget it. Its address is shown with it taken out and never used as a remote; give the project its plain address (invincible project set <id> --repo https://…), and an account of yours on its forge for the token.",
+      { finding: { severity: "alert", title: "A secret sits in the log", body: `A project's repository address carries a password or token, and every node keeps it in its log: ${names.join(", ")}. Rotate that token on its forge; its address is shown with it taken out and never used.` } },
+    );
+  } else if (f.mind.secretAddresses) add("mind", "mind.addresses", "ok", "no project's repository address in the log carries a password or token");
 
   {
     const ahead = f.mind.newestEventAt === null ? 0 : f.mind.newestEventAt - f.now;

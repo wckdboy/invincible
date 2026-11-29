@@ -11,6 +11,16 @@ What a release has to say beyond its commits: what you must do, and by when. The
   - **What you may see:** an app from before this release shows such a ship as its pull request, and its link opens the
     branch.
   - **Where it is said:** docs/ARCHITECTURE.md, "Shipping".
+- **A project's repository address must be a real remote.**
+  - **What changes:** a project is set with its remotes, as T3 Code holds them, and the address an older app sets
+    (`repo`) must be one too. Refused, and said why, never said back: a password or token in it, plain http, a query or
+    a fragment, a path that climbs, or no repository in its path. An import leaves such a project behind and says why.
+    A repository at its host's root (`https://host/name.git`, as cgit serves one) is one.
+  - **What you may see:** a project whose address an older app or node wrote that no remote can be shows it as it was
+    written, any password or token taken out, and nothing clones it or works in it: give it its plain address. If its
+    address carried a password or token, `invincible doctor` says a secret sits in the log. Every node keeps the log, so
+    rotate that token on its forge.
+  - **Where it is said:** docs/SECURITY.md, "A project's repository address".
 - **A Gemini plan as a seat: Google AI Pro or Ultra, signed in with Google's Antigravity CLI (agy), as T3 Code drives it.**
   - **What changes:** a seat of a new kind, `google-antigravity` (the web's "Add a Gemini plan", `inv seat add gemini`),
     and a harness, Antigravity, that an agent may be given. Its card opens Google's own sign-in page; the code the page

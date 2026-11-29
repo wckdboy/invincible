@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { type DoctorReport, freeSlots, isNodeId, isStrictNodeId, type NodeCapacity, type NodeIdentity, nextRun, type PeerStatus, qampEndpointOf, redact, type Agent } from "@invincible/core";
+import { credentialsIn, type DoctorReport, freeSlots, isNodeId, isStrictNodeId, type NodeCapacity, type NodeIdentity, nextRun, type PeerStatus, qampEndpointOf, redact, type Agent } from "@invincible/core";
 import { type ModelsContext, chat, embed, installedConnectors, isEmbeddingModel, keyState, mayBeEyes, onPlan, parseRef, providerRecord, providerRecords, refusalsStillSaid, resolveProvider, ROLES, roster, windowsOf } from "@invincible/models";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { containerKernel, macFirewallInstalled, readImagesRecord, type SandboxHost } from "@invincible/sandbox";
@@ -540,7 +540,7 @@ export async function gatherFacts(deps: DoctorDeps, opts: DoctorOptions = {}): P
       home: system.file(deps.home.dir),
       adminToken: system.file(deps.home.adminTokenPath),
     },
-    mind: { events: store.eventCount(), integrity, head: store.head(self), forks: store.forks().map((id) => ({ id, name: store.device(id)?.name ?? id.slice(0, 12) })), weakKeys: weakNodeKeys(store), newestEventAt: newest || null, ownNewestAt: frontier[self] ? hlcMs(frontier[self]!) : null, timeSynced, peers, backup },
+    mind: { events: store.eventCount(), integrity, head: store.head(self), forks: store.forks().map((id) => ({ id, name: store.device(id)?.name ?? id.slice(0, 12) })), weakKeys: weakNodeKeys(store), secretAddresses: secretAddresses(store), newestEventAt: newest || null, ownNewestAt: frontier[self] ? hlcMs(frontier[self]!) : null, timeSynced, peers, backup },
     vault: { unlocked: deps.vault.unlocked(), secrets: deps.vault.list().length, requests: deps.vault.requests().map((r) => r.name) },
     ...(deps.fabric ? { fabric: deps.fabric() } : {}),
     providers: { setUp: providerRecords(store).length, byDefault: [...new Set(ROLES.planner!.defaults.map((ref) => ref.slice(0, ref.indexOf("/"))))] },
@@ -606,6 +606,12 @@ export async function heartbeatFromDoctor(deps: DoctorDeps): Promise<DoctorFindi
  * signs as a weak key, stamping before the cutoff, so what was enrolled as it may be a forger's own: a full node, which
  * then signs and enrolls as itself, or a client (the review of log-strict, F4; the final re-check of the v2 stack, D1).
  */
+/** Projects whose address, as some project.set in the log said it, carries a password or token: by id and name alone. */
+export function secretAddresses(store: LedgerStore): { project: string; name: string }[] {
+  const ids = [...new Set(store.projectAddressesSaid().filter((said) => credentialsIn(said.repo)).map((said) => said.id))];
+  return ids.map((id) => ({ project: id, name: store.lww<{ name?: string }>(`project:${id}`)?.value?.name ?? id }));
+}
+
 export function weakNodeKeys(store: LedgerStore): { id: string; name: string; through?: string }[] {
   const all = store.devices(true);
   // Each weak device, and each enrolled through one: by the weak one it came through (null: its own key fails).

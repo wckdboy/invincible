@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { findSecrets, redact } from "./secret-scan.ts";
 
 /*
  * Forges and the repositories on them (the projects page of 28 November 2026, approved): what Invincible takes from T3
@@ -35,7 +36,7 @@ export interface ParsedRemote {
   name: string;
 }
 
-/** The path's segments read: its escapes decoded, no climbing, none blank; the last without .git; at least a name. */
+/** The path's segments read: its escapes decoded, no climbing, none blank, no @ or :; the last without .git; a name at least. */
 function segments(path: string): { owner: string; name: string } | null {
   const parts: string[] = [];
   for (const raw of path.split("/")) {
@@ -46,7 +47,8 @@ function segments(path: string): { owner: string; name: string } | null {
     } catch {
       return null;
     }
-    if (part === "." || part === ".." || !PLAIN.test(part) || part.includes("/") || part.includes("\\")) return null;
+    // (No @ or : in a repository's path: user:password@host:path would read as a host "user" and a token in the owner.)
+    if (part === "." || part === ".." || !PLAIN.test(part) || /[/\\@:]/.test(part)) return null;
     parts.push(part);
   }
   if (parts.length === 0) return null;
@@ -55,19 +57,23 @@ function segments(path: string): { owner: string; name: string } | null {
   return { owner: parts.slice(0, -1).join("/"), name };
 }
 
+/** A path's part that climbs, escaped or not: . or .. */
+const dotted = (part: string): boolean => {
+  let read = part;
+  try {
+    read = decodeURIComponent(part);
+  } catch {
+    /* not an escape: as written */
+  }
+  return read === "." || read === "..";
+};
+
 /** A remote's address read as T3 Code reads one, or null: an address no forge serves a repository at, or a secret in it. */
 export function parseRemote(url: string): ParsedRemote | null {
   if (url.length === 0 || url.length > 300 || !PLAIN.test(url)) return null;
+  // (Never one with a credential in it, in whatever form: every replica keeps a project's remotes.)
+  if (credentialsIn(url)) return null;
   // (A URL resolves . and .. itself, escaped or not, so an address that climbs is refused as written, before it is read.)
-  const dotted = (part: string): boolean => {
-    let read = part;
-    try {
-      read = decodeURIComponent(part);
-    } catch {
-      /* not an escape: as written */
-    }
-    return read === "." || read === "..";
-  };
   if (url.split(/[/:]/).some(dotted)) return null;
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(url)?.[1]?.toLowerCase();
   if (scheme) {
@@ -97,6 +103,57 @@ export function parseRemote(url: string): ParsedRemote | null {
 /** host/owner/name, lowercased (host/name at its host's root). */
 const keyOf = (at: Pick<ParsedRemote, "host" | "owner" | "name">): string => (at.owner ? `${at.host}/${at.owner}/${at.name}` : `${at.host}/${at.name}`).toLowerCase();
 
+/** scheme://user[:password]@, its scheme and what's before the @. */
+const USERINFO = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#@]*)@/;
+/** user:password@host:path, scp's form with a password. */
+const SCP_PASSWORD = /^[^/@\s:]+:[^/@\s]*@/;
+
+/**
+ * Whether an address carries a credential: a password, a user on anything but ssh (where git@ is a login, no secret),
+ * or anything shaped like a secret (core's secret scan). Never re-served, whatever else it is (the lead's ruling of 29
+ * November 2026): a project's address is in the log, which every replica keeps.
+ */
+export function credentialsIn(url: string): boolean {
+  const user = USERINFO.exec(url);
+  if (user && (user[1]!.toLowerCase() !== "ssh" || user[2]!.includes(":"))) return true;
+  return SCP_PASSWORD.test(url) || findSecrets(url).length > 0;
+}
+
+/** An address as a view shows it: its user and password taken out (ssh's login kept), and anything shaped like a secret. */
+export function shownAddress(url: string): string {
+  const out = url
+    .replace(USERINFO, (whole, scheme: string, user: string) => (scheme.toLowerCase() === "ssh" && !user.includes(":") ? whole : `${scheme}://…@`))
+    .replace(SCP_PASSWORD, "…@");
+  return redact(out);
+}
+
+/**
+ * Why an address can't be one of a project's remotes, in your words, or null where it can (parseRemote reads it). It
+ * never says the address back, nor any part of it: one with a password or token in it is refused without repeating it,
+ * in an answer or a log line.
+ */
+export function whyNotARemote(url: string): string | null {
+  if (parseRemote(url)) return null;
+  if (credentialsIn(url)) return "a password or token in it: a project's address is kept in the log every replica holds. Give it without them: an account of yours on its forge carries the token";
+  if (url.length > 300) return "longer than an address is (300 characters at most)";
+  if (!PLAIN.test(url)) return "a space or a control character in it: one address, as it is written";
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(url)?.[1]?.toLowerCase();
+  if (scheme === "http") return "plain http: give its https:// address";
+  if ((scheme && scheme !== "https" && scheme !== "ssh" && scheme !== "git") || (!scheme && !SCP.test(url))) return "an https://, ssh:// or user@host:path address, not a local path or another kind";
+  if (scheme && /[?#]/.test(url)) return "a query or a fragment in it: a remote is the repository's address alone";
+  if (url.split(/[/:]/).some(dotted)) return "a path that climbs (. or ..)";
+  return "no repository in its path: an address names the repository it is (owner/name, or a name at its host's root)";
+}
+
+/** An address a project's remote may have, or an issue saying why not (whyNotARemote: never the address itself). */
+const remoteAddress = z
+  .string()
+  .max(300)
+  .superRefine((url, ctx) => {
+    const why = whyNotARemote(url);
+    if (why) ctx.addIssue({ code: "custom", message: why });
+  });
+
 /** The key a repository is known by, whatever its address's form: host/owner/name, lowercased (T3 Code's canonicalKey). */
 export function canonicalKeyOf(url: string): string | null {
   const at = parseRemote(url);
@@ -112,7 +169,7 @@ export const RemoteName = z
 /** One of a project's remotes: its name, and an address a forge serves a repository at, with no secret in it. */
 export const Remote = z.strictObject({
   name: RemoteName,
-  url: z.string().max(300).refine((url) => parseRemote(url) !== null, "an https://, ssh:// or user@host:path address of a repository, with no password or token in it"),
+  url: remoteAddress,
 });
 export type Remote = z.infer<typeof Remote>;
 

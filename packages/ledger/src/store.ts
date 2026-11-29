@@ -1712,6 +1712,20 @@ export class LedgerStore {
     return this.lwwPrefix<{ id: string; environment: string; path: string }>(`project-checkout:${id}:`).map((entry) => ({ environment: entry.value!.environment, path: entry.value!.path, at: decodeHlc(entry.hlc).ms }));
   }
 
+  /**
+   * Every address a project.set in the log said, whatever became of it (a later word, a removal, a refusal): the doctor's
+   * look for a password or token kept there (the lead's ruling of 29 November 2026). The log can't forget one.
+   */
+  projectAddressesSaid(): { id: string; repo: string }[] {
+    return this.db
+      .query<{ raw: string }, []>("SELECT raw FROM events WHERE kind = 'project.set' ORDER BY hlc, id")
+      .all()
+      .flatMap((row) => {
+        const body = (JSON.parse(row.raw) as { body?: { id?: unknown; repo?: unknown } }).body;
+        return typeof body?.id === "string" && typeof body.repo === "string" ? [{ id: body.id, repo: body.repo }] : [];
+      });
+  }
+
   /** Your accounts on the forges this release knows, the earliest added first: metadata alone (the token is the vault's). */
   accounts(): AccountFacts[] {
     return this.lwwPrefix<{ id: string; kind: string; url: string; login: string; scopes: string[]; via: string }>("account:")

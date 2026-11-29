@@ -853,6 +853,27 @@ On a Mac you choose (the Mac mini, 17 November 2026), Invincible's computer can 
   with Git LFS in it, a filter of its own or one it includes has its status read, and its switch and commit refused,
   naming the filter; one naming another worktree is refused).
 
+## A project's repository address (tested)
+
+The lead's ruling of 29 November 2026: a credential in a URL never enters the replicated log.
+
+- **Every new write holds to it.** A remote, or the address an older app sets (`repo`), is one parseRemote reads: https,
+  ssh:// or user@host:path, no password and no user but ssh's login, no query or fragment, no path that climbs, a
+  repository in its path (core's `forges.ts`). An address that isn't is refused with why (`whyNotARemote`), and the
+  answer never repeats it, nor does a log line. The one-time import leaves such a project behind, saying why.
+- **Old events replay unchanged.** An address an older app or node wrote is kept in the log as it was, so a rebuild and
+  every replica agree. The view shows it as given and never uses it as a remote: `projectClone`, a chat's context for
+  the model and `inv give --project` take a project's repository only from its remotes (`repositoryOf`).
+- **One with a credential in it is never served again.** Every view shows it with its user and password taken out, and
+  anything shaped like a secret (`shownAddress`), so the CLI and the apps do too. The doctor's `mind.addresses` names each
+  project whose address, as any project.set in the log said it, carries one: a secret every node keeps, whose token is
+  to rotate.
+- Tests: `packages/core/test/forges.test.ts` and `projects.test.ts` (each refusal's reason, with no part of the address
+  in it; fixtures for an old event with a query and one with an obviously fake token), `packages/ledger/test/
+  projects-accounts.test.ts` (both replay unchanged on every replica and through a rebuild), `packages/node/test/
+  projects-accounts.e2e.test.ts` (no answer, line or event carries a refused one; an old one is shown without its token,
+  never cloned, and the doctor says so), `import/import.test.ts`, `doctor.test.ts` and `inv/work.test.ts`.
+
 ## Coding agents (tested)
 
 - **Keys stay out.** OpenCode in a sandbox reaches models only through the gateway, on a token scoped to one provider that dies with the sandbox; the provider key never enters the sandbox. Its config is written by Invincible and holds only `{env:…}` references.

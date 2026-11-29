@@ -140,6 +140,23 @@ describe("a project's definition and checkouts, in the mind", () => {
     expect(allEvents(storeA).filter((e) => e.kind.startsWith("project.")).length).toBe(4);
   });
 
+  test("an older app's address that no remote can be (a query; a password or token in it) is kept as it was written, on every replica and through a rebuild", () => {
+    // (The lead's ruling of 29 November 2026: new writes refuse them, but the log replays unchanged. Only the view reads them.)
+    const { a, storeA, storeB } = fleet();
+    storeA.emit(a, "project.set", { id: "docs", name: "Docs", instructions: "", repo: "https://sovware.io/wckdboy/docs?ref=main" });
+    storeA.emit(a, "project.set", { id: "wiki", name: "Wiki", instructions: "", repo: "https://wckdboy:FAKE-test-token-0000@sovware.io/wckdboy/wiki.git" });
+    syncInto(storeA, storeB);
+    const said = (store: LedgerStore) => store.lwwPrefix<{ repo?: string }>("project:").map((entry) => entry.value?.repo).sort();
+    expect(said(storeB)).toEqual(["https://sovware.io/wckdboy/docs?ref=main", "https://wckdboy:FAKE-test-token-0000@sovware.io/wckdboy/wiki.git"]);
+    const digest = storeA.digest();
+    expect(storeB.digest()).toBe(digest);
+    storeA.rebuild();
+    expect(storeA.digest()).toBe(digest);
+    expect(said(storeA)).toEqual(said(storeB));
+    // Every address a project.set in the log said, for the doctor's look for a secret kept there.
+    expect(storeB.projectAddressesSaid().map((one) => one.id).sort()).toEqual(["docs", "wiki"]);
+  });
+
   test("only a full node writes them", () => {
     const { a, storeA } = fleet();
     const limited = newNodeIdentity();

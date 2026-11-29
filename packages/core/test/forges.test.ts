@@ -3,6 +3,7 @@ import {
   AccountId,
   canonicalKeyOf,
   canonicalRemote,
+  credentialsIn,
   EnvironmentId,
   ForgeLogin,
   forgeUrl,
@@ -12,6 +13,8 @@ import {
   Remote,
   RemoteName,
   repositoryIdentity,
+  shownAddress,
+  whyNotARemote,
 } from "../src/index.ts";
 
 /*
@@ -73,6 +76,9 @@ describe("a remote's address", () => {
       "https://sovware.io/wckdboy/../invincible",
       "https://sovware.io/wckdboy/invincible?ref=main",
       "git@sovware.io:/srv/invincible.git",
+      // (scp's form with a password: never read as a host "wckdboy" with the token in its owner.)
+      "wckdboy:FAKE-password-0000@sovware.io:wckdboy/invincible.git",
+      "git@sovware.io:wckdboy/FAKE-password-0000@x/invincible.git",
       " https://sovware.io/wckdboy/invincible",
       "",
     ]) expect([url, parseRemote(url)]).toEqual([url, null]);
@@ -83,6 +89,52 @@ describe("a remote's address", () => {
   test("a remote's name is one git takes", () => {
     for (const name of ["origin", "upstream", "github", "mirror.2", "my_fork-1"]) expect([name, RemoteName.safeParse(name).success]).toEqual([name, true]);
     for (const name of ["", "-x", ".hidden", "with space", "a/b", "x".repeat(65)]) expect([name, RemoteName.safeParse(name).success]).toEqual([name, false]);
+  });
+});
+
+describe("an address no remote can be: refused, said why, never said back (the lead's ruling of 29 November 2026)", () => {
+  const TOKEN = "FAKE-test-token-0000";
+
+  test("why, in your words: a password or token in it, plain http, a local path, a query, a climbing path, no repository", () => {
+    const cases: [string, RegExp][] = [
+      [`https://wckdboy:${TOKEN}@sovware.io/wckdboy/invincible.git`, /password or token/],
+      [`https://${TOKEN}@github.com/wckdboy/invincible.git`, /password or token/],
+      [`ssh://git:${TOKEN}@sovware.io/wckdboy/invincible.git`, /password or token/],
+      [`wckdboy:${TOKEN}@sovware.io:wckdboy/invincible.git`, /password or token/],
+      ["http://sovware.io/wckdboy/invincible.git", /plain http/],
+      ["file:///srv/git/invincible.git", /not a local path/],
+      ["/srv/git/invincible.git", /not a local path/],
+      ["https://sovware.io/wckdboy/invincible?ref=main", /query or a fragment/],
+      ["https://sovware.io/wckdboy/../invincible", /climbs/],
+      ["https://sovware.io/", /no repository/],
+    ];
+    for (const [url, why] of cases) {
+      const said = whyNotARemote(url);
+      expect([url, said]).toEqual([url, expect.stringMatching(why)]);
+      // (Never said back: nothing of what was given is in the reason.)
+      expect(said!).not.toContain(TOKEN);
+      expect(said!).not.toContain("sovware.io");
+    }
+    for (const url of ["https://sovware.io/wckdboy/invincible.git", "git@github.com:wckdboy/invincible.git", "https://example.test/slow.git"]) expect([url, whyNotARemote(url)]).toEqual([url, null]);
+    // A remote holds to it too: refused with the reason, and nothing of the address in it.
+    const read = Remote.safeParse(remote("origin", `https://wckdboy:${TOKEN}@sovware.io/wckdboy/invincible.git`));
+    expect(read.error?.issues.map((issue) => issue.message)).toEqual([expect.stringMatching(/password or token/)]);
+    expect(JSON.stringify(read.error?.issues)).not.toContain(TOKEN);
+  });
+
+  test("shown with its user and password taken out, and anything shaped like a secret; ssh's own login kept", () => {
+    expect(credentialsIn(`https://wckdboy:${TOKEN}@sovware.io/wckdboy/invincible.git`)).toBe(true);
+    expect(credentialsIn(`https://${TOKEN}@github.com/wckdboy/invincible.git`)).toBe(true);
+    expect(credentialsIn(`wckdboy:${TOKEN}@sovware.io:wckdboy/invincible.git`)).toBe(true);
+    expect(credentialsIn("ssh://git@sovware.io/wckdboy/invincible.git")).toBe(false);
+    expect(credentialsIn("git@github.com:wckdboy/invincible.git")).toBe(false);
+    expect(credentialsIn("https://sovware.io/wckdboy/invincible?ref=main")).toBe(false);
+    expect(shownAddress(`https://wckdboy:${TOKEN}@sovware.io/wckdboy/invincible.git`)).toBe("https://…@sovware.io/wckdboy/invincible.git");
+    expect(shownAddress(`https://${TOKEN}@github.com/wckdboy/invincible.git`)).toBe("https://…@github.com/wckdboy/invincible.git");
+    expect(shownAddress(`ssh://git:${TOKEN}@sovware.io/wckdboy/invincible.git`)).toBe("ssh://…@sovware.io/wckdboy/invincible.git");
+    expect(shownAddress(`wckdboy:${TOKEN}@sovware.io:wckdboy/invincible.git`)).toBe("…@sovware.io:wckdboy/invincible.git");
+    expect(shownAddress("ssh://git@sovware.io/wckdboy/invincible.git")).toBe("ssh://git@sovware.io/wckdboy/invincible.git");
+    expect(shownAddress("https://sovware.io/wckdboy/invincible?ref=main")).toBe("https://sovware.io/wckdboy/invincible?ref=main");
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { RouteName, TeamTask, TeamTrailEntry } from "@invincible/core";
+import type { ProjectView, RouteName, TeamTask, TeamTrailEntry } from "@invincible/core";
 import type { NodeClient } from "../../src/inv/client.ts";
 import type { Connection } from "../../src/inv/connect.ts";
 import { EXIT } from "../../src/inv/exit.ts";
@@ -16,7 +16,7 @@ import { action, gated, reviewed, snapshot, task, testIo, trail, worked } from "
 const flags = (over: Partial<Flags> = {}): Flags => ({ json: false, stream: false, wait: false, noAsk: false, gate: [], forTask: false, needsYou: false, working: false, done: false, week: false, forget: false, help: false, ...over });
 
 /** A node whose task stands as `looks` say, one look after another (a look ends when its trail is read). */
-function scripted(looks: { task: Partial<TeamTask>; entries?: TeamTrailEntry[]; asks?: boolean }[]) {
+function scripted(looks: { task: Partial<TeamTask>; entries?: TeamTrailEntry[]; asks?: boolean }[], projects: ProjectView[] = []) {
   let look = 0;
   const asked: RouteName[] = [];
   const now = () => looks[Math.min(look, looks.length - 1)]!;
@@ -44,7 +44,7 @@ function scripted(looks: { task: Partial<TeamTask>; entries?: TeamTrailEntry[]; 
         case "fleet":
           return { fleet: "f", name: "home", self: "n_keep", devices: [], peers: [], events: 0, digest: "" } as T;
         case "projects":
-          return { projects: [] } as T;
+          return { projects } as T;
         default:
           return {} as T;
       }
@@ -57,6 +57,14 @@ function scripted(looks: { task: Partial<TeamTask>; entries?: TeamTrailEntry[]; 
 const lines = trail([...worked([1]), ...gated([0]), ...reviewed("pass")]);
 
 describe("inv give, as a script reads it", () => {
+  test("--project: an address no remote can be, as an older app wrote it, is never the repository an agent works in", async () => {
+    // (The lead's ruling of 29 November 2026: the node shows such an address without its secret, and nothing uses it.)
+    const wiki = { id: "wiki", name: "Wiki", instructions: "", repo: "https://…@forge.example/wckdboy/wiki.git", remotes: [], identity: null } as unknown as ProjectView;
+    const node = scripted([{ task: { status: "queued" } }], [wiki]);
+    await expect(giveCommand(node.conn, ["Fix it"], flags({ project: "wiki" }), testIo({}))).rejects.toThrow("the project Wiki's address is one no remote can be");
+    expect(node.asked).not.toContain("giveTeamTask");
+  });
+
   test("--wait --json: one object, the proof, and the verdict as the exit code", async () => {
     const node = scripted([{ task: { status: "running" }, entries: lines.slice(0, 4) }, { task: { status: "done", verified: true }, entries: lines }]);
     const io = testIo({});

@@ -176,6 +176,22 @@ describe("what comes, kind by kind", () => {
     store.close();
   });
 
+  test("a project whose address no remote can be stays behind, said why, never said back: a password or token in it, or a query", async () => {
+    // (The lead's ruling of 29 November 2026: as every new write does, an import never puts a credential in the log.)
+    const { old, home } = await setup();
+    damage(join(old, "mind.db"), `
+      UPDATE v_lww SET v = json_set(v, '$.repo', 'https://me:FAKE-test-token-0000@github.com/example/app') WHERE k = 'project:app';
+      UPDATE v_lww SET v = json_set(v, '$.repo', 'https://github.com/example/site?ref=main') WHERE k = 'project:site';`);
+    const { out } = await runImport(old, home);
+    expect(out).toContain("skipped app: its repository's address: a password or token in it");
+    expect(out).toContain("skipped site: its repository's address: a query or a fragment in it");
+    expect(out).not.toContain("FAKE-test-token-0000");
+    const { store } = await opened(home);
+    expect([store.lww("project:app"), store.lww("project:site")]).toEqual([null, null]);
+    expect(JSON.stringify(store.eventsSince({}, 100_000).events)).not.toContain("FAKE-test-token-0000");
+    store.close();
+  });
+
   test("connectors: one Invincible ships comes as it ships it, one of yours as you made it; who may use one names this node's agents and the primary", async () => {
     const { old, home } = await setup();
     await runImport(old, home);

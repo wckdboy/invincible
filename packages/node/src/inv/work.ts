@@ -1,4 +1,4 @@
-import { type ActionView, type FleetView, moneyPrices, plainLine, plainText, type Prices, type ProjectView, type TeamRoom, type TeamSnapshot, type TeamTask, type TeamTrailEntry, type UsageView, moneyLabel } from "@invincible/core";
+import { type ActionView, type FleetView, moneyPrices, plainLine, plainText, type Prices, type ProjectView, repositoryOf, type TeamRoom, type TeamSnapshot, type TeamTask, type TeamTrailEntry, type UsageView, moneyLabel } from "@invincible/core";
 import { liveStep, stepGroups } from "../../../../apps/web/src/lib/steps.ts";
 import { attended, projectsOfAgents, type WorkRow } from "../../../../apps/web/src/lib/work.ts";
 import type { NodeClient } from "./client.ts";
@@ -202,8 +202,11 @@ function projectNamed(projects: readonly ProjectView[], ref: string): ProjectVie
   const found = projects.filter((project) => project.id === ref || project.name.toLowerCase() === ref.toLowerCase());
   if (found.length !== 1) throw new CliError(found.length ? `"${ref}" names ${found.length} projects` : `no project "${ref}" (${projects.map((project) => project.name).join(", ") || "none yet"})`);
   const project = found[0]!;
-  if (!project.repo) throw new CliError(`the project ${project.name} has no repository, so no agent works in it: give it one (invincible project set ${project.id} --repo https://…), or name an agent with --agent`);
-  return { ...project, repo: project.repo };
+  // (Its remote's address alone: one no remote can be, which an older app wrote, is never used. An older node's view
+  // names no remotes: its repository is as it says.)
+  const repo = (project as { remotes?: unknown }).remotes === undefined ? project.repo : repositoryOf(project);
+  if (!repo) throw new CliError(project.repo ? `the project ${project.name}'s address is one no remote can be, so no agent works in it: give it its repository's plain address (invincible project set ${project.id} --repo https://…), or name an agent with --agent` : `the project ${project.name} has no repository, so no agent works in it: give it one (invincible project set ${project.id} --repo https://…), or name an agent with --agent`);
+  return { ...project, repo };
 }
 
 export const giveCommand: Command = async (conn, args, flags, io) => {

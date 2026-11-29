@@ -15,6 +15,7 @@ import {
   TEAM_OWNER,
   TEAM_PRIMARY,
   utf8,
+  whyNotARemote,
 } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { CATALOG, planOf } from "@invincible/models";
@@ -272,6 +273,12 @@ export function makePlan(source: GalahadHome, target: TargetView, opts: { node: 
     const project = row.value;
     if (looksLikeKey([project.name, project.instructions, project.repo ?? ""])) {
       skip("projects", project.id, "its name, instructions or repository look like they hold a key");
+      continue;
+    }
+    // (As every new write is: an address no remote can be, a password or token in one above all, never enters the log.)
+    const unfit = project.repo ? whyNotARemote(project.repo) : null;
+    if (unfit) {
+      skip("projects", project.id, `its repository's address: ${unfit}`);
       continue;
     }
     const state = against(`project:${project.id}`, project);

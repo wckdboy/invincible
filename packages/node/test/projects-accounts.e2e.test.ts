@@ -60,6 +60,8 @@ async function as<T = any>(token: string, name: RouteName, input?: unknown): Pro
   return { status: response.status, body: JSON.parse(text) as T };
 }
 const admin = <T = any>(name: RouteName, input?: unknown) => as<T>(home.adminToken(), name, input);
+/** Every event in the node's log, as it was written. */
+const allEventsRaw = (): string[] => daemon.store.eventsSince({}, 100_000).events.map((event) => JSON.stringify(event));
 
 /** Obviously fake tokens, each the only one its stand-in forge takes. */
 const GH_TOKEN = "test-github-FAKE-0123456789abcdef";
@@ -190,6 +192,45 @@ describe("projects, set as T3 Code structures them", () => {
 
   test("an agent sets none: its scope is never an agent's", async () => {
     expect((await as(armToken, "setProject", { id: "mine", name: "Mine" })).status).toBe(403);
+  });
+
+  test("an address with a password or token in it is refused for what it is, and never said back, in an answer or a line", async () => {
+    // (The lead's ruling of 29 November 2026: every new write holds to it, and the log never takes a credential.)
+    const SAID = "FAKE-test-token-0001";
+    const why = (path: (string | number)[]) => ({ status: 400, body: { error: "invalid input", issues: [expect.objectContaining({ path, message: expect.stringContaining("password or token") })] } });
+    expect(await admin("setProject", { id: "leaky", name: "Leaky", repo: `https://wckdboy:${SAID}@forge.example/wckdboy/leaky.git` })).toMatchObject(why(["repo"]));
+    expect(await admin("setProject", { id: "leaky", name: "Leaky", remotes: [{ name: "origin", url: `wckdboy:${SAID}@forge.example:wckdboy/leaky.git` }] })).toMatchObject(why(["remotes", 0, "url"]));
+    // (Plain http with one in it is refused for both, and still not said back.)
+    const http = await admin("setProject", { id: "leaky", name: "Leaky", repo: `http://wckdboy:${SAID}@forge.example/wckdboy/leaky.git` });
+    expect(http.status).toBe(400);
+    expect(JSON.stringify(http.body)).toContain("password or token");
+    expect(answers.filter((text) => text.includes(SAID))).toEqual([]);
+    expect(logs.filter((line) => line.includes(SAID))).toEqual([]);
+    expect(allEventsRaw().filter((raw) => raw.includes(SAID))).toEqual([]);
+  });
+
+  test("one an older app or node wrote before: kept in the log as it was, shown without its secret, never used, and the doctor says so", async () => {
+    const SAID = "FAKE-test-token-0002";
+    // (As an older node wrote them: its event took any https address. Replayed, each is as it was.)
+    daemon.store.emit(daemon.identity, "project.set", { id: "wiki", name: "Wiki", instructions: "", repo: `https://wckdboy:${SAID}@forge.example/wckdboy/wiki.git` });
+    daemon.store.emit(daemon.identity, "project.set", { id: "docs", name: "Docs", instructions: "", repo: "https://forge.example/wckdboy/docs?ref=main" });
+    try {
+      const { body } = await admin<{ projects: ProjectView[] }>("projects");
+      expect(body.projects.find((project) => project.id === "wiki")).toMatchObject({ repo: "https://…@forge.example/wckdboy/wiki.git", remotes: [], identity: null });
+      expect(body.projects.find((project) => project.id === "docs")).toMatchObject({ repo: "https://forge.example/wckdboy/docs?ref=main", remotes: [], identity: null });
+      // Never a remote: nothing clones either, and they're said to be no remote's.
+      expect(await admin("projectClone", { id: "wiki" })).toMatchObject({ status: 409, body: { error: expect.stringContaining("no remote") } });
+      expect(await admin("projectClone", { id: "docs" })).toMatchObject({ status: 409, body: { error: expect.stringContaining("no remote") } });
+      // The doctor tells you a secret sits in the log, by its project's name alone.
+      const run = await daemon.doctor({ quick: true });
+      expect(run.report.checks.find((check) => check.id === "mind.addresses")).toMatchObject({ state: "broken", line: expect.stringContaining("Wiki") });
+      expect(run.diagnoses.find((one) => one.id === "mind.addresses")?.finding).toMatchObject({ severity: "alert", title: "A secret sits in the log" });
+      expect(JSON.stringify(run)).not.toContain(SAID);
+      expect(answers.filter((text) => text.includes(SAID))).toEqual([]);
+      expect(logs.filter((line) => line.includes(SAID))).toEqual([]);
+    } finally {
+      for (const id of ["wiki", "docs"]) await admin("removeProject", { id });
+    }
   });
 });
 

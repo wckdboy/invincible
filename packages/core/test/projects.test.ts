@@ -17,6 +17,14 @@ describe("the view from the log: a project from before, and one written now", ()
     expect(projectView(fixtures.oldNoRepo.registers, fixtures.accounts as never)).toEqual(fixtures.oldNoRepo.view as never);
   });
 
+  test("from before, an address no remote can be: shown as given but never a remote; one with a password or token, never shown again", () => {
+    // (The log keeps both as they were written: a replay changes nothing. The view is all that reads them.)
+    expect(projectView(fixtures.oldQuery.registers, fixtures.accounts as never)).toEqual(fixtures.oldQuery.view as never);
+    const credentials = projectView(fixtures.oldCredentials.registers, fixtures.accounts as never);
+    expect(credentials).toEqual(fixtures.oldCredentials.view as never);
+    expect(JSON.stringify(credentials)).not.toContain("FAKE-test-token-0000");
+  });
+
   test("written now: its remotes, your mark, its forge (your account there), its model, icon, pin and checkout", () => {
     expect(projectView(fixtures.new.registers, fixtures.accounts as never)).toEqual(fixtures.new.view as never);
     for (const checkout of fixtures.new.view.checkouts) expect(EnvironmentId.safeParse(checkout.environment).success).toBe(true);
@@ -69,18 +77,27 @@ describe("what you set: a whole new project, or a change to one", () => {
     expect(atRoot.definition.remotes).toEqual([{ name: "origin", url: "https://example.test/slow.git" }]);
   });
 
-  test("an older app's address that no remote can be is refused as it is said, never dropped: a password or token in it, a query, no path", () => {
-    for (const repo of ["https://me:FAKE-password-0000@sovware.io/wckdboy/invincible.git", "https://sovware.io/wckdboy/invincible?ref=main", "https://sovware.io/"]) {
+  test("an older app's address that no remote can be is refused as it is said, never dropped, and never said back", () => {
+    for (const [repo, why] of [
+      ["https://me:FAKE-password-0000@sovware.io/wckdboy/invincible.git", /password or token/],
+      ["https://sovware.io/wckdboy/invincible?ref=main", /query or a fragment/],
+      ["https://sovware.io/", /no repository/],
+    ] as const) {
       const read = ProjectInput.safeParse({ id: "x", name: "X", repo });
       expect([repo, read.success]).toEqual([repo, false]);
-      expect(read.error?.issues[0]?.path).toEqual(["repo"]);
+      expect(read.error?.issues.map((issue) => [issue.path, issue.message])).toEqual([[["repo"], expect.stringMatching(why)]]);
+      expect(JSON.stringify(read.error?.issues)).not.toContain("FAKE-password-0000");
     }
   });
 
-  test("an older node's address that no remote can be leaves its remotes as they were (the view reads the log leniently)", () => {
+  test("an older node's later address that no remote can be: shown as given (its password or token taken out), its remotes as they were", () => {
     const made = applyProjectInput(null, ProjectInput.parse({ id: "invincible", name: "Invincible", remotes: [{ name: "origin", url: origin }] }), T);
     const registers = { set: { ...made.set, repo: "https://me:FAKE-password-0000@sovware.io/a/b" }, setAt: T + 5, defined: { definition: made.definition, at: T }, checkouts: [] };
-    expect(projectView(registers, [])).toMatchObject({ remotes: [{ name: "origin", url: origin }], repo: origin });
+    const view = projectView(registers, []);
+    expect(view).toMatchObject({ remotes: [{ name: "origin", url: origin }], repo: "https://…@sovware.io/a/b", identity: { remote: "origin" } });
+    expect(JSON.stringify(view)).not.toContain("FAKE-password-0000");
+    // The word it said before the definition was is the definition's: the remote that stands for it.
+    expect(projectView({ ...registers, setAt: T - 5 }, [])).toMatchObject({ repo: origin });
   });
 
   test("its remotes replace them all; the address older apps read is the one that stands for it, where that's https", () => {

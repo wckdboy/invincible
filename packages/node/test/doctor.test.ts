@@ -172,6 +172,15 @@ describe("each fault gives its own line and advice", () => {
     expect(through.fix).toContain(`invincible revoke ${backupId}`);
     expect(fault((f) => (f.mind.weakKeys = []), "mind.keys").state).toBe("ok");
 
+    // The lead's ruling of 29 November 2026: a repository address in the log with a password or token in it is told you
+    // by its project's name alone, never the address: every replica keeps it, so the token is yours to rotate.
+    const secret = fault((f) => (f.mind.secretAddresses = [{ project: "wiki", name: "Wiki" }]), "mind.addresses");
+    expect(secret.state).toBe("broken");
+    expect(secret.line).toContain("Wiki");
+    expect(secret.fix).toContain("Rotate");
+    expect(secret.finding).toMatchObject({ severity: "alert", key: "doctor:mind.addresses:n_self", title: "A secret sits in the log" });
+    expect(fault((f) => (f.mind.secretAddresses = []), "mind.addresses").state).toBe("ok");
+
     const unsynced = fault((f) => (f.mind.timeSynced = false), "mind.clock");
     expect(unsynced.state).toBe("needs-you");
     expect(unsynced.fix).toContain("timedatectl set-ntp true");

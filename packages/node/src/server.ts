@@ -50,6 +50,7 @@ import {
   setOf,
   type EnvironmentView,
   projectCheckout,
+  repositoryOf,
   type StoredStep,
   SyncRequest,
   titleFrom,
@@ -1288,11 +1289,13 @@ export function createApp(ctx: AppContext) {
     const memories = ctx.store.memoriesTagged(`project:${project.id}`, 10);
     // Where its work happens, when it has a computer to keep it on: the Build view shows that folder's files, changes and branch.
     const computer = ctx.team?.store.computer() ?? null;
+    // (Its repository is its remote's: an address no remote can be is never said to a model, nor used.)
+    const repo = repositoryOf(project);
     return [
       `You are working in the owner's project "${project.name}" (${project.id}). What you remember in this conversation is tagged with it.`,
-      project.repo ? `Its repository: ${project.repo}` : null,
+      repo ? `Its repository: ${repo}` : null,
       computer
-        ? `Its checkout on your computer is ${projectCheckout(project.id)}: work on it there (clone ${project.repo ? "its repository" : "or start it"} there first if the folder isn't there yet), on a branch of its own for each piece of work, and leave your changes uncommitted until the owner asks you to commit; they review them as they stand.`
+        ? `Its checkout on your computer is ${projectCheckout(project.id)}: work on it there (clone ${repo ? "its repository" : "or start it"} there first if the folder isn't there yet), on a branch of its own for each piece of work, and leave your changes uncommitted until the owner asks you to commit; they review them as they stand.`
         : null,
       project.instructions ? `The owner's instructions for this project (follow them unless they conflict with your policy):\n${project.instructions}` : null,
       memories.length ? fenceMemories("What you remember about it:", memories) : null,
@@ -4316,10 +4319,12 @@ export function createApp(ctx: AppContext) {
     projectClone: async (input, p, req) => {
       ownerOnly(p);
       const project = projectNamed(input.id);
-      if (!project.repo) throw new HttpError(409, "this project has no repository to clone: give it one, or ask your agent to start it");
+      // (Only a remote is cloned: an address an older app or node wrote that no remote can be is shown, never used.)
+      const repo = repositoryOf(project);
+      if (!repo) throw new HttpError(409, project.repo ? "its address is one no remote can be, so nothing clones it: give it its repository's plain address" : "this project has no repository to clone: give it one, or ask your agent to start it");
       // (A large repository takes minutes: answered as it goes, as making a computer is.)
       return longRunning(looked(async () => {
-        actionDone(await lookInWorkspace(TEAM_PRIMARY, CLONE_SCRIPT, [project.checkout, project.repo!], req.signal, CLONE_TIMEOUT));
+        actionDone(await lookInWorkspace(TEAM_PRIMARY, CLONE_SCRIPT, [project.checkout, repo], req.signal, CLONE_TIMEOUT));
         return gitView(await lookInWorkspace(TEAM_PRIMARY, GIT_SCRIPT, [project.checkout], req.signal, GIT_TIMEOUT), project.checkout);
       }));
     },

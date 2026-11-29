@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AttachmentRef } from "./api.ts";
-import { type AccountHost, canonicalRemote, EnvironmentId, parseRemote, Remote, RemoteName, repositoryIdentity, type RepositoryIdentity } from "./forges.ts";
+import { type AccountHost, canonicalRemote, EnvironmentId, parseRemote, Remote, RemoteName, repositoryIdentity, type RepositoryIdentity, shownAddress, whyNotARemote } from "./forges.ts";
 import type { TeamWorkStatus } from "./team.ts";
 import type { AnswerStatus, ChatNeeds, ChatState, QueuedMessage, QueueHold, TurnView } from "./turns.ts";
 
@@ -49,8 +49,12 @@ export const ProjectInput = z
       .url()
       .max(300)
       .regex(/^https:\/\//, "an https:// URL")
-      // (Refused as said, never dropped: a remote can't hold a password or token, a query, or no repository at all.)
-      .refine((url) => parseRemote(url) !== null, "an https:// address of a repository, with no password or token in it")
+      // (Refused as said, never dropped, and never said back: a remote can't hold a password or token, a query, or no
+      // repository at all; the lead's ruling of 29 November 2026 kept the refusal for every new write.)
+      .superRefine((url, ctx) => {
+        const why = whyNotARemote(url);
+        if (why) ctx.addIssue({ code: "custom", message: why });
+      })
       .nullable()
       .optional(),
     /** Its remotes, all of them, in your order (an app of today, the CLI); left out, they stay as they are. */
@@ -237,11 +241,14 @@ export function projectView(registers: ProjectRegisters, accounts: readonly Acco
     if (registers.setAt > defined.at && (set.repo ?? undefined) !== standingHttps(definition)) definition = withRepo(definition, set.repo ?? null);
   }
   const identity = repositoryIdentity(definition.remotes, definition.canonical, accounts);
+  // An address no remote can be, as an older app or node wrote it: shown as given where it's the word that stands, but
+  // never a remote, and never with a password or token in it (shownAddress). The log keeps it as it was.
+  const unreadable = set.repo !== undefined && set.repo !== null && !parseRemote(set.repo) && (!defined || registers.setAt > defined.at);
   return {
     id: set.id,
     name: set.name,
     instructions: set.instructions,
-    repo: defined ? (standingHttps(definition) ?? null) : (set.repo ?? null),
+    repo: unreadable ? shownAddress(set.repo!) : defined ? (standingHttps(definition) ?? null) : (set.repo ?? null),
     checkout: projectCheckout(set.id),
     updatedAt: Math.max(registers.setAt, defined?.at ?? 0),
     remotes: definition.remotes,
@@ -256,6 +263,12 @@ export function projectView(registers: ProjectRegisters, accounts: readonly Acco
     checkouts: [...registers.checkouts],
   };
 }
+
+/**
+ * What an older app calls a project's repository, where it is one: the https address of the remote that stands for it.
+ * Never an address no remote can be, which an older app or node wrote and the view shows as given: nothing uses that one.
+ */
+export const repositoryOf = (view: Pick<ProjectView, "repo" | "remotes">): string | null => (view.repo !== null && view.remotes.some((remote) => remote.url === view.repo) ? view.repo : null);
 
 /** A project's checkout on the primary's computer: one folder per project, under /work. */
 export const projectCheckout = (id: string): string => `/work/projects/${id}`;
