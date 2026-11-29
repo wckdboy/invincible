@@ -31,7 +31,7 @@ export async function connect(opts: ConnectOptions): Promise<Connection> {
   if (pairing) {
     const key = await cli.key(pairing);
     const label = pairing.nodeName ?? new URL(pairing.node).host;
-    const extraHeaders = cli.cfEdgeHeaders(opts.env);
+    const extraHeaders = cli.cfEdgeHeaders(opts.env, pairing.node);
     const fetching = { ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(Object.keys(extraHeaders).length ? { extraHeaders } : {}) };
     // A pairing made before this device named its node: which node it is, proven, kept from now on (the slice 8 note's
     // item 11). A node from before, which proves nothing, is spoken to as before.

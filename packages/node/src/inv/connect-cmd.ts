@@ -117,7 +117,7 @@ async function fetchJson<T>(
   }
   if (!contentType.includes("application/json")) {
     throw new CliError(
-      `${originLabel} returned a non-JSON response (if behind Cloudflare Access strict edge, configure Topology 1 bypass rules or set INVINCIBLE_CF_ACCESS_CLIENT_ID / INVINCIBLE_CF_ACCESS_CLIENT_SECRET)`,
+      `${originLabel} returned a non-JSON response (if behind Cloudflare Access strict edge, configure Topology 1 bypass rules or set INVINCIBLE_CF_ACCESS_CLIENT_ID / INVINCIBLE_CF_ACCESS_CLIENT_SECRET with INVINCIBLE_CF_ACCESS_ORIGIN=${originLabel})`,
       EXIT.unreachable,
     );
   }
@@ -161,7 +161,8 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
 
   const origin = parsed.origin;
   const doFetch: FetchLike = opts.fetch ?? fetch;
-  const edgeHeaders = cli.cfEdgeHeaders(opts.env);
+  // Cloudflare Access service token: sent to this origin only where it was given for exactly this origin.
+  const edgeHeaders = cli.cfEdgeHeaders(opts.env, origin);
 
   // 1. Discover enabled SSO methods
   const methods = await fetchJson<ConnectMethodsResponse>(
@@ -401,6 +402,10 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
       nodeId: start.node,
     };
     cli.savePairing(pairing);
+    // A service token given in the environment for this origin is kept for it (cf-edge.json, 0600): inv's later calls
+    // reach the node through the edge without the environment.
+    const envToken = cli.envCfEdgeToken(opts.env);
+    if (envToken && envToken.origin === origin) cli.saveCfEdgeToken(envToken.origin, envToken.clientId, envToken.clientSecret);
     io.say(`Connected to ${pairing.nodeName ?? origin}${finish.fleetName ? ` in ${finish.fleetName}` : ""} via ${PROVIDER_NAMES[provider]}. It may: ${me.scopes.join(", ")}. inv shows the board.`);
     return {
       node: pairing.node,

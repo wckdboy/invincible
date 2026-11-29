@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createSign, generateKeyPairSync, type KeyObject } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type RouteName, routes } from "@invincible/core";
@@ -11,6 +11,7 @@ import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import { CliHome } from "../src/inv/config.ts";
 import { connect as invConnect } from "../src/inv/connect.ts";
+import { connectCommand } from "../src/inv/connect-cmd.ts";
 import type { Io } from "../src/inv/io.ts";
 import { styleFor } from "../src/inv/render.ts";
 import { run as invRun } from "../src/inv/run.ts";
@@ -400,7 +401,7 @@ describe("inv connect (client CLI)", () => {
   test("Cloudflare edge token headers are attached from 0600 cf-edge.json / env without appearing in cli.json or URLs", async () => {
     const cliDir = join(root, "inv-cf-edge");
     const cliHome = new CliHome(cliDir);
-    cliHome.saveCfEdgeToken("FAKE-cf-client-id", "FAKE-cf-client-secret");
+    cliHome.saveCfEdgeToken(proxyOrigin, "FAKE-cf-client-id", "FAKE-cf-client-secret");
 
     const seenHeaders: Record<string, string>[] = [];
     const wrappedFetch = (async (input: string, init?: RequestInit) => {
@@ -437,5 +438,74 @@ describe("inv connect (client CLI)", () => {
     // Never written into cli.json
     const cliJson = readFileSync(cliHome.pairingPath, "utf8");
     expect(cliJson).not.toContain("FAKE-cf-client-secret");
+  });
+
+  test("the Access service token goes to the one origin it was saved for, never to another a link or QR names", async () => {
+    const methodsOnly = (seen: { url: string; headers: Headers }[]) =>
+      (async (input: string | URL | Request, init?: RequestInit) => {
+        seen.push({ url: String(input), headers: new Headers(init?.headers) });
+        return Response.json({ v: 1, pair: true, google: false, cloudflare: false, github: false, cloudflareHint: false });
+      }) as typeof fetch;
+    const cfHeaders = (seen: { headers: Headers }[]) => seen.filter((r) => r.headers.has("CF-Access-Client-Secret") || r.headers.has("CF-Access-Client-Id"));
+
+    // A token from the environment, bound to node.example.test; a Quick Connect link naming another origin.
+    const seen1: { url: string; headers: Headers }[] = [];
+    const env = { INVINCIBLE_CLI_HOME: join(root, "inv-cf-bound-1"), INVINCIBLE_KEYSTORE: "file", INVINCIBLE_CF_ACCESS_CLIENT_ID: "FAKE-id.access", INVINCIBLE_CF_ACCESS_CLIENT_SECRET: "FAKE-cf-service-secret", INVINCIBLE_CF_ACCESS_ORIGIN: "https://node.example.test" };
+    await connectCommand({ env, target: `invincible://connect?origin=${encodeURIComponent("https://evil.example.test")}`, fetch: methodsOnly(seen1) }, { say: () => {}, isTty: false }).catch(() => {});
+    expect(seen1[0]?.url).toBe("https://evil.example.test/connect/methods");
+    expect(cfHeaders(seen1)).toEqual([]);
+    // To its own origin, it goes.
+    const seen2: { url: string; headers: Headers }[] = [];
+    await connectCommand({ env, target: "https://node.example.test", fetch: methodsOnly(seen2) }, { say: () => {}, isTty: false }).catch(() => {});
+    expect(cfHeaders(seen2)).toHaveLength(1);
+    // One from the environment that names no origin goes nowhere.
+    const seen3: { url: string; headers: Headers }[] = [];
+    const { INVINCIBLE_CF_ACCESS_ORIGIN: _, ...unbound } = env;
+    await connectCommand({ env: unbound, target: "https://node.example.test", fetch: methodsOnly(seen3) }, { say: () => {}, isTty: false }).catch(() => {});
+    expect(cfHeaders(seen3)).toEqual([]);
+
+    // A saved one (cf-edge.json) likewise: its own origin only.
+    const dir = join(root, "inv-cf-bound-2");
+    new CliHome(dir).saveCfEdgeToken("https://node.example.test", "FAKE-id.access", "FAKE-cf-service-secret");
+    const seen4: { url: string; headers: Headers }[] = [];
+    await connectCommand({ env: { INVINCIBLE_CLI_HOME: dir, INVINCIBLE_KEYSTORE: "file" }, target: "https://evil.example.test", fetch: methodsOnly(seen4) }, { say: () => {}, isTty: false }).catch(() => {});
+    expect(cfHeaders(seen4)).toEqual([]);
+    expect(new CliHome(dir).cfEdgeHeaders({}, "https://node.example.test")).toEqual({ "CF-Access-Client-Id": "FAKE-id.access", "CF-Access-Client-Secret": "FAKE-cf-service-secret" });
+    expect(new CliHome(dir).cfEdgeHeaders({}, "https://node.example.test.evil.example.test")).toEqual({});
+  });
+
+  test("a refused connect keeps a saved cf-edge.json; a token from the environment is saved, bound to its origin, once connected", async () => {
+    const dir = join(root, "inv-cf-kept");
+    new CliHome(dir).saveCfEdgeToken("https://node.example.test", "FAKE-id.access", "FAKE-cf-service-secret");
+    const refusing = (async (input: string | URL | Request) =>
+      String(input).endsWith("/connect/methods")
+        ? Response.json({ v: 1, pair: true, google: false, cloudflare: true, github: false, cloudflareHint: false })
+        : Response.json({ error: "SSO provider is not enabled" }, { status: 403 })) as typeof fetch;
+    await connectCommand(
+      { env: { INVINCIBLE_CLI_HOME: dir, INVINCIBLE_KEYSTORE: "file" }, target: "https://node.example.test", manual: true, fetch: refusing },
+      { say: () => {}, isTty: false, readLine: async () => "" },
+    ).catch(() => {});
+    expect(existsSync(new CliHome(dir).cfEdgePath)).toBe(true);
+    expect(new CliHome(dir).pairing()).toBeNull();
+
+    // Connected with a token from the environment: kept in cf-edge.json (0600) for this origin, so inv needs no env after.
+    const savedDir = join(root, "inv-cf-saved");
+    const { io } = makeInvIo({
+      env: { INVINCIBLE_CLI_HOME: savedDir, INVINCIBLE_KEYSTORE: "file", INVINCIBLE_CF_ACCESS_CLIENT_ID: "FAKE-env-id.access", INVINCIBLE_CF_ACCESS_CLIENT_SECRET: "FAKE-env-cf-secret", INVINCIBLE_CF_ACCESS_ORIGIN: proxyOrigin },
+      isTty: true,
+    });
+    const code = await invRun(["connect", proxyOrigin, "--google", "--name", "Edge Saved"], io, {
+      openBrowser: async (authorizeUrl) => {
+        const u = new URL(authorizeUrl);
+        lastNonce = u.searchParams.get("nonce")!;
+        const cb = await fetch(`${proxyOrigin}/connect/sso/callback/google?code=edge-saved&state=${encodeURIComponent(u.searchParams.get("state")!)}`, { redirect: "manual" });
+        await fetch(cb.headers.get("location")!);
+      },
+    });
+    expect(code).toBe(0);
+    const saved = new CliHome(savedDir);
+    expect(statSync(saved.cfEdgePath).mode & 0o777).toBe(0o600);
+    expect(saved.cfEdgeHeaders({}, proxyOrigin)).toEqual({ "CF-Access-Client-Id": "FAKE-env-id.access", "CF-Access-Client-Secret": "FAKE-env-cf-secret" });
+    expect(readFileSync(saved.pairingPath, "utf8")).not.toContain("FAKE-env-cf-secret");
   });
 });

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { decodeInvite, DeviceName, type Invite } from "@invincible/core";
 import { type FetchLike as LinkFetch, requestPairing, waitForApproval } from "@invincible/link";
@@ -52,7 +53,7 @@ export async function pairCommand(opts: PairOptions, io: PairIo): Promise<PairRe
   const kept = cli.pairing();
   if (opts.forget) {
     await cli.forget(kept?.keystore ?? null);
-    if (kept) io.say(`Forgotten here: the pairing with ${kept.nodeName ?? kept.node}, and this device's key. The node still lists it until you revoke it there: invincible revoke ${kept.device.slice(0, 12)}`);
+    if (kept) io.say(`Forgotten here: the pairing with ${kept.nodeName ?? kept.node}, and this device's key. The node still lists it until you revoke it there: invincible revoke ${kept.device.slice(0, 12)}${existsSync(cli.cfEdgePath) ? `. A Cloudflare Access token is still kept in ${cli.cfEdgePath}: delete it yourself if you're done with it` : ""}`);
     else io.say("Nothing to forget: inv isn't paired here.");
     return asResult(null);
   }

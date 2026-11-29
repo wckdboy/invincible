@@ -37,6 +37,19 @@ From a checkout, `bun run inv`.
 - `inv pair` with no invite says what `inv` is paired with. `inv pair --forget` forgets the pairing and the key here.
   The node still lists the device until you revoke it there (`invincible revoke <device>`).
 
+**Signed in (Easy Connect).** `inv connect <origin or link> [--google | --cloudflare | --github] [--manual]` makes `inv`
+a client by signing in with a provider the node's owner turned on (docs/SECURITY.md, "Easy Connect"), where `inv pair`
+uses an invite; an invite or a `#pair=` link given to it is passed to `inv pair`.
+- It makes a new P-256 key, signs the start and the finish with it, and checks the node's proof of its id on both.
+  In a terminal it waits on `127.0.0.1` for the browser's return; over SSH, piped, or with `--manual`, it prints the
+  sign-in link and you paste the completion code back.
+- A node behind Cloudflare Access's strict edge needs a service token on every request:
+  `INVINCIBLE_CF_ACCESS_CLIENT_ID`, `INVINCIBLE_CF_ACCESS_CLIENT_SECRET` and `INVINCIBLE_CF_ACCESS_ORIGIN`, the one
+  origin it is for. It is sent there alone: a link or a QR code naming another origin never gets it, and without the
+  origin it is sent nowhere. Once `inv connect` has connected there, it keeps the token in `cf-edge.json` (0600, with
+  that origin) for `inv`'s later calls. `inv pair --forget` and a failed connect leave `cf-edge.json` alone: delete it
+  yourself when you're done with it.
+
 **On a node's own machine, unpaired,** `inv` talks to that node as `invincible` does: through its home (`--home <dir>`,
 else `INVINCIBLE_HOME`, else `~/.invincible`) and its admin token, over the node's admin socket in its home (`admin.sock`),
 never over TCP. A node from before its admin socket isn't reached so: start it again.
