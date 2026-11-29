@@ -47,7 +47,7 @@ const SHIPMENT = shipmentFiles(
   { "src/units.ts": "export const k = 1e3;\n", "bin/run": "#!/bin/sh\nbun src/units.ts\n" },
 );
 
-function fakeGitHub(options: { branchExists?: boolean; prFails?: boolean; heads?: Record<string, string>; moveFails?: boolean; prWithoutAddress?: boolean } = {}) {
+function fakeGitHub(options: { branchExists?: boolean; prFails?: boolean; heads?: Record<string, string>; moveFails?: boolean; prWithoutAddress?: boolean; prNumberOnly?: boolean } = {}) {
   const calls: { method: string; path: string; body?: any }[] = [];
   let blobs = 0;
   // Where each branch stands: a new one where it was made, one moved where it was moved to.
@@ -90,7 +90,9 @@ function fakeGitHub(options: { branchExists?: boolean; prFails?: boolean; heads?
         ? { status: 422, json: { message: "Validation Failed", errors: [{ message: "No commits between main and invincible/units" }] } }
         : options.prWithoutAddress
           ? { status: 201, json: {} }
-          : { status: 201, json: { number: 7, html_url: "https://github.com/amiriteorg/shipyard/pull/7" } };
+          : options.prNumberOnly
+            ? { status: 201, json: { number: 9 } }
+            : { status: 201, json: { number: 7, html_url: "https://github.com/amiriteorg/shipyard/pull/7" } };
     return { status: 404, json: {} };
   };
   return { calls, github, posts: () => calls.filter((c) => c.method === "POST") };
@@ -540,6 +542,19 @@ describe("the gate, end to end", () => {
       expect(pulls()).toBe(before);
     } finally {
       ghOptions.prWithoutAddress = false;
+    }
+  });
+
+  test("a receipt that names its pull request's number alone: what you're told and the mark name the same pull request", async () => {
+    const work = verified("Units by number", await keep("numbered units", [{ path: "src/numbered.ts" }]));
+    ghOptions.prNumberOnly = true;
+    try {
+      const shipped = await send(home.adminToken(), "shipTeamTask", { task: work });
+      expect(shipped.status).toBe(200);
+      expect(shipped.body).toMatchObject({ url: "https://github.com/amiriteorg/shipyard/pull/9", pr: 9 });
+      expect((await taskOf(work)).shipped).toMatchObject({ url: "https://github.com/amiriteorg/shipyard/pull/9", pr: 9, pull: true });
+    } finally {
+      ghOptions.prNumberOnly = false;
     }
   });
 
