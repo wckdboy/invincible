@@ -93,6 +93,12 @@ fun HomeList(app: AppModel, open: (String) -> Unit, settings: () -> Unit, curren
     // (A task's thread marks its agent's row.)
     val marked = current?.removePrefix("task:")?.takeIf { current.startsWith("task:") }?.let { id -> table.tasks.firstOrNull { it.id == id }?.assignee?.let(Nav::agent) } ?: current
     val list = rememberLazyListState()
+    // (The card comes once the node has answered, after the list is drawn: put above your agent's row, it would be left
+    // above the list's top, as the list holds on to its first row by its key. At the top, the top stays in view, so the
+    // card shows; scrolled down, the list stays where it is.)
+    LaunchedEffect(reach != null) {
+        if (reach != null && list.firstVisibleItemIndex <= 1 && list.firstVisibleItemScrollOffset == 0) list.scrollToItem(0)
+    }
     var makingRoom by remember { mutableStateOf(false) }
     Box(modifier.fillMaxSize()) {
       Column(Modifier.fillMaxSize()) {
