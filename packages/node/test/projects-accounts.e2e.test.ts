@@ -368,6 +368,7 @@ describe("a chat's pull requests, linked by their page", () => {
     const token = await admin<{ error: string }>("chatPullRequests", { chat: chat.id, url: `https://wckdboy:${GH_TOKEN}@github.com/wckdboy/site/pull/12` });
     expect(token).toMatchObject({ status: 400, body: { error: expect.stringContaining("never kept") } });
     expect(JSON.stringify(token.body)).not.toContain(GH_TOKEN);
+    expect(logs.filter((line) => line.includes(GH_TOKEN))).toEqual([]);
     expect(await admin("chatPullRequests", { chat: chat.id, url: "https://elsewhere.example/wckdboy/site/pull/12" })).toMatchObject({ status: 400 });
     expect(await admin("chatPullRequests", { chat: chat.id, url: "https://github.com/wckdboy/site/pull/99" })).toMatchObject({ status: 404 });
     expect(await admin("chatPullRequests", { chat: `cv_${"0".repeat(22)}`, url: "https://github.com/wckdboy/site/pull/12" })).toMatchObject({ status: 404 });
