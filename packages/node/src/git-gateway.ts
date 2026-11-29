@@ -7,7 +7,12 @@ import type { LedgerEntryInput } from "@invincible/sandbox";
  * The git read gateway: how a sandbox clones a private repository without ever
  * holding a GitHub key. It speaks git's smart HTTP, fetch only:
  *
- *   git -c http.extraHeader="Authorization: Bearer gw_…" clone http://<gateway>/git/<connector>/<owner>/<repo>.git
+ *   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Bearer gw_…" \
+ *     git clone http://<gateway>/git/<connector>/<owner>/<repo>.git
+ *
+ * (Its header in git's environment, never a -c on its command line, which anyone in the VM reads in ps: every clone
+ * and fetch of the node's own gives it so, the lead's ask of 29 November 2026. `invincible run --repo` still puts it on
+ * one, from a terminal, which can give a VM nothing but a command: to go next.)
  *
  * The token is minted for one repository through one connector (provider
  * `git:<connector>:<owner>:<repo>`), for the run's lifetime, only through gateway:mint

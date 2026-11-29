@@ -917,6 +917,16 @@ The lead's ruling of 29 November 2026: a credential in a URL never enters the re
 ## Shipping (tested)
 
 - **Reading without a key.** The git gateway serves one repository per token (minted for the run through `gateway:mint`, which agents never hold, and revoked when it ends; a sandbox's providers can't name a repository), fetch only: `git-receive-pack` is refused on every path, a token for another repository or a model token is refused, and the key is added by the node only for `github.com`, the host fixed in code for GitHub connectors (`packages/node/test/git-gateway.test.ts`).
+- **The token on no command line.** Every clone and fetch of the node's own through the gateway gives git the lease's
+  header in its environment (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`), never as `-c` on git's command line, which anyone in the
+  VM reads in `ps`: an agent's repository as its VM is prepared, a task's setup fetch, an eval's checkout, a project's
+  clone and a chat's worktree (the lead's ask of 29 November 2026; measured on Linux, a second user read the token in
+  git's command line under `-c`, and nowhere so). Processes of the fetch's own user still read its environment while it
+  runs. Each is tested with `ps` read again and again while a stand-in gateway holds its answers: git is seen fetching
+  from it, the token never (`packages/agents/test/held-git.test.ts`, `packages/sandbox/test/repository-checkout.test.ts`,
+  `packages/node/test/agent-repository.test.ts`, `packages/node/test/project-git.test.ts`). **Not yet:** `invincible
+  run --repo` clones in a run's sandbox from a terminal, which can give a VM nothing but a command, so its token is still
+  in that command's text; the node writing its lease, as it does a project's, is the fix.
 
 - **No key in the sandbox, no push from it.** A run's changes leave the sandbox as kept files (hashed, through the hostile-archive extractor); the node turns them into a commit with GitHub's API, using the connector's key on its pinned origin. Tested end to end against a stand-in GitHub: nothing is sent before approval, the key goes only to `api.github.com`, an approval ships exactly once (`packages/node/test/ship.test.ts`).
 - **One approval, one shipment.** `github.ship` is outward: an agent's request waits for you (or a standing order you signed, which must name the owner and repository), but for its and its agents' work in a repository you gave an agent, which it approves itself when GitHub says, just before it ships, that the work is built on your default branch's head (a fix: on the commit it last pushed onto its branch), and the work names nothing the repository's CI runs. Branch names are pinned to `invincible/…`; an existing branch is refused, never force-pushed; a shipment whose clone came from another repository is refused.

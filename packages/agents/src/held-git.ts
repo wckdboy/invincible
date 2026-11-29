@@ -47,17 +47,21 @@ def keys(root,env=None):
 def filters(root,env=None):
     # The filters its configuration names, by name.
     return sorted({k[7:k.rindex('.')] for k in keys(root,env) if k[:7].lower()=='filter.' and k.count('.')>1})
-def held_env(root,env=None):
+def held_env(root,env=None,extra=()):
     # GIT_ENV, and each filter its configuration names held off by the environment (a filter's name may hold '=', which
-    # a -c would take for the end of the key).
-    pairs=[('filter.'+n+'.'+v,'false' if v=='required' else '') for n in filters(root,env) for v in ('clean','smudge','process','required')]
+    # a -c would take for the end of the key). Then \`extra\`: settings of this one command's alone, after them, in the
+    # environment too, as a lease's header is: never on a command line, which anyone on the machine reads in ps.
+    pairs=[('filter.'+n+'.'+v,'false' if v=='required' else '') for n in filters(root,env) for v in ('clean','smudge','process','required')]+list(extra)
     held={'GIT_CONFIG_COUNT':str(len(pairs))}
     for i,(k,v) in enumerate(pairs):
         held['GIT_CONFIG_KEY_%d'%i]=k
         held['GIT_CONFIG_VALUE_%d'%i]=v
     return {**GIT_ENV,**held,**(env or {})}
-def git(root,*a,timeout=60,env=None):
-    return subprocess.run(['git','-C',root,*HELD_OFF,*a],capture_output=True,timeout=timeout,env=held_env(root,env))
+def git(root,*a,timeout=60,env=None,extra=()):
+    return subprocess.run(['git','-C',root,*HELD_OFF,*a],capture_output=True,timeout=timeout,env=held_env(root,env,extra))
+def leased(token):
+    # The lease's header, as \`extra\` gives it: git's environment alone (the lead's ask of 29 November 2026).
+    return [('http.extraHeader','Authorization: Bearer '+token)]
 def named(root,pattern,env=None):
     # The first key of its configuration that matches, or None.
     for key in keys(root,env):

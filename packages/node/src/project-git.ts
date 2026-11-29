@@ -180,11 +180,9 @@ if bad:
 f=filters(checkout)
 if f:
     print(json.dumps({"ok":False,"said":"its configuration names a filter ("+", ".join(f)[:200]+"): a worktree's files would be written without it"}));sys.exit(0)
-env=held_env(checkout)
+# (The lease's header after the filters the held git holds off, in the environment: never on a command line.)
+env=held_env(checkout,extra=leased(d.get('INVINCIBLE_TOKEN','')) if source=='lease' else ())
 if source=='lease':
-    # (The lease's header after the filters the held git holds off, in the environment: never on a command line.)
-    n=int(env.get('GIT_CONFIG_COUNT','0'))
-    env={**env,'GIT_CONFIG_COUNT':str(n+1),'GIT_CONFIG_KEY_%d'%n:'http.extraHeader','GIT_CONFIG_VALUE_%d'%n:'Authorization: Bearer '+d.get('INVINCIBLE_TOKEN','')}
     url,off=d.get('INVINCIBLE_REPO_URL',''),HELD_OFF
 else:
     url,off=standing,RUN_OFF

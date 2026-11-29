@@ -606,14 +606,14 @@ elif not os.path.isdir(root):
     else:
         try:
             d = json.load(open(os.path.join(os.path.expanduser('~'), '${LEASE_FILE}')))
-            auth = 'http.extraHeader=Authorization: Bearer '+d['INVINCIBLE_TOKEN']
-            got = git(repo,'-c',auth,'fetch','--quiet','--prune',d['INVINCIBLE_REPO_URL'],'+refs/heads/*:refs/remotes/origin/*',timeout=300)
+            auth = leased(d['INVINCIBLE_TOKEN'])
+            got = git(repo,'fetch','--quiet','--prune',d['INVINCIBLE_REPO_URL'],'+refs/heads/*:refs/remotes/origin/*',timeout=300,extra=auth)
             if got.returncode: how = 'stale'
             # And the repository's own HEAD, its default branch, kept where no earlier work names it: the clone's
             # origin/HEAD is the VM's, which earlier work may point anywhere, and no fetch rewrites it. Read only when this
             # start's own fetch of it came through: earlier work can leave that ref too, with a lock beside it that keeps
             # any fetch or delete from writing it (the third re-check's N4b).
-            else: headed = git(repo,'-c',auth,'fetch','--quiet',d['INVINCIBLE_REPO_URL'],'+HEAD:refs/invincible/fetched-head',timeout=300).returncode == 0
+            else: headed = git(repo,'fetch','--quiet',d['INVINCIBLE_REPO_URL'],'+HEAD:refs/invincible/fetched-head',timeout=300,extra=auth).returncode == 0
         except Exception:
             how = 'stale'
     if how == 'fetched' and headed and git(repo,'rev-parse','--verify','--quiet','refs/invincible/fetched-head^{commit}').returncode == 0:

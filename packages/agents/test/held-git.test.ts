@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { LEASE_FILE } from "@invincible/core";
 import { SHIPMENT_SCRIPT } from "../src/ship.ts";
 import { changesCommand, checkpointCommand, REPO_TASK_START, repositoryEvidence } from "../src/team-runtime.ts";
+import { psDuring, smartHttp } from "./smart-http.ts";
 
 // Every test here runs git, a shell and the lease's helpers as processes, so its time is the machine's to give: nine
 // of them ran past their limits (5 s, and the smart-HTTP fetch's 30 s) in a full run at a load of 72 to 151 on 12
@@ -252,49 +253,34 @@ describe("a task's setup in the agent's repository (REPO_TASK_START)", () => {
   });
 });
 
-/** git's own smart-HTTP server (http-backend, as CGI) for the bare repositories under `root`, each request's Authorization kept. */
-async function smartHttp(root: string) {
-  const backend = join((await spawned(["git", "--exec-path"])).stdout.toString().trim(), "git-http-backend");
-  const asked: { path: string; auth: string | null }[] = [];
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async (req) => {
-      const url = new URL(req.url);
-      asked.push({ path: url.pathname, auth: req.headers.get("authorization") });
-      const body = req.method === "POST" ? new Uint8Array(await req.arrayBuffer()) : null;
-      const env: Record<string, string> = {
-        PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_PROJECT_ROOT: root, GIT_HTTP_EXPORT_ALL: "1", PATH_INFO: url.pathname, QUERY_STRING: url.search.slice(1),
-        REQUEST_METHOD: req.method, CONTENT_TYPE: req.headers.get("content-type") ?? "", REMOTE_ADDR: "127.0.0.1",
-        HTTP_CONTENT_ENCODING: req.headers.get("content-encoding") ?? "", HTTP_GIT_PROTOCOL: req.headers.get("git-protocol") ?? "",
-        ...(body ? { CONTENT_LENGTH: String(body.length) } : {}),
-      };
-      const proc = Bun.spawn([backend], { env, stdin: body ? "pipe" : "ignore", stdout: "pipe", stderr: "ignore" });
-      if (body && proc.stdin) {
-        proc.stdin.write(body);
-        await proc.stdin.end();
-      }
-      const out = new Uint8Array(await new Response(proc.stdout).arrayBuffer());
-      await proc.exited;
-      // (CGI: its headers, a blank line, then the body.)
-      const text = new TextDecoder("latin1").decode(out);
-      const end = text.indexOf("\r\n\r\n") >= 0 ? text.indexOf("\r\n\r\n") : text.indexOf("\n\n");
-      const gap = text.startsWith("\r\n", end) ? 4 : 2;
-      const headers = new Headers();
-      let status = 200;
-      for (const line of text.slice(0, end).split(/\r?\n/)) {
-        const at = line.indexOf(":");
-        if (at < 0) continue;
-        const [name, value] = [line.slice(0, at).trim(), line.slice(at + 1).trim()];
-        if (name.toLowerCase() === "status") status = Number.parseInt(value, 10);
-        else headers.set(name, value);
-      }
-      return new Response(out.slice(end + gap), { status, headers });
-    },
+
+/*
+ * The lease's token, while a fetch with it runs (the lead's ask of 29 November 2026): git takes its header in its
+ * environment, never on its command line, which anyone on the machine reads in `ps`. Measured on Linux first: as -c, a
+ * second user read the token in git's command line; so, nowhere. Here the gateway's stand-in holds each answer while ps
+ * is read, again and again, until the task's setup has fetched.
+ */
+describe("the lease's token, as a fetch with it runs", () => {
+  test("is in no command line: ps shows git fetching from the gateway, never the token", async () => {
+    const v = await vm();
+    const served = temp("held-served-");
+    await spawned(["git", "clone", "-q", "--bare", v.repo, join(served, "repo.git")]);
+    const gate = await smartHttp(served, { token: TOKEN, holdMs: 400 });
+    try {
+      v.lease(`${gate.url}/repo.git`);
+      const { result, lines } = await psDuring(v.start("task-ps"));
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trim()).toMatch(/^[0-9a-f]{40} fetched$/);
+      // (Seen while it ran: git's command line names the gateway, so the look reached it.)
+      expect(lines.some((line) => line.includes(gate.url))).toBe(true);
+      expect(lines.filter((line) => line.includes(TOKEN))).toEqual([]);
+      expect(gate.asked.length).toBeGreaterThan(0);
+      expect(gate.asked.every((one) => one.auth === `Bearer ${TOKEN}`)).toBe(true);
+    } finally {
+      gate.stop();
+    }
   });
-  return { asked, url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
-}
+});
 
 /*
  * The lease's fetch against git's own smart-HTTP server (http-backend), behind a stand-in for the gateway and one for

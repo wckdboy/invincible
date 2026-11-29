@@ -593,22 +593,26 @@ const repositoryUrl = (gateway: string, git: { connector: string; owner: string;
 /**
  * A commit fetched into a sandbox, run there as `python3 -I -c CHECKOUT_SCRIPT <path> <commit>`: the lease is read and
  * removed before anything else, and its token goes to git only as a header of that one fetch (never into the
- * repository's configuration). The commit and up to 50 commits of its history, checked out detached, with no remote.
+ * repository's configuration), in git's environment, never on its command line, which anyone in the sandbox reads in
+ * ps (the lead's ask of 29 November 2026, measured on Linux). The commit and up to 50 commits of its history, checked
+ * out detached, with no remote.
  */
 export const CHECKOUT_SCRIPT = `import json,os,subprocess,sys
 root, commit, lease = sys.argv[1], sys.argv[2], os.path.join(os.path.expanduser('~'), '${LEASE_FILE}')
 d = json.load(open(lease))
 os.remove(lease)
-def git(*a):
+def git(*a,env=None):
     try:
-        r = subprocess.run(['git','-C',root,*a],capture_output=True,text=True,timeout=540)
+        r = subprocess.run(['git','-C',root,*a],capture_output=True,text=True,timeout=540,env=env)
     except subprocess.TimeoutExpired:
         sys.exit('git took too long')
     if r.returncode: sys.exit((r.stderr or r.stdout).strip()[-400:] or 'git failed')
     return r.stdout.strip()
 os.makedirs(root,exist_ok=True)
 git('init','-q')
-git('-c','http.extraHeader=Authorization: Bearer '+d['INVINCIBLE_TOKEN'],'fetch','--quiet','--no-tags','--depth','50',d['INVINCIBLE_REPO_URL'],commit)
+n = int(os.environ.get('GIT_CONFIG_COUNT') or 0)
+leased = {**os.environ,'GIT_CONFIG_COUNT':str(n+1),'GIT_CONFIG_KEY_%d'%n:'http.extraHeader','GIT_CONFIG_VALUE_%d'%n:'Authorization: Bearer '+d['INVINCIBLE_TOKEN']}
+git('fetch','--quiet','--no-tags','--depth','50',d['INVINCIBLE_REPO_URL'],commit,env=leased)
 git('-c','advice.detachedHead=false','checkout','--quiet','--detach','FETCH_HEAD')
 head = git('rev-parse','HEAD')
 if head != commit: sys.exit('the checkout is at '+head+', not '+commit)

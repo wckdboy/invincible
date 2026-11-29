@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHECKOUT_SCRIPT, containerName, LABEL, SandboxHost, type LedgerEntryInput, type TokenMinter } from "../src/index.ts";
 import { spawned } from "../../../bench/spawned.ts";
+import { psDuring, smartHttp } from "../../agents/test/smart-http.ts";
 
 /*
  * A commit of a repository put in an eval's sandbox through the git gateway (an eval of your own work starts from
@@ -180,6 +181,27 @@ describe("the checkout, really run", () => {
       expect(run.stderr.toString()).not.toContain("test-only-token");
       expect(existsSync(u.leasePath)).toBe(false);
     } finally {
+      rmSync(u.dir, { recursive: true, force: true });
+    }
+  }, LIMIT);
+
+  test.skipIf(!tools)("its lease's token is in no command line: ps shows git fetching from the gateway, never the token (the lead's ask of 29 November 2026)", async () => {
+    const u = await upstream();
+    const served = join(u.dir, "served");
+    mkdirSync(served);
+    await spawned(["git", "clone", "-q", "--bare", u.src, join(served, "widgets.git")]);
+    const gate = await smartHttp(served, { token: "test-only-token", holdMs: 400 });
+    try {
+      writeFileSync(u.leasePath, JSON.stringify({ INVINCIBLE_TOKEN: "test-only-token", INVINCIBLE_REPO_URL: `${gate.url}/widgets.git` }));
+      const { result, lines } = await psDuring(u.run(join(u.dir, "work", "tasks", "task-ps"), u.base));
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      expect(result.stdout.toString().trim()).toBe(u.base);
+      // (Seen while it ran: git's command line names the gateway, so the look reached it.)
+      expect(lines.some((line) => line.includes(gate.url))).toBe(true);
+      expect(lines.filter((line) => line.includes("test-only-token"))).toEqual([]);
+      expect(gate.asked.every((one) => one.auth === "Bearer test-only-token")).toBe(true);
+    } finally {
+      gate.stop();
       rmSync(u.dir, { recursive: true, force: true });
     }
   }, LIMIT);
