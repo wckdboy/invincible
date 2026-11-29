@@ -48,7 +48,10 @@ What the owner uses every day, built on the carried engine around the new model.
      its patch, its shipment and its artifact, the patch checked there to make that tree, and its review's evidence
      read there; for another node's task's kept changes too (OG2-1 and OG2-4's race, the review of own-gates-2). And a
      setting of each agent's (`invincible agents rounds <agent> [off | shadow | on]`, off until you set it), shadow
-     first: the rounds' verdict, the tree they'd keep and their price recorded beside today's, which still decides;
+     first: the rounds' verdict, the tree they'd keep and their price recorded beside today's, which still decides.
+     Before `on` (the review of own-gates-3): a task with no gates has its round made at its review (OG3-1), its
+     shipment is checked to make the tree too (OG3-5), `on` with no rounds is said as a run as off (OG3-6), and its
+     start reads no profile (OG3-7); then a short re-check;
   4. on by default, after a clean week in shadow.
 - A Gemini API key for agents on Antigravity: dropped (the owner, 28 November 2026). They sign in with their own Google
   account and use their AI Ultra plan, and want nothing else to do; a seat of it is the product.

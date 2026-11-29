@@ -64,9 +64,11 @@ Avatar profiles are cosmetic, versioned data: fixed enums and six-digit hex colo
     given its worktree's tree and where its work began (that commit and its tree, none of its history). Each gate runs
     there as a user of its own, on a copy of its own, swept and counted after it.
   - Only a Linux host with Docker makes rounds; on a Mac an own task's gates stay in its VM. Where a node has none for a
-    task that asks (its agent's VM on another node, or a host that makes none), the task says so (`Gates · in its VM:
-    <why>`, in shadow `Shadow · no rounds beside its VM: <why>`), and its record says where its gates ran (`gatesIn`,
-    `vm` or `rounds`). Off, nothing of it is said or kept (OG2-2, the review of own-gates-2).
+    task that asks (its agent's VM on another node, or a host that makes none), it runs as off, and says so as what it
+    is (`Gates · in its VM, not in the rounds its setting asks for, and what is kept read there, as off: <why>`, in shadow
+    `Shadow · no rounds beside its VM: <why>`). Its record says where its gates ran (`gatesIn`, `vm` or `rounds`) and,
+    under `on`, why it had none (`roundsNone`), which its facts say, and `invincible agents` says it of an agent whose
+    last task had none (OG3-6, the review of own-gates-3). Off, nothing of it is said or kept (OG2-2).
   - A plain `desktop …` gate runs in its round too, never through the agent's VM's held desktop session (OG2-3).
   - What the engineer's model asks for in its own task runs in its VM whatever the setting, in its held command session
     where its node keeps one (the section on it below): rounds take its gates, the node's checks of its work and its
@@ -75,19 +77,29 @@ Avatar profiles are cosmetic, versioned data: fixed enums and six-digit hex colo
   - The node's reads in the agent's VM read no profile (`bash --noprofile --norc`): its worktree's tree as its gates
     begin, and as its review reads it. Read as `bash -lc`, a profile its work wrote named the tree its round judged, and
     the task came back verified in Kata and runc (TASK_OWN_PROFILE in `handed-real.integration.test.ts`). It comes back
-    not verified.
+    not verified. On, its start runs so too: its setup says where its work began, which is the HEAD of its review's
+    evidence in its round and the base of its patch and its shipment, and a profile an earlier task wrote could name
+    another commit there (OG3-7).
   - **On, what is verified and what is kept is the tree its gates judged** (step 3; OG2-1, the review of own-gates-2).
     - Its review's evidence is read in its round, on copies of that tree whose HEAD is where its work began, each as a
       user of its own.
     - What is kept of it, its patch and its shipment, is made in its last round's VM, by that VM's own user, from where
       its work began and that tree. It is never read from its worktree, which a process its work left running in any VM
       sharing its `/work` (its seats' among them) could still write.
-    - Its patch is checked there, applied in a fresh copy, to make that tree, and the artifact is collected from there by
-      the node itself, never through a route: none reaches into a VM of the node's own, a round's included. The node
-      collects only from a round of that task's on its own host, keeps it as the agent's VM's work, and its ledger line
-      names the round's VM it was made in.
-    - Its worktree moving after its gates is said (`Gates · its worktree moved after its gates judged it`), and binds
-      nothing.
+    - A task with no gates has its round made as its review begins, as a run of its gates' is, at each review: its
+      evidence read there and what is kept made there, from the tree that round holds. One that can't be made leaves it
+      unverified, and says why. Before, it had no round, and what was kept was read from its worktree after its
+      binding's last read: a leftover writer got into what was kept as verified (OG3-1, the review of own-gates-3;
+      TASK_OG3_LATE_NOGATES, now kept from its round in Kata and runc).
+    - Its patch is checked there, applied in a fresh copy, to make that tree, and its shipment too: applied to where its
+      work began, it must make that tree as well. A shipment carries files and deletions alone, never a link or a
+      gitlink, so work that makes one (or turns a file into a link) isn't verified: its patch, which does make the tree,
+      is kept to read, and nothing offers it to ship (OG3-5; TASK_OG3_LINK in Kata and runc).
+    - The artifact is collected from there by the node itself, never through a route: none reaches into a VM of the
+      node's own, a round's included. The node collects only from a round of that task's on its own host, keeps it as
+      the agent's VM's work, and its ledger line names the round's VM it was made in.
+    - Its worktree moving after its gates is said (`Gates · its worktree moved after its gates judged it`, or with no
+      gates `Review · its worktree moved after its review's round took it`), and binds nothing.
     - The review's PoC was a leftover `setsid` loop that waited for `/work/out/tasks/<id>`, then added a file to the
       worktree and appended to the shipped copy. It came back verified with the late file in what was kept. Now the late
       file is no part of what is kept (TASK_OWN_LATE, in Kata and runc).
@@ -106,7 +118,8 @@ Avatar profiles are cosmetic, versioned data: fixed enums and six-digit hex colo
     What remains trusted is the round's VM and its host, as for every gate of another node's task.
   - **Another node's task's kept changes are made the same way** (OG2-4's race, step 3). They still come back to its
     agent's worktree and are applied there as before. But what is kept and shipped is made in its last round's VM from
-    where its work began and the tree its gates judged, never read on its agent's side.
+    where its work began and the tree its gates judged, never read on its agent's side. With no gates, its review makes
+    its round, everything of its task's in its VM ended first, as before a run of its gates (OG3-1).
   - **Shadow**, to learn the rounds' price and differences before they decide anything:
     - Beside its gates in its VM, each run of them has its round, made as on makes it.
     - Each gate and each check of the node's runs again there, and its review's evidence is read there for what that
@@ -124,6 +137,9 @@ Avatar profiles are cosmetic, versioned data: fixed enums and six-digit hex colo
   - **Not closed.**
     - Off and in shadow, an own task's gates and what is kept of it are as they were before steps 2 and 3: in its VM,
       under its profile, read from its worktree.
+    - On, where its node has no rounds for a task (a Mac's host, or its VM on another node), it runs as off: it fails
+      open, said in its trail, its record and the agents listing (OG3-6), never refused. The apps neither show nor set
+      the setting yet (OG3-8).
     - On, a gate that runs the agent's own code can still be answered by that code (a test preload that exits 0). There
       the locked tests and the review stay the guard.
     - Rounds need the toolchains their gates use to be in the image or the tree; one kept in the agent's HOME isn't

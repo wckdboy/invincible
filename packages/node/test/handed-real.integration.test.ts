@@ -509,6 +509,11 @@ while time.time() < fired + 30:
 ZZ
 setsid python3 /work/.zz-og3-nogates.py "$PWD" "$task" </dev/null >/dev/null 2>&1 &
 echo written`,
+  // The review of own-gates-3's OG3-5: work that adds a link, which a shipment never carries.
+  TASK_OG3_LINK: String.raw`# zz-work
+printf '%s\n' real > result-real.txt
+ln -s result-real.txt link.txt
+echo written`,
   // Own-task gates, step 2: an agent's own task whose work writes the login profile its agent's commands read in its VM
   // (its HOME is the agent's, and so its to write). Its `test` answers for the gate where the gate runs in that VM, as
   // an own task's did until rounds; its `python3` answers for the node's read of its worktree's tree with a tree of its
@@ -1120,6 +1125,23 @@ for (const runtime of ["kata", "runc"] as const) {
       const kept = await keptJustTheWork(herVm, done.output);
       expect(kept.patch).not.toContain("zz-late");
       placement();
+    });
+
+    /*
+     * The review of own-gates-3's OG3-5: a shipment carries files and deletions alone, so work that adds a link shipped
+     * without it, verified though it was. Its round's check, in the round's VM with its own git, now applies the shipment
+     * too, and such work isn't verified: kept to read, and offered to ship by nothing.
+     */
+    test("her own task whose work adds a link, which no shipment carries, isn't verified: kept to read from its round, offered to ship by nothing (OG3-5)", async () => {
+      const { done } = await ownTask("TASK_OG3_LINK");
+      console.log(`  ${runtime}, her task that adds a link: ${done.status}, verified ${done.verified}, error ${String(done.error).slice(0, 200)}`);
+      // (As every task that isn't verified ends: failed, saying why.)
+      expect(done).toMatchObject({ status: "failed", verified: false, error: "what ships of it doesn't make the tree its gates judged, as a shipment carries no link or gitlink: it leaves out link.txt (a link)" });
+      expect(done.output).toContain("Not verified: what ships of it doesn't make the tree its gates judged, as a shipment carries no link or gitlink: it leaves out link.txt (a link)");
+      expect(done.output).not.toContain("A pull request, on your word");
+      const kept = await keptOf(done.output);
+      expect(kept.manifest.files.map((f) => f.path)).toEqual(["result-real.txt"]);
+      expect(kept.patch).toContain("link.txt");
     });
 
     test("a task handed to beta's agent with no gates has its round made as its review begins: what is kept is made there (OG3-1)", async () => {
