@@ -1,9 +1,13 @@
 package sh.invincible.bot.ui
 
+import sh.invincible.bot.app.AppModel
+import sh.invincible.bot.core.HomeRow
+
 /*
- * What a chat lists, in order, each by its key. ChatScreen's and Timeline's LazyColumns draw exactly these lists, so every
- * key is made here, and once (ChatItemsTest): a key used twice in one LazyColumn stops the app as it is drawn (Compose
- * throws), as "asks" did on a new chat's welcome, the welcome's suggestions and the asks in the flow (28 November 2026).
+ * What a chat lists, in order, each by its key, and what the list that is home lists. ChatScreen's, Timeline's and
+ * HomeList's LazyColumns draw exactly these lists, so every key is made here, and once (ChatItemsTest, HomeItemsTest): a
+ * key used twice in one LazyColumn stops the app as it is drawn (Compose throws), as "asks" did on a new chat's welcome,
+ * the welcome's suggestions and the asks in the flow (28 November 2026).
  */
 
 /** An item of your agent's chat (ChatScreen). */
@@ -57,6 +61,25 @@ sealed class TimelineItem(val key: String) {
             if (problem) add(Problem)
             entries.forEachIndexed { i, key -> add(Entry(i, key)) }
             if (needs) add(Needs)
+        }
+    }
+}
+
+/**
+ * An item of the list that is home (HomeList): your agent pinned first, then every agent and room by its own key
+ * ("person:<handle>", "room:<id>": core's HomeRow).
+ */
+sealed class HomeItem(val key: String) {
+    /** The card that says Invincible can't reach this phone when the app is closed (ReachCard). */
+    data object Reach : HomeItem("reach")
+    data object Primary : HomeItem("primary")
+    data class Row(val row: HomeRow) : HomeItem(row.key)
+
+    companion object {
+        /** What the list holds, by whether it can reach this phone ([reach]: app.reach) and the rows it draws. */
+        fun of(reach: AppModel.ReachCard?, rows: List<HomeRow>): List<HomeItem> = buildList {
+            add(Primary)
+            rows.forEach { add(Row(it)) }
         }
     }
 }

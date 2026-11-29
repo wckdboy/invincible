@@ -82,6 +82,7 @@ import java.time.ZoneId
 @Composable
 fun HomeList(app: AppModel, open: (String) -> Unit, settings: () -> Unit, current: String? = null, modifier: Modifier = Modifier) {
     val table by app.table.collectAsState()
+    val reach by app.reach.collectAsState()
     // (Your agent's row says the latest words of your chat with it: that chat is read once the node has answered, as it
     // was when the chat was home, so the row can say them and a tap opens it at once.)
     val answered = table.snapshot != null && table.asOf == null
@@ -99,56 +100,64 @@ fun HomeList(app: AppModel, open: (String) -> Unit, settings: () -> Unit, curren
         // (The rows end clear of search and +, which sit over them.)
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = ACTIONS_ROOM)) {
             // (What needs you is in each chat now, its count on its row: an agent's asks in its own, the rest in your agent's.)
-            item(key = "primary") {
-                // (Pinned first, it says no time. What its chat holds is read here alone: an answer as it streams redraws
-                // this row, never the list.)
-                val bubbles by app.chat.bubbles.collectAsState()
-                val chatTitle by app.chat.title.collectAsState()
-                val live by app.chat.live.collectAsState()
-                HomeRowView(
-                    name = Primary.name,
-                    // (Never what waits on you, which its count says: Roster.homePrimaryLine, the PWA's.)
-                    line = Roster.homePrimaryLine(
-                        here = live,
-                        step = bubbles.lastOrNull { it.streaming }?.steps?.lastOrNull(),
-                        turns = table.turns,
-                        runs = emptyList(),
-                        unread = table.unread.map { it["title"].string },
-                        latest = bubbles.lastOrNull { it.text.isNotBlank() }?.text,
-                        title = chatTitle,
-                    ),
-                    time = null,
-                    // (What waits on you that is no agent's, or an answer of its you haven't read: its dot. An agent's own asks
-                    // mark its own row.)
-                    mark = if (table.primaryNeeds > 0) "Needs you" else if (table.unread.isNotEmpty()) "New" else null,
-                    selected = marked == "chat",
-                    face = { PrimaryMark(44.dp) },
-                    pinned = true,
-                ) {
-                    // (Your latest kept chat, the first time this session; whatever chat is open after that.)
-                    app.chat.openLatest()
-                    open("chat")
-                }
-            }
-            items(table.home, key = { it.key }) { row ->
-                HomeRowView(
-                    name = row.row.name,
-                    line = row.row.plain,
-                    // (None said where none is known: an agent kept on the phone before its making was.)
-                    time = row.at.takeIf { it > 0 }?.let { times.of(it, now) },
-                    mark = if (row.count > 0 || row.row.needs) "Needs you" else if (row.row.unread) "New" else null,
-                    state = row.row.state,
-                    selected = marked == (if (row.row.kind == "agent") Nav.agent(row.row.id) else Nav.room(row.row.id)),
-                    face = {
-                        if (row.row.kind == "agent") {
-                            // (Working breathes, by its glow's layer; waiting on you knocks three times as something new waits on
-                            // it, by its own layer's turn, then rests: the render thread's alone; the rest are still.)
-                            AgentMarkView(row.row.id, row.row.avatar, 44.dp, state = AgentMark.state(row.row.state), live = true, knock = table.knocks[row.row.id] ?: 0, dot = false)
-                        } else {
-                            RoomFace()
+            // (It holds exactly its model's items, each by its key: HomeItem, in ChatItems.kt.)
+            items(HomeItem.of(reach, table.home), key = { it.key }) { item ->
+                when (item) {
+                    // (While it can't reach this phone when the app is closed: the card that says so, at the top.)
+                    HomeItem.Reach -> ReachCard(app)
+                    HomeItem.Primary -> {
+                        // (Pinned first, it says no time. What its chat holds is read here alone: an answer as it streams redraws
+                        // this row, never the list.)
+                        val bubbles by app.chat.bubbles.collectAsState()
+                        val chatTitle by app.chat.title.collectAsState()
+                        val live by app.chat.live.collectAsState()
+                        HomeRowView(
+                            name = Primary.name,
+                            // (Never what waits on you, which its count says: Roster.homePrimaryLine, the PWA's.)
+                            line = Roster.homePrimaryLine(
+                                here = live,
+                                step = bubbles.lastOrNull { it.streaming }?.steps?.lastOrNull(),
+                                turns = table.turns,
+                                runs = emptyList(),
+                                unread = table.unread.map { it["title"].string },
+                                latest = bubbles.lastOrNull { it.text.isNotBlank() }?.text,
+                                title = chatTitle,
+                            ),
+                            time = null,
+                            // (What waits on you that is no agent's, or an answer of its you haven't read: its dot. An agent's own asks
+                            // mark its own row.)
+                            mark = if (table.primaryNeeds > 0) "Needs you" else if (table.unread.isNotEmpty()) "New" else null,
+                            selected = marked == "chat",
+                            face = { PrimaryMark(44.dp) },
+                            pinned = true,
+                        ) {
+                            // (Your latest kept chat, the first time this session; whatever chat is open after that.)
+                            app.chat.openLatest()
+                            open("chat")
                         }
-                    },
-                ) { open(if (row.row.kind == "agent") Nav.agent(row.row.id) else Nav.room(row.row.id)) }
+                    }
+                    is HomeItem.Row -> {
+                        val row = item.row
+                        HomeRowView(
+                            name = row.row.name,
+                            line = row.row.plain,
+                            // (None said where none is known: an agent kept on the phone before its making was.)
+                            time = row.at.takeIf { it > 0 }?.let { times.of(it, now) },
+                            mark = if (row.count > 0 || row.row.needs) "Needs you" else if (row.row.unread) "New" else null,
+                            state = row.row.state,
+                            selected = marked == (if (row.row.kind == "agent") Nav.agent(row.row.id) else Nav.room(row.row.id)),
+                            face = {
+                                if (row.row.kind == "agent") {
+                                    // (Working breathes, by its glow's layer; waiting on you knocks three times as something new waits on
+                                    // it, by its own layer's turn, then rests: the render thread's alone; the rest are still.)
+                                    AgentMarkView(row.row.id, row.row.avatar, 44.dp, state = AgentMark.state(row.row.state), live = true, knock = table.knocks[row.row.id] ?: 0, dot = false)
+                                } else {
+                                    RoomFace()
+                                }
+                            },
+                        ) { open(if (row.row.kind == "agent") Nav.agent(row.row.id) else Nav.room(row.row.id)) }
+                    }
+                }
             }
         }
       }
