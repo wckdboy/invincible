@@ -1532,6 +1532,8 @@ try {
     ];
     // A phone held upright, and screens as wide as asked (--widths), each as tall as a laptop's is for its width.
     const sizes = WIDTHS.map((width) => (width < 640 ? ([width, 844, true] as const) : ([width, Math.round(width * 0.625), false] as const)));
+    /** The places that showed more than one primary action at once (one accent a screen). */
+    const accents: string[] = [];
     const shoot = async (name: string, width: number, theme: string, whole = false): Promise<void> => {
       // As far down as it goes: the page's whole height, at one pixel a point (it can be long).
       const { cssContentSize } = whole ? await browser.send("Page.getLayoutMetrics", {}, page) : { cssContentSize: null };
@@ -1574,6 +1576,13 @@ try {
             await sleep(view.name.includes("running") || view.name.includes("desktop") ? 2500 : 500);
             await shoot(view.name, width, theme);
             if (await evaluate<boolean>(`document.documentElement.scrollHeight > innerHeight + 8`)) await shoot(view.name, width, theme, true);
+            // One accent a screen (DESIGN.md: one primary action in ink): a place that shows more than one is said, by
+            // their words, and counted at the end. (A disabled one is drawn muted, no accent: an empty message box's Send.)
+            const inks = await evaluate<string[]>(`[...document.querySelectorAll(".btn.primary:not(:disabled)")].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(el).visibility !== "hidden"; }).map((el) => (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 40))`);
+            if (inks.length > 1) {
+              accents.push(`${view.name} ${width} ${theme}`);
+              console.error(`${view.name} (${width}, ${theme}): ${inks.length} primary actions on screen at once: ${inks.map((words) => `“${words}”`).join(", ")}`);
+            }
           } catch (error) {
             // (A mode this app doesn't have, such as a button it has no such word for: said, and not shot.)
             console.error(`${view.name}: ${(error as Error).message}`);
@@ -1632,6 +1641,9 @@ try {
         }
       }
     }
+    // One accent a screen, across every place shot (DESIGN.md: one primary action in ink, a disabled one none).
+    if (accents.length) console.error(`${accents.length} shots showed more than one primary action at once: ${accents.join(", ")}`);
+    else console.error("One accent a screen: no place shot showed more than one primary action at once.");
   }
 
   // ---------- moving between places, as a tap does ----------
