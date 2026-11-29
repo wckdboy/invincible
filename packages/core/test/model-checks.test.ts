@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkFacts, eyesSpaceOf, followsFormat, placesClicks, readModelCheck, readsScreens } from "../src/model-checks.ts";
+import { checkFacts, eyesSpaceOf, followsFormat, LOOK_PICTURE, placesClicks, readModelCheck, readsScreens } from "../src/model-checks.ts";
 
 /*
  * What a model was seen to do when it was checked: whether it follows the run loop's command format, reads a
@@ -37,13 +37,27 @@ describe("the space a model answers places in (C1 step 7)", () => {
     const thousandths = readModelCheck({ at: 1, places: { targets: 8, landed: 8, meanErrorPx: 1, space: "per-mille" } })!;
     expect(checkFacts(thousandths)).toEqual(["8 of 8 clicks land (1 px off on average), its places in 0 to 1000"]);
     expect([placesClicks(thousandths), eyesSpaceOf(thousandths)]).toEqual([true, "per-mille"]);
-    const framed = readModelCheck({ at: 1, places: { targets: 8, landed: 8, meanErrorPx: 2, space: "scaled", scale: 1.3333 } })!;
+    const framed = readModelCheck({ at: 1, places: { targets: 8, landed: 8, meanErrorPx: 2, space: "scaled", scale: 1.3333, picture: [960, 600] } })!;
     expect(checkFacts(framed)).toEqual(["8 of 8 clicks land (2 px off on average), its places in a frame of its own (×1.3333 to the screen's)"]);
     expect(eyesSpaceOf(framed)).toBe("scaled:1.3333");
     const pixels = readModelCheck({ at: 1, places: { targets: 8, landed: 8, meanErrorPx: 0, space: "pixels" } })!;
     expect([checkFacts(pixels), eyesSpaceOf(pixels)]).toEqual([["8 of 8 clicks land (0 px off on average)"], null]);
     // A check from before spaces were measured asked for pixels, and its places were judged in them.
     expect(eyesSpaceOf(readModelCheck({ at: 1, places: { targets: 8, landed: 8, meanErrorPx: 3 } })!)).toBeNull();
+  });
+
+  test("a frame of its own is the model's for a picture the size it was seen on, a look's; one seen on the screen's 1280 by 800, as every check before 29 November 2026 was, isn't given to a look, and says to check it again", () => {
+    expect(LOOK_PICTURE).toEqual([960, 600]);
+    const onALook = readModelCheck({ at: 1, places: { targets: 8, landed: 8, meanErrorPx: 2, space: "scaled", scale: 1.6667, picture: [960, 600] } })!;
+    expect(onALook.places!.picture).toEqual([960, 600]);
+    expect([eyesSpaceOf(onALook), checkFacts(onALook)]).toEqual(["scaled:1.6667", ["8 of 8 clicks land (2 px off on average), its places in a frame of its own (×1.6667 to the screen's)"]]);
+    const onTheScreen = readModelCheck({ at: 1, places: { targets: 8, landed: 8, meanErrorPx: 2, space: "scaled", scale: 1.25 } })!;
+    expect(eyesSpaceOf(onTheScreen)).toBeNull();
+    expect(checkFacts(onTheScreen)).toEqual(["8 of 8 clicks land (2 px off on average), its places in a frame of its own (×1.25 to the screen's) on a 1280 by 800 picture: a look's is 960 by 600, so check it again"]);
+    // Its pixels and its own 0 to 1000 are a look's whatever it was seen on: deskd gives them back from the picture's size.
+    expect(eyesSpaceOf(readModelCheck({ at: 1, places: { targets: 8, landed: 8, meanErrorPx: 1, space: "per-mille" } })!)).toBe("per-mille");
+    // A picture's size that isn't one is no size: its places are kept, as a check's from before sizes were said.
+    for (const picture of [[960], ["960", 600], [0, 600], [960.5, 600], "960x600"]) expect(readModelCheck({ at: 1, places: { targets: 8, landed: 8, meanErrorPx: 1, picture } })!.places).toEqual({ targets: 8, landed: 8, meanErrorPx: 1 });
   });
 
   test("a space that isn't one, or a frame with no factor it could be, makes its places no measure at all", () => {

@@ -460,8 +460,10 @@ The run loop is carried and renamed (§10), the most proven part of it:
     loop: each action is one of its commands, the VM's `desktop` verb of the
     same name; the actions after one that fails aren't run; and a turn that acted ends with what can be acted on, as
     text, then a picture of the screen. Any other model works the desktop by the command: `desktop find`, then `desktop
-    tree`, then its eyes (`desktop look`). The eyes' check measures the space they answer places in (the picture's
-    pixels, their own 0 to 1000, or a frame of their own), and their places come back in the screen's pixels: the space
+    tree`, then its eyes (`desktop look`). A look sends them the screen at three quarters, 960 by 600 (29 November
+    2026: read and placed as well as at 1280 by 800, for about 40 % fewer input tokens). Their check measures them on
+    that picture, and the space they answer places in (the picture's pixels, their own 0 to 1000, or a frame of their
+    own, theirs for the size it was measured on), and their places come back in the screen's pixels: the space
     goes beside their name to every command (`INVINCIBLE_EYES_SPACE`, or `--space` to the held session). Desktop work
     is proven by a gate that reads what it was for (what a form received, a file's content, a stored setting, an
     export read back): work whose trail acted on the desktop, with no gate, is never verified. Each batch of its

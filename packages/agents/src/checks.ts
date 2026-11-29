@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { type ChatMessage, chooseEyes, eyesSpaceOf, type ModelCheck, readModelCheck } from "@invincible/core";
+import { type ChatMessage, chooseEyes, eyesSpaceOf, LOOK_PICTURE, type ModelCheck, readModelCheck } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import type { ToolImage } from "@invincible/models";
 import { conversationFor } from "@invincible/models";
@@ -13,11 +13,13 @@ import { parseAction, runLoop } from "./run.ts";
  *
  * - the run loop's format: the opening of two small runs, exactly as a run's engineer is briefed, with a
  *   stand-in for the sandbox; counted are the replies that held a command (or said DONE or GIVE UP);
- * - reading a screen: a page drawn once by Chrome (assets/check-card), its largest heading asked for;
- * - placing a click: the centres of eight things on that page, asked for in its pixels, each judged by whether
- *   it lands inside the thing as the page itself measured it; in the space its answers were in, measured from them
- *   (C1 step 7): the picture's pixels, its own 0 to 1000, or the pixels of a frame of its own (the picture as it was
- *   resized for it), whichever lands more of them, its pixels when none lands more.
+ * - reading a screen: a page drawn once by Chrome (assets/check-card), as a look sends it (960 by 600, deskd's own
+ *   scaling: card-look.jpg), its largest heading asked for;
+ * - placing a click: the centres of eight things on that page, asked for in that picture's pixels, each judged in the
+ *   screen's by whether it lands inside the thing as the page itself measured it; in the space its answers were in,
+ *   measured from them (C1 step 7): the picture's pixels, its own 0 to 1000, or the pixels of a frame of its own (the
+ *   picture as it was resized for it), whichever lands more of them, its pixels when none lands more; and the
+ *   picture's size, said with them (a frame of its own is its for one size).
  *
  * About eight calls, a few thousand tokens. The picture is sent whatever is known of the model seeing: that is
  * what is checked. Each call's cost is counted, as role `check`.
@@ -30,7 +32,9 @@ const CARD = JSON.parse(readFileSync(here("card.json"), "utf8")) as {
   heading: string;
   targets: Record<string, { name: string; box: [number, number, number, number]; centre: [number, number] }>;
 };
-const PICTURE: ToolImage = { mediaType: "image/jpeg", data: readFileSync(here("card.jpg")).toString("base64"), alt: "A screenshot of a web page: the Harbour quarterly ledger, with a top bar, buttons, a search field and a table." };
+/** The card as a look sends it its eyes (LOOK_PICTURE's size: card.jpg by deskd's own scaling, make.ts says how). */
+const PICTURE: ToolImage = { mediaType: "image/jpeg", data: readFileSync(here("card-look.jpg")).toString("base64"), alt: "A screenshot of a web page: the Harbour quarterly ledger, with a top bar, buttons, a search field and a table." };
+const [PW, PH] = LOOK_PICTURE;
 
 /** The two small runs the format is checked on: what they ask is beside the point, only how it answers. */
 const RUNS = [
@@ -102,7 +106,7 @@ export async function checkModel(ctx: ModelsContext, ref: string, options: { ver
       const said = await withPicture(
         ctx,
         ref,
-        `This is a screenshot of a web page, ${CARD.width} pixels wide and ${CARD.height} high: x runs right from 0 and y runs down from 0. Give the pixel coordinates of the centre of each of these:\n${asked}\nReply with only a JSON object that maps each name before the colon to [x, y].`,
+        `This is a screenshot of a web page, ${PW} pixels wide and ${PH} high: x runs right from 0 and y runs down from 0. Give the pixel coordinates of the centre of each of these:\n${asked}\nReply with only a JSON object that maps each name before the colon to [x, y].`,
         options.signal,
       );
       check.places = judgePlaces(said);
@@ -118,9 +122,10 @@ export async function checkModel(ctx: ModelsContext, ref: string, options: { ver
 const plainWords = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 /**
- * The answered places judged against their targets: in each space they could be in, does a click there land inside
- * its target (four pixels' grace), and how far off is it. The space that lands more than the picture's pixels is
- * the model's (0 to 1000 first, then a frame of its own), and its places are judged in it.
+ * The answered places judged against their targets, in the screen's pixels: in each space they could be in, does a
+ * click there land inside its target (four pixels' grace), and how far off is it. The picture's pixels are given
+ * back as deskd gives them (times the screen's size over the picture's). The space that lands more than the picture's
+ * pixels is the model's (0 to 1000 first, then a frame of its own), and its places are judged in it.
  */
 function judgePlaces(said: string): NonNullable<ModelCheck["places"]> {
   const from = said.indexOf("{");
@@ -147,7 +152,7 @@ function judgePlaces(said: string): NonNullable<ModelCheck["places"]> {
     }
     return { targets: targets.length, landed, meanErrorPx: errors.length ? Math.round(errors.reduce((a, b) => a + b, 0) / errors.length) : null };
   };
-  let best: NonNullable<ModelCheck["places"]> = { ...judged((x, y) => [x, y]), space: "pixels" };
+  let best: NonNullable<ModelCheck["places"]> = { ...judged((x, y) => [(x * CARD.width) / PW, (y * CARD.height) / PH]), space: "pixels" };
   const perMille = judged((x, y) => [(x * CARD.width) / 1000, (y * CARD.height) / 1000]);
   if (perMille.landed > best.landed) best = { ...perMille, space: "per-mille" };
   // A frame of its own: the one factor that brings its places nearest their targets (least squares, from the corner).
@@ -158,7 +163,7 @@ function judgePlaces(said: string): NonNullable<ModelCheck["places"]> {
     const framed = judged((x, y) => [x * scale, y * scale]);
     if (framed.landed > best.landed) best = { ...framed, space: "scaled", scale };
   }
-  return best;
+  return { ...best, picture: [PW, PH] };
 }
 
 /** The factors a frame of a model's own may be from the picture's pixels: a picture resized for it to a quarter of its size, or four times. */

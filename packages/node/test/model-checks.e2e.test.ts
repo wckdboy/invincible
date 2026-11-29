@@ -24,7 +24,8 @@ const answer = (text: string) => new Response(`data: ${JSON.stringify({ choices:
 const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request) => {
   const body = (await request.json()) as { messages: { role: string; content: unknown }[] };
   const said = JSON.stringify(body.messages);
-  if (said.includes('"image_url"')) return answer(said.includes("largest heading") ? card.heading : JSON.stringify(Object.fromEntries(Object.entries(card.targets).map(([id, t]) => [id, t.centre]))));
+  // (Its places in the pixels of the picture it was sent: a look's, 960 by 600, three quarters of the screen's.)
+  if (said.includes('"image_url"')) return answer(said.includes("largest heading") ? card.heading : JSON.stringify(Object.fromEntries(Object.entries(card.targets).map(([id, t]) => [id, [t.centre[0] * 0.75, t.centre[1] * 0.75]]))));
   return answer(body.messages.filter((m) => m.role === "assistant").length < 1 ? "Look.\n```sh\nls\n```" : "DONE\nIt is there.");
 } });
 

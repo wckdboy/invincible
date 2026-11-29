@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { newNodeIdentity } from "@invincible/core";
+import { LOOK_PICTURE, newNodeIdentity } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import { checkModel } from "../src/checks.ts";
 
@@ -13,6 +13,10 @@ import { checkModel } from "../src/checks.ts";
  */
 
 const card = JSON.parse(readFileSync(new URL("../assets/check-card/card.json", import.meta.url), "utf8")) as { heading: string; targets: Record<string, { centre: [number, number]; box: [number, number, number, number] }> };
+/** The card as a look sends it (card-look.jpg: deskd's own scaling, 960 by 600): what a model is checked on. */
+const look = readFileSync(new URL("../assets/check-card/card-look.jpg", import.meta.url));
+/** Where each target's centre is in that picture's pixels: three quarters of the screen's. */
+const inLook = (at: [number, number], f = 0.75): [number, number] => [at[0] * f, at[1] * f];
 
 /** A stand-in model at a local address: `answer` decides each reply from what it was sent. */
 function model(answer: (body: { messages: { role: string; content: unknown }[] }, picture: boolean) => Response | string) {
@@ -21,12 +25,12 @@ function model(answer: (body: { messages: { role: string; content: unknown }[] }
   foundFleet(store, identity, { fleetName: "homelab", nodeName: "n" });
   const vault = new Vault(store, identity);
   store.emit(identity, "provider.set", { id: "stand-in", kind: "openai", baseUrl: "http://127.0.0.1:9/v1" });
-  const asked: { picture: boolean }[] = [];
+  const asked: { picture: boolean; said: string }[] = [];
   const spent: string[] = [];
   const fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body));
     const picture = JSON.stringify(body.messages).includes('"image_url"');
-    asked.push({ picture });
+    asked.push({ picture, said: JSON.stringify(body.messages) });
     const reply = answer(body, picture);
     if (reply instanceof Response) return reply;
     return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: reply }, finish_reason: "stop" }] })}\n\ndata: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1000, completion_tokens: 20 } })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
@@ -35,7 +39,7 @@ function model(answer: (body: { messages: { role: string; content: unknown }[] }
 }
 
 const sh = (command: string) => `Next.\n\`\`\`sh\n${command}\n\`\`\``;
-const exact = JSON.stringify(Object.fromEntries(Object.entries(card.targets).map(([id, t]) => [id, t.centre])));
+const exact = JSON.stringify(Object.fromEntries(Object.entries(card.targets).map(([id, t]) => [id, inLook(t.centre)])));
 const thousandths = JSON.stringify(Object.fromEntries(Object.entries(card.targets).map(([id, t]) => [id, [Math.round((t.centre[0] * 1000) / 1280), Math.round((t.centre[1] * 1000) / 800)]])));
 /** A model that answers each part well: a command a turn (then DONE), the heading, and the places in pixels. */
 const able = (body: { messages: { role: string; content: unknown }[] }, picture: boolean) => {
@@ -49,8 +53,12 @@ describe("checking a model", () => {
     const check = await checkModel(m.ctx, "stand-in/able", { version: "abc1234" });
     expect(check).toMatchObject({ version: "abc1234", format: { replies: 6, good: 6 }, reads: { ok: true, said: card.heading }, places: { targets: 8, landed: 8, meanErrorPx: 0 } });
     expect(check.errors).toBeUndefined();
-    // The screen went to it as a picture, though nothing was known of it seeing (that is what was checked).
+    // The screen went to it as a picture, though nothing was known of it seeing (that is what was checked): the card as
+    // a look sends it, its places asked for in that picture's pixels, and judged in the screen's.
     expect(m.asked.filter((a) => a.picture)).toHaveLength(2);
+    for (const a of m.asked.filter((a) => a.picture)) expect(a.said).toContain(look.toString("base64"));
+    expect(m.asked.find((a) => a.said.includes("centre of each"))!.said).toContain("960 pixels wide and 600 high");
+    expect(check.places!.picture).toEqual([960, 600]);
     // What each call cost is counted, under its own role.
     expect(m.spent.length).toBe(8);
     expect(new Set(m.spent)).toEqual(new Set(["check stand-in/able"]));
@@ -72,12 +80,13 @@ describe("checking a model", () => {
   });
 
   test("one that answers in the pixels of the picture as it was shrunk for it: a frame of its own, by the factor that fits; one in the picture's pixels, those", async () => {
-    const shrunk = JSON.stringify(Object.fromEntries(Object.entries(card.targets).map(([id, t]) => [id, [Math.round(t.centre[0] * 0.75), Math.round(t.centre[1] * 0.75)]])));
+    // (Its frame: the look's 960 by 600 shrunk again for it, to 768 by 480: three fifths of the screen's.)
+    const shrunk = JSON.stringify(Object.fromEntries(Object.entries(card.targets).map(([id, t]) => [id, inLook(t.centre, 0.6).map(Math.round)])));
     const resized = await checkModel(model((body, picture) => (picture && !JSON.stringify(body.messages).includes("largest heading") ? shrunk : able(body, picture))).ctx, "stand-in/resized", { parts: ["places"] });
-    expect(resized.places).toMatchObject({ targets: 8, landed: 8, space: "scaled" });
-    expect(resized.places!.scale).toBeCloseTo(4 / 3, 2);
+    expect(resized.places).toMatchObject({ targets: 8, landed: 8, space: "scaled", picture: [960, 600] });
+    expect(resized.places!.scale).toBeCloseTo(5 / 3, 2);
     const pixels = await checkModel(model(able).ctx, "stand-in/able", { parts: ["places"] });
-    expect(pixels.places).toEqual({ targets: 8, landed: 8, meanErrorPx: 0, space: "pixels" });
+    expect(pixels.places).toEqual({ targets: 8, landed: 8, meanErrorPx: 0, space: "pixels", picture: [960, 600] });
     // Places that fit no space better than its pixels are judged in its pixels: a space is measured, never guessed.
     const scattered = JSON.stringify(Object.fromEntries(Object.keys(card.targets).map((id, i) => [id, [((i * 397) % 1280), ((i * 211) % 800)]])));
     const lost = await checkModel(model((body, picture) => (picture && !JSON.stringify(body.messages).includes("largest heading") ? scattered : able(body, picture))).ctx, "stand-in/lost", { parts: ["places"] });
@@ -94,6 +103,15 @@ describe("checking a model", () => {
     expect(check.reads).toBeUndefined();
     expect(check.places).toBeUndefined();
     expect(check.errors).toEqual([expect.stringMatching(/^reads: .*400.*Invalid image/), expect.stringMatching(/^places: .*400.*Invalid image/)]);
+  });
+
+  test("the card a model is checked on is the picture a look sends: deskd's LOOK, core's LOOK_PICTURE and card-look.jpg's own size are one", () => {
+    const deskd = /^LOOK = \((\d+), (\d+)\)$/m.exec(readFileSync(new URL("../../../sandbox/desktop/deskd.py", import.meta.url), "utf8"));
+    expect(deskd && [Number(deskd[1]), Number(deskd[2])]).toEqual([...LOOK_PICTURE]);
+    // (A JPEG's frame header, after its other markers: its height, then its width.)
+    let at = 2;
+    while (look[at] === 0xff && !(look[at + 1]! >= 0xc0 && look[at + 1]! <= 0xc2)) at += 2 + look.readUInt16BE(at + 2);
+    expect([look.readUInt16BE(at + 7), look.readUInt16BE(at + 5)]).toEqual([...LOOK_PICTURE]);
   });
 
   test("a model with no provider is no check at all: it says why", async () => {

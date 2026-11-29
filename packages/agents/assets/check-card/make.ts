@@ -2,6 +2,12 @@
  * Makes the check card: card.html drawn by a headless Chrome at 1280 by 800, as card.jpg, and each target's box
  * and centre as the page itself measures them, in card.json. Run once, and again only when card.html changes:
  *   bun packages/agents/assets/check-card/make.ts [path to Chrome]
+ *
+ * A model is checked on card-look.jpg: card.jpg as a look sends it its eyes, made smaller to 960 by 600 by deskd's own
+ * scaling (scaled_jpeg, at its LOOK), which needs the desktop image's TurboJPEG. Make it again whenever card.jpg is
+ * made, in a desktop image (29 November 2026: c1/desktop:1, its bytes the very ones that day's eyes check measured):
+ *   docker run --rm --network none -u "$(id -u):$(id -g)" -v "$PWD/packages/agents/assets/check-card:/card" \
+ *     -v "$PWD/sandbox/desktop:/desk:ro" <a desktop image> python3 -I -c 'import importlib.util as u; s = u.spec_from_file_location("deskd", "/desk/deskd.py"); d = u.module_from_spec(s); s.loader.exec_module(d); open("/card/card-look.jpg", "wb").write(d.scaled_jpeg(open("/card/card.jpg", "rb").read(), *d.LOOK))'
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
