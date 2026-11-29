@@ -176,10 +176,11 @@ enum TaskCard {
         return [.resume, .again]
     }
 
-    /// Its pull request, once you shipped it (nil: not shipped from an app).
+    /// Where its work went, once a ship of it went (nil: none did), as the PWA's shippedLine says it (the vectors'
+    /// ship.marks): its pull request, or where none was named its branch, sent.
     static func shipped(_ task: TeamTask) -> (text: String, url: String)? {
         guard let shipped = task.shipped else { return nil }
-        return (shipped.pr.map { "Pull request #\($0)" } ?? "Its pull request", shipped.url)
+        return (shipped.pull == false ? "Sent: its branch" : shipped.pr.map { "Pull request #\($0)" } ?? "Its pull request", shipped.url)
     }
 
     /// Sensitive mode for this task alone: the models every call of its work is held to (nil: not in it).

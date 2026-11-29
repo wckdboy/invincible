@@ -382,7 +382,7 @@ enum Work {
         }
         if task.status == "done" {
             let kept = task.changes.map { "\($0.files) file\($0.files == 1 ? "" : "s") kept" } ?? ""
-            let detail = task.shipped.map { shipped in shipped.pr.map { "PR #\($0)" } ?? "shipped" } ?? kept
+            let detail = task.shipped.map { shipped in shipped.pull == false ? "sent" : shipped.pr.map { "PR #\($0)" } ?? "shipped" } ?? kept
             return endedRow(task.verified ? .verified : .resting, detail)
         }
         let why = firstLine(task.error)

@@ -167,8 +167,10 @@ struct TeamTask: Decodable, Sendable {
     /// The pull request whose failing checks or review it fixes: its fix goes onto that branch, never a new pull request.
     struct Fix: Decodable, Sendable { let branch: String }
     var fix: Fix? = nil
-    /// Its pull request, once you shipped its work from an app.
-    struct Shipped: Decodable, Sendable { let url: String; let pr: Int? }
+    /// Where its work went, once a ship of it went (core's TeamTaskShipped): its pull request's address and number, or where
+    /// none was named its branch's address, `pull` false. A mark from before 29 November 2026 holds an address and a number
+    /// alone (`pull` nil): a pull request's.
+    struct Shipped: Decodable, Sendable { let url: String; let pr: Int?; var pull: Bool? = nil }
     var shipped: Shipped? = nil
     /// Your words to it while it ran, and your agent's, in order (core's TeamSteer): each with where its run took them, or
     /// none while they are on their way (and for good once it ended first).

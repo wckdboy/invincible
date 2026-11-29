@@ -1370,7 +1370,7 @@ struct TaskDetails: View {
     }
 
     private func shipWords(_ agent: Agent?) -> String {
-        if let shipped = task.shipped { return shipped.pr.map { "Pull request #\($0)" } ?? "Shipped" }
+        if let shipped = task.shipped { return shipped.pull == false ? "Sent: its branch" : shipped.pr.map { "Pull request #\($0)" } ?? "Shipped" }
         if task.status == "done", task.verified, task.changes != nil, task.fix == nil { return "Ready to ship" }
         if let fix = task.fix { return "Onto \(fix.branch) when verified" }
         return task.changes != nil || agent?.repository != nil ? "Ship it when verified" : "Nothing to ship: no repository"
