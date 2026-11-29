@@ -5,6 +5,7 @@ export * from "./agent-mark.ts";
 export * from "./glass.ts";
 export * from "./archive.ts";
 export * from "./chats.ts";
+export * from "./forges.ts";
 export * from "./team.ts";
 export * from "./team-record.ts";
 export * from "./routing.ts";

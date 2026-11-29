@@ -5,6 +5,7 @@ import { sha256B64u } from "./crypto.ts";
 import { decodeHlc, isHlc } from "./hlc.ts";
 import { type DeviceId, domain, isNodeId, type NodeIdentity, verifyDeviceSignature } from "./identity.ts";
 import { ProjectId } from "./chats.ts";
+import { AccountId, CheckoutPath, EnvironmentId, ForgeKindWord, ForgeLogin, ForgeScope, ForgeUrl, ForgeVia } from "./forges.ts";
 import { Conclusion, InvestigationId, InvestigationStatus, PredictionOutcome } from "./investigations.ts";
 import { OrderId, OrderTerms } from "./orders.ts";
 import { RuleName } from "./rules.ts";
@@ -217,6 +218,21 @@ export const Bodies = {
   /** A project: a workspace every node knows (LWW by id). Its instructions steer the primary, so only you set them. */
   "project.set": z.strictObject({ id: ProjectId, name: z.string().min(1).max(80), instructions: z.string().max(8000), repo: z.string().url().max(300).optional() }),
   "project.removed": z.strictObject({ id: ProjectId }),
+  /**
+   * A project's remotes and defaults, as T3 Code structures a project (core's chats.ts ProjectDefinition): a register of
+   * its own (project-def:<id>), so project.set keeps its shape and an older node reads every project as it did. Open,
+   * and read leniently: a later release's field is kept here and passed over by this one.
+   */
+  "project.defined": z.strictObject({ id: ProjectId, definition: Open }),
+  /** Where a clone of a project lives: an environment and the path there (project-checkout:<id>:<environment>; null: gone). */
+  "project.checkout": z.strictObject({ id: ProjectId, environment: EnvironmentId, path: CheckoutPath.nullable() }),
+  /**
+   * An account of yours on a forge (account:<id>): its kind, address and login, what its token may do, how it was
+   * signed in. Never the token, which is the vault's (secret.set, account:<id>, pinned to the forge's address). Your
+   * word alone. Its kind is a word: a later release's is kept and used for nothing.
+   */
+  "account.set": z.strictObject({ id: AccountId, kind: ForgeKindWord, url: ForgeUrl, login: ForgeLogin, scopes: z.array(ForgeScope).max(32), via: ForgeVia }),
+  "account.removed": z.strictObject({ id: AccountId }),
   /** The outbox: an action the policy says to ask about, recorded before anything is sent. */
   "action.requested": z.strictObject({
     id: ActionId,

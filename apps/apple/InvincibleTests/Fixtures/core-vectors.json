@@ -771,7 +771,10 @@
       "handoff.revoked": "fleet:admin",
       "price.set": "brain:write",
       "compute.limit": "fleet:admin",
-      "project.set": "brain:write"
+      "project.set": "brain:write",
+      "project.defined": "brain:write",
+      "account.set": "vault:write",
+      "account.removed": "vault:write"
     },
     "cases": [
       {

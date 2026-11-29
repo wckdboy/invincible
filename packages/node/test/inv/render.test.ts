@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { projectView } from "@invincible/core";
 import { boardJson } from "../../src/inv/board.ts";
 import { proofFor } from "../../src/inv/proof.ts";
 import { askLines, type AskView, boardLines, PLAIN, proofHead, proofLines, styleFor } from "../../src/inv/render.ts";
@@ -29,7 +30,7 @@ function board(over: Partial<BoardData> = {}): BoardData {
     whoami: { device: "c_x", kind: "client", scopes: [], node: "n_x", nodeName: "ultra", fleet: null, fleetName: "home" },
     snapshot: { ...snapshot(tasks, [agent()]), seen: { "agent:ada": T0 - 86_400_000 } },
     actions: [action({ by: "arm:primary", id: `a_${"p".repeat(22)}` })],
-    projects: [{ id: "invincible", name: "invincible", instructions: "", repo: "https://github.com/example-owner/invincible", checkout: "/work/invincible", updatedAt: T0 }],
+    projects: [projectView({ set: { id: "invincible", name: "invincible", instructions: "", repo: "https://github.com/example-owner/invincible" }, setAt: T0, defined: null, checkouts: [] }, [])],
     fleet: { fleet: "f", name: "home", self: "n_u", devices: [{ id: "n_u", name: "ultra", kind: "node", role: "full", scopes: [], enrolledAt: "", revokedAt: null, endpoint: null, caps: null }, { id: "n_m", name: "mini", kind: "node", role: "full", scopes: [], enrolledAt: "", revokedAt: null, endpoint: null, caps: null }], peers: [{ device: "n_m", online: false, lastSeen: null, rttMs: null, error: null }], events: 1, digest: "d" },
     usage: { node: "ultra", since: "2026-11-26", rows: [{ day: "2026-11-26", who: "you", role: "engineer", model: "stand-in/engineer", calls: 4, unknown: 0, input: 1_000_000, output: 500_000, cached: 0, reasoning: 0 }], prices: { "stand-in/engineer": { input: 1, output: 2 } } },
     turns: [],

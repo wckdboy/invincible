@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { projectView } from "@invincible/core";
 import type { TeamSnapshot, TeamTask, Agent } from "@invincible/core/team";
 import { atAGlance, attended, byAttention, doingNow, failedGate, failedIn, inboxBeyond, inProject, namesProjects, NEW_FOR_MS, projectBadge, projectKey, seenOnOpen, shortSpan, spentSince, taskState, workOf } from "./work.ts";
 
@@ -23,7 +24,7 @@ describe("the work, by project", () => {
     expect(projectKey("https://GitHub.com/amiriteorg/invincible.git/")).toBe("github.com/amiriteorg/invincible");
     expect(projectKey("https://github.com/amiriteorg/invincible")).toBe("github.com/amiriteorg/invincible");
     expect(projectKey("not a url")).toBeNull();
-    const work = workOf({ snapshot: snapshot([agent("max", "https://github.com/amiriteorg/invincible"), agent("noa", "https://github.com/amiriteorg/importer")], [task("max", "done", 30)]), projects: [{ id: "imp", name: "The importer", instructions: "", repo: "https://github.com/amiriteorg/importer.git", checkout: "/work/projects/imp", updatedAt: 1 }], now: NOW });
+    const work = workOf({ snapshot: snapshot([agent("max", "https://github.com/amiriteorg/invincible"), agent("noa", "https://github.com/amiriteorg/importer")], [task("max", "done", 30)]), projects: [projectView({ set: { id: "imp", name: "The importer", instructions: "", repo: "https://github.com/amiriteorg/importer.git" }, setAt: 1, defined: null, checkouts: [] }, [])], now: NOW });
     expect(work.projects.map((p) => [p.name, p.repo, p.host, p.agents])).toEqual([
       ["invincible", "https://github.com/amiriteorg/invincible", "github.com", ["max"]],
       ["The importer", "https://github.com/amiriteorg/importer", "github.com", ["noa"]],

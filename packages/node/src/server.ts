@@ -43,6 +43,8 @@ import {
   type QueueHold,
   type TurnView,
   type ProjectView,
+  type ProjectSetBody,
+  projectView,
   projectCheckout,
   type StoredStep,
   SyncRequest,
@@ -1160,11 +1162,13 @@ export function createApp(ctx: AppContext) {
     if (!isOwner(p)) throw new HttpError(403, "only you change the archive this way");
   }
 
+  /** Every project as each surface reads it (core's projectView): project.set, its definition and checkouts, your accounts. */
   function projectsView(): ProjectView[] {
+    const accounts = ctx.store.accounts();
     return ctx.store
-      .lwwPrefix<{ id: string; name: string; instructions: string; repo?: string }>("project:")
+      .lwwPrefix<ProjectSetBody>("project:")
       .filter((e) => e.value)
-      .map((e) => ({ id: e.value!.id, name: e.value!.name, instructions: e.value!.instructions, repo: e.value!.repo ?? null, checkout: projectCheckout(e.value!.id), updatedAt: Number(e.hlc.slice(0, 15)) }));
+      .map((e) => projectView({ set: e.value!, setAt: decodeHlc(e.hlc).ms, defined: ctx.store.projectDefinition(e.value!.id), checkouts: ctx.store.projectCheckouts(e.value!.id) }, accounts));
   }
 
   /** A project by its id, or a 404. */

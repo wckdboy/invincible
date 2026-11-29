@@ -22,6 +22,7 @@ import {
   type OrderTerms,
   parseEvent,
   type Prov,
+  readForgeKind,
   readSeatKind,
   readSignInMethod,
   type Scope,
@@ -30,6 +31,8 @@ import {
   type SeatSignInBody,
   type SeatWindowBody,
   type UnknownSeat,
+  type AccountFacts,
+  type UnknownAccount,
   SetHash,
   sha256B64u,
   signEvent,
@@ -95,8 +98,11 @@ CREATE TABLE IF NOT EXISTS pending (id TEXT PRIMARY KEY, device TEXT NOT NULL, h
  *    them before it knew them.
  * 9: your grants for hand-offs (handoff.granted, handoff.revoked; in v_lww as handoff:<from>:<to>), applied the same
  *    way by a replica that held them before it knew them.
+ * 10: projects as T3 Code structures them, and your accounts on the forges (project.defined, project.checkout,
+ *    account.set, account.removed; in v_lww as project-def:<id>, project-checkout:<id>:<environment>, account:<id>),
+ *    applied the same way by a replica that held them before it knew them.
  */
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 const MAX_PENDING = 2000;
 
@@ -339,6 +345,10 @@ export class LedgerStore {
         this.replay();
       } else if (from < 9 && this.db.query("SELECT 1 FROM events WHERE kind IN ('handoff.granted', 'handoff.revoked') LIMIT 1").get()) {
         // Grants for hand-offs a newer node wrote while this replica didn't know them: applied now, as a rebuild would.
+        this.replay();
+      } else if (from < 10 && this.db.query("SELECT 1 FROM events WHERE kind IN ('project.defined', 'project.checkout', 'account.set', 'account.removed') LIMIT 1").get()) {
+        // Projects' definitions and checkouts, and your accounts, that a newer node wrote while this replica didn't know
+        // them: applied now, as a rebuild would.
         this.replay();
       }
       if (from < SCHEMA_VERSION) this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -1074,6 +1084,33 @@ export class LedgerStore {
         this.putLww(`project:${bodyOf(event, "project.removed").id}`, event, null);
         return null;
       }
+      case "project.defined": {
+        // (Beside project.set, as project.set is: a full node's, the route yours alone.)
+        if (!isFullNode(signer)) return "only full nodes may set projects";
+        const body = bodyOf(event, "project.defined");
+        this.putLww(`project-def:${body.id}`, event, body as Json);
+        return null;
+      }
+      case "project.checkout": {
+        // (The node that made the clone says where it is; a null path says it's gone.)
+        if (!isFullNode(signer)) return "only full nodes may set projects";
+        const body = bodyOf(event, "project.checkout");
+        this.putLww(`project-checkout:${body.id}:${body.environment}`, event, body.path === null ? null : (body as Json));
+        return null;
+      }
+      case "account.set":
+      case "account.removed": {
+        // Your word alone, as a grant is: never a node's own, never an agent's, never a stranger's, never unsaid.
+        if (!isFullNode(signer)) return "only full nodes record your word";
+        if (event.prov?.trust !== "owner") return "an account is your word alone";
+        if (event.kind === "account.removed") {
+          this.putLww(`account:${bodyOf(event, "account.removed").id}`, event, null);
+          return null;
+        }
+        const body = bodyOf(event, "account.set");
+        this.putLww(`account:${body.id}`, event, body as Json);
+        return null;
+      }
       case "action.requested": {
         if (!isFullNode(signer)) return "only full nodes may file actions";
         const body = bodyOf(event, "action.requested");
@@ -1660,6 +1697,39 @@ export class LedgerStore {
       .filter((entry) => readSeatKind(entry.value!.kind) === null)
       .map((entry) => ({ id: entry.value!.id, kind: entry.value!.kind, label: entry.value!.label, node: entry.value!.node, addedAt: decodeHlc(entry.hlc).ms }))
       .sort((a, b) => a.addedAt - b.addedAt || a.id.localeCompare(b.id));
+  }
+
+  // ---- projects and accounts (T3 Code's structure) ----------------------------------
+
+  /** A project's definition as the log holds it (core's readProjectDefinition reads it), and when; null: a project from before. */
+  projectDefinition(id: string): { definition: Json; at: number } | null {
+    const entry = this.lww<{ id: string; definition: Json }>(`project-def:${id}`);
+    return entry?.value ? { definition: entry.value.definition, at: decodeHlc(entry.hlc).ms } : null;
+  }
+
+  /** Where clones of a project live, by environment. */
+  projectCheckouts(id: string): { environment: string; path: string; at: number }[] {
+    return this.lwwPrefix<{ id: string; environment: string; path: string }>(`project-checkout:${id}:`).map((entry) => ({ environment: entry.value!.environment, path: entry.value!.path, at: decodeHlc(entry.hlc).ms }));
+  }
+
+  /** Your accounts on the forges this release knows, the earliest added first: metadata alone (the token is the vault's). */
+  accounts(): AccountFacts[] {
+    return this.lwwPrefix<{ id: string; kind: string; url: string; login: string; scopes: string[]; via: string }>("account:")
+      .flatMap((entry): AccountFacts[] => {
+        const kind = readForgeKind(entry.value!.kind);
+        if (!kind) return [];
+        const { id, url, login, scopes, via } = entry.value!;
+        return [{ id, kind, url, host: new URL(url).hostname, login, scopes, via, addedAt: decodeHlc(entry.hlc).ms }];
+      })
+      .sort((a, b) => a.addedAt - b.addedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  /** Your accounts of a kind this release doesn't know (core's UnknownAccount): a later release's, kept as said, to be shown. */
+  unknownAccounts(): UnknownAccount[] {
+    return this.lwwPrefix<{ id: string; kind: string; url: string; login: string }>("account:")
+      .filter((entry) => readForgeKind(entry.value!.kind) === null)
+      .map((entry) => ({ id: entry.value!.id, kind: entry.value!.kind, url: entry.value!.url, login: entry.value!.login, addedAt: decodeHlc(entry.hlc).ms }))
+      .sort((a, b) => a.addedAt - b.addedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
   // ---- screen sessions ---------------------------------------------------------

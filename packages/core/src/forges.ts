@@ -1,0 +1,261 @@
+import { z } from "zod";
+
+/*
+ * Forges and the repositories on them (the projects page of 28 November 2026, approved): what Invincible takes from T3
+ * Code's own reading of a repository (its RepositoryIdentityResolver and shared/git.ts), held in core so the node, the
+ * CLI and every app read a remote the same way.
+ *
+ *   - A remote's address, read as T3 Code reads one: https, ssh:// and user@host:path, to a host, an owner and a name.
+ *     Never one with a password or a token in it: a project's remotes are in the mind, which every replica keeps.
+ *   - The key a repository is known by whatever its address's form: host/owner/name, lowercased, without .git.
+ *   - The forge a host is: one where you have an account is that account's kind; else T3 Code's rules by name.
+ *   - The remote that stands for a project: your mark, then upstream, then origin, then the first by name.
+ *   - Its identity, a pure function of its remotes and your accounts: the same on every replica, never stored.
+ *   - Your accounts on the forges, as the mind holds them: their kind, address and login, never their token (the
+ *     vault's, under `account:<id>`, pinned to the forge's address).
+ *   - An environment: where a checkout lives and work runs, a node of the fleet or a VM on one.
+ */
+
+/** No space, no control character, anywhere in an address. */
+const PLAIN = /^[^\s\x00-\x1f\x7f]+$/;
+/** A host as a forge's DNS name: labels of letters, digits and -, lowercased. */
+const HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+/** user@host:path, the form ssh and git take (scp's): a path that doesn't begin at the root. */
+const SCP = /^(?:[A-Za-z0-9._~-]{1,64}@)?([A-Za-z0-9.-]{1,253}):(?!\/)(.+)$/;
+
+export interface ParsedRemote {
+  protocol: "https" | "ssh" | "git";
+  /** Lowercased, without its port. */
+  host: string;
+  /** As it was written: its case kept (a group within a group is its path, GitLab's). */
+  owner: string;
+  name: string;
+}
+
+/** The path's segments read: its escapes decoded, no climbing, none empty or blank; the last without .git. */
+function segments(path: string): { owner: string; name: string } | null {
+  const parts: string[] = [];
+  for (const raw of path.split("/")) {
+    if (raw === "") continue;
+    let part: string;
+    try {
+      part = decodeURIComponent(raw);
+    } catch {
+      return null;
+    }
+    if (part === "." || part === ".." || !PLAIN.test(part) || part.includes("/") || part.includes("\\")) return null;
+    parts.push(part);
+  }
+  if (parts.length < 2) return null;
+  const name = parts.at(-1)!.replace(/\.git$/i, "");
+  if (!name) return null;
+  return { owner: parts.slice(0, -1).join("/"), name };
+}
+
+/** A remote's address read as T3 Code reads one, or null: an address no forge serves a repository at, or a secret in it. */
+export function parseRemote(url: string): ParsedRemote | null {
+  if (url.length === 0 || url.length > 300 || !PLAIN.test(url)) return null;
+  // (A URL resolves . and .. itself, escaped or not, so an address that climbs is refused as written, before it is read.)
+  const dotted = (part: string): boolean => {
+    let read = part;
+    try {
+      read = decodeURIComponent(part);
+    } catch {
+      /* not an escape: as written */
+    }
+    return read === "." || read === "..";
+  };
+  if (url.split(/[/:]/).some(dotted)) return null;
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(url)?.[1]?.toLowerCase();
+  if (scheme) {
+    if (scheme !== "https" && scheme !== "ssh" && scheme !== "git") return null;
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return null;
+    }
+    // (A password, or a user on https, is a credential: never in a project's remotes. ssh's git@ is no secret.)
+    if (parsed.password || (scheme !== "ssh" && parsed.username) || parsed.search || parsed.hash) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!HOST.test(host)) return null;
+    const at = segments(parsed.pathname);
+    return at ? { protocol: scheme, host, ...at } : null;
+  }
+  const scp = SCP.exec(url);
+  if (!scp) return null;
+  const host = scp[1]!.toLowerCase();
+  if (!HOST.test(host)) return null;
+  const at = segments(scp[2]!);
+  return at ? { protocol: "ssh", host, ...at } : null;
+}
+
+/** The key a repository is known by, whatever its address's form: host/owner/name, lowercased (T3 Code's canonicalKey). */
+export function canonicalKeyOf(url: string): string | null {
+  const at = parseRemote(url);
+  return at ? `${at.host}/${at.owner}/${at.name}`.toLowerCase() : null;
+}
+
+/** A remote's name as git takes one. */
+export const RemoteName = z
+  .string()
+  .regex(/^(?![-.])[A-Za-z0-9._-]{1,64}$/, "letters, digits and . _ -, not starting with . or -")
+  .refine((name) => !name.includes("..") && !name.endsWith(".lock"), "a remote's name as git takes one");
+
+/** One of a project's remotes: its name, and an address a forge serves a repository at, with no secret in it. */
+export const Remote = z.strictObject({
+  name: RemoteName,
+  url: z.string().max(300).refine((url) => parseRemote(url) !== null, "an https://, ssh:// or user@host:owner/name address of a repository, with no password or token in it"),
+});
+export type Remote = z.infer<typeof Remote>;
+
+/** The forge a repository is on: one of yours with an account, by T3 Code's rules by name, or plain git (no forge known). */
+export type RepositoryProvider = "github" | "forgejo" | "gitlab" | "git";
+
+/**
+ * The forge a host is by its name alone (T3 Code's source-control registry, in its order): GitHub's (github.com,
+ * *.ghe.com, a `github` label), GitLab's (gitlab.com, a `gitlab` label), Forgejo's (codeberg.org, a `forgejo` or `gitea`
+ * label), else plain git. Any other host is a forge only where an account of yours there says so (repositoryIdentity).
+ */
+export function providerByHost(host: string): RepositoryProvider {
+  const labels = host.split(".");
+  if (host === "github.com" || host.endsWith(".ghe.com") || labels.includes("github")) return "github";
+  if (host === "gitlab.com" || labels.includes("gitlab")) return "gitlab";
+  if (host === "codeberg.org" || labels.includes("forgejo") || labels.includes("gitea")) return "forgejo";
+  return "git";
+}
+
+/** The forges an account of yours may be on, in this release (GitLab follows). Gitea speaks Forgejo's API. */
+export const FORGE_KINDS = ["github", "forgejo"] as const;
+export type ForgeKind = (typeof FORGE_KINDS)[number];
+/** An account's kind as the log says it: a word, so a later release's kind is kept and used for nothing (readForgeKind). */
+export const ForgeKindWord = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, "a forge's kind, in one word");
+/** The kind a word names, or null: a kind this release doesn't know. */
+export const readForgeKind = (word: string): ForgeKind | null => ((FORGE_KINDS as readonly string[]).includes(word) ? (word as ForgeKind) : null);
+
+/**
+ * A forge's address as it is reached, or null: https, no credentials, query or fragment, no trailing slash, a path kept
+ * (a forge served under one). Its token is sent there alone (the vault's origin pin).
+ */
+export function forgeUrl(url: string): string | null {
+  if (!PLAIN.test(url) || url.length > 200) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+  if (!HOST.test(parsed.hostname)) return null;
+  return `https://${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`;
+}
+
+/** A forge's address, held as forgeUrl writes it. */
+export const ForgeUrl = z.string().max(200).refine((url) => forgeUrl(url) === url, "an https:// address of a forge, as it is reached: no password, query or fragment, no trailing slash");
+/** A login on a forge: letters, digits and . _ -, as GitHub's and Forgejo's are. */
+export const ForgeLogin = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/, "a forge login");
+/** What a token of yours may do, as its forge names it (read:repository, contents:write, repo). */
+export const ForgeScope = z.string().regex(/^[A-Za-z0-9:._-]{1,60}$/);
+/** How an account was signed in, as the log says it: `token` (one you entered) or `app` (a forge's own sign-in). */
+export const ForgeVia = z.string().regex(/^[a-z]{1,20}$/);
+export const AccountId = z.string().regex(/^ac_[A-Za-z0-9_-]{22}$/, "an account's id");
+
+/** An account of yours as the mind holds it (account.set): never its token. */
+export interface AccountFacts {
+  id: string;
+  kind: ForgeKind;
+  /** The forge's address (forgeUrl). */
+  url: string;
+  /** Its host, lowercased: the forge a repository on it is (repositoryIdentity). */
+  host: string;
+  login: string;
+  scopes: string[];
+  via: string;
+  addedAt: number;
+}
+
+/** An account of a kind this release doesn't know: a later release's, kept as it was said, shown, used for nothing. */
+export interface UnknownAccount {
+  id: string;
+  kind: string;
+  url: string;
+  login: string;
+  addedAt: number;
+}
+
+/** What a repository's identity needs of an account: its forge's kind and address, and its host. */
+export type AccountHost = Pick<AccountFacts, "kind" | "url" | "host">;
+
+const byCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The remote that stands for a project, or null when none it has is a repository's address: your mark first, then
+ * `upstream`, then `origin` (T3 Code's order, so both apps give a repository the same key), then the first by name, in
+ * code units (never a locale's order, which differs between machines).
+ */
+export function canonicalRemote<R extends { name: string; url: string }>(remotes: readonly R[], mark?: string | null): R | null {
+  const usable = remotes.filter((remote) => parseRemote(remote.url) !== null);
+  if (mark) {
+    const marked = usable.find((remote) => remote.name === mark);
+    if (marked) return marked;
+  }
+  for (const name of ["upstream", "origin"]) {
+    const named = usable.find((remote) => remote.name === name);
+    if (named) return named;
+  }
+  return [...usable].sort((a, b) => byCodeUnits(a.name, b.name))[0] ?? null;
+}
+
+/** A repository as every surface shows it: computed, never stored, the same on every replica. */
+export interface RepositoryIdentity {
+  /** host/owner/name, lowercased. */
+  canonicalKey: string;
+  provider: RepositoryProvider;
+  host: string;
+  owner: string;
+  name: string;
+  /** owner/name, as written. */
+  displayName: string;
+  /** Its page on its forge; null on plain git. */
+  webUrl: string | null;
+  /** The remote that stands for it. */
+  remote: string;
+  /** Its other remotes, in its order, each with its key: its mirrors (or the fork it came from). */
+  others: { remote: string; canonicalKey: string }[];
+}
+
+/** A project's repository identity from its remotes, your mark and your accounts, or null when it has none. */
+export function repositoryIdentity(remotes: readonly { name: string; url: string }[], mark: string | null, accounts: readonly AccountHost[]): RepositoryIdentity | null {
+  const standing = canonicalRemote(remotes, mark);
+  if (!standing) return null;
+  const at = parseRemote(standing.url)!;
+  // (Your account there says which forge a host is; else its name, by T3 Code's rules; else none.)
+  const account = accounts.find((one) => one.host === at.host);
+  const provider: RepositoryProvider = account ? account.kind : providerByHost(at.host);
+  const web = account ? account.url : provider === "git" ? null : `https://${at.host}`;
+  return {
+    canonicalKey: `${at.host}/${at.owner}/${at.name}`.toLowerCase(),
+    provider,
+    host: at.host,
+    owner: at.owner,
+    name: at.name,
+    displayName: `${at.owner}/${at.name}`,
+    webUrl: web ? `${web}/${at.owner}/${at.name}` : null,
+    remote: standing.name,
+    others: remotes.flatMap((remote) => {
+      const key = remote.name === standing.name ? null : canonicalKeyOf(remote.url);
+      return key ? [{ remote: remote.name, canonicalKey: key }] : [];
+    }),
+  };
+}
+
+/** An environment: a node of the fleet by its id, or a VM on one (`vm:<node>:<workspace>`: your agent's computer, an agent's). */
+export const EnvironmentId = z.string().regex(/^(?:n_[A-Za-z0-9_-]{43}|vm:n_[A-Za-z0-9_-]{43}:[a-f0-9]{10})$/, "a node's id, or vm:<node>:<workspace>");
+
+/** Where a checkout is on its environment: an absolute path, nothing that climbs. */
+export const CheckoutPath = z
+  .string()
+  .min(2)
+  .max(400)
+  .regex(/^\/[^\x00-\x1f\x7f]*$/, "an absolute path")
+  .refine((path) => !path.split("/").includes(".."), "a path that doesn't climb");

@@ -1,0 +1,105 @@
+import { describe, expect, test } from "bun:test";
+import { applyProjectInput, EMPTY_DEFINITION, EnvironmentId, ProjectInput, projectView, readProjectDefinition } from "../src/index.ts";
+import fixtures from "./fixtures/projects.json";
+
+/*
+ * A project as T3 Code structures one (the projects page of 28 November 2026, approved): project.set as ever (its name,
+ * its instructions, the address older apps read), and beside it project.defined (its remotes, your mark, how its chats
+ * work, its model, its icon, pinned, archived) and its checkouts. The view is a pure function of those registers and
+ * your accounts, the same on every replica; a project from before reads as one with an origin remote.
+ */
+
+const T = 1_795_100_000_000;
+
+describe("the view from the log: a project from before, and one written now", () => {
+  test("from before: its repository is its origin remote; a worktree a chat where it has one, the one checkout where not", () => {
+    expect(projectView(fixtures.old.registers, fixtures.accounts as never)).toEqual(fixtures.old.view as never);
+    expect(projectView(fixtures.oldNoRepo.registers, fixtures.accounts as never)).toEqual(fixtures.oldNoRepo.view as never);
+  });
+
+  test("written now: its remotes, your mark, its forge (your account there), its model, icon, pin and checkout", () => {
+    expect(projectView(fixtures.new.registers, fixtures.accounts as never)).toEqual(fixtures.new.view as never);
+    for (const checkout of fixtures.new.view.checkouts) expect(EnvironmentId.safeParse(checkout.environment).success).toBe(true);
+  });
+
+  test("the mode you chose stands, whatever it has", () => {
+    const local = { ...fixtures.new.registers, defined: { definition: { ...fixtures.new.registers.defined.definition, mode: "local" }, at: T } };
+    expect(projectView(local, fixtures.accounts as never)).toMatchObject({ mode: "local", modeChosen: true });
+    const worktree = { ...fixtures.oldNoRepo.registers, defined: { definition: { mode: "worktree" }, at: T } };
+    expect(projectView(worktree, fixtures.accounts as never)).toMatchObject({ mode: "worktree", modeChosen: true });
+  });
+});
+
+describe("a definition read leniently: what this release doesn't know, or can't read, is passed over, never the rest", () => {
+  test("a later release's field is passed over; each field it can't read is as if unset", () => {
+    const read = readProjectDefinition({
+      remotes: [{ name: "origin", url: "https://sovware.io/wckdboy/invincible.git" }, { name: "bad name", url: "https://sovware.io/a/b" }, { name: "leak", url: "https://me:FAKE-0000@sovware.io/a/b" }],
+      canonical: "origin",
+      mode: "sometimes",
+      model: "",
+      icon: { kind: "letters", value: "TOO-LONG", color: "blue" },
+      pinnedAt: "yesterday",
+      archivedAt: T,
+      scripts: [{ id: "test", command: "bun test" }],
+    });
+    expect(read).toEqual({ ...EMPTY_DEFINITION, remotes: [{ name: "origin", url: "https://sovware.io/wckdboy/invincible.git" }], canonical: "origin", archivedAt: T });
+  });
+
+  test("anything not a definition is the empty one", () => {
+    for (const raw of [null, 1, "x", [], undefined]) expect(readProjectDefinition(raw)).toEqual(EMPTY_DEFINITION);
+  });
+
+  test("a mark that names none of its remotes is no mark", () => {
+    expect(readProjectDefinition({ remotes: [{ name: "origin", url: "https://a.example/o/n" }], canonical: "github" }).canonical).toBeNull();
+  });
+});
+
+describe("what you set: a whole new project, or a change to one", () => {
+  const origin = "https://sovware.io/wckdboy/invincible.git";
+  const mirror = "https://github.com/wckdboy/invincible.git";
+
+  test("new, with only a name: no remotes, no instructions; with an address from an older app: that address is its origin", () => {
+    expect(applyProjectInput(null, ProjectInput.parse({ id: "notes", name: "Notes" }), T)).toEqual({ set: { id: "notes", name: "Notes", instructions: "" }, definition: EMPTY_DEFINITION });
+    const fromOlder = applyProjectInput(null, ProjectInput.parse({ id: "site", name: "Site", repo: "https://github.com/wckdboy/site" }), T);
+    expect(fromOlder.set).toEqual({ id: "site", name: "Site", instructions: "", repo: "https://github.com/wckdboy/site" });
+    expect(fromOlder.definition.remotes).toEqual([{ name: "origin", url: "https://github.com/wckdboy/site" }]);
+  });
+
+  test("its remotes replace them all; the address older apps read is the one that stands for it, where that's https", () => {
+    const made = applyProjectInput(null, ProjectInput.parse({ id: "invincible", name: "Invincible", remotes: [{ name: "github", url: mirror }, { name: "origin", url: origin }] }), T);
+    expect(made.set.repo).toBe(origin);
+    const ssh = applyProjectInput(made, ProjectInput.parse({ id: "invincible", name: "Invincible", remotes: [{ name: "origin", url: "git@sovware.io:wckdboy/invincible.git" }] }), T);
+    expect(ssh.definition.remotes).toEqual([{ name: "origin", url: "git@sovware.io:wckdboy/invincible.git" }]);
+    expect(ssh.set.repo).toBeUndefined();
+  });
+
+  test("an older app's address changes the remote that stands for it, and none takes it away; the rest stay", () => {
+    const made = applyProjectInput(null, ProjectInput.parse({ id: "invincible", name: "Invincible", remotes: [{ name: "origin", url: origin }, { name: "github", url: mirror }], canonical: "origin" }), T);
+    const moved = applyProjectInput(made, ProjectInput.parse({ id: "invincible", name: "Invincible", repo: "https://sovware.io/wckdboy/invincible-2.git" }), T);
+    expect(moved.definition.remotes).toEqual([{ name: "origin", url: "https://sovware.io/wckdboy/invincible-2.git" }, { name: "github", url: mirror }]);
+    const cleared = applyProjectInput(made, ProjectInput.parse({ id: "invincible", name: "Invincible", repo: null }), T);
+    expect(cleared.definition.remotes).toEqual([{ name: "github", url: mirror }]);
+    // (Its mark named the one taken away: no mark now.)
+    expect(cleared.definition.canonical).toBeNull();
+  });
+
+  test("what you leave out stays as it was; pinning and archiving keep when they first happened; null clears", () => {
+    const made = applyProjectInput(null, ProjectInput.parse({ id: "invincible", name: "Invincible", instructions: "Small steps.", remotes: [{ name: "origin", url: origin }], model: "opencode-go/glm-5.3", pinned: true }), T);
+    expect(made.definition).toMatchObject({ model: "opencode-go/glm-5.3", pinnedAt: T });
+    const later = applyProjectInput(made, ProjectInput.parse({ id: "invincible", name: "Invincible 2", pinned: true, archived: true, mode: "local" }), T + 5);
+    expect(later.set).toEqual({ id: "invincible", name: "Invincible 2", instructions: "Small steps.", repo: origin });
+    expect(later.definition).toMatchObject({ remotes: [{ name: "origin", url: origin }], model: "opencode-go/glm-5.3", pinnedAt: T, archivedAt: T + 5, mode: "local" });
+    const undone = applyProjectInput(later, ProjectInput.parse({ id: "invincible", name: "Invincible 2", pinned: false, archived: false, mode: null, model: null }), T + 9);
+    expect(undone.definition).toMatchObject({ pinnedAt: null, archivedAt: null, mode: null, model: null });
+  });
+
+  test("what an input may hold: at most 8 remotes, each name once, a mark that names one of them", () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({ name: `r${i}`, url: `https://a.example/o/n${i}` }));
+    expect(ProjectInput.safeParse({ id: "x", name: "X", remotes: many }).success).toBe(false);
+    expect(ProjectInput.safeParse({ id: "x", name: "X", remotes: [{ name: "origin", url: origin }, { name: "origin", url: mirror }] }).success).toBe(false);
+    expect(ProjectInput.safeParse({ id: "x", name: "X", remotes: [{ name: "origin", url: origin }], canonical: "github" }).success).toBe(false);
+    expect(ProjectInput.safeParse({ id: "x", name: "X", remotes: [{ name: "origin", url: origin }], canonical: "origin" }).success).toBe(true);
+    // Both an older app's address and remotes: one way to say it at a time.
+    expect(ProjectInput.safeParse({ id: "x", name: "X", repo: origin, remotes: [{ name: "origin", url: origin }] }).success).toBe(false);
+  });
+});

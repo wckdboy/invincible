@@ -100,6 +100,10 @@ describe("one mind, many replicas", () => {
       storeB.remember(b, `b${i}`);
       storeC.remember(c, `c${i}`);
       if (i % 5 === 0) storeB.emit(b, "provider.set", { id: "deepseek", kind: "openai", baseUrl: `https://api.deepseek.com/v${i}` });
+      // (A project's definition and its checkouts, and an account of yours: the kinds of 28 November 2026.)
+      if (i % 5 === 1) storeA.emit(a, "project.defined", { id: "site", definition: { remotes: [{ name: "origin", url: `https://sovware.io/wckdboy/site${i}.git` }] } });
+      if (i % 5 === 2) storeB.emit(b, "account.set", { id: `ac_${"P".repeat(22)}`, kind: "forgejo", url: "https://sovware.io", login: `who${i}`, scopes: [], via: "token" }, { trust: "owner" });
+      if (i % 5 === 3) storeC.emit(c, "project.checkout", { id: "site", environment: c.id, path: i % 2 ? null : `/srv/site${i}` });
     }
     const memoryA = storeA.recall(undefined, 1)[0]!;
     storeA.emit(a, "memory.forgotten", { memory: memoryA.id });
