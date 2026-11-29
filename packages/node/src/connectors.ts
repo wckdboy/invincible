@@ -91,6 +91,12 @@ export type CallOutcome =
 type StoredOrder = OrderTerms & { id: string; revoked: boolean; signedHlc: string; via?: string };
 const DAY_MS = 24 * 60 * 60_000;
 
+/**
+ * The node's word on a ship before it is filed (ConnectorService.gateShips): the task whose work it is, and why it is
+ * refused now (null: it may go); null where it is no task's ship (the owner's own `invincible ship`, on its own branch).
+ */
+export type ShipGate = (args: Record<string, unknown>) => { task: string; refused: string | null } | null;
+
 export class ConnectorCallError extends Error {
   constructor(
     readonly status: number,
@@ -192,6 +198,9 @@ export class ConnectorService {
   private readonly inFlight = new Set<string>();
   /** Said once in the log while this node's clock reads behind what it holds (clockGoneBack). */
   private clockWarned = false;
+  /** The node's gate for a ship of a task's work (gateShips), and the tasks a ship of which is being filed here now. */
+  private shipGate: ShipGate | null = null;
+  private readonly filing = new Set<string>();
 
   constructor(private readonly o: ConnectorServiceOptions) {
     this.now = o.now ?? Date.now;
@@ -488,7 +497,35 @@ export class ConnectorService {
     return this.secretCall(connector, by) ? `${connector}.${tool}` : target;
   }
 
+  /**
+   * Every ship of a task's work passes the node's gate first, whichever way it comes (your tap, your agent's team_ship, an
+   * agent's own call): refused as the node refuses a second one (it went already, or one waits for your word or is being
+   * sent), and while another ship of the same task is being filed here, its own approval reading GitHub before it is (the
+   * lead's word, 29 November 2026). Unset (no team): none.
+   */
+  gateShips(gate: ShipGate): () => void {
+    this.shipGate = gate;
+    return () => {
+      if (this.shipGate === gate) this.shipGate = null;
+    };
+  }
+
+  /** A call of a connector's tool (callNow); a ship of a task's work through the node's gate first (gateShips). */
   async call(input: { connector: string; tool: string; args?: Record<string, ArgValue>; why?: string }, caller: Caller): Promise<CallOutcome> {
+    // (Read and held before anything awaits: a second ship of the task, in that time, finds this one.)
+    const gate = input.tool === "ship" ? (this.shipGate?.(input.args ?? {}) ?? null) : null;
+    if (!gate) return this.callNow(input, caller);
+    if (gate.refused) throw new ConnectorCallError(409, gate.refused);
+    if (this.filing.has(gate.task)) throw new ConnectorCallError(409, "a ship of it is being sent already");
+    this.filing.add(gate.task);
+    try {
+      return await this.callNow(input, caller);
+    } finally {
+      this.filing.delete(gate.task);
+    }
+  }
+
+  private async callNow(input: { connector: string; tool: string; args?: Record<string, ArgValue>; why?: string }, caller: Caller): Promise<CallOutcome> {
     const manifest = this.manifest(input.connector);
     // One that's the primary's alone (mail): it, you, your loops and runs, and the agents you allowed; any other asks first.
     if (caller.kind === "agent" && !mayCall(manifest.access, caller.by)) {

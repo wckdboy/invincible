@@ -2029,6 +2029,12 @@ export function createApp(ctx: AppContext) {
     ctx.sync.onChange(() => liveChanges.poke()),
     // A ship that went marks its task as it goes (markShipOf).
     ctx.store.onEmit((event) => markShipOf(event)),
+    // A ship of a task's work, whichever way it comes, is refused as shipTask refuses one, and while another of it is
+    // being filed (Connectors' gateShips).
+    ctx.connectors.gateShips((args) => {
+      const task = ctx.team?.store.tasks().find((t) => shipOfArgs(args, t));
+      return task ? { task: task.id, refused: shipRefusal(task) } : null;
+    }),
   ];
   ctx.shutdown?.addEventListener(
     "abort",
@@ -2621,10 +2627,30 @@ export function createApp(ctx: AppContext) {
     const task = opts.propose ? teamOf().proposeTask(fields, by) : by === TEAM_PRIMARY ? teamOf().giveOwn(fields) : teamOf().createTask(fields, by);
     return { task, choice, considered };
   }
-  /** Whether an action in the outbox is a ship of this task's work: its kept work, on the branch its ships take (its id's
-   * last eight characters end it: run-cli.ts' taskBranch), whoever filed it. */
+  /** Whether a ship's arguments are of this task's work: its kept work, on the branch its ships take (its id's last eight
+   * characters end it: core's taskBranch), whoever sends it. The owner's own `invincible ship` names its own branch. */
+  function shipOfArgs(args: Record<string, unknown>, task: TeamTask): boolean {
+    return !!task.changes && args.artifact === task.changes.artifact && String(args.branch ?? "").endsWith(`-${task.id.slice(-8)}`);
+  }
+  /** Whether an action in the outbox is a ship of this task's work (shipOfArgs). */
   function shipOfTask(action: ActionView, task: TeamTask): boolean {
-    return action.tool === "ship" && !!task.changes && action.args.artifact === task.changes.artifact && String(action.args.branch ?? "").endsWith(`-${task.id.slice(-8)}`);
+    return action.tool === "ship" && shipOfArgs(action.args, task);
+  }
+  /**
+   * Why a ship of this task's work is refused now, in the words a second ship is told, or null: it went already (its
+   * mark; or the outbox's ship of it that went, the task marked as it is found), or a ship of it waits for your word in
+   * Needs you or is being sent. One that was refused or failed refuses nothing.
+   */
+  function shipRefusal(task: TeamTask): string | null {
+    if (task.shipped) return sentAlready(task.shipped);
+    const filed = ctx.connectors.actions(10_000).filter((a) => shipOfTask(a, task));
+    const pending = filed.find((a) => a.state === "waiting" || a.state === "approved");
+    if (pending) return pending.state === "waiting" ? `a ship of it waits for your word in Needs you already (action ${pending.id})` : `a ship of it is being sent already (action ${pending.id})`;
+    const gone = filed.find((a) => a.state === "done");
+    if (!gone) return null;
+    const mark = shippedMark(gone);
+    teamOf().markShipped(task.id, mark);
+    return sentAlready(mark);
   }
   /**
    * The mark a ship that went leaves on its task (core's TeamTaskShipped): its pull request's address and number, as its
@@ -2680,17 +2706,10 @@ export function createApp(ctx: AppContext) {
     if (task.status !== "done" || !task.verified || !task.changes) throw new HttpError(409, "only work that was verified, and kept, is shipped");
     if (task.fix) throw new HttpError(409, "a fix goes onto its pull request's branch: its push waits in Needs you");
     // A second ship of it is refused here, whoever asks and from where (the lead's word, 29 November 2026): it went
-    // already (its mark), or one of it waits for your word or is being sent. One that was refused or failed marks nothing.
-    if (task.shipped) throw new HttpError(409, sentAlready(task.shipped));
-    const filed = ctx.connectors.actions(10_000).filter((a) => shipOfTask(a, task));
-    const pending = filed.find((a) => a.state === "waiting" || a.state === "approved");
-    if (pending) throw new HttpError(409, pending.state === "waiting" ? `a ship of it waits for your word in Needs you already (action ${pending.id})` : `a ship of it is being sent already (action ${pending.id})`);
-    const gone = filed.find((a) => a.state === "done");
-    if (gone) {
-      const mark = shippedMark(gone);
-      teamOf().markShipped(task.id, mark);
-      throw new HttpError(409, sentAlready(mark));
-    }
+    // already (its mark), or one of it waits for your word or is being sent (shipRefusal); and while one of it is being
+    // filed, by Connectors' gate as it is called. One that was refused or failed marks nothing.
+    const refused = shipRefusal(task);
+    if (refused) throw new HttpError(409, refused);
     const artifact = task.changes.artifact;
     let shipment: ShipManifest;
     try {
