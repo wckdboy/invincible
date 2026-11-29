@@ -117,17 +117,22 @@ import Observation
         }
     }
 
-    /// Its verified work as a pull request, on your word, under the title you gave it: where it went (nil: it wasn't).
-    func ship(_ task: TeamTask, title: String, with client: NodeClient) async -> String? {
-        struct Ship: Encodable { let task: String; let title: String }
-        struct Shipped: Decodable { let url: String?; let pr: Int? }
+    /// Its verified work as a pull request, on your word, under the title you gave it: what came of it, as the node says
+    /// it (Ship.outcome), or why it was refused ("Not opened: …", and Ship it offered again); nil where it was under way
+    /// or sent already from this device (ShipHold), which never sends it twice.
+    func ship(_ task: TeamTask, title: String, with client: NodeClient) async -> Ship.Outcome? {
+        struct Asked: Encodable { let task: String; let title: String }
+        let hold = ShipHold.shared
+        guard hold.offered(task.id) else { return nil }
+        hold.underWay(task.id)
         do {
-            let shipped = try await client.post("/api/team/ship", Ship(task: task.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines)), as: Shipped.self)
+            let answer = try await client.post("/api/team/ship", Asked(task: task.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines)), as: Ship.Answer.self)
+            hold.answered(task.id, sent: true)
             await load(room: view?.id, with: client)
-            return shipped.url
+            return Ship.outcome(answer)
         } catch {
-            problem = error.localizedDescription
-            return nil
+            hold.answered(task.id, sent: false)
+            return Ship.Outcome(shipped: nil, said: Ship.refused(error.localizedDescription))
         }
     }
 

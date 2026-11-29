@@ -174,7 +174,7 @@ struct TaskView: View {
                 .accessibilityHidden(true)
             // (Once it has ended its answers are under its proof.)
             let ended = task.status == "done" || task.status == "failed"
-            let rest = session.can("fleet:admin") && session.can("chat") && !ended ? TaskCard.answers(task).rest : []
+            let rest = session.can("fleet:admin") && session.can("chat") && !ended ? TaskCard.offered(task).rest : []
             if !rest.isEmpty {
                 Menu {
                     ForEach(rest, id: \.self) { action in
@@ -403,7 +403,7 @@ private struct TaskThreadView: View {
         .task(id: session.shipToOpen) {
             guard session.shipToOpen == task.id else { return }
             session.shipToOpen = nil
-            guard TaskCard.actions(task).contains(.ship) else { answers.trouble = "There's nothing of it to ship now: it was shipped already, or kept nothing."; return }
+            guard TaskCard.actions(task).contains(.ship), ShipHold.shared.offered(task.id) else { answers.trouble = "There's nothing of it to ship now: it was shipped already, or kept nothing."; return }
             if let why = await DeviceOwner.confirm("Ship “\(task.title)” as a pull request") { answers.trouble = why } else { answers.shipping = task }
         }
         .alert("That didn't go through", isPresented: .init(get: { answers.trouble != nil }, set: { if !$0 { answers.trouble = nil } })) {
@@ -631,7 +631,7 @@ private struct TaskThreadView: View {
     /// What only you can do with it now, before it ends (a proposal, work cut short or stopped): said, and its one answer
     /// in full; the rest of its answers are in the bar's menu.
     @ViewBuilder private var callout: some View {
-        let answer = TaskCard.answers(task).prominent
+        let answer = TaskCard.offered(task).prominent
         let words: String? = switch task.status {
         case "proposed": "\(task.proposedBy.flatMap { session.drawn($0)?.name } ?? name) proposes this. Nothing runs until you approve it."
         case "interrupted": "The node was cut off while this ran. Look at what it did, then resume it, or give it again."
@@ -1033,7 +1033,7 @@ private struct ProofSection: View {
                 .frame(minHeight: Metrics.touch)
             }
             // What to do with it, under it: its answer in full, the rest beside it.
-            let offered = canAct ? TaskCard.answers(task) : (prominent: nil, rest: [])
+            let offered = canAct ? TaskCard.offered(task) : (prominent: nil, rest: [])
             if offered.prominent != nil || !offered.rest.isEmpty || TaskCard.shipped(task) != nil {
                 Divider()
                 HStack(spacing: Space.s2) {

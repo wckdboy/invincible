@@ -341,7 +341,7 @@ struct TaskCardView: View {
             }
             // Its answers, each a tap (TaskCard.answers: none for a task at work, whose Stop is in its thread): its one in
             // full first, the rest beside it.
-            let answers = TaskCard.answers(task)
+            let answers = TaskCard.offered(task)
             if answers.prominent != nil || (task.status != "running" && task.status != "queued" && !answers.rest.isEmpty) {
                 HStack(spacing: Space.s2) {
                     if let answer = answers.prominent {
@@ -362,7 +362,7 @@ struct TaskCardView: View {
 
     /// Its other answers, and giving it again from one of its steps where it can be given again.
     @ViewBuilder private var rest: some View {
-        let answers = TaskCard.answers(task)
+        let answers = TaskCard.offered(task)
         ForEach(answers.rest, id: \.rawValue) { action in
             Button(Self.title(action)) { act(action) }
         }
@@ -462,21 +462,41 @@ struct StepsPicker: ViewModifier {
 }
 
 /// Asks a pull request's title (the task's, to change) before an agent's verified work is shipped: the PWA's shipTask.
+/// Then says what came of it as the node says it (Ship.outcome): its pull request, with Open, only where the node names
+/// one; sent, with its receipt; waiting on your word; or refused, in the node's words.
 struct ShipPrompt: ViewModifier {
     @Binding var task: TeamTask?
     let room: AgentRoom
     let client: NodeClient
     @State private var title = ""
+    @State private var said: Said?
+    @Environment(\.openURL) private var openURL
+
+    /// What came of it, said: its words, and its pull request's address where it opened one.
+    private struct Said: Identifiable {
+        let id = UUID()
+        let words: String
+        let url: URL?
+    }
 
     func body(content: Content) -> some View {
         content
             .alert("Ship it as a pull request?", isPresented: .init(get: { task != nil }, set: { if !$0 { task = nil } }), presenting: task) { task in
                 TextField("Pull request title", text: $title)
-                Button("Open pull request") { Task { _ = await room.ship(task, title: title, with: client) } }
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Open pull request") {
+                    Task {
+                        guard let outcome = await room.ship(task, title: title, with: client) else { return }
+                        said = Said(words: outcome.said, url: outcome.shipped.flatMap { URL(string: $0.url) })
+                    }
+                }
+                .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Cancel", role: .cancel) {}
             } message: { task in
                 Text("\(task.changes.map { "\($0.files) file\($0.files == 1 ? "" : "s")" } ?? "Its changes"), on a new invincible/… branch of its repository, as it was verified. Its checks are followed after.")
+            }
+            .alert(said?.words ?? "", isPresented: .init(get: { said != nil }, set: { if !$0 { said = nil } }), presenting: said) { said in
+                if let url = said.url { Button("Open") { openURL(url) } }
+                Button("OK", role: .cancel) {}
             }
             .onChange(of: task?.id) { title = String(task?.title.prefix(120) ?? "") }
     }

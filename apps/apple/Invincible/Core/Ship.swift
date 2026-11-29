@@ -1,7 +1,11 @@
 import Foundation
 import Observation
 
-/// What came of Ship it (POST /api/team/ship), and whether a task's Ship it is offered on this device.
+/// What came of Ship it (POST /api/team/ship: the node's shipTeamTask), said as the node says it (the PWA's lib/ship.ts,
+/// held to the vectors' ship; inv's ce0b86a8): its pull request, with its link, only where the receipt names one's
+/// address, which is when the node marks the task shipped; otherwise sent, with its receipt (the node keeps the task
+/// unshipped), or waiting on your word in Needs you; refused, in the node's own words. (The speed agent's find, 29
+/// November 2026: the app said nothing of what came of it, and offered it again.)
 enum Ship {
     /// The node's answer: its receipt (with the pull request's address and number where it names them), or the action
     /// that waits on your word.
@@ -23,19 +27,41 @@ enum Ship {
         let said: String
     }
 
-    /// (Nothing is said of what came of it.)
-    static func outcome(_ answer: Answer) -> Outcome { Outcome(shipped: nil, said: "") }
+    static func outcome(_ answer: Answer) -> Outcome {
+        if answer.asked != nil { return Outcome(shipped: nil, said: "It waits for your word in Needs you.") }
+        if let url = answer.url, !url.isEmpty {
+            return Outcome(shipped: Shipped(url: url, pr: answer.pr), said: answer.pr.map { "Pull request #\($0) opened" } ?? "Pull request opened")
+        }
+        let receipt = (answer.receipt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return Outcome(shipped: nil, said: receipt.isEmpty ? "Sent. Its receipt names no pull request." : "Sent. Its receipt: \(receipt)")
+    }
 
-    /// Refused: the node's words, as they come.
-    static func refused(_ message: String) -> String { message }
+    /// Refused, in the node's own words: nothing was sent.
+    static func refused(_ message: String) -> String { "Not opened: \(message)" }
 }
 
-/// The tasks whose Ship it is under way on this device, or was answered here. (Nothing is kept: offered always.)
+/// Whether a task's Ship it is offered on this device: never while one is under way, nor again once it was answered, as a
+/// second would send the work twice; refused, nothing went, so it may be asked again. One for the app (`shared`).
 @MainActor @Observable final class ShipHold {
     static let shared = ShipHold()
     private(set) var held: Set<String> = []
 
-    func offered(_ task: String) -> Bool { true }
-    func underWay(_ task: String) {}
-    func answered(_ task: String, sent: Bool) {}
+    func offered(_ task: String) -> Bool { !held.contains(task) }
+
+    /// Its Ship it sent: not offered again while it is under way.
+    func underWay(_ task: String) { held.insert(task) }
+
+    /// Its Ship it answered: `sent`, it went (offered no more); refused, nothing went (offered again).
+    func answered(_ task: String, sent: Bool) {
+        if !sent { held.remove(task) }
+    }
+}
+
+extension TaskCard {
+    /// Its answers as this device offers them: `answers`, without Ship it while its ship is under way or answered here.
+    @MainActor static func offered(_ task: TeamTask) -> (prominent: Action?, rest: [Action]) {
+        let all = answers(task)
+        guard !ShipHold.shared.offered(task.id) else { return all }
+        return (all.prominent == .ship ? nil : all.prominent, all.rest.filter { $0 != .ship })
+    }
 }
