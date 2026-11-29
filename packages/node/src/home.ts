@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { b64u, didKeyOfEd25519, exportIdentity, fromB64u, importIdentity, newNodeIdentity, newPushKeyPair, type NodeIdentity, type PushKeyPair, pushPublicKey, randomId, signingPublicKey, signTransportClaim } from "@invincible/core";
+import { b64u, didKeyOfEd25519, exportIdentity, fromB64u, importIdentity, newNodeIdentity, newPushKeyPair, type NodeIdentity, PublicOrigin, type PushKeyPair, pushPublicKey, randomId, signingPublicKey, signTransportClaim } from "@invincible/core";
 import { z } from "zod";
 import { loadEnv } from "./env.ts";
 
@@ -47,6 +47,8 @@ const Config = z.strictObject({
    * docs/SECURITY.md.
    */
   heldCommands: z.boolean().optional(),
+  /** Canonical HTTPS origin for this node (Easy Connect SSO callbacks & Quick Connect QR). Node-local, never replicated. */
+  publicOrigin: PublicOrigin.optional(),
 });
 export type NodeConfig = z.infer<typeof Config>;
 

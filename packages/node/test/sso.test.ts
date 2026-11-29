@@ -1,0 +1,1185 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { createHmac, createSign, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  b64u,
+  CLIENT_DEFAULT_SCOPES,
+  clientIdentity,
+  newClientSecret,
+  newNodeIdentity,
+  nodeChallenge,
+  randomBytes,
+  sha256B64u,
+  signP256,
+  signRequest,
+  SSO_MAX_PENDING,
+  ssoFinishSigningInput,
+  ssoPolicyFromInput,
+  ssoSecretName,
+  SsoSetInput,
+  ssoStartSigningInput,
+  verifyNodeProof,
+} from "@invincible/core";
+import { enrollDevice, foundFleet, LedgerStore, Vault, writeSsoVaultRecord } from "@invincible/ledger";
+import type { Capabilities } from "../src/capabilities.ts";
+import { startDaemon } from "../src/daemon.ts";
+import { Home } from "../src/home.ts";
+import { JwksCache, JwtVerifyError } from "../src/jwks.ts";
+import { type SsoEndpoints, SsoLocalStore, SsoService } from "../src/sso.ts";
+import { freePort } from "./ports.ts";
+
+// ---- RSA key helpers for realistic RS256 mock IdPs -------------------------
+
+const RSA_2048 = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const RSA_2048_ALT = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const RSA_1024_WEAK = generateKeyPairSync("rsa", { modulusLength: 1024 });
+
+function jwkOf(pub: KeyObject, kid: string) {
+  const exported = pub.export({ format: "jwk" }) as { kty: string; n: string; e: string };
+  return { kty: exported.kty, n: exported.n, e: exported.e, kid, alg: "RS256", use: "sig" };
+}
+
+function signRs256Jwt(privateKey: KeyObject, header: Record<string, unknown>, claims: Record<string, unknown>): string {
+  const h = Buffer.from(JSON.stringify(header)).toString("base64url");
+  const p = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  const signer = createSign("RSA-SHA256");
+  signer.update(`${h}.${p}`);
+  signer.end();
+  const sig = signer.sign(privateKey).toString("base64url");
+  return `${h}.${p}.${sig}`;
+}
+
+function signHs256Jwt(secretKey: Buffer | string, header: Record<string, unknown>, claims: Record<string, unknown>): string {
+  const h = Buffer.from(JSON.stringify(header)).toString("base64url");
+  const p = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  const sig = createHmac("sha256", secretKey).update(`${h}.${p}`).digest().toString("base64url");
+  return `${h}.${p}.${sig}`;
+}
+
+// ---- Test harness ----------------------------------------------------------
+
+const NODE_ORIGIN = "https://node.example.test";
+const GOOGLE_CLIENT_ID = "1234567890-fake.apps.googleusercontent.com";
+const GOOGLE_SECRET = "FAKE-google-client-secret-value-001";
+const GITHUB_CLIENT_ID = "Iv1.0123456789abcdef";
+const GITHUB_SECRET = "FAKE-github-client-secret-value-001";
+const CF_TEAM = "acme-team";
+const CF_AUD = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+interface MockIdpState {
+  googleJwksKeys: ReturnType<typeof jwkOf>[];
+  googleJwksFetches: number;
+  googleJwksBodyOverride?: string;
+  googleIdTokenClaims: (args: { code: string; codeVerifier: string; nonce: string }) => Record<string, unknown>;
+  googleIdTokenHeader?: Record<string, unknown>;
+  googleSigningKey: KeyObject;
+  googleCustomJwt?: string;
+  cfJwksKeys: ReturnType<typeof jwkOf>[];
+  cfJwksFetches: number;
+  githubAccessToken: string;
+  githubUser: Record<string, unknown>;
+  githubLookupUsers: Record<string, Record<string, unknown>>;
+  lastTokenRequestBody?: string;
+  lastNonceSeen?: string;
+}
+
+function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
+  let now = startTime;
+  let origin: string | null = NODE_ORIGIN;
+  const logs: string[] = [];
+  let enrolledCallbacks = 0;
+
+  const identity = newNodeIdentity();
+  const store = new LedgerStore(":memory:");
+  foundFleet(store, identity, { fleetName: "homelab", nodeName: "alpha" });
+  const vault = new Vault(store, identity);
+  const localDb = new Database(":memory:", { strict: true });
+  const local = new SsoLocalStore(localDb);
+
+  const mock: MockIdpState = {
+    googleJwksKeys: [jwkOf(RSA_2048.publicKey, "g-kid-1")],
+    googleJwksFetches: 0,
+    googleSigningKey: RSA_2048.privateKey,
+    googleIdTokenClaims: ({ nonce }) => ({
+      iss: "https://accounts.google.com",
+      aud: GOOGLE_CLIENT_ID,
+      sub: "100000000000000000042",
+      email: "owner@example.test",
+      email_verified: true,
+      nonce,
+      iat: Math.floor(now / 1000) - 5,
+      exp: Math.floor(now / 1000) + 300,
+    }),
+    cfJwksKeys: [jwkOf(RSA_2048.publicKey, "cf-kid-1")],
+    cfJwksFetches: 0,
+    githubAccessToken: "FAKE-gh-access-token-secret-9999",
+    githubUser: { id: 583231, login: "owner", type: "User", name: "Owner" },
+    githubLookupUsers: {
+      owner: { id: 583231, login: "owner", type: "User", name: "Owner", created_at: "2020-01-01T00:00:00Z" },
+      "acme-org": { id: 999001, login: "acme-org", type: "Organization", name: "Acme" },
+    },
+  };
+
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+
+    if (url === "https://mock-google.example.test/certs") {
+      mock.googleJwksFetches++;
+      const body = mock.googleJwksBodyOverride ?? JSON.stringify({ keys: mock.googleJwksKeys });
+      return new Response(body, { status: 200, headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" } });
+    }
+    if (url === "https://mock-google.example.test/token") {
+      const formText = String(init?.body ?? "");
+      mock.lastTokenRequestBody = formText;
+      const params = new URLSearchParams(formText);
+      const code = params.get("code") ?? "";
+      const codeVerifier = params.get("code_verifier") ?? "";
+      if (params.get("client_secret") !== GOOGLE_SECRET) return new Response(JSON.stringify({ error: "invalid_client" }), { status: 401 });
+      const idToken =
+        mock.googleCustomJwt ??
+        signRs256Jwt(
+          mock.googleSigningKey,
+          mock.googleIdTokenHeader ?? { alg: "RS256", kid: "g-kid-1", typ: "JWT" },
+          mock.googleIdTokenClaims({ code, codeVerifier, nonce: mock.lastNonceSeen ?? "" }),
+        );
+      return new Response(
+        JSON.stringify({ access_token: "FAKE-google-access-token-8888", refresh_token: "FAKE-google-refresh-7777", id_token: idToken }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url === `https://mock-cf.example.test/${CF_TEAM}/cdn-cgi/access/certs`) {
+      mock.cfJwksFetches++;
+      return new Response(JSON.stringify({ keys: mock.cfJwksKeys }), {
+        status: 200,
+        headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" },
+      });
+    }
+    if (url === "https://mock-github.example.test/token") {
+      const formText = String(init?.body ?? "");
+      mock.lastTokenRequestBody = formText;
+      const params = new URLSearchParams(formText);
+      if (params.get("client_secret") !== GITHUB_SECRET) return new Response(JSON.stringify({ error: "bad_verification_code" }), { status: 401 });
+      return new Response(JSON.stringify({ access_token: mock.githubAccessToken, token_type: "bearer" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url === "https://mock-github-api.example.test/user") {
+      const auth = new Headers(init?.headers).get("authorization");
+      if (auth !== `Bearer ${mock.githubAccessToken}`) return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 });
+      return new Response(JSON.stringify(mock.githubUser), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.startsWith("https://mock-github-api.example.test/users/")) {
+      const login = decodeURIComponent(url.slice("https://mock-github-api.example.test/users/".length));
+      const found = mock.githubLookupUsers[login];
+      if (!found) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+      return new Response(JSON.stringify(found), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error(`unexpected outbound fetch to ${url}`);
+  }) as typeof fetch;
+
+  const endpoints: Partial<SsoEndpoints> = {
+    googleAuthorize: "https://mock-google.example.test/auth",
+    googleToken: "https://mock-google.example.test/token",
+    googleJwks: "https://mock-google.example.test/certs",
+    githubAuthorize: "https://mock-github.example.test/authorize",
+    githubToken: "https://mock-github.example.test/token",
+    githubApi: "https://mock-github-api.example.test",
+    cloudflareOrigin: (team) => `https://mock-cf.example.test/${team}`,
+  };
+
+  const sso = new SsoService({
+    identity,
+    nodeName: "alpha",
+    store,
+    vault,
+    local,
+    getOrigin: () => ({ origin, source: origin ? "config" : null }),
+    setOrigin: (next) => {
+      origin = next;
+      return { origin, source: origin ? "config" : null };
+    },
+    fetch: mockFetch,
+    endpoints,
+    now: () => now,
+    log: (msg) => logs.push(msg),
+    onEnrolled: () => enrolledCallbacks++,
+  });
+
+  async function req(method: string, path: string, opts: { body?: unknown; headers?: Record<string, string> } = {}): Promise<Response> {
+    const headers: Record<string, string> = { ...(opts.headers ?? {}) };
+    let bodyText: string | undefined;
+    if (opts.body !== undefined) {
+      if (!Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) headers["content-type"] = "application/json";
+      bodyText = typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body);
+    }
+    const request = new Request(`${NODE_ORIGIN}${path}`, { method, headers, ...(bodyText !== undefined ? { body: bodyText } : {}) });
+    const pathname = new URL(request.url).pathname;
+    const res = await sso.handleRequest(request, pathname);
+    if (!res) throw new Error(`no route for ${method} ${pathname}`);
+    return res;
+  }
+
+  function makeClient() {
+    const secret = newClientSecret();
+    const id = clientIdentity(secret);
+    const clientVerifier = b64u(randomBytes(32));
+    const clientCommitment = sha256B64u(clientVerifier);
+    return { secret, ...id, clientVerifier, clientCommitment };
+  }
+
+  async function startFlow(
+    client: ReturnType<typeof makeClient>,
+    provider: "google" | "cloudflare" | "github",
+    opts: { returnTo?: "web" | "native" | "cli-loopback" | "code"; loopbackPort?: number; name?: string; ts?: number; ip?: string; extraHeaders?: Record<string, string> } = {},
+  ) {
+    const challenge = nodeChallenge();
+    const fields = {
+      provider,
+      device: client.id,
+      name: opts.name ?? "Test Phone",
+      returnTo: opts.returnTo ?? "web",
+      ...(opts.loopbackPort !== undefined ? { loopbackPort: opts.loopbackPort } : {}),
+      clientCommitment: client.clientCommitment,
+      challenge,
+      ts: opts.ts ?? now,
+    };
+    const sig = b64u(signP256(client.secret, ssoStartSigningInput(fields)));
+    const headers: Record<string, string> = { ...(opts.extraHeaders ?? {}) };
+    if (opts.ip) headers["cf-connecting-ip"] = opts.ip;
+    const res = await req("POST", "/connect/sso/start", { body: { ...fields, sig }, headers });
+    return { res, challenge, fields, sig };
+  }
+
+  async function finishFlow(
+    client: ReturnType<typeof makeClient>,
+    args: { tx: string; ticket: string; node?: string; clientVerifier?: string; ts?: number; ip?: string; signWith?: Uint8Array },
+  ) {
+    const challenge = nodeChallenge();
+    const ts = args.ts ?? now;
+    const ticketHash = sha256B64u(args.ticket);
+    const sig = b64u(
+      signP256(
+        args.signWith ?? client.secret,
+        ssoFinishSigningInput({ tx: args.tx, ticketHash, device: client.id, node: args.node ?? identity.id, challenge, ts }),
+      ),
+    );
+    const headers: Record<string, string> = {};
+    if (args.ip) headers["cf-connecting-ip"] = args.ip;
+    const res = await req("POST", "/connect/sso/finish", {
+      body: {
+        tx: args.tx,
+        ticket: args.ticket,
+        device: client.id,
+        clientVerifier: args.clientVerifier ?? client.clientVerifier,
+        challenge,
+        ts,
+        sig,
+      },
+      headers,
+    });
+    return { res, challenge };
+  }
+
+  return {
+    identity,
+    store,
+    vault,
+    local,
+    localDb,
+    sso,
+    mock,
+    logs,
+    req,
+    makeClient,
+    startFlow,
+    finishFlow,
+    advance: (ms: number) => (now += ms),
+    getNow: () => now,
+    getEnrolledCallbacks: () => enrolledCallbacks,
+    setOriginDirect: (o: string | null) => (origin = o),
+  };
+}
+
+// ---- Tests -----------------------------------------------------------------
+
+describe("Easy Connect: discovery, security headers, and owner authorization", () => {
+  test("off by default with zero unauthenticated metadata leakage and strict security headers", async () => {
+    const h = createHarness();
+    const res = await h.req("GET", "/connect/methods");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(res.headers.get("x-frame-options")).toBe("DENY");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await res.json()).toEqual({ v: 1, pair: true, google: false, cloudflare: false, github: false, cloudflareHint: false });
+  });
+
+  test("owner config enforces vault:write, scope clamping, never echoes secrets, and leaks zero hint chars", async () => {
+    const h = createHarness();
+    // Missing vault:write rejected
+    await expect(
+      h.sso.setProvider(
+        SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_SECRET, allowed: [{ email: "owner@example.test" }] }),
+        ["fleet:admin", "mind:read"],
+        { trust: "owner" },
+      ),
+    ).rejects.toThrow("vault:write");
+
+    // Scope escalation beyond caller's held scopes rejected
+    await expect(
+      h.sso.setProvider(
+        SsoSetInput.parse({
+          provider: "google",
+          clientId: GOOGLE_CLIENT_ID,
+          clientSecret: GOOGLE_SECRET,
+          allowed: [{ email: "owner@example.test" }],
+          scopes: ["mind:read", "sandbox"],
+        }),
+        ["fleet:admin", "vault:write", "mind:read"],
+        { trust: "owner" },
+      ),
+    ).rejects.toThrow("does not hold");
+
+    // Initial setup without clientSecret rejected for Google
+    await expect(
+      h.sso.setProvider(
+        SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, allowed: [{ email: "owner@example.test" }] }),
+        CLIENT_DEFAULT_SCOPES,
+        { trust: "owner" },
+      ),
+    ).rejects.toThrow("clientSecret is required");
+
+    // Valid setup succeeds
+    const setRes = await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_SECRET, allowed: [{ email: "Owner@Example.Test" }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    expect(setRes.callbackUrl).toBe(`${NODE_ORIGIN}/connect/sso/callback/google`);
+
+    // Config view never includes clientSecret
+    const cfg = await h.sso.getConfig();
+    expect(JSON.stringify(cfg)).not.toContain(GOOGLE_SECRET);
+    expect(cfg.providers.google.hasSecret).toBe(true);
+    expect(cfg.providers.google.allowed).toEqual([{ email: "owner@example.test", sub: null, observedSub: null }]);
+    // Vault hint leaks zero chars of secret
+    const info = h.vault.info(ssoSecretName("google"));
+    expect(info?.origin).toBe("https://oauth2.googleapis.com");
+    expect(info?.hint).not.toContain("001");
+  });
+});
+
+describe("Easy Connect: Google OIDC end-to-end + sub pinning", () => {
+  test("3-step handshake enrolls client, pins NodeProof, records observedSub locally, and emits owner alert", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_SECRET, allowed: [{ email: "owner@example.test" }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+
+    const methods = await (await h.req("GET", "/connect/methods")).json();
+    expect(methods).toEqual({ v: 1, pair: true, google: true, cloudflare: false, github: false, cloudflareHint: false });
+
+    const client = h.makeClient();
+    const { res: startRes, challenge: c1 } = await h.startFlow(client, "google", {
+      returnTo: "web",
+      name: "iPhone 17 Pro",
+      // Spoofed Host header must be completely ignored!
+      extraHeaders: { host: "evil.example.test", "x-forwarded-host": "evil.example.test" },
+    });
+    expect(startRes.status).toBe(200);
+    const start = (await startRes.json()) as { tx: string; authorizeUrl: string; expiresAt: number; node: string; proof: string };
+    expect(start.node).toBe(h.identity.id);
+    expect(verifyNodeProof(start.node, c1, start.proof)).toBe(true);
+
+    const authUrl = new URL(start.authorizeUrl);
+    expect(authUrl.searchParams.get("redirect_uri")).toBe(`${NODE_ORIGIN}/connect/sso/callback/google`);
+    expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(authUrl.searchParams.get("scope")).toBe("openid email profile");
+    const state = authUrl.searchParams.get("state")!;
+    h.mock.lastNonceSeen = authUrl.searchParams.get("nonce")!;
+
+    // Callback verifies Google id_token and redirects strictly to NODE_ORIGIN/#sso=<tx>.<ticket>
+    const cbRes = await h.req("GET", `/connect/sso/callback/google?code=FAKE-AUTH-CODE-123&state=${encodeURIComponent(state)}`, {
+      headers: { host: "evil.example.test" },
+    });
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get("cache-control")).toBe("no-store");
+    const loc = cbRes.headers.get("location")!;
+    expect(loc.startsWith(`${NODE_ORIGIN}/#sso=${start.tx}.`)).toBe(true);
+    const ticket = loc.slice(`${NODE_ORIGIN}/#sso=${start.tx}.`.length);
+
+    // Callback cannot be replayed!
+    const replayCb = await h.req("GET", `/connect/sso/callback/google?code=FAKE-AUTH-CODE-123&state=${encodeURIComponent(state)}`);
+    expect(replayCb.status).toBe(400);
+
+    // Finish enrolls device as client only
+    const { res: finishRes, challenge: c2 } = await h.finishFlow(client, { tx: start.tx, ticket });
+    expect(finishRes.status).toBe(200);
+    const finish = (await finishRes.json()) as { enrolled: boolean; device: string; scopes: string[]; node: string; proof: string };
+    expect(finish.enrolled).toBe(true);
+    expect(finish.device).toBe(client.id);
+    expect(finish.scopes).not.toContain("gateway:mint");
+    expect(verifyNodeProof(finish.node, c2, finish.proof)).toBe(true);
+    expect(h.getEnrolledCallbacks()).toBe(1);
+
+    // Device enrolled as kind="client", role="client"
+    const dev = h.store.activeDevice(client.id);
+    expect(dev?.kind).toBe("client");
+    expect(dev?.role).toBe("client");
+    expect(dev?.scopes).not.toContain("gateway:mint");
+
+    // Observed sub saved in local.db only, surfaced in ssoConfig for one-click pinning
+    const cfg = await h.sso.getConfig();
+    expect(cfg.providers.google.allowed[0]?.observedSub).toBe("100000000000000000042");
+
+    // Replicated ledger contains alert notice + ledger entry, with ZERO raw email/tokens/secrets
+    const allEventsJson = JSON.stringify(h.store.eventsSince({}, 1000).events);
+    expect(allEventsJson).toContain("sso-enrolled:");
+    expect(allEventsJson).toContain("connect.sso");
+    expect(allEventsJson).not.toContain("owner@example.test");
+    expect(allEventsJson).not.toContain(GOOGLE_SECRET);
+    expect(allEventsJson).not.toContain("FAKE-AUTH-CODE-123");
+    expect(allEventsJson).not.toContain(ticket);
+    expect(allEventsJson).not.toContain("FAKE-google-access-token-8888");
+    expect(allEventsJson).not.toContain("100000000000000000042");
+
+    // Now pin sub to 100000000000000000042 (keeping existing vault secret)
+    await h.sso.setProvider(
+      SsoSetInput.parse({
+        provider: "google",
+        clientId: GOOGLE_CLIENT_ID,
+        allowed: [{ email: "owner@example.test", sub: "100000000000000000042" }],
+      }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+
+    // Reassigned Workspace email with different sub is DENIED
+    const cReassigned = h.makeClient();
+    const s2 = await (await h.startFlow(cReassigned, "google", { returnTo: "native" })).res.json();
+    const u2 = new URL(s2.authorizeUrl);
+    h.mock.lastNonceSeen = u2.searchParams.get("nonce")!;
+    h.mock.googleIdTokenClaims = ({ nonce }) => ({
+      iss: "https://accounts.google.com",
+      aud: GOOGLE_CLIENT_ID,
+      sub: "999999999999999999999", // different sub!
+      email: "owner@example.test",
+      email_verified: true,
+      nonce,
+      iat: Math.floor(h.getNow() / 1000) - 5,
+      exp: Math.floor(h.getNow() / 1000) + 300,
+    });
+    const cbDenied = await h.req("GET", `/connect/sso/callback/google?code=c2&state=${encodeURIComponent(u2.searchParams.get("state")!)}`);
+    expect(cbDenied.status).toBe(302);
+    expect(cbDenied.headers.get("location")).toBe(`invincible://sso-callback?tx=${s2.tx}&error=access_denied`);
+  });
+
+  test("code returnTo renders strict-CSP monochrome completion-code HTML page", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_SECRET, allowed: [{ email: "owner@example.test" }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const client = h.makeClient();
+    const start = await (await h.startFlow(client, "google", { returnTo: "code" })).res.json();
+    const u = new URL(start.authorizeUrl);
+    h.mock.lastNonceSeen = u.searchParams.get("nonce")!;
+    const cb = await h.req("GET", `/connect/sso/callback/google?code=abc&state=${encodeURIComponent(u.searchParams.get("state")!)}`);
+    expect(cb.status).toBe(200);
+    expect(cb.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(cb.headers.get("cache-control")).toBe("no-store");
+    const html = await cb.text();
+    const match = html.match(/<pre>([^<]+)<\/pre>/);
+    expect(match).not.toBeNull();
+    const [txId, ticket] = match![1]!.split(".");
+    expect(txId).toBe(start.tx);
+    const { res: fin } = await h.finishFlow(client, { tx: txId!, ticket: ticket! });
+    expect(fin.status).toBe(200);
+  });
+});
+
+describe("Easy Connect: Cloudflare Access (web zero-reload + native handoff + service_token rejection)", () => {
+  test("zero-reload web verify + native complete + cookie fallback + CSRF guard + rejects service_token", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({
+        provider: "cloudflare",
+        teamDomain: CF_TEAM,
+        aud: [CF_AUD],
+        allowedEmails: ["owner@example.test"],
+      }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+
+    const makeCfJwt = (overrides: Record<string, unknown> = {}) =>
+      signRs256Jwt(
+        RSA_2048.privateKey,
+        { alg: "RS256", kid: "cf-kid-1", typ: "JWT" },
+        {
+          iss: `https://${CF_TEAM}.cloudflareaccess.com`,
+          aud: [CF_AUD],
+          type: "app",
+          email: "owner@example.test",
+          sub: "cf-user-1",
+          iat: Math.floor(h.getNow() / 1000) - 5,
+          exp: Math.floor(h.getNow() / 1000) + 300,
+          ...overrides,
+        },
+      );
+
+    // Discovery hint reflects presence of CF Access token
+    const mNoJwt = await (await h.req("GET", "/connect/methods")).json();
+    expect(mNoJwt.cloudflare).toBe(true);
+    expect(mNoJwt.cloudflareHint).toBe(false);
+    const mWithJwt = await (await h.req("GET", "/connect/methods", { headers: { "cf-access-jwt-assertion": makeCfJwt() } })).json();
+    expect(mWithJwt.cloudflareHint).toBe(true);
+
+    // 1. Web zero-reload fast path (POST /connect/sso/cloudflare/verify)
+    const webClient = h.makeClient();
+    const sWeb = await (await h.startFlow(webClient, "cloudflare", { returnTo: "web" })).res.json();
+
+    // Cross-site request or non-JSON content-type blocked before verification
+    const crossSite = await h.req("POST", "/connect/sso/cloudflare/verify", {
+      body: { tx: sWeb.tx },
+      headers: { "sec-fetch-site": "cross-site", "cf-access-jwt-assertion": makeCfJwt() },
+    });
+    expect(crossSite.status).toBe(403);
+    const badCt = await h.req("POST", "/connect/sso/cloudflare/verify", {
+      body: JSON.stringify({ tx: sWeb.tx }),
+      headers: { "content-type": "text/plain", "sec-fetch-site": "same-origin", "cf-access-jwt-assertion": makeCfJwt() },
+    });
+    expect(badCt.status).toBe(415);
+
+    // Same-origin JSON succeeds without page reload
+    const verifyRes = await h.req("POST", "/connect/sso/cloudflare/verify", {
+      body: { tx: sWeb.tx },
+      headers: { "sec-fetch-site": "same-origin", "cf-access-jwt-assertion": makeCfJwt() },
+    });
+    expect(verifyRes.status).toBe(200);
+    const { ticket: webTicket } = (await verifyRes.json()) as { tx: string; ticket: string };
+    expect((await h.finishFlow(webClient, { tx: sWeb.tx, ticket: webTicket })).res.status).toBe(200);
+
+    // 2. Native handoff (GET /connect/sso/cloudflare/complete?tx=...) with CF_Authorization cookie fallback
+    const nativeClient = h.makeClient();
+    const sNative = await (await h.startFlow(nativeClient, "cloudflare", { returnTo: "native" })).res.json();
+    const completeRes = await h.req("GET", `/connect/sso/cloudflare/complete?tx=${sNative.tx}`, {
+      headers: { cookie: `other=1; CF_Authorization=${makeCfJwt()}` },
+    });
+    expect(completeRes.status).toBe(302);
+    const nativeLoc = new URL(completeRes.headers.get("location")!);
+    expect(nativeLoc.protocol).toBe("invincible:");
+    expect(nativeLoc.host).toBe("sso-callback");
+    expect((await h.finishFlow(nativeClient, { tx: nativeLoc.searchParams.get("tx")!, ticket: nativeLoc.searchParams.get("ticket")! })).res.status).toBe(200);
+
+    // 3. Reject service_token JWT (even with valid signature, iss, aud, and owner email!)
+    const svcClient = h.makeClient();
+    const sSvc = await (await h.startFlow(svcClient, "cloudflare", { returnTo: "web" })).res.json();
+    const svcRes = await h.req("POST", "/connect/sso/cloudflare/verify", {
+      body: { tx: sSvc.tx },
+      headers: { "sec-fetch-site": "same-origin", "cf-access-jwt-assertion": makeCfJwt({ type: "service_token" }) },
+    });
+    expect(svcRes.status).toBe(403);
+
+    // 4. Reject unsigned Cf-Access-Authenticated-User-Email header without JWT
+    const spoofClient = h.makeClient();
+    const sSpoof = await (await h.startFlow(spoofClient, "cloudflare", { returnTo: "web" })).res.json();
+    const spoofRes = await h.req("POST", "/connect/sso/cloudflare/verify", {
+      body: { tx: sSpoof.tx },
+      headers: { "sec-fetch-site": "same-origin", "cf-access-authenticated-user-email": "owner@example.test" },
+    });
+    expect(spoofRes.status).toBe(401);
+  });
+});
+
+describe("Easy Connect: GitHub OAuth + immutable numeric ID (rename-safe)", () => {
+  test("authorizes solely by immutable numeric id + type==='User', ignoring username renames & squatters", async () => {
+    const h = createHarness();
+    // Lookup helper resolves User and rejects Organization
+    const resolved = await h.sso.resolveGithubUser("owner");
+    expect(resolved.id).toBe(583231);
+    await expect(h.sso.resolveGithubUser("acme-org")).rejects.toThrow("not a GitHub user");
+
+    await h.sso.setProvider(
+      SsoSetInput.parse({
+        provider: "github",
+        clientId: GITHUB_CLIENT_ID,
+        clientSecret: GITHUB_SECRET,
+        allowed: [{ id: 583231, label: "owner" }],
+      }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+
+    // 1. Owner renamed their GitHub username from "owner" to "owner-new" -> numeric id still matches -> ALLOWED
+    h.mock.githubUser = { id: 583231, login: "owner-new", type: "User" };
+    const cliClient = h.makeClient();
+    const s1 = await (await h.startFlow(cliClient, "github", { returnTo: "cli-loopback", loopbackPort: 45123 })).res.json();
+    const u1 = new URL(s1.authorizeUrl);
+    const cb1 = await h.req("GET", `/connect/sso/callback/github?code=ghcode1&state=${encodeURIComponent(u1.searchParams.get("state")!)}`);
+    expect(cb1.status).toBe(302);
+    const loc1 = new URL(cb1.headers.get("location")!);
+    expect(loc1.origin).toBe("http://127.0.0.1:45123");
+    expect((await h.finishFlow(cliClient, { tx: loc1.searchParams.get("tx")!, ticket: loc1.searchParams.get("ticket")! })).res.status).toBe(200);
+
+    // 2. Attacker squats old username "owner" with a different numeric id -> DENIED
+    h.mock.githubUser = { id: 999999, login: "owner", type: "User" };
+    const squatter = h.makeClient();
+    const s2 = await (await h.startFlow(squatter, "github", { returnTo: "native" })).res.json();
+    const u2 = new URL(s2.authorizeUrl);
+    const cb2 = await h.req("GET", `/connect/sso/callback/github?code=ghcode2&state=${encodeURIComponent(u2.searchParams.get("state")!)}`);
+    expect(cb2.status).toBe(302);
+    expect(cb2.headers.get("location")).toBe(`invincible://sso-callback?tx=${s2.tx}&error=access_denied`);
+
+    // 3. Non-User account (Bot/Organization) -> DENIED
+    h.mock.githubUser = { id: 583231, login: "owner", type: "Organization" };
+    const bot = h.makeClient();
+    const s3 = await (await h.startFlow(bot, "github", { returnTo: "native" })).res.json();
+    const u3 = new URL(s3.authorizeUrl);
+    const cb3 = await h.req("GET", `/connect/sso/callback/github?code=ghcode3&state=${encodeURIComponent(u3.searchParams.get("state")!)}`);
+    expect(cb3.status).toBe(302);
+    expect(cb3.headers.get("location")).toBe(`invincible://sso-callback?tx=${s3.tx}&error=access_denied`);
+  });
+});
+
+describe("Easy Connect: Section 4 negative security & threat suite", () => {
+  test("JWT attacks: forged signature, alg:none, HS256 key confusion, wrong iss/aud/nonce, email_verified:false, expired/stale iat", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_SECRET, allowed: [{ email: "owner@example.test" }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+
+    const runGoogleCallback = async (setup: (nonce: string) => void): Promise<string> => {
+      h.mock.googleCustomJwt = undefined;
+      h.mock.googleSigningKey = RSA_2048.privateKey;
+      h.mock.googleIdTokenHeader = undefined;
+      const client = h.makeClient();
+      const s = await (await h.startFlow(client, "google", { returnTo: "native", ip: `192.0.2.${Math.floor(Math.random() * 200) + 1}` })).res.json();
+      const u = new URL(s.authorizeUrl);
+      const nonce = u.searchParams.get("nonce")!;
+      h.mock.lastNonceSeen = nonce;
+      setup(nonce);
+      const cb = await h.req("GET", `/connect/sso/callback/google?code=c&state=${encodeURIComponent(u.searchParams.get("state")!)}`, {
+        headers: { "cf-connecting-ip": `192.0.2.${Math.floor(Math.random() * 200) + 1}` },
+      });
+      return cb.headers.get("location") ?? "";
+    };
+
+    // 1. Forged signature (signed with wrong RSA key)
+    const loc1 = await runGoogleCallback(() => {
+      h.mock.googleSigningKey = RSA_2048_ALT.privateKey;
+    });
+    expect(loc1).toContain("error=provider_error");
+
+    // 2. alg: "none"
+    const loc2 = await runGoogleCallback((nonce) => {
+      const hPart = Buffer.from(JSON.stringify({ alg: "none", kid: "g-kid-1" })).toString("base64url");
+      const pPart = Buffer.from(
+        JSON.stringify({ iss: "https://accounts.google.com", aud: GOOGLE_CLIENT_ID, sub: "1", email: "owner@example.test", email_verified: true, nonce, iat: Math.floor(h.getNow() / 1000), exp: Math.floor(h.getNow() / 1000) + 300 }),
+      ).toString("base64url");
+      h.mock.googleCustomJwt = `${hPart}.${pPart}.AAAA`;
+    });
+    expect(loc2).toContain("error=provider_error");
+
+    // 3. HS256 algorithm confusion using the RSA public key PEM as HMAC secret
+    const loc3 = await runGoogleCallback((nonce) => {
+      const pubPem = RSA_2048.publicKey.export({ type: "spki", format: "pem" });
+      h.mock.googleCustomJwt = signHs256Jwt(
+        pubPem,
+        { alg: "HS256", kid: "g-kid-1" },
+        { iss: "https://accounts.google.com", aud: GOOGLE_CLIENT_ID, sub: "1", email: "owner@example.test", email_verified: true, nonce, iat: Math.floor(h.getNow() / 1000), exp: Math.floor(h.getNow() / 1000) + 300 },
+      );
+    });
+    expect(loc3).toContain("error=provider_error");
+
+    // 4. Wrong iss
+    const loc4 = await runGoogleCallback((nonce) => {
+      h.mock.googleIdTokenClaims = () => ({
+        iss: "https://evil.example.test",
+        aud: GOOGLE_CLIENT_ID,
+        sub: "1",
+        email: "owner@example.test",
+        email_verified: true,
+        nonce,
+        iat: Math.floor(h.getNow() / 1000),
+        exp: Math.floor(h.getNow() / 1000) + 300,
+      });
+    });
+    expect(loc4).toContain("error=provider_error");
+
+    // 5. Wrong aud
+    const loc5 = await runGoogleCallback((nonce) => {
+      h.mock.googleIdTokenClaims = () => ({
+        iss: "https://accounts.google.com",
+        aud: "other-client.apps.googleusercontent.com",
+        sub: "1",
+        email: "owner@example.test",
+        email_verified: true,
+        nonce,
+        iat: Math.floor(h.getNow() / 1000),
+        exp: Math.floor(h.getNow() / 1000) + 300,
+      });
+    });
+    expect(loc5).toContain("error=provider_error");
+
+    // 6. Wrong nonce
+    const loc6 = await runGoogleCallback(() => {
+      h.mock.googleIdTokenClaims = () => ({
+        iss: "https://accounts.google.com",
+        aud: GOOGLE_CLIENT_ID,
+        sub: "1",
+        email: "owner@example.test",
+        email_verified: true,
+        nonce: "wrong-nonce-value",
+        iat: Math.floor(h.getNow() / 1000),
+        exp: Math.floor(h.getNow() / 1000) + 300,
+      });
+    });
+    expect(loc6).toContain("error=invalid_state");
+
+    // 7. email_verified: false (and string "true")
+    const loc7 = await runGoogleCallback((nonce) => {
+      h.mock.googleIdTokenClaims = () => ({
+        iss: "https://accounts.google.com",
+        aud: GOOGLE_CLIENT_ID,
+        sub: "1",
+        email: "owner@example.test",
+        email_verified: false,
+        nonce,
+        iat: Math.floor(h.getNow() / 1000),
+        exp: Math.floor(h.getNow() / 1000) + 300,
+      });
+    });
+    expect(loc7).toContain("error=access_denied");
+
+    const loc7b = await runGoogleCallback((nonce) => {
+      h.mock.googleIdTokenClaims = () => ({
+        iss: "https://accounts.google.com",
+        aud: GOOGLE_CLIENT_ID,
+        sub: "1",
+        email: "owner@example.test",
+        email_verified: "true",
+        nonce,
+        iat: Math.floor(h.getNow() / 1000),
+        exp: Math.floor(h.getNow() / 1000) + 300,
+      });
+    });
+    expect(loc7b).toContain("error=access_denied");
+
+    // 8. Expired JWT & stale iat (> 10 min old)
+    const loc8 = await runGoogleCallback((nonce) => {
+      h.mock.googleIdTokenClaims = () => ({
+        iss: "https://accounts.google.com",
+        aud: GOOGLE_CLIENT_ID,
+        sub: "1",
+        email: "owner@example.test",
+        email_verified: true,
+        nonce,
+        iat: Math.floor(h.getNow() / 1000) - 800,
+        exp: Math.floor(h.getNow() / 1000) - 120,
+      });
+    });
+    expect(loc8).toContain("error=provider_error");
+
+    const loc9 = await runGoogleCallback((nonce) => {
+      h.mock.googleIdTokenClaims = () => ({
+        iss: "https://accounts.google.com",
+        aud: GOOGLE_CLIENT_ID,
+        sub: "1",
+        email: "owner@example.test",
+        email_verified: true,
+        nonce,
+        iat: Math.floor(h.getNow() / 1000) - 700, // > 600s + 60s skew
+        exp: Math.floor(h.getNow() / 1000) + 300,
+      });
+    });
+    expect(loc9).toContain("error=provider_error");
+  });
+
+  test("JWKS hardening: rejects RSA < 2048 bits, caps body at 64 KB, and rate-limits unknown-kid refresh to 1/60s", async () => {
+    let now = Date.UTC(2026, 10, 29, 12, 0);
+    let fetches = 0;
+    let body = JSON.stringify({ keys: [jwkOf(RSA_1024_WEAK.publicKey, "weak-1024"), jwkOf(RSA_2048.publicKey, "good-2048")] });
+    const jwks = new JwksCache({
+      now: () => now,
+      fetch: (async () => {
+        fetches++;
+        return new Response(body, { status: 200, headers: { "content-type": "application/json", "cache-control": "max-age=3600" } });
+      }) as unknown as typeof fetch,
+    });
+
+    // Weak 1024-bit RSA key is filtered out -> unknown_kid
+    const weakJwt = signRs256Jwt(RSA_1024_WEAK.privateKey, { alg: "RS256", kid: "weak-1024" }, { exp: Math.floor(now / 1000) + 300 });
+    await expect(jwks.verifyRs256Jwt(weakJwt, { providerKey: "google", jwksUrl: "https://jwks.example.test/certs" })).rejects.toBeInstanceOf(JwtVerifyError);
+    expect(fetches).toBe(2); // initial + 1 forced refresh
+
+    // Rapid kid-fuzzing within 60s triggers ZERO additional outbound fetches!
+    for (let i = 0; i < 10; i++) {
+      const fuzzJwt = signRs256Jwt(RSA_2048.privateKey, { alg: "RS256", kid: `fuzz-${i}` }, { exp: Math.floor(now / 1000) + 300 });
+      await expect(jwks.verifyRs256Jwt(fuzzJwt, { providerKey: "google", jwksUrl: "https://jwks.example.test/certs" })).rejects.toThrow("signing key not found");
+    }
+    expect(fetches).toBe(2);
+
+    // After 61s, forced refresh is allowed once again (key rotation works!)
+    now += 61_000;
+    body = JSON.stringify({ keys: [jwkOf(RSA_2048_ALT.publicKey, "rotated-kid")] });
+    const rotatedJwt = signRs256Jwt(RSA_2048_ALT.privateKey, { alg: "RS256", kid: "rotated-kid" }, { exp: Math.floor(now / 1000) + 300 });
+    const ok = await jwks.verifyRs256Jwt(rotatedJwt, { providerKey: "google", jwksUrl: "https://jwks.example.test/certs" });
+    expect(ok.header.kid).toBe("rotated-kid");
+    expect(fetches).toBe(3);
+
+    // Oversized (> 64 KB) JWKS body rejected
+    jwks.clear();
+    body = JSON.stringify({ keys: [], pad: "x".repeat(70 * 1024) });
+    const anyJwt = signRs256Jwt(RSA_2048.privateKey, { alg: "RS256", kid: "good-2048" }, { exp: Math.floor(now / 1000) + 300 });
+    await expect(jwks.verifyRs256Jwt(anyJwt, { providerKey: "google", jwksUrl: "https://jwks.example.test/certs" })).rejects.toThrow("too large");
+  });
+
+  test("callback hijacking (stolen ticket), Login CSRF, replay of start/finish, clock skew, already-enrolled, and TOCTOU policy change", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_SECRET, allowed: [{ email: "owner@example.test" }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+
+    // 1. Stolen ticket without victim's device key / clientVerifier fails AND burns tx atomically
+    const victim = h.makeClient();
+    const attacker = h.makeClient();
+    const s1 = await (await h.startFlow(victim, "google", { returnTo: "native" })).res.json();
+    const u1 = new URL(s1.authorizeUrl);
+    h.mock.lastNonceSeen = u1.searchParams.get("nonce")!;
+    const cb1 = await h.req("GET", `/connect/sso/callback/google?code=c1&state=${encodeURIComponent(u1.searchParams.get("state")!)}`);
+    const ticket1 = new URL(cb1.headers.get("location")!).searchParams.get("ticket")!;
+
+    // Attacker tries to claim victim's ticket with attacker's key
+    const hijackRes = await h.finishFlow(attacker, { tx: s1.tx, ticket: ticket1 });
+    expect(hijackRes.res.status).toBe(401);
+    expect(h.store.device(attacker.id)).toBeNull();
+    // Even if victim tries afterwards, tx was atomically burned on first finish attempt!
+    const afterHijack = await h.finishFlow(victim, { tx: s1.tx, ticket: ticket1 });
+    expect(afterHijack.res.status).toBe(401);
+
+    // 2. Stolen ticket + victim device id, wrong clientVerifier (e.g. Login CSRF / wrong signature)
+    const s2 = await (await h.startFlow(victim, "google", { returnTo: "web" })).res.json();
+    const u2 = new URL(s2.authorizeUrl);
+    h.mock.lastNonceSeen = u2.searchParams.get("nonce")!;
+    const cb2 = await h.req("GET", `/connect/sso/callback/google?code=c2&state=${encodeURIComponent(u2.searchParams.get("state")!)}`);
+    const ticket2 = cb2.headers.get("location")!.split("#sso=")[1]!.split(".")[1]!;
+    const wrongVerifier = await h.finishFlow(victim, { tx: s2.tx, ticket: ticket2, clientVerifier: b64u(randomBytes(32)) });
+    expect(wrongVerifier.res.status).toBe(401);
+
+    // 3. Replay of start body rejected (401)
+    const cReplay = h.makeClient();
+    const { res: rStart1, fields: fReplay, sig: sigReplay } = await h.startFlow(cReplay, "google", { returnTo: "web" });
+    expect(rStart1.status).toBe(200);
+    const rStart2 = await h.req("POST", "/connect/sso/start", { body: { ...fReplay, sig: sigReplay } });
+    expect(rStart2.status).toBe(401);
+
+    // 4. Clock skew > 60s returns 401 with Date header
+    const cSkew = h.makeClient();
+    const { res: skewStart } = await h.startFlow(cSkew, "google", { ts: h.getNow() - 120_000 });
+    expect(skewStart.status).toBe(401);
+    expect(skewStart.headers.get("date")).not.toBeNull();
+
+    // 5. Already-enrolled device rejected (409)
+    const enrolledClient = h.makeClient();
+    enrollDevice(h.store, h.identity, { device: enrolledClient.id, name: "Already", kind: "client", scopes: CLIENT_DEFAULT_SCOPES });
+    const { res: dupStart } = await h.startFlow(enrolledClient, "google");
+    expect(dupStart.status).toBe(409);
+
+    // 6. TOCTOU: policy disabled mid-flow (via removeSsoProvider) rejects finish!
+    const cToctou = h.makeClient();
+    const sT = await (await h.startFlow(cToctou, "google", { returnTo: "native" })).res.json();
+    const uT = new URL(sT.authorizeUrl);
+    h.mock.lastNonceSeen = uT.searchParams.get("nonce")!;
+    const cbT = await h.req("GET", `/connect/sso/callback/google?code=cT&state=${encodeURIComponent(uT.searchParams.get("state")!)}`);
+    const ticketT = new URL(cbT.headers.get("location")!).searchParams.get("ticket")!;
+    // Owner disables Google SSO mid-flow
+    h.sso.removeProvider("google", CLIENT_DEFAULT_SCOPES, { trust: "owner" });
+    const finAfterDisable = await h.finishFlow(cToctou, { tx: sT.tx, ticket: ticketT });
+    expect(finAfterDisable.res.status).toBe(401); // purged on remove!
+
+    // 7. TOCTOU cross-node: policyDigest changes in ledger WITHOUT local purge (e.g. synced from peer node)
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_SECRET, allowed: [{ email: "owner@example.test" }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const cSync = h.makeClient();
+    const sSync = await (await h.startFlow(cSync, "google", { returnTo: "native", ip: "192.0.2.50" })).res.json();
+    const uSync = new URL(sSync.authorizeUrl);
+    h.mock.lastNonceSeen = uSync.searchParams.get("nonce")!;
+    const cbSync = await h.req("GET", `/connect/sso/callback/google?code=cS&state=${encodeURIComponent(uSync.searchParams.get("state")!)}`, {
+      headers: { "cf-connecting-ip": "192.0.2.50" },
+    });
+    const ticketSync = new URL(cbSync.headers.get("location")!).searchParams.get("ticket")!;
+    // Simulate a synced policy change (owner removed email on peer node) directly in vault + store
+    const updatedPolicy = ssoPolicyFromInput(
+      SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, allowed: [{ email: "other@example.test" }] }),
+    );
+    writeSsoVaultRecord(h.vault, { policy: updatedPolicy, clientSecret: GOOGLE_SECRET });
+    h.store.emit(
+      h.identity,
+      "sso.set",
+      { provider: "google", enabled: true, scopes: CLIENT_DEFAULT_SCOPES, policyDigest: sha256B64u("changed"), secret: ssoSecretName("google") },
+      { trust: "owner" },
+    );
+    const finSync = await h.finishFlow(cSync, { tx: sSync.tx, ticket: ticketSync, ip: "192.0.2.50" });
+    expect(finSync.res.status).toBe(403);
+    expect(h.store.device(cSync.id)).toBeNull();
+
+    // 8. Log redaction assertion: ZERO emails, secrets, tokens, or tickets in logs
+    const joinedLogs = h.logs.join("\n");
+    expect(joinedLogs).not.toContain("owner@example.test");
+    expect(joinedLogs).not.toContain(GOOGLE_SECRET);
+    expect(joinedLogs).not.toContain(ticket1);
+    expect(joinedLogs).not.toContain(ticket2);
+    expect(joinedLogs).not.toContain("FAKE-google-access-token");
+  });
+
+  test("rate limits return 429 + Retry-After and SSO_MAX_PENDING caps memory", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "cloudflare", teamDomain: CF_TEAM, aud: [CF_AUD], allowedEmails: ["owner@example.test"] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+
+    // Per-IP start limit is 10/min
+    for (let i = 0; i < 10; i++) {
+      const { res } = await h.startFlow(h.makeClient(), "cloudflare", { ip: "192.0.2.10" });
+      expect(res.status).toBe(200);
+    }
+    const eleventh = await h.startFlow(h.makeClient(), "cloudflare", { ip: "192.0.2.10" });
+    expect(eleventh.res.status).toBe(429);
+    expect(Number(eleventh.res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+
+    // Global start limit is 30/min across distinct IPs
+    for (let i = 0; i < 20; i++) {
+      const { res } = await h.startFlow(h.makeClient(), "cloudflare", { ip: `192.0.2.${20 + i}` });
+      expect(res.status).toBe(200);
+    }
+    const thirtyFirst = await h.startFlow(h.makeClient(), "cloudflare", { ip: "192.0.2.99" });
+    expect(thirtyFirst.res.status).toBe(429);
+
+    // Advance 65 seconds -> rate window resets, fill up to SSO_MAX_PENDING = 64 (30 + 30 + 4)
+    h.advance(65_000);
+    for (let i = 0; i < 30; i++) {
+      expect((await h.startFlow(h.makeClient(), "cloudflare", { ip: `198.51.100.${i + 1}` })).res.status).toBe(200);
+    }
+    h.advance(65_000);
+    for (let i = 0; i < SSO_MAX_PENDING - 60; i++) {
+      expect((await h.startFlow(h.makeClient(), "cloudflare", { ip: `203.0.113.${i + 1}` })).res.status).toBe(200);
+    }
+    // 65th pending tx (within 5 min TTL) hits SSO_MAX_PENDING cap -> 429 Retry-After!
+    const overflow = await h.startFlow(h.makeClient(), "cloudflare", { ip: "203.0.113.200" });
+    expect(overflow.res.status).toBe(429);
+    expect(overflow.res.headers.get("retry-after")).toBe("30");
+  });
+});
+
+describe("Easy Connect: live daemon HTTP server integration (/api/connect/* auth wall + /connect/* flow)", () => {
+  test("enforces /api/* auth wall, persists publicOrigin, enrolls via proxied listener, and serves signed v2 whoami", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "invincible-sso-daemon-"));
+    const port = freePort();
+    const proxyPort = freePort();
+    const proxyOrigin = `http://127.0.0.1:${proxyPort}`;
+    const caps: Capabilities = {
+      os: "linux",
+      arch: "x64",
+      hostname: "sso-test",
+      cores: 4,
+      cpu: "test",
+      memoryGb: 8,
+      hasBattery: false,
+      gpu: [],
+      docker: false,
+      vm: { kvm: false, tools: [] },
+      tools: [],
+      localModels: [],
+      tailscale: null,
+    };
+
+    let nonceSeen = "";
+    const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === "https://mock-google.example.test/certs") {
+        return Response.json({ keys: [jwkOf(RSA_2048.publicKey, "g-kid-1")] });
+      }
+      if (url === "https://mock-google.example.test/token") {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const idToken = signRs256Jwt(
+          RSA_2048.privateKey,
+          { alg: "RS256", kid: "g-kid-1", typ: "JWT" },
+          {
+            iss: "https://accounts.google.com",
+            aud: GOOGLE_CLIENT_ID,
+            sub: "100000000000000000077",
+            email: "owner@example.test",
+            email_verified: true,
+            nonce: nonceSeen,
+            iat: nowSec - 2,
+            exp: nowSec + 300,
+          },
+        );
+        return Response.json({ access_token: "FAKE-tok", id_token: idToken });
+      }
+      return fetch(input, init);
+    }) as typeof fetch;
+
+    const home = new Home(join(dir, "node"));
+    const { identity } = await home.createIdentity("file");
+    const store = new LedgerStore(home.ledgerPath);
+    const fleet = foundFleet(store, identity, { fleetName: "homelab", nodeName: "alpha" });
+    store.close();
+    home.writeConfig({ v: 1, name: "alpha", fleet, port, keystore: "file", advertise: "127.0.0.1" });
+
+    const daemon = await startDaemon(home, {
+      proxyPort,
+      capabilities: caps,
+      backups: false,
+      defaultHeartbeat: false,
+      archiveIntervalMs: false,
+      lookIntervalMs: false,
+      ciWatchMs: false,
+      wakeWatchMs: false,
+      pullWatchMs: false,
+      fetch: mockFetch,
+      ssoEndpoints: {
+        googleAuthorize: "https://mock-google.example.test/auth",
+        googleToken: "https://mock-google.example.test/token",
+        googleJwks: "https://mock-google.example.test/certs",
+      },
+      log: () => {},
+    });
+
+    try {
+      const adminToken = home.adminToken();
+      const loopback = `http://127.0.0.1:${port}`;
+
+      // 1. /api/connect/* requires auth (zero exceptions on /api/*)
+      expect((await fetch(`${proxyOrigin}/api/connect/sso`)).status).toBe(401);
+      expect((await fetch(`${proxyOrigin}/api/connect/info`)).status).toBe(401);
+
+      // Admin token rejected on proxied listener (loopback only!)
+      expect((await fetch(`${proxyOrigin}/api/connect/sso`, { headers: { authorization: `Bearer ${adminToken}` } })).status).toBe(401);
+
+      // Arm token rejected (403) even on loopback
+      const mintRes = await fetch(`${loopback}/api/arms`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ label: "bot-arm", scopes: ["mind:read"] }),
+      });
+      expect(mintRes.status).toBe(200);
+      const { token: armToken } = (await mintRes.json()) as { token: string };
+      expect((await fetch(`${loopback}/api/connect/sso`, { headers: { authorization: `Bearer ${armToken}` } })).status).toBe(403);
+
+      // Peer full node (holds fleet:admin!) is ALSO rejected (403) because Easy Connect is ownerOnly!
+      const peerNode = newNodeIdentity();
+      enrollDevice(daemon.store, identity, { device: peerNode.id, name: "peer-node", kind: "node", box: b64u(peerNode.boxPublic) });
+      const peerHeaders = await signRequest(peerNode.id, peerNode.sign, "GET", "/api/connect/sso", new Uint8Array(), Date.now(), identity.id);
+      expect((await fetch(`${proxyOrigin}/api/connect/sso`, { headers: peerHeaders })).status).toBe(403);
+
+      // 2. Owner sets node-local publicOrigin and configures Google SSO
+      const setOrig = await fetch(`${loopback}/api/connect/origin`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ origin: proxyOrigin }),
+      });
+      expect(setOrig.status).toBe(200);
+      expect(home.readConfig().publicOrigin).toBe(proxyOrigin);
+
+      const setSso = await fetch(`${loopback}/api/connect/sso`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "google",
+          enabled: true,
+          clientId: GOOGLE_CLIENT_ID,
+          clientSecret: GOOGLE_SECRET,
+          allowed: [{ email: "owner@example.test" }],
+        }),
+      });
+      expect(setSso.status).toBe(200);
+
+      // 3. Unauthenticated client connects over proxied listener
+      const methodsRes = await fetch(`${proxyOrigin}/connect/methods`);
+      expect(methodsRes.status).toBe(200);
+      expect(await methodsRes.json()).toEqual({ v: 1, pair: true, google: true, cloudflare: false, github: false, cloudflareHint: false });
+
+      const secret = newClientSecret();
+      const client = clientIdentity(secret);
+      const clientVerifier = b64u(randomBytes(32));
+      const c1 = nodeChallenge();
+      const startFields = {
+        provider: "google" as const,
+        device: client.id,
+        name: "Live Client",
+        returnTo: "web" as const,
+        clientCommitment: sha256B64u(clientVerifier),
+        challenge: c1,
+        ts: Date.now(),
+      };
+      const startRes = await fetch(`${proxyOrigin}/connect/sso/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...startFields, sig: b64u(signP256(secret, ssoStartSigningInput(startFields))) }),
+      });
+      expect(startRes.status).toBe(200);
+      const started = (await startRes.json()) as { tx: string; authorizeUrl: string; node: string; proof: string };
+      expect(verifyNodeProof(started.node, c1, started.proof)).toBe(true);
+
+      const authUrl = new URL(started.authorizeUrl);
+      nonceSeen = authUrl.searchParams.get("nonce")!;
+      const cbRes = await fetch(
+        `${proxyOrigin}/connect/sso/callback/google?code=live-code&state=${encodeURIComponent(authUrl.searchParams.get("state")!)}`,
+        { redirect: "manual" },
+      );
+      expect(cbRes.status).toBe(302);
+      const ticket = cbRes.headers.get("location")!.split("#sso=")[1]!.split(".")[1]!;
+
+      const c2 = nodeChallenge();
+      const finTs = Date.now();
+      const finSig = b64u(
+        signP256(
+          secret,
+          ssoFinishSigningInput({ tx: started.tx, ticketHash: sha256B64u(ticket), device: client.id, node: started.node, challenge: c2, ts: finTs }),
+        ),
+      );
+      const finRes = await fetch(`${proxyOrigin}/connect/sso/finish`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ tx: started.tx, ticket, device: client.id, clientVerifier, challenge: c2, ts: finTs, sig: finSig }),
+      });
+      expect(finRes.status).toBe(200);
+      const finished = (await finRes.json()) as { enrolled: boolean; node: string; proof: string };
+      expect(finished.enrolled).toBe(true);
+      expect(verifyNodeProof(finished.node, c2, finished.proof)).toBe(true);
+
+      // 4. Enrolled client immediately makes a signed invincible-req/v2 call to GET /api/whoami!
+      const c3 = nodeChallenge();
+      const whoPath = `/api/whoami?challenge=${encodeURIComponent(c3)}`;
+      const reqHeaders = await signRequest(client.id, client.sign, "GET", whoPath, new Uint8Array(), Date.now(), started.node);
+      const whoRes = await fetch(`${proxyOrigin}${whoPath}`, { headers: reqHeaders });
+      expect(whoRes.status).toBe(200);
+      const who = (await whoRes.json()) as { device: string; kind: string; node: string; proof: string; scopes: string[] };
+      expect(who.device).toBe(client.id);
+      expect(who.kind).toBe("client");
+      expect(who.scopes).not.toContain("gateway:mint");
+      expect(verifyNodeProof(who.node, c3, who.proof)).toBe(true);
+    } finally {
+      await daemon.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

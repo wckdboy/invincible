@@ -221,6 +221,7 @@ import { randomBytes } from "node:crypto";
 import type { LoopDraft, LoopDrafts } from "./loop-drafts.ts";
 import type { ConnectorRequest, ConnectorRequests } from "./connector-requests.ts";
 import { SignInError, SignIns } from "./sign-ins.ts";
+import { type OriginInfo, type SsoEndpoints, SsoError, type SsoLocalStore, SsoService } from "./sso.ts";
 import { type Candidate, Dispatched, fleetCandidates, place, sandboxHost, type SandboxNeeds, sandboxRefusals } from "./placement.ts";
 import type { DoctorOptions, DoctorRun } from "./doctor-facts.ts";
 import { NotifyError, type NotifyService } from "./notify.ts";
@@ -335,6 +336,16 @@ export interface AppContext {
   fetch?: typeof fetch;
   /** Where Google's and Microsoft's sign-ins are reached (tests: a stand-in). */
   oauthEndpoints?: Partial<OAuthEndpoints>;
+  /** Easy Connect SSO node-local observed Google sub store (local.db, never replicated). */
+  ssoLocal?: SsoLocalStore | null;
+  /** This node's canonical HTTPS origin for Easy Connect SSO callbacks & Quick Connect QR (never HTTP Host). */
+  getPublicOrigin?: () => Promise<OriginInfo> | OriginInfo;
+  /** Persist or clear node-local publicOrigin in config.json. */
+  setPublicOrigin?: (origin: string | null) => Promise<OriginInfo> | OriginInfo;
+  /** Where Google/GitHub/Cloudflare SSO endpoints are reached (tests: mock IdPs). */
+  ssoEndpoints?: Partial<SsoEndpoints>;
+  /** Clock override for Easy Connect SSO (tests: skew, TTL, rate-limit determinism). */
+  ssoNow?: () => number;
   /** Aborted when the node stops: what would otherwise hold it up (a doctor's full check under way) ends. */
   shutdown?: AbortSignal;
   /** How often the chats' pull requests are read again (chat-pulls.ts; false: never, for tests). Only with `shutdown`. */
@@ -376,7 +387,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...SECURITY_HEADERS } });
 
 const statusOf = (error: unknown): number =>
-  error instanceof HttpError || error instanceof SandboxError || error instanceof PairingError || error instanceof TeamError ? error.status : 500;
+  error instanceof HttpError || error instanceof SandboxError || error instanceof PairingError || error instanceof TeamError || error instanceof SsoError ? error.status : 500;
 
 /**
  * For work that may outlast every idle timer between here and the caller (Bun's
@@ -1531,6 +1542,33 @@ export function createApp(ctx: AppContext) {
       on: draft.on ? (ctx.store.activeDevice(draft.on)?.name ?? draft.on) : null,
       replaces: loopRecords(ctx.store).some((l) => l.name === draft.name),
     };
+  }
+
+  // Easy Connect SSO enrollment engine (sso.ts): 3-step PoP handshake, RS256 JWKS, client-only enrollment.
+  const sso = new SsoService({
+    identity: ctx.identity,
+    nodeName: ctx.nodeName,
+    store: ctx.store,
+    vault: ctx.vault,
+    local: ctx.ssoLocal ?? null,
+    getOrigin: ctx.getPublicOrigin ?? (() => ({ origin: null, source: null })),
+    ...(ctx.setPublicOrigin ? { setOrigin: ctx.setPublicOrigin } : {}),
+    ...(ctx.fetch ? { fetch: ctx.fetch } : {}),
+    ...(ctx.ssoEndpoints ? { endpoints: ctx.ssoEndpoints } : {}),
+    ...(ctx.ssoNow ? { now: ctx.ssoNow } : {}),
+    log: ctx.log,
+    onEnrolled: () => {
+      liveChanges.poke();
+      void ctx.notify.tick();
+    },
+  });
+  async function ssoErrors<T>(work: () => T | Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof SsoError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
   }
 
   // Signing in to a connector as you (sign-ins.ts): its app, its consent page or code, Google's return.
@@ -5641,23 +5679,29 @@ export function createApp(ctx: AppContext) {
       ownerOfNotify(p);
       return notifyErrors(() => ctx.notify.test(notifyTarget(input.device, p) ?? undefined));
     },
-    ssoConfig: () => {
-      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    ssoConfig: (_input, p) => {
+      yoursAlone(p, "Easy Connect is yours alone");
+      return ssoErrors(() => sso.getConfig());
     },
-    setSsoProvider: () => {
-      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    setSsoProvider: (input, p) => {
+      yoursAlone(p, "Easy Connect is yours alone");
+      return ssoErrors(() => sso.setProvider(input, p.scopes, yourWord(p)));
     },
-    removeSsoProvider: () => {
-      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    removeSsoProvider: (input, p) => {
+      yoursAlone(p, "Easy Connect is yours alone");
+      return ssoErrors(() => sso.removeProvider(input.provider, p.scopes, yourWord(p)));
     },
-    resolveGithubUser: () => {
-      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    resolveGithubUser: (input, p) => {
+      yoursAlone(p, "Easy Connect is yours alone");
+      return ssoErrors(() => sso.resolveGithubUser(input.username));
     },
-    connectInfo: () => {
-      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    connectInfo: (_input, p) => {
+      yoursAlone(p, "Easy Connect is yours alone");
+      return ssoErrors(() => sso.getConnectInfo());
     },
-    setPublicOrigin: () => {
-      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    setPublicOrigin: (input, p) => {
+      yoursAlone(p, "Easy Connect is yours alone");
+      return ssoErrors(() => sso.setPublicOrigin(input.origin));
     },
   };
   routesExist();
@@ -5792,6 +5836,11 @@ export function createApp(ctx: AppContext) {
       const input = StatusInput.parse(await req.json());
       return json(ctx.pairing.status(input.invite, input.device, input.proof));
     }
+    if (path.startsWith("/connect/")) {
+      const ssoResponse = await sso.handleRequest(req, path);
+      if (ssoResponse) return ssoResponse;
+      throw new HttpError(404, "not found");
+    }
 
     const body = req.method === "GET" ? new Uint8Array() : new Uint8Array(await req.arrayBuffer());
     const pathAndQuery = `${path}${url.search}`;
@@ -5837,6 +5886,7 @@ export function createApp(ctx: AppContext) {
       return await handle(req, listener);
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
+      if (error instanceof SsoError) return new Response(JSON.stringify({ error: error.message }), { status: error.status, headers: { "content-type": "application/json", ...SECURITY_HEADERS, "cache-control": "no-store", ...error.headers } });
       if (error instanceof PairingError) return json({ error: error.message }, error.status);
       if (error instanceof SandboxError) return json({ error: error.message }, error.status);
       if (error instanceof TeamError) return json({ error: error.message }, error.status);

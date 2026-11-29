@@ -1,0 +1,1357 @@
+import type { Database } from "bun:sqlite";
+import {
+  b64u,
+  buildConnectUrl,
+  CLOUDFLARE_ACCESS_PATH,
+  CLOUDFLARE_BYPASS_PATHS,
+  CloudflareVerifyInput,
+  type ConnectInfoResponse,
+  type ConnectMethodsResponse,
+  equalBytes,
+  fitLedger,
+  MAX_REQUEST_SKEW_MS,
+  type NodeIdentity,
+  nodeProofInput,
+  NonceCache,
+  type Prov,
+  randomBytes,
+  type ReturnTarget,
+  type Scope,
+  sha256B64u,
+  shortId,
+  SSO_DEFAULT_SCOPES,
+  SSO_MAX_PENDING,
+  SSO_PROVIDERS,
+  SSO_TICKET_TTL_MS,
+  SSO_TX_TTL_MS,
+  type SsoCallbackErrorCode,
+  type SsoConfigResponse,
+  SsoFinishInput,
+  type SsoFinishResponse,
+  ssoPolicyDigest,
+  ssoPolicyFromInput,
+  type SsoProvider,
+  ssoSecretName,
+  type SsoSetInput,
+  SsoStartInput,
+  type SsoStartResponse,
+  TxId,
+  utf8,
+  verifySsoFinishSignature,
+  verifySsoStartSignature,
+} from "@invincible/core";
+import {
+  deleteSsoVaultRecord,
+  enrollDevice,
+  type LedgerStore,
+  readVerifiedSsoConfig,
+  type Vault,
+  writeSsoVaultRecord,
+} from "@invincible/ledger";
+import { PRIMARY_NAME } from "@invincible/models";
+import { JwksCache, JwtVerifyError, readBoundedText } from "./jwks.ts";
+
+/*
+ * Easy Connect SSO engine:
+ *   - 3-step callback-hijack & Login-CSRF resistant enrollment handshake (start -> IdP callback -> finish)
+ *   - Hardened verifiers for Google OIDC (RS256 + PKCE + nonce + email_verified + optional sub pin),
+ *     Cloudflare Access (RS256 + iss + aud + type==="app" + allowlist; rejects service_token), and
+ *     GitHub OAuth (PKCE + api.github.com/user immutable numeric id + type==="User").
+ *   - Enrolls exclusively `kind: "client"` devices (never full nodes, never `gateway:mint`).
+ *   - Zero tokens, codes, tickets, or raw emails ever logged or persisted in the replicated ledger.
+ */
+
+export const CONNECT_HEADERS: Record<string, string> = {
+  "cache-control": "no-store",
+  "referrer-policy": "no-referrer",
+  "x-frame-options": "DENY",
+  "x-content-type-options": "nosniff",
+};
+
+const CONNECT_HTML_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+const MAX_CONNECT_BODY_BYTES = 16 * 1024;
+const MAX_UPSTREAM_BODY_BYTES = 64 * 1024;
+const UPSTREAM_TIMEOUT_MS = 10_000;
+const GOOGLE_MAX_IAT_AGE_SEC = 600; // 10 minutes
+const RATE_WINDOW_MS = 60_000;
+const MAX_RATE_IPS = 4096;
+
+const RATE_LIMITS = {
+  methods: { ip: 30, global: 120 },
+  start: { ip: 10, global: 30 },
+  callback: { ip: 20, global: 60 },
+  finish: { ip: 15, global: 45 },
+} as const;
+type RateBucket = keyof typeof RATE_LIMITS;
+
+export interface SsoEndpoints {
+  googleAuthorize: string;
+  googleToken: string;
+  googleJwks: string;
+  githubAuthorize: string;
+  githubToken: string;
+  githubApi: string;
+  /** Override Cloudflare certs origin in tests (issuer check ALWAYS enforces https://<team>.cloudflareaccess.com). */
+  cloudflareOrigin?: (teamDomain: string) => string;
+}
+
+const DEFAULT_ENDPOINTS: SsoEndpoints = {
+  googleAuthorize: "https://accounts.google.com/o/oauth2/v2/auth",
+  googleToken: "https://oauth2.googleapis.com/token",
+  googleJwks: "https://www.googleapis.com/oauth2/v3/certs",
+  githubAuthorize: "https://github.com/login/oauth/authorize",
+  githubToken: "https://github.com/login/oauth/access_token",
+  githubApi: "https://api.github.com",
+};
+
+export interface OriginInfo {
+  origin: string | null;
+  source: "config" | "env" | "tailscale" | null;
+}
+
+export class SsoError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly headers: Record<string, string> = {},
+  ) {
+    super(message);
+  }
+}
+
+/** Node-local storage for observed Google OIDC `sub` claims (kept in local.db, never replicated). */
+export class SsoLocalStore {
+  constructor(private readonly db: Database) {
+    db.exec("CREATE TABLE IF NOT EXISTS sso_observed_subs (email TEXT PRIMARY KEY, sub TEXT NOT NULL, observed_at INTEGER NOT NULL)");
+  }
+
+  recordObservedSub(email: string, sub: string, now = Date.now()): void {
+    this.db
+      .query(
+        "INSERT INTO sso_observed_subs (email, sub, observed_at) VALUES (?, ?, ?) ON CONFLICT (email) DO UPDATE SET sub = excluded.sub, observed_at = excluded.observed_at",
+      )
+      .run(email.trim().toLowerCase(), sub, now);
+  }
+
+  observedSub(email: string): string | null {
+    return (
+      this.db
+        .query<{ sub: string }, [string]>("SELECT sub FROM sso_observed_subs WHERE email = ?")
+        .get(email.trim().toLowerCase())?.sub ?? null
+    );
+  }
+
+  clearObservedSubs(): void {
+    this.db.exec("DELETE FROM sso_observed_subs");
+  }
+}
+
+interface SsoTx {
+  tx: string;
+  provider: SsoProvider;
+  device: string;
+  name: string;
+  returnTo: ReturnTarget;
+  loopbackPort?: number;
+  clientCommitment: string;
+  policyDigest: string;
+  createdAt: number;
+  expiresAt: number;
+  oauthState?: string;
+  pkceVerifier?: string;
+  oidcNonce?: string;
+  redirectUri?: string;
+  state: "pending" | "verifying" | "verified";
+  ticketHash?: string;
+  ticketExpiresAt?: number;
+  subjectHash?: string;
+}
+
+class SlidingWindowLimiter {
+  private readonly globalHits: Record<RateBucket, number[]> = {
+    methods: [],
+    start: [],
+    callback: [],
+    finish: [],
+  };
+  private readonly ipHits: Record<RateBucket, Map<string, number[]>> = {
+    methods: new Map(),
+    start: new Map(),
+    callback: new Map(),
+    finish: new Map(),
+  };
+
+  check(bucket: RateBucket, ip: string, now: number): { allowed: true } | { allowed: false; retryAfterSec: number } {
+    const limits = RATE_LIMITS[bucket];
+    const cutoff = now - RATE_WINDOW_MS;
+
+    const g = this.globalHits[bucket];
+    while (g.length > 0 && g[0]! <= cutoff) g.shift();
+    if (g.length >= limits.global) {
+      const retryAfterSec = Math.max(1, Math.ceil((g[0]! + RATE_WINDOW_MS - now) / 1000));
+      return { allowed: false, retryAfterSec };
+    }
+
+    const byIp = this.ipHits[bucket];
+    let list = byIp.get(ip);
+    if (list) {
+      while (list.length > 0 && list[0]! <= cutoff) list.shift();
+      if (list.length === 0) byIp.delete(ip);
+    }
+    if (list && list.length >= limits.ip) {
+      const retryAfterSec = Math.max(1, Math.ceil((list[0]! + RATE_WINDOW_MS - now) / 1000));
+      return { allowed: false, retryAfterSec };
+    }
+
+    if (byIp.size >= MAX_RATE_IPS && !byIp.has(ip)) {
+      for (const [key, stamps] of byIp) {
+        while (stamps.length > 0 && stamps[0]! <= cutoff) stamps.shift();
+        if (stamps.length === 0) byIp.delete(key);
+        if (byIp.size < MAX_RATE_IPS) break;
+      }
+      if (byIp.size >= MAX_RATE_IPS) {
+        const oldestKey = byIp.keys().next().value;
+        if (oldestKey !== undefined) byIp.delete(oldestKey);
+      }
+    }
+
+    if (!list) {
+      list = [];
+      byIp.set(ip, list);
+    }
+    list.push(now);
+    g.push(now);
+    return { allowed: true };
+  }
+}
+
+export interface SsoServiceOptions {
+  identity: NodeIdentity;
+  nodeName: string;
+  store: LedgerStore;
+  vault: Vault;
+  local?: SsoLocalStore | null;
+  getOrigin: () => Promise<OriginInfo> | OriginInfo;
+  setOrigin?: (origin: string | null) => Promise<OriginInfo> | OriginInfo;
+  fetch?: typeof fetch;
+  endpoints?: Partial<SsoEndpoints>;
+  now?: () => number;
+  log: (message: string) => void;
+  onEnrolled?: () => void;
+}
+
+const PROVIDER_TITLES: Record<SsoProvider, string> = {
+  google: "Google",
+  cloudflare: "Cloudflare Access",
+  github: "GitHub",
+};
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function connectJson(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", ...CONNECT_HEADERS, ...extraHeaders },
+  });
+}
+
+function connectHtml(title: string, bodyHtml: string, status = 200): Response {
+  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)} — Invincible</title><style>body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;margin:0;padding:40px 20px;color:#0a0a0b;background:#fafafa}@media(prefers-color-scheme:dark){body{color:#ededef;background:#09090b}}main{max-width:440px;margin:0 auto}h1{font-size:20px;font-weight:600;margin:0 0 8px}p{margin:0 0 16px;color:#52525b}@media(prefers-color-scheme:dark){p{color:#a1a1aa}}pre{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;padding:12px 14px;border:1px solid #e4e4e7;border-radius:8px;background:#fff;word-break:break-all;user-select:all;margin:0 0 16px}@media(prefers-color-scheme:dark){pre{border-color:#27272a;background:#111113}}.hint{font-size:13px}</style><main><h1>${escapeHtml(title)}</h1>${bodyHtml}</main>`;
+  return new Response(html, {
+    status,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": CONNECT_HTML_CSP,
+      ...CONNECT_HEADERS,
+    },
+  });
+}
+
+function connectRedirect(location: string): Response {
+  return new Response(null, {
+    status: 302,
+    headers: { location, ...CONNECT_HEADERS },
+  });
+}
+
+function clientIpOf(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip")?.trim();
+  if (cf && cf.length <= 64) return cf;
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) {
+    const first = xff.split(",")[0]?.trim();
+    if (first && first.length <= 64) return first;
+  }
+  return "direct";
+}
+
+function readCookie(cookieHeader: string | null, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      const v = part.slice(idx + 1).trim();
+      return v.length > 0 ? v : null;
+    }
+  }
+  return null;
+}
+
+function extractCloudflareJwt(req: Request): string | null {
+  // Always prefer the header injected by Cloudflare Edge; fall back to cookie only when header is absent.
+  // Never trust Cf-Access-Authenticated-User-Email directly.
+  const header = req.headers.get("cf-access-jwt-assertion")?.trim();
+  if (header) return header;
+  return readCookie(req.headers.get("cookie"), "CF_Authorization");
+}
+
+function constantEqual(a: string, b: string): boolean {
+  return equalBytes(utf8(a), utf8(b));
+}
+
+export class SsoService {
+  private readonly txs = new Map<string, SsoTx>();
+  private readonly limiter = new SlidingWindowLimiter();
+  private readonly startNonces: NonceCache;
+  private readonly jwks: JwksCache;
+  private readonly endpoints: SsoEndpoints;
+  private readonly doFetch: typeof fetch;
+  private readonly now: () => number;
+
+  constructor(private readonly opts: SsoServiceOptions) {
+    this.doFetch = opts.fetch ?? fetch;
+    this.now = opts.now ?? Date.now;
+    this.endpoints = { ...DEFAULT_ENDPOINTS, ...opts.endpoints };
+    this.startNonces = new NonceCache(this.now() - MAX_REQUEST_SKEW_MS);
+    this.jwks = new JwksCache({ fetch: this.doFetch, now: this.now });
+  }
+
+  private subjectHash(provider: SsoProvider, subject: string): string {
+    const fleet = this.opts.store.fleet ?? "";
+    return sha256B64u(`${fleet}|sso|${provider}|${subject}`).slice(0, 16);
+  }
+
+  private sweep(now: number): void {
+    for (const [id, tx] of this.txs) {
+      if (now > tx.expiresAt || (tx.ticketExpiresAt !== undefined && now > tx.ticketExpiresAt)) {
+        this.txs.delete(id);
+      }
+    }
+  }
+
+  private checkRate(bucket: RateBucket, req: Request): Response | null {
+    const result = this.limiter.check(bucket, clientIpOf(req), this.now());
+    if (result.allowed) return null;
+    return connectJson({ error: "too many requests, try again shortly" }, 429, {
+      "retry-after": String(result.retryAfterSec),
+    });
+  }
+
+  private purgeProvider(provider: SsoProvider): void {
+    for (const [id, tx] of this.txs) {
+      if (tx.provider === provider) this.txs.delete(id);
+    }
+    this.jwks.clear(provider);
+  }
+
+  private callbackUrlFor(provider: SsoProvider, origin: string | null): string | null {
+    if (!origin) return null;
+    if (provider === "cloudflare") return `${origin}/connect/sso/cloudflare/complete`;
+    return `${origin}/connect/sso/callback/${provider}`;
+  }
+
+  private recordLedger(entry: {
+    target: string;
+    verdict: "allow" | "deny";
+    reason: string;
+    detail?: string;
+  }): void {
+    try {
+      this.opts.store.emit(
+        this.opts.identity,
+        "ledger.recorded",
+        fitLedger({
+          class: "modify",
+          resource: "connect.sso",
+          target: entry.target,
+          verdict: entry.verdict,
+          reason: entry.reason,
+          ...(entry.detail ? { detail: entry.detail } : {}),
+        }),
+      );
+    } catch {
+      /* never fail an error response if ledger emit fails */
+    }
+  }
+
+  private isProviderActive(provider: SsoProvider, origin: string | null): boolean {
+    if (!origin) return false;
+    const cfg = readVerifiedSsoConfig(this.opts.store, this.opts.vault, provider);
+    return cfg.status === "ok" && cfg.enabled;
+  }
+
+  // ---- Authenticated owner operations (/api/connect/*) --------------------
+
+  async getConfig(): Promise<SsoConfigResponse> {
+    const { origin, source } = await this.opts.getOrigin();
+
+    const googleRes = readVerifiedSsoConfig(this.opts.store, this.opts.vault, "google");
+    const googleMeta = this.opts.store.ssoProvider("google");
+    const googlePolicy = googleRes.status === "ok" && googleRes.policy.provider === "google" ? googleRes.policy : null;
+
+    const cfRes = readVerifiedSsoConfig(this.opts.store, this.opts.vault, "cloudflare");
+    const cfMeta = this.opts.store.ssoProvider("cloudflare");
+    const cfPolicy = cfRes.status === "ok" && cfRes.policy.provider === "cloudflare" ? cfRes.policy : null;
+
+    const ghRes = readVerifiedSsoConfig(this.opts.store, this.opts.vault, "github");
+    const ghMeta = this.opts.store.ssoProvider("github");
+    const ghPolicy = ghRes.status === "ok" && ghRes.policy.provider === "github" ? ghRes.policy : null;
+
+    return {
+      publicOrigin: origin,
+      originSource: source,
+      providers: {
+        google: {
+          provider: "google",
+          configured: googleMeta !== null,
+          enabled: googleMeta?.enabled ?? false,
+          healthy: googleRes.status === "ok" && origin !== null,
+          issue:
+            googleRes.status === "locked" || googleRes.status === "invalid"
+              ? googleRes.reason
+              : googleMeta?.enabled && !origin
+                ? "public origin is not set on this node"
+                : null,
+          clientId: googlePolicy?.clientId ?? null,
+          hasSecret: googleRes.status === "ok" && Boolean(googleRes.clientSecret),
+          allowed: (googlePolicy?.allowed ?? []).map((entry) => ({
+            email: entry.email,
+            sub: entry.sub ?? null,
+            observedSub: this.opts.local?.observedSub(entry.email) ?? null,
+          })),
+          scopes: googleMeta?.scopes ?? [...SSO_DEFAULT_SCOPES],
+          callbackUrl: this.callbackUrlFor("google", origin),
+        },
+        cloudflare: {
+          provider: "cloudflare",
+          configured: cfMeta !== null,
+          enabled: cfMeta?.enabled ?? false,
+          healthy: cfRes.status === "ok" && origin !== null,
+          issue:
+            cfRes.status === "locked" || cfRes.status === "invalid"
+              ? cfRes.reason
+              : cfMeta?.enabled && !origin
+                ? "public origin is not set on this node"
+                : null,
+          teamDomain: cfPolicy?.teamDomain ?? null,
+          aud: cfPolicy?.aud ?? [],
+          allowedEmails: cfPolicy?.allowedEmails ?? [],
+          scopes: cfMeta?.scopes ?? [...SSO_DEFAULT_SCOPES],
+          callbackUrl: this.callbackUrlFor("cloudflare", origin),
+          accessPath: CLOUDFLARE_ACCESS_PATH,
+          bypassPaths: CLOUDFLARE_BYPASS_PATHS,
+        },
+        github: {
+          provider: "github",
+          configured: ghMeta !== null,
+          enabled: ghMeta?.enabled ?? false,
+          healthy: ghRes.status === "ok" && origin !== null,
+          issue:
+            ghRes.status === "locked" || ghRes.status === "invalid"
+              ? ghRes.reason
+              : ghMeta?.enabled && !origin
+                ? "public origin is not set on this node"
+                : null,
+          clientId: ghPolicy?.clientId ?? null,
+          hasSecret: ghRes.status === "ok" && Boolean(ghRes.clientSecret),
+          allowed: (ghPolicy?.allowed ?? []).map((entry) => ({
+            id: entry.id,
+            label: entry.label ?? null,
+          })),
+          scopes: ghMeta?.scopes ?? [...SSO_DEFAULT_SCOPES],
+          callbackUrl: this.callbackUrlFor("github", origin),
+        },
+      },
+    };
+  }
+
+  async setProvider(
+    input: SsoSetInput,
+    callerScopes: readonly Scope[],
+    prov: Prov,
+  ): Promise<{ provider: SsoProvider; enabled: boolean; callbackUrl: string | null }> {
+    if (!callerScopes.includes("vault:write")) {
+      throw new SsoError(403, "requires scope vault:write to seal SSO configuration");
+    }
+    const requestedScopes: Scope[] = input.scopes ? [...input.scopes] : [...SSO_DEFAULT_SCOPES];
+    if (requestedScopes.includes("gateway:mint")) {
+      throw new SsoError(400, "SSO cannot grant gateway:mint");
+    }
+    const beyond = requestedScopes.filter((s) => !callerScopes.includes(s));
+    if (beyond.length > 0) {
+      throw new SsoError(403, `SSO cannot grant scopes this device does not hold: ${beyond.join(", ")}`);
+    }
+
+    const policy = ssoPolicyFromInput(input);
+    let clientSecret: string | undefined;
+    if (input.provider === "google" || input.provider === "github") {
+      if (input.clientSecret) {
+        clientSecret = input.clientSecret;
+      } else {
+        const existing = readVerifiedSsoConfig(this.opts.store, this.opts.vault, input.provider);
+        if (existing.status === "ok" && existing.clientSecret) {
+          clientSecret = existing.clientSecret;
+        } else {
+          throw new SsoError(400, `clientSecret is required when setting up ${PROVIDER_TITLES[input.provider]} SSO`);
+        }
+      }
+    }
+
+    // Seal policy (+ secret) in vault before emitting sso.set so replicas never see a dangling policyDigest.
+    writeSsoVaultRecord(this.opts.vault, { policy, ...(clientSecret !== undefined ? { clientSecret } : {}) });
+    const policyDigest = ssoPolicyDigest(policy);
+
+    this.opts.store.emit(
+      this.opts.identity,
+      "sso.set",
+      {
+        provider: input.provider,
+        enabled: input.enabled,
+        scopes: requestedScopes,
+        policyDigest,
+        secret: ssoSecretName(input.provider),
+      },
+      prov,
+    );
+
+    // Purge any in-flight transactions & cached JWKS immediately on policy change (TOCTOU defense).
+    this.purgeProvider(input.provider);
+
+    const identitiesCount =
+      policy.provider === "cloudflare" ? policy.allowedEmails.length : policy.allowed.length;
+    this.recordLedger({
+      target: input.provider,
+      verdict: "allow",
+      reason: "updated by owner",
+      detail: `enabled=${input.enabled} identities=${identitiesCount} scopes=${requestedScopes.length}`,
+    });
+    this.opts.log(`connect.sso: updated ${input.provider} (enabled=${input.enabled}, identities=${identitiesCount})`);
+
+    const { origin } = await this.opts.getOrigin();
+    return {
+      provider: input.provider,
+      enabled: input.enabled,
+      callbackUrl: this.callbackUrlFor(input.provider, origin),
+    };
+  }
+
+  removeProvider(provider: SsoProvider, callerScopes: readonly Scope[], prov: Prov): { removed: true } {
+    if (!callerScopes.includes("vault:write")) {
+      throw new SsoError(403, "requires scope vault:write to remove SSO configuration");
+    }
+    this.purgeProvider(provider);
+    deleteSsoVaultRecord(this.opts.vault, provider);
+    if (provider === "google") this.opts.local?.clearObservedSubs();
+    this.opts.store.emit(this.opts.identity, "sso.removed", { provider }, prov);
+    this.recordLedger({
+      target: provider,
+      verdict: "allow",
+      reason: "removed by owner",
+    });
+    this.opts.log(`connect.sso: removed ${provider}`);
+    return { removed: true };
+  }
+
+  async resolveGithubUser(username: string): Promise<{ id: number; login: string; name: string | null; createdAt: string | null }> {
+    const url = `${this.endpoints.githubApi}/users/${encodeURIComponent(username)}`;
+    let response: Response;
+    try {
+      response = await this.doFetch(url, {
+        method: "GET",
+        headers: { accept: "application/vnd.github+json", "user-agent": "Invincible" },
+        redirect: "error",
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      });
+    } catch {
+      throw new SsoError(502, "could not reach GitHub API to look up username");
+    }
+    if (response.status === 404) throw new SsoError(404, `GitHub user "${username}" not found`);
+    if (!response.ok) throw new SsoError(502, `GitHub API returned ${response.status}`);
+    let text: string;
+    try {
+      text = await readBoundedText(response, MAX_UPSTREAM_BODY_BYTES);
+    } catch {
+      throw new SsoError(502, "GitHub API response unreadable");
+    }
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      throw new SsoError(502, "GitHub API returned invalid JSON");
+    }
+    if (parsed.type !== "User" || typeof parsed.id !== "number" || !Number.isSafeInteger(parsed.id) || parsed.id <= 0 || typeof parsed.login !== "string") {
+      throw new SsoError(400, `"${username}" is not a GitHub user account`);
+    }
+    return {
+      id: parsed.id,
+      login: parsed.login,
+      name: typeof parsed.name === "string" ? parsed.name : null,
+      createdAt: typeof parsed.created_at === "string" ? parsed.created_at : null,
+    };
+  }
+
+  async getConnectInfo(): Promise<ConnectInfoResponse> {
+    const { origin, source } = await this.opts.getOrigin();
+    return {
+      publicOrigin: origin,
+      originSource: source,
+      connectUrl: origin ? buildConnectUrl(origin) : null,
+      sso: {
+        google: this.isProviderActive("google", origin),
+        cloudflare: this.isProviderActive("cloudflare", origin),
+        github: this.isProviderActive("github", origin),
+      },
+    };
+  }
+
+  async setPublicOrigin(origin: string | null): Promise<{ publicOrigin: string | null; originSource: OriginInfo["source"] }> {
+    if (!this.opts.setOrigin) {
+      throw new SsoError(400, "this node does not support persisting publicOrigin");
+    }
+    const updated = await this.opts.setOrigin(origin);
+    return { publicOrigin: updated.origin, originSource: updated.source };
+  }
+
+  // ---- Unauthenticated /connect/* HTTP endpoints --------------------------
+
+  async handleRequest(req: Request, path: string): Promise<Response | null> {
+    if (req.method === "GET" && path === "/connect/methods") return this.handleMethods(req);
+    if (req.method === "POST" && path === "/connect/sso/start") return this.handleStart(req);
+    if (req.method === "GET" && path === "/connect/sso/callback/google") return this.handleGoogleCallback(req);
+    if (req.method === "GET" && path === "/connect/sso/callback/github") return this.handleGithubCallback(req);
+    if (req.method === "GET" && (path === "/connect/sso/cloudflare/complete" || path === "/connect/sso/cloudflare/start")) {
+      return this.handleCloudflareComplete(req);
+    }
+    if (req.method === "POST" && path === "/connect/sso/cloudflare/verify") return this.handleCloudflareVerify(req);
+    if (req.method === "POST" && path === "/connect/sso/finish") return this.handleFinish(req);
+    return null;
+  }
+
+  private async readJsonBody(req: Request): Promise<unknown> {
+    const text = await readBoundedText(req as unknown as Response, MAX_CONNECT_BODY_BYTES).catch(() => {
+      throw new SsoError(413, "request body too large");
+    });
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new SsoError(400, "invalid JSON");
+    }
+  }
+
+  private async handleMethods(req: Request): Promise<Response> {
+    const limited = this.checkRate("methods", req);
+    if (limited) return limited;
+    this.sweep(this.now());
+
+    const { origin } = await this.opts.getOrigin();
+    const google = this.isProviderActive("google", origin);
+    const cloudflare = this.isProviderActive("cloudflare", origin);
+    const github = this.isProviderActive("github", origin);
+    const cloudflareHint = cloudflare && extractCloudflareJwt(req) !== null;
+
+    const payload: ConnectMethodsResponse = {
+      v: 1,
+      pair: true,
+      google,
+      cloudflare,
+      github,
+      cloudflareHint,
+    };
+    return connectJson(payload);
+  }
+
+  private async handleStart(req: Request): Promise<Response> {
+    const limited = this.checkRate("start", req);
+    if (limited) return limited;
+
+    const now = this.now();
+    this.sweep(now);
+
+    let raw: unknown;
+    try {
+      raw = await this.readJsonBody(req);
+    } catch (error) {
+      if (error instanceof SsoError) return connectJson({ error: error.message }, error.status, error.headers);
+      throw error;
+    }
+
+    const parsed = SsoStartInput.safeParse(raw);
+    if (!parsed.success) {
+      return connectJson({ error: "invalid SSO start request", issues: parsed.error.issues }, 400);
+    }
+    const input = parsed.data;
+
+    if (Math.abs(now - input.ts) > MAX_REQUEST_SKEW_MS) {
+      return connectJson({ error: "clock skew exceeds 60 s" }, 401, { date: new Date(now).toUTCString() });
+    }
+    if (!verifySsoStartSignature(input)) {
+      return connectJson({ error: "invalid device signature" }, 401);
+    }
+    if (!this.startNonces.claim(input.device, input.challenge, now, input.ts)) {
+      return connectJson({ error: "replayed SSO start request" }, 401);
+    }
+    if (this.opts.store.device(input.device)) {
+      return connectJson({ error: "device is already enrolled" }, 409);
+    }
+
+    const { origin } = await this.opts.getOrigin();
+    if (!origin) {
+      return connectJson({ error: "node public origin is not configured" }, 503);
+    }
+
+    const verified = readVerifiedSsoConfig(this.opts.store, this.opts.vault, input.provider);
+    if (verified.status !== "ok" || !verified.enabled) {
+      return connectJson({ error: "SSO provider is not enabled" }, 403);
+    }
+
+    if (this.txs.size >= SSO_MAX_PENDING) {
+      return connectJson({ error: "too many pending sign-ins, try again shortly" }, 429, { "retry-after": "30" });
+    }
+
+    const txId = b64u(randomBytes(24));
+    const expiresAt = now + SSO_TX_TTL_MS;
+    const tx: SsoTx = {
+      tx: txId,
+      provider: input.provider,
+      device: input.device,
+      name: input.name,
+      returnTo: input.returnTo,
+      ...(input.loopbackPort !== undefined ? { loopbackPort: input.loopbackPort } : {}),
+      clientCommitment: input.clientCommitment,
+      policyDigest: verified.policyDigest,
+      createdAt: now,
+      expiresAt,
+      state: "pending",
+    };
+
+    let authorizeUrl: string;
+    if (input.provider === "google" && verified.policy.provider === "google") {
+      const oauthState = b64u(randomBytes(32));
+      const pkceVerifier = b64u(randomBytes(32));
+      const oidcNonce = b64u(randomBytes(24));
+      const redirectUri = `${origin}/connect/sso/callback/google`;
+      tx.oauthState = oauthState;
+      tx.pkceVerifier = pkceVerifier;
+      tx.oidcNonce = oidcNonce;
+      tx.redirectUri = redirectUri;
+      const params = new URLSearchParams({
+        client_id: verified.policy.clientId,
+        redirect_uri: redirectUri,
+        response_type: "code",
+        scope: "openid email profile",
+        state: oauthState,
+        nonce: oidcNonce,
+        code_challenge: sha256B64u(pkceVerifier),
+        code_challenge_method: "S256",
+        prompt: "select_account",
+      });
+      authorizeUrl = `${this.endpoints.googleAuthorize}?${params.toString()}`;
+    } else if (input.provider === "github" && verified.policy.provider === "github") {
+      const oauthState = b64u(randomBytes(32));
+      const pkceVerifier = b64u(randomBytes(32));
+      const redirectUri = `${origin}/connect/sso/callback/github`;
+      tx.oauthState = oauthState;
+      tx.pkceVerifier = pkceVerifier;
+      tx.redirectUri = redirectUri;
+      const params = new URLSearchParams({
+        client_id: verified.policy.clientId,
+        redirect_uri: redirectUri,
+        scope: "read:user",
+        state: oauthState,
+        code_challenge: sha256B64u(pkceVerifier),
+        code_challenge_method: "S256",
+      });
+      authorizeUrl = `${this.endpoints.githubAuthorize}?${params.toString()}`;
+    } else if (input.provider === "cloudflare") {
+      authorizeUrl = `${origin}/connect/sso/cloudflare/complete?tx=${encodeURIComponent(txId)}`;
+    } else {
+      return connectJson({ error: "SSO provider configuration mismatch" }, 500);
+    }
+
+    this.txs.set(txId, tx);
+    const proof = b64u(this.opts.identity.sign(nodeProofInput(input.challenge)));
+    const response: SsoStartResponse = {
+      tx: txId,
+      authorizeUrl,
+      expiresAt,
+      node: this.opts.identity.id,
+      proof,
+    };
+    return connectJson(response);
+  }
+
+  /** Constant-time search for a pending OAuth transaction by `oauthState` (at most 64 entries). */
+  private consumeOAuthState(provider: "google" | "github", stateParam: string | null): { tx: SsoTx; pkceVerifier: string; oidcNonce?: string; redirectUri: string } | null {
+    if (!stateParam || stateParam.length > 128) return null;
+    const now = this.now();
+    this.sweep(now);
+
+    let matched: SsoTx | null = null;
+    for (const candidate of this.txs.values()) {
+      if (candidate.provider !== provider || candidate.state !== "pending" || !candidate.oauthState) continue;
+      if (constantEqual(candidate.oauthState, stateParam)) {
+        matched = candidate;
+      }
+    }
+    if (!matched || !matched.pkceVerifier || !matched.redirectUri) return null;
+
+    // Consume immediately before any async upstream call so a callback can never be replayed.
+    const pkceVerifier = matched.pkceVerifier;
+    const oidcNonce = matched.oidcNonce;
+    const redirectUri = matched.redirectUri;
+    matched.oauthState = undefined;
+    matched.pkceVerifier = undefined;
+    matched.oidcNonce = undefined;
+    matched.state = "verifying";
+    return { tx: matched, pkceVerifier, ...(oidcNonce !== undefined ? { oidcNonce } : {}), redirectUri };
+  }
+
+  private async callbackOutcome(tx: SsoTx, result: { ok: true; ticket: string } | { ok: false; error: SsoCallbackErrorCode }): Promise<Response> {
+    const { origin } = await this.opts.getOrigin();
+    if (!result.ok) {
+      this.txs.delete(tx.tx);
+      if (tx.returnTo === "native") {
+        return connectRedirect(`invincible://sso-callback?tx=${encodeURIComponent(tx.tx)}&error=${result.error}`);
+      }
+      if (tx.returnTo === "cli-loopback" && tx.loopbackPort !== undefined) {
+        return connectRedirect(`http://127.0.0.1:${tx.loopbackPort}/sso-callback?tx=${encodeURIComponent(tx.tx)}&error=${result.error}`);
+      }
+      if (tx.returnTo === "web" && origin) {
+        return connectRedirect(`${origin}/#sso-error=${result.error}`);
+      }
+      return connectHtml("Could not sign in", `<p>Sign-in did not complete (${escapeHtml(result.error)}). Return to Invincible and try again.</p>`, 403);
+    }
+
+    if (tx.returnTo === "native") {
+      return connectRedirect(`invincible://sso-callback?tx=${encodeURIComponent(tx.tx)}&ticket=${encodeURIComponent(result.ticket)}`);
+    }
+    if (tx.returnTo === "cli-loopback" && tx.loopbackPort !== undefined) {
+      return connectRedirect(`http://127.0.0.1:${tx.loopbackPort}/sso-callback?tx=${encodeURIComponent(tx.tx)}&ticket=${encodeURIComponent(result.ticket)}`);
+    }
+    if (tx.returnTo === "web" && origin) {
+      // Fragment keeps ticket out of server logs and Referer headers; cleared immediately via history.replaceState.
+      return connectRedirect(`${origin}/#sso=${encodeURIComponent(tx.tx)}.${encodeURIComponent(result.ticket)}`);
+    }
+    // `code` (SSH / headless CLI manual paste or fallback)
+    const code = `${tx.tx}.${result.ticket}`;
+    return connectHtml(
+      "Sign-in verified",
+      `<p>Paste this one-time completion code back into Invincible within 90 seconds:</p><pre>${escapeHtml(code)}</pre><p class="hint">This code is single-use and bound to the device that started sign-in.</p>`,
+      200,
+    );
+  }
+
+  private issueTicket(tx: SsoTx, subjectHash: string): string {
+    const now = this.now();
+    const ticket = b64u(randomBytes(32));
+    tx.ticketHash = sha256B64u(ticket);
+    tx.ticketExpiresAt = now + SSO_TICKET_TTL_MS;
+    tx.subjectHash = subjectHash;
+    tx.state = "verified";
+    return ticket;
+  }
+
+  private async handleGoogleCallback(req: Request): Promise<Response> {
+    const limited = this.checkRate("callback", req);
+    if (limited) return limited;
+
+    const url = new URL(req.url);
+    const consumed = this.consumeOAuthState("google", url.searchParams.get("state"));
+    if (!consumed) {
+      return connectHtml("Sign-in expired", "<p>This sign-in link has expired or was already used. Return to Invincible and try again.</p>", 400);
+    }
+    const { tx, pkceVerifier, oidcNonce, redirectUri } = consumed;
+
+    const upstreamErr = url.searchParams.get("error");
+    if (upstreamErr) {
+      return this.callbackOutcome(tx, { ok: false, error: upstreamErr === "access_denied" ? "access_denied" : "provider_error" });
+    }
+    const code = url.searchParams.get("code");
+    if (!code || !oidcNonce) {
+      return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+    }
+
+    const cfg = readVerifiedSsoConfig(this.opts.store, this.opts.vault, "google");
+    if (cfg.status !== "ok" || !cfg.enabled || cfg.policy.provider !== "google" || !cfg.clientSecret) {
+      return this.callbackOutcome(tx, { ok: false, error: "not_configured" });
+    }
+
+    let idToken: string;
+    try {
+      const tokenRes = await this.doFetch(this.endpoints.googleToken, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          client_id: cfg.policy.clientId,
+          client_secret: cfg.clientSecret,
+          redirect_uri: redirectUri,
+          code_verifier: pkceVerifier,
+        }).toString(),
+        redirect: "error",
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      });
+      if (!tokenRes.ok) {
+        return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+      }
+      const text = await readBoundedText(tokenRes, MAX_UPSTREAM_BODY_BYTES);
+      const tokenJson = JSON.parse(text) as Record<string, unknown>;
+      if (typeof tokenJson.id_token !== "string" || tokenJson.id_token.length === 0) {
+        return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+      }
+      // Immediately discard access_token / refresh_token: only verify id_token.
+      idToken = tokenJson.id_token;
+    } catch {
+      return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+    }
+
+    let claims: Record<string, unknown>;
+    try {
+      const verified = await this.jwks.verifyRs256Jwt(idToken, {
+        providerKey: "google",
+        jwksUrl: this.endpoints.googleJwks,
+        requireIat: true,
+        maxIatAgeSec: GOOGLE_MAX_IAT_AGE_SEC,
+      });
+      claims = verified.claims;
+    } catch (error) {
+      const codeName = error instanceof JwtVerifyError ? error.code : "verify_failed";
+      this.opts.log(`connect.sso: google id_token rejected (${codeName})`);
+      return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+    }
+
+    // Strict Google OIDC claims checks
+    if (claims.iss !== "https://accounts.google.com" && claims.iss !== "accounts.google.com") {
+      return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+    }
+    const audOk =
+      claims.aud === cfg.policy.clientId ||
+      (Array.isArray(claims.aud) && claims.aud.includes(cfg.policy.clientId) && claims.azp === cfg.policy.clientId);
+    if (!audOk) {
+      return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+    }
+    if (typeof claims.nonce !== "string" || !constantEqual(claims.nonce, oidcNonce)) {
+      return this.callbackOutcome(tx, { ok: false, error: "invalid_state" });
+    }
+    if (claims.email_verified !== true || typeof claims.email !== "string" || typeof claims.sub !== "string" || !claims.sub) {
+      this.recordLedger({
+        target: tx.device,
+        verdict: "deny",
+        reason: "Google account email not verified",
+        detail: "provider=google",
+      });
+      return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
+    }
+
+    const normalizedEmail = claims.email.trim().toLowerCase();
+    const subHash = this.subjectHash("google", claims.sub);
+    const allowEntry = cfg.policy.allowed.find((e) => e.email === normalizedEmail);
+    if (!allowEntry) {
+      this.recordLedger({
+        target: tx.device,
+        verdict: "deny",
+        reason: "identity not in allowlist",
+        detail: `provider=google subject=h:${subHash}`,
+      });
+      return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
+    }
+    if (allowEntry.sub !== undefined && !constantEqual(claims.sub, allowEntry.sub)) {
+      this.recordLedger({
+        target: tx.device,
+        verdict: "deny",
+        reason: "Google account ID mismatch",
+        detail: `provider=google subject=h:${subHash}`,
+      });
+      return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
+    }
+
+    // Record observed sub locally (never in replicated ledger) so owner can one-click pin it.
+    this.opts.local?.recordObservedSub(normalizedEmail, claims.sub, this.now());
+
+    const ticket = this.issueTicket(tx, subHash);
+    return this.callbackOutcome(tx, { ok: true, ticket });
+  }
+
+  private async handleGithubCallback(req: Request): Promise<Response> {
+    const limited = this.checkRate("callback", req);
+    if (limited) return limited;
+
+    const url = new URL(req.url);
+    const consumed = this.consumeOAuthState("github", url.searchParams.get("state"));
+    if (!consumed) {
+      return connectHtml("Sign-in expired", "<p>This sign-in link has expired or was already used. Return to Invincible and try again.</p>", 400);
+    }
+    const { tx, pkceVerifier, redirectUri } = consumed;
+
+    const upstreamErr = url.searchParams.get("error");
+    if (upstreamErr) {
+      return this.callbackOutcome(tx, { ok: false, error: upstreamErr === "access_denied" ? "access_denied" : "provider_error" });
+    }
+    const code = url.searchParams.get("code");
+    if (!code) {
+      return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+    }
+
+    const cfg = readVerifiedSsoConfig(this.opts.store, this.opts.vault, "github");
+    if (cfg.status !== "ok" || !cfg.enabled || cfg.policy.provider !== "github" || !cfg.clientSecret) {
+      return this.callbackOutcome(tx, { ok: false, error: "not_configured" });
+    }
+
+    let accessToken: string;
+    try {
+      const tokenRes = await this.doFetch(this.endpoints.githubToken, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+        body: new URLSearchParams({
+          client_id: cfg.policy.clientId,
+          client_secret: cfg.clientSecret,
+          code,
+          redirect_uri: redirectUri,
+          code_verifier: pkceVerifier,
+        }).toString(),
+        redirect: "error",
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      });
+      if (!tokenRes.ok) {
+        return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+      }
+      const text = await readBoundedText(tokenRes, MAX_UPSTREAM_BODY_BYTES);
+      const tokenJson = JSON.parse(text) as Record<string, unknown>;
+      if (typeof tokenJson.access_token !== "string" || tokenJson.access_token.length === 0) {
+        return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+      }
+      accessToken = tokenJson.access_token;
+    } catch {
+      return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+    }
+
+    let user: Record<string, unknown>;
+    try {
+      const userRes = await this.doFetch(`${this.endpoints.githubApi}/user`, {
+        method: "GET",
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          accept: "application/vnd.github+json",
+          "user-agent": "Invincible",
+        },
+        redirect: "error",
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      });
+      // Token discarded immediately after single user lookup.
+      accessToken = "";
+      if (!userRes.ok) {
+        return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+      }
+      const text = await readBoundedText(userRes, MAX_UPSTREAM_BODY_BYTES);
+      user = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      return this.callbackOutcome(tx, { ok: false, error: "provider_error" });
+    }
+
+    // Authorize strictly by immutable numeric GitHub id + type === "User" (NEVER mutable login).
+    if (user.type !== "User" || typeof user.id !== "number" || !Number.isSafeInteger(user.id) || user.id <= 0) {
+      this.recordLedger({
+        target: tx.device,
+        verdict: "deny",
+        reason: "GitHub identity invalid or not a User",
+        detail: "provider=github",
+      });
+      return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
+    }
+
+    const subHash = this.subjectHash("github", String(user.id));
+    if (!cfg.policy.allowed.some((entry) => entry.id === user.id)) {
+      this.recordLedger({
+        target: tx.device,
+        verdict: "deny",
+        reason: "identity not in allowlist",
+        detail: `provider=github subject=h:${subHash}`,
+      });
+      return this.callbackOutcome(tx, { ok: false, error: "access_denied" });
+    }
+
+    const ticket = this.issueTicket(tx, subHash);
+    return this.callbackOutcome(tx, { ok: true, ticket });
+  }
+
+  private async verifyCloudflareRequest(req: Request, tx: SsoTx): Promise<{ ok: true; ticket: string } | { ok: false; error: SsoCallbackErrorCode; status: number }> {
+    const jwt = extractCloudflareJwt(req);
+    if (!jwt) {
+      return { ok: false, error: "access_denied", status: 401 };
+    }
+
+    const cfg = readVerifiedSsoConfig(this.opts.store, this.opts.vault, "cloudflare");
+    if (cfg.status !== "ok" || !cfg.enabled || cfg.policy.provider !== "cloudflare") {
+      return { ok: false, error: "not_configured", status: 403 };
+    }
+    const cfPolicy = cfg.policy;
+
+    const expectedIssuer = `https://${cfPolicy.teamDomain}.cloudflareaccess.com`;
+    const certsBase = this.endpoints.cloudflareOrigin ? this.endpoints.cloudflareOrigin(cfPolicy.teamDomain) : expectedIssuer;
+    const jwksUrl = `${certsBase}/cdn-cgi/access/certs`;
+
+    let claims: Record<string, unknown>;
+    try {
+      const verified = await this.jwks.verifyRs256Jwt(jwt, {
+        providerKey: "cloudflare",
+        jwksUrl,
+      });
+      claims = verified.claims;
+    } catch (error) {
+      const codeName = error instanceof JwtVerifyError ? error.code : "verify_failed";
+      this.opts.log(`connect.sso: cloudflare JWT rejected (${codeName})`);
+      return { ok: false, error: "access_denied", status: 401 };
+    }
+
+    if (claims.iss !== expectedIssuer) {
+      return { ok: false, error: "access_denied", status: 401 };
+    }
+
+    const audMatched = Array.isArray(claims.aud)
+      ? claims.aud.some((a) => typeof a === "string" && cfPolicy.aud.includes(a))
+      : typeof claims.aud === "string" && cfPolicy.aud.includes(claims.aud);
+    if (!audMatched) {
+      return { ok: false, error: "access_denied", status: 403 };
+    }
+
+    // Strict guard: require human interactive Access token (`type === "app"`), rejecting `service_token` / `org`!
+    if (claims.type !== "app") {
+      this.recordLedger({
+        target: tx.device,
+        verdict: "deny",
+        reason: "Cloudflare service tokens cannot enroll devices",
+        detail: "provider=cloudflare",
+      });
+      return { ok: false, error: "access_denied", status: 403 };
+    }
+
+    if (typeof claims.email !== "string" || !claims.email.trim()) {
+      return { ok: false, error: "access_denied", status: 403 };
+    }
+
+    const email = claims.email.trim().toLowerCase();
+    const subHash = this.subjectHash("cloudflare", typeof claims.sub === "string" && claims.sub ? claims.sub : email);
+    if (!cfPolicy.allowedEmails.includes(email)) {
+      this.recordLedger({
+        target: tx.device,
+        verdict: "deny",
+        reason: "identity not in allowlist",
+        detail: `provider=cloudflare subject=h:${subHash}`,
+      });
+      return { ok: false, error: "access_denied", status: 403 };
+    }
+
+    const ticket = this.issueTicket(tx, subHash);
+    return { ok: true, ticket };
+  }
+
+  private async handleCloudflareComplete(req: Request): Promise<Response> {
+    const limited = this.checkRate("callback", req);
+    if (limited) return limited;
+
+    const now = this.now();
+    this.sweep(now);
+
+    const url = new URL(req.url);
+    const txParam = url.searchParams.get("tx");
+    if (!txParam || !TxId.safeParse(txParam).success) {
+      return connectHtml("Sign-in expired", "<p>This sign-in link has expired or is invalid. Return to Invincible and try again.</p>", 400);
+    }
+
+    const tx = this.txs.get(txParam);
+    if (!tx || tx.provider !== "cloudflare" || tx.state !== "pending") {
+      return connectHtml("Sign-in expired", "<p>This sign-in link has expired or was already used. Return to Invincible and try again.</p>", 400);
+    }
+    tx.state = "verifying";
+
+    const verified = await this.verifyCloudflareRequest(req, tx);
+    return this.callbackOutcome(tx, verified.ok ? { ok: true, ticket: verified.ticket } : { ok: false, error: verified.error });
+  }
+
+  private async handleCloudflareVerify(req: Request): Promise<Response> {
+    const limited = this.checkRate("callback", req);
+    if (limited) return limited;
+
+    const now = this.now();
+    this.sweep(now);
+
+    // Same-origin CSRF guard: require JSON Content-Type AND Sec-Fetch-Site: same-origin or matching Origin.
+    const mediaType = (req.headers.get("content-type")?.toLowerCase() ?? "").split(";")[0]?.trim();
+    if (mediaType !== "application/json") {
+      return connectJson({ error: "application/json required" }, 415);
+    }
+    const { origin: publicOrigin } = await this.opts.getOrigin();
+    const fetchSite = req.headers.get("sec-fetch-site")?.toLowerCase() ?? null;
+    const reqOrigin = req.headers.get("origin");
+    if (fetchSite !== null && fetchSite !== "same-origin") {
+      return connectJson({ error: "cross-site request rejected" }, 403);
+    }
+    if (reqOrigin !== null && (!publicOrigin || reqOrigin !== publicOrigin)) {
+      return connectJson({ error: "origin mismatch" }, 403);
+    }
+    if (fetchSite !== "same-origin" && (!publicOrigin || reqOrigin !== publicOrigin)) {
+      return connectJson({ error: "same-origin proof required" }, 403);
+    }
+
+    let raw: unknown;
+    try {
+      raw = await this.readJsonBody(req);
+    } catch (error) {
+      if (error instanceof SsoError) return connectJson({ error: error.message }, error.status, error.headers);
+      throw error;
+    }
+
+    const parsed = CloudflareVerifyInput.safeParse(raw);
+    if (!parsed.success) {
+      return connectJson({ error: "invalid request" }, 400);
+    }
+
+    const tx = this.txs.get(parsed.data.tx);
+    if (!tx || tx.provider !== "cloudflare" || tx.state !== "pending" || tx.returnTo !== "web") {
+      return connectJson({ error: "SSO transaction expired or invalid" }, 400);
+    }
+    tx.state = "verifying";
+
+    const verified = await this.verifyCloudflareRequest(req, tx);
+    if (!verified.ok) {
+      this.txs.delete(tx.tx);
+      return connectJson({ error: "Cloudflare Access verification failed", code: verified.error }, verified.status);
+    }
+    return connectJson({ tx: tx.tx, ticket: verified.ticket });
+  }
+
+  private async handleFinish(req: Request): Promise<Response> {
+    const limited = this.checkRate("finish", req);
+    if (limited) return limited;
+
+    const now = this.now();
+    this.sweep(now);
+
+    let raw: unknown;
+    try {
+      raw = await this.readJsonBody(req);
+    } catch (error) {
+      if (error instanceof SsoError) return connectJson({ error: error.message }, error.status, error.headers);
+      throw error;
+    }
+
+    const parsed = SsoFinishInput.safeParse(raw);
+    if (!parsed.success) {
+      return connectJson({ error: "invalid SSO finish request", issues: parsed.error.issues }, 400);
+    }
+    const input = parsed.data;
+
+    if (Math.abs(now - input.ts) > MAX_REQUEST_SKEW_MS) {
+      return connectJson({ error: "clock skew exceeds 60 s" }, 401, { date: new Date(now).toUTCString() });
+    }
+
+    // Consume transaction atomically before verification (single-use even on failure).
+    const tx = this.txs.get(input.tx);
+    this.txs.delete(input.tx);
+
+    if (!tx || tx.state !== "verified" || !tx.ticketHash || !tx.ticketExpiresAt || now > tx.ticketExpiresAt || now > tx.expiresAt) {
+      return connectJson({ error: "SSO transaction expired or invalid" }, 401);
+    }
+
+    const deviceOk = constantEqual(tx.device, input.device);
+    const ticketOk = constantEqual(sha256B64u(input.ticket), tx.ticketHash);
+    const verifierOk = constantEqual(sha256B64u(input.clientVerifier), tx.clientCommitment);
+    const sigOk = verifySsoFinishSignature(input, this.opts.identity.id);
+
+    if (!deviceOk || !ticketOk || !verifierOk || !sigOk) {
+      this.recordLedger({
+        target: input.device,
+        verdict: "deny",
+        reason: "SSO finish proof failed",
+        detail: `provider=${tx.provider}${tx.subjectHash ? ` subject=h:${tx.subjectHash}` : ""}`,
+      });
+      return connectJson({ error: "SSO proof verification failed" }, 401);
+    }
+
+    // Re-check live policy & policyDigest (TOCTOU guard, including synced updates from other nodes).
+    const live = readVerifiedSsoConfig(this.opts.store, this.opts.vault, tx.provider);
+    if (live.status !== "ok" || !live.enabled || !constantEqual(live.policyDigest, tx.policyDigest)) {
+      this.recordLedger({
+        target: tx.device,
+        verdict: "deny",
+        reason: "SSO policy changed or disabled before finish",
+        detail: `provider=${tx.provider}`,
+      });
+      return connectJson({ error: "SSO provider was disabled or updated; try signing in again" }, 403);
+    }
+
+    if (this.opts.store.device(tx.device)) {
+      return connectJson({ error: "device is already enrolled" }, 409);
+    }
+
+    const scopes = live.scopes.filter((s) => s !== "gateway:mint");
+    if (scopes.length === 0) {
+      return connectJson({ error: "no valid client scopes configured" }, 403);
+    }
+
+    enrollDevice(this.opts.store, this.opts.identity, {
+      device: tx.device,
+      name: tx.name,
+      kind: "client",
+      scopes,
+      prov: { trust: "owner", source: `sso:${tx.provider}:${tx.subjectHash ?? "unknown"}` },
+    });
+
+    this.recordLedger({
+      target: tx.device,
+      verdict: "allow",
+      reason: `enrolled via ${tx.provider} SSO`,
+      detail: `provider=${tx.provider} subject=h:${tx.subjectHash ?? "unknown"} name=${tx.name}`,
+    });
+
+    // High-priority owner alert across the fleet & push notifications.
+    try {
+      this.opts.store.emit(this.opts.identity, "notice.raised", {
+        key: `sso-enrolled:${shortId(tx.device)}`,
+        severity: "alert",
+        title: `New device '${tx.name}' connected via ${PROVIDER_TITLES[tx.provider]}`,
+        body: `Connected via ${PROVIDER_TITLES[tx.provider]} SSO (${scopes.length} scopes). Revoke in Fleet if unexpected.`,
+        source: "connect.sso",
+        at: now,
+      });
+    } catch {
+      /* enrollment already committed; alert failure must not break response */
+    }
+    this.opts.log(`connect.sso: enrolled client ${shortId(tx.device)} via ${tx.provider} (subject=h:${tx.subjectHash ?? "unknown"})`);
+    this.opts.onEnrolled?.();
+
+    const proof = b64u(this.opts.identity.sign(nodeProofInput(input.challenge)));
+    const response: SsoFinishResponse = {
+      enrolled: true,
+      device: tx.device,
+      name: tx.name,
+      scopes,
+      fleet: this.opts.store.fleet!,
+      fleetName: this.opts.store.genesis?.name ?? null,
+      node: this.opts.identity.id,
+      nodeName: this.opts.nodeName,
+      primaryName: PRIMARY_NAME,
+      proof,
+    };
+    return connectJson(response);
+  }
+}
+
+export { SSO_PROVIDERS };

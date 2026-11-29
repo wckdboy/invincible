@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, type SandboxLayoutView, type NodeIdentity, pricesOf, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView } from "@invincible/core";
+import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, type SandboxLayoutView, type NodeIdentity, pricesOf, PublicOrigin, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView } from "@invincible/core";
 import { type ModelsContext, CATALOG, GatewayTokens, installedConnectors, type OAuthEndpoints, PLAN_PROVIDERS, pinLegacyKeys, refusedKeysOf, signInWindowsOf, windowsOf } from "@invincible/models";
 // The apps' own words for a task's verdict, cost and what can be done with it (the CLI reads them too).
 import { activityOf } from "../../../apps/web/src/lib/live-activity.ts";
@@ -41,7 +41,7 @@ import { Uploads } from "./uploads.ts";
 import { RunBoard } from "./runs.ts";
 import { skillAsker, SkillsService } from "./skills.ts";
 import { buildAssets } from "./assets.ts";
-import { type Capabilities, isAlwaysOn, presence, probeCapabilities } from "./capabilities.ts";
+import { type Capabilities, isAlwaysOn, presence, probeCapabilities, servedOrigin } from "./capabilities.ts";
 import { keepAwake } from "./keep-awake.ts";
 import { ConnectorService } from "./connectors.ts";
 import { loopNotice, tellNotice } from "./heartbeat.ts";
@@ -61,6 +61,7 @@ import type { BacklogRunner } from "./backlog.ts";
 import { loadEnv } from "./env.ts";
 import type { Home } from "./home.ts";
 import { createApp, listening } from "./server.ts";
+import { type OriginInfo, type SsoEndpoints, SsoLocalStore } from "./sso.ts";
 import { shipmentFiles, shipNative } from "./ship.ts";
 import { mergeNative } from "./merge.ts";
 import { type DoctorDeps, type DoctorOptions, type DoctorRun, type DoctorSystem, heartbeatFromDoctor, noSystem, realSystem, runDoctor, TroubleLog } from "./doctor-facts.ts";
@@ -136,6 +137,10 @@ export interface DaemonOptions {
   fetch?: typeof fetch;
   /** Where Google's and Microsoft's sign-ins are reached (tests: a stand-in). */
   oauthEndpoints?: Partial<OAuthEndpoints>;
+  /** Where Easy Connect SSO endpoints are reached (tests: mock IdPs). */
+  ssoEndpoints?: Partial<SsoEndpoints>;
+  /** Clock override for Easy Connect SSO (tests). */
+  ssoNow?: () => number;
   /** How often the archive's background work runs (default 20 s); false: never by itself (tests drive it). */
   archiveIntervalMs?: number | false;
   /** A stand-in for Docker (tests): the sandbox host runs its commands through it instead of spawning any. */
@@ -417,6 +422,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   local.exec("PRAGMA journal_mode = WAL");
   const tokens = new GatewayTokens(local);
   const arms = new ArmTokens(local);
+  const ssoLocal = new SsoLocalStore(local);
   // This node's own count of its model calls (usage.ts): node-local, counts only, never the mind's log.
   const usage = new UsageStore(local);
   // A plan whose allowance a provider said is spent stays so through a restart: its models passed over, the meter saying
@@ -1027,6 +1033,33 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   taskDeps.doctor = () => heartbeatFromDoctor(doctorDeps);
 
   const shutdown = new AbortController();
+  // Canonical node-local public origin for Easy Connect SSO callbacks & Quick Connect QR (never HTTP Host).
+  let configuredOrigin: string | undefined = config.publicOrigin;
+  let cachedServedOrigin: { at: number; origin: string | null } | null = null;
+  const getPublicOrigin = async (): Promise<OriginInfo> => {
+    if (env.INVINCIBLE_PUBLIC_ORIGIN) return { origin: env.INVINCIBLE_PUBLIC_ORIGIN, source: "env" };
+    if (configuredOrigin) return { origin: configuredOrigin, source: "config" };
+    if (!opts.capabilities) {
+      const now = Date.now();
+      if (!cachedServedOrigin || now - cachedServedOrigin.at > 15_000) {
+        const raw = await servedOrigin(proxyPort).catch(() => null);
+        const parsed = raw ? PublicOrigin.safeParse(raw) : null;
+        cachedServedOrigin = { at: now, origin: parsed?.success ? parsed.data : null };
+      }
+      if (cachedServedOrigin.origin) return { origin: cachedServedOrigin.origin, source: "tailscale" };
+    }
+    return { origin: null, source: null };
+  };
+  const setPublicOrigin = async (origin: string | null): Promise<OriginInfo> => {
+    const latest = home.readConfig();
+    const next = { ...latest };
+    if (origin === null) delete next.publicOrigin;
+    else next.publicOrigin = origin;
+    home.writeConfig(next);
+    configuredOrigin = origin ?? undefined;
+    return getPublicOrigin();
+  };
+
   const app = createApp({
     identity,
     nodeName: config.name,
@@ -1081,6 +1114,11 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     shutdown: shutdown.signal,
     ...(opts.pullWatchMs !== undefined ? { pullWatchMs: opts.pullWatchMs } : {}),
     ...(opts.oauthEndpoints ? { oauthEndpoints: opts.oauthEndpoints } : {}),
+    ssoLocal,
+    getPublicOrigin,
+    setPublicOrigin,
+    ...(opts.ssoEndpoints ? { ssoEndpoints: opts.ssoEndpoints } : {}),
+    ...(opts.ssoNow ? { ssoNow: opts.ssoNow } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
   });
 

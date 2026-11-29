@@ -1,3 +1,4 @@
+import { PublicOrigin } from "@invincible/core";
 import { z } from "zod";
 
 /**
@@ -64,6 +65,8 @@ const Env = z.object({
   /** Chat turns this node runs at once (default 4), and how long one may run, in minutes (default 30). */
   INVINCIBLE_TURNS_MAX: z.coerce.number().int().min(1).max(64).optional(),
   INVINCIBLE_TURN_MINUTES: z.coerce.number().min(1).max(720).optional(),
+  /** Canonical HTTPS origin for this node (Easy Connect SSO callbacks & Quick Connect QR; never derived from HTTP Host). */
+  INVINCIBLE_PUBLIC_ORIGIN: PublicOrigin.optional(),
 });
 
 export type Env = z.infer<typeof Env>;
