@@ -19,6 +19,7 @@ import { runMcpServer } from "./mcp.ts";
 import { runAcpAgent } from "./acp-agent.ts";
 import { archiveCommand } from "./archive-cli.ts";
 import { keyAddCommand, keyElsewhereLine } from "./key-cli.ts";
+import { accountCommand, environmentsCommand, projectSetInput, projectsCommand } from "./project-cli.ts";
 import { skillsCommand } from "./skills-cli.ts";
 import { ruleCommand } from "./rule-cli.ts";
 import { qampCommand } from "./qamp-cli.ts";
@@ -246,10 +247,22 @@ Keys & models (keys are typed into a hidden prompt — never into chat, never on
                                   write one yourself, or a new version of one (yours: it never edits them)
   skills import <github folder>   an Agent Skill's SKILL.md taken in as text (nothing in its folder runs), waiting for you
   skills budget [<tokens a day>]  what it may spend a day distilling skills from passed runs (0: off)
-  projects | project set <id> --name "…" [--instructions "…" | --instructions-file f] [--repo url] | project rm <id>
+  projects [--json] | project set <id> --name "…" [--instructions "…" | --instructions-file f] | project rm <id>
+                                  [--remote name=address]… [--canonical name|none] [--mode worktree|local|auto] [--model p/m|none]
+                                  a project as T3 Code holds one: its remotes (all of them, in your order), the one that
+                                  stands for it, how its chats work (a worktree a chat where it has a remote), its model
+  project pin|unpin|archive|unarchive <id> · project checkout <id> [--chat <chat id>]
+                                  a project's clone on your agent's computer (through your account on its forge, where
+                                  you have one), or a chat's own worktree of it, from origin
   project git|changes|clone <id> · project branch <id> <name> [--new] · project commit <id> --message "…"
                                   a project's checkout on its computer, as the Mac's Build view has it: its branch and
                                   commits, what changed, its first clone, a branch to switch to or start, a commit
+  account [ls] · account add github [--url https://…] · account add forgejo <its address> · account rm <id> --yes
+                                  your accounts on the forges: its token typed into a hidden prompt, checked there,
+                                  sealed in the vault and sent there alone; never shown again
+  account repos <id> [words] [--page n] · account app github <client id>|--off · account sign-in github
+                                  its repositories, to add one as a project; GitHub's own sign-in on your GitHub App
+  environments [--json]           where checkouts live and work runs: the fleet's full nodes and the VMs on them
   token mint --label opencode [--providers deepseek,anthropic] [--ttl 60] [--max 1000]
 
 Work
@@ -737,6 +750,14 @@ async function main(): Promise<void> {
       body: { type: "string" },
       temp: { type: "boolean" },
       chat: { type: "string" },
+      // A project's remotes, as T3 Code holds them: `--remote origin=https://… --remote github=git@github.com:o/r.git`.
+      remote: { type: "string", multiple: true },
+      canonical: { type: "string" },
+      mode: { type: "string" },
+      // `account add github --url https://ghe.example`; `account app github --off`; a `--token`, refused (it's typed hidden).
+      url: { type: "string" },
+      off: { type: "boolean" },
+      token: { type: "string" },
       project: { type: "string" },
       instructions: { type: "string" },
       after: { type: "string" },
@@ -1512,9 +1533,18 @@ Next:
     }
 
     case "projects": {
-      const { projects } = await new Admin(home).call<{ projects: ProjectView[] }>("projects");
-      if (!projects.length) console.log('No projects yet. `invincible project set <id> --name "…" --instructions "…"` starts one.');
-      for (const p of projects) console.log(`  ${p.id.padEnd(20)} ${p.name}${p.repo ? dim(`  ${p.repo}`) : ""}${p.instructions ? dim(`\n  ${"".padEnd(20)} ${p.instructions.split("\n")[0]!.slice(0, 100)}`) : ""}`);
+      await projectsCommand(new Admin(home), flags);
+      return;
+    }
+
+    case "account":
+    case "accounts": {
+      await accountCommand(new Admin(home), sub, rest, flags, readSecret);
+      return;
+    }
+
+    case "environments": {
+      await environmentsCommand(new Admin(home), flags);
       return;
     }
 
@@ -1550,6 +1580,20 @@ Next:
         }
         return;
       }
+      if (sub === "checkout") {
+        const id = rest[0] ?? fail("usage: invincible project checkout <id> [--chat <chat id>]");
+        const view = await admin.call<ProjectGitView>("projectCheckout", { id, ...(str("chat") ? { chat: str("chat") } : {}) });
+        console.log(`${bold(view.branch ?? "(no branch)")} at ${view.head ?? "?"}  ${dim(view.checkout)}`);
+        return;
+      }
+      if (sub === "pin" || sub === "unpin" || sub === "archive" || sub === "unarchive") {
+        const id = rest[0] ?? fail(`usage: invincible project ${sub} <id>`);
+        const { projects } = await admin.call<{ projects: ProjectView[] }>("projects");
+        const existing = projects.find((p) => p.id === id) ?? fail(`no project ${id}`);
+        await admin.call("setProject", { id, name: existing.name, ...(sub === "pin" || sub === "unpin" ? { pinned: sub === "pin" } : { archived: sub === "archive" }) });
+        console.log(`${existing.name}: ${{ pin: "pinned", unpin: "no longer pinned", archive: "archived", unarchive: "back from the archive" }[sub]}.`);
+        return;
+      }
       if (sub === "rm") {
         if (!rest[0]) fail("usage: invincible project rm <id>");
         if (!flags.yes && !confirm(`Remove project ${rest[0]}? Its chats stay, outside any project.`)) return;
@@ -1557,20 +1601,13 @@ Next:
         console.log("Removed.");
         return;
       }
-      if (sub !== "set" || !rest[0]) fail('usage: invincible project set <id> --name "…" [--instructions "…" | --instructions-file path] [--repo https://…]   ·   invincible project rm <id>');
+      if (sub !== "set" || !rest[0]) fail('usage: invincible project set <id> --name "…" [--instructions "…" | --instructions-file path] [--remote name=address]… [--canonical name] [--mode worktree|local|auto] [--model p/m]   ·   invincible project rm <id>');
       const file = str("instructions-file");
-      const instructions = file ? readFileSync(file, "utf8") : str("instructions");
       const { projects } = await admin.call<{ projects: ProjectView[] }>("projects");
       const existing = projects.find((p) => p.id === rest[0]);
-      const name = str("name") ?? existing?.name;
-      if (!name) fail("a new project needs --name");
-      const { project } = await admin.call<{ project: ProjectView }>("setProject", {
-        id: rest[0],
-        name,
-        ...(instructions !== undefined ? { instructions } : {}),
-        ...(str("repo") !== undefined ? { repo: str("repo") || null } : {}),
-      });
-      console.log(`${bold(project.name)} (${project.id})${project.repo ? `  ${project.repo}` : ""}\n${dim("Chat in it: invincible ask --project " + project.id + ' "…", or the app\'s Projects page.')}`);
+      const { project } = await admin.call<{ project: ProjectView }>("setProject", projectSetInput(rest[0]!, { ...flags, ...(file ? { instructions: readFileSync(file, "utf8") } : {}) }, existing));
+      const where = project.identity ? project.identity.displayName : project.repo;
+      console.log(`${bold(project.name)} (${project.id})${where ? `  ${where}` : ""}${project.identity ? dim(` · ${project.mode === "worktree" ? "a worktree a chat" : "one checkout its chats share"}`) : ""}\n${dim("Chat in it: invincible ask --project " + project.id + ' "…", or the app\'s Projects page.')}`);
       return;
     }
 

@@ -348,6 +348,32 @@ describe("your accounts on the forges: yours alone, metadata only, the token sea
   });
 });
 
+describe("at a terminal: the CLI against this node", () => {
+  const CLI = join(import.meta.dir, "../src/cli.ts");
+  /** `invincible <args>` as you'd run it, this node's home its own; GIT_* left out, the keystore a file. */
+  async function cli(...args: string[]): Promise<{ code: number; out: string; err: string }> {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+    const run = Bun.spawn([process.execPath, CLI, ...args, "--home", home.dir], { env: { ...env, INVINCIBLE_KEYSTORE: "file", NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+    return { code, out, err };
+  }
+
+  test("projects, environments and accounts as the node says them; a token on the command line refused before anything is sent", async () => {
+    const projects = await cli("projects", "--json");
+    expect(projects.code, projects.err).toBe(0);
+    expect((JSON.parse(projects.out) as ProjectView[]).map((project) => project.id).sort()).toEqual(["invincible", "notes", "site"]);
+    const environments = await cli("environments");
+    expect(environments.code, environments.err).toBe(0);
+    expect(environments.out).toContain("a node");
+    const accounts = await cli("account");
+    expect(accounts.code, accounts.err).toBe(0);
+    for (const token of [GH_TOKEN, FJ_TOKEN]) expect(accounts.out).not.toContain(token);
+    const refused = await cli("account", "add", "github", "--token", "test-only-never-sent-0000");
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("a token is typed into its hidden prompt, never a flag");
+  }, 60_000);
+});
+
 describe("what no test may do", () => {
   test("reach a real forge: everything the node asked went to the stand-in", () => {
     expect(strays.filter((url) => /github\.com|sovware\.io|forge\.example/.test(url))).toEqual([]);
