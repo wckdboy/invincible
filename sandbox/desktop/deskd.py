@@ -2197,7 +2197,7 @@ desktop status | desktop stop       (an unused desktop stops by itself after 10 
 desktop open <address>             open an address in the browser (http, https, file or about, or its settings:
                                    chrome://settings and its pages), the browser brought forward with the keyboard
                                    in its page
-desktop text                       the page in front, as text: its title, its address, what it says
+desktop text | desktop read        the page in front, as text: its title, its address, what it says
 desktop dialog accept [text] | dismiss   answer a JavaScript dialog on the page (alert, confirm, prompt)
 desktop app <terminal|editor>      start a terminal (xterm) or an editor (mousepad) on the screen
 desktop shot [file.png|file.jpg]   a screenshot (the pointer drawn in), once the screen has settled; prints its path
@@ -2234,7 +2234,9 @@ toolset uses work too (left_click, mouse_move, left_click_drag, ...).
 The display is 1280 by 800; x runs right from 0, y runs down from 0. The clipboard is xclip's
 (xclip -selection clipboard), and text everywhere is UTF-8."""
 
-ALIASES = {"shot": "screenshot", "move": "mouse_move", "drag": "left_click_drag"}
+# (`read` for `text`: 29 November 2026, three of fifteen form runs gave `desktop read` for the page's text, and were
+# answered with the help, a call each.)
+ALIASES = {"shot": "screenshot", "move": "mouse_move", "drag": "left_click_drag", "read": "text"}
 # The verbs that act with keys held (--hold), as the toolset's clicks, drag and scroll take them.
 HOLDING = {"click", "left_click", "right_click", "middle_click", "double_click", "triple_click", "left_click_drag", "scroll"}
 

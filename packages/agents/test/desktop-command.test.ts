@@ -26,6 +26,12 @@ test("a plain desktop command is its words, quoted as a shell quotes them", () =
   expect(desktopArgv(`desktop fill "Full name" 'Søren Ærø' ref=13 soren@example.test Plan Team`)).toEqual(["fill", "Full name", "Søren Ærø", "ref=13", "soren@example.test", "Plan", "Team"]);
 });
 
+test("desktop read, deskd's other word for text, runs in the held session as text does, and acts on nothing", () => {
+  expect(desktopArgv("desktop text")).toEqual(["text"]);
+  expect(desktopArgv("desktop read")).toEqual(["read"]);
+  expect(actsOnDesktop("desktop read")).toBe(false);
+});
+
 test("filling a form acts on the desktop, as typing into it does: its batch is pictured before and after, and a gate proves it", () => {
   expect(actsOnDesktop("desktop fill ref=12 'Søren Ærø'")).toBe(true);
   expect(actsOnDesktop("desktop tree && desktop fill Email soren@example.test")).toBe(true);

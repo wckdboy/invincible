@@ -2092,6 +2092,21 @@ print(json.dumps({"ref": said("5"), "unknown": said("99"), "none": said()}))`) a
     // (Its own time with 2 % of a core, loadrun.sh's cycle on the MacBook: 5.1 to 6.3 s.)
   }, BUSY(6.3));
 
+  test("desktop read is desktop text: the page in front, as text, for the word a model reaches for", async () => {
+    // (29 November 2026: three of fifteen form runs gave `desktop read`, were answered with the help as a verb that
+    // isn't one, and gave `desktop text` next: a call each.)
+    const got = await py(`
+class Page:
+    def evaluate(self, script):
+        return "Form\\nhttp://127.0.0.1:8000/form.html\\nThanks, Søren Ærø"
+desk = d.Desk(pieces=object(), display=object(), watch=object())
+desk.browser_ready = lambda: Page()
+print(json.dumps({"read": d.cli(desk, ["read"]), "text": d.cli(desk, ["text"])}))`) as Record<string, [number, string, string]>;
+    expect(got.text).toEqual([0, "Form\nhttp://127.0.0.1:8000/form.html\nThanks, Søren Ærø\n", ""]);
+    expect(got.read).toEqual(got.text);
+    // (Its own time with 2 % of a core, loadrun.sh's cycle on the MacBook: 3.1 to 4.3 s.)
+  }, BUSY(4.3));
+
   test("an app that isn't on the bus is named among those that are", async () => {
     expect(await py(`${BUS}
 try:
