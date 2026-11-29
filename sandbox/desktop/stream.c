@@ -70,21 +70,23 @@ static bool put(const uint8_t *p, size_t n) {
 
 /*
  * The screen's BGRX to I420, BT.601 limited range (what a decoder assumes when a stream says nothing of its colour).
- * Written as plain loops over rows, so the compiler vectorizes them (-O3).
+ * One pass over the screen, two rows at a time, so each of its pixels is read from memory once: plain loops the
+ * compiler vectorizes (-O3), built twice on x86-64, for AVX2 and for any other, the one the CPU has picked at its start.
+ * The same arithmetic either way, so the same bytes.
  */
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+__attribute__((target_clones("avx2", "default")))
+#endif
 static void to_i420(const uint8_t *restrict src, int stride, int w, int h, uint8_t *restrict y, uint8_t *restrict u, uint8_t *restrict v) {
-  for (int row = 0; row < h; row++) {
-    const uint8_t *s = src + (size_t)row * (size_t)stride;
-    uint8_t *yy = y + (size_t)row * (size_t)w;
-    for (int col = 0; col < w; col++) {
-      int bl = s[4 * col], g = s[4 * col + 1], r = s[4 * col + 2];
-      yy[col] = (uint8_t)(((66 * r + 129 * g + 25 * bl + 128) >> 8) + 16);
-    }
-  }
   int half = w / 2;
   for (int row = 0; row < h; row += 2) {
     const uint8_t *a = src + (size_t)row * (size_t)stride, *b = a + stride;
+    uint8_t *ya = y + (size_t)row * (size_t)w, *yb = ya + w;
     uint8_t *uu = u + (size_t)(row / 2) * (size_t)half, *vv = v + (size_t)(row / 2) * (size_t)half;
+    for (int col = 0; col < w; col++) {
+      ya[col] = (uint8_t)(((66 * a[4 * col + 2] + 129 * a[4 * col + 1] + 25 * a[4 * col] + 128) >> 8) + 16);
+      yb[col] = (uint8_t)(((66 * b[4 * col + 2] + 129 * b[4 * col + 1] + 25 * b[4 * col] + 128) >> 8) + 16);
+    }
     for (int col = 0; col < half; col++) {
       const uint8_t *p = a + 8 * col, *q = b + 8 * col;
       int bl = (p[0] + p[4] + q[0] + q[4] + 2) >> 2, g = (p[1] + p[5] + q[1] + q[5] + 2) >> 2, r = (p[2] + p[6] + q[2] + q[6] + 2) >> 2;
@@ -214,7 +216,8 @@ int main(void) {
     uint64_t t = mono_ms();
     uint64_t interval = t < fast_until ? FAST_MS : SLOW_MS;
     int timeout = STILL_POLL_MS;
-    if (dirty) timeout = last + interval > t ? (int)(last + interval - t) : 0;
+    // (Until the next frame is due, when one is to come or the pointer is to be looked at then; else until a change.)
+    if (dirty || t < last + interval) timeout = last + interval > t ? (int)(last + interval - t) : 0;
     if (!XPending(d)) {
       struct pollfd fds[2] = {{ConnectionNumber(d), POLLIN, 0}, {0, POLLIN, 0}};
       poll(fds, 2, timeout);
@@ -237,26 +240,29 @@ int main(void) {
         }
       }
     }
+    // (DAMAGE says once that the screen changed, then nothing more until its damage is subtracted: that is done as a
+    // frame is taken, so a screen that changes 60 times a second wakes this loop once a frame, not 60 times.)
     while (XPending(d)) {
       XEvent e;
       XNextEvent(d, &e);
-      if (e.type == damage_base + XDamageNotify) {
-        XDamageSubtract(d, damage, None, None);
-        dirty = true;
-      } else if (e.type == fixes_base + XFixesCursorNotify) {
-        dirty = true;
-      }
+      if (e.type == damage_base + XDamageNotify || e.type == fixes_base + XFixesCursorNotify) dirty = true;
     }
-    Window r, child;
-    int rx, ry, wx, wy;
-    unsigned mask;
-    if (XQueryPointer(d, root, &r, &child, &rx, &ry, &wx, &wy, &mask) && (rx != pointer_x || ry != pointer_y)) dirty = true;
     t = mono_ms();
     interval = t < fast_until ? FAST_MS : SLOW_MS;
+    if (t < last + interval) continue;
+    // (Where the pointer is, asked for only when a frame is due and nothing else has made one: a round trip each.)
+    if (!dirty) {
+      Window r, child;
+      int rx, ry, wx, wy;
+      unsigned mask;
+      if (XQueryPointer(d, root, &r, &child, &rx, &ry, &wx, &wy, &mask) && (rx != pointer_x || ry != pointer_y)) dirty = true;
+    }
     // (Once it is still, a few frames more of the same screen: the encoder refines away what motion left behind.)
     bool refining = !dirty && refine > 0;
-    if ((!dirty && !refining) || t < last + interval) continue;
+    if (!dirty && !refining) continue;
 
+    // (Before the capture, so damage done during it is told again, and taken by the next frame.)
+    XDamageSubtract(d, damage, None, None);
     uint64_t taken = wall_ms();
     if (!XShmGetImage(d, root, img, 0, 0, AllPlanes)) {
       code = fail("the screen can't be read");
