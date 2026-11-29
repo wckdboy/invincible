@@ -333,23 +333,43 @@ export function hasV6Loopback(said: (why: string) => void = () => {}): boolean {
  * hold [::1] kept 127.0.0.1's (the Mac shell's third check of 28 November 2026, N5).
  */
 /**
+ * The longest admin socket path all of a node's local clients reach: a Mac's socket address holds 253 bytes of path
+ * (SOCK_MAXADDRLEN, less its length and family), which the Mac app's AdminSocket uses past sockaddr_un's 104. Bun, which
+ * serves it and is the CLIs' client, reaches longer ones on a Mac and on Linux alike (measured to 260 bytes: the Mac shell's
+ * seventh check, I2), so a long home is no exception up to this.
+ */
+export const ADMIN_SOCKET_LONGEST = 253;
+
+/** What became of a node's admin socket: served, or why not (its doctor says it). */
+export interface AdminSocketServed {
+  server: ReturnType<typeof Bun.serve> | null;
+  why: string | null;
+}
+
+/**
  * The admin credential's own listener: a Unix socket in the node's home, `admin.sock`, which only this account can reach
- * (the home is 0700, the socket 0600). The Mac app's LocalAdmin sends the credential there and never over TCP to whatever
- * holds the node's port: another account on the Mac, waiting on the port in a restart's gap, collected it, as the app
- * asked twice a second for two minutes after a start (the Mac shell's sixth check, O1). One a run before left is taken
- * back (a node holding this home's ports got this far, so no other runs here). One that can't be made (a home whose path
- * is too long for a socket's, 104 bytes on a Mac) is said, and the node runs without it: its local clients then reach no
+ * (the home is 0700, the socket 0600). The Mac app's LocalAdmin and both CLIs (`invincible`, `inv`) send the credential
+ * there and never over TCP to whatever holds the node's port: another account on the Mac, waiting on the port in a
+ * restart's gap, collected it, as the app asked twice a second for two minutes after a start (the Mac shell's sixth check,
+ * O1; the seventh's O2 for the CLIs). One a run before left is taken back (a node holding this home's ports got this far,
+ * so no other runs here). One that can't be made, or one whose path is longer than ADMIN_SOCKET_LONGEST, which the Mac app
+ * couldn't reach, is said, in the log and by the doctor, and the node runs without it: its local clients then reach no
  * admin route at all, rather than one over TCP.
  */
-export function serveAdminSocket(path: string, serve: (unix: string) => ReturnType<typeof Bun.serve>, log: (line: string) => void): ReturnType<typeof Bun.serve> | null {
+export function serveAdminSocket(path: string, serve: (unix: string) => ReturnType<typeof Bun.serve>, log: (line: string) => void): AdminSocketServed {
+  const refused = (why: string): AdminSocketServed => {
+    log(`[invincible] the admin socket ${path} couldn't be made (${why}): this node's local clients reach no admin route`);
+    return { server: null, why };
+  };
+  const length = Buffer.byteLength(path);
+  if (length > ADMIN_SOCKET_LONGEST) return refused(`its path is ${length} bytes, longer than a Mac's socket address holds, ${ADMIN_SOCKET_LONGEST}`);
   try {
     rmSync(path, { force: true });
     const server = serve(path);
     chmodSync(path, 0o600);
-    return server;
+    return { server, why: null };
   } catch (error) {
-    log(`[invincible] the admin socket ${path} couldn't be made (${error instanceof Error ? error.message : String(error)}): this node's local clients reach no admin route`);
-    return null;
+    return refused(error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -1088,7 +1108,9 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   // whatever holds this node's port (serveAdminSocket).
   // (A Unix socket's server takes no idle timeout: a long answer's own is let go per request, as on loopback: listening.)
   const adminSocket = serveAdminSocket(home.adminSocketPath, (unix) => Bun.serve({ unix, maxRequestBodySize: MAX_REQUEST_BODY, fetch: listening(app, "loopback") }), log);
-  if (adminSocket) servers.push(adminSocket);
+  if (adminSocket.server) servers.push(adminSocket.server);
+  // (What became of it, as the doctor says it: served, or why not.)
+  doctorDeps.adminSocket = () => ({ path: home.adminSocketPath, why: adminSocket.why });
   // Sandboxes reach this listener (and only this one) on the gateway network's bridge IP. On a Mac that address is the
   // host's only while a VM is attached to the network (the host's keeper holds it once the image is built), so until
   // it can be bound it is tried again every few seconds.
@@ -1308,7 +1330,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       handoffs.close();
       fabric.close();
       await Promise.all(servers.map((s) => s.stop(true)));
-      if (adminSocket) rmSync(home.adminSocketPath, { force: true });
+      if (adminSocket.server) rmSync(home.adminSocketPath, { force: true });
       notifyDb.close();
       chats.close();
       team.store.close();

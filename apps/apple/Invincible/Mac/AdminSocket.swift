@@ -19,6 +19,19 @@ enum AdminSocket {
     /// The most an answer is read to: the node's admin answers are small.
     static let most = 16 << 20
 
+    /// The longest socket path an address holds on a Mac (SOCK_MAXADDRLEN, less its length and family): past sockaddr_un's
+    /// 104 bytes, so a long home's socket is reached as the node makes it (the Mac shell's seventh check, I2; measured to
+    /// 253 bytes against Bun's sockets). The node refuses to make one longer (daemon.ts ADMIN_SOCKET_LONGEST).
+    static let longest = Int(SOCK_MAXADDRLEN) - 2
+
+    /// `path` as a socket's address, as long as it needs to be (its first byte says how long), or nil: empty, longer than
+    /// `longest`, or holding a NUL.
+    static func address(_ path: String) -> [UInt8]? {
+        let name = Array(path.utf8)
+        guard !name.isEmpty, name.count <= longest, !name.contains(0) else { return nil }
+        return [UInt8(2 + name.count), UInt8(AF_UNIX)] + name
+    }
+
     /// `method target` asked at `path`, with `headers` and `body`, waiting `timeout` for each read and write: the answer, or
     /// NodeError (status 0, unreachable) when nothing answers there.
     static func exchange(path: String, method: String, target: String, headers: [(String, String)], body: Data?, timeout: TimeInterval) async throws -> Answer {
@@ -42,12 +55,7 @@ enum AdminSocket {
 
     /// The request written to a new connection at `path`, and everything read back until the node closes it.
     private static func roundTrip(path: String, request: Data, timeout: TimeInterval) throws -> Data {
-        var address = sockaddr_un()
-        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-        address.sun_family = sa_family_t(AF_UNIX)
-        let name = Array(path.utf8)
-        guard name.count < MemoryLayout.size(ofValue: address.sun_path) else { throw unreachable(path, "its path is too long for a socket's") }
-        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: name) }
+        guard let address = Self.address(path) else { throw unreachable(path, "its path is longer than a socket's address holds, \(longest) bytes") }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw unreachable(path, String(cString: strerror(errno))) }
         defer { close(fd) }
@@ -56,8 +64,8 @@ enum AdminSocket {
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
         var quiet: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &quiet, socklen_t(MemoryLayout<Int32>.size))
-        let connected = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        let connected = address.withUnsafeBytes { raw in
+            raw.baseAddress!.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(raw.count)) }
         }
         guard connected == 0 else { throw unreachable(path, String(cString: strerror(errno))) }
         try request.withUnsafeBytes { buffer in

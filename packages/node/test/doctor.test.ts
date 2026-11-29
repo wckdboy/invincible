@@ -129,6 +129,12 @@ describe("each fault gives its own line and advice", () => {
     expect(home.state).toBe("needs-you");
     expect(home.line).toContain("mode 755");
     expect(fault((f) => (f.keys.adminToken = { exists: true, mode: 0o644 }), "node.home").line).toContain("admin token");
+    // Its admin socket (the seventh check, I2): served, ok; not made, why, and that no TCP is used instead.
+    const socket = fault((f) => (f.adminSocket = { path: "/home/node/.invincible/admin.sock", why: "its path is 300 bytes, longer than a Mac's socket address holds, 253" }), "node.admin-socket");
+    expect(socket.state).toBe("needs-you");
+    expect(socket.line).toContain("its path is 300 bytes");
+    expect(socket.fix).toContain("Nothing is sent to it over TCP instead");
+    expect(fault((f) => (f.adminSocket = { path: "/home/node/.invincible/admin.sock", why: null }), "node.admin-socket").state).toBe("ok");
     // Where there are no permission bits to read (Windows), nothing is claimed either way.
     expect(fault((f) => (f.keys = { keystore: "file", keyFile: { exists: true, mode: null }, home: { exists: true, mode: null }, adminToken: { exists: true, mode: null } }), "node.keys").state).toBe("ok");
     expect(fault((f) => (f.keys = { keystore: "os", keyFile: null, home: null, adminToken: null }), "node.keys").line).toContain("keychain");

@@ -46,6 +46,8 @@ export interface DoctorFacts {
   offline: boolean;
   self: { id: string; name: string; fleetName: string; active: boolean; role: string | null; alwaysOn: boolean; startedAt: number };
   keys: { keystore: "os" | "file"; keyFile: FileFact | null; home: FileFact | null; adminToken: FileFact | null; /** The notification key's file, once there is one (file keystore). */ pushKeyFile?: FileFact | null };
+  /** Its admin socket (daemon.ts serveAdminSocket): where, and why it isn't there, if it isn't (absent: not gathered). */
+  adminSocket?: { path: string; why: string | null };
   mind: {
     events: number;
     /** SQLite's own check: "ok", what it found, or null when it wasn't run. */
@@ -273,6 +275,19 @@ export function diagnose(f: DoctorFacts): Diagnosis[] {
     const what = openToOthers(f.keys.adminToken) ? `its admin token can be read by other users (mode ${octal(f.keys.adminToken!.mode!)})` : `its home is open to other users of this machine (mode ${octal(f.keys.home!.mode!)})`;
     add("node", "node.home", "needs-you", what, "chmod 700 the node's home and chmod 600 admin.token: whoever reads that token is you at a terminal.");
   } else add("node", "node.home", "ok", "its home and admin token are its own user's alone");
+
+  if (f.adminSocket) {
+    const a = f.adminSocket;
+    if (a.why === null) add("node", "node.admin-socket", "ok", `its own machine's clients reach it as its owner over its admin socket (${a.path})`);
+    else
+      add(
+        "node",
+        "node.admin-socket",
+        "needs-you",
+        `its admin socket couldn't be made (${a.why}), so the Mac app, invincible and inv on its own machine can't reach it as its owner`,
+        "Give the node a home with a shorter path (INVINCIBLE_HOME, or the default ~/.invincible) and start it again. Nothing is sent to it over TCP instead.",
+      );
+  }
 
   if (f.fabric) {
     const q = f.fabric;

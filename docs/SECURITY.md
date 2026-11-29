@@ -319,10 +319,12 @@ The review also confirmed what held up:
       home (`admin.sock`, 0600 in the 0700 home: `serveAdminSocket`, `LocalAdmin`, the CLIs' admin clients), never over
       TCP, and nothing falls back to it: it went to whatever held 127.0.0.1 at the node's port, the app's twice a second
       for two minutes after a start or a restart and each CLI's with each command, and another account on the Mac,
-      waiting on the port in a restart's gap, collected it (the sixth check's O1, the seventh's O2). A home whose path
-      is too long for a socket's gets none, and its node's local clients reach no admin route rather than one over TCP.
-      What remains: the node's own tooling (the bench, the measuring scripts, the dev node) still sends it over TCP,
-      each to a node of its own in a temporary home.
+      waiting on the port in a restart's gap, collected it (the sixth check's O1, the seventh's O2). A long home is no
+      exception: the app's address holds 253 bytes of path, past `sockaddr_un`'s 104, and the node makes the socket
+      wherever that reaches and refuses a longer path itself, saying why in its log and its doctor; its local clients
+      then reach no admin route rather than one over TCP (the seventh check's I2). What remains: the node's own tooling
+      (the bench, the measuring scripts, the dev node) still sends it over TCP, each to a node of its own in a temporary
+      home.
     - **Only where nothing on the way writes what the node says.** HTTPS, this Mac itself (127.0.0.1), or Tailscale's own
       addresses (RFC 6598's shared range, which Tailscale gives its machines, and fd7a:115c:a1e0::/48, with no zone),
       where WireGuard keeps the path (`ShellAddress`). An IPv4 address only as plain dotted decimal: its other forms

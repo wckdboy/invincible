@@ -182,6 +182,37 @@ struct MacNodeTests {
         #expect(asked.contains("Authorization: Bearer adm_test-not-a-real-credential\r\n"))
     }
 
+    // The seventh check's I2 and its PoC (mac7-pocs/admin-socket/long.ts): the node makes its socket in a home of any length,
+    // past sockaddr_un's 104 bytes, and the app refused to connect to it, saying the node wasn't running. A home that long
+    // is reached as a short one is; a path past what a socket's address holds (253 bytes) is said as that.
+    @Test func aLongHomesAdminSocketIsReachedToo() async throws {
+        let scratch = try Scratch()
+        var dir = scratch.url
+        while dir.appending(path: "admin.sock").path.utf8.count < 200 { dir = dir.appending(path: String(repeating: "l", count: 40)) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let home = NodeHome(dir: dir)
+        try Data(#"{"v":1,"name":"mini","fleet":null,"port":9,"keystore":"file","advertise":null}"#.utf8).write(to: home.configFile)
+        try Data("adm_test-not-a-real-credential\n".utf8).write(to: home.adminTokenFile)
+        chmod(home.adminTokenFile.path, 0o600)
+        #expect(home.adminSocket.path.utf8.count > 104)
+        let said = #"{"device":"admin","kind":"admin","scopes":[],"node":"n_mini","nodeName":"mini","fleet":null,"fleetName":null}"#
+        let node = try AdminSocketStandIn(path: home.adminSocket.path, answer: "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: \(said.utf8.count)\r\nconnection: close\r\n\r\n\(said)")
+        defer { node.stop() }
+        let me = try await LocalAdmin(home: home).get("/api/whoami", as: WhoAmI.self)
+        #expect(me.kind == "admin" && me.nodeName == "mini")
+        #expect(node.asked().hasPrefix("GET /api/whoami HTTP/1.1\r\n"))
+        // Past what an address holds: said as that, never as a node that isn't running.
+        var far = dir
+        while far.appending(path: "admin.sock").path.utf8.count <= 253 { far = far.appending(path: String(repeating: "f", count: 40)) }
+        try FileManager.default.createDirectory(at: far, withIntermediateDirectories: true)
+        do {
+            _ = try await AdminSocket.exchange(path: far.appending(path: "admin.sock").path, method: "GET", target: "/api/whoami", headers: [], body: nil, timeout: 2)
+            Issue.record("a socket path past 253 bytes was asked")
+        } catch let error as NodeError {
+            #expect(error.message.contains("longer than a socket's address holds"), "\(error.message)")
+        }
+    }
+
     @Test func anAdminSocketsAnswerIsReadByItsLengthOrInChunks() throws {
         let plain = try AdminSocket.parse(Data("HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}tail".utf8))
         #expect(plain == AdminSocket.Answer(status: 201, headers: ["content-type": "application/json", "content-length": "2"], body: Data("{}".utf8)))
@@ -474,14 +505,14 @@ final class AdminSocketStandIn: @unchecked Sendable {
 
     init(path: String, answer: String) throws {
         self.path = path
-        var address = sockaddr_un()
-        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+        // (An address as long as the path needs, its first byte saying how long: a long home's too, as the node binds it.)
+        let name = Array(path.utf8)
+        guard name.count <= Int(SOCK_MAXADDRLEN) - 2 else { throw POSIXError(.ENAMETOOLONG) }
+        let address = [UInt8(2 + name.count), UInt8(AF_UNIX)] + name
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw POSIXError(.EMFILE) }
-        let bound = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        let bound = address.withUnsafeBytes { raw in
+            raw.baseAddress!.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(raw.count)) }
         }
         guard bound == 0, listen(fd, 4) == 0 else {
             close(fd)

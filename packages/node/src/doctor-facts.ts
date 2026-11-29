@@ -202,6 +202,8 @@ export interface DoctorDeps {
   notify?: () => DoctorFacts["notify"];
   /** Its sidecar, as the fabric holds it (absent: no fabric). */
   fabric?: () => DoctorFacts["fabric"];
+  /** Its admin socket, as the daemon served it (absent: not gathered, as before the daemon serves one). */
+  adminSocket?: () => DoctorFacts["adminSocket"];
   /** The agents' agents (absent: a node with no Agents). */
   agents?: () => readonly Agent[];
 }
@@ -543,6 +545,7 @@ export async function gatherFacts(deps: DoctorDeps, opts: DoctorOptions = {}): P
     mind: { events: store.eventCount(), integrity, head: store.head(self), forks: store.forks().map((id) => ({ id, name: store.device(id)?.name ?? id.slice(0, 12) })), weakKeys: weakNodeKeys(store), secretAddresses: secretAddresses(store), newestEventAt: newest || null, ownNewestAt: frontier[self] ? hlcMs(frontier[self]!) : null, timeSynced, peers, backup },
     vault: { unlocked: deps.vault.unlocked(), secrets: deps.vault.list().length, requests: deps.vault.requests().map((r) => r.name) },
     ...(deps.fabric ? { fabric: deps.fabric() } : {}),
+    ...(deps.adminSocket ? { adminSocket: deps.adminSocket() } : {}),
     providers: { setUp: providerRecords(store).length, byDefault: [...new Set(ROLES.planner!.defaults.map((ref) => ref.slice(0, ref.indexOf("/"))))] },
     spent: windowsOf(store).list().map((w) => ({ provider: w.provider, until: w.until })),
     // A provider whose key a call got refused, unless the key was set again since (its secret's last set is newer than
