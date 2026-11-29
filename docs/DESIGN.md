@@ -146,6 +146,9 @@ Monochrome (the owner's word, 26 November 2026, as the iPhone's Brand.swift has 
 - **Two roles in the mono face** (the owner's mockups, as inspiration, 29 November 2026: a hierarchy you can read at a glance):
   - **An eyebrow** (`.eyebrow`: 11 px mono capitals, tracked 0.08em, `--text-3`; `--fs-eyebrow`, `--track-eyebrow`) is a quiet label of context above what it heads ("PROOF", "CHANGED FILES"). It is never the only words that say what something is.
   - **A technical fact** (`.tech`: the mono face at 12 px, tabular figures; `--fs-tech`) is a node, a branch, a command and its exit, a time, a count, an id or a cost. The words around it stay in the sans.
+  - Where they are (the hierarchy pass, 29 November 2026):
+    - **Eyebrows:** a desk's sidebar heads its sections with them ("PROJECTS", "AGENTS"); a task's details head "THIS TASK" with one; the proof summary, the card of the tasks a chat gave, the run timeline and a receipt's rows label with them.
+    - **Technical facts:** a desk's sidebar's times and counts, and the node's name at its foot; in a task's thread, when it was given, the live line's clock, the node its VM is on, its lines added and taken away, and its cost; in a chat, the model that answered and how long it took. Words stay in the sans: a role, a title, a verdict.
   - The apps take the same sizes: SwiftUI's `.monospaced()` system font at 11 and 12 pt, Compose's `FontFamily.Monospace` at 11 and 12 sp, the eyebrow tracked 0.08 em in capitals.
 
 ### Space, radii, elevation, sizes

@@ -792,7 +792,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
       replace(
         thread,
         // Who gave it, and how; then the brief itself.
-        h("p", { class: "thread-dispatch" }, task.givenBy === "primary" || task.proposedBy === "primary" ? orb({ size: 18 }) : icon(task.proposedBy ? "lightbulb" : "layers", { size: 15 }), h("span", {}, dispatchWords(task, n.name, proposer), h("span", { class: "subtle" }, " · "), h("time", { class: "subtle", datetime: new Date(task.createdAt).toISOString(), title: new Date(task.createdAt).toLocaleString() }, relativeTime(task.createdAt)))),
+        h("p", { class: "thread-dispatch" }, task.givenBy === "primary" || task.proposedBy === "primary" ? orb({ size: 18 }) : icon(task.proposedBy ? "lightbulb" : "layers", { size: 15 }), h("span", {}, dispatchWords(task, n.name, proposer), h("span", { class: "subtle" }, " · "), h("time", { class: "subtle tech", datetime: new Date(task.createdAt).toISOString(), title: new Date(task.createdAt).toLocaleString() }, relativeTime(task.createdAt)))),
         h("section", { class: "thread-brief", "aria-label": "The brief" }, h("p", { class: "pre-wrap" }, task.goal)),
         facts.length ? h("p", { class: "thread-facts subtle" }, facts.join(" · ")) : null,
         dependents.length ? h("p", { class: "thread-facts subtle" }, `${dependents.map((other) => `“${other.title}”`).join(", ")} ${dependents.length === 1 ? "waits" : "wait"} on it.`) : null,
@@ -861,7 +861,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     liveLine.hidden = !step;
     clearInterval(liveTick);
     if (!step) return;
-    const since = h("span", { class: "tnum subtle" }, clock(Date.now() - step.since));
+    const since = h("span", { class: "tech subtle" }, clock(Date.now() - step.since));
     replace(
       liveLine,
       dot("work"),
@@ -899,7 +899,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
         { class: "td-sec" },
         kv(
           "monitor",
-          vm ? [`${n.name}'s VM`, h("span", { class: "subtle" }, ` on ${node}`)] : h("span", { class: "subtle" }, `${n.name} has no VM yet`),
+          vm ? [`${n.name}'s VM`, h("span", { class: "subtle" }, " on "), h("span", { class: node === "this node" || node === "another node" ? "subtle" : "subtle tech" }, node)] : h("span", { class: "subtle" }, `${n.name} has no VM yet`),
           vm && direct
             ? h(
                 "span",
@@ -915,8 +915,8 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
           fileCount !== null ? `Changes · ${fileCount} file${fileCount === 1 ? "" : "s"}` : h("span", { class: "subtle" }, task.status === "running" ? "Changes as it works" : "No changes kept"),
           added !== null && fileCount
             ? n.agent && ctx.can("sandbox")
-              ? h("button", { type: "button", class: "link-button tnum", onclick: () => openWorkspace(ctx, { id: task.assignee, name: n.name }, "changes", task.id) }, h("span", { "data-tone": "ok", class: "toned" }, `+${added}`), " ", h("span", { "data-tone": "failed", class: "toned" }, `−${removed}`), icon("chevron-right", { size: 12 }))
-              : h("span", { class: "tnum" }, `+${added} −${removed}`)
+              ? h("button", { type: "button", class: "link-button tech", onclick: () => openWorkspace(ctx, { id: task.assignee, name: n.name }, "changes", task.id) }, h("span", { "data-tone": "ok", class: "toned" }, `+${added}`), " ", h("span", { "data-tone": "failed", class: "toned" }, `−${removed}`), icon("chevron-right", { size: 12 }))
+              : h("span", { class: "tech" }, `+${added} −${removed}`)
             : null,
         ),
       ),
@@ -925,7 +925,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
       h(
         "div",
         { class: "td-sec" },
-        h("div", { class: "td-label" }, h("span", {}, "This task"), h("span", { class: "tnum" }, prices || !task.record ? costWords(task, prices ?? {}) || "no budget" : "")),
+        h("div", { class: "td-label" }, h("span", { class: "eyebrow" }, "This task"), ((cost) => h("span", { class: cost ? "tech" : null }, cost || (prices || !task.record ? "no budget" : "")))(prices || !task.record ? costWords(task, prices ?? {}) : "")),
         ...dependents.map((other) => kv(agentFace({ id: other.assignee, profile: n.snapshot.agents.find((person) => person.id === other.assignee)?.avatar, size: 16 }), `“${other.title}” waits on it`, other.status, `“${other.title}” waits on it`)),
         kv("external", shipWords, task.shipped ? h("a", { href: task.shipped.url, target: "_blank", rel: "noopener noreferrer" }, "Open") : null),
       ),

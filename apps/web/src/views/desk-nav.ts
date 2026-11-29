@@ -66,9 +66,10 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   const head = h("div", { class: "side-head" }, brand, fresh, search, fold);
 
   // ---- one row: a thread, an agent, your agent ----
-  const rowOf = (opts: { key: string; href: string; run?: () => void; face: HTMLElement | SVGElement; title: string; meta?: string; state: AgentState; label: string; depth?: number }): HTMLElement => {
+  // (`tech`: its meta is a technical fact, a time or a count, in the mono face; an agent's state is a word.)
+  const rowOf = (opts: { key: string; href: string; run?: () => void; face: HTMLElement | SVGElement; title: string; meta?: string; tech?: boolean; state: AgentState; label: string; depth?: number }): HTMLElement => {
     const attrs = { class: "desk-row", "data-key": opts.key, "data-state": opts.state, "data-depth": opts.depth ? String(opts.depth) : null, title: opts.label, "aria-label": opts.label };
-    const parts = [h("span", { class: "desk-face" }, opts.face), h("span", { class: "desk-title" }, opts.title), opts.meta ? h("span", { class: "desk-meta tnum" }, opts.meta) : null];
+    const parts = [h("span", { class: "desk-face" }, opts.face), h("span", { class: "desk-title" }, opts.title), opts.meta ? h("span", { class: opts.tech ? "desk-meta tech" : "desk-meta tnum" }, opts.meta) : null];
     return opts.run ? h("button", { ...attrs, type: "button", onclick: () => opts.run?.() }, ...parts) : h("a", { ...attrs, href: opts.href }, ...parts);
   };
   const threadRow = (thread: Thread, now: number, depth = 1): HTMLElement => {
@@ -76,7 +77,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
       ? agentMark({ id: thread.agent.id, profile: thread.agent.avatar as never, size: 16, state: markStateOfAgent(thread.state) })
       : guardianMark({ size: 14, state: glassState(markStateOfAgent(thread.state)) });
     const who = thread.agent ? thread.agent.name : "Your agent";
-    return rowOf({ key: `${thread.kind}:${thread.id}`, href: thread.href, face, title: thread.title, meta: age(thread.at, now), state: thread.state, label: `${thread.title}: ${withState(who, thread.state)}, ${age(thread.at, now)}`, depth });
+    return rowOf({ key: `${thread.kind}:${thread.id}`, href: thread.href, face, title: thread.title, meta: age(thread.at, now), tech: true, state: thread.state, label: `${thread.title}: ${withState(who, thread.state)}, ${age(thread.at, now)}`, depth });
   };
   const more = (key: string, hidden: number): HTMLElement =>
     h("button", { type: "button", class: "desk-more", "data-depth": "1", onclick: () => ((open[key] = "all"), keepOpen(open), draw()) }, `Show ${hidden} more`);
@@ -100,7 +101,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
       { class: "desk-group-head" },
       h("button", { type: "button", class: "desk-fold", "aria-expanded": String(!folded), "aria-label": `${folded ? "Show" : "Hide"} ${name}'s threads`, onclick: toggle }, icon("chevron-right", { size: 12 })),
       href ? h("a", { class: "desk-group-name", href }, lead, h("span", { class: "ellipsis" }, name)) : h("span", { class: "desk-group-name" }, lead, h("span", { class: "ellipsis" }, name)),
-      count ? h("span", { class: "desk-meta tnum" }, String(count)) : null,
+      count ? h("span", { class: "desk-meta tech" }, String(count)) : null,
     );
   };
 
@@ -217,7 +218,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     const online = fleet ? nodes.filter((device) => device.id === fleet.self || fleet.peers.find((peer) => peer.device === device.id)?.online).length : 0;
     const self = ctx.whoami.nodeName || ctx.whoami.fleetName || "This node";
     const tone = !fleet ? null : online === nodes.length ? "ok" : online === 0 ? "danger" : "warn";
-    replace(machine, dot(tone), h("span", { class: "ellipsis tnum" }, fleet && nodes.length > 1 ? `${self} · ${online}/${nodes.length}` : self));
+    replace(machine, dot(tone), h("span", { class: "ellipsis tech" }, fleet && nodes.length > 1 ? `${self} · ${online}/${nodes.length}` : self));
     machine.setAttribute("aria-label", fleet ? `${self}: ${online} of ${nodes.length} machines online` : self);
   };
   const settings = h("a", { class: "desk-foot-link", href: "#/settings", title: "Settings" }, icon("settings", { size: 16 }), h("span", {}, "Settings"));

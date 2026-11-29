@@ -809,18 +809,16 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     const current = turn.steps.at(-1);
     // An answer that was stopped, or that a message of yours cut, says so on its one line (not only inside).
     const cut = turn.status === "stopped" ? (current?.text ?? "Stopped") : turn.status === "steered" ? "Steered here" : null;
-    const summaryText = writing
-      ? (current?.text ?? "Starting…")
-      : [
-          cut,
-          turn.as,
-          turn.model,
-          turn.endedAt ? duration(turn.endedAt - turn.startedAt) : null,
-          toolCount(turn) ? `${toolCount(turn)} tool${toolCount(turn) > 1 ? "s" : ""}` : null,
-          turn.fallbacks ? `${turn.fallbacks} fallback${turn.fallbacks > 1 ? "s" : ""}` : null,
-        ]
-          .filter(Boolean)
-          .join(" · ");
+    // Its model and how long it took are technical facts (DESIGN.md, Type): the mono face, a size down.
+    const parts: { text: string; tech?: boolean }[] = [
+      cut ? { text: cut } : null,
+      turn.as ? { text: turn.as } : null,
+      turn.model ? { text: turn.model, tech: true } : null,
+      turn.endedAt ? { text: duration(turn.endedAt - turn.startedAt), tech: true } : null,
+      toolCount(turn) ? { text: `${toolCount(turn)} tool${toolCount(turn) > 1 ? "s" : ""}` } : null,
+      turn.fallbacks ? { text: `${turn.fallbacks} fallback${turn.fallbacks > 1 ? "s" : ""}` } : null,
+    ].filter((part): part is { text: string; tech?: boolean } => part !== null);
+    const summaryText = writing ? (current?.text ?? "Starting…") : parts.map((part) => part.text).join(" · ");
     const details = h(
       "details",
       { class: "process", open: writing && turn.steps.length > 1 },
@@ -828,7 +826,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
         "summary",
         {},
         writing ? spinner("sm") : icon("chevron-right", { size: 14, class: "chev" }),
-        h("span", { class: "ellipsis" }, summaryText),
+        h("span", { class: "ellipsis", title: summaryText }, ...(writing ? [summaryText] : parts.flatMap((part, i) => [i ? " · " : "", part.tech ? h("span", { class: "tech" }, part.text) : part.text]))),
       ),
       h(
         "ol",
