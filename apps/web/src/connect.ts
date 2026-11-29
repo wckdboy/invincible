@@ -16,11 +16,14 @@ import { ApiError, connectGet, connectPost } from "./api.ts";
 import { errorMessage } from "./context.ts";
 import {
   type BrowserIdentity,
+  clearSsoPending,
   createIdentity,
   defaultDeviceName,
   forgetIdentity,
+  loadSsoPending,
   runningAsApp,
   saveIdentity,
+  saveSsoPending,
   signerFor,
 } from "./identity.ts";
 import { isIos, pairingNote } from "./lib/push.ts";
@@ -41,11 +44,10 @@ import { icon } from "./ui/icons.ts";
  *      an active Access session is already present (`cloudflareHint: true`), falling back
  *      cleanly to top-level navigation (`location.assign`) with zero CSP relaxation.
  *   4. iOS standalone PWA partition fallback: when `#sso=<tx>.<ticket>` returns in a Safari
- *      window without the Home Screen app's `sessionStorage`, shows a 1-tap completion code
- *      the owner pastes back into the Home Screen app.
+ *      window without the Home Screen app's storage (its pending sign-in is kept beside its key,
+ *      identity.ts), shows a 1-tap completion code the owner pastes back into the Home Screen app.
  */
 
-const SSO_PENDING_KEY = "invincible:sso-pending:v1";
 const SKEW_MS = 50_000;
 const METHODS_TIMEOUT_MS = 3500;
 const PROVIDER_ORDER: readonly SsoProvider[] = ["google", "cloudflare", "github"];
@@ -65,6 +67,8 @@ export interface ConnectCallbacks {
 
 export interface ConnectScreenOptions {
   error?: string;
+  /** The sign-in under way in this browser, if any (renderConnect reads it). */
+  pending?: PendingSso | null;
   /** Override top-level redirect in tests. */
   navigate?: (url: string) => void;
 }
@@ -128,42 +132,40 @@ export function ssoErrorMessage(code: string): string {
   }
 }
 
-export function loadPendingSso(now = Date.now()): PendingSso | null {
+/** The sign-in under way in this browser (beside its key, identity.ts), or null: one malformed or expired is removed. */
+export async function loadPendingSso(now = Date.now()): Promise<PendingSso | null> {
   try {
-    const raw = sessionStorage.getItem(SSO_PENDING_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PendingSso>;
+    const parsed = (await loadSsoPending()) as Partial<PendingSso> | null;
+    if (parsed === null) return null;
     if (
+      typeof parsed !== "object" ||
       typeof parsed.tx !== "string" ||
       typeof parsed.clientVerifier !== "string" ||
       typeof parsed.node !== "string" ||
       (parsed.provider !== "google" && parsed.provider !== "cloudflare" && parsed.provider !== "github") ||
-      typeof parsed.expiresAt !== "number"
+      typeof parsed.expiresAt !== "number" ||
+      parsed.expiresAt <= now
     ) {
-      sessionStorage.removeItem(SSO_PENDING_KEY);
+      await clearPendingSso();
       return null;
     }
-    if (parsed.expiresAt <= now) {
-      sessionStorage.removeItem(SSO_PENDING_KEY);
-      return null;
-    }
-    return parsed as PendingSso;
+    return { tx: parsed.tx, clientVerifier: parsed.clientVerifier, node: parsed.node, provider: parsed.provider, expiresAt: parsed.expiresAt };
   } catch {
     return null;
   }
 }
 
-export function savePendingSso(pending: PendingSso): void {
+export async function savePendingSso(pending: PendingSso): Promise<void> {
   try {
-    sessionStorage.setItem(SSO_PENDING_KEY, JSON.stringify(pending));
+    await saveSsoPending({ ...pending });
   } catch {
-    /* private mode or storage unavailable */
+    /* storage unavailable: the completion code is the way back */
   }
 }
 
-export function clearPendingSso(): void {
+export async function clearPendingSso(): Promise<void> {
   try {
-    sessionStorage.removeItem(SSO_PENDING_KEY);
+    await clearSsoPending();
   } catch {
     /* ignore */
   }
@@ -255,7 +257,7 @@ export async function finishSsoTransaction(
   identity.node = finished.node;
   identity.name = finished.name;
   await saveIdentity(identity);
-  clearPendingSso();
+  await clearPendingSso();
   return finished;
 }
 
@@ -392,7 +394,7 @@ export function renderConnectScreen(
           provider,
           expiresAt: start.expiresAt,
         };
-        savePendingSso(pending);
+        await savePendingSso(pending);
 
         if (provider === "cloudflare" && methods.cloudflareHint) {
           // Zero-reload fast path when an Access session is already present on this origin.
@@ -413,7 +415,7 @@ export function renderConnectScreen(
             if (verifyErr instanceof ApiError && verifyErr.status === 401) {
               // Node saw no Access session and consumed start.tx: start a fresh tx and navigate top-level.
               const retryStart = await startSsoTransaction(id, provider, id.name);
-              savePendingSso({
+              await savePendingSso({
                 tx: retryStart.start.tx,
                 clientVerifier: retryStart.clientVerifier,
                 node: retryStart.start.node,
@@ -424,7 +426,7 @@ export function renderConnectScreen(
               return;
             }
             // Genuine 403 allowlist refusal or service_token rejection: show inline, never loop.
-            clearPendingSso();
+            await clearPendingSso();
             throw verifyErr;
           }
         }
@@ -523,7 +525,7 @@ export function renderConnectScreen(
   );
 
   // ---- iOS Home Screen PWA completion code fallback -------------------------
-  const pendingNow = loadPendingSso();
+  const pendingNow = options.pending ?? null;
   let completionBlock: HTMLElement | null = null;
   if (hasSso || pendingNow) {
     const codeInput = h("input", {
@@ -550,12 +552,12 @@ export function renderConnectScreen(
             codeProblem.textContent = "Paste the full completion code shown after signing in.";
             return;
           }
-          const active = loadPendingSso();
-          if (!active || active.tx !== parsedCode.tx) {
-            codeProblem.textContent = "That code doesn't match an active sign-in started from this app, or it expired. Start sign-in again above.";
-            return;
-          }
           void busy(codeSubmit, async () => {
+            const active = await loadPendingSso();
+            if (!active || active.tx !== parsedCode.tx) {
+              codeProblem.textContent = "That code doesn't match an active sign-in started from this app, or it expired. Start sign-in again above.";
+              return;
+            }
             try {
               const id = await ensureIdentity();
               const finished = await finishSsoTransaction(id, active, parsedCode.ticket);
@@ -709,11 +711,11 @@ export async function renderConnect(
   callbacks: ConnectCallbacks,
   options: ConnectScreenOptions = {},
 ): Promise<void> {
-  const methods = await discoverMethods();
-  renderConnectScreen(root, identity, methods, callbacks, options);
+  const [methods, pending] = await Promise.all([discoverMethods(), loadPendingSso()]);
+  renderConnectScreen(root, identity, methods, callbacks, { ...options, pending });
 }
 
-/** Calm fallback shown when `#sso=<tx>.<ticket>` returns in a browser partition without `sessionStorage` (iOS PWA). */
+/** Calm fallback shown when `#sso=<tx>.<ticket>` returns in a browser partition without this sign-in's storage (iOS PWA). */
 function renderCompletionCodeScreen(root: HTMLElement, rawCode: string, onStartOver: () => void): void {
   document.title = "Finish signing in · Invincible";
   const copyBtn = button("Copy completion code", {
@@ -748,12 +750,12 @@ export async function handleSsoCallback(
   callbacks: ConnectCallbacks,
 ): Promise<void> {
   if (callback.kind === "error") {
-    clearPendingSso();
+    await clearPendingSso();
     await renderConnect(root, identity, callbacks, { error: ssoErrorMessage(callback.code) });
     return;
   }
 
-  const pending = loadPendingSso();
+  const pending = await loadPendingSso();
   if (!pending || pending.tx !== callback.tx || !identity) {
     // Different storage partition (most commonly iOS Home Screen PWA → SafariViewController):
     // give the owner a 1-tap copy button to paste into the app that holds the key & clientVerifier.
@@ -773,7 +775,7 @@ export async function handleSsoCallback(
   try {
     connected(root, await finishSsoTransaction(identity, pending, callback.ticket), callbacks.onConnected);
   } catch (error) {
-    clearPendingSso();
+    await clearPendingSso();
     if (error instanceof ApiError && error.status === 401 && error.serverTime !== null) {
       const skew = Date.now() - error.serverTime;
       if (Math.abs(skew) > SKEW_MS) {

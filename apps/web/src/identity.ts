@@ -86,6 +86,25 @@ export async function saveIdentity(identity: BrowserIdentity): Promise<void> {
   await tx("readwrite", (s) => s.put(identity, KEY));
 }
 
+/*
+ * A sign-in under way (Easy Connect, connect.ts): the transaction, its verifier and the node it pinned, kept beside
+ * this browser's key in the same store, under a key of its own, from the start until it finishes or expires. (Never the
+ * tab's session storage: the browser bundles keep nothing there, assets.test.ts.)
+ */
+const SSO_PENDING = "sso-pending";
+
+export async function loadSsoPending(): Promise<unknown> {
+  return (await tx("readonly", (s) => s.get(SSO_PENDING))) ?? null;
+}
+
+export async function saveSsoPending(value: unknown): Promise<void> {
+  await tx("readwrite", (s) => s.put(value, SSO_PENDING));
+}
+
+export async function clearSsoPending(): Promise<void> {
+  await tx("readwrite", (s) => s.delete(SSO_PENDING));
+}
+
 /** Deletes this browser's device key. It cannot be recovered; pairing again creates a new one. In the Mac app, the app
  * forgets its own, once you say so there. */
 export async function forgetIdentity(): Promise<void> {

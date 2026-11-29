@@ -50,14 +50,24 @@ describe("Easy Connect Web helpers", () => {
     expect(ssoErrorMessage("provider_error")).toMatch(/identity provider/i);
   });
 
-  test("sessionStorage pending SSO helper filters expired and corrupt records", () => {
-    const bag = new Map<string, string>();
-    const prev = (globalThis as { sessionStorage?: unknown }).sessionStorage;
-    (globalThis as { sessionStorage?: unknown }).sessionStorage = {
-      getItem: (k: string) => bag.get(k) ?? null,
-      setItem: (k: string, v: string) => void bag.set(k, v),
-      removeItem: (k: string) => void bag.delete(k),
+  test("the pending sign-in is kept beside the key (IndexedDB), never in session storage; expired and corrupt ones go", async () => {
+    // A stand-in for the browser's IndexedDB: one store, get, put and delete by key.
+    const bag = new Map<string, unknown>();
+    const answer = <T>(result: () => T) => {
+      const r: { result?: T; onsuccess?: () => void; onerror?: () => void } = {};
+      setTimeout(() => {
+        r.result = result();
+        r.onsuccess?.();
+      }, 0);
+      return r;
     };
+    const store = {
+      get: (k: string) => answer(() => bag.get(k)),
+      put: (v: unknown, k: string) => answer(() => void bag.set(k, structuredClone(v))),
+      delete: (k: string) => answer(() => void bag.delete(k)),
+    };
+    const prev = (globalThis as { indexedDB?: unknown }).indexedDB;
+    (globalThis as { indexedDB?: unknown }).indexedDB = { open: () => answer(() => ({ transaction: () => ({ objectStore: () => store }), close: () => {} })) };
     try {
       const pending: PendingSso = {
         tx: "t".repeat(24),
@@ -66,19 +76,21 @@ describe("Easy Connect Web helpers", () => {
         provider: "google",
         expiresAt: 10_000,
       };
-      savePendingSso(pending);
-      expect(loadPendingSso(5_000)).toEqual(pending);
-      expect(loadPendingSso(10_000)).toBeNull();
+      await savePendingSso(pending);
+      expect([...bag.keys()]).toEqual(["sso-pending"]);
+      expect(await loadPendingSso(5_000)).toEqual(pending);
+      expect(await loadPendingSso(10_000)).toBeNull();
       expect(bag.size).toBe(0);
 
-      bag.set("invincible:sso-pending:v1", "{not json");
-      expect(loadPendingSso(5_000)).toBeNull();
+      bag.set("sso-pending", { tx: 42 });
+      expect(await loadPendingSso(5_000)).toBeNull();
+      expect(bag.size).toBe(0);
 
-      savePendingSso(pending);
-      clearPendingSso();
-      expect(loadPendingSso(5_000)).toBeNull();
+      await savePendingSso(pending);
+      await clearPendingSso();
+      expect(await loadPendingSso(5_000)).toBeNull();
     } finally {
-      (globalThis as { sessionStorage?: unknown }).sessionStorage = prev;
+      (globalThis as { indexedDB?: unknown }).indexedDB = prev;
     }
   });
 });
