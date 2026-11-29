@@ -69,7 +69,8 @@ describe("agents at the page's boundary", () => {
           expect(key).not.toMatch(/^(on|xlink|src)/i);
           if (key !== "aria-label") expect(value).not.toContain("invalid.example");
           // A use points into the page's own sprite, at a shape of core's, painted in a ramp of core's.
-          if (key === "href") expect(value).toMatch(/^#gs-(1?\d|2[01])(-s)?$/);
+          // (Its plain form, its small one, or its finished one: GLASS_FINISH.)
+          if (key === "href") expect(value).toMatch(/^#(gs-(1?\d|2[01])(-s)?|gf-(1?\d|2[01]))$/);
           if (key === "fill" || key === "stroke") expect(value).toMatch(/^url\(#gp-[0-7]\)$/);
           if (key === "filter") expect(value).toBe("url(#gl-blur)");
           if (key === "style") {

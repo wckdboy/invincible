@@ -50,7 +50,24 @@ eight hues (`MARK_PALETTE`: Amber's ramp is ember, Lime's citrus, Green's meadow
 aurora, Violet's dusk and Magenta's orchid), the designer's OKLCH brought into sRGB as CSS Color 4 maps a colour into a
 gamut, which a test works out again; the Guardian's pearl is a ninth. Its glow: on a dark page a pool of its light
 behind it from 24 px, on a light one a tinted shadow under it from 20 px, and from 40 px a blurred copy of it beneath
-(`GLASS_GLOW`); at 16 px a tube is a little thicker and a fill's edge softer, so it holds. The node gives each agent its
+(`GLASS_GLOW`); at 16 px a tube is a little thicker and a fill's edge softer, so it holds. Its finish (`GLASS_FINISH`,
+`glassFinish(ramp)`; the lead's word, 29 November 2026: "a richer finish on the existing faces: depth, a soft sheen,
+light from one direction", the same shapes and colours) comes from one light, from the top left (`light`, the way the
+highlight's pool and the shade already lie): a lit edge, the shape again behind its face 0.9 units toward the light in
+the ramp's own highlight; a depth, the shape again behind it 2.2 units away from the light in the ramp's own deep, so
+it reads as a piece with a thickness rather than a sticker; both from 20 px (`minSize`, where the shadow starts; at
+16 px they would be under a pixel); and a sheen, a soft band across the face square to the light in the ramp's
+highlight (`sheen.stops`, each weight times the page's opacity, at most 0.32), laid over the paint's four layers at
+every size. Nothing of it moves. The web draws it once a page, in the sprite: each shape's finished form (`#gf-n`: its
+edge and depth, their colours `--gl-edge` and `--gl-depth`, named once in the stylesheet by the face's ramp), and the
+sheen as each paint's fifth layer; a face is one `<use>` of it as before (its blur, from 40 px, is of the face alone),
+so fifty faces still cost fifty uses. The site's SVG carries the same. **For the natives** (the vectors'
+`glass.finish`: the constants, then each ramp's `glassFinish` in the palette's order, then the pearl's): from
+`minSize`, fill the shape (or stroke a tube) at `edge.offset` in `edge.color` at `edge.opacity` for the page, then at
+`depth.offset` in `depth.color`, then the face as now; and add the sheen as the paint's last layer, a linear blend over
+the box from `sheen.from` to `sheen.to` (box units), each stop `[at, weight]` in `sheen.color` at `weight ×
+sheen.opacity` for the page. `Core/Glass.swift` and `core/Glass.kt` read the numbers, `UI/GlassView.swift` and
+`ui/GlassView.kt` draw them; until they do, a native face is the same glass without its finish. The node gives each agent its
 glass once, as it joins, after the agents here before it (`assignGlass`): its shape from the least-used family among
 the shapes no agent wears, tried in its handle's order (once all are worn, the least worn), and its colour the least
 worn, never the same as either of the two agents before it, so twelve agents wear twelve shapes of all six families

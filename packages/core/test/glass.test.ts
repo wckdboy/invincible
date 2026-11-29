@@ -5,12 +5,17 @@ import {
   assignGlass,
   backfillGlass,
   GLASS_FAMILIES,
+  GLASS_FINISH,
+  GLASS_GLOW,
+  GLASS_IBEAM,
+  GLASS_PAINT,
   GLASS_PEARL,
   GLASS_RAMP_OKLCH,
   GLASS_RAMPS,
   GLASS_SHAPES,
   type Glass,
   glassOf,
+  glassFinish,
   glassProfile,
   glassState,
   isGlassProfile,
@@ -211,6 +216,74 @@ describe("the backfill (a node's agents from before the glass)", () => {
     expect(glassState("needs")).toBe("needs");
     expect(glassState("failed")).toBe("failed");
     for (const rest of ["idle", "queued", "paused", "done"] as const) expect(glassState(rest)).toBe("idle");
+  });
+});
+
+describe("the finish: depth, a soft sheen, and one light", () => {
+  const unit = (x: number, y: number): [number, number] => [x / Math.hypot(x, y), y / Math.hypot(x, y)];
+  const cos = (a: readonly number[], b: readonly number[]) => (a[0]! * b[0]! + a[1]! * b[1]!) / (Math.hypot(a[0]!, a[1]!) * Math.hypot(b[0]!, b[1]!));
+  const fromMiddle = (at: readonly number[]) => [at[0]! - 50, at[1]! - 50];
+
+  test("one light, from the top left: toward the highlight's pool, away from the shade's and the accent's", () => {
+    const [lx, ly] = GLASS_FINISH.light;
+    expect(Math.hypot(lx, ly)).toBeCloseTo(1, 9);
+    expect(lx).toBeLessThan(0);
+    expect(ly).toBeLessThan(0);
+    expect(cos(GLASS_FINISH.light, fromMiddle(GLASS_PAINT.highlight.at))).toBeGreaterThan(0.99);
+    expect(cos(GLASS_FINISH.light, fromMiddle(GLASS_PAINT.shade.at))).toBeLessThan(-0.95);
+    expect(cos(GLASS_FINISH.light, fromMiddle(GLASS_PAINT.accent.at))).toBeLessThan(-0.95);
+    // Its lit edge toward it, its depth away from it, its sheen square to it, from its side to the other.
+    const finish = glassFinish(GLASS_RAMPS[0]!);
+    expect(cos(finish.edge.offset, GLASS_FINISH.light)).toBeCloseTo(1, 2);
+    expect(cos(finish.depth.offset, GLASS_FINISH.light)).toBeCloseTo(-1, 2);
+    expect(Math.hypot(...finish.edge.offset)).toBeCloseTo(GLASS_FINISH.edge.along, 1);
+    expect(Math.hypot(...finish.depth.offset)).toBeCloseTo(GLASS_FINISH.depth.along, 1);
+    expect(GLASS_FINISH.edge.along).toBeLessThan(GLASS_FINISH.depth.along);
+    expect(cos(fromMiddle(finish.sheen.from), GLASS_FINISH.light)).toBeCloseTo(1, 2);
+    expect(cos(fromMiddle(finish.sheen.to), GLASS_FINISH.light)).toBeCloseTo(-1, 2);
+    expect(unit(finish.sheen.to[0] - finish.sheen.from[0], finish.sheen.to[1] - finish.sheen.from[1])[0]).toBeCloseTo(-GLASS_FINISH.light[0], 2);
+  });
+
+  test("every shape and the I-beam, its edge and its depth with its stroke's half, stay inside the 100-unit box", () => {
+    const finish = glassFinish(GLASS_RAMPS[0]!);
+    for (const shape of [...GLASS_SHAPES, GLASS_IBEAM]) {
+      const n = (shape.d.match(/-?\d*\.?\d+/g) ?? []).map(Number);
+      const xs = n.filter((_, i) => i % 2 === 0), ys = n.filter((_, i) => i % 2 === 1);
+      const half = shape.width / 2;
+      for (const [dx, dy] of [finish.edge.offset, finish.depth.offset]) {
+        expect(Math.min(...xs) - half + dx).toBeGreaterThanOrEqual(0);
+        expect(Math.min(...ys) - half + dy).toBeGreaterThanOrEqual(0);
+        expect(Math.max(...xs) + half + dx).toBeLessThanOrEqual(100);
+        expect(Math.max(...ys) + half + dy).toBeLessThanOrEqual(100);
+      }
+    }
+  });
+
+  test("it keeps each ramp's hues: its edge and its sheen are the ramp's own highlight, its depth the ramp's own deep, at the page's opacity", () => {
+    for (const ramp of [...GLASS_RAMPS, GLASS_PEARL]) {
+      const finish = glassFinish(ramp);
+      for (const page of ["light", "dark"] as const) {
+        expect(finish.edge.color[page]).toBe(ramp[page].highlight);
+        expect(finish.depth.color[page]).toBe(ramp[page].deep);
+        expect(finish.sheen.color[page]).toBe(ramp[page].highlight);
+        expect(finish.edge.opacity[page]).toBe(GLASS_FINISH.edge.opacity[page]);
+        expect(finish.depth.opacity[page]).toBe(GLASS_FINISH.depth.opacity[page]);
+      }
+      // Each stop of its sheen at its weight times the page's opacity: soft, never a wash over the ramp.
+      expect(finish.sheen.stops.map(([at]) => at)).toEqual(GLASS_FINISH.sheen.stops.map(([at]) => at));
+      for (const page of ["light", "dark"] as const) for (const [, a] of finish.sheen.stops.map(([at, w]) => [at, w * GLASS_FINISH.sheen.opacity[page]])) expect(a).toBeLessThanOrEqual(0.4);
+    }
+    // Its band is a band: clear on both sides of its peak, inside the box.
+    const stops = GLASS_FINISH.sheen.stops;
+    expect(stops[0]![1]).toBe(0);
+    expect(stops.at(-1)![1]).toBe(0);
+    expect(Math.max(...stops.map(([, w]) => w))).toBe(1);
+    for (const [at] of stops) expect(at).toBeGreaterThan(0), expect(at).toBeLessThan(1);
+  });
+
+  test("a small face has none of its edge or depth (16 px holds as it is): from the size the shadow starts at", () => {
+    expect(GLASS_FINISH.minSize).toBe(GLASS_GLOW.shadow.minSize);
+    expect(GLASS_FINISH.minSize).toBeGreaterThan(16);
   });
 });
 

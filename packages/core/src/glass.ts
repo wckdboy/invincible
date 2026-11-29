@@ -317,6 +317,49 @@ export const GLASS_GLOW = {
   period: 3.6,
 } as const;
 
+/**
+ * Its finish (the lead's word, 29 November 2026: "a richer finish on the existing faces: depth, a soft sheen, light from
+ * one direction"), the same shapes in the same ramps. One light, from the top left (`light`: a unit vector from the box's
+ * middle toward it, the way the highlight's pool already lies), and from it three things, each in the ramp's own colours:
+ *  - its lit edge: the shape again behind its face, `along` units toward the light, in the ramp's `highlight`;
+ *  - its depth: the shape again behind its face, `along` units away from the light, in the ramp's `deep`, so it reads as
+ *    a piece with a thickness, not a sticker;
+ *  - its sheen: a soft band across the face, square to the light, in the ramp's `highlight`: a blend over the box from the
+ *    light's side to the other, each stop's weight times the page's opacity, laid over the paint's four layers.
+ * The edge and the depth start at `minSize` (as the shadow does): at 16 px they would be under a pixel, so a small face is
+ * as it was. Nothing of it moves.
+ */
+export const GLASS_FINISH = {
+  light: [-0.6, -0.8],
+  minSize: 20,
+  edge: { along: 0.9, color: "highlight", opacity: { light: 0.85, dark: 0.75 } },
+  depth: { along: 2.2, color: "deep", opacity: { light: 0.38, dark: 0.9 } },
+  sheen: { color: "highlight", stops: [[0.18, 0], [0.31, 1], [0.44, 0]], opacity: { light: 0.32, dark: 0.26 } },
+} as const;
+
+/** A ramp's finish, as every app draws it: where its edge and depth sit (an offset in the box, to a hundredth), their
+ * colours and opacities on each page, and its sheen's line across the box (from the light's side) and its stops. */
+export interface GlassFinish {
+  edge: { offset: [number, number]; color: { light: string; dark: string }; opacity: { light: number; dark: number } };
+  depth: { offset: [number, number]; color: { light: string; dark: string }; opacity: { light: number; dark: number } };
+  sheen: { from: [number, number]; to: [number, number]; color: { light: string; dark: string }; stops: [number, number][]; opacity: { light: number; dark: number } };
+}
+
+export function glassFinish(ramp: GlassRamp): GlassFinish {
+  const f = GLASS_FINISH;
+  const [lx, ly] = f.light;
+  const along = (k: number): [number, number] => [+(lx * k).toFixed(2), +(ly * k).toFixed(2)];
+  const colour = (key: keyof GlassStops) => ({ light: ramp.light[key], dark: ramp.dark[key] });
+  /** Half the box toward the light, from its middle. */
+  const toLight = along(50);
+  return {
+    edge: { offset: along(f.edge.along), color: colour(f.edge.color), opacity: { ...f.edge.opacity } },
+    depth: { offset: along(-f.depth.along), color: colour(f.depth.color), opacity: { ...f.depth.opacity } },
+    // (Across the whole box, through its middle: from where the light comes to where it goes.)
+    sheen: { from: [50 + toLight[0], 50 + toLight[1]], to: [50 - toLight[0], 50 - toLight[1]], color: colour(f.sheen.color), stops: f.sheen.stops.map(([at, w]) => [at, w]), opacity: { ...f.sheen.opacity } },
+  };
+}
+
 /* ---------- its state: a dot and the word ---------- */
 
 export const GLASS_STATES = ["working", "needs", "idle", "failed"] as const;

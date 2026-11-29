@@ -40902,6 +40902,618 @@
       },
       "period": 3.6
     },
+    "finish": {
+      "light": [
+        -0.6,
+        -0.8
+      ],
+      "minSize": 20,
+      "edge": {
+        "along": 0.9,
+        "color": "highlight",
+        "opacity": {
+          "light": 0.85,
+          "dark": 0.75
+        }
+      },
+      "depth": {
+        "along": 2.2,
+        "color": "deep",
+        "opacity": {
+          "light": 0.38,
+          "dark": 0.9
+        }
+      },
+      "sheen": {
+        "color": "highlight",
+        "stops": [
+          [
+            0.18,
+            0
+          ],
+          [
+            0.31,
+            1
+          ],
+          [
+            0.44,
+            0
+          ]
+        ],
+        "opacity": {
+          "light": 0.32,
+          "dark": 0.26
+        }
+      },
+      "ramps": [
+        {
+          "id": "ember",
+          "edge": {
+            "offset": [
+              -0.54,
+              -0.72
+            ],
+            "color": {
+              "light": "#ffe8c4",
+              "dark": "#fff0d1"
+            },
+            "opacity": {
+              "light": 0.85,
+              "dark": 0.75
+            }
+          },
+          "depth": {
+            "offset": [
+              1.32,
+              1.76
+            ],
+            "color": {
+              "light": "#8d1a1e",
+              "dark": "#5f1113"
+            },
+            "opacity": {
+              "light": 0.38,
+              "dark": 0.9
+            }
+          },
+          "sheen": {
+            "from": [
+              20,
+              10
+            ],
+            "to": [
+              80,
+              90
+            ],
+            "color": {
+              "light": "#ffe8c4",
+              "dark": "#fff0d1"
+            },
+            "stops": [
+              [
+                0.18,
+                0
+              ],
+              [
+                0.31,
+                1
+              ],
+              [
+                0.44,
+                0
+              ]
+            ],
+            "opacity": {
+              "light": 0.32,
+              "dark": 0.26
+            }
+          }
+        },
+        {
+          "id": "citrus",
+          "edge": {
+            "offset": [
+              -0.54,
+              -0.72
+            ],
+            "color": {
+              "light": "#f1f4b6",
+              "dark": "#fbfdc7"
+            },
+            "opacity": {
+              "light": 0.85,
+              "dark": 0.75
+            }
+          },
+          "depth": {
+            "offset": [
+              1.32,
+              1.76
+            ],
+            "color": {
+              "light": "#004b1e",
+              "dark": "#05441d"
+            },
+            "opacity": {
+              "light": 0.38,
+              "dark": 0.9
+            }
+          },
+          "sheen": {
+            "from": [
+              20,
+              10
+            ],
+            "to": [
+              80,
+              90
+            ],
+            "color": {
+              "light": "#f1f4b6",
+              "dark": "#fbfdc7"
+            },
+            "stops": [
+              [
+                0.18,
+                0
+              ],
+              [
+                0.31,
+                1
+              ],
+              [
+                0.44,
+                0
+              ]
+            ],
+            "opacity": {
+              "light": 0.32,
+              "dark": 0.26
+            }
+          }
+        },
+        {
+          "id": "meadow",
+          "edge": {
+            "offset": [
+              -0.54,
+              -0.72
+            ],
+            "color": {
+              "light": "#cafdda",
+              "dark": "#d6ffe4"
+            },
+            "opacity": {
+              "light": 0.85,
+              "dark": 0.75
+            }
+          },
+          "depth": {
+            "offset": [
+              1.32,
+              1.76
+            ],
+            "color": {
+              "light": "#00453d",
+              "dark": "#003f38"
+            },
+            "opacity": {
+              "light": 0.38,
+              "dark": 0.9
+            }
+          },
+          "sheen": {
+            "from": [
+              20,
+              10
+            ],
+            "to": [
+              80,
+              90
+            ],
+            "color": {
+              "light": "#cafdda",
+              "dark": "#d6ffe4"
+            },
+            "stops": [
+              [
+                0.18,
+                0
+              ],
+              [
+                0.31,
+                1
+              ],
+              [
+                0.44,
+                0
+              ]
+            ],
+            "opacity": {
+              "light": 0.32,
+              "dark": 0.26
+            }
+          }
+        },
+        {
+          "id": "lagoon",
+          "edge": {
+            "offset": [
+              -0.54,
+              -0.72
+            ],
+            "color": {
+              "light": "#bcf8fe",
+              "dark": "#d7feff"
+            },
+            "opacity": {
+              "light": 0.85,
+              "dark": 0.75
+            }
+          },
+          "depth": {
+            "offset": [
+              1.32,
+              1.76
+            ],
+            "color": {
+              "light": "#004085",
+              "dark": "#002c5e"
+            },
+            "opacity": {
+              "light": 0.38,
+              "dark": 0.9
+            }
+          },
+          "sheen": {
+            "from": [
+              20,
+              10
+            ],
+            "to": [
+              80,
+              90
+            ],
+            "color": {
+              "light": "#bcf8fe",
+              "dark": "#d7feff"
+            },
+            "stops": [
+              [
+                0.18,
+                0
+              ],
+              [
+                0.31,
+                1
+              ],
+              [
+                0.44,
+                0
+              ]
+            ],
+            "opacity": {
+              "light": 0.32,
+              "dark": 0.26
+            }
+          }
+        },
+        {
+          "id": "glacier",
+          "edge": {
+            "offset": [
+              -0.54,
+              -0.72
+            ],
+            "color": {
+              "light": "#d8f8ff",
+              "dark": "#e5fdff"
+            },
+            "opacity": {
+              "light": 0.85,
+              "dark": 0.75
+            }
+          },
+          "depth": {
+            "offset": [
+              1.32,
+              1.76
+            ],
+            "color": {
+              "light": "#2c4188",
+              "dark": "#1d2e65"
+            },
+            "opacity": {
+              "light": 0.38,
+              "dark": 0.9
+            }
+          },
+          "sheen": {
+            "from": [
+              20,
+              10
+            ],
+            "to": [
+              80,
+              90
+            ],
+            "color": {
+              "light": "#d8f8ff",
+              "dark": "#e5fdff"
+            },
+            "stops": [
+              [
+                0.18,
+                0
+              ],
+              [
+                0.31,
+                1
+              ],
+              [
+                0.44,
+                0
+              ]
+            ],
+            "opacity": {
+              "light": 0.32,
+              "dark": 0.26
+            }
+          }
+        },
+        {
+          "id": "aurora",
+          "edge": {
+            "offset": [
+              -0.54,
+              -0.72
+            ],
+            "color": {
+              "light": "#ffd8ff",
+              "dark": "#ffecff"
+            },
+            "opacity": {
+              "light": 0.85,
+              "dark": 0.75
+            }
+          },
+          "depth": {
+            "offset": [
+              1.32,
+              1.76
+            ],
+            "color": {
+              "light": "#2f3390",
+              "dark": "#202268"
+            },
+            "opacity": {
+              "light": 0.38,
+              "dark": 0.9
+            }
+          },
+          "sheen": {
+            "from": [
+              20,
+              10
+            ],
+            "to": [
+              80,
+              90
+            ],
+            "color": {
+              "light": "#ffd8ff",
+              "dark": "#ffecff"
+            },
+            "stops": [
+              [
+                0.18,
+                0
+              ],
+              [
+                0.31,
+                1
+              ],
+              [
+                0.44,
+                0
+              ]
+            ],
+            "opacity": {
+              "light": 0.32,
+              "dark": 0.26
+            }
+          }
+        },
+        {
+          "id": "dusk",
+          "edge": {
+            "offset": [
+              -0.54,
+              -0.72
+            ],
+            "color": {
+              "light": "#eae6ff",
+              "dark": "#f1eeff"
+            },
+            "opacity": {
+              "light": 0.85,
+              "dark": 0.75
+            }
+          },
+          "depth": {
+            "offset": [
+              1.32,
+              1.76
+            ],
+            "color": {
+              "light": "#3e316d",
+              "dark": "#2e2357"
+            },
+            "opacity": {
+              "light": 0.38,
+              "dark": 0.9
+            }
+          },
+          "sheen": {
+            "from": [
+              20,
+              10
+            ],
+            "to": [
+              80,
+              90
+            ],
+            "color": {
+              "light": "#eae6ff",
+              "dark": "#f1eeff"
+            },
+            "stops": [
+              [
+                0.18,
+                0
+              ],
+              [
+                0.31,
+                1
+              ],
+              [
+                0.44,
+                0
+              ]
+            ],
+            "opacity": {
+              "light": 0.32,
+              "dark": 0.26
+            }
+          }
+        },
+        {
+          "id": "orchid",
+          "edge": {
+            "offset": [
+              -0.54,
+              -0.72
+            ],
+            "color": {
+              "light": "#ffdbf1",
+              "dark": "#ffebf9"
+            },
+            "opacity": {
+              "light": 0.85,
+              "dark": 0.75
+            }
+          },
+          "depth": {
+            "offset": [
+              1.32,
+              1.76
+            ],
+            "color": {
+              "light": "#5b2987",
+              "dark": "#421c62"
+            },
+            "opacity": {
+              "light": 0.38,
+              "dark": 0.9
+            }
+          },
+          "sheen": {
+            "from": [
+              20,
+              10
+            ],
+            "to": [
+              80,
+              90
+            ],
+            "color": {
+              "light": "#ffdbf1",
+              "dark": "#ffebf9"
+            },
+            "stops": [
+              [
+                0.18,
+                0
+              ],
+              [
+                0.31,
+                1
+              ],
+              [
+                0.44,
+                0
+              ]
+            ],
+            "opacity": {
+              "light": 0.32,
+              "dark": 0.26
+            }
+          }
+        }
+      ],
+      "pearl": {
+        "edge": {
+          "offset": [
+            -0.54,
+            -0.72
+          ],
+          "color": {
+            "light": "#9a9ea9",
+            "dark": "#f9fcff"
+          },
+          "opacity": {
+            "light": 0.85,
+            "dark": 0.75
+          }
+        },
+        "depth": {
+          "offset": [
+            1.32,
+            1.76
+          ],
+          "color": {
+            "light": "#0b0d11",
+            "dark": "#343e4d"
+          },
+          "opacity": {
+            "light": 0.38,
+            "dark": 0.9
+          }
+        },
+        "sheen": {
+          "from": [
+            20,
+            10
+          ],
+          "to": [
+            80,
+            90
+          ],
+          "color": {
+            "light": "#9a9ea9",
+            "dark": "#f9fcff"
+          },
+          "stops": [
+            [
+              0.18,
+              0
+            ],
+            [
+              0.31,
+              1
+            ],
+            [
+              0.44,
+              0
+            ]
+          ],
+          "opacity": {
+            "light": 0.32,
+            "dark": 0.26
+          }
+        }
+      }
+    },
     "dot": {
       "colors": {
         "working": {

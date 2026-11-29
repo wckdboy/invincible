@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { GLASS_DOT, GLASS_NUDGE, GLASS_RAMPS, GLASS_SHAPES, glassOf, glassState } from "@invincible/core/glass";
+import { GLASS_DOT, GLASS_FINISH, GLASS_GLOW, GLASS_NUDGE, GLASS_PEARL, GLASS_RAMPS, GLASS_SHAPES, glassFinish, glassOf, glassState } from "@invincible/core/glass";
+import { guardianMark } from "./glass.ts";
 import { GLASS_CSS, glassAvatar } from "./glass.ts";
 import { agentMark, markStateOfAgent, markStateOfMood } from "./mark.ts";
 
@@ -72,6 +73,51 @@ describe("the page's sprite", () => {
     expect(hiddenSet).toEqual([false]);
   });
 
+  test("its finish is drawn once, in the sprite: each shape's finished form is its lit edge and its depth behind its face, along core's one light; each paint ends in its sheen", () => {
+    glassAvatar({ id: "coder", size: 24 });
+    const defs = body[0]!.children[0]!;
+    const byId = (id: string) => defs.children.find((el) => el.attrs.id === id)!;
+    const finish = glassFinish(GLASS_RAMPS[0]!);
+    const at = (offset: readonly number[]) => `translate(${offset[0]} ${offset[1]})`;
+    for (let n = 0; n < GLASS_SHAPES.length; n++) {
+      const shape = GLASS_SHAPES[n]!;
+      const [edge, depth, face] = byId(`gf-${n}`).children;
+      expect(byId(`gf-${n}`).children).toHaveLength(3);
+      for (const part of [edge!, depth!, face!]) expect(part.attrs.d).toBe(shape.d);
+      expect([edge!.attrs.transform, depth!.attrs.transform, face!.attrs.transform]).toEqual([at(finish.edge.offset), at(finish.depth.offset), undefined]);
+      // Its lips take the ramp's colours from the face that uses them (--gl-edge, --gl-depth); a tube is a line, never filled.
+      expect(edge!.attrs.style).toBe(shape.kind === "tube" ? "stroke:var(--gl-edge)" : shape.width ? "fill:var(--gl-edge);stroke:var(--gl-edge)" : "fill:var(--gl-edge)");
+      expect(depth!.attrs.style).toBe(edge!.attrs.style!.replaceAll("--gl-edge", "--gl-depth"));
+      expect(face!.attrs.style).toBeUndefined();
+    }
+    expect(byId("gf-ibeam").children).toHaveLength(3);
+    for (const id of [...GLASS_RAMPS.map((_, n) => String(n)), "pearl"]) {
+      const layers = byId(`gp-${id}`).children.map((rect) => rect.attrs.fill);
+      expect(layers).toEqual(["gl", "gc", "gw", "gd", "gn"].map((layer) => `url(#${layer}-${id})`));
+      const sheen = byId(`gn-${id}`);
+      expect([sheen.attrs.x1, sheen.attrs.y1, sheen.attrs.x2, sheen.attrs.y2]).toEqual([...finish.sheen.from, ...finish.sheen.to].map((v) => String(v / 100)));
+      expect(sheen.children.map((stop) => stop.attrs.offset)).toEqual(GLASS_FINISH.sheen.stops.map(([o]) => String(o)));
+    }
+  });
+
+  test("an avatar is still one use of the sprite, two from 40 px with its blur: its finished form from core's least size, its plain one below it", () => {
+    const uses = (size: number) => {
+      const drawn = glassAvatar({ id: "coder", size }) as unknown as { children: { tag: string; children: { attrs: Record<string, string> }[] }[] };
+      return drawn.children[0]!.children.map((use) => use.attrs.href);
+    };
+    const n = glassOf("coder").shape;
+    expect(uses(16)).toEqual([`#gs-${n}-s`]);
+    expect(uses(GLASS_FINISH.minSize - 1)).toEqual([`#gs-${n}`]);
+    expect(uses(GLASS_FINISH.minSize)).toEqual([`#gf-${n}`]);
+    expect(uses(28)).toEqual([`#gf-${n}`]);
+    // The blur is of the face alone: its edge and depth are the glass's, not its glow's.
+    expect(uses(GLASS_GLOW.blur.minSize)).toEqual([`#gs-${n}`, `#gf-${n}`]);
+    const pearl = (size: number) => ((guardianMark({ size, style: "pearl" }) as unknown as { children: { children: { attrs: Record<string, string> }[] }[] }).children[0]!.children.map((use) => use.attrs.href));
+    expect(pearl(16)).toEqual(["#gs-ibeam-s"]);
+    expect(pearl(28)).toEqual(["#gf-ibeam"]);
+    expect(pearl(48)).toEqual(["#gs-ibeam", "#gf-ibeam"]);
+  });
+
   test("working, needs you and failed are their own; idle, queued, paused and done are idle (the word says which)", () => {
     for (const state of ["idle", "working", "needs", "queued", "paused", "done", "failed"] as const) {
       const drawn = agentMark({ id: "coder", size: 24, state }) as unknown as { attrs: Record<string, string> };
@@ -102,6 +148,18 @@ describe("its stylesheet", () => {
     expect(GLASS_CSS).toContain(":root[data-hidden] .agent-glass { animation-play-state: paused; }");
   });
 
+
+  test("each ramp's edge and depth are said once, by its name, never in a face's own style: the ramp's own colours at core's opacities", () => {
+    const hex = (c: string, a: number) => `${c}${Math.round(a * 255).toString(16).padStart(2, "0")}`;
+    for (const ramp of GLASS_RAMPS) {
+      const f = glassFinish(ramp);
+      expect(GLASS_CSS).toContain(`.agent-glass[data-ramp="${ramp.id}"] { --gl-edge: light-dark(${hex(f.edge.color.light, f.edge.opacity.light)}, ${hex(f.edge.color.dark, f.edge.opacity.dark)}); --gl-depth: light-dark(${hex(f.depth.color.light, f.depth.opacity.light)}, ${hex(f.depth.color.dark, f.depth.opacity.dark)}); }`);
+    }
+    const pearl = glassFinish(GLASS_PEARL);
+    expect(GLASS_CSS).toContain(`.gm-pearl { --gl-edge: light-dark(${hex(pearl.edge.color.light, pearl.edge.opacity.light)}, ${hex(pearl.edge.color.dark, pearl.edge.opacity.dark)}); --gl-depth: light-dark(${hex(pearl.depth.color.light, pearl.depth.opacity.light)}, ${hex(pearl.depth.color.dark, pearl.depth.opacity.dark)}); }`);
+    // Still: nothing of it moves (the stylesheet's animations are its breaths and its nudge, as before).
+    expect(GLASS_CSS.match(/animation:/g)).toHaveLength(7);
+  });
 
   test("its glow follows the page's theme by itself: the pool on a dark page, the shadow on a light one", () => {
     expect(GLASS_CSS).toContain('@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --gl-dark: 1; } }');

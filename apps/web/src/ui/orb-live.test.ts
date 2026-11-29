@@ -144,7 +144,8 @@ describe("your agent's mark", () => {
     expect(drawn.attrs.class).toBe("guardian-mark gm-pearl agent-glass gl-pool orb orb-mark");
     expect(drawn.attrs.style).toContain(`--ga:light-dark(${GLASS_PEARL.light.a}, ${GLASS_PEARL.dark.a});--gb:light-dark(${GLASS_PEARL.light.b}, ${GLASS_PEARL.dark.b})`);
     const uses = drawn.children[0]!.children;
-    expect(uses.map((use) => [use.attrs.href, use.attrs.fill, use.attrs.filter])).toEqual([["#gs-ibeam", "url(#gp-pearl)", "url(#gl-blur)"], ["#gs-ibeam", "url(#gp-pearl)", undefined]]);
+    // (Its blur of the face alone; the face in its finished form, its edge and depth behind it: GLASS_FINISH.)
+    expect(uses.map((use) => [use.attrs.href, use.attrs.fill, use.attrs.filter])).toEqual([["#gs-ibeam", "url(#gp-pearl)", "url(#gl-blur)"], ["#gf-ibeam", "url(#gp-pearl)", undefined]]);
     expect((orb({ size: 20 }) as unknown as Node_).attrs.class).toBe("guardian-mark gm-pearl agent-glass orb orb-mark");
     // No tile behind it on any page (the owner's word, 27 November 2026), and no shadow under it: core's pearl is inked on a
     // light page (its light stops), so it reads on paper as it is.
@@ -156,21 +157,21 @@ describe("your agent's mark", () => {
 const usesOf = (node: Node_): Node_[] => (node.tag === "use" ? [node] : node.children.flatMap(usesOf));
 
 describe("an agent's face", () => {
-  test("its glass alone, at its own size: its shape in its ramp, as its node gave them; no canvas, no beam", () => {
+  test("its glass alone, at its own size: its shape in its ramp, as its node gave them, in its finished form; no canvas, no beam", () => {
     const glass = glassOf("coder");
     const face = agentFace({ id: "coder", size: 24, label: "Coder" }) as unknown as Node_;
     expect([face.attrs.class, face.attrs["data-shape"], face.attrs.role, face.attrs["aria-label"]]).toEqual(["agent-orb agent-glass gl-pool gl-shade", GLASS_SHAPES[glass.shape]!.id, "img", "Coder"]);
-    expect(usesOf(face).map((use) => [use.attrs.href, use.attrs.fill, use.attrs.stroke])).toEqual([[`#gs-${glass.shape}`, `url(#gp-${glass.color})`, `url(#gp-${glass.color})`]]);
+    expect(usesOf(face).map((use) => [use.attrs.href, use.attrs.fill, use.attrs.stroke])).toEqual([[`#gf-${glass.shape}`, `url(#gp-${glass.color})`, `url(#gp-${glass.color})`]]);
     expect(made.some((node) => node.tag === "canvas" || node.tag === "polygon")).toBe(false);
   });
 
-  test("at 16 its small form and no glow; from 20 its shadow, from 24 its pool, from 40 its blur", () => {
+  test("at 16 its small form and no glow; from 20 its shadow and its finish, from 24 its pool, from 40 its blur", () => {
     const glass = glassOf("coder");
     const at = (size: number) => agentFace({ id: "coder", size }) as unknown as Node_;
     expect([at(16).attrs.class, usesOf(at(16)).map((use) => use.attrs.href)]).toEqual(["agent-orb agent-glass", [`#gs-${glass.shape}-s`]]);
     expect(at(20).attrs.class).toBe("agent-orb agent-glass gl-shade");
     expect(at(24).attrs.class).toBe("agent-orb agent-glass gl-pool gl-shade");
-    expect(usesOf(at(40)).map((use) => [use.attrs.class, use.attrs.filter])).toEqual([["gl-blur", "url(#gl-blur)"], [undefined, undefined]]);
+    expect(usesOf(at(40)).map((use) => [use.attrs.href, use.attrs.class, use.attrs.filter])).toEqual([[`#gs-${glass.shape}`, "gl-blur", "url(#gl-blur)"], [`#gf-${glass.shape}`, undefined, undefined]]);
   });
 
   test("its state a dot where it is known; without a state or a mood (a speaker in the history), none; never a frame asked for", () => {

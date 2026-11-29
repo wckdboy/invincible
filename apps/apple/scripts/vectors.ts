@@ -2077,6 +2077,9 @@ const glass = {
   pearl: core.GLASS_PEARL,
   paint: core.GLASS_PAINT,
   glow: core.GLASS_GLOW,
+  // Its finish (core's GLASS_FINISH): the one light, from what size its lit edge and depth are drawn, and each ramp's (the
+  // eight's, then the pearl's) edge and depth offsets, colours and opacities by page, and its sheen's line and stops.
+  finish: { ...core.GLASS_FINISH, ramps: core.GLASS_RAMPS.map((ramp) => ({ id: ramp.id, ...core.glassFinish(ramp) })), pearl: core.glassFinish(core.GLASS_PEARL) },
   dot: core.GLASS_DOT,
   nudge: core.GLASS_NUDGE,
   // When a glass knocks (nudgeNow), as an app keeps it from one drawing to the next: it starts to wait on you; the same

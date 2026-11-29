@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
-import { GLASS_RAMPS, GLASS_SHAPES } from "../../../packages/core/src/glass.ts";
+import { GLASS_FINISH, GLASS_RAMPS, GLASS_SHAPES, glassFinish } from "../../../packages/core/src/glass.ts";
 import { agentMarkSvg } from "../src/lib/mark-svg.ts";
 import { FAVICON_SVG, icon64, ogImage, touchIcon } from "../src/lib/icons.ts";
 import { MARK_POLYGON } from "../../../scripts/mark.ts";
@@ -50,9 +50,16 @@ describe("the agents' marks: their glass, as SVG", () => {
         // It refers to nothing outside itself: no script, no style, no link, and a paint only of its own.
         expect(svg).not.toMatch(/NaN|Infinity|undefined|<script|<foreignObject|<style|href=/);
         for (const ref of svg.match(/url\([^)]*\)/g) ?? []) expect(ref).toMatch(/^url\(#[a-z]\)$/);
-        // Its shape twice at 72 (its blur and itself), in its ramp's colours for that page.
-        expect(svg.split(`d="${shape.d}"`).length - 1).toBe(2);
+        // Its shape four times at 72 (its blur, its lit edge and its depth, and itself), in its ramp's colours for that page.
+        expect(svg.split(`d="${shape.d}"`).length - 1).toBe(4);
         for (const colour of Object.values(ramp[theme])) expect(svg).toContain(colour);
+        // Its finish as the app draws it (core's GLASS_FINISH): its edge and depth along the one light, at the page's
+        // opacity, and its sheen across it.
+        const finish = glassFinish(ramp);
+        expect(svg).toContain(`transform="translate(${finish.edge.offset.join(" ")})" opacity="${finish.edge.opacity[theme]}"`);
+        expect(svg).toContain(`transform="translate(${finish.depth.offset.join(" ")})" opacity="${finish.depth.opacity[theme]}"`);
+        expect(svg).toContain(`<linearGradient id="s" x1="${finish.sheen.from[0] / 100}" y1="${finish.sheen.from[1] / 100}" x2="${finish.sheen.to[0] / 100}" y2="${finish.sheen.to[1] / 100}">`);
+        for (const [offset, weight] of GLASS_FINISH.sheen.stops) expect(svg).toContain(`<stop offset="${offset}" stop-color="${finish.sheen.color[theme]}" stop-opacity="${+(weight * finish.sheen.opacity[theme]).toFixed(4)}"/>`);
       }
     }
   });
