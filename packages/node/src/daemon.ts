@@ -174,6 +174,12 @@ export interface DaemonOptions {
    */
   dockerBinary?: string;
   /**
+   * How its sandbox host copies a sandbox's work out beside a stand-in for Docker (`docker`): by default not at all;
+   * `binary`, through `dockerBinary`, as a node with no stand-in does. A test whose stand-in and binary reach a real
+   * Docker gives it, so what a node keeps is really kept there (the review of own-gates-3's OG3-3).
+   */
+  sandboxCollect?: "binary";
+  /**
    * How this node measures itself. Default: the real benchmark, a few seconds at low priority (and never in
    * tests that pass their own capabilities, unless they give one here). false: it doesn't.
    */
@@ -601,6 +607,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       ...(apple ? { engine: "container" as const, ...(opts.sandboxDisk ? { disk: opts.sandboxDisk } : {}) } : {}),
       ...(opts.docker ? { runner: opts.docker } : {}),
       ...(opts.dockerBinary ? { docker: opts.dockerBinary } : {}),
+      ...(opts.sandboxCollect ? { collectBy: opts.sandboxCollect } : {}),
       // (Never the real launchd beside a stand-in for the engine: restarting a network's helper there would be the Mac's.)
       ...(opts.launchctl ? { launchctl: opts.launchctl } : opts.docker ? { launchctl: async () => ({ code: 0, stdout: "", stderr: "" }) } : {}),
       ...(opts.macFirewall ? { firewall: opts.macFirewall } : {}),

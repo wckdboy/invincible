@@ -220,6 +220,12 @@ export interface SandboxHostOptions {
   availableMs?: number;
   /** How the engine is run (tests pass a stand-in that answers its commands; nothing is spawned then). */
   runner?: DockerRunner;
+  /**
+   * How a sandbox's work is copied out beside a `runner`: by default not at all (a stand-in has no files to copy out);
+   * `binary`, through the engine's binary (`docker`), as a host with no runner copies it, for a test whose runner and
+   * binary reach a real engine (handed-real.integration.test.ts: the review of own-gates-3's OG3-3).
+   */
+  collectBy?: "binary";
   /** How a terminal's process is started (tests pass one that starts a local shell instead of `docker exec`). */
   spawnTerminal?: SpawnTerminal;
   /** How a sandbox's long-lived process is started (tests pass a stand-in; nothing is spawned then). */
@@ -1244,8 +1250,8 @@ export class SandboxHost {
     if (!/^\/work(\/|$)/.test(path) || path.split("/").some((part) => part === "." || part === "..")) {
       throw new SandboxError("only directories under /work can be kept");
     }
-    // A stand-in for Docker has no files to copy out.
-    if (this.opts.runner) return null;
+    // A stand-in for Docker has no files to copy out, unless it is told it reaches a real engine through its binary.
+    if (this.opts.runner && this.opts.collectBy !== "binary") return null;
     // The VM writes it, by the walk (walk.ts COLLECT_SCRIPT): as hostile as any tar, to the same parser, and never through a
     // link out of /work nor, in a VM whose HOME is its /work, of that HOME (27 November 2026: docker cp followed the links on
     // its path, and took every entry of the folder).

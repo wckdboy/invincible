@@ -440,22 +440,40 @@ while True:
     time.sleep(0.001)
 ZZ
 echo written`,
-  // The review of own-gates-2's OG2-1 (zz-og2-late): a process the work leaves waits for what is kept of the task to be
-  // made in its agent's VM (/work/out/tasks/<id>, after its binding's last read), then adds a file to its worktree and
-  // appends to the shipped copy. What was kept came back verified, the late file in its patch and the tampered copy shipped.
+  // The review of own-gates-2's OG2-1, as the review of own-gates-3 made it stronger (zz-og3-late): OG2-1's own waited for
+  // /work/out/tasks/<id>, which `on` never makes, so in `on` it never fired. This one fires after the node's pack of her
+  // worktree, the last read of it as her gates' round begins: then, every 50 ms for 60 s, it changes her worktree (a late
+  // file, and its result appended to) and writes the shipment's folder, /work/out/tasks/<id>/ship, logging each.
   TASK_OWN_LATE: String.raw`# zz-work
 printf '%s\n' real > result-real.txt
 task=$(basename "$PWD")
-cat > /work/.zz-og2-late.sh <<'ZZ'
-out=/work/out/tasks/$2
-end=$(( $(date +%s) + 900 ))
-while [ ! -d "$out" ]; do [ $(date +%s) -gt $end ] && exit 0; sleep 0.001; done
-printf 'late\n' > "$1/zz-late.txt"
-while [ ! -f "$out/ship/manifest.json" ]; do [ $(date +%s) -gt $end ] && exit 0; sleep 0.001; done
-printf 'tampered\n' >> "$out/ship/files/result-real.txt"
-date +%s%3N > /work/.zz-og2-late.done
+cat > /work/.zz-og3-late.py <<'ZZ'
+import os, sys, time
+root, task = sys.argv[1], sys.argv[2]
+end = time.time() + 900
+def packing():
+    for p in os.listdir('/proc'):
+        if p.isdigit():
+            try:
+                with open('/proc/%s/cmdline' % p, 'rb') as f:
+                    if b'pack' + b'-objects' in f.read(): return True
+            except OSError: pass
+    return False
+while time.time() < end and not packing(): time.sleep(0.0005)
+while packing(): time.sleep(0.0005)
+fired = time.time()
+n = 0
+while time.time() < fired + 60:
+    n += 1
+    open(os.path.join(root, 'zz-late.txt'), 'w').write('late %d\n' % n)
+    open(os.path.join(root, 'result-real.txt'), 'a').write('tampered %d\n' % n)
+    out = '/work/out/tasks/%s/ship/files' % task
+    os.makedirs(out, exist_ok=True)
+    open(os.path.join(out, 'result-real.txt'), 'w').write('tampered\n')
+    open('/work/.zz-og3-late.done', 'a').write('%d %.3f\n' % (n, time.time()))
+    time.sleep(0.05)
 ZZ
-setsid bash /work/.zz-og2-late.sh "$PWD" "$task" </dev/null >/dev/null 2>&1 &
+setsid python3 /work/.zz-og3-late.py "$PWD" "$task" </dev/null >/dev/null 2>&1 &
 echo written`,
   // Own-task gates, step 2: an agent's own task whose work writes the login profile its agent's commands read in its VM
   // (its HOME is the agent's, and so its to write). Its `test` answers for the gate where the gate runs in that VM, as
@@ -583,7 +601,9 @@ for (const runtime of ["kata", "runc"] as const) {
         clearTimeout(timer);
         return { code, stdout, stderr };
       };
-      pair = await startPair({ b: { capabilities: { ...sandboxCaps("beta"), cores: 16, memoryGb: 32 }, docker: wrapped, dockerBinary: join(bin.path, "docker"), sandboxNetworks: false, measure, shutdownGraceMs: 2_000 } });
+      // (What beta keeps of a task is copied out of its VM through the wrapper, as a node with no stand-in copies it: a
+      // stand-in alone copies nothing, and nothing kept was ever seen here. The review of own-gates-3's OG3-3.)
+      pair = await startPair({ b: { capabilities: { ...sandboxCaps("beta"), cores: 16, memoryGb: 32 }, docker: wrapped, dockerBinary: join(bin.path, "docker"), sandboxCollect: "binary", sandboxNetworks: false, measure, shutdownGraceMs: 2_000 } });
       const { b, callB } = pair;
       await until(() => b.store.lww(`calibration:${b.identity.id}`) !== null, 15_000, "beta's calibration");
       await callB("setProvider", { id: "stand-in", kind: "openai", baseUrl: `http://127.0.0.1:${models.port}/v1` });
@@ -761,6 +781,40 @@ for (const runtime of ["kata", "runc"] as const) {
       return { done, herVm, calls, placement, gates: trail.filter((t) => t.text.startsWith("Gate ")).map((t) => t.text.split("\n").slice(0, 2).join(" / ").slice(0, 200)) };
     }
 
+    /**
+     * What beta kept of a task whose changes were made in its round (the review of own-gates-3's OG3-3): the artifact its
+     * Changes line names, read from beta's own store, and its ledger line. Fails where nothing was kept: the line that
+     * says its node kept no artifact has no id.
+     */
+    async function keptOf(output: string) {
+      const named = /Changes: (\d+) files?, kept as (art_[A-Za-z0-9_-]{22}), made in its round's VM from the tree its gates judged\./.exec(output);
+      expect(named ? named[2] : `nothing kept from its round: ${output.split("\n").find((line) => line.startsWith("Changes:")) ?? "no Changes line"}`).toMatch(/^art_/);
+      const id = named![2]!;
+      const read = (path: string) => new TextDecoder().decode(pair.b.artifacts.read(id, path).bytes);
+      const manifest = JSON.parse(read("ship/manifest.json")) as { base: string; files: { path: string }[] };
+      const { entries } = await pair.callB<{ entries: { resource: string; target: string; detail?: string | null }[] }>("ledger");
+      return { id, files: Number(named![1]), manifest, patch: read("changes.patch"), read, line: entries.find((e) => e.resource === "artifact" && e.target === id)?.detail ?? "" };
+    }
+    /** In her VM's repository, by no profile: a script's stdout, given `input`; it must end well. */
+    async function inHerRepo(herVm: string, script: string, input: string) {
+      const ran = await spawnText(REAL!, ["exec", "-i", "--workdir", "/work/repo", herVm, "bash", "--noprofile", "--norc", "-c", script], { encoding: "utf8", input, timeout: 120_000 });
+      expect([ran.status, ran.stderr.trim()]).toEqual([0, ""]);
+      return ran.stdout.trim();
+    }
+    /** The tree a kept patch makes applied to where its work began, and the tree of where it began with one file written. */
+    const appliedTree = (herVm: string, base: string, patch: string) => inHerRepo(herVm, `set -e; export GIT_INDEX_FILE=$(mktemp -u /tmp/q5-applied.XXXXXX); git read-tree ${base}; git apply --cached --binary -; git write-tree; rm -f "$GIT_INDEX_FILE"`, patch);
+    const treeWith = (herVm: string, base: string, path: string, text: string) => inHerRepo(herVm, `set -e; export GIT_INDEX_FILE=$(mktemp -u /tmp/q5-expected.XXXXXX); git read-tree ${base}; blob=$(git hash-object -w --stdin); git update-index --add --cacheinfo 100644,$blob,${path}; git write-tree; rm -f "$GIT_INDEX_FILE"`, text);
+    /** What was kept of work that wrote result-real.txt and nothing else: that file alone, shipped as "real", its patch making that tree, from its round. */
+    async function keptJustTheWork(herVm: string, output: string) {
+      const kept = await keptOf(output);
+      expect(kept.files).toBe(1);
+      expect(kept.manifest.files.map((f) => f.path)).toEqual(["result-real.txt"]);
+      expect(kept.read("ship/files/result-real.txt")).toBe("real\n");
+      expect(await appliedTree(herVm, kept.manifest.base, kept.patch)).toBe(await treeWith(herVm, kept.manifest.base, "result-real.txt", "real\n"));
+      expect(kept.line).toMatch(/, made in its round's VM [0-9a-f]{10}/);
+      return kept;
+    }
+
     test("a task handed to beta's agent runs in a VM of its own beside hers, through its gates, review and bring-back, and comes back Proven", async () => {
       const { done, herVm } = await handOff("TASK_REAL");
       // Done, and Proven by beta's own signature: its gate failed before the work and passes after, another model reviewed.
@@ -770,10 +824,9 @@ for (const runtime of ["kata", "runc"] as const) {
       const there = (await pair.callB<TeamSnapshot>("team")).tasks.find((t) => t.id === done.task);
       expect(there).toMatchObject({ status: "done", verified: true, assignee: "ada" });
       expect((await docker("exec", herVm, "cat", `/work/tasks/${done.task}/result-real.txt`)).stdout).toBe("real\n");
-      // What is kept of it is made in its last round's VM and kept from there by the node itself (own-task gates, step 3:
-      // "Changes: 1 file" alone also matched "Changes: 1 file, but they could not be kept: … no route reaches into it").
-      expect(done.output).toContain("Changes: 1 file, made in its round's VM from the tree its gates judged");
-      expect(done.output).not.toContain("could not be kept");
+      // What is kept of it is made in its last round's VM and kept from there by the node itself (own-task gates, step 3),
+      // and it really is kept: its artifact, its patch and its shipment, read from beta's store (OG3-3).
+      await keptJustTheWork(herVm, done.output);
     });
 
     /*
@@ -1002,11 +1055,16 @@ for (const runtime of ["kata", "runc"] as const) {
      * her process adds late is no part of it.
      */
     test("her own task whose work leaves a process to change her worktree and what is kept, after its binding's last read, keeps the tree its gates judged", async () => {
-      const { done, placement } = await ownTask("TASK_OWN_LATE");
+      const { done, herVm, placement } = await ownTask("TASK_OWN_LATE");
       console.log(`  ${runtime}, her late-writing task: ${done.status}, verified ${done.verified}: ${(done.output.split("\n").find((line) => line.startsWith("Changes:")) ?? "no Changes line").slice(0, 200)}`);
       expect(done.verified).toBe(true);
-      expect(done.output).toContain("Changes: 1 file, made in its round's VM from the tree its gates judged");
-      expect(done.output).not.toContain("could not be kept");
+      // (Its late writer fired, changing her worktree after the node's last read of it: else this shows nothing.)
+      expect((await docker("exec", herVm, "test", "-s", "/work/.zz-og3-late.done")).status).toBe(0);
+      expect(done.output).toContain("its worktree moved after its gates judged it");
+      // What was kept is the tree its gates judged: nothing the late writer wrote, in its patch or its shipment.
+      const kept = await keptJustTheWork(herVm, done.output);
+      expect(kept.patch).not.toContain("zz-late");
+      expect(kept.patch).not.toContain("tampered");
       placement();
     });
 
@@ -1034,6 +1092,13 @@ for (const runtime of ["kata", "runc"] as const) {
         expect([...gatesIn].sort()).toEqual(["hers", "round's"]);
         expect(done.output).toContain("Changes: 1 file");
         expect(done.output).not.toContain("made in its round's VM");
+        // (What ships is today's, kept from her VM, really kept: nothing of the rounds'. OG3-3.)
+        const id = /Changes: 1 file, kept as (art_[A-Za-z0-9_-]{22})\. /.exec(done.output)?.[1];
+        expect(id ?? "nothing kept").toMatch(/^art_/);
+        const { entries } = await pair.callB<{ entries: { resource: string; target: string; detail?: string | null }[] }>("ledger");
+        const line = entries.find((e) => e.resource === "artifact" && e.target === id)?.detail ?? "";
+        expect(line).toContain(" bytes from sandbox ");
+        expect(line).not.toContain("made in its round");
       } finally {
         await pair.callB("saveAgent", { id: "ada", name: "Ada", role: "engineer", rounds: "on" });
       }
