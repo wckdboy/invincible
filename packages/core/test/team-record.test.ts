@@ -89,6 +89,14 @@ describe("a task's record, in words", () => {
     expect(taskRecordFacts(TeamTaskRecord.parse(base), prices).filter((fact) => fact.includes("gates ran"))).toEqual([]);
   });
 
+  test("an agent's `on` with no rounds for a task is kept with its record and said as what it is, a run as off (own-task gates: OG3-6)", () => {
+    const base = { startedAt: 0, endedAt: 1000, ended: "done", commands: 3, revisions: 0, spent, gatesIn: "vm" };
+    const record = TeamTaskRecord.parse({ ...base, roundsNone: "this node's host makes no rounds of gates' VMs" });
+    expect(taskRecordFacts(record, prices).at(-1)).toBe("its gates ran in its VM, not in the rounds its setting asks for, and what is kept was read there, as off: this node's host makes no rounds of gates' VMs");
+    // (Bounded as every word a record keeps.)
+    expect(TeamTaskRecord.safeParse({ ...base, roundsNone: "x".repeat(301) }).success).toBe(false);
+  });
+
   test("own-task gates in shadow: what its rounds found beside its VM's gates, which decided, kept with its record and said, and nothing else taken (own-task gates, step 3)", () => {
     const base = { startedAt: 0, endedAt: 1000, ended: "done", commands: 3, revisions: 0, spent, gatesIn: "vm" };
     const tree = "7".repeat(40);

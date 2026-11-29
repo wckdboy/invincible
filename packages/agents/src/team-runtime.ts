@@ -1146,7 +1146,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       const shadowed = asked === "shadow";
       const offered = asked && deps.ownRounds ? await deps.ownRounds(agent, task, ctx.signal) : null;
       // (A node that gives own tasks rounds and has none for this one says so: OG2-2.)
-      if (offered && "none" in offered) ctx.emit(shadowed ? `Shadow · no rounds beside its VM: ${offered.none}` : `Gates · in its VM: ${offered.none}`);
+      // (In `on`, said as what it is: its gates in its VM and what is kept read there, as off. OG3-6.)
+      if (offered && "none" in offered) ctx.emit(shadowed ? `Shadow · no rounds beside its VM: ${offered.none}` : `Gates · in its VM, not in the rounds its setting asks for, and what is kept read there, as off: ${offered.none}`);
       await using rounds = offered && !("none" in offered) ? releasingRounds(offered) : null;
       /** Its gates' rounds where they decide: never in shadow, where its gates in its VM decide, as an agent's with none do. */
       const decides = shadowed ? null : rounds;
@@ -1960,7 +1961,9 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
       // (Where its gates ran, on a node that gives own tasks rounds: OG2-2. Nothing of it where it gives none.)
       const gatesRan = proof.before.length > 0 || proof.after.length > 0;
       const gatesIn = offered && gatesRan ? { gatesIn: decides ? ("rounds" as const) : ("vm" as const) } : {};
-      const record: TeamTaskRecord = { startedAt, endedAt: Date.now(), ended: outcome.status, commands: commandsRun(outcome), revisions: outcome.revisions, spent: mergeSpend(spent, await deps.toolSpent?.(agent, startedAt)), ...proven, ...gatesIn, ...(plan ? { plan } : {}), ...(escalate && !coding ? { routing } : {}) };
+      // (Its agent's `on` with no rounds for it, kept with its record: it ran as off, and that is said where it is listed. OG3-6.)
+      const roundsNone = asked === "on" && offered && "none" in offered ? { roundsNone: offered.none.slice(0, 300) } : {};
+      const record: TeamTaskRecord = { startedAt, endedAt: Date.now(), ended: outcome.status, commands: commandsRun(outcome), revisions: outcome.revisions, spent: mergeSpend(spent, await deps.toolSpent?.(agent, startedAt)), ...proven, ...gatesIn, ...roundsNone, ...(plan ? { plan } : {}), ...(escalate && !coding ? { routing } : {}) };
       // Another node's task in a repository whose review passed ships the tree its last review's evidence was read on, on
       // its agent's side, and nothing its VM had after (the seventh fabric review's I-b): its changes aren't brought back
       // again, and its agent's worktree is checked to be that tree still. Short of that it isn't verified, and says why.

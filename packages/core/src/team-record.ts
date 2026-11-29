@@ -35,6 +35,8 @@ export interface TaskRecordRead {
   routing?: TaskRoutingRead;
   /** Where its gates ran, where its node gives own tasks rounds (team.ts TeamTaskRecord.gatesIn). */
   gatesIn?: string;
+  /** Why its agent's `on` had no rounds for it, so it ran as off (team.ts TeamTaskRecord.roundsNone). */
+  roundsNone?: string;
   /** What its gates' rounds found beside them, in shadow (team.ts TeamTaskShadow has all of this). */
   shadow?: { same: boolean; moved?: boolean; seconds: number; why?: string };
 }
@@ -137,7 +139,8 @@ export function taskRecordFacts(record: TaskRecordRead, prices: Prices): string[
     money(total, cost),
     ...(record.plan ? taskPlanFacts(record.plan) : []),
     ...(record.routing ? taskRoutingFacts(record.routing) : []),
-    record.gatesIn === "vm" ? "its gates ran in its VM" : record.gatesIn === "rounds" ? "its gates ran in rounds of their own" : "",
+    // (Its agent's `on` with no rounds for it is said as what it is: it ran as off. OG3-6.)
+    record.roundsNone ? `its gates ran in its VM, not in the rounds its setting asks for, and what is kept was read there, as off: ${record.roundsNone}` : record.gatesIn === "vm" ? "its gates ran in its VM" : record.gatesIn === "rounds" ? "its gates ran in rounds of their own" : "",
     record.shadow ? shadowFact(record.shadow) : "",
   ].filter(Boolean);
 }

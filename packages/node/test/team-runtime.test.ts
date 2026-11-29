@@ -2202,14 +2202,16 @@ test("where a node gives own tasks rounds, one it has none for says why its gate
     return { done, told };
   };
   const none = await run({ ownRounds: async () => ({ none: "its agent's VM isn't on this node" }) });
-  expect(none.told).toContain("Gates · in its VM: its agent's VM isn't on this node");
-  expect(none.done.record).toMatchObject({ gatesIn: "vm" });
+  // (Said as what it is, and kept with its record: `on` with no rounds for it ran as off. OG3-6.)
+  expect(none.told).toContain("Gates · in its VM, not in the rounds its setting asks for, and what is kept read there, as off: its agent's VM isn't on this node");
+  expect(none.done.record).toMatchObject({ gatesIn: "vm", roundsNone: "its agent's VM isn't on this node" });
   const had = await run({ ownRounds: async () => ownRoundsOf(() => 0) });
   expect(had.told.filter((line) => line.startsWith("Gates · in its VM"))).toEqual([]);
   expect(had.done.record).toMatchObject({ gatesIn: "rounds" });
+  expect(had.done.record && "roundsNone" in had.done.record).toBe(false);
   const off = await run({});
   expect(off.told.filter((line) => line.startsWith("Gates · in its VM"))).toEqual([]);
-  expect(off.done.record && "gatesIn" in off.done.record).toBe(false);
+  expect(off.done.record && ("gatesIn" in off.done.record || "roundsNone" in off.done.record)).toBe(false);
 });
 
 /*

@@ -10,9 +10,9 @@ import { teamCommand } from "../src/team-cli.ts";
 /* `invincible agents` at a terminal, against what the node would answer. */
 
 const member = (id: string, over: Partial<Agent> = {}): Agent => ({ id, name: id[0]!.toUpperCase() + id.slice(1), instructions: "", role: "engineer", harness: "native", enabled: true, dailyTurns: 40, turnsToday: 0, repository: null, workspaceNode: null, workspace: null, memory: "", createdBy: "owner", instructionsBy: "owner", createdAt: 1, updatedAt: 1, ...over });
-function node(agents: Agent[]) {
+function node(agents: Agent[], tasks: TeamSnapshot["tasks"] = []) {
   const saved: { name: RouteName; input: any }[] = [];
-  const state: TeamSnapshot = { agents, rooms: [], tasks: [], deliveries: [] };
+  const state: TeamSnapshot = { agents, rooms: [], tasks, deliveries: [] };
   const api = {
     async call<T>(name: RouteName, input?: unknown): Promise<T> {
       if (name === "team") return state as T;
@@ -707,6 +707,16 @@ test("where an agent's own tasks' gates run, at a terminal: said, set off, in sh
   const listed: string[] = [];
   await teamCommand(node([member("ada"), member("lin", { rounds: "shadow" }), member("noa", { rounds: "on" })]).api, undefined, [], {}, (line) => listed.push(line));
   expect(listed.slice(0, 3).map((line) => line.split(" · ").slice(0, 3).join(" · "))).toEqual(["ada · Ada · native", "lin · Lin · its gates in rounds, in shadow", "noa · Noa · its gates in rounds"]);
+  // Where its setting asks for rounds and its last task had none, the listing says what that was: a run as off (OG3-6).
+  const ran = (id: string, endedAt: number, roundsNone?: string) =>
+    ({ id, room: "forge", assignee: "noa", title: `Task ${id}`, goal: "g", dependsOn: [], gates: [], status: "done", verified: true, progress: "", output: "", error: null, chainId: "c", createdAt: 1, updatedAt: 2, record: { startedAt: 0, endedAt, ended: "done", commands: 1, revisions: 0, spent: [], gatesIn: "vm", ...(roundsNone ? { roundsNone } : {}) } }) as unknown as TeamSnapshot["tasks"][number];
+  const fell: string[] = [];
+  await teamCommand(node([member("noa", { rounds: "on" })], [ran("task-two", 2, "this node's host makes no rounds of gates' VMs"), ran("task-one", 1)]).api, undefined, [], {}, (line) => fell.push(line));
+  expect(fell[0]).toContain("noa · Noa · its gates in rounds, but its last task's ran in its VM, as off: this node's host makes no rounds of gates' VMs · ");
+  // (Its last one had them: as before.)
+  const back: string[] = [];
+  await teamCommand(node([member("noa", { rounds: "on" })], [ran("task-two", 2), ran("task-one", 1, "this node's host makes no rounds of gates' VMs")]).api, undefined, [], {}, (line) => back.push(line));
+  expect(back[0]?.split(" · ").slice(0, 3).join(" · ")).toBe("noa · Noa · its gates in rounds");
 });
 
 test("the listing says how you stepped in on each task, and the north star over the last thirty days (#28)", async () => {

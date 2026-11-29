@@ -156,7 +156,15 @@ export async function teamCommand(api: Api, sub: string | undefined, args: strin
     const state = await api.call<TeamSnapshot>("team");
     // (One the primary made for itself says so: in your conversation with it, or by the worker that asked for it.)
     const maker = (m: Agent) => (!m.createdBy || m.createdBy === "owner" ? "" : ` · made by ${m.createdBy === "primary" ? "your agent" : m.createdBy}`);
-    for (const m of state.agents) print(`${m.id} · ${plainLine(m.name)}${m.sensitive ? " · sensitive mode" : ""}${m.rounds === "on" ? " · its gates in rounds" : m.rounds === "shadow" ? " · its gates in rounds, in shadow" : ""} · ${m.harness} · ${m.enabled ? "enabled" : "paused"} · ${m.turnsToday}/${m.dailyTurns} turns today · ${m.workspace ? `VM ${m.workspace.id} on ${m.workspace.node}` : "VM not provisioned"}${maker(m)}`);
+    // (Where its setting asks for rounds and its last task had none, said as what that was: a run as off. OG3-6.)
+    const lastNone = (m: Agent) => state.tasks.filter((t) => t.assignee === m.id && t.record).sort((x, y) => y.record!.endedAt - x.record!.endedAt)[0]?.record?.roundsNone;
+    const roundsWord = (m: Agent) => {
+      if (m.rounds === "shadow") return " · its gates in rounds, in shadow";
+      if (m.rounds !== "on") return "";
+      const none = lastNone(m);
+      return none ? ` · its gates in rounds, but its last task's ran in its VM, as off: ${plainLine(none)}` : " · its gates in rounds";
+    };
+    for (const m of state.agents) print(`${m.id} · ${plainLine(m.name)}${m.sensitive ? " · sensitive mode" : ""}${roundsWord(m)} · ${m.harness} · ${m.enabled ? "enabled" : "paused"} · ${m.turnsToday}/${m.dailyTurns} turns today · ${m.workspace ? `VM ${m.workspace.id} on ${m.workspace.node}` : "VM not provisioned"}${maker(m)}`);
     // (One you removed is named still: its handle stays taken.)
     for (const m of state.removed ?? []) print(`${m.id} · ${plainLine(m.name)} · removed${m.conversations?.length ? ` · its conversations, kept to read: ${m.conversations.map((room) => `invincible agents chat ${room}`).join(", ")}` : ""}`);
     for (const r of state.rooms) print(`${r.id} · ${plainLine(r.name)} · ${r.members.join(", ")}${r.paused ? " · paused" : ""}`);

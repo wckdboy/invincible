@@ -587,6 +587,12 @@ export const TeamTaskRecord = z.strictObject({
    * (always in rounds), no gate ran, or a record from before.
    */
   gatesIn: z.enum(["vm", "rounds"]).optional(),
+  /**
+   * Why its agent's setting asked for rounds (`on`) and its node had none for it (its VM's host makes none, or its VM is
+   * on another node): its gates then ran in its VM, and what is kept of it was read there, as off does (the review of
+   * own-gates-3's OG3-6). Absent: it had rounds, its setting isn't `on`, or a record from before.
+   */
+  roundsNone: z.string().max(300).optional(),
   /** What its gates' rounds found beside them, its agent's in shadow (TeamTaskShadow). Absent: not in shadow, no gate ran, or a record from before. */
   shadow: TeamTaskShadow.optional(),
 });
