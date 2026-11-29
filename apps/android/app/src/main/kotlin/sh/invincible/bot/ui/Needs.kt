@@ -267,12 +267,13 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
     // there, its first answered in place, and how many more (the Inbox has them all); in your agent's, where nothing waits,
     // what was noticed for you, a tap from reading it.
     val here = if (chat != null) decisions.filter { it.chat == chat } else decisions
-    // In a chat's flow (the phone pass, I10's phone-gaps, the lead's defaults of 28 November 2026): each ask that waits
-    // there a message of its own, its answers under it, a tap the whole of it; nothing pinned over the box, no count, and
-    // every ask at once behind ••• in your agent's chat.
+    // In a chat's flow, as the iPhone's chat has it (its NeedsCard; the lead's word of 30 November 2026, the iPhone the
+    // reference): its first ask a message of its own, answered in place, and how many more wait, every ask at once a tap
+    // away. Each ask a message of its own (the 28 November default) filled a small phone's screen with seven asks and no
+    // word of the conversation: perf.ts' chatopen part.
     if (flow) Column(Modifier.fillMaxWidth()) {
         said?.let { Text(it, style = Type.meta, color = brand.danger, modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.s1)) }
-        for (d in here) key(d.key) { AskMessage(d, d.key in busy) }
+        here.firstOrNull()?.let { d -> key(d.key) { AskMessage(d, d.key in busy, more = if (here.size > 1) "${here.size - 1} more need you" to openAll else null) } }
     } else {
     val noticed = if (chat == Primary.HANDLE) inbox.notices.size + inbox.facts.size else 0
     if (chat != null && here.isEmpty() && noticed == 0) return
@@ -422,7 +423,7 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
  * answers under it, each a tap: its one answer as a grey pill, the rest in words (Deny in red).
  */
 @Composable
-private fun AskMessage(d: Decision, busy: Boolean) {
+private fun AskMessage(d: Decision, busy: Boolean, more: Pair<String, () -> Unit>? = null) {
     val brand = LocalBrand.current
     TheirBubble(
         face = {
@@ -435,6 +436,20 @@ private fun AskMessage(d: Decision, busy: Boolean) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
                 d.answer?.let { a -> AnswerPill(a.label, a.onClick, enabled = !busy) }
                 for (r in d.rest) TextButton(onClick = r.onClick, enabled = !busy) { Text(r.label, color = if (r.danger) brand.danger else brand.ink) }
+            }
+            // (How many more wait, every ask at once a tap away.)
+            more?.let { (words, open) ->
+                Row(
+                    Modifier
+                        .clickable(onClick = open)
+                        .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button }
+                        .heightIn(min = Space.touch),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.s1),
+                ) {
+                    Text(words, style = Type.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
+                    Icon(ChevronIcon, null, Modifier.size(16.dp), tint = brand.quiet)
+                }
             }
         },
     ) {

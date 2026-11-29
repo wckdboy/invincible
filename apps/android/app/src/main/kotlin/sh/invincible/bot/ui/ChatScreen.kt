@@ -117,6 +117,13 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
     // (What comes after the words, an ask or a row of work, is followed as they are: read from the list's own count, so a
     // scroll redraws nothing here.)
     LaunchedEffect(list) { androidx.compose.runtime.snapshotFlow { list.layoutInfo.totalItemsCount }.collect { if (it > 0 && following.value) list.toEnd() } }
+    // (And kept at its end as its last part grows, as the iPhone's chat is (its scroll anchored at the bottom as its size
+    // changes): what waits on you comes after its turns, and once they had scrolled to the end it came below the screen,
+    // where nothing showed it: perf.ts' chatOpenAsksHidden.)
+    LaunchedEffect(list) {
+        androidx.compose.runtime.snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { it.index to it.size } }
+            .collect { if (it != null && bubbles.isNotEmpty() && following.value) list.toEnd() }
+    }
     LaunchedEffect(bubbles.lastOrNull()?.text?.length) { if (bubbles.isNotEmpty() && following.value) list.toEnd() }
     // (A block is drawn only once its fence closes, after the last words came: the end moves once more as it finishes.)
     LaunchedEffect(live) { if (!live && bubbles.isNotEmpty() && following.value) list.toEnd() }
