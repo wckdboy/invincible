@@ -104,7 +104,7 @@ export function usageReader(kind: "openai" | "anthropic", embeddings = false): U
       }
       return;
     }
-    if (e.type === "response.completed") {
+    if (e.type === "response.completed" || e.type === "response.incomplete" || e.type === "response.failed") {
       last = responsesUsage(record(e.response)?.usage) ?? last;
       done = true;
       if (last) lastWord = true;

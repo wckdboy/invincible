@@ -61,6 +61,25 @@ describe("a coding tool's call, read as the gateway forwards it", () => {
     expect(responsesUsage({ input_tokens: 5 })).toBeNull();
   });
 
+  for (const status of ["incomplete", "failed"]) {
+    test(`Responses reports usage supplied by the provider when the stream ends as ${status}`, () => {
+      const usage = { input_tokens: 1200, output_tokens: 300, input_tokens_details: { cached_tokens: 1024 } };
+      const terminal = { type: `response.${status}`, response: { status, usage } };
+      const reader = usageReader("openai");
+      reader.feed(bytes(sse(terminal)));
+      expect(reader.finished()).toBe(true);
+      expect(reader.final()).toBe(true);
+      expect(reader.end()).toEqual({ input: 1200, output: 300, cached: 1024 });
+      expect(read("openai", sse(terminal), true)).toEqual({ input: 1200, output: 300, cached: 1024 });
+
+      const unknown = usageReader("openai");
+      unknown.feed(bytes(sse({ type: `response.${status}`, response: { status, usage: null } })));
+      expect(unknown.finished()).toBe(true);
+      expect(unknown.final()).toBe(false);
+      expect(unknown.end()).toBeNull();
+    });
+  }
+
   test("Anthropic's messages: the input from message_start (what was read from the cache and written to it too), the output from the last message_delta", () => {
     const answer = sse(
       { type: "message_start", message: { usage: { input_tokens: 10, cache_read_input_tokens: 90, cache_creation_input_tokens: 5, output_tokens: 1 } } },
