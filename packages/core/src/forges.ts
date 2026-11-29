@@ -22,7 +22,7 @@ const PLAIN = /^[^\s\x00-\x1f\x7f]+$/;
 /** A host as a forge's DNS name: labels of letters, digits and -, lowercased. */
 const HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 /** user@host:path, the form ssh and git take (scp's): a path that doesn't begin at the root. */
-const SCP = /^(?:[A-Za-z0-9._~-]{1,64}@)?([A-Za-z0-9.-]{1,253}):(?!\/)(.+)$/;
+const SCP = /^(?:([A-Za-z0-9._~-]{1,64})@)?([A-Za-z0-9.-]{1,253}):(?!\/)(.+)$/;
 
 export interface ParsedRemote {
   protocol: "https" | "ssh" | "git";
@@ -47,8 +47,9 @@ function segments(path: string): { owner: string; name: string } | null {
     } catch {
       return null;
     }
-    // (No @ or : in a repository's path: user:password@host:path would read as a host "user" and a token in the owner.)
-    if (part === "." || part === ".." || !PLAIN.test(part) || /[/\\@:]/.test(part)) return null;
+    // (No @ or : in a repository's path: user:password@host:path would read as a host "user" and a token in the owner.
+    // None begins with -, which git reads as one of its options: the security review of 29 November 2026, F7.)
+    if (part === "." || part === ".." || !PLAIN.test(part) || /[/\\@:]/.test(part) || part.startsWith("-")) return null;
     parts.push(part);
   }
   if (parts.length === 0) return null;
@@ -86,17 +87,19 @@ export function parseRemote(url: string): ParsedRemote | null {
     }
     // (A password, or a user on https, is a credential: never in a project's remotes. ssh's git@ is no secret.)
     if (parsed.password || (scheme !== "ssh" && parsed.username) || parsed.search || parsed.hash) return null;
+    // (ssh's login is no secret, but one that begins with - is a word git would take for an option: F7.)
+    if (decodeURIComponent(parsed.username).startsWith("-")) return null;
     const host = parsed.hostname.toLowerCase();
     if (!HOST.test(host)) return null;
     const at = segments(parsed.pathname);
     return at ? { protocol: scheme, host, ...at } : null;
   }
   const scp = SCP.exec(url);
-  // (A one-letter prefix with no user is a Windows drive, not a host: T3 Code's rule.)
-  if (!scp || (scp[1]!.length === 1 && !url.includes("@"))) return null;
-  const host = scp[1]!.toLowerCase();
+  // (A one-letter prefix with no user is a Windows drive, not a host: T3 Code's rule. A user that begins with - is none.)
+  if (!scp || (scp[2]!.length === 1 && !url.includes("@")) || scp[1]?.startsWith("-")) return null;
+  const host = scp[2]!.toLowerCase();
   if (!HOST.test(host)) return null;
-  const at = segments(scp[2]!);
+  const at = segments(scp[3]!);
   return at ? { protocol: "ssh", host, ...at } : null;
 }
 

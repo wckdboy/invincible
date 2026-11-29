@@ -153,6 +153,19 @@ describe("an address no remote can be: refused, said why, never said back (the l
   });
 });
 
+describe("a remote whose user, host or path segment begins with - (the security review of 29 November 2026, F7)", () => {
+  test("is none: git takes such a word for one of its options, so it is never given one", () => {
+    // (git 2.55 blocks the first two itself, "strange hostname blocked"; `git remote add origin -u@…` reads -u as a
+    // switch, so a clone that went well would end failing to set its remotes. Refused here, before anything runs.)
+    for (const url of ["ssh://-oProxyCommand=x@github.com/o/r", "-oProxyCommand=x@github.com:o/r", "-u@github.com:o/r", "https://github.com/-o/r", "https://github.com/o/-r.git", "git@github.com:-o/r.git", "ssh://git@github.com/o/--upload-pack=x"]) {
+      expect([url, parseRemote(url)]).toEqual([url, null]);
+      expect(whyNotARemote(url)).not.toBeNull();
+    }
+    // (A - inside a word is a word's: kept.)
+    expect(parseRemote("ssh://git-user@github.com/my-org/my-repo.git")).toMatchObject({ host: "github.com", owner: "my-org", name: "my-repo" });
+  });
+});
+
 describe("the forge a host is", () => {
   test("by its name alone, T3 Code's rules: GitHub's, GitLab's, Forgejo's (Codeberg, or a forgejo or gitea label), else plain git", () => {
     expect(providerByHost("github.com")).toBe("github");
