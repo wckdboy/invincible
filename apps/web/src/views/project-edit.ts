@@ -2,7 +2,7 @@ import type { ProjectView } from "@invincible/core";
 import { ApiError, type Issue } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import { projectIdFrom } from "../lib/chats.ts";
-import { button, callout, field, segmented } from "../ui/controls.ts";
+import { button, callout, field } from "../ui/controls.ts";
 import { openSheet } from "../ui/dialog.ts";
 import { h, replace } from "../ui/dom.ts";
 import { icon } from "../ui/icons.ts";
@@ -115,18 +115,16 @@ export function editProject(ctx: Ctx, all: ProjectView[], existing?: ProjectView
     else addRow({ name: "origin", url: existing?.repo ?? "" }, true);
     const addRemote = button("Add a remote", { size: "sm", variant: "ghost", icon: "plus", onClick: () => addRow({ name: rows.length ? "" : "origin", url: "" }, !rows.length).name.focus() });
 
-    // ---- how its chats work ----
+    // ---- how its chats work: a choice of three, said in full at any width (side by side, a phone's cut them short) ----
     let mode: ChatMode = existing?.modeChosen ? (existing.mode as ChatMode) : "auto";
-    const modes = segmented<ChatMode>(
-      [
-        { value: "auto", label: "As its remotes say" },
-        { value: "worktree", label: "A worktree a chat" },
-        { value: "local", label: "One checkout" },
-      ],
-      mode,
-      (value) => (mode = value),
-      { label: "How its chats work" },
-    );
+    const MODES: [ChatMode, string][] = [
+      ["auto", "As its remotes say"],
+      ["worktree", "A worktree a chat"],
+      ["local", "One checkout"],
+    ];
+    const modes = h("select", { class: "input" }, ...MODES.map(([value, label]) => h("option", { value }, label)));
+    modes.value = mode;
+    modes.addEventListener("change", () => (mode = modes.value as ChatMode));
 
     const formOf = (): ProjectForm => ({
       id: idOf(),
@@ -184,7 +182,7 @@ export function editProject(ctx: Ctx, all: ProjectView[], existing?: ProjectView
           remotesList,
           h("div", { class: "row" }, addRemote),
         ),
-        field("How its chats work", modes.el, { hint: "A worktree a chat, from its remote's default branch, where it has a remote: chats working at once never share a checkout. One checkout: every chat works in the project's own." }),
+        field("How its chats work", modes, { hint: "A worktree a chat, from its remote's default branch, where it has a remote: chats working at once never share a checkout. One checkout: every chat works in the project's own." }),
         field("Model its chats begin on", model),
         field("Instructions", instructions, { hint: "Plain words or Markdown. No keys or passwords: they belong in the vault." }),
         problem,
