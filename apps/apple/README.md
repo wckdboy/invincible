@@ -150,7 +150,27 @@ picture of it is its blank tab. The app comes in through a front of the dev
 node's own, which counts every request the app sends and, under `/__dev/`, answers the UI tests: the invite, the
 requests since a moment, a dead link on demand (nothing goes through either way, as a half-open connection), a poke
 (a device asking to join, at once), the fixture's tasks by what they show, and a demo task stepped through for the Live
-Activity's pictures (held at its start and at its review until asked on).
+Activity's pictures (held at its start and at its review until asked on). Easy Connect is on there with GitHub, through a
+stand-in of GitHub's own on loopback (as `packages/node/test/sso.test.ts` mocks one): it signs you in at once, and the
+node's own confirmation page follows, so Join's "Continue with GitHub" runs end to end; `/__dev/sso/ask` has a device of
+its own sign in, so its ask waits in Needs you, and `/__dev/sso/tidy` rejects those asks again.
+
+## Joining: an invite, a QR code, or signing in
+
+Join your fleet (`UI/JoinView.swift`, `App/PairingModel.swift`) has one field: an invite link, a QR code read into it
+(`UI/QRScanner.swift`: VisionKit's scanner, on an iPhone and an iPad that can, never the Mac), a link opened in the app,
+or the node's address. An invite is paired as the web app pairs it, Ask to join at the foot. A node's address (or its
+Quick Connect link) is asked what it offers (`GET /connect/methods`); where it offers Google, GitHub or Cloudflare, the
+foot holds "Continue with …" instead, the first in the ink. Signing in is Easy Connect as the web's `connect.ts` does it
+(docs/SECURITY.md, "Easy Connect"; `Core/Connect.swift`, `Node/SignIn.swift`): the start and the finish signed with this
+device's Secure Enclave key over core's bytes, a verifier committed to at the start and shown at the finish, the node's
+proof of its id checked both times, and the provider and the node's confirmation page in the system's web session
+(ASWebAuthenticationSession, Safari's own, returning to `invincible://sso-callback`). Signed in, the app is paired as a
+pairing leaves it; where fleet:admin, vault:write or brain:write wait, it shows the code another device of yours approves
+them by first. That ask reads in Needs you in core's words (`signInAsk`, ported in `Core/SignInAsk.swift` and held to the
+vectors' `signInAsks`): "<name> signed in with GitHub" over "Asks for: …", Approve only where this device holds every
+scope it asks for. Every link is read as core's `parseConnectLink` reads it, held to its vectors
+(`ConnectTests`); its hosts are a strict part of what core takes (ASCII names, IPv4 as written, `[::1]`).
 
 ## Measured: the performance suite
 
