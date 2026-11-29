@@ -11,6 +11,7 @@ import type { Command, Flags, Io } from "./io.ts";
 import { pairCommand } from "./pair.ts";
 import { steerCommand } from "./steer.ts";
 import { seatCommand, seatsCommand } from "./seats.ts";
+import { showCommand } from "./show.ts";
 import { againCommand, giveCommand, peekCommand, proofCommand, stopCommand, tasksCommand, watchCommand } from "./work.ts";
 
 /*
@@ -29,6 +30,8 @@ export const HELP = `inv: your agent and its work, from a terminal (docs/CLI.md 
   inv watch <task>             its steps as they finish, then its proof (Ctrl-C leaves, and it works on)
   inv peek <task>              its last lines, or what it waits on
   inv proof <task>             its gates and its review; the exit code is the verdict
+  inv show <task>              its run, proof, diff and pull request, one key each in a terminal: [r] [p] [d] [a],
+                               y opens the pull request, q leaves · --view <view> --ascii --width <columns> --json
   inv stop <task>              stops it
   inv steer <task> "…"         tells it something as it runs: taken at its next safe point, and judged with it
                                (inv steer --chat <id> "…" tells your agent, as it answers in that chat)
@@ -74,6 +77,9 @@ const OPTIONS = {
   name: { type: "string" },
   email: { type: "string" },
   out: { type: "string" },
+  view: { type: "string" },
+  ascii: { type: "boolean" },
+  width: { type: "string" },
   forget: { type: "boolean" },
   home: { type: "string" },
   node: { type: "string" },
@@ -90,6 +96,7 @@ const COMMANDS: Readonly<Record<string, { run: Command | "pair"; takes: readonly
   watch: { run: watchCommand, takes: ["json", "stream"] },
   peek: { run: peekCommand, takes: ["json"] },
   proof: { run: proofCommand, takes: ["json"] },
+  show: { run: showCommand, takes: ["view", "ascii", "width", "json"] },
   stop: { run: stopCommand, takes: ["json"] },
   steer: { run: steerCommand, takes: ["chat", "json"] },
   asks: { run: asksCommand, takes: ["json"] },
@@ -152,8 +159,9 @@ export async function run(argv: readonly string[], io: Io, opts: RunOptions = {}
       done: values.done === true,
       week: values.week === true,
       forget: values.forget === true,
+      ascii: values.ascii === true,
       help: values.help === true,
-      ...Object.fromEntries((["timeout", "project", "agent", "budget", "on", "title", "chat", "from", "task", "name", "email", "out", "home", "node"] as const).filter((key) => typeof values[key] === "string").map((key) => [key, values[key]])),
+      ...Object.fromEntries((["timeout", "project", "agent", "budget", "on", "title", "chat", "from", "task", "name", "email", "out", "view", "width", "home", "node"] as const).filter((key) => typeof values[key] === "string").map((key) => [key, values[key]])),
     };
     const [first, ...rest] = parsed.positionals;
     if (flags.help || first === "help") {

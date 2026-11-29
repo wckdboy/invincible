@@ -30,13 +30,13 @@ export function rowOf(task: TeamTask, snapshot: Pick<TeamSnapshot, "agents" | "s
 }
 
 /** What the proof is told beside the task: where its agent's VM is, its project, and your prices. */
-interface Around {
+export interface Around {
   prices: Prices;
   fleet: FleetView | null;
   projects: ProjectView[];
 }
 
-async function around(client: NodeClient): Promise<Around> {
+export async function around(client: NodeClient): Promise<Around> {
   const quiet = <T>(read: Promise<T>): Promise<T | null> => read.catch(() => null);
   const [usage, fleet, projects] = await Promise.all([quiet(client.call<UsageView>("usage", { days: 1 })), quiet(client.call<FleetView>("fleet")), quiet(client.call<{ projects: ProjectView[] }>("projects"))]);
   return { prices: usage ? moneyPrices(usage.prices, usage.plans ?? []) : {}, fleet, projects: projects?.projects ?? [] };
@@ -48,7 +48,7 @@ export function proofNow(update: Pick<Update, "task" | "snapshot" | "entries" | 
 }
 
 /** A task's whole trail. */
-async function trailOf(client: NodeClient, task: string): Promise<TeamTrailEntry[]> {
+export async function trailOf(client: NodeClient, task: string): Promise<TeamTrailEntry[]> {
   const entries: TeamTrailEntry[] = [];
   for (let page = 0; page < 1000; page++) {
     const read = await client.call<{ entries: TeamTrailEntry[]; more: boolean }>("teamTrail", { task, after: entries.at(-1)?.n ?? 0 });
@@ -58,7 +58,7 @@ async function trailOf(client: NodeClient, task: string): Promise<TeamTrailEntry
   return entries;
 }
 
-const actionsOf = (client: NodeClient): Promise<ActionView[]> => client.call<{ actions: ActionView[] }>("actions").then((read) => read.actions, () => []);
+export const actionsOf = (client: NodeClient): Promise<ActionView[]> => client.call<{ actions: ActionView[] }>("actions").then((read) => read.actions, () => []);
 
 // ---- following a task to its end -----------------------------------------------------------------------------------
 
@@ -72,7 +72,7 @@ interface FollowAs {
 }
 
 /** Where a task's agent works, and its project, for what is said of it: names, or null when not known. */
-function whereOf(task: TeamTask, snapshot: Pick<TeamSnapshot, "agents">, facts: Around): { node: string | null; project: string | null } {
+export function whereOf(task: TeamTask, snapshot: Pick<TeamSnapshot, "agents">, facts: Around): { node: string | null; project: string | null } {
   const nodeId = snapshot.agents.find((one) => one.id === task.assignee)?.workspace?.node ?? null;
   const project = projectsOfAgents(snapshot.agents, facts.projects)(task.assignee);
   return { node: nodeId ? (facts.fleet?.devices.find((device) => device.id === nodeId)?.name ?? null) : null, project: project.key === "other" ? null : project.name };

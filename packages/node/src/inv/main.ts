@@ -48,9 +48,10 @@ const io: Io = {
     resizes.push(handler);
     return () => void resizes.splice(resizes.indexOf(handler), 1);
   },
-  // (A line typed here: only where stdin is a terminal, so a pipe is never read as one.)
+  // (A line typed here, and keys pressed: only where stdin is a terminal, so a pipe is never read as one.)
   ...(process.stdin.isTTY
     ? {
+        keys: () => keysOf(process.stdin),
         readLine: async (prompt: string) => {
           const { createInterface } = await import("node:readline");
           const lines = createInterface({ input: process.stdin, output: process.stderr });
@@ -66,6 +67,24 @@ const io: Io = {
       }
     : {}),
 };
+
+/**
+ * The keys pressed, in raw mode (each as it comes, Ctrl-C among them), until the reader stops; then the terminal as it
+ * was. (Left by a signal while it waits on a key, it is put back as inv leaves.)
+ */
+async function* keysOf(stdin: typeof process.stdin): AsyncGenerator<string> {
+  const cooked = () => void stdin.setRawMode(false);
+  stdin.setRawMode(true);
+  process.once("exit", cooked);
+  stdin.resume();
+  try {
+    for await (const chunk of stdin) yield String(chunk);
+  } finally {
+    process.off("exit", cooked);
+    cooked();
+    stdin.pause();
+  }
+}
 
 const code = await run(Bun.argv.slice(2), io);
 // What was written goes out before inv does.

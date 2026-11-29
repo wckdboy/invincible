@@ -55,6 +55,7 @@ Every command that prints a list or a result takes `--json`.
 | `inv watch <task>` | Attaches to a task: its steps fold as they finish, and one line says what it is doing now. Ctrl-C leaves and never stops the task. When the task ends, its proof is shown and `watch` exits with the verdict. |
 | `inv peek <task>` | The task's last lines, or the approval it waits on. |
 | `inv proof <task>` | The gates and the reviewer's verdict, framed apart from the agent's own words. The exit code is the verdict. |
+| `inv show <task>` | The task's run timeline, its proof, its changes and its pull request, a view each. In a terminal each view has a key (`r` `p` `d` `a`), `y` on Approve opens its pull request, and `q` leaves; piped, it prints one view once (below, "The views"). |
 | `inv stop <task>` | Stops a task. |
 | `inv steer <task> "…"` | Tells a task that is running something it must take up now. Its run takes your words at its next safe point (a command that's running finishes first; a coding tool takes them in its own session), its trail says them where it took them, and its reviewer judges the work against its goal and every steer, in order. It returns once the node has them. |
 | `inv steer --chat <id> "…"` | Tells your agent, as it answers in that chat: it reads your words at its next safe point, as Steer does in the apps. |
@@ -140,6 +141,7 @@ Errors go to stderr as `inv: <what went wrong>`. With `--json` or `--stream`, st
   - `hidden` counts the characters in it that can't be seen.
 - **`inv give`:** `{"task", "agent", "room", "why"}`, or with `--wait` the proof.
 - **`inv watch`, `inv proof`:** the proof.
+- **`inv show`:** `{"task", "title", "word", "state", "timeline", "proof", "changes", "shipped"}` (below, "The views").
 - **`inv peek`:** `{"task", "state", "word", "lines": [{"n", "at", "text"}], "asks": [asks]}`.
 - **`inv stop`, `inv again`, `inv allow`, `inv deny`:** `{"task"}`, or `{"id", "state"}` for an approval.
 - **`inv steer`:** `{"task", "waiting"}`, `waiting` being how many of its steers its run hasn't taken yet, this one
@@ -181,6 +183,8 @@ A promise: a code keeps its meaning, and a new one is added only with a new mean
 exits 0 when it did what it says, or with 1, 2, 30 or 31. So `inv steer` exits 0 once the node has your words, and 1
 when it refuses them: a task that isn't running (its words say what to do instead), one that has taken all the steers
 it takes, or a chat with nothing running in it. `inv desktop` exits 1 when there is no such agent, or its VM has no desktop (the node's words say so).
+`inv show` exits 0 once it has shown the task, whatever its verdict (that is `inv proof`'s), and 1 when there is no
+such task; a pull request it couldn't open is said on its screen and changes nothing.
 `inv seat add` and `inv seat sign-in` exit 0 once the seat is signed
 in, and 1 when its sign-in ended otherwise (in its words: cancelled, lapsed, failed, another account). Ctrl-C pressed twice leaves at once, whatever is under way,
 with 1.
@@ -245,6 +249,47 @@ with 1.
 
 Fields may be added; a field never changes its meaning or its type.
 
+## The views (`inv show`)
+
+`inv show <task>` shows one task five ways, from the node's own routes: `team`, `teamTrail`, `actions` and `whoami`, and
+`teamChanges` once its changes are shown. They are drawn as the rest of `inv` is: every view starts with the board's kind
+of line (the task's title and its word in its colour; its agent, node, project and id), then the view's title (RUN,
+PROOF, DIFF, APPROVE, RECEIPT), and in a terminal its keys at the foot, as `inv`'s hints are.
+
+| Key | View | What it shows |
+|---|---|---|
+| `r` | **Run** (where it opens) | How long it took and its repository; a bar each for your agent, its agent, its gates and its reviewer across the task's time, and how long each worked; then its steps as `inv watch` draws them (✓, ✗, ! or ·), from its being given to its verdict, each at its time. |
+| `p` | **Proof** | How many of its checks (its gates and its review) passed, then its proof exactly as `inv proof` shows it. |
+| `d` | **Diff** | Its changes as its agent's VM holds them (`teamChanges`, read once, when the view first opens): how many files, additions and deletions, then each file's unified diff, and the files not yet added. Where they can't be read (its VM stopped), it says why. |
+| `a` | **Approve** | Its pull request before it is opened, framed as `inv asks` frames what waits for you: the repository, the branch, into its default branch, and its proof. Where one can't be opened, why: the task must be done, verified, with changes, not a fix, and not shipped already. |
+| after `y` | **Receipt** | The pull request opened, framed: its address, its branch, its proof and its cost. |
+
+- **`y`, on Approve:** opens its pull request, as Ship it does in the apps (`shipTeamTask`, your word). It is opened for
+  review: nothing is merged. Where the node asks you first, it says where (Needs you); where it refuses, its words are
+  said beneath, and the view stays. On any other view, or where one can't be opened, `y` does nothing.
+- **Leaving:** `q`, Esc or Ctrl-C, with 0, and the terminal as it was (the views use its alternate screen). A view
+  taller than the terminal scrolls, its head and its keys staying put: ↑ and ↓ (or `k` and `j`) a line, space and `b`
+  a page.
+- **Colour:** `inv`'s own (above, "Output"): its agent's work blue, what passed or was added green, what failed or was
+  removed red, what needs a look amber, your agent's whole run and the quiet steps grey; titles strong, times and hints
+  faint. None with `NO_COLOR` or `TERM=dumb`, or piped. Nothing moves.
+- **`--view <run|proof|diff|approve|receipt>`:** the view it opens on. Piped, or with `--json`, it prints that view
+  once, reads no key, and never opens a pull request.
+- **`--ascii`:** each of `inv`'s own marks in ASCII, in the one column it took, so every frame and bar holds (`+` and
+  `x` for ✓ and ✗, `#` for the bars, `-`, `|` and `+` for the rules and frames, `~` where a line is cut); a task's own
+  words keep their letters.
+- **`--width <columns>`:** lays it out in that many columns, 32 at least, as a terminal of that width (a terminal's
+  own width otherwise). Under 68 it is compact: a shorter bar, a narrower first column, and its keys on two lines.
+  `--ascii --width 42` is the compact form, for a narrow or a plain terminal.
+- **`--json`:** one object, `{"task", "title", "word", "state", "timeline", "proof", "changes", "shipped"}`:
+  - `timeline`: `{"start", "end", "rows": [{"name", "role", "spans": [[from, to]], "ms"}], "events": [{"at", "text",
+    "tone"}]}`, its times in ms since the epoch. `role` is `primary`, `agent`, `gates` or `reviewer`; `tone` is
+    `neutral`, `ok`, `failed` or `warn`.
+  - `proof`: the proof (above).
+  - `changes`: null where it has no repository and no changes; `{"error"}` where they can't be read now; otherwise
+    `{"files": [{"path", "status", "added", "removed"}], "untracked", "additions", "deletions", "cut"}`.
+  - `shipped`: `{"url", "pr"}` once its pull request is open, otherwise null.
+
 ## Events (`--stream`)
 
 One JSON object a line, each with `v` (1), `type`, `task` and `at` (ms). A reader ignores fields and types it doesn't
@@ -272,8 +317,10 @@ The first slice talks HTTPS with signed requests, as the browser does. Later:
   its chip.
 - **Grants and peers:** `inv grants`, `inv grant`, `inv revoke` and `inv peers`, and `--for-task` as a grant bound to
   the task.
-- **The diff pager:** `inv diff`, and `inv review` (←/→ files, ↑/↓ hunks, `i` a note back to the agent), and
-  `inv ship`.
+- **The diff pager:** `inv review` (←/→ files, ↑/↓ hunks, `i` a note back to the agent), and `inv ship` for a
+  script. Today `inv show`'s Diff view shows the changes whole, and its Approve view opens the pull request.
+- **A draft pull request:** the node opens one for review today; a draft would be a new input to `TeamShipInput` in
+  core first, then the apps', and `inv show`'s.
 - **Keys in the board:** ↵ open, space peek, `a` allow, `d` deny, `g` give, and `inv watch`'s approvals inline.
 - **The rest of §5 of the study:** `inv logs`, `inv agents`, `inv projects`, `inv nodes`, `inv doctor`, and `--schema`
   for answers in a shape you give.

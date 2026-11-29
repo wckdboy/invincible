@@ -32,6 +32,11 @@ export interface Io {
   pollMs?: number;
   /** A line you type, after its prompt (a seat's sign-in: the code its page shows): only where stdin is a terminal. */
   readLine?(prompt: string): Promise<string | null>;
+  /**
+   * The keys you press, as the terminal sends them (one key, or one escape sequence, or a few typed at once), read with
+   * the terminal in raw mode, so Ctrl-C comes as one too: inv show's views. Only where stdin is a terminal.
+   */
+  keys?(): AsyncIterable<string>;
 }
 
 export interface Flags {
@@ -59,6 +64,10 @@ export interface Flags {
   email?: string;
   /** inv desktop: the file its picture is written to. */
   out?: string;
+  /** inv show: the view it opens on, ASCII alone, and the columns it lays out in. */
+  view?: string;
+  ascii?: boolean;
+  width?: string;
   forget: boolean;
   home?: string;
   node?: string;
