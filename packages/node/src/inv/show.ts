@@ -3,7 +3,7 @@ import { EXIT, usageError } from "./exit.ts";
 import { type Command, type Io, resolveTask } from "./io.ts";
 import { faint } from "./render.ts";
 import { primaryName, type Whoami } from "./view.ts";
-import { cantOpen, type Look, type Shown, screenLines, timelineOf, VIEW_KEYS, VIEWS, type ViewName, viewScreen } from "./views.ts";
+import { cantOpen, type Look, type Shown, screenLines, shippedOf, timelineOf, VIEW_KEYS, VIEWS, type ViewName, viewScreen } from "./views.ts";
 import { actionsOf, around, proofNow, trailOf, whereOf } from "./work.ts";
 
 /*
@@ -48,7 +48,7 @@ export const showCommand: Command = async (conn, args, flags, io) => {
     project: where.project,
     repository: member?.repository ? githubRepo(member.repository) : null,
     changes: null,
-    shipped: task.shipped ? { url: task.shipped.url, pr: task.shipped.pr } : null,
+    shipped: shippedOf(task),
     note: null,
     interactive,
   };

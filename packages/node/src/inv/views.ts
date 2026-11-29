@@ -128,8 +128,8 @@ export interface Shown {
   repository: { owner: string; repo: string } | null;
   /** Its changes as its node read them, why they couldn't be, or null while they haven't been asked. */
   changes: TeamChangesView | { error: string } | null;
-  /** Its pull request, once open. */
-  shipped: { url: string; pr: number | null } | null;
+  /** Where its work went, once a ship of it went: its pull request, or its branch where none was named (pull false). */
+  shipped: { url: string; pr: number | null; pull?: false } | null;
   /** What came of y: said beneath the view. */
   note: { tone: "ok" | "failed"; text: string } | null;
   /** y was answered (sent, its receipt naming no pull request, or waiting on your word): it isn't offered again. */
@@ -176,6 +176,12 @@ const costOf = (proof: ProofJson): string | null => (proof.costUsd === null ? nu
 /** The keys that show a view, as the keys' line names them. */
 const KEY_WORDS: readonly [key: string, view: ViewName][] = [["r", "run"], ["p", "proof"], ["d", "diff"], ["a", "approve"]];
 
+/** Where a task's work went, as its mark says it (core's TeamTaskShipped): its pull request's address and number, or
+ * where none was named its branch's address, pull false. A mark from before (its address and number alone) is a pull
+ * request's. */
+export const shippedOf = (task: Pick<TeamTask, "shipped">): Shown["shipped"] =>
+  task.shipped ? { url: task.shipped.url, pr: task.shipped.pr, ...(task.shipped.pull === false ? { pull: false as const } : {}) } : null;
+
 /** The work that can't be opened as a pull request, and why (the node's own rule: it refuses the same), or null. */
 export function cantOpen(task: TeamTask, repository: Shown["repository"]): string | null {
   if (task.status === "running" || task.status === "queued" || task.status === "proposed" || task.status === "interrupted") return "Nothing to open yet: it hasn't finished.";
@@ -194,7 +200,7 @@ export function viewScreen(view: ViewName, shown: Shown, look: Look): Screen {
   const laid = style.width !== null;
   const m = laid ? " " : "";
   const { task, proof, timeline } = shown;
-  const opened = shown.shipped ?? (task.shipped ? { url: task.shipped.url, pr: task.shipped.pr } : null);
+  const opened = shown.shipped ?? shippedOf(task);
   // (Approving work that is open already shows its receipt.)
   const showing: ViewName = view === "approve" && opened ? "receipt" : view;
   const rule = faint(style, `${m}${"─".repeat(width - 2)}`);
@@ -306,7 +312,9 @@ export function viewScreen(view: ViewName, shown: Shown, look: Look): Screen {
     else {
       const cost = costOf(proof);
       const lines = [`url     ${plainLine(opened.url)}`, ...(repository ? [`repo    ${repository}`] : []), `branch  ${taskBranch(task.title, task.id)}`, `proof   ${proofLine(proof)}`, ...(cost ? [`cost    ${cost}`] : []), `task    ${task.id} · ${plainLine(task.title)}`];
-      body.push(...framed(`Pull request${opened.pr ? ` #${opened.pr}` : ""} opened`, lines, style, "ok", "open for review: nothing is merged"));
+      // (Sent with no pull request named, as the apps say it: its branch, never a pull request opened.)
+      const sent = opened.pull === false;
+      body.push(...framed(sent ? "Sent: its branch" : `Pull request${opened.pr ? ` #${opened.pr}` : ""} opened`, lines, style, "ok", sent ? "no pull request named: nothing is merged" : "open for review: nothing is merged"));
     }
   }
   if (shown.note) body.push("", `${m}${paint(style, shown.note.tone, plainLine(shown.note.text))}`);
