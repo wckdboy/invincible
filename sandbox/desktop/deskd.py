@@ -78,9 +78,14 @@ FOCUS_PROBE = ("(() => { const e = document.activeElement; const t = e ? e.tagNa
                "return [document.hasFocus(), text, t]; })()")
 # What the field with the focus holds, once text has gone in: what landed.
 FIELD_VALUE = "(() => { const e = document.activeElement; return e ? (e.isContentEditable ? e.textContent : (e.value || '')) : ''; })()"
-EYES_FRAMING = ("This is a screenshot of a desktop, 1280 pixels wide and 800 high: x runs right from 0 and y runs down from 0. "
+# (Its two numbers are the picture's own width and height: LOOK's, or the screen's where it couldn't be made smaller.)
+EYES_FRAMING = ("This is a screenshot of a desktop, %d pixels wide and %d high: x runs right from 0 and y runs down from 0. "
                 "Answer from what is on it and nothing else. When asked where something is, give the pixel coordinates of its "
                 "centre as x,y; if it is not on the screen, say so.")
+# The picture a look sends its eyes: the screen at three quarters (29 November 2026's eyes check: Kimi K3.1 Pro and Qwen 4
+# Max read the check card's heading and placed its eight things at 960 by 600 as well as at 1280 by 800, 5 of 5 and 40
+# of 40 each, for 38 and 40 % fewer input tokens a look), by TurboJPEG's own scaling (scaled_jpeg).
+LOOK = (960, 600)
 
 
 class Refused(Exception):
@@ -632,6 +637,40 @@ def jpeg(frame, width, height, bpl, quality=75):
         return ctypes.string_at(out, size.value)
     finally:
         lib.tjFree(out)
+
+
+_tjd = None
+
+
+def scaled_jpeg(data, width, height, quality=75):
+    """A JPEG made smaller, to width by height, by TurboJPEG's own scaling as it decodes (in eighths: it averages, where
+    dropping rows would lose a stroke of a letter), then encoded again (jpeg); None where the image has no TurboJPEG,
+    or no eighth of the picture's size is width by height."""
+    global _tjd
+    if _tjd is None:
+        try:
+            lib = ctypes.CDLL("libturbojpeg.so.0")
+            _proto(lib, "tjInitDecompress", ctypes.c_void_p)
+            _proto(lib, "tjDecompressHeader3", ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_ulong, *[ctypes.POINTER(ctypes.c_int)] * 4)
+            _proto(lib, "tjDecompress2", ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
+            _tjd = (lib, lib.tjInitDecompress())
+        except OSError:
+            _tjd = False
+    if not _tjd:
+        return None
+    lib, handle = _tjd
+    w, h, subsampling, colours = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+    if lib.tjDecompressHeader3(handle, data, len(data), ctypes.byref(w), ctypes.byref(h), ctypes.byref(subsampling), ctypes.byref(colours)) != 0:
+        return None
+    # (Its scaled sizes are its eighths, rounded up: the one that is width by height, or none.)
+    if not any(-(-w.value * m // 8) == width and -(-h.value * m // 8) == height for m in range(1, 9)):
+        return None
+    frame = bytearray(width * height * 4)
+    dst = (ctypes.c_char * len(frame)).from_buffer(frame)
+    # TJPF_BGRX (3), as a capture is, for jpeg(); the accurate DCT (no flags).
+    if lib.tjDecompress2(handle, data, len(data), ctypes.cast(dst, ctypes.c_void_p), width, width * 4, height, 3, 0) != 0:
+        return None
+    return jpeg(frame, width, height, width * 4, quality)
 
 
 def crop_scaled(frame, bpl, region, limit=(W, H)):
@@ -2351,8 +2390,12 @@ def cli(desk, argv, cwd="/work", env=None):
                 desk.pieces._spawn(app, "app-%s.log" % name)
             return 0, said, ""
         if verb in ("screenshot", "zoom"):
-            now, printed = "--now" in args, "--base64" in args
-            args = [a for a in args if a not in ("--now", "--base64")]
+            now, printed, looking = "--now" in args, "--base64" in args, "--look" in args
+            args = [a for a in args if a not in ("--now", "--base64", "--look")]
+            # (--look: the picture a look sends its eyes, LOOK's size, for a bench that asks them itself: its VMs reach no
+            # gateway. The whole screen, settled, as a look's is.)
+            if looking and (verb == "zoom" or now):
+                raise Refused("--look is the picture a look sends, the whole screen once it has settled: desktop shot --look [--base64 | file]")
             # (--keep <dir>: a printed picture's own bytes kept there too, named by their SHA-256: evidence, C1 step 8.)
             keep = None
             if "--keep" in args:
@@ -2370,16 +2413,16 @@ def cli(desk, argv, cwd="/work", env=None):
                 # (For a loop that hands the picture to its model: a PNG, as a data address on one line, and no file.)
                 if args:
                     raise Refused("--base64 prints the picture: it writes no file")
-                got = desk.tool(verb, {"format": "png", "settle": not now, **({"region": region} if region else {})})["image"]
+                got = look_picture(desk) if looking else desk.tool(verb, {"format": "png", "settle": not now, **({"region": region} if region else {})})["image"]
                 if keep:
                     os.makedirs(keep, exist_ok=True)
-                    with open(os.path.join(keep, hashlib.sha256(got["data"]).hexdigest() + ".png"), "wb") as f:
+                    with open(os.path.join(keep, hashlib.sha256(got["data"]).hexdigest() + (".jpg" if got["media_type"] == "image/jpeg" else ".png")), "wb") as f:
                         f.write(got["data"])
                 return 0, "data:%s;base64,%s\n" % (got["media_type"], base64.b64encode(got["data"]).decode()), ""
             path = args[0] if args else os.path.join(RUN, "shot-%d%d.png" % (int(time.time()), os.getpid()))
             path = path if os.path.isabs(path) else os.path.join(cwd, path)
             fmt = "jpeg" if re.search(r"\.jpe?g$", path, re.I) else "png"
-            got = desk.tool(verb, {"format": fmt, "settle": not now, **({"region": region} if region else {})})["image"]
+            got = look_picture(desk) if looking else desk.tool(verb, {"format": fmt, "settle": not now, **({"region": region} if region else {})})["image"]
             with open(path, "wb") as f:
                 f.write(got["data"])
             return 0, path + "\n", ""
@@ -2548,21 +2591,30 @@ def lease(path=LEASE):
 
 # The space an agent's eyes answer places in, as their check measured it (core's model-checks.ts eyesSpaceOf).
 SPACE = re.compile(r"pixels|per-mille|scaled:(?:0\.\d*[1-9]\d*|[1-9]\d*(?:\.\d+)?)")
-# A place in the eyes' words: two numbers and a comma between them, as they are asked to give one (x,y).
-PLACE = re.compile(r"(?<![\d.])(\d{1,5}(?:\.\d+)?)(\s*,\s*)(\d{1,5}(?:\.\d+)?)(?![\d.])")
+# A place in the eyes' words: two numbers and a comma between them, as they are asked to give one (x,y). A full stop
+# after it is a decimal's only with a digit after it: "Send is at 480,300." ends a sentence on a place.
+PLACE = re.compile(r"(?<![\d.])(\d{1,5}(?:\.\d+)?)(\s*,\s*)(\d{1,5}(?:\.\d+)?)(?!\d|\.\d)")
 
 
-def in_pixels(said, space):
-    """The eyes' words with each place they give put in the screen's pixels, from the space they answer in (their check
-    measured it: their own 0 to 1000, or a frame of their own); said so when one was. Their own pixels: as they are."""
-    if not space or space == "pixels":
+def in_pixels(said, space, size=(W, H)):
+    """The eyes' words with each place they give put in the screen's pixels: from the space they answer in (their check
+    measured it: their own 0 to 1000, or a frame of their own, each the screen's to begin with), else from the pixels of
+    the picture they were sent, `size` (a look's is smaller than the screen: LOOK); said so when one was. A picture the
+    screen's size, in its own pixels: as they said them."""
+    if space == "per-mille":
+        fx, fy, how = W / 1000, H / 1000, "in its own 0 to 1000"
+    elif space and space.startswith("scaled:"):
+        fx = fy = float(space.split(":", 1)[1])
+        how = "in a frame of its own"
+    elif tuple(size) != (W, H):
+        fx, fy, how = W / size[0], H / size[1], "in the picture's %d by %d" % tuple(size)
+    else:
         return said
-    fx, fy = (W / 1000, H / 1000) if space == "per-mille" else (float(space.split(":", 1)[1]),) * 2
     clamp = lambda v, most: max(0, min(most - 1, int(v + 0.5)))
     put, n = PLACE.subn(lambda m: "%d%s%d" % (clamp(float(m.group(1)) * fx, W), m.group(2), clamp(float(m.group(3)) * fy, H)), said)
     if not n:
         return said
-    return put + ("\n(Its places, in its own 0 to 1000, are given here in the screen's pixels.)" if space == "per-mille" else "\n(Its places, in a frame of its own, are given here in the screen's pixels.)")
+    return put + "\n(Its places, %s, are given here in the screen's pixels.)" % how
 
 
 def fill(desk, args):
@@ -2736,9 +2788,9 @@ def look(desk, question, env, eyes="", space=""):
     if not (eyes and gateway and token):
         return 3, "", "desktop: no model that can see is set for this VM (use desktop text to read a page, and desktop shot for a picture)\n"
     provider, _, model = eyes.partition("/")
-    shot = desk.picture("jpeg")
+    shot = look_picture(desk)
     body = {"model": model, "max_tokens": 600, "messages": [{"role": "user", "content": [
-        {"type": "text", "text": EYES_FRAMING + "\n\n" + question},
+        {"type": "text", "text": EYES_FRAMING % (shot["width"], shot["height"]) + "\n\n" + question},
         {"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (shot["media_type"], base64.b64encode(shot["data"]).decode())}}]}]}
     request = urllib.request.Request(gateway + "/" + provider + "/chat/completions", data=json.dumps(body).encode(),
                                      headers={"authorization": "Bearer " + token, "content-type": "application/json", "user-agent": "invincible-desktop/2"})
@@ -2757,7 +2809,15 @@ def look(desk, question, env, eyes="", space=""):
         return 1, "", "desktop: the model that looks could not answer (%s %s)\n" % (error.code, said[:300].replace("\n", " "))
     except Exception as error:
         return 1, "", "desktop: the model that looks could not be reached (%s)\n" % error
-    return 0, in_pixels((reply["choices"][0]["message"].get("content") or "").strip() or "(it said nothing)", space) + "\n", ""
+    return 0, in_pixels((reply["choices"][0]["message"].get("content") or "").strip() or "(it said nothing)", space, (shot["width"], shot["height"])) + "\n", ""
+
+
+def look_picture(desk):
+    """The picture a look sends its eyes (LOOK): the screen, settled, taken with room to lose (JPEG quality 90) and made
+    smaller at 75; as it was taken, its own size, where it can't be made smaller (no TurboJPEG: a PNG)."""
+    shot = desk.picture("jpeg", quality=90)
+    small = scaled_jpeg(shot["data"], *LOOK) if shot["media_type"] == "image/jpeg" else None
+    return {**shot, "data": small, "width": LOOK[0], "height": LOOK[1]} if small else shot
 
 
 # ---------------------------------------------------------------- the socket

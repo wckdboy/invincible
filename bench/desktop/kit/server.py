@@ -5,7 +5,8 @@
   GET  /slow                     a page that takes 1.5 s to come (a click that navigates, and the picture after it)
   POST /submit                   a form: written to /work/bench/out/form-<ms>.json, answered with a Thanks page
   POST /…/chat/completions       a stand-in for the eyes, answering at once with /work/bench/eyes-answer.txt
-                                 (default "640,400"): so a look is timed without the model
+                                 (default "480,300": the centre of a look's 960 by 600 picture, which deskd gives
+                                 back as the screen's 640,400): so a look is timed without the model
 
 Nothing here is the node's: it stands where the network and the model would be.
 """
@@ -47,7 +48,7 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 answer = open(ROOT + "/eyes-answer.txt").read().strip()
             except OSError:
-                answer = "640,400"
+                answer = "480,300"
             self._send(200, "application/json", json.dumps({"choices": [{"message": {"content": answer}}]}).encode())
         else:
             self._send(404, "text/plain", b"no")

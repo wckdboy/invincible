@@ -180,7 +180,8 @@ export async function lookActLook(vm: BenchVm): Promise<Samples> {
   must(await vm.raw(["desktop", "open", PAGE("long.html")]), "open long.html");
   return timed(5, async () => {
     const a = must(await vm.agent('desktop look "Where is the heading?"'), "desktop look");
-    const [x, y] = a.stdout.trim().split(",").map(Number);
+    // (Its place given back in the screen's pixels, deskd's note on the line after it.)
+    const [x, y] = a.stdout.trim().split("\n")[0]!.split(",").map(Number);
     const c = must(await vm.agent(`desktop click ${x} ${y}`), "desktop click");
     const d = must(await vm.agent('desktop look "Did anything change?"'), "desktop look");
     return a.ms + c.ms + d.ms;

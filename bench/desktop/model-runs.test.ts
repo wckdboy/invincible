@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { ExecResult } from "../../packages/core/src/index.ts";
-import { benchLook, type EyesCount, eyesFraming, gatewayValues, limitAnswer, lookOf, meterDollars, pacer, recordOf, routeOf, whyNotOurs } from "./model-runs.ts";
+import { benchLook, type EyesCount, eyesFraming, gatewayValues, inPixels, limitAnswer, lookOf, lookSpace, meterDollars, pacer, pictureSize, recordOf, routeOf, whyNotOurs } from "./model-runs.ts";
 import { spawned } from "../spawned.ts";
 
 /* The real model's runs (model-runs.ts): what is read of a gateway token's file, where each route's calls go, and the node's meter. */
@@ -42,6 +42,9 @@ test("a look given as a command of its own is the bench's to answer, its questio
   expect(lookOf("  desktop look where is it  ")).toBe("where is it");
   expect(lookOf("desktop look")).toBe("");
   for (const other of ['cd /work && desktop look "q"', "desktop click 10 20", 'desktop look "$(cat q)"', "echo desktop look"]) expect(lookOf(other)).toBeNull();
+  // The space its eyes answer places in, where the command gives one (--space), as deskd reads it.
+  expect(lookSpace("desktop look --space per-mille --eyes opencode-go/qwen4-max 'Where is Send?'")).toBe("per-mille");
+  expect(lookSpace('desktop look "Where is Send?"')).toBe("");
 });
 
 test("a look is framed as deskd frames it: its own EYES_FRAMING, read from its source, word for word as Python has it", async () => {
@@ -49,8 +52,35 @@ test("a look is framed as deskd frames it: its own EYES_FRAMING, read from its s
   const python = await spawned(["python3", "-I", "-c", "import importlib.util, sys; sys.dont_write_bytecode = True; s = importlib.util.spec_from_file_location('d', sys.argv[1]); d = importlib.util.module_from_spec(s); s.loader.exec_module(d); sys.stdout.write(d.EYES_FRAMING)", path.pathname], { stdout: "pipe", stderr: "pipe" });
   expect(python.exitCode).toBe(0);
   expect(eyesFraming(readFileSync(path, "utf8"))).toBe(python.stdout.toString());
-  expect(eyesFraming(readFileSync(path, "utf8"))).toStartWith("This is a screenshot of a desktop, 1280 pixels wide and 800 high");
+  // (Its numbers are the picture's own, given as each look is framed: LOOK's, or the screen's where it couldn't be made smaller.)
+  expect(eyesFraming(readFileSync(path, "utf8"))).toStartWith("This is a screenshot of a desktop, %d pixels wide and %d high");
   expect(() => eyesFraming("nothing here")).toThrow("deskd.py has no EYES_FRAMING");
+});
+
+test("the places a look's eyes give come back in the screen's pixels as deskd gives them back: the same words for the same answer", async () => {
+  const cases: [string, string, [number, number]][] = [
+    ["Send is at 480,300; Cancel at (240, 75); OK at 96,60.", "", [960, 600]],
+    ["Send is at 480,300.", "pixels", [960, 600]],
+    ["Send is at 480,300.", "", [1280, 800]],
+    ["Send is at 500,500; Cancel at (250, 125).", "per-mille", [960, 600]],
+    ["Send is at 500,500.", "scaled:1.25", [960, 600]],
+    ["Version 2.480,300 rows; nothing to place.", "", [960, 600]],
+    ["It isn't on the screen.", "", [960, 600]],
+    ["Far right: 959.6,599.9", "", [960, 600]],
+  ];
+  const path = new URL("../../sandbox/desktop/deskd.py", import.meta.url).pathname;
+  const python = await spawned(["python3", "-I", "-c", "import importlib.util, json, sys; sys.dont_write_bytecode = True; s = importlib.util.spec_from_file_location('d', sys.argv[1]); d = importlib.util.module_from_spec(s); s.loader.exec_module(d); sys.stdout.write(json.dumps([d.in_pixels(said, space, tuple(size)) for said, space, size in json.loads(sys.argv[2])]))", path, JSON.stringify(cases)], { stdout: "pipe", stderr: "pipe" });
+  expect(python.stderr.toString()).toBe("");
+  const deskd = JSON.parse(python.stdout.toString()) as string[];
+  expect(cases.map(([said, space, size]) => inPixels(said, space, size))).toEqual(deskd);
+  expect(deskd[0]).toBe("Send is at 640,400; Cancel at (320, 100); OK at 128,80.\n(Its places, in the picture's 960 by 600, are given here in the screen's pixels.)");
+  expect(deskd[2]).toBe("Send is at 480,300.");
+});
+
+test("a picture's own size is read from its bytes, a JPEG's or a PNG's; null for anything else", () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0x58, 0x03, 0xc0, 0x03, ...Array(9).fill(0)]);
+  const png = Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.from([0, 0, 5, 0, 0, 0, 3, 0x20])]);
+  expect([pictureSize(jpeg), pictureSize(png), pictureSize(Buffer.from("not a picture"))]).toEqual([[960, 600], [1280, 800], null]);
 });
 
 test("an answer that says a plan's allowance or its rate is spent stops the runs; any other failure doesn't", () => {
@@ -58,39 +88,43 @@ test("an answer that says a plan's allowance or its rate is spent stops the runs
   for (const said of ["the loop failed: opencode-go → 500 upstream error", 'the file holds ""', "the loop ended give_up: no Save button"]) expect(limitAnswer(said)).toBe(false);
 });
 
-test("the bench's look: the VM's own picture, the question in deskd's framing, to the eyes at the gateway with the token; their words as they came, and what they took counted", async () => {
+test("the bench's look: deskd's own picture for a look, the question in deskd's framing at that picture's size, to the eyes at the gateway with the token; their places given back in the screen's pixels, and what they took counted", async () => {
+  const PICTURE = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0x58, 0x03, 0xc0, 0x03, ...Array(9).fill(0)]).toString("base64");
   const eyes = { base: "http://192.0.2.10:7811/gw/opencode-go", token: "gw_FAKE_openai_00000000000000000000000000000", model: "kimi-k3.1-pro", versioned: false, openai: "opencode-go" };
   const ran: string[] = [];
   const inVm = async (command: string): Promise<ExecResult> => {
     ran.push(command);
-    return { exitCode: 0, stdout: "/9j/FAKEJPEG\n", stderr: "", durationMs: 3, truncated: false };
+    return { exitCode: 0, stdout: `data:image/jpeg;base64,${PICTURE}\n`, stderr: "", durationMs: 3, truncated: false };
   };
   const sent: { url: string; auth: string | null; body: any }[] = [];
   let status = 200;
   const gateway = (async (url: string | URL | Request, init?: RequestInit) => {
     sent.push({ url: String(url), auth: new Headers(init?.headers).get("authorization"), body: JSON.parse(String(init?.body)) });
     return status === 200
-      ? Response.json({ choices: [{ message: { content: " The Save button is at 912,640. " } }], usage: { prompt_tokens: 1479, completion_tokens: 32 } })
+      ? Response.json({ choices: [{ message: { content: " The Save button is at 684,480. " } }], usage: { prompt_tokens: 914, completion_tokens: 32 } })
       : new Response('{"error":{"message":"rate limit reached"}}', { status });
   }) as typeof fetch;
   const count: EyesCount = { calls: 0, input: 0, output: 0, ms: 0, failed: 0 };
   const limits: string[] = [];
-  const answered = await benchLook("Where is Save?", inVm, eyes, "FRAMING", count, (why) => limits.push(why), gateway);
-  expect([answered.exitCode, answered.stdout, answered.stderr]).toEqual([0, "The Save button is at 912,640.\n", ""]);
-  expect(ran).toEqual(['f=$(mktemp --suffix=.jpg) && desktop shot "$f" >/dev/null && base64 -w0 "$f"; rm -f "$f"']);
+  const answered = await benchLook("Where is Save?", inVm, eyes, "FRAMING, %d by %d", count, (why) => limits.push(why), gateway);
+  expect([answered.exitCode, answered.stdout, answered.stderr]).toEqual([0, "The Save button is at 912,640.\n(Its places, in the picture's 960 by 600, are given here in the screen's pixels.)\n", ""]);
+  expect(ran).toEqual(["desktop shot --look --base64"]);
   expect(sent[0]!.url).toBe(`${eyes.base}/chat/completions`);
   expect(sent[0]!.auth).toBe(`Bearer ${eyes.token}`);
-  expect(sent[0]!.body).toEqual({ model: "kimi-k3.1-pro", max_tokens: 600, messages: [{ role: "user", content: [{ type: "text", text: "FRAMING\n\nWhere is Save?" }, { type: "image_url", image_url: { url: "data:image/jpeg;base64,/9j/FAKEJPEG" } }] }] });
-  expect([count.calls, count.input, count.output, count.failed]).toEqual([1, 1479, 32, 0]);
+  expect(sent[0]!.body).toEqual({ model: "kimi-k3.1-pro", max_tokens: 600, messages: [{ role: "user", content: [{ type: "text", text: "FRAMING, 960 by 600\n\nWhere is Save?" }, { type: "image_url", image_url: { url: `data:image/jpeg;base64,${PICTURE}` } }] }] });
+  expect([count.calls, count.input, count.output, count.failed]).toEqual([1, 914, 32, 0]);
+  // A space the command gives is the eyes' own: their places from it, as deskd puts them.
+  const spaced = await benchLook("Where is Save?", inVm, eyes, "FRAMING, %d by %d", count, () => {}, gateway, "scaled:1.25");
+  expect(spaced.stdout).toBe("The Save button is at 855,600.\n(Its places, in a frame of its own, are given here in the screen's pixels.)\n");
   // A refusal is said as deskd says one, and a spent allowance stops the runs.
   status = 429;
-  const refused = await benchLook("Where is Save?", inVm, eyes, "FRAMING", count, (why) => limits.push(why), gateway);
+  const refused = await benchLook("Where is Save?", inVm, eyes, "FRAMING, %d by %d", count, (why) => limits.push(why), gateway);
   expect([refused.exitCode, refused.stderr]).toEqual([1, 'desktop: the model that looks could not answer (429 {"error":{"message":"rate limit reached"}})\n']);
   expect(limits).toEqual(['the eyes: 429 {"error":{"message":"rate limit reached"}}']);
-  expect([count.calls, count.failed]).toEqual([2, 1]);
+  expect([count.calls, count.failed]).toEqual([3, 1]);
   // No question: as deskd answers it, and nothing is asked.
-  expect((await benchLook("", inVm, eyes, "FRAMING", count, () => {}, gateway)).exitCode).toBe(2);
-  expect(sent).toHaveLength(2);
+  expect((await benchLook("", inVm, eyes, "FRAMING, %d by %d", count, () => {}, gateway)).exitCode).toBe(2);
+  expect(sent).toHaveLength(3);
 });
 
 test("a plan's runs ask one call every 4 s at most, the engineer's and the eyes' together: a stand-in that refuses a burst, as OpenCode Go did, refuses none", async () => {

@@ -120,11 +120,67 @@ export function lookOf(command: string): string | null {
   return asked.join(" ").trim();
 }
 
-/** deskd's own framing of a look (EYES_FRAMING in deskd.py's source), so a look the bench answers is asked as deskd asks it. */
+/** The space a look's eyes answer places in where its command gives one (--space), as deskd reads it; "" for none. */
+export function lookSpace(command: string): string {
+  const words = plainWords(command.trim());
+  if (!words || words[0] !== "desktop" || words[1] !== "look") return "";
+  for (let i = 2; i < words.length; i++) if (words[i] === "--space") return words[i + 1] ?? "";
+  return "";
+}
+
+/**
+ * deskd's own framing of a look (EYES_FRAMING in deskd.py's source), so a look the bench answers is asked as deskd asks
+ * it: its two %d, the picture's width and height, are given for each picture (framed).
+ */
 export function eyesFraming(source: string): string {
   const literal = /^EYES_FRAMING = \(((?:\s*"(?:[^"\\\n]|\\.)*")+)\s*\)/m.exec(source);
   if (!literal) throw new Error("deskd.py has no EYES_FRAMING");
   return [...literal[1]!.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((part) => JSON.parse(`"${part[1]}"`) as string).join("");
+}
+
+/** deskd's framing for a picture of that size, as Python's % gives it. */
+const framed = (framing: string, [width, height]: readonly [number, number]): string => framing.replace("%d", String(width)).replace("%d", String(height));
+
+/** A picture's own width and height, read from its bytes: a JPEG's frame header, or a PNG's; null for anything else. */
+export function pictureSize(bytes: Uint8Array): [number, number] | null {
+  const at16 = (at: number) => (bytes[at]! << 8) | bytes[at + 1]!;
+  if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return [view.getUint32(16), view.getUint32(20)];
+  }
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  for (let at = 2; at + 9 <= bytes.length && bytes[at] === 0xff; at += 2 + at16(at + 2)) {
+    if (bytes[at + 1]! >= 0xc0 && bytes[at + 1]! <= 0xc2) return [at16(at + 7), at16(at + 5)];
+  }
+  return null;
+}
+
+/** The screen's size, deskd's W and H. */
+const SCREEN = [1280, 800] as const;
+/** The spaces a look's eyes may answer in, as deskd's SPACE has them. */
+const SPACE = /^(?:pixels|per-mille|scaled:(?:0\.\d*[1-9]\d*|[1-9]\d*(?:\.\d+)?))$/;
+/** A place in the eyes' words, as deskd's PLACE reads one. */
+const PLACE = /(?<![\d.])(\d{1,5}(?:\.\d+)?)(\s*,\s*)(\d{1,5}(?:\.\d+)?)(?!\d|\.\d)/g;
+
+/**
+ * deskd's in_pixels: the eyes' words with each place they give put in the screen's pixels, from the space they answer
+ * in (their own 0 to 1000, or a frame of their own), else from the pixels of the picture they were sent, `size`; said
+ * so when one was. A picture the screen's size, in its own pixels: as they said them. (A test holds it to deskd's.)
+ */
+export function inPixels(said: string, space: string, size: readonly [number, number]): string {
+  const [W, H] = SCREEN;
+  let fx: number, fy: number, how: string;
+  if (space === "per-mille") [fx, fy, how] = [W / 1000, H / 1000, "in its own 0 to 1000"];
+  else if (space.startsWith("scaled:")) [fx, fy, how] = [Number(space.slice("scaled:".length)), Number(space.slice("scaled:".length)), "in a frame of its own"];
+  else if (size[0] !== W || size[1] !== H) [fx, fy, how] = [W / size[0], H / size[1], `in the picture's ${size[0]} by ${size[1]}`];
+  else return said;
+  const clamp = (v: number, most: number) => Math.max(0, Math.min(most - 1, Math.floor(v + 0.5)));
+  let n = 0;
+  const put = said.replace(PLACE, (_, x: string, between: string, y: string) => {
+    n++;
+    return `${clamp(Number(x) * fx, W)}${between}${clamp(Number(y) * fy, H)}`;
+  });
+  return n ? `${put}\n(Its places, ${how}, are given here in the screen's pixels.)` : said;
 }
 
 /**
@@ -156,19 +212,23 @@ export interface EyesCount {
 }
 
 /**
- * A look answered as deskd answers one, from the bench's side (see the header): the VM's own picture of the screen
- * (settled, as JPEG), the question in deskd's framing, to the eyes through the gateway; their words as they came.
- * A refusal is said as deskd says one, and `limited` is told when it says the allowance is spent.
+ * A look answered as deskd answers one, from the bench's side (see the header): deskd's own picture for a look (desktop
+ * shot --look: the screen settled, at LOOK's size), the question in deskd's framing at that picture's size, to the eyes
+ * through the gateway; the places in their words given back in the screen's pixels as deskd gives them (inPixels), from
+ * the space the command gives (--space) or the picture's. A refusal is said as deskd says one, and `limited` is told
+ * when it says the allowance is spent.
  */
-export async function benchLook(question: string, inVm: (command: string, timeoutSec: number) => Promise<ExecResult>, eyes: Route, framing: string, count: EyesCount, limited: (why: string) => void, via: typeof fetch = fetch): Promise<ExecResult> {
+export async function benchLook(question: string, inVm: (command: string, timeoutSec: number) => Promise<ExecResult>, eyes: Route, framing: string, count: EyesCount, limited: (why: string) => void, via: typeof fetch = fetch, space = ""): Promise<ExecResult> {
   const said = (exitCode: number, stdout: string, stderr: string, t0: number): ExecResult => ({ exitCode, stdout, stderr, durationMs: Math.round(performance.now() - t0), truncated: false });
   const t0 = performance.now();
+  if (space && !SPACE.test(space)) return said(2, "", "desktop: --space is the eyes' own: pixels, per-mille, or scaled:<factor>\n", t0);
   if (!question) return said(2, "", 'desktop: look takes a question: desktop look "<question>"\n', t0);
-  const shot = await inVm(`f=$(mktemp --suffix=.jpg) && desktop shot "$f" >/dev/null && base64 -w0 "$f"; rm -f "$f"`, 60);
-  const data = shot.stdout.trim();
-  if (shot.exitCode !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return said(1, "", `desktop: the model that looks could not be reached (no picture: ${shot.stderr.trim().slice(0, 200)})\n`, t0);
+  const shot = await inVm("desktop shot --look --base64", 60);
+  const picture = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/]+={0,2})$/.exec(shot.stdout.trim());
+  const size = picture ? pictureSize(Buffer.from(picture[2]!, "base64")) : null;
+  if (shot.exitCode !== 0 || !picture || !size) return said(1, "", `desktop: the model that looks could not be reached (no picture: ${shot.stderr.trim().slice(0, 200)})\n`, t0);
   count.calls++;
-  const body = { model: eyes.model, max_tokens: 600, messages: [{ role: "user", content: [{ type: "text", text: `${framing}\n\n${question}` }, { type: "image_url", image_url: { url: `data:image/jpeg;base64,${data}` } }] }] };
+  const body = { model: eyes.model, max_tokens: 600, messages: [{ role: "user", content: [{ type: "text", text: `${framed(framing, size)}\n\n${question}` }, { type: "image_url", image_url: { url: `data:${picture[1]};base64,${picture[2]}` } }] }] };
   let reply: Response;
   try {
     reply = await via(`${eyes.base}/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${eyes.token}`, "content-type": "application/json", "user-agent": "invincible-desktop/2" }, body: JSON.stringify(body), signal: AbortSignal.timeout(180_000) });
@@ -188,7 +248,7 @@ export async function benchLook(question: string, inVm: (command: string, timeou
   count.input += answer.usage?.prompt_tokens ?? 0;
   count.output += answer.usage?.completion_tokens ?? 0;
   count.ms += performance.now() - t0;
-  return said(0, `${(answer.choices?.[0]?.message?.content ?? "").trim() || "(it said nothing)"}\n`, "", t0);
+  return said(0, `${inPixels((answer.choices?.[0]?.message?.content ?? "").trim() || "(it said nothing)", space, size)}\n`, "", t0);
 }
 
 /** One run as the runner keeps it: the task's run, what it cost (an upper bound, and the node's meter), how long it took, and its eyes' calls. */
@@ -325,7 +385,7 @@ async function main(): Promise<void> {
                 eyes: true,
                 exec: (command: string, timeoutSec: number, inVm: (command: string, timeoutSec: number) => Promise<ExecResult>) => {
                   const question = lookOf(command);
-                  return question === null ? inVm(command, timeoutSec) : benchLook(question, inVm, eyes, framing, count, limited, pace(fetch));
+                  return question === null ? inVm(command, timeoutSec) : benchLook(question, inVm, eyes, framing, count, limited, pace(fetch), lookSpace(command));
                 },
               }
             : {}),

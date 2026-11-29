@@ -680,6 +680,94 @@ describe("the desktop command: deskd's thin client", () => {
     }
   }, BUSY(10.4));
 
+  test("a look sends its eyes the screen at 960 by 600, names that size in its framing, and gives the places they answer back in the screen's pixels", async () => {
+    // (29 November 2026's eyes check: Kimi K3.1 Pro and Qwen 4 Max read the check card and placed its eight things at
+    // 960 by 600 as well as at 1280 by 800, for 38 and 40 % fewer input tokens a look.) Where the picture can't be made
+    // smaller (no TurboJPEG), it goes as it was, its framing and its places the screen's own.
+    const got = await py(`
+import base64, io, urllib.request
+asked = []
+class Desk:
+    def picture(self, fmt="png", quality=75, settle=True, region=None):
+        asked.append([fmt, quality, settle])
+        return {"media_type": "image/jpeg", "data": b"the screen, whole", "width": 1280, "height": 800, "settled": True}
+scaling = {"works": True, "calls": []}
+def scaled_jpeg(data, width, height, quality=75):
+    scaling["calls"].append([data.decode(), width, height, quality])
+    return b"the screen, smaller" if scaling["works"] else None
+d.scaled_jpeg = scaled_jpeg
+sent, answer = [], [""]
+def urlopen(request, timeout=None):
+    sent.append(json.loads(request.data))
+    return io.BytesIO(json.dumps({"choices": [{"message": {"content": answer[0]}}]}).encode())
+urllib.request.urlopen = urlopen
+env = {"INVINCIBLE_EYES": "vision/model-1", "INVINCIBLE_GATEWAY": "http://127.0.0.1:9/gw", "INVINCIBLE_TOKEN": "gw_test-only"}
+def look(said, space=""):
+    sent.clear(); answer[0] = said
+    code, out, err = d.look(Desk(), "Where is Send?", env, "", space)
+    content = sent[0]["messages"][0]["content"]
+    return {"code": code, "out": out, "err": err, "framing": content[0]["text"].split(":")[0], "picture": content[1]["image_url"]["url"]}
+out = {"smaller": look("Send is at 480,300; Cancel at (240, 75); OK at 96,60."), "per-mille": look("Send is at 500,500.", "per-mille"), "scaled": look("Send is at 500,500.", "scaled:1.25")}
+scaling["works"] = False
+out["as it was"] = look("Send is at 480,300; Cancel at (240, 75).")
+out["asked"], out["scaling"] = asked, scaling["calls"]
+print(json.dumps(out))`) as Record<string, any>;
+    const smaller = `data:image/jpeg;base64,${Buffer.from("the screen, smaller").toString("base64")}`;
+    expect(got.smaller).toEqual({ code: 0, err: "", framing: "This is a screenshot of a desktop, 960 pixels wide and 600 high", picture: smaller, out: "Send is at 640,400; Cancel at (320, 100); OK at 128,80.\n(Its places, in the picture's 960 by 600, are given here in the screen's pixels.)\n" });
+    // (A place that ends a sentence is one: its full stop isn't a decimal's.) A space of their own is the screen's to
+    // begin with: the picture's size changes nothing of it.
+    expect(got["per-mille"].out).toBe("Send is at 640,400.\n(Its places, in its own 0 to 1000, are given here in the screen's pixels.)\n");
+    expect(got.scaled.out).toBe("Send is at 625,625.\n(Its places, in a frame of its own, are given here in the screen's pixels.)\n");
+    expect(got["as it was"]).toEqual({ code: 0, err: "", framing: "This is a screenshot of a desktop, 1280 pixels wide and 800 high", picture: `data:image/jpeg;base64,${Buffer.from("the screen, whole").toString("base64")}`, out: "Send is at 480,300; Cancel at (240, 75).\n" });
+    // Each look took the screen once, settled, as a JPEG with room to lose (quality 90), and scaled it at 75.
+    expect(got.asked).toEqual(Array(4).fill(["jpeg", 90, true]));
+    expect(got.scaling).toEqual(Array(4).fill(["the screen, whole", 960, 600, 75]));
+    // (Its own time with 2 % of a core, loadrun.sh's cycle on the MacBook: 5.3 to 6.5 s.)
+  }, BUSY(6.5));
+
+  test("the picture a look sends is made smaller by TurboJPEG's own scaling as it decodes, 1280 by 800 to 960 by 600, and to no size its scaling can't give", async () => {
+    const got = await py(`
+frame = bytearray(1280 * 800 * 4)
+for y in range(0, 800, 8):
+    frame[y * 1280 * 4:(y + 1) * 1280 * 4] = b"\\xff\\xff\\xff\\x00" * 1280
+whole = d.jpeg(frame, 1280, 800, 1280 * 4, 90)
+def size(data):
+    at = 2
+    while at < len(data):
+        marker, length = data[at + 1], int.from_bytes(data[at + 2:at + 4], "big")
+        if marker in (0xC0, 0xC1, 0xC2):
+            return [int.from_bytes(data[at + 7:at + 9], "big"), int.from_bytes(data[at + 5:at + 7], "big")]
+        at += 2 + length
+print(json.dumps(None if whole is None else {"whole": size(whole), "look": size(d.scaled_jpeg(whole, 960, 600)), "odd": d.scaled_jpeg(whole, 1000, 600)}))`) as { whole: number[]; look: number[]; odd: null } | null;
+    if (got === null) {
+      console.warn("SKIPPED, unverified: no TurboJPEG here (libturbojpeg.so.0), so no picture to scale; the desktop image has it");
+      return;
+    }
+    expect(got).toEqual({ whole: [1280, 800], look: [960, 600], odd: null });
+    // (Its own time with 2 % of a core, loadrun.sh's cycle: 3.0 s where TurboJPEG is, in CI's image on Ultra; 5.2 to
+    // 9.4 s on the MacBook, which has none and says so, at a load of 19 to 23 on 12 cores.)
+  }, BUSY(9.4));
+
+  test("desktop shot --look gives the picture a look sends, printed or written, for a bench that asks the eyes itself", async () => {
+    const got = await py(`
+import base64, hashlib, os, tempfile
+class Desk:
+    def picture(self, fmt="png", quality=75, settle=True, region=None):
+        return {"media_type": "image/jpeg", "data": b"the screen, whole", "width": 1280, "height": 800, "settled": True}
+d.scaled_jpeg = lambda data, width, height, quality=75: b"the screen, smaller"
+here = tempfile.mkdtemp()
+printed = d.cli(Desk(), ["shot", "--look", "--base64", "--keep", here])
+written = d.cli(Desk(), ["shot", "--look", os.path.join(here, "look.jpg")])
+print(json.dumps({"printed": printed, "kept": sorted(os.listdir(here)), "file": open(os.path.join(here, "look.jpg"), "rb").read().decode(),
+  "sha": hashlib.sha256(b"the screen, smaller").hexdigest(), "now": d.cli(Desk(), ["shot", "--look", "--now", "--base64"])[0], "zoom": d.cli(Desk(), ["zoom", "0", "0", "9", "9", "--look", "--base64"])[0]}))`) as Record<string, any>;
+    expect(got.printed).toEqual([0, `data:image/jpeg;base64,${Buffer.from("the screen, smaller").toString("base64")}\n`, ""]);
+    expect(got.kept).toEqual([`${got.sha}.jpg`, "look.jpg"]);
+    expect(got.file).toBe("the screen, smaller");
+    // It is the whole screen, settled, as a look's is: never a region, never at once.
+    expect([got.now, got.zoom]).toEqual([2, 2]);
+    // (Its own time with 2 % of a core, loadrun.sh's cycle on the MacBook: 5.4 to 8.5 s.)
+  }, BUSY(8.6));
+
   test("the owner's session, opened beside the agent's before deskd runs, waits for the agent's to start it, and starts none itself", async () => {
     if (!needs()) return;
     const dir = mkdtempSync(join(root, "cold-"));
