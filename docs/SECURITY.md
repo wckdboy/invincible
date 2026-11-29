@@ -876,7 +876,11 @@ a log, an agent's VM or a model.
   to anyone. GitHub's token for eight hours and its renewal for six months are sealed in the vault, and the node renews
   the token a minute before it runs out; a renewal that ran out says to sign in again.
 - **Your repositories are read through the node, never in a VM or a client:** an account's list of them
-  (`accountRepositories`), a project's checkout (the gateway's lease, below), and a chat's pull requests.
+  (`accountRepositories`), a project's checkout (the gateway's lease, below), and a chat's pull requests. A repository
+  the list names is its forge's own only where its clone and web addresses are both on the account's address, so a
+  forge can't point a project you add from it elsewhere. What a forge answers (a title, a name, a description: anyone's
+  words, a collaborator's among them) is kept as text alone, each control or direction character a space, so none of
+  it reaches a terminal as an escape (`invincible account repos` and `invincible chat` print it).
 - **A chat's pull requests** (`chat-pulls.ts`): the one found from its own branch, read every 3 minutes for the chats
   with a branch or a link that moved this fortnight or have one still open (thirty a round at most; a merged one isn't
   read again), and those you link by their page (`chatPullRequests`, yours alone). A page you link is read on its forge
