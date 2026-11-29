@@ -2635,8 +2635,7 @@ export function createApp(ctx: AppContext) {
   function shippedMark(action: ActionView): TeamTaskShipped {
     const receipt = action.receipt ?? "";
     const { owner, repo, branch } = action.args as { owner: string; repo: string; branch: string };
-    const pr = Number(/pull request #(\d+)/.exec(receipt)?.[1]) || null;
-    const pull = /https:\/\/github\.com\/[^\s)]+\/pull\/\d+/.exec(receipt)?.[0] ?? (pr ? `https://github.com/${owner}/${repo}/pull/${pr}` : null);
+    const { url: pull, pr } = pullOf(receipt, owner, repo);
     return {
       url: pull ?? `https://github.com/${owner}/${repo}/tree/${branch}`,
       pr,
@@ -2646,6 +2645,12 @@ export function createApp(ctx: AppContext) {
       ...(action.decidedVia ? { device: action.decidedVia } : {}),
       receipt: receipt.slice(0, 500),
     };
+  }
+  /** The pull request a ship's receipt names: its address (made from its number where only that is named) and its
+   * number. One reading, so what you're told of a ship and the mark it leaves name the same one. */
+  function pullOf(receipt: string, owner: string, repo: string): { url: string | null; pr: number | null } {
+    const pr = Number(/pull request #(\d+)/.exec(receipt)?.[1]) || null;
+    return { url: /https:\/\/github\.com\/[^\s)]+\/pull\/\d+/.exec(receipt)?.[0] ?? (pr ? `https://github.com/${owner}/${repo}/pull/${pr}` : null), pr };
   }
   /** A second ship refused, saying what went: when, by whom, and where (its pull request, or its branch where none was named). */
   function sentAlready(shipped: TeamTaskShipped): string {
@@ -2721,10 +2726,9 @@ export function createApp(ctx: AppContext) {
       teamOf().noteTask(task.id, `Shipping it waits for you: its pull request there isn't your agent's to open (Needs you, action ${asked.action})`.slice(0, 500));
       return { asked: asked.action };
     }
-    // (Its mark was left as it went, by its action's receipt: markShipOf. What you're told is the receipt's own: its pull
-    // request's address and number where it names them.)
-    const url = /https:\/\/github\.com\/[^\s)]+\/pull\/\d+/.exec(receipt)?.[0] ?? null;
-    const pr = Number(/pull request #(\d+)/.exec(receipt)?.[1]) || null;
+    // (Its mark was left as it went, by its action's receipt: markShipOf. What you're told is the receipt's own, read as
+    // the mark reads it: its pull request's address and number where it names them.)
+    const { url, pr } = pullOf(receipt, where.owner, where.repo);
     teamOf().noteTask(task.id, `${yours ? "Shipped" : "Shipped by your agent itself"} · ${receipt}`.slice(0, 500));
     // Your tap is stepping in (#28); your agent's own ship is not.
     if (yours) steppedIn({ task: task.id }, "approval", "shipped it");
