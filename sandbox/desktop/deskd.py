@@ -65,6 +65,12 @@ ENCODER_COMM = "desktop-stream"  # the stream's encoder: it runs only while some
 IDLE_NOTE = "idle-stopped"  # left in the run directory by a deskd that stopped an unused desktop, for the next to say
 SETTLE_CAP = 3.0  # and is never waited for longer than this
 GRACE = 0.060  # an action's answer waits this long at most for the screen to show it
+# An action that began loading a page waits this long at most for it, to say what the page became (29 November 2026: 12
+# of 15 form runs spent a call after the form's Send reading the page, told only that one was loading).
+LOAD_WAIT = 2.0
+# What it is said to be: its title, its address and its first words (PAGE_WORDS characters at most, whole words).
+PAGE_NOW = "document.title + '\\n' + location.href + '\\n' + (document.body ? document.body.innerText : '').slice(0, 400)"
+PAGE_WORDS = 120
 CDP_BOUND = 2.0  # every call to the browser answers within this, or says it didn't
 NAVIGATION_CAP = 10.0  # a navigation an action started is waited for this long at most
 SHORT = 40  # text the keyboard has every key for, at most this long, goes key by key; anything else is inserted or pasted
@@ -1887,20 +1893,46 @@ class Desk:
             while not changed and self.now() - done < GRACE:
                 self.sleep(0.002)
                 changed, soon = self._watch.since(t0)
+            # One that began loading a page waits for it (LOAD_WAIT at most) and says what the page became; one that loads
+            # nothing waits nothing more, and asks the page nothing.
+            loading = page = None
+            try:
+                loading = bool(self._browser and self._browser.ws and self._browser.loading_since(t0))
+                page = self._page_loaded() if loading else None
+            except Exception:
+                pass
             after = self.focus()
             appeared, gone = self._watch.take()
             answer = {"ok": True, "action": name, "did": said, "changed": changed, "changed_ms": round(soon * 1000, 1) if soon is not None else None,
                       "focus": {"before": before, "after": after}, "appeared": appeared, "gone": gone}
             try:
-                if self._browser and self._browser.ws and self._browser.loading_since(t0):
+                if loading:
                     self.navigating_since = t0
                     answer["navigating"] = True
+                    if page:
+                        answer["page"] = page
                 dialog = self._browser.dialog() if self._browser and self._browser.ws else None
                 if dialog:
                     answer["dialog"] = {**dialog, "buttons": BUTTONS.get(dialog["type"], ["OK"])}
             except Exception:
                 pass
             return answer
+
+    def _page_loaded(self, cap=LOAD_WAIT):
+        """The page an action began loading, once it has loaded (`cap` at most): its title, its address and its first
+        words; None while it still loads, or when a dialog it put up holds it (the dialog is the news)."""
+        t0 = self.now()
+        while self._browser.loading():
+            if self._browser.dialog() or self.now() - t0 >= cap:
+                return None
+            self.sleep(0.01)
+        if self._browser.dialog():
+            return None
+        title, address, text = ((self._browser.evaluate(PAGE_NOW) or "").split("\n", 2) + ["", "", ""])[:3]
+        words = " ".join(text.split())
+        if len(words) > PAGE_WORDS:
+            words = words[:PAGE_WORDS].rsplit(" ", 1)[0] + " …"
+        return {"title": title, "address": address, "words": words}
 
     def settle(self, cap=SETTLE_CAP):
         """Until nothing has been drawn for QUIET, and a navigation the last action started has ended: at most `cap`."""
@@ -2268,8 +2300,9 @@ desktop fill <field> <value>...    a form in one command: each field (ref=<n>, o
                                    given its text, its option (a combo box) or on|off (a check box), read back
                                    before the next (one off the screen scrolled to first); the first that doesn't
                                    hold it stops it. It never sends the form
-Every action answers with what it did, whether the screen changed, and the focus; the names Anthropic's computer
-toolset uses work too (left_click, mouse_move, left_click_drag, ...).
+Every action answers with what it did, whether the screen changed, the page it loaded (waited for, 2 s at most: its
+title, its address and its first words) and the focus; the names Anthropic's computer toolset uses work too
+(left_click, mouse_move, left_click_drag, ...).
 The display is 1280 by 800; x runs right from 0, y runs down from 0. The clipboard is xclip's
 (xclip -selection clipboard), and text everywhere is UTF-8."""
 
@@ -2287,7 +2320,10 @@ def describe(answer):
     parts = [answer["did"]]
     if "changed" in answer:
         parts.append("the screen changed (%d ms)" % max(1, round(answer["changed_ms"])) if answer["changed"] else "nothing on the screen changed")
-    if answer.get("navigating"):
+    if answer.get("page"):
+        p = answer["page"]
+        parts.append('the page became "%s" (%s)%s' % (p["title"], p["address"], ": " + p["words"] if p["words"] else ""))
+    elif answer.get("navigating"):
         parts.append("a page is loading")
     f = answer.get("focus")
     if f:

@@ -897,6 +897,74 @@ print(json.dumps(dict(desk.settle(cap=2), waited_ms=sum(waited) * 1000)))`) as {
     expect(got.settled_ms).toBeLessThanOrEqual(310);
     expect(got.waited_ms).toBeCloseTo(got.settled_ms, 0);
   }, BUSY(3.2));
+
+  /** An action through the desk on a clock of the test's own, its browser loading a page for `loads` s once it is done. */
+  const LOADING = `
+import threading
+clock = [50.0]
+waited = []
+def sleep(s):
+    waited.append(s)
+    clock[0] += max(s, 1e-6)
+class W:
+    lock = threading.Lock(); last_change = 40.0
+    def since(self, t0): return True, 0.005
+    def take(self): return [], []
+class D:
+    def __init__(self): self.title = "Form - Chromium"
+    def active(self): return 1
+    def window(self, w): return {"title": self.title, "app": "chromium", "id": 1}
+    def sync(self): pass
+class B:
+    ws = True
+    def __init__(self, loads, dialog=None): self.until, self.up, self.reads = clock[0] + loads, dialog, 0
+    def loading_since(self, t): return clock[0] < self.until
+    def loading(self): return clock[0] < self.until
+    def dialog(self): return self.up
+    def evaluate(self, expression, bound=None):
+        self.reads += 1
+        screen.title = "Thanks - Chromium"
+        return "Thanks\\nhttp://127.0.0.1:8000/submit\\nThanks, Søren Ærø.\\n\\nWe got your form:   Team, Ready by Friday."
+def act(loads, dialog=None):
+    global screen
+    screen, browser = D(), B(loads, dialog)
+    desk = d.Desk(pieces=object(), display=screen, watch=W(), browser=browser, now=lambda: clock[0], sleep=sleep)
+    desk.ready = lambda: screen
+    waited.clear()
+    t = clock[0]
+    answer = desk.act("left_click", lambda: "clicked at 640,600")
+    return {"said": d.describe(answer), "waited_ms": round((clock[0] - t) * 1000), "sleeps": len(waited), "reads": browser.reads, "page": answer.get("page"), "navigating": answer.get("navigating", False)}
+`;
+
+  test("an action that loads a page waits for it, 2 s at most, and says what the page became: its title, its address and its first words", async () => {
+    // (29 November 2026: 12 of 15 form runs spent a call after the form's Send reading the page it became, told only "a
+    // page is loading".) On the test's own clock: a page that loads for 400 ms is waited for, no more than one of the
+    // wait's 10 ms looks after it ends, and read once; one that loads past the bound is waited for 2 s, and said loading.
+    const got = await py(`${LOADING}
+print(json.dumps({"loads": act(0.4), "stuck": act(10), "dialog": act(10, {"type": "alert", "message": "Sent?"})}))`) as Record<"loads" | "stuck" | "dialog", { said: string; waited_ms: number; sleeps: number; reads: number; page: unknown; navigating: boolean }>;
+    expect(got.loads.page).toEqual({ title: "Thanks", address: "http://127.0.0.1:8000/submit", words: "Thanks, Søren Ærø. We got your form: Team, Ready by Friday." });
+    expect(got.loads.said).toBe('clicked at 640,600 · the screen changed (5 ms) · the page became "Thanks" (http://127.0.0.1:8000/submit): Thanks, Søren Ærø. We got your form: Team, Ready by Friday. · focus: chromium "Thanks - Chromium"');
+    expect(got.loads.waited_ms).toBeGreaterThanOrEqual(400);
+    expect(got.loads.waited_ms).toBeLessThanOrEqual(410);
+    expect([got.loads.reads, got.loads.navigating]).toEqual([1, true]);
+    // Past the bound: said loading, as before, after 2 s and no read of a page that isn't there yet.
+    expect(got.stuck.said).toContain("a page is loading");
+    expect(got.stuck.said).not.toContain("the page became");
+    expect(got.stuck.waited_ms).toBeGreaterThanOrEqual(2000);
+    expect(got.stuck.waited_ms).toBeLessThanOrEqual(2010);
+    expect(got.stuck.reads).toBe(0);
+    // A dialog the page puts up as it loads ends the wait at once: the dialog is the news, and it holds the page.
+    expect(got.dialog.waited_ms).toBe(0);
+    expect(got.dialog.said).toContain('a JavaScript alert is open on the page: "Sent?" [OK]');
+    // (Its own time with 2 % of a core, loadrun.sh's cycle on the MacBook: 1.0 to 3.0 s.)
+  }, BUSY(3.1));
+
+  test("an action that loads nothing waits nothing more for it, and asks its page nothing: the wait costs nothing when nothing loads", async () => {
+    const got = await py(`${LOADING}
+print(json.dumps(act(0)))`) as { said: string; waited_ms: number; sleeps: number; reads: number; page: unknown; navigating: boolean };
+    expect(got).toEqual({ said: 'clicked at 640,600 · the screen changed (5 ms) · focus: chromium "Form - Chromium"', waited_ms: 0, sleeps: 0, reads: 0, page: null, navigating: false });
+    // (Its own time with 2 % of a core, loadrun.sh's cycle on the MacBook: 2.0 to 2.1 s.)
+  }, BUSY(2.1));
 });
 
 describe("deskd's browser client, against a socket that answers as Chromium does", () => {
