@@ -105,7 +105,7 @@ struct NeedsYou: View {
         }
         for action in waiting where !shownActions.contains(action.id) { out.append(approval(action, row: nil)) }
         for pairing in session.pairings {
-            out.append(item("pairing:\(pairing.id)", icon: pairing.kind == "node" ? "server.rack" : "iphone", who: pairing.kind == "node" ? "A machine asks to join" : "A device asks to join", what: Text(pairing.name)) {
+            out.append(item("pairing:\(pairing.id)", icon: pairing.symbol, who: pairing.who, what: Text(pairing.what)) {
                 if admin { primary("Compare codes…") { sheet = .pairing(pairing) } }
             })
         }
@@ -312,7 +312,7 @@ struct NeedSheetView: View {
         switch sheet {
         case .key(let request): "A key for \(request.name)"
         case .fact: "A fact about you"
-        case .pairing(let pairing): "\(pairing.name) asks to join"
+        case .pairing(let pairing): pairing.signInAsk(holds: nil)?.title ?? "\(pairing.name) asks to join"
         case .question(let question): "\(question.label) asks"
         case .screen(let screen): screen.nodeName
         case .notice: "Noticed"

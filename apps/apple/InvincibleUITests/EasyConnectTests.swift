@@ -3,8 +3,9 @@ import XCTest
 /*
  * Easy Connect on the iPhone, against the dev node's stand-in GitHub (scripts/dev-node.ts): Join offers the sign-in the
  * node at the address you give offers, signs in through the system's web session and the node's own confirmation page,
- * and shows the code another device approves the rest by. It leaves the fleet and the app as the tests after expect them:
- * its asks rejected, its alerts dismissed, and the app paired by invite again (DevNode.openApp).
+ * and shows the code another device approves the rest by; then a sign-in's ask in Needs you says who signed in with what
+ * and what it asks for, and is approved there. Each leaves the fleet and the app as the tests after expect them: its asks
+ * rejected, its alerts dismissed, and the app paired by invite again (DevNode.openApp).
  *
  * With INVINCIBLE_SHOTS (TEST_RUNNER_INVINCIBLE_SHOTS) each screen is pictured in light and in dark, the app's own
  * Appearance set for the launch, as attachments named `shot-connect-<screen>-<look>`.
@@ -82,6 +83,41 @@ final class EasyConnectTests: XCTestCase {
         XCTAssertTrue(app.buttons["signin.github"].waitForExistence(timeout: 15), "The link opened offered no sign-in")
         XCTAssertEqual(field.value as? String, node.front.absoluteString, "The field doesn't hold the node's address")
         try app.openApp(node)
+    }
+
+    @MainActor
+    func testASignInsAskSaysWhoAndWhatAndIsApprovedInNeedsYou() throws {
+        let node = try DevNode.named()
+        let app = XCUIApplication()
+        for look in looks {
+            let name = "Pixel \(Int.random(in: 100...999))"
+            let sas = try node.signInElsewhere(name)
+            app.launchArguments = look == "system" ? [] : ["-invincible.theme", look]
+            try app.openApp(node)
+            // Every ask at once (your agent's chat, its ••• and Everything that waits on you): the sign-in's among them.
+            app.openNeeds()
+            let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'decision.pairing:sso.' AND NOT (identifier ENDSWITH '.answer')")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 20), "A sign-in's ask never came to Needs you")
+            for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+            let said = row.label
+            XCTAssertTrue(said.contains("\(name) signed in with GitHub"), "Its row says: \(said)")
+            XCTAssertTrue(said.contains("Asks for: "), "Its row says: \(said)")
+            XCTAssertFalse(said.contains("asks to join"), "Its row says: \(said)")
+            row.tap()
+            let asks = app.descendants(matching: .any)["pairing.asks"]
+            XCTAssertTrue(asks.waitForExistence(timeout: 10), "Its sheet says nothing of what it asks for")
+            XCTAssertTrue(app.staticTexts[sas].exists, "Its sheet doesn't show its code \(sas)")
+            shot("04-needs-ask", look)
+            let approve = app.buttons["pairing.approve"]
+            XCTAssertTrue(approve.waitForExistence(timeout: 5), "No Approve on a device that holds every scope it asks for")
+            approve.tap()
+            let sure = app.alerts.buttons["Approve"]
+            XCTAssertTrue(sure.waitForExistence(timeout: 5), "Approving asked nothing first")
+            sure.tap()
+            let gone = Date().addingTimeInterval(20)
+            while try node.signedIn().contains(where: { $0.name == name }), Date() < gone { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+            XCTAssertFalse(try node.signedIn().contains { $0.name == name }, "The node still holds the ask after Approve")
+        }
     }
 
     /// The first button whose words begin so, in any of these apps (the web session's page may be the app's or Safari's).

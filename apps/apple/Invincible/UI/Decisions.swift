@@ -37,7 +37,7 @@ extension EnvironmentValues {
         }
         for action in session.waiting where !shown.contains(action.id) { out.append(approval(action, row: nil, admin: admin, session: session)) }
         for pairing in session.pairings {
-            out.append(Decision(id: "pairing:\(pairing.id)", lead: .symbol(pairing.kind == "node" ? "server.rack" : "iphone"), who: pairing.kind == "node" ? "A machine asks to join" : "A device asks to join", what: pairing.name, answer: admin ? ("Compare…", { self.sheet = .pairing(pairing) }) : nil, rest: [], open: { self.sheet = .pairing(pairing) }))
+            out.append(Decision(id: "pairing:\(pairing.id)", lead: .symbol(pairing.symbol), who: pairing.who, what: pairing.what, answer: admin ? ("Compare…", { self.sheet = .pairing(pairing) }) : nil, rest: [], open: { self.sheet = .pairing(pairing) }))
         }
         for request in session.requests {
             out.append(Decision(id: "key:\(request.id)", lead: .symbol("key"), who: "\(Primary.name) asks for a key", what: "\(request.name) · \(request.purpose)", answer: session.can("vault:write") ? ("Add…", { self.sheet = .key(request) }) : nil, rest: [], open: { self.sheet = .key(request) }))

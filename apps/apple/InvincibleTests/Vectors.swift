@@ -590,6 +590,31 @@ struct Vectors: Decodable {
     let projectGit: ProjectGit
     /// Easy Connect (core's connect.ts): the sign-in's start and finish as signed, and every link read: ConnectTests.swift.
     let connect: ConnectCases
+    /// A signed-in device's ask in Needs you (core's sign-in-ask.ts), in every surface's words: SignInAskTests.swift.
+    let signInAsks: SignInAsks
+
+    struct SignInAsks: Decodable {
+        struct Words: Decodable { let scope: String; let label: String }
+        struct Ask: Decodable {
+            let line: String
+            let title: String
+            let asksFor: [String]
+            let asks: String
+            let approving: String
+            let codeLine: String
+            let mayApprove: Bool
+        }
+        /// A GET /api/pairings row, what this device holds (nil: not known yet), and core's signInAsk of them (nil: a device
+        /// asking to join).
+        struct Case: Decodable {
+            let row: PairingView
+            let holds: [String]?
+            let ask: Ask?
+        }
+        let providers: [String: String]
+        let scopeWords: [Words]
+        let cases: [Case]
+    }
 
     struct ConnectCases: Decodable {
         struct Constants: Decodable {

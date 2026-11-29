@@ -1,5 +1,6 @@
 import type { ActionView, ConnectorView, MemoryView, NoticeView } from "@invincible/core";
 import { isNotifyActionId } from "@invincible/core/notify-payload";
+import { signInAsk } from "@invincible/core/sign-in-ask";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { isWaiting } from "../live.ts";
 import { askPlain, connectorLabels } from "../lib/asks.ts";
@@ -182,7 +183,12 @@ function decisions(ctx: Ctx, work: Attended): Need[] {
   }
   for (const action of waiting.filter((one) => !shown.has(one.id))) out.push(approvalNeed(ctx, action, null));
   const admin = ctx.can("fleet:admin");
-  for (const p of l.pairings.value) out.push(sheetNeed(`pairing:${p.device}`, "pairing", leadIcon(p.kind === "node" ? "server" : "phone"), p.kind === "node" ? "A machine asks to join" : "A device asks to join", p.name, admin ? "Compare…" : null, `${p.name} asks to join`, () => pairingCard(ctx, p)));
+  for (const p of l.pairings.value) {
+    // A device in the fleet by signing in (Easy Connect) asking for what a sign-in never grants by itself: in core's words
+    // (sign-in-ask.ts), as every surface says it, never "asks to join".
+    const signIn = signInAsk(p, null);
+    out.push(sheetNeed(`pairing:${p.device}`, "pairing", leadIcon(p.kind === "node" ? "server" : "phone"), signIn?.line ?? (p.kind === "node" ? "A machine asks to join" : "A device asks to join"), signIn?.asks ?? p.name, admin ? "Compare…" : null, signIn?.title ?? `${p.name} asks to join`, () => pairingCard(ctx, p)));
+  }
   for (const r of l.secretRequests.value) out.push(sheetNeed(`key:${r.name}`, "key", leadIcon("key"), "Your agent asks for a key", [h("span", { class: "mono" }, r.name), ` · ${r.purpose}`], ctx.can("vault:write") ? "Add…" : null, `A key for ${r.name}`, () => secretRequestCard(ctx, r)));
   for (const q of l.questions.value.filter((one) => one.expires > now)) out.push(sheetNeed(`question:${q.id}`, "question", leadIcon("plug"), `${q.label} asks`, q.message, "Answer…", `${q.label} asks`, () => questionCard(ctx, q)));
   for (const s of l.screenSessions.value.filter((one) => one.state === "waiting" || one.state === "allowed")) {

@@ -56,6 +56,9 @@ import { spawned } from "../../../bench/spawned.ts";
  *   POST /__dev/demo/until?task=<id>&state=running|review|done|failed
  *                                  a demo let go step by step until it is there (review: its reviewer held, reading it),
  *                                  answered once it is: { status, held }; 504 after four minutes
+ *   POST /__dev/sso/ask?name=<n>   a device of its own signs in with GitHub as a phone does (its start and finish signed,
+ *                                  the node's page confirmed), so its ask for what a sign-in never grants waits in Needs
+ *                                  you: { name, device, sas }
  *   GET  /__dev/sso/asks           the Easy Connect asks waiting: { asks: [{ name, device, sas, via, scopes }] }
  *   POST /__dev/sso/tidy           every Easy Connect ask waiting rejected and every sign-in's alert dismissed, so the
  *                                  tests after a sign-in find the fleet as they would have: { rejected, dismissed }
@@ -682,6 +685,42 @@ const ssoAsks = async () =>
   ((await admin("pairings")) as { pairings: core.PairingView[] }).pairings
     .filter((ask) => ask.invite.startsWith("sso.") && ask.via)
     .map((ask) => ({ invite: ask.invite, name: ask.name, device: ask.device, sas: ask.sas, via: ask.via, scopes: ask.scopes ?? [] }));
+let signIns = 0;
+/**
+ * A device of its own signing in with GitHub, as a phone does (core's connect.ts): its start signed with its key and
+ * committed to a verifier, GitHub's stand-in, the node's confirmation page confirmed (a same-origin post, as Safari's),
+ * then its finish signed for the node the start proved. What a sign-in never grants waits after as its ask.
+ */
+const signInElsewhere = async (name: string): Promise<{ name: string; device: string; sas: string | null }> => {
+  const secret = p256.utils.randomSecretKey();
+  const device = core.clientIdFromKey(p256.getPublicKey(secret, false));
+  const verifier = core.b64u(crypto.getRandomValues(new Uint8Array(32)));
+  const fields: core.SsoStartFields = { provider: "github", device, name, returnTo: "native", clientCommitment: core.sha256B64u(verifier), challenge: core.nodeChallenge(), ts: Date.now() };
+  const post = async (path: string, body: unknown) => {
+    const response = await fetch(`${origin}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const answer = await response.json();
+    if (!response.ok) throw new Error(`${path}: ${response.status} ${JSON.stringify(answer)}`);
+    return answer;
+  };
+  const begun = (await post("/connect/sso/start", { ...fields, sig: core.b64u(core.signP256(secret, core.ssoStartSigningInput(fields))) })) as core.SsoStartResponse;
+  const back = (await fetch(begun.authorizeUrl, { redirect: "manual" })).headers.get("location") ?? "";
+  const page = await (await fetch(back, { redirect: "manual" })).text();
+  const confirm = page.match(/name="confirm" value="([^"]+)"/)?.[1] ?? "";
+  const confirmed = await fetch(`${origin}/connect/sso/confirm`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin, "sec-fetch-site": "same-origin" },
+    body: new URLSearchParams({ tx: begun.tx, confirm, action: "connect" }),
+  });
+  const answer = core.parseConnectLink(confirmed.headers.get("location") ?? "");
+  if (answer?.kind !== "sso-callback" || !answer.ticket) throw new Error(`the node's page gave no ticket: ${confirmed.status}`);
+  const challenge = core.nodeChallenge();
+  const ts = Date.now();
+  const sig = core.b64u(core.signP256(secret, core.ssoFinishSigningInput({ tx: begun.tx, ticketHash: core.sha256B64u(answer.ticket), device, node: begun.node, challenge, ts })));
+  const finished = (await post("/connect/sso/finish", { tx: begun.tx, ticket: answer.ticket, device, clientVerifier: verifier, challenge, ts, sig })) as core.SsoFinishResponse;
+  say(`"${name}" signed in with GitHub (${device.slice(0, 10)}…)${finished.awaiting ? `, and asks for ${finished.awaiting.scopes.join(", ")}: ${finished.awaiting.code}` : ""}`);
+  return { name, device, sas: finished.awaiting?.code ?? null };
+};
 let invite: { url: string; invite: string };
 const appInvites = new Set<string>();
 const front = Bun.serve({
@@ -753,6 +792,9 @@ const front = Bun.serve({
           await Bun.sleep(250);
         }
         return Response.json({ error: `the demo didn't reach ${want} in four minutes` }, { status: 504 });
+      }
+      if (control === "sso/ask" && req.method === "POST") {
+        return Response.json(await signInElsewhere(url.searchParams.get("name") ?? `Pixel ${++signIns}`));
       }
       if (control === "sso/asks") return Response.json({ asks: await ssoAsks() });
       if (control === "sso/tidy" && req.method === "POST") {

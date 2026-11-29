@@ -846,7 +846,9 @@ struct ScreenSessionRow: View {
     }
 }
 
-/// A device asking to join: its name and the code it shows. Let it in only if the codes match.
+/// A device asking to join: its name and the code it shows. Let it in only if the codes match. Or a device in the fleet by
+/// signing in (Easy Connect) that asks for the rest, in core's words (SignInAsk): what approving gives it and its code,
+/// Approve only where this device holds every scope it asks for (the node refuses the rest, and says why in its words).
 struct JoinRequestRow: View {
     let session: Session
     let pairing: PairingView
@@ -854,7 +856,59 @@ struct JoinRequestRow: View {
     @State private var problem: String?
 
     var body: some View {
-        InboxRow(symbol: pairing.kind == "node" ? "server.rack" : "iphone") {
+        if let ask = pairing.signInAsk(holds: session.whoami?.scopes) {
+            signedIn(ask)
+        } else {
+            joining
+        }
+    }
+
+    private func signedIn(_ ask: SignInAsk) -> some View {
+        InboxRow(symbol: pairing.symbol) {
+            // (Its title, ask.title, is the sheet's.)
+            Text(ask.approving).font(.subheadline).accessibilityIdentifier("pairing.asks")
+            HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
+                Text("Its code").font(.subheadline).foregroundStyle(.secondary)
+                Text(pairing.sas).font(.system(.title, design: .monospaced).weight(.semibold))
+            }
+            if session.can("fleet:admin") {
+                if ask.mayApprove {
+                    Text(ask.codeLine).font(.footnote).foregroundStyle(.secondary)
+                    InboxButtons {
+                        Button("Decline", role: .destructive) { Task { await answer(false) } }
+                            .buttonStyle(.glass)
+                            .accessibilityIdentifier("pairing.decline")
+                        Button {
+                            confirming = true
+                        } label: {
+                            Text("Approve…").fontWeight(.semibold).foregroundStyle(Prominent.label())
+                        }
+                        .buttonStyle(.glassProminent)
+                        .accessibilityIdentifier("pairing.approve")
+                    }
+                } else {
+                    Text("Only a device that may do all of this can approve it, and this \(ThisDevice.kind) can't: approve it on one that can.")
+                        .font(.footnote)
+                    Button("Decline", role: .destructive) { Task { await answer(false) } }
+                        .buttonStyle(.glass)
+                        .accessibilityIdentifier("pairing.decline")
+                }
+            }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Color.danger)
+            }
+        }
+        .inboxSwipe("Decline", when: session.can("fleet:admin")) { Task { await answer(false) } }
+        .alert(ask.title, isPresented: $confirming) {
+            Button("Approve") { Task { await answer(true) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(ask.codeLine)
+        }
+    }
+
+    private var joining: some View {
+        InboxRow(symbol: pairing.symbol) {
             VStack(alignment: .leading, spacing: Space.line) {
                 Text(pairing.name).font(.headline)
                 Text(pairing.kind == "node" ? "A machine" : "A phone or browser").font(.caption).foregroundStyle(.secondary)

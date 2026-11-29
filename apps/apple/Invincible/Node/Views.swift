@@ -390,7 +390,20 @@ struct PairingView: Decodable, Sendable, Identifiable, Equatable {
     let sas: String
     let requestedAt: Double
     let conflict: Bool
+    /// A device already in the fleet by signing in (Easy Connect) that asks for what a sign-in never grants by itself: the
+    /// provider it signed in with, and the scopes approving it gives. Nil: a pairing's request to join.
+    var via: String? = nil
+    var scopes: [String]? = nil
     var id: String { "\(invite):\(device)" }
+
+    /// Its ask in core's words, for a device holding `holds` (nil: not known yet); nil for a request to join.
+    func signInAsk(holds: [String]?) -> SignInAsk? { SignInAsk(name: name, via: via, scopes: scopes, holds: holds) }
+
+    /// What Needs you heads it with, and the line under that: a signed-in device's ask as core says it, else who asks to
+    /// join and its name.
+    var who: String { signInAsk(holds: nil)?.line ?? (kind == "node" ? "A machine asks to join" : "A device asks to join") }
+    var what: String { signInAsk(holds: nil)?.asks ?? name }
+    var symbol: String { via != nil ? "person.badge.key" : kind == "node" ? "server.rack" : "iphone" }
 }
 
 /// `GET /api/turns`: what the node is answering now.

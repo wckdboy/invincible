@@ -138,6 +138,12 @@ struct DevNode {
         let scopes: [String]
     }
 
+    /// A device of the dev node's own signs in with GitHub, so its ask for the rest waits in Needs you.
+    func signInElsewhere(_ name: String) throws -> String {
+        struct Said: Decodable { let sas: String? }
+        return try JSONDecoder().decode(Said.self, from: fetch("sso/ask?name=\(name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")", method: "POST", timeout: 30)).sas ?? ""
+    }
+
     func signedIn() throws -> [SignedIn] {
         struct Listed: Decodable { let asks: [SignedIn] }
         return try JSONDecoder().decode(Listed.self, from: fetch("sso/asks")).asks
