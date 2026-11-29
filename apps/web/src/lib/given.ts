@@ -1,6 +1,7 @@
 import type { GivenTask } from "@invincible/core";
 import type { Agent, TeamSnapshot, TeamTask } from "@invincible/core/team";
 import { factsOfRecord, verdictOf, workedFor } from "./steps.ts";
+import { firstSentence } from "./result.ts";
 import { taskEnd } from "./task-card.ts";
 
 /*
@@ -49,21 +50,6 @@ export function givenToTurns(turns: readonly { id: number; role: "user" | "assis
     placed.set(before.id, [...(placed.get(before.id) ?? []), one.task]);
   }
   return placed;
-}
-
-/** A line of what an agent said, plainly: its first sentence, without Markdown's marks. */
-function firstSentence(said: string): string {
-  const plain = said
-    .split("\n")
-    .map((line) => line.trim())
-    .find(Boolean)!
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, "$1$2")
-    .replace(/(^|\W)[*_]([^*_]+)[*_](?=\W|$)/g, "$1$2")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/^#+\s+|^[-*]\s+/, "");
-  const end = /[.!?](?=\s|$)/.exec(plain);
-  return end ? plain.slice(0, end.index + 1) : plain;
 }
 
 const IN_HAND: Partial<Record<TeamTask["status"], { end: string; tone: GivenRow["tone"] }>> = {

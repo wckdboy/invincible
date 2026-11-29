@@ -42467,6 +42467,158 @@
       }
     ]
   },
+  "results": [
+    {
+      "said": "Polykrom now opens your previous workspace. If the file has moved, it starts with an empty canvas. All 18 tests passed.",
+      "result": {
+        "headline": "Polykrom now opens your previous workspace.",
+        "detail": "If the file has moved, it starts with an empty canvas.",
+        "rest": "All 18 tests passed."
+      },
+      "first": "Polykrom now opens your previous workspace.",
+      "plain": "Polykrom now opens your previous workspace. If the file has moved, it starts with an empty canvas. All 18 tests passed."
+    },
+    {
+      "said": "The importer reads ISO 8601 dates and the old day-first form; four new tests cover both, and the gate passes.",
+      "result": {
+        "headline": "The importer reads ISO 8601 dates and the old day-first form; four new tests cover both, and the gate passes.",
+        "detail": null,
+        "rest": null
+      },
+      "first": "The importer reads ISO 8601 dates and the old day-first form; four new tests cover both, and the gate passes.",
+      "plain": "The importer reads ISO 8601 dates and the old day-first form; four new tests cover both, and the gate passes."
+    },
+    {
+      "said": "The gate needs a Postgres: `bun test db/` exits 1. Nothing in the **workspace** can start one.\n\n- bring the database up first\n- then run it again",
+      "result": {
+        "headline": "The gate needs a Postgres: bun test db/ exits 1.",
+        "detail": "Nothing in the workspace can start one.",
+        "rest": "- bring the database up first\n- then run it again"
+      },
+      "first": "The gate needs a Postgres: bun test db/ exits 1.",
+      "plain": "The gate needs a Postgres: bun test db/ exits 1. Nothing in the workspace can start one. - bring the database up first - then run it again"
+    },
+    {
+      "said": "It reads e.g. 2026-11-29 and v1.2 dates from importer.ts now. Then it writes them back.",
+      "result": {
+        "headline": "It reads e.g. 2026-11-29 and v1.2 dates from importer.ts now.",
+        "detail": "Then it writes them back.",
+        "rest": null
+      },
+      "first": "It reads e.g. 2026-11-29 and v1.2 dates from importer.ts now.",
+      "plain": "It reads e.g. 2026-11-29 and v1.2 dates from importer.ts now. Then it writes them back."
+    },
+    {
+      "said": "Done! It ships.",
+      "result": {
+        "headline": "Done!",
+        "detail": "It ships.",
+        "rest": null
+      },
+      "first": "Done!",
+      "plain": "Done! It ships."
+    },
+    {
+      "said": "“Quoted,” it said. (Then a bracket.) [A link](https://example.com/x) and _emphasis_ and *more*.",
+      "result": {
+        "headline": "“Quoted,” it said.",
+        "detail": "(Then a bracket.)",
+        "rest": "[A link](https://example.com/x) and _emphasis_ and *more*."
+      },
+      "first": "“Quoted,” it said.",
+      "plain": "“Quoted,” it said. (Then a bracket.) A link and emphasis and more."
+    },
+    {
+      "said": "First line\nwraps here. Second sentence.\nThird.",
+      "result": {
+        "headline": "First line wraps here.",
+        "detail": "Second sentence.",
+        "rest": "Third."
+      },
+      "first": "First line wraps here.",
+      "plain": "First line wraps here. Second sentence. Third."
+    },
+    {
+      "said": "It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that every date reads.",
+      "result": {
+        "headline": null,
+        "detail": null,
+        "rest": "It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that every date reads."
+      },
+      "first": "It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that every date reads.",
+      "plain": "It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that It changed the importer so that every date reads."
+    },
+    {
+      "said": "Short. A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, ending here.",
+      "result": {
+        "headline": "Short.",
+        "detail": null,
+        "rest": "A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, ending here."
+      },
+      "first": "Short.",
+      "plain": "Short. A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, A detail far too long for one line, ending here."
+    },
+    {
+      "said": "## Summary\nIt works.",
+      "result": {
+        "headline": null,
+        "detail": null,
+        "rest": "## Summary\nIt works."
+      },
+      "first": "## Summary It works.",
+      "plain": "## Summary It works."
+    },
+    {
+      "said": "- one\n- two",
+      "result": {
+        "headline": null,
+        "detail": null,
+        "rest": "- one\n- two"
+      },
+      "first": "- one - two",
+      "plain": "- one - two"
+    },
+    {
+      "said": "```sh\nbun test\n```",
+      "result": {
+        "headline": null,
+        "detail": null,
+        "rest": "```sh\nbun test\n```"
+      },
+      "first": "sh bun test",
+      "plain": "sh bun test"
+    },
+    {
+      "said": "> quoted first",
+      "result": {
+        "headline": null,
+        "detail": null,
+        "rest": "> quoted first"
+      },
+      "first": "> quoted first",
+      "plain": "> quoted first"
+    },
+    {
+      "said": "",
+      "result": {
+        "headline": null,
+        "detail": null,
+        "rest": null
+      },
+      "first": "",
+      "plain": ""
+    },
+    {
+      "said": "  \n ",
+      "result": {
+        "headline": null,
+        "detail": null,
+        "rest": null
+      },
+      "first": "",
+      "plain": ""
+    }
+  ],
   "loops": {
     "tasks": [
       {

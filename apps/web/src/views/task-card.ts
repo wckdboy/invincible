@@ -1,3 +1,4 @@
+import { resultOf } from "../lib/result.ts";
 import type { TeamCheckpoint, TeamTask } from "@invincible/core/team";
 import { type Api, isAbort } from "../api.ts";
 import type { Ctx } from "../context.ts";
@@ -142,7 +143,8 @@ export function taskCard(ctx: Ctx, task: TeamTask, o: CardOptions): HTMLElement 
     // One line kept from the start, so the card doesn't grow as its latest line comes and lengthens (showLatest).
     task.status === "running" ? h("p", { class: "task-latest" }, latestLine(task)) : null,
     why ? h("p", { class: "task-why" }, why) : null,
-    said ? h("p", { class: "task-said" }, said) : null,
+    // What it said, as its result: its first sentence and a line of detail (lib/result.ts); the rest is in its thread.
+    said ? ((result) => (result.headline ? h("div", { class: "task-result" }, h("p", { class: "task-result-head" }, result.headline), result.detail ? h("p", { class: "task-result-detail" }, result.detail) : null) : h("p", { class: "task-said" }, said)))(resultOf(said)) : null,
     // What it changed in its repository, kept to read and to ship (a pull request from Artifacts, on your word).
     kept
       ? h(

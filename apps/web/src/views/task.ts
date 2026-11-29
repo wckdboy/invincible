@@ -12,6 +12,7 @@ import { orbMoodOfState } from "../lib/orb-motion.ts";
 import { agentOfCaller } from "../lib/roster.ts";
 import { costWords, factsOfProof, factsOfRecord, type GateRow, judgedWith, liveStep, type Proof, proofOf, saidBesideProof, type StepGroup, stepGroups, summaryWords, verdictOf, workedLine, workSummary } from "../lib/steps.ts";
 import { proofSummary } from "../lib/proof.ts";
+import { resultOf } from "../lib/result.ts";
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../lib/steer.ts";
 import { handedFrom, sensitiveLine, shippedLine, steppedLine, taskActions, taskEnd } from "../lib/task-card.ts";
 import { shipOffered } from "../lib/ship.ts";
@@ -810,7 +811,9 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
           ? h("div", { class: "thread-ask" }, button("Stop it", { variant: "ghost", size: "sm", icon: "stop", onClick: () => void controlTeam(ctx, { task: task.id, action: "stop" }) }))
           : null,
         // What the agent said of it: its own words, never the proof.
-        said ? h("section", { class: "thread-said", "aria-label": `What ${n.name} said` }, h("div", { class: "thread-said-by" }, agentFace({ id: task.assignee, profile: n.agent?.avatar, size: 16 }), h("strong", {}, n.name), h("span", { class: "subtle" }, " said")), h("div", { class: "md" }, renderMarkdown(said))) : null,
+        // It ends on a headline (lib/result.ts): its first sentence, a line of detail, the rest under More; its one
+        // action is its proof's, right under it.
+        said ? saidView(n, said) : null,
         proofCard(n, proof),
         // What you or your agent said that its run never took: it ended first.
         ((never) => (never ? h("div", { class: "thread-ask" }, callout("quiet", never.lines.map((line) => h("p", { class: "pre-wrap" }, line)), { title: never.title, icon: "arrow-up" })) : null))(neverReached(task)),
@@ -829,6 +832,22 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     );
     if (nearEnd && running) scroller.scrollTop = scroller.scrollHeight;
     drawLive(n);
+  }
+
+  /** What the agent said of its work, as its result: its first sentence a headline, its second a line of detail, the
+   * rest a tap away (More); as it said it where it opens with no sentence to lead with. */
+  function saidView(n: Now, said: string): HTMLElement {
+    const result = resultOf(said);
+    const by = h("div", { class: "thread-said-by" }, agentFace({ id: n.task.assignee, profile: n.agent?.avatar, size: 16 }), h("strong", {}, n.name), h("span", { class: "subtle" }, " said"));
+    if (!result.headline) return h("section", { class: "thread-said", "aria-label": `What ${n.name} said` }, by, h("div", { class: "md" }, renderMarkdown(said)));
+    return h(
+      "section",
+      { class: "thread-said", "aria-label": `What ${n.name} said` },
+      by,
+      h("p", { class: "result-head" }, result.headline),
+      result.detail ? h("p", { class: "result-detail" }, result.detail) : null,
+      result.rest ? h("details", { class: "result-more" }, h("summary", { "data-key": `more:${n.task.id}` }, h("span", {}, "More"), icon("chevron-right", { size: 14, class: "chev" })), h("div", { class: "md" }, renderMarkdown(result.rest))) : null,
+    );
   }
 
   /** The one live line while it works: what it runs now, and since when; Stop. */

@@ -54,6 +54,7 @@ import { applyEvent, ASIDE_ANSWERING, ASIDE_FAILED, ASIDE_NOTHING_YET, asideNote
 import { chatStateWords } from "../../../packages/core/src/turns.ts";
 import { atAGlance, attended, byAttention, doingNow, failedGate, inboxBeyond, inProject, NEW_FOR_MS, projectBadge, projectKey, seenOnOpen, shortSpan, spentSince, type Attended } from "../../web/src/lib/work.ts";
 import { proofSummary, type ProofSummaryTask } from "../../web/src/lib/proof.ts";
+import { firstSentence, plainLine, resultOf } from "../../web/src/lib/result.ts";
 import { GIVEN_SKEW_MS, givenHead, givenRows, givenToTurns, type GivenTeam } from "../../web/src/lib/given.ts";
 import { commandKind, costWords, factsOfRecord, gateRows, judgedWith, liveStep, proofOf, reviewOf, sameModelReview, stepGroups, steersOf, summaryWords, verdictOf, workedFor, workSummary, proofLine } from "../../web/src/lib/steps.ts";
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../../web/src/lib/steer.ts";
@@ -2193,6 +2194,27 @@ const given = {
   }),
 };
 
+// ---- what an agent said of its work, as its result (lib/result.ts): its first sentence a headline, its second a line of
+// detail, the rest (as said, Markdown) a tap away; left as said where it opens with no sentence to lead with -----------
+const resultCases = [
+  "Polykrom now opens your previous workspace. If the file has moved, it starts with an empty canvas. All 18 tests passed.",
+  "The importer reads ISO 8601 dates and the old day-first form; four new tests cover both, and the gate passes.",
+  "The gate needs a Postgres: `bun test db/` exits 1. Nothing in the **workspace** can start one.\n\n- bring the database up first\n- then run it again",
+  "It reads e.g. 2026-11-29 and v1.2 dates from importer.ts now. Then it writes them back.",
+  "Done! It ships.",
+  "“Quoted,” it said. (Then a bracket.) [A link](https://example.com/x) and _emphasis_ and *more*.",
+  "First line\nwraps here. Second sentence.\nThird.",
+  `${"It changed the importer so that ".repeat(6)}every date reads.`,
+  `Short. ${"A detail far too long for one line, ".repeat(8)}ending here.`,
+  "## Summary\nIt works.",
+  "- one\n- two",
+  "```sh\nbun test\n```",
+  "> quoted first",
+  "",
+  "  \n ",
+];
+const results = resultCases.map((said) => ({ said, result: resultOf(said), first: firstSentence(said), plain: plainLine(said) }));
+
 // ---- a loop's task and what wakes it, in words (lib/loops.ts, lib/wakes.ts): a loop it drafted, in Needs you --------
 const loops = {
   tasks: [
@@ -2349,6 +2371,7 @@ const vectors = {
   glass,
   proofSummaries,
   given,
+  results,
   loops,
   seats,
   computer,

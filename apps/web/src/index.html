@@ -1478,6 +1478,16 @@
       .thread-said-by { display: flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--text-2); }
       .thread-said-by > strong { color: var(--text); font-weight: 600; }
       .thread-said > .md { font-size: var(--fs-14); line-height: 1.6; }
+      /* Its result (lib/result.ts; DESIGN.md, the result headline): its first sentence as a headline, a line of detail
+         under it, the rest a tap away. */
+      .result-head { margin: 2px 0 0; color: var(--text); font-size: var(--fs-18); font-weight: 650; line-height: 1.35; letter-spacing: -0.012em; text-wrap: pretty; }
+      .result-detail { margin: 0; color: var(--text-2); font-size: var(--fs-14); line-height: 1.55; text-wrap: pretty; }
+      .result-more > summary { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; color: var(--text-3); font-size: var(--fs-13); list-style: none; cursor: pointer; }
+      .result-more > summary::-webkit-details-marker { display: none; }
+      .result-more > summary .chev { transition: transform var(--d-1) var(--ease-out); }
+      .result-more[open] > summary .chev { transform: rotate(90deg); }
+      .result-more > .md { font-size: var(--fs-14); line-height: 1.6; }
+      @media (pointer: coarse) { .result-more > summary { min-height: 44px; } }
       /* What proves it, apart from the agent's words: its own ground and edge in its verdict's colour. */
       .proof { --verdict: var(--ok); display: flex; flex-direction: column; margin-top: var(--sp-1); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
       .proof[data-verdict="failed"] { --verdict: var(--failed); }
@@ -1823,6 +1833,10 @@
          lengthening fills it and ends in an ellipsis, it doesn't grow the card. */
       .task-latest { height: 1.5em; color: var(--text-2); font: var(--fs-12)/1.5 var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .task-why { color: var(--text-2); font-size: var(--fs-13); line-height: 1.5; overflow-wrap: anywhere; }
+      /* What it said, as its result (lib/result.ts): its first sentence, then a line of detail; the rest is in its thread. */
+      .task-result { display: flex; flex-direction: column; gap: 2px; }
+      .task-result-head { margin: 0; color: var(--text); font-size: var(--fs-13); font-weight: 550; line-height: 1.45; overflow-wrap: anywhere; }
+      .task-result-detail { margin: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--text-2); font-size: var(--fs-13); line-height: 1.5; overflow-wrap: anywhere; }
       .task-said { color: var(--text-2); font-size: var(--fs-13); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
       .task-kept { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--fs-12); color: var(--text-2); }
       .task-kept a { color: var(--accent); }
