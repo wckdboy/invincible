@@ -70,7 +70,9 @@ export async function forgetThisBrowser(): Promise<void> {
 export function openSettingsSheet(ctx: Ctx, group?: SettingsGroup): void {
   const scope = new Scope();
   const body = h("div", { class: "settings-sheet" });
-  openSheet({ title: "Settings", body, size: "wide", onClose: () => scope.dispose() });
+  // (Its full height from its first frame: a group that grows as its answer comes, or another group opened, scrolls in it
+  // and never moves it. Sized to what it held, it centred itself anew: 820 on a tablet with /api/notify held 1.5 s.)
+  openSheet({ title: "Settings", body, size: "wide", fill: true, onClose: () => scope.dispose() });
   settingsView(body, ctx, { scope, opts: { intent: "sheet", ...(group ? { group } : {}) } });
 }
 
