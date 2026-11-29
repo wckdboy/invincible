@@ -83,6 +83,15 @@ describe("the git read gateway", () => {
     expect(seen).toEqual([]);
   });
 
+  test("the node asks github.com what it says itself, never what a sandbox appends (F4)", async () => {
+    const { call, seen } = setup();
+    expect((await call(`${REFS}&service=git-receive-pack`)).status).toBe(400);
+    expect((await call("/git/github-amiriteorg/amiriteorg/invincible.git/git-upload-pack?x=1", { method: "POST", body: "0000" })).status).toBe(400);
+    expect(seen).toEqual([]);
+    expect((await call(REFS)).status).toBe(200);
+    expect(seen.map((s) => new URL(s.url).search)).toEqual(["?service=git-upload-pack"]);
+  });
+
   test("pushing is refused, whatever the path says", async () => {
     const { call, seen } = setup();
     expect((await call("/git/github-amiriteorg/amiriteorg/invincible.git/info/refs?service=git-receive-pack")).status).toBe(403);
@@ -196,6 +205,19 @@ describe("the git read gateway, for your accounts' repositories", () => {
     // Through the gateway: refused before anything reaches the forge.
     expect((await call(`${AT}/info/refs?service=git-upload-pack`, { token: open })).status).toBe(401);
     expect(seen).toEqual([]);
+  });
+
+  test("the node asks the forge what it says itself, never what a VM appends: another parameter is refused, nothing asked (F4)", async () => {
+    // (The security review of 29 November 2026, F4: the VM's query string went on to the forge with your token.)
+    const { call, seen } = accountSetup();
+    expect((await call(`${AT}/info/refs?service=git-upload-pack&service=git-receive-pack`)).status).toBe(400);
+    expect((await call(`${AT}/info/refs?service=git-upload-pack&anything=goes`)).status).toBe(400);
+    expect((await call(`${AT}/git-upload-pack?anything=goes&x=../../`, { method: "POST", body: "0000" })).status).toBe(400);
+    expect(seen).toEqual([]);
+    // (As git asks: the advertisement with its one service, the POST with nothing.)
+    expect((await call(`${AT}/info/refs?service=git-upload-pack`)).status).toBe(200);
+    expect((await call(`${AT}/git-upload-pack`, { method: "POST", body: "0000" })).status).toBe(200);
+    expect(seen.map((s) => new URL(s.url).search)).toEqual(["?service=git-upload-pack", ""]);
   });
 
   test("an account taken away has no repositories here", async () => {

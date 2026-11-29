@@ -42,6 +42,21 @@ export const gitScope = (connector: string, owner: string, repo: string) => `git
  */
 export const UPLOAD_PACK_BODY_MAX = 4 * 1024 * 1024;
 
+/**
+ * What a request may ask the forge, as git asks it: the advertisement (GET info/refs) with its one service,
+ * git-upload-pack, or the upload-pack itself (POST) with nothing. The node says the query it asks with itself, never the
+ * VM: any other parameter, or the same one again, is refused (the security review of 29 November 2026, F4).
+ */
+function askedOf(req: Request, url: URL, rest: string): { query: string; refused?: undefined } | { refused: Response } {
+  if (rest === "info/refs") {
+    if (req.method !== "GET" || url.search !== "?service=git-upload-pack") return { refused: text(400, "only git-upload-pack, and nothing else asked") };
+    return { query: "?service=git-upload-pack" };
+  }
+  if (req.method !== "POST") return { refused: text(405, "POST") };
+  if (url.search !== "") return { refused: text(400, "only git-upload-pack, and nothing else asked") };
+  return { query: "" };
+}
+
 /** A request's body, read as it comes up to `max` bytes, whether its length was said or it comes in chunks; null past it. */
 export const bodyWithin = (req: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null> => bytesWithin(req.body, req.headers.get("content-length"), max);
 
@@ -72,8 +87,8 @@ export async function handleGitGateway(req: Request, ctx: GitGatewayContext): Pr
   const match = url.pathname.match(PATH);
   if (!match) return text(404, "use /git/<connector>/<owner>/<repo>.git");
   const [, connector, owner, repo, rest] = match as unknown as [string, string, string, string, string];
-  if (rest === "info/refs" && (req.method !== "GET" || url.searchParams.get("service") !== "git-upload-pack")) return text(400, "only git-upload-pack");
-  if (rest === "git-upload-pack" && req.method !== "POST") return text(405, "POST");
+  const asks = askedOf(req, url, rest);
+  if (asks.refused) return asks.refused;
 
   const token = req.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
   const verdict = ctx.tokens.consume(token, gitScope(connector, owner, repo));
@@ -101,7 +116,7 @@ export async function handleGitGateway(req: Request, ctx: GitGatewayContext): Pr
   // (At most what git sends for one request, as through your accounts: past it, refused before anything reaches the host.)
   const body = req.method === "POST" ? await bodyWithin(req, UPLOAD_PACK_BODY_MAX) : undefined;
   if (body === null) return text(413, `a request to git-upload-pack is at most ${UPLOAD_PACK_BODY_MAX / 1024 / 1024} MB`);
-  const upstream = await (ctx.fetch ?? fetch)(`${host}/${owner}/${repo}.git/${rest}${url.search}`, {
+  const upstream = await (ctx.fetch ?? fetch)(`${host}/${owner}/${repo}.git/${rest}${asks.query}`, {
     method: req.method,
     headers,
     body,
@@ -120,8 +135,8 @@ export async function handleGitGateway(req: Request, ctx: GitGatewayContext): Pr
 async function accountGit(req: Request, url: URL, match: [string, string, string, string, string], ctx: GitGatewayContext): Promise<Response> {
   const [, id, owner, repo, rest] = match;
   if (dotted(owner) || dotted(repo)) return text(404, "use /git/@<account>/<owner>/<repo>.git");
-  if (rest === "info/refs" && (req.method !== "GET" || url.searchParams.get("service") !== "git-upload-pack")) return text(400, "only git-upload-pack");
-  if (rest === "git-upload-pack" && req.method !== "POST") return text(405, "POST");
+  const asks = askedOf(req, url, rest);
+  if (asks.refused) return asks.refused;
   const bearer = req.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
   const verdict = ctx.tokens.consume(bearer, accountGitScope(id, owner, repo));
   if (!verdict.ok) return text(401, verdict.reason);
@@ -144,7 +159,7 @@ async function accountGit(req: Request, url: URL, match: [string, string, string
   // (At most what git sends for one request: past it, refused before anything reaches the forge.)
   const body = req.method === "POST" ? await bodyWithin(req, UPLOAD_PACK_BODY_MAX) : undefined;
   if (body === null) return text(413, `a request to git-upload-pack is at most ${UPLOAD_PACK_BODY_MAX / 1024 / 1024} MB`);
-  const upstream = await (ctx.fetch ?? fetch)(`${account.url}/${owner}/${repo}.git/${rest}${url.search}`, {
+  const upstream = await (ctx.fetch ?? fetch)(`${account.url}/${owner}/${repo}.git/${rest}${asks.query}`, {
     method: req.method,
     headers,
     body,
