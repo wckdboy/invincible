@@ -42,7 +42,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -213,7 +212,8 @@ private fun Seat(id: String, profile: Json?, name: String, state: AgentState?, l
         Face(id, profile, 40.dp, state = AgentMark.state(state), description = null)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
-                Text(name, style = Type.rowTitle.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // (A list's row as the list that is home draws one: its name a title, as each room's below.)
+                Text(name, style = Type.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 role?.takeIf { it.isNotEmpty() }?.let { Text(it, style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
                 StateChip(state)
                 if (unread) Box(Modifier.clearAndSetSemantics { contentDescription = "new" }) { Dot(brand.done) }
@@ -241,10 +241,11 @@ private fun RoomSeat(row: RosterRow, onClick: () -> Unit) {
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
-                Text(row.name, style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // (A list's row as the list that is home draws one: its name a title, its line the body: one level a list.)
+                Text(row.name, style = Type.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (row.unread) Dot(brand.done)
             }
-            Text(row.line, style = MaterialTheme.typography.bodyMedium, color = if (row.needs) brand.needs else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(row.line, style = Type.body, color = if (row.needs) brand.needs else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

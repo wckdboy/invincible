@@ -119,8 +119,9 @@ private fun ConnectorRow(c: Connector, open: () -> Unit) = Column(Modifier.fillM
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
-            Text(c.label, style = MaterialTheme.typography.titleMediumEmphasized)
-            c.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2) }
+            // (A list's row as the list that is home draws one: its name a title, its line the body.)
+            Text(c.label, style = Type.title)
+            c.description?.let { Text(it, style = Type.body, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2) }
         }
         if (c.installed) Connectors.state(c.key, c.signIn)?.let { ToneBadge(it) }
     }
