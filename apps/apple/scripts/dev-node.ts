@@ -30,6 +30,8 @@ import { spawned } from "../../../bench/spawned.ts";
  * The app comes in through a front of the dev node's own (never a node's): every /api request it sends is counted, and
  * under /__dev/ it answers the UI tests (apps/apple/InvincibleUITests):
  *   GET  /__dev/invite             the invite link
+ *   GET  /__dev/lag?since=ms       its own event loop since then: { now, late: [{ at, ms }] (each tick over 1 s late),
+ *                                  minutes: [{ at, worst }], current } (lag.log in <dir> says the same, with times)
  *   GET  /__dev/requests?since=ms  the app's requests since then: { now, requests: [{ at, method, path, status, ms }],
  *                                  waiting: [{ at, method, path }] } (waiting: what a dead link holds at the front now)
  *   POST /__dev/blackhole?on=1|0   a dead link while on: nothing goes through either way, as a half-open connection
@@ -58,7 +60,7 @@ import { spawned } from "../../../bench/spawned.ts";
  * while a request waits. The node's home is made inside it too, so a run that is killed outright leaves its home there,
  * not in the system's temp folder.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as core from "../../../packages/core/src/index.ts";
@@ -560,6 +562,40 @@ if (heavy) {
   say(`heavy: ${more.length + agents.length} agents, ${given.length} more tasks, 4 long chats, 5 approvals (${Math.round((Date.now() - started) / 1000)} s)`);
 }
 
+// ---------- its own event loop: how late its ticks came ----------
+/**
+ * The dev node's own event loop, ticked each LAG_TICK_MS: each tick over LAG_TOLD_MS late, and each minute's worst, kept
+ * (GET /__dev/lag) and written to <dir>/lag.log with its time. The node beats each 1.5 s and the app renews its stream after
+ * 4.5 s with none, so a tick some 3 s late is a renewal at rest (CI 3822, 28 November 2026: three in a busy minute), and
+ * testRequestsAtRest says what this saw in its minute: a failure says whether the node itself went silent.
+ */
+const LAG_TICK_MS = 100;
+const LAG_TOLD_MS = 1000;
+const lagLate: { at: number; ms: number }[] = [];
+const lagMinutes: { at: number; worst: number }[] = [];
+let lagWorst = 0;
+{
+  const log = join(dir, "lag.log");
+  let last = performance.now();
+  let minute = Date.now();
+  setInterval(() => {
+    const now = performance.now();
+    const late = Math.round(now - last - LAG_TICK_MS);
+    last = now;
+    lagWorst = Math.max(lagWorst, late);
+    if (late > LAG_TOLD_MS) {
+      lagLate.push({ at: Date.now(), ms: late });
+      appendFileSync(log, `${new Date().toISOString()} a tick ${late} ms late\n`);
+    }
+    if (Date.now() - minute >= 60_000) {
+      lagMinutes.push({ at: Date.now(), worst: lagWorst });
+      appendFileSync(log, `${new Date().toISOString()} the minute's worst: ${lagWorst} ms\n`);
+      lagWorst = 0;
+      minute = Date.now();
+    }
+  }, LAG_TICK_MS);
+}
+
 // ---------- the app's way in: a front that counts, and can go silent ----------
 /** Every request the app sent through the front (its /api ones; the dev node's own go straight to the node). */
 const requests: { at: number; method: string; path: string; status: number; ms: number }[] = [];
@@ -596,6 +632,10 @@ const front = Bun.serve({
         const fresh = (await admin("createInvite", { kind: "client", origin: `http://127.0.0.1:${front.port}`, scopes: core.CLIENT_DEFAULT_SCOPES })) as { url: string; invite: string };
         appInvites.add(core.decodeInvite(fresh.invite).i);
         return new Response(fresh.url);
+      }
+      if (control === "lag") {
+        const since = Number(url.searchParams.get("since") ?? 0);
+        return Response.json({ now: Date.now(), late: lagLate.filter((t) => t.at >= since), minutes: lagMinutes.filter((m) => m.at >= since), current: lagWorst });
       }
       if (control === "requests") {
         const since = Number(url.searchParams.get("since") ?? 0);

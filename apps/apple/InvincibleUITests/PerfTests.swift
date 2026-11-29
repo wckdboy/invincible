@@ -97,9 +97,29 @@ final class PerfTests: XCTestCase {
         settle(60)
         let asked = try node.requests(since: since).requests
         let byPath = Self.byRoute(asked)
+        // Beside the count, what the dev node's own event loop did in that minute and the Mac's load: a stream renewed at
+        // rest is a beat missed for 4.5 s, a node gone silent or an app starved (CI 3822, 28 November 2026: three renewals
+        // in a busy minute), and a failure should say which.
+        let lag = (try? node.lag(since: since)).map(Self.lagWords) ?? "the dev node's lag couldn't be read"
+        let load = Self.hostLoad()
+        let context = "\(lag); the Mac's load \(String(format: "%.1f", load.average)) on \(load.cores) cores"
         report("requests-at-rest", ["perMinute": Double(asked.count)])
         print("PERF requests-at-rest by route: \(byPath.joined(separator: ", "))")
-        XCTAssertLessThanOrEqual(Double(asked.count), try budgets.requestsAtRestPerMinute, "At rest the app asked the node \(asked.count) times in a minute: \(byPath)")
+        print("PERF requests-at-rest beside it: \(context)")
+        XCTAssertLessThanOrEqual(Double(asked.count), try budgets.requestsAtRestPerMinute, "At rest the app asked the node \(asked.count) times in a minute: \(byPath); \(context)")
+    }
+
+    /// What the dev node's own event loop did in a minute, in a line: its ticks over 1 s late (the first five, each with its
+    /// time, UTC) and its worst. A tick some 3 s late is a beat missed for 4.5 s: a renewal.
+    static func lagWords(_ lag: DevNode.Lag) -> String {
+        let worst = Int(([lag.current] + lag.minutes.map(\.worst) + lag.late.map(\.ms)).max() ?? 0)
+        guard !lag.late.isEmpty else { return "the dev node's event loop: no tick over 1 s late, its worst \(worst) ms" }
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.timeZone = TimeZone(identifier: "UTC")
+        clock.dateFormat = "HH:mm:ss'Z'"
+        let shown = lag.late.prefix(5).map { "\(Int($0.ms)) ms at \(clock.string(from: Date(timeIntervalSince1970: $0.at / 1000)))" }.joined(separator: ", ")
+        return "the dev node's event loop: \(lag.late.count) \(lag.late.count == 1 ? "tick" : "ticks") over 1 s late (\(shown)\(lag.late.count > 5 ? ", …" : "")), its worst \(worst) ms"
     }
 
     /// A minute at rest with a stall in it, as a busy Mac or a busy node makes one (26 November 2026: CI's Mac at a load

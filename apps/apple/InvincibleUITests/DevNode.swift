@@ -85,6 +85,19 @@ struct DevNode {
     /// The dev node's clock, ms.
     func now() throws -> Double { try requests(since: 4e15).now }
 
+    /// The dev node's own event loop since `since` (its clock, ms): each tick over 1 s late, each minute's worst, and the
+    /// worst of the minute it is in now (GET /__dev/lag).
+    struct Lag: Decodable {
+        struct Late: Decodable { let at: Double; let ms: Double }
+        struct Minute: Decodable { let at: Double; let worst: Double }
+        let now: Double
+        let late: [Late]
+        let minutes: [Minute]
+        let current: Double
+    }
+
+    func lag(since: Double) throws -> Lag { try JSONDecoder().decode(Lag.self, from: fetch("lag?since=\(Int(since))")) }
+
     /// A dead link while on: nothing goes through either way. Returns when it began or ended (the dev node's clock, ms).
     @discardableResult func blackhole(_ on: Bool) throws -> Double {
         struct Said: Decodable { let at: Double }
