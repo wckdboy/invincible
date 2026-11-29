@@ -59,16 +59,20 @@ import kotlin.math.sqrt
 /*
  * An agent's glass, drawn (core/Glass.kt's numbers, core's): its shape in its ramp, as one picture made once for each
  * shape, ramp, size and page and kept (with its blur from 40 dp); its glow beside it, a pool of its light behind it on a
- * dark page and a tinted shadow under it on a light one; and its state's dot, cut out of whatever it sits on. Only working
- * moves, and only on its agent's own page: its light breathes, by opacity, 15 times a second, while the phone's animations
- * are on and the app is in front (Compose's frame clock stops with the activity). The glow is drawn once, in a layer of its
- * own, and a breath moves only that layer's opacity, which the render thread does with nothing drawn again (until 28
- * November 2026 every breath drew the whole mark again, an offscreen layer and all: a working agent's page cost about 3.3 s
- * of the processor a minute on an emulator). In rows it is still. Nothing it draws lays anything out beyond its own box.
+ * dark page and a tinted shadow under it on a light one; and its state's dot, cut out of whatever it sits on. It moves only
+ * where it is live (its agent's own page, and the list's rows), while the phone's animations are on: working breathes, its
+ * light by opacity, 15 times a second; waiting on you knocks three times, then rests (nudging). None of it moves off the
+ * screen: a row scrolled away, or the list under another page, leaves the composition, and Compose's frame clock stops
+ * with the activity. The glow is drawn once, in a layer of its own, and a breath moves only that layer's opacity: nothing
+ * is composed or recorded again (until 28 November 2026 every breath drew the whole mark again, an offscreen layer and
+ * all: a working agent's page cost about 3.3 s of the processor a minute on an emulator). Each breath is still a frame of
+ * the whole window: the list with one agent working drew 14 frames a second at rest and took 5 to 8 s of the processor a
+ * minute on an emulator, the Mac's load 11 to 16 (its UI thread about 2.6 ms a frame, its render thread 5.5); with every
+ * glass still, no frames and 0.04 to 1.1 s (29 November 2026). Nothing it draws lays anything out beyond its own box.
  */
 
 /** An agent's glass: its shape in its ramp, its glow, and its state's dot where its state is known (null: no dot);
- * [live] where it is the one in focus (its agent's own page), which alone breathes. Decorative beside its name; named
+ * [live] where it may move (its agent's own page, the list's rows). Decorative beside its name; named
  * ([description]) where it stands alone. [dot]: false where a phone's list or a chat's pill shows it (phone-gaps: the
  * face alone, its state in how it moves; the row's ink dot says what waits on you). */
 @Composable
@@ -106,7 +110,7 @@ fun GlassMark(glass: Glass, size: Dp, state: Glass.State? = null, description: S
     }
 }
 
-/** Whether a glass nudges: one that waits on you, where it is in focus ([live]), while the phone's animations are on. */
+/** Whether a glass nudges: one that waits on you, where it is live ([live]), while the phone's animations are on. */
 internal fun glassNudges(state: Glass.State?, live: Boolean, motion: Boolean): Boolean = live && motion && state == Glass.State.NEEDS
 
 /** A glass's knocks, as its agent's table arms them (Table.knocks): its agent, and how many were armed this session. */
@@ -145,7 +149,7 @@ private fun nudging(knock: Knock?, on: Boolean): State<Float> {
     return turn.asState()
 }
 
-/** Whether a glass breathes: a working agent's, on its own page ([live]), while the phone's animations are on. */
+/** Whether a glass breathes: a working agent's, where it is live ([live]), while the phone's animations are on. */
 internal fun glassBreathes(state: Glass.State?, live: Boolean, motion: Boolean): Boolean = live && motion && state == Glass.State.WORKING
 
 /** Your agent's mark, where a face goes: the app's I-beam, bare, in the page's ink, as the app's own mark is; or, where
