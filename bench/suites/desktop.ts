@@ -254,10 +254,12 @@ export const suite: Suite = {
       ctx.quality("desktop.cost.unstarted.extra-mb", Math.round(w.unstarted.qemuRssMb - w.workshopIdle.qemuRssMb), "MB", "lower", { resolution: 15, note: "a desktop-image VM with its desktop not started, over a workshop VM: QEMU's resident memory" });
       mb("desktop.cost.idle.mem-mb", w.idle.pssMb, "the desktop up, a form page, idle");
       ctx.quality("desktop.cost.idle.extra-mb", Math.round(w.idle.pssMb - w.workshopIdle.pssMb), "MB", "lower", { resolution: Math.max(15, (w.idle.pssMb - w.workshopIdle.pssMb) * 0.08), note: "the desktop up and idle, over a workshop VM idle (host memory)" });
-      ctx.quality("desktop.cost.idle.cpu-pct", sig(w.idle.cpuPct, 2), "% of a core", "lower", { resolution: Math.max(0.3, w.idle.cpuPct * 0.2), note: `the desktop up, a form page, idle: the VM's host CPU, the median of ${w.idleWindows} windows of 20 s (they read ${sig(w.idleCpu[0], 2)} to ${sig(w.idleCpu[1], 2)} % of a core)` });
-      cpu("desktop.cost.busy.cpu-pct", w.busy.cpuPct, "busy: a canvas animation");
+      // (Idle, busy and watched-busy: each the median of its windows, their spread in its note.)
+      const median = (id: string, value: number, spread: [number, number], note: string) => ctx.quality(id, sig(value, 2), "% of a core", "lower", { resolution: Math.max(0.3, value * 0.2), note: `${note}: the VM's host CPU, the median of ${w.windows} windows of 20 s (they read ${sig(spread[0], 2)} to ${sig(spread[1], 2)} % of a core)` });
+      median("desktop.cost.idle.cpu-pct", w.idle.cpuPct, w.spread.idle, "the desktop up, a form page, idle");
+      median("desktop.cost.busy.cpu-pct", w.busy.cpuPct, w.spread.busy, "busy: a canvas animation");
       mb("desktop.cost.busy.mem-mb", w.busy.pssMb, "busy: a canvas animation");
-      cpu("desktop.cost.watched-busy.cpu-pct", w.watchedBusy.cpuPct, "watched (a look every 2 s) while the agent scrolls every 2 s");
+      median("desktop.cost.watched-busy.cpu-pct", w.watchedBusy.cpuPct, w.spread.watchedBusy, "watched (a look every 2 s) while the agent scrolls every 2 s");
       cpu("desktop.cost.watched.cpu-pct", w.watched.cpuPct, "watched alone: the app's look every 2 s on a still text page");
       mb("desktop.cost.after-busy.mem-mb", w.afterBusy.pssMb, "idle again after being busy");
       ctx.quality("desktop.stream.still-kbit", Math.round(w.stillKbit), "kbit/s", "lower", { resolution: Math.max(20, w.stillKbit * 0.1), note: "what watching moves while the screen is still: the app's look every 2 s (apps/web/src/views/desktop.ts), base64" });

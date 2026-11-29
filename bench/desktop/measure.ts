@@ -516,17 +516,20 @@ export interface Costs {
   afterBusy: Cost;
   /** What the owner's watching moves while the screen is still (the app's look every 2 s), kbit/s. */
   stillKbit: number;
-  /** The idle desktop's windows (IDLE_WINDOWS of them): their CPU, lowest and highest, and how many. */
-  idleCpu: [number, number];
-  idleWindows: number;
+  /** The CPU of each state measured over WINDOWS windows, lowest and highest; and how many windows each took. */
+  spread: { idle: [number, number]; busy: [number, number]; watchedBusy: [number, number] };
+  windows: number;
 }
 
-/** How many windows an idle desktop's cost is the median of (29 November 2026: one window read one moment of it). */
-export const IDLE_WINDOWS = 5;
+/**
+ * How many windows the idle, busy and watched-busy costs are each the median of (29 November 2026: one window read
+ * one moment of each; the same code read 18 to 81 % of a core busy, and 0.3 to 3.2 idle).
+ */
+export const WINDOWS = 5;
 
 /** A state's cost from its windows: each measure's median, and the spread of their CPU. */
-export function idleOf(windows: readonly Cost[]): { cost: Cost; cpu: [number, number]; n: number } {
-  if (!windows.length) throw new Error("no window to read an idle desktop's cost from");
+export function stateOf(windows: readonly Cost[]): { cost: Cost; cpu: [number, number]; n: number } {
+  if (!windows.length) throw new Error("no window to read a desktop state's cost from");
   const cpu = windows.map((w) => w.cpuPct);
   return {
     cost: { cpuPct: median(cpu), pssMb: median(windows.map((w) => w.pssMb)), qemuRssMb: median(windows.map((w) => w.qemuRssMb)) },
@@ -567,17 +570,21 @@ export async function costs(b: Bench, seed: number, seconds: number): Promise<Co
     await vm.ready(seed);
     must(await vm.raw(["desktop", "open", PAGE("form.html")]), "open form.html");
     await Bun.sleep(3000);
-    // (Its median over IDLE_WINDOWS windows, each `seconds` long, beside their spread.)
-    const idleWindows: Cost[] = [];
-    for (let i = 0; i < IDLE_WINDOWS; i++) idleWindows.push(await window(id, seconds));
-    const idled = idleOf(idleWindows);
+    // (Idle, busy and watched-busy each the median over WINDOWS windows, each `seconds` long, beside their spread.)
+    const windowed = async (during?: (end: number) => Promise<void>) => {
+      const each: Cost[] = [];
+      for (let i = 0; i < WINDOWS; i++) each.push(await window(id, seconds, during));
+      return stateOf(each);
+    };
+    const idled = await windowed();
     const idle = idled.cost;
     must(await vm.raw(["desktop", "open", PAGE("anim.html")]), "open anim.html");
     await Bun.sleep(2000);
-    const busy = await window(id, seconds);
+    const busied = await windowed();
+    const busy = busied.cost;
     must(await vm.raw(["desktop", "open", PAGE("long.html")]), "open long.html");
     await vm.raw(["desktop", "move", "640", "450"]);
-    const watchedBusy = await window(id, seconds, async (end) => {
+    const watchedBusied = await windowed(async (end) => {
       let i = 0;
       await Promise.all([
         watch(vm, end),
@@ -592,6 +599,7 @@ export async function costs(b: Bench, seed: number, seconds: number): Promise<Co
         })(),
       ]);
     });
+    const watchedBusy = watchedBusied.cost;
     must(await vm.raw(["desktop", "open", PAGE("form.html")]), "open form.html");
     await Bun.sleep(2000);
     const sizes: number[] = [];
@@ -600,7 +608,7 @@ export async function costs(b: Bench, seed: number, seconds: number): Promise<Co
     await Bun.sleep(2000);
     const afterBusy = await window(id, seconds);
     const stillKbit = sizes.length ? (median(sizes) * 8) / 2 / 1000 : 0;
-    return { workshopIdle, unstarted, idle, busy, watchedBusy, watched, afterBusy, stillKbit, idleCpu: idled.cpu, idleWindows: idled.n };
+    return { workshopIdle, unstarted, idle, busy, watchedBusy, watched, afterBusy, stillKbit, spread: { idle: idled.cpu, busy: busied.cpu, watchedBusy: watchedBusied.cpu }, windows: WINDOWS };
   } finally {
     await vm.remove();
   }

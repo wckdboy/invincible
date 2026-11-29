@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { grownAt, guestMemory, idleOf, leftOver, type MemoryLine, paths, restartCycles } from "./measure.ts";
+import { grownAt, guestMemory, leftOver, type MemoryLine, paths, restartCycles, stateOf, WINDOWS } from "./measure.ts";
 import type { BenchVm, Ran } from "./vm.ts";
 
 /* What C1 step 10's numbers are read from, in the VM: its memory, what a stopped desktop left running, and when it grew. */
@@ -144,12 +144,15 @@ describe("the paths' numbers, the agent's and the owner's", () => {
   });
 });
 
-describe("an idle desktop's cost", () => {
+describe("a desktop state's cost: idle, busy, or watched while the agent scrolls", () => {
   test("is the median of its windows, each 20 s, beside their spread: one window read one moment of it (0.9 % on 26 November, 1.3 to 3.2 % today)", () => {
+    // (Idle first; busy and watched-busy the same way: on 29 November one window of busy read 18 to 81 % of a core,
+    // and of watched-busy 4.9 to 13.8, the same code each time.)
+    expect(WINDOWS).toBe(5);
     // (29 November 2026: six windows of an idle desktop, three on 416b774's code and three on main's, read 1.30 to 3.24 %
     // of a core; the suite had taken one.)
     const windows = [1.65, 2.1, 1.3, 1.45, 3.24].map((cpuPct, i) => ({ cpuPct, pssMb: 830 + i, qemuRssMb: 874 + i }));
-    expect(idleOf(windows)).toEqual({ cost: { cpuPct: 1.65, pssMb: 832, qemuRssMb: 876 }, cpu: [1.3, 3.24], n: 5 });
-    expect(() => idleOf([])).toThrow(/no window/);
+    expect(stateOf(windows)).toEqual({ cost: { cpuPct: 1.65, pssMb: 832, qemuRssMb: 876 }, cpu: [1.3, 3.24], n: 5 });
+    expect(() => stateOf([])).toThrow(/no window/);
   });
 });
