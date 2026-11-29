@@ -2529,6 +2529,9 @@ const connect = (() => {
     `invincible://connect?origin=${encodeURIComponent("https://keep.example.test")}&provider=okta`,
     `invincible://connect?origin=${encodeURIComponent("https://keep.example.test")}&origin=${encodeURIComponent("https://evil.example.test")}`,
     `invincible://pair?invite=${token}&origin=${encodeURIComponent("http://evil.example.test")}`,
+    // An emulator's alias for its host is a routable private address anywhere else: never loopback here.
+    "http://10.0.2.2:8443/",
+    `invincible://connect?origin=${encodeURIComponent("http://10.0.2.2:8443")}`,
     "https://evil.example.test\\@keep.example.test",
     "javascript:alert(1)",
     "data:text/html,hi",

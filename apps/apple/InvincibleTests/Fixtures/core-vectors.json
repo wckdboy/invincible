@@ -47037,6 +47037,14 @@
         "parsed": null
       },
       {
+        "raw": "http://10.0.2.2:8443/",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://connect?origin=http%3A%2F%2F10.0.2.2%3A8443",
+        "parsed": null
+      },
+      {
         "raw": "https://evil.example.test\\@keep.example.test",
         "parsed": null
       },

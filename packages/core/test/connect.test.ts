@@ -49,7 +49,19 @@ describe("PublicOrigin validation", () => {
     expect(PublicOrigin.parse("http://127.0.0.1:7778")).toBe("http://127.0.0.1:7778");
     expect(PublicOrigin.parse("http://localhost:8080/")).toBe("http://localhost:8080");
     expect(PublicOrigin.parse("http://[::1]:7778")).toBe("http://[::1]:7778");
-    expect(PublicOrigin.parse("http://10.0.2.2:7778")).toBe("http://10.0.2.2:7778");
+  });
+
+  test("an emulator's host alias (10.0.2.2) is a routable private address, never loopback here", () => {
+    // Android's emulator reaches its host at 10.0.2.2, but off an emulator it is any machine on a 10/8 network: plain
+    // http to it is refused by the shared parser and PublicOrigin alike (an emulator build allows it in its own code).
+    expect(PublicOrigin.safeParse("http://10.0.2.2:7778").success).toBe(false);
+    expect(PublicOrigin.safeParse("http://10.0.2.2").success).toBe(false);
+    expect(parseConnectLink("http://10.0.2.2:8443/")).toBeNull();
+    expect(parseConnectLink(`invincible://connect?origin=${encodeURIComponent("http://10.0.2.2:8443")}`)).toBeNull();
+    const token = encodeInvite(newInvite("https://node.example.test", FLEET, "client").invite);
+    expect(parseConnectLink(`invincible://pair?invite=${token}&origin=${encodeURIComponent("http://10.0.2.2:8443")}`)).toBeNull();
+    // https to it is an origin like any other.
+    expect(PublicOrigin.parse("https://10.0.2.2:8443")).toBe("https://10.0.2.2:8443");
   });
 
   test("rejects non-loopback http, userinfo, paths, queries, fragments, and backslashes", () => {

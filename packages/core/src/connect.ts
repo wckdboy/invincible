@@ -27,8 +27,12 @@ export const SSO_MAX_PENDING = 64; // max simultaneous in-memory pending flows
 export const SSO_START_DOMAIN = "invincible-sso-start/v1";
 export const SSO_FINISH_DOMAIN = "invincible-sso-finish/v1";
 
-/** Loopback / emulator hostnames where plain http:// is allowed for local testing. */
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]", "10.0.2.2"]);
+/**
+ * Loopback hostnames where plain http:// is allowed for local testing. Not an emulator's alias for its host (Android's
+ * 10.0.2.2): off an emulator that is a routable address on any 10/8 network, so only an emulator build's own code may
+ * allow it, never this shared parser or PublicOrigin.
+ */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
 export const ClientDeviceId = z
   .string()
@@ -76,7 +80,7 @@ function parseStrictOrigin(raw: string): string | null {
   }
 }
 
-/** Strict HTTPS origin (plain http allowed only for loopback/emulator local testing). */
+/** Strict HTTPS origin (plain http allowed only for loopback, for local testing). */
 export const PublicOrigin = z
   .string()
   .trim()
