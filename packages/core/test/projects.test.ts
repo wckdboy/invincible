@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyProjectInput, EMPTY_DEFINITION, EnvironmentId, ProjectInput, projectView, readProjectDefinition } from "../src/index.ts";
+import { applyProjectInput, chatWorktreeOf, EMPTY_DEFINITION, EnvironmentId, ProjectCheckoutInput, ProjectInput, projectView, readProjectDefinition } from "../src/index.ts";
 import fixtures from "./fixtures/projects.json";
 
 /*
@@ -35,6 +35,17 @@ describe("the view from the log: a project from before, and one written now", ()
     expect(projectView(local, fixtures.accounts as never)).toMatchObject({ mode: "local", modeChosen: true });
     const worktree = { ...fixtures.oldNoRepo.registers, defined: { definition: { mode: "worktree" }, at: T } };
     expect(projectView(worktree, fixtures.accounts as never)).toMatchObject({ mode: "worktree", modeChosen: true });
+  });
+});
+
+describe("a chat's own worktree (the lead's answer 7: a worktree a chat, from origin, where a project has a remote)", () => {
+  test("its folder and branch are the project's and the chat's alone: every node names them the same, no case two chats share", () => {
+    const chat = "cv_AbCdEfGhIjKlMnOpQrStUv";
+    expect(chatWorktreeOf("invincible", chat)).toEqual({ path: "/work/worktrees/invincible/abcdefghijkl", branch: "invincible/abcdefghijkl" });
+    // (Lowercased, so a disk that ignores case can't put two chats in one folder; its dashes and underscores left out.)
+    expect(chatWorktreeOf("invincible", "cv_a-b_CdEfGhIjKlMnOpQrSt")).toEqual({ path: "/work/worktrees/invincible/abcdefghijkl", branch: "invincible/abcdefghijkl" });
+    expect(ProjectCheckoutInput.safeParse({ id: "invincible", chat }).success).toBe(true);
+    expect(ProjectCheckoutInput.safeParse({ id: "invincible", chat: "not-a-chat" }).success).toBe(false);
   });
 });
 

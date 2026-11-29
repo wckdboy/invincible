@@ -35,6 +35,7 @@ describe("your chats, as the node writes them (the stream's `turns`)", () => {
       ["keepStory", () => chats.keepStory(chat.id, "They planned the shed.", answer)],
       ["setWaits", () => chats.setWaits(chat.id, { actions: ["a_1"], secrets: [], question: false })],
       ["update", () => chats.update(chat.id, { pinned: true })],
+      ["setWorktree", () => chats.setWorktree(chat.id, { environment: `vm:n_${"u".repeat(43)}:0123456789`, path: "/work/worktrees/garden/abcdefghijkl", branch: "invincible/abcdefghijkl", base: "origin/main", at: now })],
       ["lookAdd", () => (look = chats.lookAdd({ conversation: chat.id, at: now + 60_000, note: "Look again", zone: "Europe/London", by, held: null }).id)],
       ["lookEnd", () => chats.lookEnd(look, "done", null)],
       ["handoff", () => chats.handoff(chat.id, "task-1", { by, zone: "Europe/London" })],

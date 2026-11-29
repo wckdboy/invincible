@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BranchName } from "@invincible/core";
-import { actionDone, BRANCH_SCRIPT, CLONE_INTO_SCRIPT, CLONE_SCRIPT, COMMIT_SCRIPT, GIT_SCRIPT, gitView } from "../src/project-git.ts";
+import { actionDone, BRANCH_SCRIPT, CLONE_INTO_SCRIPT, CLONE_SCRIPT, COMMIT_SCRIPT, GIT_SCRIPT, gitView, WORKTREE_SCRIPT, worktreeDone } from "../src/project-git.ts";
 import { LookError } from "../src/workspace-look.ts";
 
 // Each script here runs as its computer runs it, Python 3 and git as processes of their own, so its time is the
@@ -417,5 +417,82 @@ describe("a project cloned on a lease, or at its own address", () => {
     expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "upstream", JSON.stringify([["upstream", "https://github.com/wckdboy/site.git"]]), source))).toEqual({ ok: true, said: "" });
     expect(await git(dest, "remote")).toBe("upstream");
     expect(await git(dest, "remote", "get-url", "upstream")).toBe("https://github.com/wckdboy/site.git");
+  });
+
+  /*
+   * A chat's own worktree (the lead's answer 7, 28 November 2026): a worktree a chat, from origin, where a project has a
+   * remote, so chats working at once never share a checkout. Fetched first (through the lease where an account of yours
+   * is on its forge), its branch begins at the remote's default branch as it is now, in a folder of its own; the project's
+   * checkout stays as it was.
+   */
+  describe("a chat's own worktree", () => {
+    /** The project's checkout, cloned through the lease from the stand-in gateway, and the bare repository it serves. */
+    async function checkedOut(): Promise<{ at: ReturnType<typeof gateway>; bare: string; dest: string }> {
+      const root = await served();
+      const at = gateway(root);
+      writeFileSync(join(home, ".invincible-repository.json"), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: `${at.url}/invincible.git` }));
+      const dest = join(folder(), "projects", "invincible");
+      expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "origin", REMOTES, "lease"))).toEqual({ ok: true, said: "" });
+      return { at, bare: join(root, "invincible.git"), dest };
+    }
+    /** A commit on the served repository's main after the clone: what a worktree from origin begins at, once fetched. */
+    async function pushedAfter(bare: string): Promise<string> {
+      const work = folder();
+      await git(work, "clone", "-q", bare, "w");
+      writeFileSync(join(work, "w", "later.ts"), "export const later = 1;\n");
+      await git(join(work, "w"), "add", "-A");
+      await git(join(work, "w"), "commit", "-q", "-m", "Later words");
+      await git(join(work, "w"), "push", "-q", "origin", "HEAD:main");
+      return git(join(work, "w"), "rev-parse", "HEAD");
+    }
+
+    test("through the lease: fetched first, its branch from origin's default as it is now, in a folder of its own; the checkout as it was", async () => {
+      const { at, bare, dest } = await checkedOut();
+      try {
+        const before = await git(dest, "rev-parse", "HEAD");
+        const later = await pushedAfter(bare);
+        writeFileSync(join(home, ".invincible-repository.json"), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: `${at.url}/invincible.git` }));
+        const path = join(folder(), "worktrees", "invincible", "abcdefghijkl");
+        const said = JSON.parse(await run(WORKTREE_SCRIPT, dest, path, "invincible/abcdefghijkl", "origin", "lease"));
+        expect(said).toEqual({ ok: true, said: "", base: "origin/main" });
+        expect(worktreeDone(JSON.stringify(said))).toEqual({ base: "origin/main" });
+        expect(existsSync(join(home, ".invincible-repository.json"))).toBe(false);
+        expect(await git(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("invincible/abcdefghijkl");
+        expect(await git(path, "rev-parse", "HEAD")).toBe(later);
+        expect(readFileSync(join(path, "later.ts"), "utf8")).toBe("export const later = 1;\n");
+        // The project's checkout stays where it was, on its own branch, its remote its own address.
+        expect([await git(dest, "rev-parse", "HEAD"), await git(dest, "rev-parse", "--abbrev-ref", "HEAD")]).toEqual([before, "main"]);
+        expect(await git(dest, "remote", "get-url", "origin")).toBe("https://forge.example/wckdboy/invincible.git");
+        expect(readFileSync(join(dest, ".git", "config"), "utf8")).not.toContain(TOKEN);
+        expect(at.asked.every((auth) => auth === `Bearer ${TOKEN}`)).toBe(true);
+        // Asked again: it is there, and nothing changes.
+        expect(JSON.parse(await run(WORKTREE_SCRIPT, dest, path, "invincible/abcdefghijkl", "origin", "remote"))).toEqual({ ok: true, said: "there already", base: null });
+      } finally {
+        at.stop();
+      }
+    });
+
+    test("a public one: fetched from its remote by its name, at its own address", async () => {
+      const source = await repository();
+      const dest = join(folder(), "projects", "site");
+      expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "upstream", JSON.stringify([["upstream", source]]), source))).toEqual({ ok: true, said: "" });
+      const path = join(folder(), "worktrees", "site", "abcdefghijkl");
+      expect(JSON.parse(await run(WORKTREE_SCRIPT, dest, path, "invincible/abcdefghijkl", "upstream", "remote"))).toEqual({ ok: true, said: "", base: "upstream/main" });
+      expect(await git(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("invincible/abcdefghijkl");
+    });
+
+    test("refused, saying why: no checkout yet, a folder that isn't this chat's, a filter its configuration names, no lease where it needs one", async () => {
+      const nowhere = join(folder(), "projects", "nothing");
+      expect(JSON.parse(await run(WORKTREE_SCRIPT, nowhere, join(folder(), "w"), "invincible/x", "origin", "remote"))).toEqual({ ok: false, said: "its checkout isn't there yet: clone it first" });
+      const source = await repository();
+      const dest = join(folder(), "projects", "site");
+      expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "origin", JSON.stringify([["origin", source]]), source))).toEqual({ ok: true, said: "" });
+      const taken = folder();
+      writeFileSync(join(taken, "x"), "x");
+      expect(JSON.parse(await run(WORKTREE_SCRIPT, dest, taken, "invincible/x", "origin", "remote"))).toEqual({ ok: false, said: "its folder is there already, and isn't this chat's worktree" });
+      expect(JSON.parse(await run(WORKTREE_SCRIPT, dest, join(folder(), "w"), "invincible/x", "origin", "lease"))).toEqual({ ok: false, said: "its lease on the repository isn't there: ask again" });
+      await git(dest, "config", "filter.lfs.smudge", "git-lfs smudge -- %f");
+      expect(JSON.parse(await run(WORKTREE_SCRIPT, dest, join(folder(), "w"), "invincible/x", "origin", "remote"))).toEqual({ ok: false, said: "its configuration names a filter (lfs): a worktree's files would be written without it" });
+    });
   });
 });

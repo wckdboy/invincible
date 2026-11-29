@@ -50,6 +50,8 @@ import {
   setOf,
   type EnvironmentView,
   projectCheckout,
+  chatWorktreeOf,
+  type ChatWorktree,
   repositoryOf,
   type StoredStep,
   SyncRequest,
@@ -173,7 +175,7 @@ import { writeFirst } from "./write-first.ts";
 import { type AnswerRecord, asideMessages, broughtBack, keepStep, type LiveTurn, TurnError, type TurnHub, type TurnSpec } from "./turns.ts";
 import { filesFor, UploadError, type Uploads, withAttachments } from "./uploads.ts";
 import { CHANGES_SCRIPT, changesView, fileView, filesView, KEPT_FROM_VIEW, LIST_SCRIPT, LookError, READ_SCRIPT } from "./workspace-look.ts";
-import { actionDone, BRANCH_SCRIPT, CLONE_INTO_SCRIPT, CLONE_SCRIPT, CLONE_TIMEOUT, COMMIT_SCRIPT, GIT_SCRIPT, GIT_TIMEOUT, gitView } from "./project-git.ts";
+import { actionDone, BRANCH_SCRIPT, CLONE_INTO_SCRIPT, CLONE_SCRIPT, CLONE_TIMEOUT, COMMIT_SCRIPT, GIT_SCRIPT, GIT_TIMEOUT, gitView, WORKTREE_SCRIPT, worktreeDone } from "./project-git.ts";
 import { FORGE_NAMES, ForgeError, GITHUB_WEB, repositoriesOf, tokenOrigin, whoAmI } from "./forge-accounts.ts";
 import { type GitHubTokens, GitHubSignIns, renewGitHub } from "./forge-sign-ins.ts";
 import { GatewaySpend } from "./gateway-spend.ts";
@@ -1284,8 +1286,11 @@ export function createApp(ctx: AppContext) {
     return project;
   }
 
-  /** A project's context for an answer: its name, repository, its checkout on its computer, your instructions, and what was remembered in it. */
-  function projectContext(project: ProjectView): string {
+  /**
+   * A project's context for an answer: its name, repository, its checkout on its computer (or this chat's own worktree,
+   * where its project gives each chat one), your instructions, and what was remembered in it.
+   */
+  function projectContext(project: ProjectView, worktree: ChatWorktree | null = null): string {
     const memories = ctx.store.memoriesTagged(`project:${project.id}`, 10);
     // Where its work happens, when it has a computer to keep it on: the Build view shows that folder's files, changes and branch.
     const computer = ctx.team?.store.computer() ?? null;
@@ -1294,7 +1299,9 @@ export function createApp(ctx: AppContext) {
     return [
       `You are working in the owner's project "${project.name}" (${project.id}). What you remember in this conversation is tagged with it.`,
       repo ? `Its repository: ${repo}` : null,
-      computer
+      computer && worktree
+        ? `This chat has a worktree of its own on your computer: ${worktree.path}, on its own branch ${worktree.branch}${worktree.base ? `, begun from ${worktree.base}` : ""}. Work there, never in the project's checkout (${projectCheckout(project.id)}), which its other chats and the owner share; leave your changes uncommitted until the owner asks you to commit, on this chat's branch.`
+        : computer
         ? `Its checkout on your computer is ${projectCheckout(project.id)}: work on it there (clone ${repo ? "its repository" : "or start it"} there first if the folder isn't there yet), on a branch of its own for each piece of work, and leave your changes uncommitted until the owner asks you to commit; they review them as they stand.`
         : null,
       project.instructions ? `The owner's instructions for this project (follow them unless they conflict with your policy):\n${project.instructions}` : null,
@@ -1783,11 +1790,15 @@ export function createApp(ctx: AppContext) {
     // with coding work, whose prompt stays the same text turn after turn so a provider can read it from its cache.
     const clockZone = zone ?? ctx.notify.zone();
     const clock = yours && !request.coding ? nowLine(Date.now(), clockZone) : null;
-    const known = yours ? [aboutYouContext(), project ? projectContext(project) : null, recallFor ? memoryContext(about ?? said(recallFor), !!request.coding) : null, clock].filter(Boolean).join("\n\n") || undefined : undefined;
+    // (Its project's part may be said again as the turn makes this chat's own worktree: knownWith.)
+    const aboutYou = yours ? aboutYouContext() : null;
+    const recalled = yours && recallFor ? memoryContext(about ?? said(recallFor), !!request.coding) : null;
+    const knownWith = (projectText: string | null): string | undefined => (yours ? [aboutYou, projectText, recalled, clock].filter(Boolean).join("\n\n") || undefined : undefined);
+    const known = knownWith(project ? projectContext(project, kept?.worktree ?? null) : null);
     // The archive's most relevant entries, fenced as data: with tools by default; runs ask for it at their start.
     const fromArchive = yours && (wantArchive ?? wantTools !== false) && asked.role === "user";
     // What it is about, for the archive and its skills: the question, or `about` when the last message holds more (a room's answer).
-    return { request, wantTools, kept, messages, asked, recallFor, project, known, fromArchive, attempt, run, topic: about ?? said(asked), story, upTo, zone: clockZone };
+    return { request, wantTools, kept, messages, asked, recallFor, project, known, knownWith, fromArchive, attempt, run, topic: about ?? said(asked), story, upTo, zone: clockZone };
   }
 
   /**
@@ -1851,7 +1862,8 @@ export function createApp(ctx: AppContext) {
    * instead of a request's, so nothing about it depends on a connection.
    */
   function turnSpec(ready: ReturnType<typeof prepareAnswer>, p: Principal, opts: { held?: LookHeld | null } = {}): TurnSpec {
-    const { request, messages, asked, project, known, fromArchive, kept, topic, zone } = ready;
+    const { request, messages, asked, project, fromArchive, kept, topic, zone } = ready;
+    let known = ready.known;
     const agent = primaryFor(p);
     const role = request.role ?? "planner";
     const waits: TurnSpec["waits"] = { actions: [], secrets: [] };
@@ -1874,6 +1886,32 @@ export function createApp(ctx: AppContext) {
         const shown: AnswerRecord = { content: "", model: null, steps: [], error: null };
         let leave: (() => void) | null = null;
         let answered: (() => void) | null = null;
+        // This chat's own worktree, where its project gives each chat one and it has none yet: made before it begins,
+        // its project cloned first where its checkout isn't there (the lead's answer 7). Tried once a chat while this node
+        // runs; one that can't be made says why, and the chat works in the project's checkout, as before.
+        if (kept && project && project.mode === "worktree" && project.identity && !kept.worktree && ctx.team?.store.computer() && !worktreesTried.has(kept.id)) {
+          worktreesTried.add(kept.id);
+          const id = `worktree-${kept.id}`;
+          const begun: ChatStreamEvent = { type: "tool", id, name: "worktree", title: "Its own worktree", input: `${chatWorktreeOf(project.id, kept.id).branch}, from ${project.identity.remote}'s default branch` };
+          keepStep(shown, begun);
+          yield begun;
+          let made: ChatWorktree | null = null;
+          let why = "";
+          try {
+            const computer = ctx.team.store.computer()!;
+            const checkedOut = project.checkouts.some((one) => one.environment === `vm:${computer.node}:${computer.id}`);
+            const owner = inProcess(teamOwner, signal);
+            if (!checkedOut) await owner.call("projectCheckout", { id: project.id });
+            await owner.call("projectCheckout", { id: project.id, chat: kept.id });
+            made = ctx.chats.summary(kept.id)?.worktree ?? null;
+          } catch (error) {
+            why = redact(String((error as Error).message ?? error)).replace(/^projectCheckout: /, "").slice(0, 300);
+          }
+          const ended: ChatStreamEvent = { type: "tool_result", id, name: "worktree", ok: made !== null, summary: made ? `${made.path}, on ${made.branch}` : `not made (${why || "no answer"}): it works in the project's checkout, on a branch of its own` };
+          keepStep(shown, ended);
+          yield ended;
+          if (made) known = ready.knownWith(projectContext(project, made));
+        }
         try {
           // Yours, with its tools: it never waits for a slot.
           leave = await ctx.governor.enterModel({ wait: false }, signal);
@@ -2460,6 +2498,8 @@ export function createApp(ctx: AppContext) {
   };
   const noVm = (id: string) => (id === TEAM_PRIMARY ? "Your agent has no computer yet: Computer in its chat makes one, or invincible agents provision primary" : `this agent has no VM yet: invincible agents provision ${id} makes one`);
   const vmProvisioning = new Map<string, Promise<SandboxView>>();
+  /** Chats whose own worktree a turn tried to make since this node started: tried once each (turnSpec). */
+  const worktreesTried = new Set<string>();
   /** The providers each agent's VM token covers now: those with a key when its current task began (prepareTeam). */
   const leased = new Map<string, readonly string[]>();
   /** What tools' calls through this node's gateway cost lately, by caller: an agent's task counts its VM's in its budget. */
@@ -4354,10 +4394,24 @@ export function createApp(ctx: AppContext) {
       const account = identity.owner ? (ctx.store.accounts().find((a) => a.host === identity.host) ?? null) : null;
       if (!account && !standing.url.startsWith("https://")) throw new HttpError(409, `its remote is reached over ssh, and no key of yours reaches it from a VM: add your account on ${identity.host}, or give it an https remote`);
       const dest = projectCheckout(project.id);
-      const clone = ["python3", "-I", "-c", CLONE_INTO_SCRIPT, dest, identity.remote, JSON.stringify(project.remotes.map((remote) => [remote.name, remote.url])), account ? "lease" : standing.url];
+      // A chat's own worktree, where one is asked (the lead's answer 7): your chat, in this project, which gives each chat
+      // one. Its folder and branch are the chat's and the project's alone, so the node its computer is on names them too.
+      let worktree: { path: string; branch: string } | null = null;
+      if (input.chat !== undefined) {
+        if (p.kind !== "node") {
+          const chat = ctx.chats.summary(input.chat);
+          if (!chat) throw new HttpError(404, "no such chat on this node");
+          if (chat.project !== project.id) throw new HttpError(409, "that chat isn't in this project");
+          if (project.mode !== "worktree") throw new HttpError(409, "this project's chats share its checkout (its mode is local): give it a worktree a chat first");
+        }
+        worktree = chatWorktreeOf(project.id, input.chat);
+      }
+      const clone = worktree
+        ? ["python3", "-I", "-c", WORKTREE_SCRIPT, dest, worktree.path, worktree.branch, identity.remote, account ? "lease" : "remote"]
+        : ["python3", "-I", "-c", CLONE_INTO_SCRIPT, dest, identity.remote, JSON.stringify(project.remotes.map((remote) => [remote.name, remote.url])), account ? "lease" : standing.url];
       return longRunning(looked(async () => {
         // The clone itself, on the node its computer is on: that node mints the lease, its gateway the one its VM reaches.
-        const cloned = await onNode<{ said: string }>(p, vm.node, routes.projectCheckout.path, { id: project.id, on: environment }, async () => {
+        const cloned = await onNode<{ said: string }>(p, vm.node, routes.projectCheckout.path, { id: project.id, on: environment, ...(input.chat !== undefined ? { chat: input.chat } : {}) }, async () => {
           const sandbox = ctx.sandbox!;
           const view = await sandbox.get(vm.id);
           outOfReach(view);
@@ -4370,6 +4424,13 @@ export function createApp(ctx: AppContext) {
         }, { sandbox: vm.id });
         // (Another node asked, for its agent's computer here: it reads what the clone said, records it, and answers you.)
         if (p.kind === "node") return cloned;
+        if (worktree) {
+          // Kept beside the chat, on this node, as chats are: where it is, its branch, what it began from.
+          const { base } = worktreeDone(cloned.said);
+          const was = ctx.chats.summary(input.chat!)?.worktree ?? null;
+          ctx.chats.setWorktree(input.chat!, { environment, path: worktree.path, branch: worktree.branch, base: base ?? was?.base ?? null, at: was?.at ?? Date.now() });
+          return gitView(await lookInWorkspace(TEAM_PRIMARY, GIT_SCRIPT, [worktree.path], req.signal, GIT_TIMEOUT), worktree.path);
+        }
         actionDone(cloned.said);
         // Recorded by the node you asked, a full one (the computer's may not be): every node then knows where it lives.
         ctx.store.emit(ctx.identity, "project.checkout", { id: project.id, environment, path: dest });

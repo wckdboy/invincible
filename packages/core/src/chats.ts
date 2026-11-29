@@ -289,7 +289,33 @@ export const ProjectCommitInput = z.strictObject({ id: ProjectId, message: z.str
  * git gateway on a lease where an account of yours is on its forge, else at its own address; its remotes then as you set
  * them; the clone recorded as a checkout. On your agent's computer in this build (`on` left out, or its id).
  */
-export const ProjectCheckoutInput = z.strictObject({ id: ProjectId, on: EnvironmentId.optional() });
+export const ProjectCheckoutInput = z.strictObject({
+  id: ProjectId,
+  on: EnvironmentId.optional(),
+  /**
+   * A chat's own worktree instead (the lead's answer 7, 28 November 2026: a worktree a chat, from origin, where a project
+   * has a remote): its branch from the standing remote's default branch, fetched first, in a folder of its own beside the
+   * project's checkout, which must be there. Its folder and branch are the chat's and the project's alone (chatWorktreeOf).
+   */
+  chat: ConversationId.optional(),
+});
+
+/** Where a chat's own worktree is and its branch: named by its project and the chat alone, the same on every node. */
+export function chatWorktreeOf(project: string, chat: string): { path: string; branch: string } {
+  // (Lowercased, and only its letters and digits: a disk that ignores case never puts two chats in one folder.)
+  const tag = chat.slice(3).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12);
+  return { path: `/work/worktrees/${project}/${tag}`, branch: `invincible/${tag}` };
+}
+
+/** A chat's own worktree, as its node keeps it: where (its environment and folder), its branch, and what it began from. */
+export interface ChatWorktree {
+  environment: string;
+  path: string;
+  branch: string;
+  /** The remote branch it began from (origin/main), as the fetch before it left it. */
+  base: string | null;
+  at: number;
+}
 
 /** A project's checkout as git has it (`POST /api/projects/git`). */
 export interface ProjectGitView {
@@ -429,6 +455,8 @@ export interface ConversationSummary {
   /** An answer of its ended in it since you last read it, on any device (email's unread). An answer that ended while a
    * device was watching it was read there. Absent from an older node. */
   unread?: boolean;
+  /** Its own worktree, where its project gives each chat one (null: none yet, or it works in the project's checkout). Absent from an older node. */
+  worktree?: ChatWorktree | null;
 }
 
 /** A chat with an answer you haven't read yet, as `GET /api/turns` lists them (the newest answer first). */

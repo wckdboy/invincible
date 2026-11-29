@@ -147,6 +147,70 @@ for name,url in remotes:
         print(json.dumps({"ok":False,"said":(r.stderr or r.stdout).decode(errors='replace')[-600:]}));sys.exit(0)
 print(json.dumps({"ok":True,"said":""}))`;
 
+/**
+ * `python3 -I -c WORKTREE <checkout> <path> <branch> <standing> <source>`: a chat's own worktree (the lead's answer 7,
+ * 28 November 2026: a worktree a chat, from origin, where a project has a remote, so chats working at once never share
+ * a checkout). Fetched first, from the remote that stands for the project: through the git gateway on the lease the node
+ * wrote (`source` is `lease`: read and removed first, its header in git's environment, HTTP or HTTPS alone), or at the
+ * remote's own address (`remote`). Its branch then begins at that remote's default branch as it is now, in its own folder
+ * beside the checkout, which stays as it was. One already there on its branch is answered so; anything else in its
+ * folder, a checkout not there yet, or a filter its configuration names (a worktree's files would be written without
+ * it) is refused, saying why.
+ */
+export const WORKTREE_SCRIPT = `${HELD}checkout,path,branch,standing,source=sys.argv[1:6]
+if source=='lease':
+    lease=os.path.join(os.path.expanduser('~'),'${REPOSITORY_LEASE_FILE}')
+    try:
+        d=json.load(open(lease))
+    except (OSError,ValueError):
+        print(json.dumps({"ok":False,"said":"its lease on the repository isn't there: ask again"}));sys.exit(0)
+    finally:
+        try: os.remove(lease)
+        except OSError: pass
+if not os.path.isdir(os.path.join(checkout,'.git')):
+    print(json.dumps({"ok":False,"said":"its checkout isn't there yet: clone it first"}));sys.exit(0)
+if os.path.exists(path):
+    r=git(path,'rev-parse','--abbrev-ref','HEAD')
+    if r.returncode==0 and r.stdout.decode(errors='replace').strip()==branch:
+        print(json.dumps({"ok":True,"said":"there already","base":None}));sys.exit(0)
+    print(json.dumps({"ok":False,"said":"its folder is there already, and isn't this chat's worktree"}));sys.exit(0)
+bad=refused(checkout) or unfetched(checkout)
+if bad:
+    print(json.dumps({"ok":False,"said":bad}));sys.exit(0)
+f=filters(checkout)
+if f:
+    print(json.dumps({"ok":False,"said":"its configuration names a filter ("+", ".join(f)[:200]+"): a worktree's files would be written without it"}));sys.exit(0)
+env=held_env(checkout)
+if source=='lease':
+    # (The lease's header after the filters the held git holds off, in the environment: never on a command line.)
+    n=int(env.get('GIT_CONFIG_COUNT','0'))
+    env={**env,'GIT_CONFIG_COUNT':str(n+1),'GIT_CONFIG_KEY_%d'%n:'http.extraHeader','GIT_CONFIG_VALUE_%d'%n:'Authorization: Bearer '+d.get('INVINCIBLE_TOKEN','')}
+    url,off=d.get('INVINCIBLE_REPO_URL',''),HELD_OFF
+else:
+    url,off=standing,RUN_OFF
+r=subprocess.run(['git','-C',checkout,*off,'fetch','--quiet','--no-tags','--',url,'+refs/heads/*:refs/remotes/'+standing+'/*'],capture_output=True,timeout=840,env=env)
+if r.returncode:
+    print(json.dumps({"ok":False,"said":(r.stderr or r.stdout).decode(errors='replace')[-600:]}));sys.exit(0)
+r=git(checkout,'symbolic-ref','--quiet','--short','refs/remotes/'+standing+'/HEAD')
+base=r.stdout.decode(errors='replace').strip() if r.returncode==0 else ''
+for b in ([] if base else ['main','master']):
+    if git(checkout,'rev-parse','--verify','--quiet','refs/remotes/'+standing+'/'+b).returncode==0:
+        base=standing+'/'+b
+        break
+if not base:
+    print(json.dumps({"ok":False,"said":"the remote's default branch isn't known here: clone it again"}));sys.exit(0)
+os.makedirs(os.path.dirname(path),exist_ok=True)
+r=git(checkout,'worktree','add','--quiet','-b',branch,path,base)
+if r.returncode:
+    print(json.dumps({"ok":False,"said":(r.stderr or r.stdout).decode(errors='replace')[-600:]}));sys.exit(0)
+print(json.dumps({"ok":True,"said":"","base":base}))`;
+
+/** What a worktree's script said: made (from `base`, null when it was there already), or why not, as a conflict to show you. */
+export function worktreeDone(stdout: string): { base: string | null } {
+  actionDone(stdout);
+  return { base: text(record(stdout).base, 200) };
+}
+
 /** How long each may run in the VM, in seconds: a look and a commit are quick; a clone may be large. */
 export const GIT_TIMEOUT = 60;
 export const CLONE_TIMEOUT = 900;

@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { closeSync, existsSync, openSync } from "node:fs";
-import { type AnswerStatus, AttachmentRef, type ChatMessage, chatState, ConversationId, type ConversationSummary, LookHeld, type LookView, type QueueHold, randomId, type StoredMessage, type StoredStep } from "@invincible/core";
+import { type AnswerStatus, AttachmentRef, type ChatMessage, chatState, type ChatWorktree, ConversationId, type ConversationSummary, LookHeld, type LookView, type QueueHold, randomId, type StoredMessage, type StoredStep } from "@invincible/core";
 import { z } from "zod";
 
 /*
@@ -32,6 +32,8 @@ interface ConversationRow {
   answered_at: number | null;
   /** When you last read it: up to its answer that ended then (null: never). */
   seen_at: number | null;
+  /** Its own worktree, as JSON (null: none). */
+  worktree: string | null;
 }
 
 interface MessageRow {
@@ -168,6 +170,20 @@ function waitsOf(raw: string | null): Waits | null {
   }
 }
 
+/** A chat's worktree as its row keeps it, read leniently: what can't be read is none. */
+function worktreeOf(raw: string | null): ChatWorktree | null {
+  if (!raw) return null;
+  try {
+    const w = JSON.parse(raw) as Partial<ChatWorktree>;
+    const str = (value: unknown) => (typeof value === "string" && value.length > 0 && value.length <= 500 ? value : null);
+    const [environment, path, branch] = [str(w.environment), str(w.path), str(w.branch)];
+    if (!environment || !path || !branch) return null;
+    return { environment, path, branch, base: str(w.base), at: typeof w.at === "number" && Number.isSafeInteger(w.at) ? w.at : 0 };
+  } catch {
+    return null;
+  }
+}
+
 const summaryOf = (r: ConversationRow): KeptSummary => ({
   id: r.id,
   title: r.title,
@@ -184,6 +200,7 @@ const summaryOf = (r: ConversationRow): KeptSummary => ({
   needs: null,
   // An answer of its ended after you last read it: new to you, on every device, until you read it on one.
   unread: r.answered_at !== null && r.answered_at > (r.seen_at ?? 0),
+  worktree: worktreeOf(r.worktree),
   last: r.last,
   waits: waitsOf(r.waiting),
 });
@@ -276,6 +293,8 @@ export class ChatStore {
     // A database from before queues: two more columns on a conversation (why its queue is held; what waits on you).
     const columns = new Set(this.db.query<{ name: string }, []>("PRAGMA table_info(conversations)").all().map((c) => c.name));
     if (!columns.has("queue_held")) this.db.exec("ALTER TABLE conversations ADD COLUMN queue_held TEXT");
+    // A database from before a chat's own worktree (the lead's answer 7, 28 November 2026): none for any chat.
+    if (!columns.has("worktree")) this.db.exec("ALTER TABLE conversations ADD COLUMN worktree TEXT");
     if (!columns.has("waiting")) this.db.exec("ALTER TABLE conversations ADD COLUMN waiting TEXT");
     // A database from before read and unread: when its latest answer in each chat ended, and when you last read it.
     // Everything it answered before then counts as read.
@@ -491,6 +510,12 @@ export class ChatStore {
   setWaits(conversation: string, waits: Waits | null): void {
     const empty = !waits || (!waits.actions.length && !waits.secrets.length && !waits.question);
     this.db.query("UPDATE conversations SET waiting = ? WHERE id = ?").run(empty ? null : JSON.stringify(waits), conversation);
+    this.changed();
+  }
+
+  /** Its own worktree, once made (null: none, or gone): in its summary, so the live stream is told. */
+  setWorktree(id: string, worktree: ChatWorktree | null): void {
+    this.db.query("UPDATE conversations SET worktree = ? WHERE id = ?").run(worktree ? JSON.stringify(worktree) : null, id);
     this.changed();
   }
 

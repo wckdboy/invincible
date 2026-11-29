@@ -52,6 +52,8 @@ let cloneHold: Promise<void> | undefined;
  * scope of the lease on its repository as the node held it while the clone ran (null: it had none).
  */
 const clonesInto: { command: string[]; token: { providers: string[] | null } | null }[] = [];
+/** A chat's own worktree made in its computer (project-git.ts's WORKTREE_SCRIPT): the command it was, and its lease's scope then. */
+const worktreesAdded: { command: string[]; token: { providers: string[] | null } | null }[] = [];
 /** GitHub's API for this test alone (whose a token is), reached through the node's fetch: the real github.com, never. */
 const GITHUB_TOKEN = "test-only-github-token-0001";
 const forgeStrays: string[] = [];
@@ -195,6 +197,12 @@ beforeAll(async () => {
     if (text.includes("write-steer")) { steerEntered = true; await steerHold; }
     if (text.includes("hold-its")) { hisEntered = true; await hisHold; }
     // A project's clone, and a look at its checkout, answered as their scripts print (project-git.ts).
+    if (text.includes("'worktree','add'")) {
+      const lease = command.at(-1) === "lease" ? [...events].reverse().find((event) => event.kind === "lease" && event.text.includes(REPOSITORY_LEASE_FILE)) : undefined;
+      const token = lease ? (JSON.parse(Buffer.from(lease.text.split("\n").at(-1)!, "base64").toString()) as { INVINCIBLE_TOKEN: string }).INVINCIBLE_TOKEN : null;
+      worktreesAdded.push({ command, token: token ? tokenRow(token) : null });
+      return { code: 0, stdout: JSON.stringify({ ok: true, said: "", base: "origin/main" }) };
+    }
     if (text.includes("'clone','--origin'")) {
       // (Its lease, where it has one, as the node wrote it a moment before: the scope its token has while the clone runs.)
       const lease = command.at(-1) === "lease" ? [...events].reverse().find((event) => event.kind === "lease" && event.text.includes(REPOSITORY_LEASE_FILE)) : undefined;
@@ -908,6 +916,73 @@ test("a project cloned on your agent's computer: on a lease for its one reposito
   } finally {
     for (const id of ["inv", "site", "ssh-only", "bare"]) await api("removeProject", { id });
     await api("removeAccount", { id: account.id });
+  }
+});
+
+test("a chat's own worktree: from origin, through the lease where your account is on its forge, in a folder of its own, kept beside the chat", async () => {
+  // (The lead's answer 7, 28 November 2026: a worktree a chat, from origin, where a project has a remote; chats working
+  // at once never share a checkout. Its folder and branch are the chat's and the project's alone.)
+  if (!(await snapshot()).computer) await api("provisionAgent", { id: "primary" });
+  const computer = (await snapshot()).computer!;
+  const environment = `vm:${computer.node}:${computer.id}`;
+  const { account } = await api<{ account: { id: string } }>("addAccount", { kind: "github", token: GITHUB_TOKEN });
+  await api("setProject", { id: "inv", name: "Invincible", remotes: [{ name: "origin", url: "https://github.com/wckdboy/invincible.git" }] });
+  await api("setProject", { id: "notes", name: "Notes", remotes: [{ name: "origin", url: "https://example.test/team/notes.git" }], mode: "local" });
+  const chat = daemon.chats.create({ title: "Fix the sync", project: "inv", role: "planner" });
+  const elsewhere = daemon.chats.create({ title: "Another", project: "notes", role: "planner" });
+  try {
+    const { path, branch } = { path: `/work/worktrees/inv/${chat.id.slice(3).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12)}`, branch: `invincible/${chat.id.slice(3).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12)}` };
+    expect(await api("projectCheckout", { id: "inv", chat: chat.id })).toMatchObject({ checkout: path, state: "ready" });
+    // Fetched first on a lease for its one repository, revoked after; the project's checkout, then its own folder and branch.
+    const made = worktreesAdded.at(-1)!;
+    expect(made.command.slice(-5)).toEqual(["/work/projects/inv", path, branch, "origin", "lease"]);
+    expect(made.token).toEqual({ providers: [`git:@${account.id}:wckdboy:invincible`] });
+    // Kept beside the chat, on this node, and in what its summary says.
+    expect(daemon.chats.summary(chat.id)?.worktree).toMatchObject({ environment, path, branch, base: "origin/main" });
+    // Asked again: the same one, its time kept.
+    const at = daemon.chats.summary(chat.id)!.worktree!.at;
+    await api("projectCheckout", { id: "inv", chat: chat.id });
+    expect(daemon.chats.summary(chat.id)?.worktree?.at).toBe(at);
+    // What it refuses: a chat of another project's, one whose project's chats share its checkout, one this node hasn't.
+    await expect(api("projectCheckout", { id: "inv", chat: elsewhere.id })).rejects.toThrow(/409 that chat isn't in this project/);
+    await expect(api("projectCheckout", { id: "notes", chat: elsewhere.id })).rejects.toThrow(/409 .*its mode is local/);
+    await expect(api("projectCheckout", { id: "inv", chat: `cv_${"Z".repeat(22)}` })).rejects.toThrow(/404 no such chat/);
+    expect(forgeStrays).toEqual([]);
+  } finally {
+    daemon.chats.delete(chat.id);
+    daemon.chats.delete(elsewhere.id);
+    for (const id of ["inv", "notes"]) await api("removeProject", { id });
+    await api("removeAccount", { id: account.id });
+  }
+});
+
+test("a chat's first turn in a project that gives each chat a worktree makes its own, cloning the project first; the model is told it", async () => {
+  if (!(await snapshot()).computer) await api("provisionAgent", { id: "primary" });
+  await api("setProject", { id: "site", name: "Site", remotes: [{ name: "origin", url: "https://example.test/team/site.git" }] });
+  const turn = (body: Record<string, unknown>) => fetch(`http://127.0.0.1:${port}${routes.chat.path}`, { method: "POST", headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, body: JSON.stringify(body) }).then((reply) => reply.text());
+  const [clones, worktrees, asked] = [clonesInto.length, worktreesAdded.length, prompts.length];
+  try {
+    const said = await turn({ save: true, project: "site", messages: [{ role: "user", content: "Plan the sync." }] });
+    expect(said).toContain("Its own worktree");
+    // Cloned first (no checkout was there), then its worktree: at its public address, so no lease.
+    expect(clonesInto.slice(clones).map((one) => one.command.at(-1))).toEqual(["https://example.test/team/site.git"]);
+    expect(worktreesAdded.slice(worktrees).map((one) => one.command.at(-1))).toEqual(["remote"]);
+    const chat = daemon.chats.list().find((one) => one.project === "site")!;
+    const worktree = daemon.chats.summary(chat.id)!.worktree!;
+    // (Each field read as it is: Bun's toMatchObject would write its matchers into the object it is given.)
+    expect([worktree.path.startsWith("/work/worktrees/site/"), worktree.branch.startsWith("invincible/"), worktree.base]).toEqual([true, true, "origin/main"]);
+    // The model was told to work there, never in the shared checkout.
+    const told = JSON.stringify(prompts.slice(asked));
+    expect(told).toContain(`a worktree of its own on your computer: ${worktree.path}`);
+    expect(told).not.toContain("Its checkout on your computer is /work/projects/site");
+    // Its next turn: no other worktree, and it is told the same one.
+    const before = prompts.length;
+    await turn({ conversation: chat.id, messages: [{ role: "user", content: "And then?" }] });
+    expect(worktreesAdded.length).toBe(worktrees + 1);
+    expect(JSON.stringify(prompts.slice(before))).toContain(`a worktree of its own on your computer: ${worktree.path}`);
+    daemon.chats.delete(chat.id);
+  } finally {
+    await api("removeProject", { id: "site" });
   }
 });
 
