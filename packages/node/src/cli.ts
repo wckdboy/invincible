@@ -856,6 +856,9 @@ async function main(): Promise<void> {
       "pin-sub": { type: "string" },
       team: { type: "string" },
       aud: { type: "string", multiple: true },
+      // (Cloudflare sign-in on this node, for its own Access application, or not: connect-cli.ts.)
+      "this-node": { type: "string" },
+      "not-this-node": { type: "boolean" },
       scopes: { type: "string" },
       disabled: { type: "boolean" },
       "secret-stdin": { type: "boolean" },
