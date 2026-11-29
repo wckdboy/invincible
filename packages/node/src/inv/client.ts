@@ -159,13 +159,16 @@ function client(way: Way): NodeClient {
 }
 
 /** A paired device's client: every request signed with its key, for its node (`node`, as it proved: none, as before). */
-export function signedClient(base: string, device: string, sign: Signer, opts: { label?: string; fetch?: FetchLike; node?: string } = {}): NodeClient {
+export function signedClient(base: string, device: string, sign: Signer, opts: { label?: string; fetch?: FetchLike; node?: string; extraHeaders?: Record<string, string> } = {}): NodeClient {
   const label = opts.label ?? base;
   return client({
     base,
     label,
     unknown: `${label} doesn't know this device now (revoked, or never approved): pair it again with inv pair <invite>`,
-    headers: (method, path, body) => signRequest(device, sign, method, path, body, Date.now(), opts.node as DeviceId | undefined),
+    headers: async (method, path, body) => ({
+      ...(opts.extraHeaders ?? {}),
+      ...(await signRequest(device, sign, method, path, body, Date.now(), opts.node as DeviceId | undefined)),
+    }),
     fetch: opts.fetch ?? fetch,
   });
 }
@@ -175,14 +178,14 @@ export function signedClient(base: string, device: string, sign: Signer, opts: {
  * 8 note's item 11), and judged against the node this device pinned (core's judgeNodeProof). Signed for no node, as
  * whoami's always is taken, so another node at this address still says which it is.
  */
-export async function provenWhoami<T extends object>(base: string, device: string, sign: Signer, pinned: string | undefined, opts: { label?: string; fetch?: FetchLike } = {}): Promise<{ whoami: T & { proof?: string }; proven: NodeProven }> {
+export async function provenWhoami<T extends object>(base: string, device: string, sign: Signer, pinned: string | undefined, opts: { label?: string; fetch?: FetchLike; extraHeaders?: Record<string, string> } = {}): Promise<{ whoami: T & { proof?: string }; proven: NodeProven }> {
   const label = opts.label ?? base;
   const root = base.replace(/\/+$/, "");
   const challenge = nodeChallenge();
   const path = `${routes.whoami.path}?challenge=${challenge}`;
   let response: Response;
   try {
-    response = await (opts.fetch ?? fetch)(`${root}${path}`, { method: "GET", headers: { ...(await signRequest(device, sign, "GET", path, new Uint8Array())), ...zone() }, redirect: "error", signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
+    response = await (opts.fetch ?? fetch)(`${root}${path}`, { method: "GET", headers: { ...(opts.extraHeaders ?? {}), ...(await signRequest(device, sign, "GET", path, new Uint8Array())), ...zone() }, redirect: "error", signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
   } catch (error) {
     throw new CliError(`${label} isn't answering at ${root} (${(error as Error).message})`, EXIT.unreachable);
   }

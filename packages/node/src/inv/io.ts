@@ -69,6 +69,10 @@ export interface Flags {
   ascii?: boolean;
   width?: string;
   forget: boolean;
+  google?: boolean;
+  cloudflare?: boolean;
+  github?: boolean;
+  manual?: boolean;
   home?: string;
   node?: string;
   help: boolean;

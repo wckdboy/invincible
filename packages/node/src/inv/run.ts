@@ -1,9 +1,11 @@
+import type { SsoProvider } from "@invincible/core";
 import { parseArgs } from "node:util";
 import { askCommand } from "./ask.ts";
 import { allowCommand, asksCommand, denyCommand } from "./asks.ts";
 import { boardCommand } from "./board.ts";
 import type { FetchLike } from "./client.ts";
 import { connect } from "./connect.ts";
+import { connectCommand } from "./connect-cmd.ts";
 import { costCommand } from "./cost.ts";
 import { desktopCommand } from "./desktop.ts";
 import { CliError, EXIT, usageError } from "./exit.ts";
@@ -43,6 +45,7 @@ export const HELP = `inv: your agent and its work, from a terminal (docs/CLI.md 
   inv allow <id> [--for-task]  ·  inv deny <id> ["why"]
   inv cost                     what it cost at your prices: --task <id> --agent <id> --project <p> --week
   inv pair <invite>            pairs with a node (invincible invite --client there) · inv pair · inv pair --forget
+  inv connect <origin|link>    connects via Easy Connect SSO (--google|--cloudflare|--github --manual --name <name>) or invite link
   inv seats                    your accounts with Claude, ChatGPT, Google and others, where each stands and whom it serves
   inv seat add <claude|chatgpt|gemini> ["label"] [--email <address>] [--agent <agent>]
                                adds one and signs it in on its vendor's page · inv seat sign-in <seat> · inv seat remove <seat>
@@ -81,6 +84,10 @@ const OPTIONS = {
   ascii: { type: "boolean" },
   width: { type: "string" },
   forget: { type: "boolean" },
+  google: { type: "boolean" },
+  cloudflare: { type: "boolean" },
+  github: { type: "boolean" },
+  manual: { type: "boolean" },
   home: { type: "string" },
   node: { type: "string" },
   help: { type: "boolean", short: "h" },
@@ -89,7 +96,7 @@ const OPTIONS = {
 type Option = keyof typeof OPTIONS;
 
 /** Every command, and the flags it takes beyond --home, --node and --help. */
-const COMMANDS: Readonly<Record<string, { run: Command | "pair"; takes: readonly Option[] }>> = {
+const COMMANDS: Readonly<Record<string, { run: Command | "pair" | "connect"; takes: readonly Option[] }>> = {
   give: { run: giveCommand, takes: ["agent", "project", "gate", "budget", "on", "title", "wait", "json", "stream", "no-ask", "timeout"] },
   again: { run: againCommand, takes: ["from", "wait", "json", "stream", "no-ask", "timeout"] },
   tasks: { run: tasksCommand, takes: ["needs-you", "working", "done", "project", "json"] },
@@ -105,6 +112,7 @@ const COMMANDS: Readonly<Record<string, { run: Command | "pair"; takes: readonly
   cost: { run: costCommand, takes: ["task", "agent", "project", "week", "json"] },
   desktop: { run: desktopCommand, takes: ["out", "json"] },
   pair: { run: "pair", takes: ["name", "forget", "json"] },
+  connect: { run: "connect", takes: ["google", "cloudflare", "github", "manual", "name", "json"] },
   seats: { run: seatsCommand, takes: ["json"] },
   seat: { run: seatCommand, takes: ["email", "json", "no-ask"] },
   /** (inv ask "…" is inv "…", for the hand used to invincible ask.) */
@@ -134,6 +142,10 @@ export interface RunOptions {
   /** How long `inv pair` waits for an approval, and how often it asks. */
   pairTimeoutMs?: number;
   pairIntervalMs?: number;
+  /** Open the browser for `inv connect` (tests: drive the loopback callback directly). */
+  openBrowser?: (url: string) => void | Promise<void>;
+  /** How long `inv connect` waits for the loopback callback. */
+  connectTimeoutMs?: number;
 }
 
 export async function run(argv: readonly string[], io: Io, opts: RunOptions = {}): Promise<number> {
@@ -159,6 +171,10 @@ export async function run(argv: readonly string[], io: Io, opts: RunOptions = {}
       done: values.done === true,
       week: values.week === true,
       forget: values.forget === true,
+      google: values.google === true,
+      cloudflare: values.cloudflare === true,
+      github: values.github === true,
+      manual: values.manual === true,
       ascii: values.ascii === true,
       help: values.help === true,
       ...Object.fromEntries((["timeout", "project", "agent", "budget", "on", "title", "chat", "from", "task", "name", "email", "out", "view", "width", "home", "node"] as const).filter((key) => typeof values[key] === "string").map((key) => [key, values[key]])),
@@ -189,6 +205,33 @@ export async function run(argv: readonly string[], io: Io, opts: RunOptions = {}
       if (rest.length > 1) throw usageError("usage: inv pair [<invite>] [--name <name>] [--forget]");
       const say = (line: string) => (flags.json ? io.err(`${line}\n`) : io.out(`${line}\n`));
       const result = await pairCommand({ env: io.env, invite: rest[0], name: flags.name, forget: flags.forget, ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.pairTimeoutMs ? { timeoutMs: opts.pairTimeoutMs } : {}), ...(opts.pairIntervalMs ? { intervalMs: opts.pairIntervalMs } : {}) }, { say });
+      if (flags.json) io.out(`${JSON.stringify(result)}\n`);
+      return EXIT.ok;
+    }
+    if (known.run === "connect") {
+      if (rest.length !== 1) throw usageError("usage: inv connect <origin-or-link> [--google | --cloudflare | --github] [--manual] [--name <name>]");
+      const picked: SsoProvider[] = [
+        ...(flags.google ? (["google"] as const) : []),
+        ...(flags.cloudflare ? (["cloudflare"] as const) : []),
+        ...(flags.github ? (["github"] as const) : []),
+      ];
+      if (picked.length > 1) throw usageError("choose at most one provider flag (--google, --cloudflare, or --github)");
+      const say = (line: string) => (flags.json ? io.err(`${line}\n`) : io.out(`${line}\n`));
+      const result = await connectCommand(
+        {
+          env: io.env,
+          target: rest[0],
+          provider: picked[0],
+          manual: flags.manual === true,
+          name: flags.name,
+          fetch: opts.fetch,
+          openBrowser: opts.openBrowser,
+          callbackTimeoutMs: opts.connectTimeoutMs,
+          pairTimeoutMs: opts.pairTimeoutMs,
+          pairIntervalMs: opts.pairIntervalMs,
+        },
+        { say, readLine: io.readLine, isTty: io.rows !== null, signal: io.signal },
+      );
       if (flags.json) io.out(`${JSON.stringify(result)}\n`);
       return EXIT.ok;
     }

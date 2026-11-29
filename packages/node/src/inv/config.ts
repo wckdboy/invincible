@@ -43,6 +43,11 @@ const Pairing = z.strictObject({
 export type Pairing = z.infer<typeof Pairing>;
 
 const StoredKey = z.strictObject({ v: z.literal(1), d: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
+const CfEdgeToken = z.strictObject({
+  v: z.literal(1),
+  clientId: z.string().trim().min(1).max(256).regex(/^\S+$/),
+  clientSecret: z.string().trim().min(1).max(256).regex(/^\S+$/),
+});
 
 /** The environment inv reads for its home and its keystore. */
 export interface CliEnv {
@@ -50,6 +55,8 @@ export interface CliEnv {
   INVINCIBLE_CLI_HOME?: string | undefined;
   XDG_CONFIG_HOME?: string | undefined;
   INVINCIBLE_KEYSTORE?: string | undefined;
+  INVINCIBLE_CF_ACCESS_CLIENT_ID?: string | undefined;
+  INVINCIBLE_CF_ACCESS_CLIENT_SECRET?: string | undefined;
 }
 
 /** The keystore a new key goes to: the login keychain on a Mac, a 0600 file elsewhere or when asked for. */
@@ -68,10 +75,13 @@ function writePrivate(path: string, text: string): void {
 export class CliHome {
   readonly pairingPath: string;
   readonly keyPath: string;
+  /** Optional Cloudflare Access Service Token for Topology 2 strict edge (0600, never in QR/URLs). */
+  readonly cfEdgePath: string;
 
   constructor(readonly dir: string) {
     this.pairingPath = join(dir, "cli.json");
     this.keyPath = join(dir, "key.json");
+    this.cfEdgePath = join(dir, "cf-edge.json");
   }
 
   static resolve(env: CliEnv = process.env): CliHome {
@@ -118,10 +128,33 @@ export class CliHome {
     return identity;
   }
 
+  /** Optional Cloudflare Access edge headers (Topology 2 strict edge; never used to enroll a device). */
+  cfEdgeHeaders(env: CliEnv = {}): Record<string, string> {
+    const envId = env.INVINCIBLE_CF_ACCESS_CLIENT_ID?.trim();
+    const envSecret = env.INVINCIBLE_CF_ACCESS_CLIENT_SECRET?.trim();
+    if (envId && envSecret) {
+      return { "CF-Access-Client-Id": envId, "CF-Access-Client-Secret": envSecret };
+    }
+    if (!existsSync(this.cfEdgePath)) return {};
+    try {
+      const parsed = CfEdgeToken.safeParse(JSON.parse(readFileSync(this.cfEdgePath, "utf8")));
+      if (!parsed.success) return {};
+      return { "CF-Access-Client-Id": parsed.data.clientId, "CF-Access-Client-Secret": parsed.data.clientSecret };
+    } catch {
+      return {};
+    }
+  }
+
+  saveCfEdgeToken(clientId: string, clientSecret: string): void {
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    writePrivate(this.cfEdgePath, `${JSON.stringify(CfEdgeToken.parse({ v: 1, clientId, clientSecret }), null, 2)}\n`);
+  }
+
   /** The pairing and the key, gone from here (the node keeps the device until it is revoked there). */
   async forget(keystore: Keystore | null): Promise<void> {
     if (keystore === "keychain") await Bun.secrets.delete({ service: KEYCHAIN_SERVICE, name: this.dir }).catch(() => false);
     rmSync(this.keyPath, { force: true });
     rmSync(this.pairingPath, { force: true });
+    rmSync(this.cfEdgePath, { force: true });
   }
 }

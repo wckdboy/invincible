@@ -18,6 +18,7 @@ import { lookTime } from "./looks.ts";
 import { runMcpServer } from "./mcp.ts";
 import { runAcpAgent } from "./acp-agent.ts";
 import { archiveCommand } from "./archive-cli.ts";
+import { connectCliCommand } from "./connect-cli.ts";
 import { keyAddCommand, keyElsewhereLine } from "./key-cli.ts";
 import { accountCommand, chatBranchLines, chatBranchWords, chatLinkCommand, environmentsCommand, projectSetInput, projectsCommand } from "./project-cli.ts";
 import { skillsCommand } from "./skills-cli.ts";
@@ -178,6 +179,12 @@ ${IMPORT_HELP}
   serve                                                    run this node (daemon)
   expose [--https 443]                                     publish the PWA over HTTPS on your tailnet (tailscale serve)
   invite [--client] [--origin https://host.ts.net:8443] [--no-qr] [--no-wait]
+                                    issue a one-time pairing link (and QR code for a client)
+  connect origin [https://… | --clear]
+                                    show, set, or clear this node's canonical HTTPS origin (node-local)
+  connect sso [set <google|cloudflare|github> … | rm <provider>]
+                                    configure or inspect Easy Connect SSO providers (secrets via hidden prompt / --secret-stdin only)
+  connect qr [--no-qr]              print an origin-only Quick Connect QR code (invincible://connect?origin=…)
                                                            add a device (prints an invite, then asks you to approve)
   pairings | approve <invite> <device> | reject <invite> <device>
   revoke <device> [--reason text]
@@ -841,6 +848,19 @@ async function main(): Promise<void> {
       offline: { type: "boolean" },
       quick: { type: "boolean" },
       json: { type: "boolean" },
+      // Easy Connect (`invincible connect origin|sso|qr`): secrets NEVER accepted via argv.
+      clear: { type: "boolean" },
+      allow: { type: "string", multiple: true },
+      "allow-user": { type: "string", multiple: true },
+      "allow-id": { type: "string", multiple: true },
+      "pin-sub": { type: "string" },
+      team: { type: "string" },
+      aud: { type: "string", multiple: true },
+      scopes: { type: "string" },
+      disabled: { type: "boolean" },
+      "secret-stdin": { type: "boolean" },
+      "rotate-secret": { type: "boolean" },
+      "client-secret": { type: "string" },
     },
   });
   const back = (value: unknown): unknown => (typeof value === "string" ? (words.get(value) ?? value) : Array.isArray(value) ? value.map(back) : value);
@@ -948,6 +968,25 @@ Next:
       });
       if ((await proc.exited) !== 0) fail("tailscale serve failed (is HTTPS enabled for your tailnet?)");
       console.log(`PWA: https://${ts.dnsName}${https === "443" ? "" : `:${https}`}/  (tailnet only)`);
+      return;
+    }
+
+    case "connect": {
+      await connectCliCommand(
+        new Admin(home),
+        [...(sub ? [sub] : []), ...rest],
+        flags,
+        {
+          log: console.log,
+          dim,
+          bold,
+          isTty: process.stdout.isTTY === true,
+          readSecret,
+          readSecretStdin: () => Bun.stdin.text(),
+          confirm,
+        },
+        Bun.argv.slice(2),
+      );
       return;
     }
 

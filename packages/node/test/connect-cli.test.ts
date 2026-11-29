@@ -1,0 +1,435 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createSign, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type RouteName, routes } from "@invincible/core";
+import { foundFleet, LedgerStore } from "@invincible/ledger";
+import type { Capabilities } from "../src/capabilities.ts";
+import { type ConnectAdminClient, connectCliCommand } from "../src/connect-cli.ts";
+import { type Daemon, startDaemon } from "../src/daemon.ts";
+import { Home } from "../src/home.ts";
+import { CliHome } from "../src/inv/config.ts";
+import { connect as invConnect } from "../src/inv/connect.ts";
+import type { Io } from "../src/inv/io.ts";
+import { styleFor } from "../src/inv/render.ts";
+import { run as invRun } from "../src/inv/run.ts";
+import { freePort } from "./ports.ts";
+
+const RSA = generateKeyPairSync("rsa", { modulusLength: 2048 });
+function jwkOf(pub: KeyObject, kid: string) {
+  const jwk = pub.export({ format: "jwk" }) as { kty: string; n: string; e: string };
+  return { kty: jwk.kty, n: jwk.n, e: jwk.e, kid, alg: "RS256", use: "sig" };
+}
+function signRs256(privateKey: KeyObject, header: Record<string, unknown>, claims: Record<string, unknown>): string {
+  const h = Buffer.from(JSON.stringify(header)).toString("base64url");
+  const p = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  const s = createSign("RSA-SHA256");
+  s.update(`${h}.${p}`);
+  s.end();
+  return `${h}.${p}.${s.sign(privateKey).toString("base64url")}`;
+}
+
+const GOOGLE_CLIENT_ID = "1234567890-fake.apps.googleusercontent.com";
+const GOOGLE_SECRET = "FAKE-cli-google-secret-value-001";
+const GITHUB_CLIENT_ID = "Iv1.0123456789abcdef";
+const GITHUB_SECRET = "FAKE-cli-github-secret-value-001";
+const CF_AUD = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+const caps: Capabilities = {
+  os: "linux",
+  arch: "x64",
+  hostname: "cli-sso-test",
+  cores: 4,
+  cpu: "test",
+  memoryGb: 8,
+  hasBattery: false,
+  gpu: [],
+  docker: false,
+  vm: { kvm: false, tools: [] },
+  tools: [],
+  localModels: [],
+  tailscale: null,
+};
+
+let root: string;
+let home: Home;
+let daemon: Daemon;
+let port: number;
+let proxyPort: number;
+let proxyOrigin: string;
+let adminToken: string;
+let lastNonce = "";
+
+function makeAdminClient(): ConnectAdminClient {
+  return {
+    async call<T>(name: RouteName, input?: unknown): Promise<T> {
+      const route = routes[name];
+      const res = await fetch(`http://127.0.0.1:${port}${route.path}`, {
+        method: route.method,
+        headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+        body: route.method === "POST" ? JSON.stringify(input ?? {}) : undefined,
+      });
+      const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+      if (!res.ok) throw new Error(data.error ?? `status ${res.status}`);
+      return data;
+    },
+  };
+}
+
+function makeInvIo(opts: { env: Record<string, string | undefined>; isTty?: boolean; readLine?: (prompt: string) => Promise<string | null> }) {
+  let stdout = "";
+  let stderr = "";
+  const ac = new AbortController();
+  const io: Io = {
+    out: (text) => {
+      stdout += text;
+    },
+    err: (text) => {
+      stderr += text;
+    },
+    style: styleFor({ isTTY: false }, {}),
+    errStyle: styleFor({ isTTY: false }, {}),
+    rows: opts.isTty ? 40 : null,
+    env: opts.env,
+    now: Date.now,
+    signal: ac.signal,
+    onInterrupt: () => () => {},
+    onResize: () => () => {},
+    ...(opts.readLine ? { readLine: opts.readLine } : {}),
+  };
+  return { io, getStdout: () => stdout, getStderr: () => stderr };
+}
+
+beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), "invincible-connect-cli-"));
+  port = freePort();
+  proxyPort = freePort();
+  proxyOrigin = `http://127.0.0.1:${proxyPort}`;
+  home = new Home(join(root, "node"));
+  const { identity } = await home.createIdentity("file");
+  const store = new LedgerStore(home.ledgerPath);
+  const fleet = foundFleet(store, identity, { fleetName: "homelab", nodeName: "alpha" });
+  store.close();
+  home.writeConfig({ v: 1, name: "alpha", fleet, port, keystore: "file", advertise: "127.0.0.1" });
+  adminToken = home.adminToken();
+
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url === "https://mock-google.example.test/certs") {
+      return Response.json({ keys: [jwkOf(RSA.publicKey, "g-kid-cli")] });
+    }
+    if (url === "https://mock-google.example.test/token") {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const idToken = signRs256(
+        RSA.privateKey,
+        { alg: "RS256", kid: "g-kid-cli", typ: "JWT" },
+        {
+          iss: "https://accounts.google.com",
+          aud: GOOGLE_CLIENT_ID,
+          sub: "100000000000000000123",
+          email: "owner@example.test",
+          email_verified: true,
+          nonce: lastNonce,
+          iat: nowSec - 2,
+          exp: nowSec + 300,
+        },
+      );
+      return Response.json({ access_token: "FAKE-g-tok", id_token: idToken });
+    }
+    if (url === "https://mock-github.example.test/token") {
+      return Response.json({ access_token: "FAKE-gh-tok", token_type: "bearer" });
+    }
+    if (url === "https://mock-github-api.example.test/user") {
+      return Response.json({ id: 583231, login: "owner", type: "User", name: "Owner" });
+    }
+    if (url === "https://mock-github-api.example.test/users/owner") {
+      return Response.json({ id: 583231, login: "owner", type: "User", name: "Owner", created_at: "2020-01-01T00:00:00Z" });
+    }
+    return fetch(input, init);
+  }) as typeof fetch;
+
+  daemon = await startDaemon(home, {
+    proxyPort,
+    capabilities: caps,
+    backups: false,
+    defaultHeartbeat: false,
+    archiveIntervalMs: false,
+    lookIntervalMs: false,
+    ciWatchMs: false,
+    wakeWatchMs: false,
+    pullWatchMs: false,
+    fetch: mockFetch,
+    ssoEndpoints: {
+      googleAuthorize: "https://mock-google.example.test/auth",
+      googleToken: "https://mock-google.example.test/token",
+      googleJwks: "https://mock-google.example.test/certs",
+      githubAuthorize: "https://mock-github.example.test/authorize",
+      githubToken: "https://mock-github.example.test/token",
+      githubApi: "https://mock-github-api.example.test",
+    },
+    log: () => {},
+  });
+});
+
+afterAll(async () => {
+  await daemon.stop();
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("invincible connect (node admin CLI)", () => {
+  test("origin set/show/clear, sso set/status/rm, qr, and refuses secrets via argv", async () => {
+    const admin = makeAdminClient();
+    const lines: string[] = [];
+    const io = {
+      log: (line: string) => lines.push(line),
+      dim: (s: string) => s,
+      bold: (s: string) => s,
+      isTty: true,
+      readSecret: async () => GOOGLE_SECRET,
+      readSecretStdin: async () => `${GITHUB_SECRET}\n`,
+      confirm: () => true,
+    };
+
+    // 1. Set & show origin
+    await connectCliCommand(admin, ["origin", proxyOrigin], {}, io);
+    expect(lines.at(-1)).toContain(proxyOrigin);
+    lines.length = 0;
+    await connectCliCommand(admin, ["origin"], {}, io);
+    expect(lines.at(-1)).toContain(proxyOrigin);
+
+    // 2. Argv secret flag MUST be refused!
+    await expect(
+      connectCliCommand(
+        admin,
+        ["sso", "set", "google"],
+        { "client-id": GOOGLE_CLIENT_ID, allow: ["owner@example.test"], "client-secret": "LEAKED-ON-ARGV" },
+        io,
+        ["connect", "sso", "set", "google", "--client-secret", "LEAKED-ON-ARGV"],
+      ),
+    ).rejects.toThrow("never accepted as a command-line argument");
+
+    await expect(
+      connectCliCommand(
+        admin,
+        ["sso", "set", "google"],
+        { "client-id": GOOGLE_CLIENT_ID, allow: ["owner@example.test"], secret: "LEAKED-ON-ARGV" },
+        io,
+        ["connect", "sso", "set", "google", "--secret=LEAKED-ON-ARGV"],
+      ),
+    ).rejects.toThrow("never accepted as a command-line argument");
+
+    // 3. Configure Google via hidden TTY prompt
+    lines.length = 0;
+    await connectCliCommand(admin, ["sso", "set", "google"], { "client-id": GOOGLE_CLIENT_ID, allow: ["owner@example.test"] }, io);
+    expect(lines.join("\n")).toContain("Configured Google SSO (enabled)");
+    expect(lines.join("\n")).toContain(`${proxyOrigin}/connect/sso/callback/google`);
+
+    // 4. Configure Cloudflare Access
+    lines.length = 0;
+    await connectCliCommand(
+      admin,
+      ["sso", "set", "cloudflare"],
+      { team: "acme-team", aud: [CF_AUD], allow: ["owner@example.test"] },
+      io,
+    );
+    expect(lines.join("\n")).toContain("Configured Cloudflare Access SSO (enabled)");
+
+    // 5. Configure GitHub via --allow-user (resolves numeric ID) + --secret-stdin
+    lines.length = 0;
+    await connectCliCommand(
+      admin,
+      ["sso", "set", "github"],
+      { "client-id": GITHUB_CLIENT_ID, "allow-user": ["owner"], "secret-stdin": true },
+      io,
+    );
+    expect(lines.join("\n")).toContain("Configured GitHub SSO (enabled)");
+
+    // 6. Status displays callback URLs & redacted allowlists, NEVER secrets
+    lines.length = 0;
+    await connectCliCommand(admin, ["sso"], {}, io);
+    const statusOut = lines.join("\n");
+    expect(statusOut).toContain("Google");
+    expect(statusOut).toContain("Cloudflare Access");
+    expect(statusOut).toContain("GitHub");
+    expect(statusOut).not.toContain(GOOGLE_SECRET);
+    expect(statusOut).not.toContain(GITHUB_SECRET);
+
+    // 7. Quick Connect QR prints QR + invincible://connect?origin=...
+    lines.length = 0;
+    await connectCliCommand(admin, ["qr"], {}, io);
+    const qrOut = lines.join("\n");
+    expect(qrOut).toContain(`invincible://connect?origin=${encodeURIComponent(proxyOrigin)}`);
+    expect(qrOut).toContain("Google, Cloudflare Access, GitHub");
+
+    // 8. Remove Cloudflare so Google & GitHub stay ready for inv connect tests
+    await connectCliCommand(admin, ["sso", "rm", "cloudflare"], {}, io);
+  });
+});
+
+describe("inv connect (client CLI)", () => {
+  test("loopback 127.0.0.1:0 flow enrolls via Google SSO, saves pairing, and connects cleanly", async () => {
+    const cliDir = join(root, "inv-loopback");
+    const { io, getStdout, getStderr } = makeInvIo({
+      env: { INVINCIBLE_CLI_HOME: cliDir, INVINCIBLE_KEYSTORE: "file" },
+      isTty: true,
+    });
+
+    const code = await invRun(["connect", proxyOrigin, "--google", "--name", "CLI Loopback", "--json"], io, {
+      openBrowser: async (authorizeUrl) => {
+        // Simulate owner completing Google OAuth in browser -> node redirects to 127.0.0.1:<port>/sso-callback
+        const u = new URL(authorizeUrl);
+        lastNonce = u.searchParams.get("nonce")!;
+        const cb = await fetch(
+          `${proxyOrigin}/connect/sso/callback/google?code=cli-g-code&state=${encodeURIComponent(u.searchParams.get("state")!)}`,
+          { redirect: "manual" },
+        );
+        expect(cb.status).toBe(302);
+        const loopbackUrl = cb.headers.get("location")!;
+        expect(loopbackUrl.startsWith("http://127.0.0.1:")).toBe(true);
+        const browserDone = await fetch(loopbackUrl);
+        expect(browserDone.status).toBe(200);
+        expect(await browserDone.text()).toContain("Signed in");
+      },
+    });
+
+    expect(code).toBe(0);
+    expect(getStderr()).toContain("Connected to alpha");
+    const result = JSON.parse(getStdout()) as { paired: boolean; node: string; device: string; name: string };
+    expect(result.paired).toBe(true);
+    expect(result.node).toBe(proxyOrigin);
+    expect(result.name).toBe("CLI Loopback");
+
+    // Verify observedSub was recorded in local.db and surfaced by `invincible connect sso`!
+    const statusLines: string[] = [];
+    await connectCliCommand(
+      makeAdminClient(),
+      ["sso"],
+      {},
+      {
+        log: (l) => statusLines.push(l),
+        dim: (s) => s,
+        bold: (s) => s,
+        isTty: false,
+        readSecret: async () => "",
+        readSecretStdin: async () => "",
+        confirm: () => true,
+      },
+    );
+    expect(statusLines.join("\n")).toContain("100000000000000000123");
+
+    // Verify subsequent `inv` calls authenticate using the saved P-256 key & pinned nodeId
+    const conn = await invConnect({ env: { INVINCIBLE_CLI_HOME: cliDir, INVINCIBLE_KEYSTORE: "file" } });
+    expect(conn.how).toBe("paired");
+    const who = await conn.client.call<{ device: string; kind: string }>("whoami");
+    expect(who.device).toBe(result.device);
+    expect(who.kind).toBe("client");
+  });
+
+  test("manual SSH code flow (auto-selected when SSH_CONNECTION is set) enrolls via GitHub SSO", async () => {
+    const cliDir = join(root, "inv-manual");
+    let capturedAuthUrl = "";
+    const { io, getStdout } = makeInvIo({
+      env: { INVINCIBLE_CLI_HOME: cliDir, INVINCIBLE_KEYSTORE: "file", SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" },
+      isTty: true,
+      readLine: async () => {
+        // Complete GitHub callback -> node returns HTML page containing <pre>tx.ticket</pre>
+        const u = new URL(capturedAuthUrl);
+        const cb = await fetch(
+          `${proxyOrigin}/connect/sso/callback/github?code=cli-gh-code&state=${encodeURIComponent(u.searchParams.get("state")!)}`,
+        );
+        expect(cb.status).toBe(200);
+        const html = await cb.text();
+        return html.match(/<pre>([^<]+)<\/pre>/)![1]!;
+      },
+    });
+    const origErr = io.err;
+    io.err = (text) => {
+      origErr(text);
+      const m = text.match(/https?:\/\/\S+/);
+      if (m) capturedAuthUrl = m[0];
+    };
+
+    const code = await invRun(["connect", `invincible://connect?origin=${encodeURIComponent(proxyOrigin)}&provider=github`, "--name", "SSH Box", "--json"], io);
+    expect(code).toBe(0);
+    const result = JSON.parse(getStdout()) as { paired: boolean; name: string };
+    expect(result.paired).toBe(true);
+    expect(result.name).toBe("SSH Box");
+  });
+
+  test("gi1. invite link seamlessly passes through to inv pair", async () => {
+    const admin = makeAdminClient();
+    const created = await admin.call<{ id: string; invite: string; url: string }>("createInvite", { kind: "client", origin: proxyOrigin });
+
+    const cliDir = join(root, "inv-passthrough");
+    const { io, getStdout } = makeInvIo({
+      env: { INVINCIBLE_CLI_HOME: cliDir, INVINCIBLE_KEYSTORE: "file" },
+      isTty: false,
+    });
+
+    // Approve the pending pairing as soon as `inv connect <gi1.…>` submits it
+    const approver = (async () => {
+      for (let i = 0; i < 40; i++) {
+        const { pairings } = await admin.call<{ pairings: { invite: string; device: string }[] }>("pairings");
+        const pending = pairings.find((p) => p.invite === created.id);
+        if (pending) {
+          await admin.call("approvePairing", { invite: pending.invite, device: pending.device });
+          return;
+        }
+        await Bun.sleep(25);
+      }
+    })();
+
+    const code = await invRun(["connect", created.invite, "--name", "Invite Passthrough", "--json"], io, {
+      pairIntervalMs: 30,
+      pairTimeoutMs: 5_000,
+    });
+    await approver;
+    expect(code).toBe(0);
+    const result = JSON.parse(getStdout()) as { paired: boolean; name: string };
+    expect(result.paired).toBe(true);
+    expect(result.name).toBe("Invite Passthrough");
+  });
+
+  test("Cloudflare edge token headers are attached from 0600 cf-edge.json / env without appearing in cli.json or URLs", async () => {
+    const cliDir = join(root, "inv-cf-edge");
+    const cliHome = new CliHome(cliDir);
+    cliHome.saveCfEdgeToken("FAKE-cf-client-id", "FAKE-cf-client-secret");
+
+    const seenHeaders: Record<string, string>[] = [];
+    const wrappedFetch = (async (input: string, init?: RequestInit) => {
+      const h = new Headers(init?.headers);
+      seenHeaders.push({
+        id: h.get("CF-Access-Client-Id") ?? "",
+        secret: h.get("CF-Access-Client-Secret") ?? "",
+      });
+      return fetch(input, init);
+    }) as typeof fetch;
+
+    const { io } = makeInvIo({
+      env: { INVINCIBLE_CLI_HOME: cliDir, INVINCIBLE_KEYSTORE: "file" },
+      isTty: true,
+    });
+    const code = await invRun(["connect", proxyOrigin, "--google", "--name", "Edge Client"], io, {
+      fetch: wrappedFetch,
+      openBrowser: async (authorizeUrl) => {
+        const u = new URL(authorizeUrl);
+        lastNonce = u.searchParams.get("nonce")!;
+        const cb = await fetch(
+          `${proxyOrigin}/connect/sso/callback/google?code=edge-code&state=${encodeURIComponent(u.searchParams.get("state")!)}`,
+          { redirect: "manual" },
+        );
+        await fetch(cb.headers.get("location")!);
+      },
+    });
+    expect(code).toBe(0);
+    expect(seenHeaders.length).toBeGreaterThanOrEqual(4); // methods, start, finish, whoami
+    for (const h of seenHeaders) {
+      expect(h.id).toBe("FAKE-cf-client-id");
+      expect(h.secret).toBe("FAKE-cf-client-secret");
+    }
+    // Never written into cli.json
+    const cliJson = readFileSync(cliHome.pairingPath, "utf8");
+    expect(cliJson).not.toContain("FAKE-cf-client-secret");
+  });
+});
