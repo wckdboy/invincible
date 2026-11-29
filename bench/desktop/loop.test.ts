@@ -3,6 +3,7 @@ import type { ExecResult } from "../../packages/core/src/index.ts";
 import { UNPROVEN } from "../../packages/agents/src/run.ts";
 import { type Asked, desktopActions, dollarsOf, gatewayAlone, loopAsk, modelsContext, standIn, throughGateway, viaLoop } from "./loop.ts";
 import { GOALS, shapeOf, shellTurns, standInTurns } from "./tasks.ts";
+import { perAction, RunTimes } from "./timing.ts";
 
 /*
  * The bench's way through a task by an agent's own tool loop with Claude's computer toolset (loop.ts), here without a
@@ -73,6 +74,25 @@ test("the stand-in drives a task through the loop in the toolset's own shape: se
     { calls: 11, asToolset: 11, results: 11, resultsAsToolset: 11, pictures: 1 },
   ]);
   expect(shapeOf(asked)).toBeNull();
+});
+
+test("a run's times: each model call the loop asks, and each command it runs, the model's actions told from the loop's own picture and tree", async () => {
+  const asked: Asked[] = [];
+  const counted = { calls: 0, usage: { input: 0, output: 0, cached: 0 } };
+  const times = new RunTimes();
+  const ctx = modelsContext("bench-stand-in-key-FAKE-0000", times.sending(standIn(standInTurns("form", where, ""), asked)));
+  const vm = desk();
+  const run = await viaLoop(GOALS.form(""), loopAsk(ctx, counted), vm.exec, counted, 40, undefined, undefined, times);
+  expect(run.error).toBeNull();
+  // Three calls to the model (the reviewer's turn is none), each sent; and every command it ran, in order: the
+  // toolset's actions the model's (one each), the pictures before and after each batch and the tree after it the loop's.
+  expect(times.calls.filter((c) => c.sent !== null)).toHaveLength(3);
+  const kept = "desktop screenshot --base64 --keep /work/.evidence/desktop";
+  expect(times.commands.map((c) => c.actions)).toEqual(vm.ran.map((command) => (command === kept || command === "desktop tree" ? 0 : 1)));
+  expect(times.commands.reduce((sum, c) => sum + c.actions, 0)).toBe(run.actions);
+  expect(times.commands.some((c) => c.look)).toBe(false);
+  // Every action is in a turn: each one's share of it is there.
+  expect(perAction(times.timeline()).action).toHaveLength(run.actions);
 });
 
 test("the stand-in that works the shell's way, as a model offered no toolset does, does the form in two commands: open and the tree, then the form filled and sent in one", async () => {

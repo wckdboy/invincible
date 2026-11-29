@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { ExecResult } from "../../packages/core/src/index.ts";
-import { benchLook, type EyesCount, eyesFraming, gatewayValues, inPixels, limitAnswer, lookOf, lookSpace, meterDollars, pacer, pictureSize, recordOf, routeOf, whyNotOurs } from "./model-runs.ts";
+import { benchLook, type EyesCount, eyesFraming, gatewayValues, inPixels, limitAnswer, lookOf, lookSpace, meterDollars, pacer, pictureSize, recordOf, routeOf, seconds, whyNotOurs } from "./model-runs.ts";
 import { spawned } from "../spawned.ts";
 
 /* The real model's runs (model-runs.ts): what is read of a gateway token's file, where each route's calls go, and the node's meter. */
@@ -81,6 +81,11 @@ test("a picture's own size is read from its bytes, a JPEG's or a PNG's; null for
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0x58, 0x03, 0xc0, 0x03, ...Array(9).fill(0)]);
   const png = Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.from([0, 0, 5, 0, 0, 0, 3, 0x20])]);
   expect([pictureSize(jpeg), pictureSize(png), pictureSize(Buffer.from("not a picture"))]).toEqual([[960, 600], [1280, 800], null]);
+});
+
+test("a time per action is said in seconds, its median beside its 90th percentile and how many it is of", () => {
+  expect(seconds({ median: 1680, p90: 4790, n: 104 })).toBe("1.7 s (p90 4.8 s, n=104)");
+  expect(seconds(null)).toBe("-");
 });
 
 test("an answer that says a plan's allowance or its rate is spent stops the runs; any other failure doesn't", () => {

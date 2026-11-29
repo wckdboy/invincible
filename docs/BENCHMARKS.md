@@ -288,7 +288,10 @@ everything but the model.
   - the record, by task: passes, the model calls and actions a run took, the calls per action (the median beside the
     worst; an action is every `desktop` command, the toolset's or inside a shell's own), the looks, tokens, dollars and
     minutes. Once five runs of each task are recorded, it is the suite's model baseline
-    (`bench/baseline/desktop-model.json`), its bar 18 of 20 passes.
+    (`bench/baseline/desktop-model.json`), its bar 18 of 20 passes. Beside it, each run's time per action
+    (`bench/desktop/timing.ts`, since 29 November 2026): its share of its turn end to end and past the pacer's wait, a
+    command's own run, a model call and a look, each the median beside the 90th percentile, for each run and for the
+    runs together.
   - **27 November 2026, on OpenCode Go.** On Ultra, in Kata VMs from images built from bf67db17. The token was scoped
     to opencode-go alone, with at most 150 model calls a model; no answer said the allowance was spent. The load was
     0.5 to 16 on 32 cores. Two passes, three runs of each task (two for GLM-5.3):
@@ -318,8 +321,8 @@ everything but the model.
     token scoped to opencode-go alone, each model within 120 calls of the day, paced as on 28 November; none was
     refused, and the meter read $0 for every run. The load was 0.9 to 9.3 on 32 cores. Five runs of the form for each
     model, and the five GLM-5.3's baseline lacked (terminal, settings and three of the editor), each timed by a copy of
-    the bench that kept every model call's start, first words and end, and every command's run (the bench keeps a
-    run's whole time alone).
+    the bench that kept every model call's start, first words and end, and every command's run (the bench then kept a
+    run's whole time alone; it has kept these since, timing.ts).
 
     | Engineer, and its eyes | Passed | Calls per action, median (worst) | Looks a run, median (most) | Minutes a task, median (most) |
     |---|---|---|---|---|

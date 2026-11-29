@@ -7,6 +7,7 @@ import { OUT_DIR } from "../scorecard.ts";
 import { buildImages } from "./images.ts";
 import { dollarsOf, gatewayAlone, modelsContext, MODEL, recording, throughGateway } from "./loop.ts";
 import { runTask, TASKS, type TaskName, type TaskRun } from "./tasks.ts";
+import { type PerAction, perAction, RunTimes, type Spread, type Timing, timingOf } from "./timing.ts";
 import { bench, BenchVm, cannotRunHere, clearLeftovers, IN_VM } from "./vm.ts";
 import { spawned } from "../spawned.ts";
 
@@ -251,8 +252,11 @@ export async function benchLook(question: string, inVm: (command: string, timeou
   return said(0, `${inPixels((answer.choices?.[0]?.message?.content ?? "").trim() || "(it said nothing)", space, size)}\n`, "", t0);
 }
 
+/** A spread said in seconds: its median, its 90th percentile and how many. */
+export const seconds = (spread: Spread | null): string => (spread ? `${(spread.median / 1000).toFixed(1)} s (p90 ${(spread.p90 / 1000).toFixed(1)} s, n=${spread.n})` : "-");
+
 /** One run as the runner keeps it: the task's run, what it cost (an upper bound, and the node's meter), how long it took, and its eyes' calls. */
-export type RunRecord = TaskRun & { dollars: number; meter: number | null; minutes: number; eyes?: EyesCount };
+export type RunRecord = TaskRun & { dollars: number; meter: number | null; minutes: number; eyes?: EyesCount; timing?: Timing };
 
 const median = (xs: readonly number[]): number | null => {
   if (!xs.length) return null;
@@ -342,6 +346,8 @@ async function main(): Promise<void> {
   await buildImages(b);
   const { vm } = await BenchVm.make(b, { desktop: true, seed: 1 });
   const done: RunRecord[] = [];
+  /** Every run's samples together, for the runs' time per action. */
+  const samples: PerAction = { action: [], unpaced: [], own: [], call: [], pacer: [], look: [] };
   let spent = 0;
   /** Model calls so far, by model: the engineer's and the eyes'. */
   const calls = new Map<string, number>();
@@ -363,6 +369,7 @@ async function main(): Promise<void> {
         const before = await meter();
         const t0 = performance.now();
         const count: EyesCount = { calls: 0, input: 0, output: 0, ms: 0, failed: 0 };
+        const times = new RunTimes();
         const limited = (why: string) => {
           stopped ??= `a limit answer: ${why.slice(0, 240)}`;
           stop.abort(new Error(stopped));
@@ -370,8 +377,8 @@ async function main(): Promise<void> {
         const r = await runTask(vm, task, "model", run, {
           ctx: (asked) =>
             way.openai
-              ? modelsContext(way.token, recording(pace(gatewayAlone(way.base)), asked), way.model, { id: way.openai, baseUrl: way.base })
-              : modelsContext(way.token, recording(throughGateway(way.base, { versioned: way.versioned }), asked), way.model),
+              ? modelsContext(way.token, recording(pace(times.sending(gatewayAlone(way.base))), asked), way.model, { id: way.openai, baseUrl: way.base })
+              : modelsContext(way.token, recording(times.sending(throughGateway(way.base, { versioned: way.versioned })), asked), way.model),
           spent: (counted) => {
             if (onPlan) {
               const engineer = (calls.get(way.model) ?? 0) + counted.calls + (eyes?.model === way.model ? count.calls : 0);
@@ -379,6 +386,7 @@ async function main(): Promise<void> {
             } else if (dollarsOf(counted.usage) > share) stop.abort(new Error(`the run passed its share of $${share}`));
           },
           signal: stop.signal,
+          times,
           ...(onPlan ? { toolset: false } : {}),
           ...(eyes
             ? {
@@ -397,10 +405,13 @@ async function main(): Promise<void> {
         const dollars = onPlan ? 0 : dollarsOf(usage);
         spent += dollars;
         const after = await meter();
-        const one: RunRecord = { ...r, dollars: Number(dollars.toFixed(4)), meter: before !== null && after !== null ? Number((after - before).toFixed(4)) : null, minutes: Number(((performance.now() - t0) / 60_000).toFixed(2)), ...(eyes ? { eyes: { ...count, ms: Math.round(count.ms) } } : {}) };
+        const these = perAction(times.timeline());
+        for (const key of Object.keys(samples) as (keyof PerAction)[]) samples[key].push(...these[key]);
+        const timing = timingOf(these);
+        const one: RunRecord = { ...r, dollars: Number(dollars.toFixed(4)), meter: before !== null && after !== null ? Number((after - before).toFixed(4)) : null, minutes: Number(((performance.now() - t0) / 60_000).toFixed(2)), ...(eyes ? { eyes: { ...count, ms: Math.round(count.ms) } } : {}), timing };
         done.push(one);
         if (!r.pass && r.why.startsWith("the loop failed:") && limitAnswer(r.why)) stopped ??= `a limit answer: ${r.why.slice(0, 240)}`;
-        log(`${task} ${run}: ${r.pass ? "pass" : `fail: ${r.why.slice(0, 160)}`} · ${r.loop?.calls ?? 0} calls, ${r.loop?.actions ?? 0} actions${eyes ? `, ${count.calls} looks` : ""} · ${usage.input} in (${usage.cached ?? 0} cached), ${usage.output} out · ${onPlan ? "a plan's" : `≤ $${one.dollars}`}${one.meter !== null ? `, the meter $${one.meter}` : ""} · ${one.minutes} min`);
+        log(`${task} ${run}: ${r.pass ? "pass" : `fail: ${r.why.slice(0, 160)}`} · ${r.loop?.calls ?? 0} calls, ${r.loop?.actions ?? 0} actions${eyes ? `, ${count.calls} looks` : ""} · ${usage.input} in (${usage.cached ?? 0} cached), ${usage.output} out · ${onPlan ? "a plan's" : `≤ $${one.dollars}`}${one.meter !== null ? `, the meter $${one.meter}` : ""} · ${one.minutes} min · an action ${seconds(timing.action)}, past the pacer ${seconds(timing.unpaced)}, a model call ${seconds(timing.call)}`);
       }
       if (stopped) break;
     }
@@ -409,6 +420,8 @@ async function main(): Promise<void> {
     await clearLeftovers(b);
   }
   if (stopped) log(`stopped: ${stopped}`);
+  const all = timingOf(samples);
+  log(`the runs' time per action: end to end ${seconds(all.action)}; past the pacer's wait ${seconds(all.unpaced)}; a command's own run ${seconds(all.own)}; a model call ${seconds(all.call)}; a look ${seconds(all.look)}`);
   const report = {
     at: new Date().toISOString(),
     commit: process.env.INVINCIBLE_BENCH_COMMIT ?? "unknown",
@@ -418,6 +431,8 @@ async function main(): Promise<void> {
     calls: Object.fromEntries(calls),
     stopped,
     runs: done,
+    // (Each action's, every run's together: see timing.ts.)
+    timing: timingOf(samples),
     spentUpperBound: Number(spent.toFixed(4)),
     meterTotal: done.every((r) => r.meter !== null) ? Number(done.reduce((s, r) => s + r.meter!, 0).toFixed(4)) : null,
   };

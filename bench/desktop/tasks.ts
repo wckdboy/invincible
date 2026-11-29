@@ -5,6 +5,7 @@ import type { ModelsContext } from "../../packages/models/src/index.ts";
 import { UNPROVEN } from "../../packages/agents/src/run.ts";
 import { OUT_DIR } from "../scorecard.ts";
 import { type Asked, environmentFor, type LoopRun, loopAsk, modelsContext, standIn, type Turn, viaLoop, type Where } from "./loop.ts";
+import type { RunTimes } from "./timing.ts";
 import { type BenchVm, IN_VM, type Ran } from "./vm.ts";
 
 /*
@@ -50,6 +51,8 @@ export interface ModelWay {
   eyes?: boolean;
   /** Each command the loop gives, run its own way where it has one (a look answered from the bench's side); `vm` runs it in the VM. */
   exec?(command: string, timeoutSec: number, vm: (command: string, timeoutSec: number) => Promise<ExecResult>): Promise<ExecResult>;
+  /** The run's times, each model call and command as the loop asks and runs them (timing.ts): its time per action. */
+  times?: RunTimes;
 }
 
 export interface TaskRun {
@@ -237,7 +240,7 @@ export async function runTask(vm: BenchVm, task: TaskName, policy: Policy, run: 
         way?.spent?.(counted);
       }
     };
-    looped = await viaLoop(GOALS[task](file), ask, exec, counted, way?.maxSteps ?? 40, way?.signal, environmentFor(way?.eyes ?? false));
+    looped = await viaLoop(GOALS[task](file), ask, exec, counted, way?.maxSteps ?? 40, way?.signal, environmentFor(way?.eyes ?? false), way?.times);
     commands += looped.actions + looped.commands;
     // (A model offered no toolset works the desktop by its shell's `desktop` command: no toolset's shape to hold it to.)
     shape = way?.toolset === false || policy === "shell" ? null : shapeOf(asked, !way);

@@ -4,6 +4,7 @@ import { chat, type ModelsContext } from "../../packages/models/src/index.ts";
 import { desktopBriefing, LOOKING } from "../../packages/agents/src/desktop-command.ts";
 import { COMPUTER_MEMBERS } from "../../packages/agents/src/engineer-tools.ts";
 import { type RunDeps, type RunEvent, type RunOutcome, runLoop } from "../../packages/agents/src/run.ts";
+import type { RunTimes } from "./timing.ts";
 
 /*
  * The four tasks through an agent's own tool loop (C1 step 7): runLoop with its tools and Claude's computer toolset,
@@ -205,15 +206,44 @@ export const ENVIRONMENT = environmentFor();
 /** How many of the desktop's commands a command gives: each `desktop <verb>` where a command begins in it (as actsOnDesktop reads it). */
 export const desktopActions = (command: string): number => command.match(/(^|[;&|(\n]\s*|\$\(\s*|`\s*)desktop\s+[a-z_]+/g)?.length ?? 0;
 
-export async function viaLoop(goal: string, ask: RunDeps["ask"], exec: (command: string, timeoutSec: number) => Promise<ExecResult>, counted: { calls: number; usage: Usage; unknown?: number }, maxSteps = 40, signal?: AbortSignal, environment = ENVIRONMENT): Promise<LoopRun> {
+export async function viaLoop(goal: string, ask: RunDeps["ask"], exec: (command: string, timeoutSec: number) => Promise<ExecResult>, counted: { calls: number; usage: Usage; unknown?: number }, maxSteps = 40, signal?: AbortSignal, environment = ENVIRONMENT, times?: RunTimes): Promise<LoopRun> {
   const events: RunEvent[] = [];
   const t0 = performance.now();
   let outcome: RunOutcome | null = null;
   let error: string | null = null;
+  // (With `times`: each model call it asks and each command it runs. A command is the model's while the loop has said it
+  // and not yet seen it through: from its "command" event to its "observation"; the loop's own picture or tree is
+  // outside every one.)
+  let pending = 0;
+  const emit = (event: RunEvent) => {
+    events.push(event);
+    if (event.type === "command") pending++;
+    else if (event.type === "observation") pending = Math.max(0, pending - 1);
+  };
+  const timedAsk: RunDeps["ask"] = times
+    ? async (...args) => {
+        const ended = times.asked();
+        try {
+          return await ask(...args);
+        } finally {
+          ended();
+        }
+      }
+    : ask;
+  const timedExec = times
+    ? async (command: string, timeoutSec: number) => {
+        const done = times.command(pending > 0 ? desktopActions(command) : 0, pending > 0 && /^\s*desktop\s+look\b/.test(command));
+        try {
+          return await exec(command, timeoutSec);
+        } finally {
+          done();
+        }
+      }
+    : exec;
   try {
     outcome = await runLoop(
       { goal, environment, plan: "", tools: true, computer: true, maxSteps, maxRevisions: 0, commandTimeoutSec: 120 },
-      { ask, exec, emit: (event) => events.push(event), sleep: async () => {}, ...(signal ? { signal } : {}) },
+      { ask: timedAsk, exec: timedExec, emit, sleep: async () => {}, ...(signal ? { signal } : {}) },
     );
   } catch (e) {
     error = String((e as Error).message ?? e).slice(0, 300);
