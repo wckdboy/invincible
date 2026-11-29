@@ -1580,14 +1580,15 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   function pullChip(pull: ReturnType<typeof mainPull>, more: number): HTMLElement | null {
     if (!pull) return null;
     const words = `#${pull.number} · ${pull.state}${more > 0 ? ` · +${more}` : ""}`;
-    return h("a", { class: `chip pull-chip pull-${pull.state}`, href: pull.url, target: "_blank", rel: "noopener noreferrer", title: pull.title, "aria-label": `Its pull request, #${pull.number}, ${pull.state}${pull.title ? `: ${pull.title}` : ""}${more > 0 ? `, and ${more} more` : ""}` }, icon("review", { size: 12 }), words);
+    return h("a", { class: `chip tnum pull-chip pull-${pull.state}`, href: pull.url, target: "_blank", rel: "noopener noreferrer", title: pull.title, "aria-label": `Its pull request, #${pull.number}, ${pull.state}${pull.title ? `: ${pull.title}` : ""}${more > 0 ? `, and ${more} more` : ""}` }, icon("review", { size: 12 }), words);
   }
 
   function renderSub(): void {
     options.refresh();
     if (current) {
       // The bar over a chat (the projects page's polish, 29 November 2026, in our own look): where it is, as a breadcrumb,
-      // its project / its title; then at its end its branch, mono, its worktree in details under it, and its pull request.
+      // its project / its title; then at its end its branch, mono (a machine value: DESIGN.md, Type), its worktree in
+      // details under it, and its pull request, its number in tabular sans.
       // Its title isn't said where it only repeats its first message's first words, which the thread says right under it
       // (nothing said twice): then its place is kept, quiet, so nothing under it moves, and Rename is in the ⋯ menu.
       const first = thread.turns.find((turn) => turn.role === "user");
@@ -1615,7 +1616,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
           ? h(
               "button",
               {
-                class: "chip mono chat-branch",
+                class: "chip tech chat-branch",
                 type: "button",
                 "aria-expanded": String(worktreeOpen === chatId),
                 "aria-controls": "chat-worktree",
@@ -1634,9 +1635,11 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
         const said = worktreeDetails(worktree);
         replace(
           worktreeEl,
+          // (A quiet word, not an eyebrow: those head sections, in the places DESIGN.md names. Its path and the branch it
+          // began from are machine values, in mono.)
           h("span", { class: "chat-sub-details-label" }, "Worktree"),
-          h("span", { class: "mono" }, said.path),
-          said.from ? h("span", {}, "begun from ", h("span", { class: "mono" }, said.from)) : null,
+          h("span", { class: "tech" }, said.path),
+          said.from ? h("span", {}, "begun from ", h("span", { class: "tech" }, said.from)) : null,
           h("span", {}, `on ${said.on}`),
           button("Copy its path", { size: "sm", variant: "ghost", iconOnly: true, icon: "copy", onClick: () => void copyText(said.path, "Path copied") }),
         );

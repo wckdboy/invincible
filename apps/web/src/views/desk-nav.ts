@@ -69,8 +69,10 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   // ---- one row: a thread, an agent, your agent ----
   const rowOf = (opts: { key: string; href: string; run?: () => void; face: HTMLElement | SVGElement; title: string; chip?: string; chipTone?: string; meta?: string; state: AgentState; label: string; depth?: number }): HTMLElement => {
     const attrs = { class: "desk-row", "data-key": opts.key, "data-state": opts.state, "data-depth": opts.depth ? String(opts.depth) : null, title: opts.label, "aria-label": opts.label };
-    // (A chat's own branch, where its project gives it a worktree: after its title, as T3 Code's rows show a thread's.)
-    const parts = [h("span", { class: "desk-face" }, opts.face), h("span", { class: "desk-title" }, opts.title), opts.chip ? h("span", { class: `desk-chip mono${opts.chipTone ? ` ${opts.chipTone}` : ""}` }, opts.chip) : null, opts.meta ? h("span", { class: "desk-meta tnum" }, opts.meta) : null];
+    // (A chat's own branch, where its project gives it a worktree: after its title, as T3 Code's rows show a thread's. Its
+    // pull request's number and state are a number and a word, in tabular sans; its branch's part a machine value, in mono:
+    // DESIGN.md, Type.)
+    const parts = [h("span", { class: "desk-face" }, opts.face), h("span", { class: "desk-title" }, opts.title), opts.chip ? h("span", { class: `desk-chip ${opts.chipTone ? `tnum ${opts.chipTone}` : "tech"}` }, opts.chip) : null, opts.meta ? h("span", { class: "desk-meta tnum" }, opts.meta) : null];
     return opts.run ? h("button", { ...attrs, type: "button", onclick: () => opts.run?.() }, ...parts) : h("a", { ...attrs, href: opts.href }, ...parts);
   };
   const threadRow = (thread: Thread, now: number, depth = 1): HTMLElement => {
