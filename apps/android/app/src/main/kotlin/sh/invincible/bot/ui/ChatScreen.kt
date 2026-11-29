@@ -56,6 +56,7 @@ import kotlinx.coroutines.delay
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.AgentState
 import sh.invincible.bot.core.ChatList
+import sh.invincible.bot.core.Given
 import sh.invincible.bot.core.Underway
 import sh.invincible.bot.core.UnderwayWords
 import sh.invincible.bot.core.bool
@@ -172,6 +173,21 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
         LaunchedEffect(welcome) { if (welcome) chat.loadChats() }
         // (What needs your answer is counted once: the head above says it, live, so the card leaves its own count out.)
         val awayShown = sh.invincible.bot.core.Away.shown(away, countShown = table.primary.tone == "warn")
+        // Tasks this chat gave (first frame from POST /api/conversations/get, live updates from /underway): placed under the
+        // answer that gave them as one GivenCard, so UnderwayRow below only shows tasks that weren't placed on a card.
+        val keptGiven by chat.given.collectAsState()
+        val effectiveGiven = if (underway.given.isNotEmpty()) underway.given else keptGiven
+        val placed = remember(bubbles, effectiveGiven) {
+            if (effectiveGiven.isEmpty()) emptyMap()
+            else Given.toTurns(
+                bubbles.mapIndexedNotNull { i, b ->
+                    val start = b.startedAt ?: return@mapIndexedNotNull null
+                    Given.Turn(id = i, role = b.role, startedAt = start, endedAt = b.endedAt)
+                },
+                effectiveGiven,
+            )
+        }
+        val placedIds = remember(placed) { placed.values.flatten().toSet() }
         // Every item it lists, each by its key, made in one place (ChatItem.of: ChatItemsTest holds every key once).
         val shown = ChatItem.of(
             reading = opening && bubbles.isEmpty(),
@@ -179,7 +195,7 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
             away = bubbles.isEmpty() && awayShown.isNotEmpty() && !opening,
             messages = bubbles.size,
             steers = steering.size,
-            tasks = underway.tasks.map { it.id },
+            tasks = underway.tasks.map { it.id }.filterNot { it in placedIds },
             looks = underway.looks.map { it.id },
             queued = queue.isNotEmpty(),
             notice = notice != null,
@@ -215,6 +231,15 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
                     val b = bubbles[i]
                     if (i in marks) b.at?.let { TimeMark(times.mark(it, minute * 60_000)) }
                     Message(b, if (i == bubbles.lastIndex && !live) { choice -> chat.send(choice) } else null)
+                    placed[i]?.takeIf { it.isNotEmpty() }?.let { ids ->
+                        GivenCard(
+                            ids = ids,
+                            tasks = table.tasks,
+                            agents = table.snapshot?.agents ?: emptyList(),
+                            removed = table.snapshot?.removed ?: emptyList(),
+                            openTask = openTask,
+                        )
+                    }
                 }
                 // Your words on their way into its turn (a steer): your bubbles, as they went, until it takes them.
                 is ChatItem.Steer -> MyBubble(steering[item.index], pending = true)
@@ -251,7 +276,7 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
 private fun rememberUnderway(app: AppModel, live: Boolean, asked: Int): Underway {
     val conversation by app.chat.conversation.collectAsState()
     val online by app.online.collectAsState()
-    var shown by remember { mutableStateOf(Underway()) }
+    var shown by remember(conversation) { mutableStateOf(Underway()) }
     suspend fun ask(): Boolean {
         val id = conversation ?: return false
         val got = runCatching { app.client?.post("/api/conversations/underway", Json.obj("id" to id)) }.getOrNull() ?: return false
@@ -260,6 +285,12 @@ private fun rememberUnderway(app: AppModel, live: Boolean, asked: Int): Underway
     }
     LaunchedEffect(conversation, asked) {
         if (conversation == null) shown = Underway() else ask()
+    }
+    // Its answer just ended: ask at once what it gave or set in it, so GivenCard draws without waiting for the next tick.
+    var wasLive by remember(conversation) { mutableStateOf(live) }
+    LaunchedEffect(live, conversation) {
+        if (wasLive && !live && conversation != null) ask()
+        wasLive = live
     }
     FollowTopics(app, listOf("team", "turns"), conversation, everyMs = null, gapMs = 2_000) { ask() }
     LaunchedEffect(conversation, live, online) {

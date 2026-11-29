@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import sh.invincible.bot.core.Composer
+import sh.invincible.bot.core.Given
+import sh.invincible.bot.core.GivenTask
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.Live
 import sh.invincible.bot.core.LookNote
@@ -29,6 +31,9 @@ data class Bubble(
     val look: LookNote? = null,
     /** When it was said (ms), where the chat marks that (ChatList.timeMarks); null for an answer, said under what it answers. */
     val at: Long? = null,
+    /** When the message began (ms) and ended (ms, on an answer): where a chat places the tasks an answer gave (Given.toTurns). */
+    val startedAt: Long? = null,
+    val endedAt: Long? = null,
 ) {
     val mine: Boolean get() = role == "user" && look == null
     val streaming: Boolean get() = status == "streaming"
@@ -47,6 +52,7 @@ internal fun latestKept(chats: List<Json>): String? = chats.firstNotNullOfOrNull
  * its when it came back; an answer says nothing of when: it is said under what it answers (ChatList.timeMarks).
  */
 internal fun bubblesOf(messages: List<Json>): List<Bubble> = messages.map { m ->
+    val created = m["createdAt"].long
     Bubble(
         role = m["role"].string ?: "assistant",
         text = m["content"].string ?: "",
@@ -56,7 +62,9 @@ internal fun bubblesOf(messages: List<Json>): List<Bubble> = messages.map { m ->
         error = m["error"].string,
         files = m["attachments"].list.mapNotNull { it["name"].string },
         look = m["look"].let { l -> l["note"].string?.let { LookNote(l["set"].long ?: 0L, it) } },
-        at = if (m["role"].string == "user") m["createdAt"].long else null,
+        at = if (m["role"].string == "user") created else null,
+        startedAt = created,
+        endedAt = m["endedAt"].long,
     )
 }
 
@@ -70,6 +78,10 @@ class ChatModel(private val app: AppModel) {
 
     private val _bubbles = MutableStateFlow<List<Bubble>>(emptyList())
     val bubbles: StateFlow<List<Bubble>> = _bubbles.asStateFlow()
+
+    /** Tasks this chat gave and when, as POST /api/conversations/get returned them (so the card draws on the first frame). */
+    private val _given = MutableStateFlow<List<GivenTask>>(emptyList())
+    val given: StateFlow<List<GivenTask>> = _given.asStateFlow()
 
     /** A turn of its is being watched here. */
     private val _live = MutableStateFlow(false)
@@ -148,6 +160,7 @@ class ChatModel(private val app: AppModel) {
         _conversation.value = null
         _title.value = null
         _bubbles.value = emptyList()
+        _given.value = emptyList()
         _problem.value = null
         _chats.value = emptyList()
     }
@@ -206,6 +219,7 @@ class ChatModel(private val app: AppModel) {
         _conversation.value = null
         _title.value = null
         _bubbles.value = emptyList()
+        _given.value = emptyList()
         _problem.value = null
     }
 
@@ -214,6 +228,7 @@ class ChatModel(private val app: AppModel) {
         leave()
         forgetQueue()
         _conversation.value = id
+        _given.value = emptyList()
         _problem.value = null
         app.launch { read(id, attach = true) }
     }
@@ -225,6 +240,7 @@ class ChatModel(private val app: AppModel) {
             if (_conversation.value != id) return
             _title.value = view["title"].string
             _bubbles.value = bubblesOf(view["messages"].list)
+            _given.value = Given.parseList(view["given"])
             readQueue(view)
             if (view["unread"].bool == true) runCatching { c.post("/api/conversations/seen", Json.obj("id" to id)) }
             val running = view["turn"]
@@ -245,7 +261,8 @@ class ChatModel(private val app: AppModel) {
         val c = app.client ?: return
         if ((words.isEmpty() && attachments.isEmpty()) || _live.value) return
         val names = attachments.mapNotNull { it["name"].string }
-        _bubbles.value = _bubbles.value + Bubble("user", words, files = names, at = System.currentTimeMillis()) + Bubble("assistant", "", "streaming")
+        val now = System.currentTimeMillis()
+        _bubbles.value = _bubbles.value + Bubble("user", words, files = names, at = now, startedAt = now) + Bubble("assistant", "", "streaming", startedAt = now)
         val id = _conversation.value
         val body = Json.obj(
             "role" to "planner",
@@ -261,7 +278,12 @@ class ChatModel(private val app: AppModel) {
         // (The node replays the turn from its start: its answer is shown as it stands, then goes on live.)
         val shown = _bubbles.value
         val last = shown.lastOrNull()
-        _bubbles.value = if (last != null && !last.mine) shown.dropLast(1) + last.copy(text = "", status = "streaming", steps = emptyList()) else shown + Bubble("assistant", "", "streaming")
+        val now = System.currentTimeMillis()
+        _bubbles.value = if (last != null && !last.mine) {
+            shown.dropLast(1) + last.copy(text = "", status = "streaming", steps = emptyList(), startedAt = last.startedAt ?: now, endedAt = null)
+        } else {
+            shown + Bubble("assistant", "", "streaming", startedAt = now)
+        }
         stream { alive -> c.events("/api/turns/attach", Json.obj("turn" to turnId), alive) }
     }
 
@@ -330,7 +352,8 @@ class ChatModel(private val app: AppModel) {
     }
 
     private fun finish(status: String, error: String? = null) {
-        answer { if (it.streaming) it.copy(status = status, error = error ?: it.error) else it }
+        val now = System.currentTimeMillis()
+        answer { if (it.streaming) it.copy(status = status, error = error ?: it.error, endedAt = it.endedAt ?: now) else it }
         if (error != null) _problem.value = error
     }
 
@@ -371,6 +394,7 @@ class ChatModel(private val app: AppModel) {
         val c = app.client ?: return
         val view = runCatching { c.post("/api/conversations/get", Json.obj("id" to id))["conversation"] }.getOrNull() ?: return
         if (_conversation.value != id) return
+        if (view["given"] != null) _given.value = Given.parseList(view["given"])
         readQueue(view)
         val running = view["turn"]
         if (!_live.value && running != null && running != Json.Null && running["watchable"].bool != false) running["id"].string?.let { attachTo(it) }
