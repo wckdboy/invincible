@@ -121,7 +121,9 @@ describe("the git read gateway, for your accounts' repositories", () => {
     const accounts = { account: (id: string) => store.accounts().find((a) => a.id === id) ?? null, token: async (a: { id: string }) => vault.reveal(`account:${a.id}`) };
     const call = (path: string, init: RequestInit & { token?: string } = {}) =>
       handleGitGateway(new Request(`http://172.31.248.1:7402${path}`, { ...init, headers: { authorization: `Bearer ${init.token ?? token}`, ...(init.headers ?? {}) } }), { store, vault, tokens, ledger: (e) => ledger.push(e), fetch, accounts });
-    return { call, seen, ledger, mint, store, identity };
+    // (A token minted with no list of providers, as `invincible token mint` mints one.)
+    const mintOpen = () => tokens.mint({ label: "run:opencode", ttlMinutes: 60, maxRequests: 1000 }).token;
+    return { call, seen, ledger, mint, mintOpen, tokens, store, identity };
   }
 
   const AT = `/git/@${ACCOUNT}/wckdboy/invincible.git`;
@@ -169,6 +171,19 @@ describe("the git read gateway, for your accounts' repositories", () => {
     expect((await post(chunked(over))).status).toBe(413);
     // (What's over it never reaches the forge; what's at it reaches it whole.)
     expect(seen.map((s) => s.size)).toEqual([UPLOAD_PACK_BODY_MAX, UPLOAD_PACK_BODY_MAX]);
+  });
+
+  test("a token that names no scope reads none of your accounts' repositories: their scopes are named, or not had (F3)", async () => {
+    // (The security review of 29 November 2026, F3: a token minted with no list of providers, as `invincible run -- <cmd>`
+    // and `invincible token mint` mint one, read every repository of every account.)
+    const { call, seen, mintOpen, tokens } = accountSetup();
+    const open = mintOpen();
+    expect(tokens.consume(open, `git:@${ACCOUNT}:wckdboy:invincible`)).toEqual({ ok: false, reason: `token not valid for git:@${ACCOUNT}:wckdboy:invincible` });
+    // (A model provider it still reaches: what it was minted for.)
+    expect(tokens.consume(open, "openai")).toEqual({ ok: true });
+    // Through the gateway: refused before anything reaches the forge.
+    expect((await call(`${AT}/info/refs?service=git-upload-pack`, { token: open })).status).toBe(401);
+    expect(seen).toEqual([]);
   });
 
   test("an account taken away has no repositories here", async () => {

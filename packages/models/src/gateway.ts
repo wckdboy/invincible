@@ -68,7 +68,9 @@ export class GatewayTokens {
     const info = this.info(hash);
     if (!info) return { ok: false, reason: "unknown token" };
     if (info.expiresAt <= this.now()) return { ok: false, reason: "token expired" };
-    if (info.providers && !info.providers.includes(provider)) return { ok: false, reason: `token not valid for ${provider}` };
+    // (A repository of one of your accounts is had by naming its scope alone: a token that names none covers the model
+    // providers it was minted for, never your accounts' repositories (the security review of 29 November 2026, F3).)
+    if (info.providers ? !info.providers.includes(provider) : provider.startsWith("git:@")) return { ok: false, reason: `token not valid for ${provider}` };
     const updated = this.db
       .query("UPDATE gw_tokens SET used = used + 1 WHERE hash = ? AND used < max_requests")
       .run(hash).changes;
