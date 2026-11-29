@@ -19,7 +19,7 @@ const chatOf = (id: string, extra: Partial<ConversationSummary> = {}): Conversat
 const ghPull = (number: number, ref: string, state: "open" | "closed", extra: Record<string, unknown> = {}) => ({ number, state, merged_at: null, html_url: `https://github.com/wckdboy/site/pull/${number}`, title: `#${number}`, head: { ref }, ...extra });
 const fjPull = (number: number, ref: string, state: "open" | "closed", extra: Record<string, unknown> = {}) => ({ number, state, merged: false, html_url: `https://forge.example/git/wckdboy/invincible/pulls/${number}`, title: `#${number}`, head: { ref }, ...extra });
 
-function setup(chats: ConversationSummary[], answers: Record<string, unknown>, opts: { accounts?: AccountFacts[]; failing?: boolean } = {}) {
+function setup(chats: ConversationSummary[], answers: Record<string, unknown>, opts: { accounts?: AccountFacts[]; projects?: ProjectView[]; failing?: boolean } = {}) {
   const byId = new Map(chats.map((c) => [c.id, c]));
   const kept: { id: string; pulls: ChatPull[] }[] = [];
   const asked: string[] = [];
@@ -41,7 +41,7 @@ function setup(chats: ConversationSummary[], answers: Record<string, unknown>, o
         byId.set(id, { ...byId.get(id)!, pulls: [...pulls] });
       },
     },
-    projects: () => [PROJECT],
+    projects: () => opts.projects ?? [PROJECT],
     accounts: () => opts.accounts ?? [GITHUB, FORGEJO],
     token: async () => TOKEN,
     fetch: fetchFn,
@@ -125,6 +125,13 @@ describe("a chat's pull requests", () => {
     expect(() => watch.unlink(chat("c"), "https://forge.example/git/wckdboy/invincible/pulls/3")).toThrow("found from the chat's own branch");
     expect(() => watch.unlink(chat("c"), "https://github.com/wckdboy/site/pull/7")).toThrow("no pull request at that page is linked");
   });
+
+  test("a page as you paste it, whatever its case: linked once, unlinked by it (a forge's owners and names are the same in any case)", async () => {
+    const { watch, chat } = setup([chatOf("c")], { "api.github.com/repos/WckdBoy/Site/pulls/7": ghPull(7, "fix/x", "open") });
+    expect((await watch.link(chat("c"), "https://github.com/WckdBoy/Site/pull/7")).map((p) => p.url)).toEqual(["https://github.com/wckdboy/site/pull/7"]);
+    expect(await watch.link(chat("c"), "https://github.com/WckdBoy/Site/pull/7")).toHaveLength(1);
+    expect(watch.unlink(chat("c"), "https://github.com/WCKDBOY/SITE/pull/7")).toEqual([]);
+  });
 });
 
 describe("read again every 3 minutes", () => {
@@ -143,6 +150,17 @@ describe("read again every 3 minutes", () => {
       {},
     );
     expect(watch.due().map((c) => c.id)).toEqual(["newer", "branch", "old-open"]);
+  });
+
+  test("only chats it can ask about: one in a project on a forge no account of yours is on never takes another's place", () => {
+    const elsewhere = { ...PROJECT, id: "gl", identity: { ...PROJECT.identity!, host: "gitlab.example", canonicalKey: "gitlab.example/wckdboy/x" } } as ProjectView;
+    const many = Array.from({ length: 40 }, (_, i) => chatOf(`gl${i}`, { project: "gl", worktree: worktree(`g${String(i).padStart(11, "0")}`), updatedAt: NOW - 1000 + i }));
+    const { watch } = setup([...many, chatOf("mine", { worktree: worktree("mmmmmmmmmmmm"), updatedAt: NOW - DAY })], {}, { projects: [PROJECT, elsewhere] });
+    expect(watch.due().map((c) => c.id)).toEqual(["mine"]);
+    // (Nor a link whose account was taken away since.)
+    const linked: ChatPull = { number: 7, state: "open", url: "https://github.com/wckdboy/site/pull/7", title: "", source: "linked", at: 1 };
+    const gone = setup([chatOf("l", { project: null, pulls: [linked] })], {}, { accounts: [FORGEJO] });
+    expect(gone.watch.due()).toEqual([]);
   });
 
   test("a round reads each; one that can't be read is kept as it was, and said once, not every round", async () => {

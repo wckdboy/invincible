@@ -65,6 +65,8 @@ export function pullPage(url: string, accounts: readonly AccountFacts[]): { acco
   return { why: hosts.length ? `it isn't a pull request's page on ${hosts.join(" or ")}, where your accounts are: add the account of its forge first` : "no account of yours is on a forge yet: add one, then link its pull requests" };
 }
 
+/** The same page, in any case: a forge's owners and repositories are the same whatever their case. */
+const samePage = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 /** The same pull requests, as far as a chip says them (their times aside). */
 const same = (a: readonly ChatPull[], b: readonly ChatPull[]): boolean => JSON.stringify(a.map(({ at: _, ...p }) => p)) === JSON.stringify(b.map(({ at: _, ...p }) => p));
 const kept = (found: ForgePull, source: ChatPull["source"], at: number): ChatPull => ({ ...found, source, at });
@@ -107,7 +109,7 @@ export class ChatPullWatch {
       const now = await pullAt(this.deps.fetch, page.account.kind, page.account.url, await this.deps.token(page.account), page, page.number);
       linked.push(now ? kept(now, "linked", at) : one);
     }
-    const pulls = [...(branch ? [branch] : []), ...linked.filter((p) => p.url !== branch?.url)];
+    const pulls = [...(branch ? [branch] : []), ...linked.filter((p) => !branch || !samePage(p.url, branch.url))];
     if (!same(had, pulls)) this.deps.chats.setPulls(chat.id, pulls);
     return pulls;
   }
@@ -117,12 +119,12 @@ export class ChatPullWatch {
     const page = pullPage(url, this.deps.accounts());
     if ("why" in page) throw new PullRefusal(400, page.why);
     const had = chat.pulls ?? [];
-    const others = had.filter((p) => !(p.source === "linked" && p.url === page.url));
-    if (others.filter((p) => p.source === "linked").length >= CHAT_LINKED_PULLS_MAX) throw new PullRefusal(409, `a chat links at most ${CHAT_LINKED_PULLS_MAX} pull requests: unlink one first`);
     const found = await pullAt(this.deps.fetch, page.account.kind, page.account.url, await this.deps.token(page.account), page, page.number);
     if (!found) throw new PullRefusal(404, `${FORGE_NAMES[page.account.kind]} has no pull request #${page.number} in ${page.owner}/${page.name} that your account ${page.account.login} can see`);
-    const branch = others.filter((p) => p.source === "branch");
-    const pulls = [...branch, ...(branch.some((p) => p.url === found.url) ? [] : [kept(found, "linked", this.now())]), ...others.filter((p) => p.source === "linked")];
+    const branch = had.filter((p) => p.source === "branch");
+    const linked = had.filter((p) => p.source === "linked" && !samePage(p.url, found.url));
+    if (linked.length >= CHAT_LINKED_PULLS_MAX) throw new PullRefusal(409, `a chat links at most ${CHAT_LINKED_PULLS_MAX} pull requests: unlink one first`);
+    const pulls = [...branch, ...(branch.some((p) => samePage(p.url, found.url)) ? [] : [kept(found, "linked", this.now())]), ...linked];
     if (!same(had, pulls)) this.deps.chats.setPulls(chat.id, pulls);
     return pulls;
   }
@@ -132,7 +134,7 @@ export class ChatPullWatch {
     const had = chat.pulls ?? [];
     const page = pullPage(url, this.deps.accounts());
     const address = "why" in page ? url.trim() : page.url;
-    const one = had.find((p) => p.url === address);
+    const one = had.find((p) => samePage(p.url, address));
     if (!one) throw new PullRefusal(404, "no pull request at that page is linked to this chat");
     if (one.source === "branch") throw new PullRefusal(409, "that one is found from the chat's own branch: it goes when its branch has none");
     const pulls = had.filter((p) => p !== one);
@@ -140,15 +142,26 @@ export class ChatPullWatch {
     return pulls;
   }
 
-  /** The chats read again this round: those with a branch of their own or a link, active lately or with one still open. */
+  /**
+   * The chats read again this round, those it can ask about alone (so one it can't never takes another's place): a branch
+   * of its own in a project on a forge an account of yours is on, its pull request there not merged; or a link of yours
+   * not merged on such a forge. Active this fortnight, or with one still open; the most recently active first.
+   */
   due(): ConversationSummary[] {
     const at = this.now();
+    const accounts = this.deps.accounts();
+    const hosts = new Set(accounts.map((a) => a.host));
+    const projects = new Map(this.deps.projects().map((p) => [p.id, p]));
+    const askable = (c: ConversationSummary): boolean => {
+      const identity = c.worktree && c.project ? projects.get(c.project)?.identity : null;
+      const branch = c.pulls?.find((p) => p.source === "branch");
+      if (identity?.owner && hosts.has(identity.host) && branch?.state !== "merged") return true;
+      return Boolean(c.pulls?.some((p) => p.source === "linked" && p.state !== "merged" && !("why" in pullPage(p.url, accounts))));
+    };
     return this.deps.chats
       .list()
-      .filter((c) => c.worktree || c.pulls?.length)
+      .filter((c) => (c.worktree || c.pulls?.length) && askable(c))
       .filter((c) => at - c.updatedAt < ACTIVE_MS || c.pulls?.some((p) => p.state === "open"))
-      // (Every one merged, its branch's too: nothing more to read.)
-      .filter((c) => !(c.pulls?.length && c.pulls.every((p) => p.state === "merged") && (!c.worktree || c.pulls.some((p) => p.source === "branch"))))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, PER_ROUND);
   }
