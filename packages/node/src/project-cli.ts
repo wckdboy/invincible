@@ -187,8 +187,9 @@ export function chatBranchWords(chat: ChatBranch): string {
 
 /**
  * `invincible chat link <id> <url>` and `chat unlink <id> <url>`: a pull request linked to a chat by its page, as your
- * browser shows it (read on its forge through your account there first), or one you linked unlinked. Those found from
- * a chat's own branch need nothing: the node reads them every 3 minutes.
+ * browser shows it (read on its forge first: through your account where its repository is a remote of the chat's
+ * project set from a device that can use your accounts, else as anyone reads it), or one you linked unlinked. Those
+ * found from a chat's own branch need nothing: the node reads them every 3 minutes.
  */
 export async function chatLinkCommand(api: Api, sub: "link" | "unlink", rest: string[]): Promise<void> {
   const [chat, url] = rest;

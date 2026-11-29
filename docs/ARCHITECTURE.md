@@ -173,7 +173,8 @@ Its event kinds are Invincible's own (`chat.*`, `task.*`, `run.*`, `project.*`, 
     remote's default branch) where it has a remote and you didn't choose one checkout: made at the chat's first turn,
     kept beside the chat in `chats.db`, the model told to work there;
   - a chat's pull requests: the one found from its branch through your account, read every 3 minutes, and those you link
-    by their page, each kept beside the chat (`chat-pulls.ts`);
+    by their page, each kept beside the chat (`chat-pulls.ts`); each read through your account only where its
+    repository is a remote of the project set by one who may use your accounts, any other as anyone reads it;
   - Settings holds them, with your accounts and the environments (Projects, Accounts and connectors, Environments), as
     the CLI does (`invincible account`, `project set`, `projects`, `environments`, `chat link`).
 

@@ -11,8 +11,8 @@ import { ChatPullWatch, PullRefusal, pullPage } from "../src/chat-pulls.ts";
 const TOKEN = "FAKE-chat-pulls-token-0000";
 const GITHUB: AccountFacts = { id: `ac_${"G".repeat(22)}`, kind: "github", url: "https://github.com", host: "github.com", login: "wckdboy", scopes: [], via: "token", addedAt: 1 };
 const FORGEJO: AccountFacts = { id: `ac_${"F".repeat(22)}`, kind: "forgejo", url: "https://forge.example/git", host: "forge.example", login: "wckdboy", scopes: [], via: "token", addedAt: 1 };
-// (Its remote set by one who may use your accounts: read through your account, F9.)
-const PROJECT = { id: "inv", withAccount: ["origin"], identity: { canonicalKey: "forge.example/git/wckdboy/invincible", provider: "forgejo", host: "forge.example", owner: "wckdboy", name: "invincible", displayName: "wckdboy/invincible", webUrl: "https://forge.example/git/wckdboy/invincible", remote: "origin", others: [] } } as unknown as ProjectView;
+// (Its remote set by one who may use your accounts: read through your account, F9. Its mirror, set by one who may not.)
+const PROJECT = { id: "inv", remotes: [{ name: "origin", url: "https://forge.example/git/wckdboy/invincible.git" }, { name: "mirror", url: "git@github.com:wckdboy/mirror.git" }], withAccount: ["origin"], identity: { canonicalKey: "forge.example/git/wckdboy/invincible", provider: "forgejo", host: "forge.example", owner: "wckdboy", name: "invincible", displayName: "wckdboy/invincible", webUrl: "https://forge.example/git/wckdboy/invincible", remote: "origin", others: [{ remote: "mirror", canonicalKey: "github.com/wckdboy/mirror" }] } } as unknown as ProjectView;
 const NOW = 1_795_000_000_000;
 const DAY = 24 * 60 * 60_000;
 const worktree = (tag: string) => ({ environment: "vm:n_x:0123456789", path: `/work/worktrees/inv/${tag}`, branch: `invincible/${tag}`, base: "origin/main", at: 1 });
@@ -21,17 +21,30 @@ const chatOf = (id: string, extra: Partial<ConversationSummary> = {}): Conversat
 const ghPull = (number: number, ref: string, state: "open" | "closed", extra: Record<string, unknown> = {}) => ({ number, state, merged_at: null, html_url: `https://github.com/wckdboy/site/pull/${number}`, title: `#${number}`, head: { ref, repo: { full_name: "wckdboy/site", owner: { login: "wckdboy" } } }, ...extra });
 const fjPull = (number: number, ref: string, state: "open" | "closed", extra: Record<string, unknown> = {}) => ({ number, state, merged: false, html_url: `https://forge.example/git/wckdboy/invincible/pulls/${number}`, title: `#${number}`, head: { ref, repo: { full_name: "wckdboy/invincible", owner: { login: "wckdboy" } } }, ...extra });
 
+/** A pull request a forge shows only to an account that may see it (a private repository's): none to a read without one. */
+const privately = (answer: unknown) => ({ private: answer });
+/** An answer of the forge's own, as it gives it with your token or without one. */
+type Answering = (withToken: boolean) => Response;
+
 function setup(chats: ConversationSummary[], answers: Record<string, unknown>, opts: { accounts?: AccountFacts[]; projects?: ProjectView[]; failing?: boolean } = {}) {
   const byId = new Map(chats.map((c) => [c.id, c]));
   const kept: { id: string; pulls: ChatPull[] }[] = [];
   const asked: string[] = [];
+  /** Each request, whether it went with your token. */
+  const withToken: boolean[] = [];
   const logs: string[] = [];
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     asked.push(`${url.host}${url.pathname}${url.search}`);
-    expect(new Headers(init?.headers).get("authorization")).toMatch(new RegExp(`${TOKEN}$`));
+    const auth = new Headers(init?.headers).get("authorization");
+    // (A request goes with your token, or with none: never another's.)
+    if (auth !== null) expect(auth).toMatch(new RegExp(`${TOKEN}$`));
+    withToken.push(auth !== null);
     if (opts.failing) return Response.json({ message: "down" }, { status: 503 });
-    const answer = answers[`${url.host}${url.pathname}`];
+    // (A forge's owners and repositories are the same in any case.)
+    let answer = Object.entries(answers).find(([path]) => path.toLowerCase() === `${url.host}${url.pathname}`.toLowerCase())?.[1];
+    if (typeof answer === "function") return (answer as Answering)(auth !== null);
+    if (answer && typeof answer === "object" && "private" in answer) answer = auth !== null ? (answer as { private: unknown }).private : undefined;
     return answer === undefined ? Response.json({ message: "Not Found" }, { status: 404 }) : Response.json(answer);
   }) as typeof fetch;
   const watch = new ChatPullWatch({
@@ -50,7 +63,7 @@ function setup(chats: ConversationSummary[], answers: Record<string, unknown>, o
     log: (line) => logs.push(line),
     now: () => NOW,
   });
-  return { watch, kept, asked, logs, chat: (id: string) => byId.get(id)! };
+  return { watch, kept, asked, withToken, logs, chat: (id: string) => byId.get(id)! };
 }
 
 describe("a pull request's page, as you'd paste it", () => {
@@ -105,14 +118,14 @@ describe("a chat's pull requests", () => {
     expect(gone.asked).toEqual([]);
   });
 
-  test("linked by its page: read on its forge first, after the one from its branch; once; at most ten; one your account can't see refused", async () => {
+  test("linked by its page: read on its forge first, after the one from its branch; once; at most ten; one it can't see refused", async () => {
     const branch: ChatPull = { number: 3, state: "open", url: "https://forge.example/git/wckdboy/invincible/pulls/3", title: "#3", source: "branch", at: 1 };
     const { watch, chat } = setup([chatOf("c", { worktree: worktree("abcdefghijkl"), pulls: [branch] })], { "api.github.com/repos/wckdboy/site/pulls/7": ghPull(7, "fix/x", "open") });
     expect((await watch.link(chat("c"), "https://github.com/wckdboy/site/pull/7/files")).map((p) => [p.number, p.source])).toEqual([[3, "branch"], [7, "linked"]]);
     expect((await watch.link(chat("c"), "https://github.com/wckdboy/site/pull/7")).map((p) => p.number)).toEqual([3, 7]);
     const missing = await watch.link(chat("c"), "https://github.com/wckdboy/site/pull/8").catch((e: unknown) => e);
     expect(missing).toBeInstanceOf(PullRefusal);
-    expect(missing).toMatchObject({ status: 404, message: "GitHub has no pull request #8 in wckdboy/site that your account wckdboy can see" });
+    expect(missing).toMatchObject({ status: 404, message: "GitHub shows no pull request #8 in wckdboy/site to a read without your account: one is read through it only where its repository is a remote of the chat's project, set from a device that can use your accounts" });
     expect(await watch.link(chat("c"), "https://elsewhere.example/a/b/pull/1").catch((e: unknown) => e)).toMatchObject({ status: 400 });
     const full = Array.from({ length: 10 }, (_, i): ChatPull => ({ number: 20 + i, state: "open", url: `https://github.com/wckdboy/site/pull/${20 + i}`, title: "", source: "linked", at: 1 }));
     const many = setup([chatOf("m", { pulls: full })], { "api.github.com/repos/wckdboy/site/pulls/7": ghPull(7, "fix/x", "open") });
@@ -180,5 +193,78 @@ describe("read again every 3 minutes", () => {
     expect(kept).toEqual([]);
     expect(logs).toEqual(["chat pull requests: 1 not read this round (Forgejo answered 503 when asked for a pull request)"]);
     expect(logs.join("\n")).not.toContain(TOKEN);
+  });
+});
+
+describe("a page you link is read through your account only in a repository the project's remotes you set name (the lead's call, F9 for links)", () => {
+  test("its own repository, or another remote of its you set: read through your account, a private one's too", async () => {
+    const { watch, chat, withToken } = setup([chatOf("c")], {
+      "forge.example/git/api/v1/repos/wckdboy/invincible/pulls/3": privately(fjPull(3, "fix/x", "open")),
+      "api.github.com/repos/wckdboy/mirror/pulls/4": privately({ ...ghPull(4, "fix/y", "open"), html_url: "https://github.com/wckdboy/mirror/pull/4" }),
+    }, { projects: [{ ...PROJECT, withAccount: ["origin", "mirror"] } as ProjectView] });
+    expect((await watch.link(chat("c"), "https://forge.example/git/wckdboy/invincible/pulls/3")).map((p) => p.number)).toEqual([3]);
+    expect((await watch.link(chat("c"), "https://github.com/WckdBoy/Mirror/pull/4")).map((p) => p.number)).toEqual([4, 3]);
+    const missing = await watch.link(chat("c"), "https://forge.example/git/wckdboy/invincible/pulls/8").catch((e: unknown) => e);
+    expect(missing).toMatchObject({ status: 404, message: "Forgejo has no pull request #8 in wckdboy/invincible that your account wckdboy can see" });
+    expect(withToken).toEqual([true, true, true]);
+  });
+
+  test("any other repository: read without your account, a public one's alone; a private one's is none, and refused", async () => {
+    const { watch, chat, withToken } = setup([chatOf("c")], {
+      "api.github.com/repos/wckdboy/site/pulls/7": ghPull(7, "fix/x", "open"),
+      "api.github.com/repos/wckdboy/secret/pulls/9": privately({ ...ghPull(9, "fix/z", "open"), html_url: "https://github.com/wckdboy/secret/pull/9" }),
+    });
+    expect((await watch.link(chat("c"), "https://github.com/wckdboy/site/pull/7")).map((p) => p.number)).toEqual([7]);
+    const refused = await watch.link(chat("c"), "https://github.com/wckdboy/secret/pull/9").catch((e: unknown) => e);
+    expect(refused).toMatchObject({ status: 404, message: "GitHub shows no pull request #9 in wckdboy/secret to a read without your account: one is read through it only where its repository is a remote of the chat's project, set from a device that can use your accounts" });
+    expect(withToken).toEqual([false, false]);
+    // (A forge that shows its repositories to a signed-in account alone: none to a read without one, refused the same.)
+    const signedIn = setup([chatOf("c")], { "forge.example/git/api/v1/repos/wckdboy/notes/pulls/2": ((yours: boolean) => (yours ? Response.json(fjPull(2, "fix/x", "open")) : Response.json({ message: "token is required" }, { status: 401 }))) satisfies Answering });
+    expect(await signedIn.watch.link(signedIn.chat("c"), "https://forge.example/git/wckdboy/notes/pulls/2").catch((e: unknown) => e)).toMatchObject({ status: 404, message: `Forgejo shows no pull request #2 in wckdboy/notes to a read without your account: one is read through it only where its repository is a remote of the chat's project, set from a device that can use your accounts` });
+    expect(signedIn.withToken).toEqual([false]);
+  });
+
+  test("a remote the project has that one who may use your accounts didn't set: its repository is read without your account too", async () => {
+    const { watch, chat, withToken } = setup([chatOf("c")], { "forge.example/git/api/v1/repos/wckdboy/invincible/pulls/3": fjPull(3, "fix/x", "open") }, { projects: [{ ...PROJECT, withAccount: [] } as ProjectView] });
+    expect((await watch.link(chat("c"), "https://forge.example/git/wckdboy/invincible/pulls/3")).map((p) => p.number)).toEqual([3]);
+    // (A chat in no project: the same.)
+    const lone = setup([chatOf("n", { project: null })], { "api.github.com/repos/wckdboy/site/pulls/7": ghPull(7, "fix/x", "open") });
+    await lone.watch.link(lone.chat("n"), "https://github.com/wckdboy/site/pull/7");
+    expect([...withToken, ...lone.withToken]).toEqual([false, false]);
+  });
+
+  test("read again as it was linked: through your account where its repository is one you set, else without it", async () => {
+    const theirs: ChatPull = { number: 7, state: "open", url: "https://github.com/wckdboy/site/pull/7", title: "#7", source: "linked", at: 1 };
+    const yours: ChatPull = { number: 3, state: "open", url: "https://forge.example/git/wckdboy/invincible/pulls/3", title: "#3", source: "linked", at: 1 };
+    const { watch, chat, withToken, asked } = setup([chatOf("c", { pulls: [theirs, yours] })], {
+      "api.github.com/repos/wckdboy/site/pulls/7": ghPull(7, "fix/x", "closed", { merged_at: "2026-11-29T03:00:00Z" }),
+      "forge.example/git/api/v1/repos/wckdboy/invincible/pulls/3": privately(fjPull(3, "fix/x", "open")),
+    });
+    expect((await watch.refresh(chat("c"))).map((p) => [p.number, p.state])).toEqual([[7, "merged"], [3, "open"]]);
+    expect(asked.map((one, i) => [one, withToken[i]])).toEqual([["api.github.com/repos/wckdboy/site/pulls/7", false], ["forge.example/git/api/v1/repos/wckdboy/invincible/pulls/3", true]]);
+  });
+});
+
+describe("a read with no token meets a forge's limit sooner (GitHub's: 60 an hour from one address)", () => {
+  test("refused for its limit: said as that, the chat's others read and kept still, and said once a round", async () => {
+    const branch: ChatPull = { number: 3, state: "open", url: "https://forge.example/git/wckdboy/invincible/pulls/3", title: "#3", source: "branch", at: 1 };
+    const theirs: ChatPull = { number: 7, state: "open", url: "https://github.com/wckdboy/site/pull/7", title: "#7", source: "linked", at: 1 };
+    const yours: ChatPull = { number: 5, state: "open", url: "https://forge.example/git/wckdboy/invincible/pulls/5", title: "#5", source: "linked", at: 1 };
+    const limit: Answering = (withToken) => (withToken ? Response.json(ghPull(7, "fix/x", "open")) : Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } }));
+    const { watch, chat, kept, logs } = setup([chatOf("c", { worktree: worktree("abcdefghijkl"), pulls: [branch, theirs, yours] })], {
+      "forge.example/git/api/v1/repos/wckdboy/invincible/pulls/3": fjPull(3, "invincible/abcdefghijkl", "closed", { merged: true }),
+      "api.github.com/repos/wckdboy/site/pulls/7": limit,
+      "forge.example/git/api/v1/repos/wckdboy/invincible/pulls/5": fjPull(5, "fix/y", "closed"),
+    });
+    const said = await watch.refresh(chat("c")).catch((e: unknown) => e);
+    expect(said).toMatchObject({ status: 503, message: "GitHub limits how often it's read without an account, and this node has reached that for now: it's read again when GitHub lets it" });
+    // (Its branch's merged and the other linked one closed, kept; the one refused as it was.)
+    expect(kept.at(-1)?.pulls.map((p) => [p.number, p.state])).toEqual([[3, "merged"], [7, "open"], [5, "closed"]]);
+    await watch.round();
+    await watch.round();
+    expect(logs).toEqual(["chat pull requests: 1 not read this round (GitHub limits how often it's read without an account, and this node has reached that for now: it's read again when GitHub lets it)"]);
+    // (A token refused is said as that, never as a limit.)
+    const refusedToken = setup([chatOf("t", { pulls: [yours] })], { "forge.example/git/api/v1/repos/wckdboy/invincible/pulls/5": (() => Response.json({ message: "token is required" }, { status: 401 })) satisfies Answering });
+    expect(await refusedToken.watch.refresh(refusedToken.chat("t")).catch((e: unknown) => e)).toMatchObject({ status: 400, message: expect.stringContaining("Forgejo refused the token") });
   });
 });

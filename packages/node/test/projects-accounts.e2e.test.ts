@@ -402,6 +402,15 @@ describe("a chat's pull requests, linked by their page", () => {
     expect((await as(armToken, "chatPullRequests", { chat: chat.id, url: "https://github.com/wckdboy/site/pull/12" })).status).toBe(403);
     expect(daemon.chats.summary(chat.id)?.pulls).toEqual([]);
   });
+
+  test("a page outside the chat's project's remotes is read without your account (the lead's call, F9 for links): one only your account sees is refused", async () => {
+    // (wckdboy/site is the "site" project's remote, set by you: a chat in no project still reads it with no token, and
+    // the stand-in shows its pull request to your token alone.)
+    const chat = daemon.chats.create({ title: "Elsewhere", project: null, role: "planner" });
+    const refused = await admin<{ error: string }>("chatPullRequests", { chat: chat.id, url: "https://github.com/wckdboy/site/pull/12" });
+    expect(refused).toMatchObject({ status: 404, body: { error: "GitHub shows no pull request #12 in wckdboy/site to a read without your account: one is read through it only where its repository is a remote of the chat's project, set from a device that can use your accounts" } });
+    expect(daemon.chats.summary(chat.id)?.pulls ?? []).toEqual([]);
+  });
 });
 
 describe("a remote set by a device that may not use your accounts is cloned without them (the lead's call, 29 November 2026, F9)", () => {

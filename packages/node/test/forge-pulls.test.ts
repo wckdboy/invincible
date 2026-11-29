@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { pullOf, repositoriesOf } from "../src/forge-accounts.ts";
+import { pullAt, pullOf, repositoriesOf } from "../src/forge-accounts.ts";
 
 /*
  * A chat's pull request, as a forge's API answers (pullOf): the newest whose head is the chat's own branch, from the
@@ -105,4 +105,24 @@ test("an account's repositories are its forge's own: one whose addresses are on 
   const { fetchFn } = forge({ "/api/v1/repos/search": { ok: true, data: [repo("mine", "sovware.example"), repo("elsewhere", "github.com"), { ...repo("split", "sovware.example"), html_url: "https://elsewhere.example/wckdboy/split" }] } });
   const { repositories } = await repositoriesOf(fetchFn, "forgejo", "https://sovware.example", TOKEN, {});
   expect(repositories.map((r) => r.fullName)).toEqual(["wckdboy/mine"]);
+});
+
+test("read with no token (null): asked with no authorization at all; a forge that shows it to a signed-in account alone shows none; a limit is said as one", async () => {
+  const heard: (string | null)[] = [];
+  const answering = (status: number, headers: Record<string, string> = {}) =>
+    (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      heard.push(new Headers(init?.headers).get("authorization"));
+      return status === 200 ? Response.json(pr(12, "fix/x", "open")) : Response.json({ message: "no" }, { status, headers });
+    }) as typeof fetch;
+  expect(await pullAt(answering(200), "github", "https://github.com", null, SITE, 12)).toMatchObject({ number: 12, state: "open" });
+  expect(await pullAt(answering(401), "forgejo", "https://sovware.example", null, { owner: "wckdboy", name: "invincible" }, 3)).toBeNull();
+  expect(heard).toEqual([null, null]);
+  const limit = "GitHub limits how often it's read without an account, and this node has reached that for now: it's read again when GitHub lets it";
+  expect(await pullAt(answering(403, { "x-ratelimit-remaining": "0" }), "github", "https://github.com", null, SITE, 12).catch((e: Error) => e)).toMatchObject({ status: 503, message: limit });
+  expect(await pullAt(answering(429), "github", "https://github.com", null, SITE, 12).catch((e: Error) => e)).toMatchObject({ status: 503, message: limit });
+  // (With your token: its limit said as a limit, never as the token refused; a token refused, as that.)
+  const yours = await pullOf(answering(403, { "x-ratelimit-remaining": "0" }), "github", "https://github.com", TOKEN, SITE, "fix/x", null, YOU).catch((e: Error) => e);
+  expect(yours).toMatchObject({ status: 503, message: "GitHub limits how often it's read, and this node has reached that for now: it's read again when GitHub lets it" });
+  expect(await pullOf(answering(403), "github", "https://github.com", TOKEN, SITE, "fix/x", null, YOU).catch((e: Error) => e)).toMatchObject({ status: 400, message: expect.stringContaining("GitHub refused the token") });
+  expect(heard.slice(4)).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`]);
 });

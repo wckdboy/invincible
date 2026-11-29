@@ -33,12 +33,15 @@ const TIMEOUT_MS = 20_000;
 const MAX_ANSWER = 4 * 1024 * 1024;
 const PAGE = 50;
 
-/** A forge's answer, read within its bound: its status, its headers, its JSON (null when it isn't). */
-async function asked(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string): Promise<{ status: number; headers: Headers; body: unknown }> {
+/**
+ * A forge's answer, read within its bound: its status, its headers, its JSON (null when it isn't). Asked with an
+ * account's token, or with none (null), as anyone would ask.
+ */
+async function asked(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string | null): Promise<{ status: number; headers: Headers; body: unknown }> {
   let response: Response;
   try {
     response = await fetchFn(url, {
-      headers: { authorization: kind === "github" ? `Bearer ${token}` : `token ${token}`, accept: kind === "github" ? "application/vnd.github+json" : "application/json", "user-agent": "Invincible" },
+      headers: { ...(token === null ? {} : { authorization: kind === "github" ? `Bearer ${token}` : `token ${token}` }), accept: kind === "github" ? "application/vnd.github+json" : "application/json", "user-agent": "Invincible" },
       // (Never on to another address: a token goes to its forge's API alone.)
       redirect: "error",
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -66,6 +69,9 @@ async function asked(fetchFn: typeof fetch, kind: ForgeKind, url: string, token:
 
 const refused = (kind: ForgeKind): ForgeError =>
   new ForgeError(400, `${FORGE_NAMES[kind]} refused the token: it isn't one, it has run out, or it may not read your account (${kind === "github" ? "a fine-grained token with Contents and Pull requests, or a classic one with repo" : "a token with read:user and write:repository, or read:repository to read alone"})`);
+/** Its limit on reads reached: GitHub's is 60 an hour from one address without an account, 5,000 with one. */
+const limited = (kind: ForgeKind, token: string | null): ForgeError =>
+  new ForgeError(503, `${FORGE_NAMES[kind]} limits how often it's read${token === null ? " without an account" : ""}, and this node has reached that for now: it's read again when ${FORGE_NAMES[kind]} lets it`);
 
 /** Whose a token is on its forge, and what it may do where the forge says (GitHub's classic tokens' X-OAuth-Scopes). */
 export async function whoAmI(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string): Promise<{ login: string; scopes: string[] }> {
@@ -173,18 +179,27 @@ export async function pullOf(fetchFn: typeof fetch, kind: ForgeKind, url: string
   return kept;
 }
 
-/** One pull request of a repository's, by its number, as its forge says it now (null: none, or none your token sees). */
-export async function pullAt(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string, repository: { owner: string; name: string }, number: number): Promise<ForgePull | null> {
+/**
+ * One pull request of a repository's, by its number, as its forge says it now (null: none, or none your token sees).
+ * With no token (null), as anyone would read it: a public repository's alone.
+ */
+export async function pullAt(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string | null, repository: { owner: string; name: string }, number: number): Promise<ForgePull | null> {
   const { pulls, web, ask } = pullsOf(fetchFn, kind, url, token, repository);
   const answer = await ask(`${pulls}/${number}`);
   return answer.status === 200 ? pullFrom(answer.body, null, web) : null;
 }
 
-/** Where a repository's pull requests are on its forge's API, its web, and how they're asked (refused said as refused). */
-function pullsOf(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string, repository: { owner: string; name: string }) {
+/**
+ * Where a repository's pull requests are on its forge's API, its web, and how they're asked: with your account's token,
+ * or with none (null). Refused said as refused, and a limit reached as that; to a read with no token, a forge that
+ * shows its repositories to a signed-in account alone shows none of these.
+ */
+function pullsOf(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string | null, repository: { owner: string; name: string }) {
   const pulls = `${kind === "github" ? GITHUB_API : apiOf(kind, url)}/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/pulls`;
   const ask = async (address: string): Promise<{ status: number; body: unknown }> => {
     const answer = await asked(fetchFn, kind, address, token);
+    if (answer.status === 429 || ((answer.status === 401 || answer.status === 403) && answer.headers.get("x-ratelimit-remaining") === "0")) throw limited(kind, token);
+    if ((answer.status === 401 || answer.status === 403) && token === null) return { status: 404, body: null };
     if (answer.status === 401 || answer.status === 403) throw refused(kind);
     if (answer.status !== 200 && answer.status !== 404) throw new ForgeError(502, `${FORGE_NAMES[kind]} answered ${answer.status} when asked for a pull request`);
     return answer;

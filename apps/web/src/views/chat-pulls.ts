@@ -59,7 +59,7 @@ export function openChatPulls(api: Api, chat: { id: string; pulls: readonly Chat
   };
   const sheet = openSheet({
     title: "Its pull requests",
-    description: "Read on their forges through your accounts there: your tokens stay sealed on the node.",
+    description: "Read on their forges: through your account where the repository is one of this chat's project's remotes, set from a device that can use your accounts; any other as anyone reads it. Your tokens stay sealed on the node.",
     size: "wide",
     body: h(
       "div",

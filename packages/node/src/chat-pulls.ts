@@ -1,11 +1,13 @@
-import { type AccountFacts, CHAT_LINKED_PULLS_MAX, type ChatPull, type ConversationSummary, type ProjectView } from "@invincible/core";
+import { type AccountFacts, CHAT_LINKED_PULLS_MAX, type ChatPull, type ConversationSummary, canonicalKeyOf, type ProjectView } from "@invincible/core";
 import { FORGE_NAMES, type ForgePull, pullAt, pullOf } from "./forge-accounts.ts";
 
 /*
  * A chat's pull requests (the projects page of 28 November 2026, approved): "Its PRs are links it made (when the node
  * ships it), links you add, or ones found from its branch through your account (polled every 3 minutes, as the GitHub
- * wakes are)". Each is read on its forge with your account's token there, which never leaves the node, and kept beside
- * the chat (chats.db), so every device sees the same. The node doesn't ship a chat's work yet: none is "made" so far.
+ * wakes are)". Each is read on its forge, with your account's token there (which never leaves the node) only where its
+ * repository is a remote of the chat's project set by one who may use your accounts (F9, the lead's call for links
+ * too); else with none, as anyone reads it, so a public repository's alone. Kept beside the chat (chats.db), so every
+ * device sees the same. The node doesn't ship a chat's work yet: none is "made" so far.
  */
 
 /** How often the chats' pull requests are read again: every 3 minutes, as the GitHub wakes are. */
@@ -38,8 +40,11 @@ export interface PullDeps {
   now?: () => number;
 }
 
-/** A pull request's page, as you'd paste it from your browser: on a forge an account of yours is on, its repository and number. */
-export function pullPage(url: string, accounts: readonly AccountFacts[]): { account: AccountFacts; owner: string; name: string; number: number; url: string } | { why: string } {
+/**
+ * A pull request's page, as you'd paste it from your browser: on a forge an account of yours is on, its repository (and
+ * that repository's address on the forge's web) and number.
+ */
+export function pullPage(url: string, accounts: readonly AccountFacts[]): { account: AccountFacts; owner: string; name: string; number: number; url: string; repository: string } | { why: string } {
   let page: URL;
   try {
     page = new URL(url.trim());
@@ -59,7 +64,7 @@ export function pullPage(url: string, accounts: readonly AccountFacts[]): { acco
     const [owner, name] = [parts[0]!, parts[1]!];
     if (!/^[A-Za-z0-9._-]{1,100}$/.test(owner) || !/^[A-Za-z0-9._-]{1,100}$/.test(name)) continue;
     const number = Number(parts[3]);
-    return { account, owner, name, number, url: `${base.origin}${prefix}/${owner}/${name}/${word}/${number}` };
+    return { account, owner, name, number, url: `${base.origin}${prefix}/${owner}/${name}/${word}/${number}`, repository: `${base.origin}${prefix}/${owner}/${name}` };
   }
   const hosts = [...new Set(accounts.map((a) => a.host))];
   return { why: hosts.length ? `it isn't a pull request's page on ${hosts.join(" or ")}, where your accounts are: add the account of its forge first` : "no account of yours is on a forge yet: add one, then link its pull requests" };
@@ -83,9 +88,27 @@ export class ChatPullWatch {
   }
 
   /**
+   * Whether a page you link is read through your account: only where its repository is a remote of the chat's project
+   * set by one who may use your accounts (F9, as the project's clone and its branch's pull request are; whatever form
+   * the remote's address takes, the same repository by its key). Else it's read with no token, as anyone reads it.
+   */
+  private throughAccount(chat: ConversationSummary, page: { repository: string }): boolean {
+    const project = chat.project ? this.deps.projects().find((p) => p.id === chat.project) : undefined;
+    const key = canonicalKeyOf(page.repository);
+    return Boolean(project && key && project.remotes.some((remote) => project.withAccount.includes(remote.name) && canonicalKeyOf(remote.url) === key));
+  }
+
+  /** An account's token where the page is read through it, else none. */
+  private async tokenFor(chat: ConversationSummary, page: { account: AccountFacts; repository: string }): Promise<string | null> {
+    return this.throughAccount(chat, page) ? await this.deps.token(page.account) : null;
+  }
+
+  /**
    * A chat's pull requests as their forges say them now: the newest from its own branch (where its project has a
    * repository on a forge an account of yours is on), then those you linked. A merged one is as it stays. Kept where it
-   * changed, so the live stream is told no more than that.
+   * changed, so the live stream is told no more than that. A linked one that can't be read now is kept as it was and
+   * the rest read still (one read with no token meets a forge's limit sooner): why it couldn't is thrown after, for the
+   * round to say.
    */
   async refresh(chat: ConversationSummary): Promise<ChatPull[]> {
     const at = this.now();
@@ -103,6 +126,7 @@ export class ChatPullWatch {
       branch = found ? kept(found, "branch", at) : null;
     }
     const linked: ChatPull[] = [];
+    const failed: unknown[] = [];
     for (const one of had.filter((p) => p.source === "linked")) {
       const page = one.state === "merged" ? null : pullPage(one.url, accounts);
       // (Merged, or its account taken away since: kept as it was last said.)
@@ -110,21 +134,33 @@ export class ChatPullWatch {
         linked.push(one);
         continue;
       }
-      const now = await pullAt(this.deps.fetch, page.account.kind, page.account.url, await this.deps.token(page.account), page, page.number);
+      let now: ForgePull | null = null;
+      try {
+        now = await pullAt(this.deps.fetch, page.account.kind, page.account.url, await this.tokenFor(chat, page), page, page.number);
+      } catch (error) {
+        failed.push(error);
+      }
       linked.push(now ? kept(now, "linked", at) : one);
     }
     const pulls = [...(branch ? [branch] : []), ...linked.filter((p) => !branch || !samePage(p.url, branch.url))];
     if (!same(had, pulls)) this.deps.chats.setPulls(chat.id, pulls);
+    if (failed.length) throw failed[0];
     return pulls;
   }
 
-  /** Link one to a chat by its page: read on its forge first, so it's a pull request your account there can see. */
+  /**
+   * Link one to a chat by its page: read on its forge first, so it's one there, through your account where its
+   * repository is a remote of the chat's project set by one who may use your accounts; else as anyone reads it.
+   */
   async link(chat: ConversationSummary, url: string): Promise<ChatPull[]> {
     const page = pullPage(url, this.deps.accounts());
     if ("why" in page) throw new PullRefusal(400, page.why);
     const had = chat.pulls ?? [];
-    const found = await pullAt(this.deps.fetch, page.account.kind, page.account.url, await this.deps.token(page.account), page, page.number);
-    if (!found) throw new PullRefusal(404, `${FORGE_NAMES[page.account.kind]} has no pull request #${page.number} in ${page.owner}/${page.name} that your account ${page.account.login} can see`);
+    const token = await this.tokenFor(chat, page);
+    const found = await pullAt(this.deps.fetch, page.account.kind, page.account.url, token, page, page.number);
+    const forge = FORGE_NAMES[page.account.kind];
+    if (!found && token !== null) throw new PullRefusal(404, `${forge} has no pull request #${page.number} in ${page.owner}/${page.name} that your account ${page.account.login} can see`);
+    if (!found) throw new PullRefusal(404, `${forge} shows no pull request #${page.number} in ${page.owner}/${page.name} to a read without your account: one is read through it only where its repository is a remote of the chat's project, set from a device that can use your accounts`);
     const branch = had.filter((p) => p.source === "branch");
     const linked = had.filter((p) => p.source === "linked" && !samePage(p.url, found.url));
     if (linked.length >= CHAT_LINKED_PULLS_MAX) throw new PullRefusal(409, `a chat links at most ${CHAT_LINKED_PULLS_MAX} pull requests: unlink one first`);

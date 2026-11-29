@@ -333,7 +333,9 @@ export function chatWorktreeOf(project: string, chat: string): { path: string; b
 /**
  * A chat's pull request, as its forge last said it. The projects page of 28 November 2026 (approved): "Its PRs are links
  * it made (when the node ships it), links you add, or ones found from its branch through your account (polled every 3
- * minutes, as the GitHub wakes are)". Each is read with your account's token on its forge, and kept beside the chat.
+ * minutes, as the GitHub wakes are)". Each is read on its forge, with your account's token only where its repository is
+ * a remote of the chat's project set by one who may use your accounts (F9), else with none, as anyone reads it; and
+ * kept beside the chat.
  */
 export interface ChatPull {
   number: number;

@@ -18,7 +18,9 @@ What a release has to say beyond its commits: what you must do, and by when. The
   - **What you may see:** a project's remote is cloned through your account only where a device that may use your
     accounts (one with vault:write, as yours paired with everything are) set it. A project from before this release, or
     one a device with brain:write alone set, says "cloned without your account" in Settings ▸ Projects and
-    `invincible projects`: save it once from one of yours, and it clones through your account again.
+    `invincible projects`: save it once from one of yours, and it clones through your account again. A pull request
+    you link is read the same way: through your account only where its repository is one of the chat's project's
+    remotes set so, any other as anyone reads it, so one in a private repository elsewhere is refused.
   - **Also:** a token from `invincible token mint` or `invincible run` with no `--providers` reaches every model
     provider as before, but no repository (git:…) and no search: name them in `--providers` where a tool needs them.
   - **Where it is said:** docs/ARCHITECTURE.md, "Projects"; docs/SECURITY.md, "Your forge accounts" and "A project's

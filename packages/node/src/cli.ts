@@ -238,8 +238,10 @@ Keys & models (keys are typed into a hidden prompt — never into chat, never on
                                   they're held until you resume
   runs [--all]                  the runs in hand on this node: plan, the step it's on, each gate's last result
   chats [--project id] | chat <id> | chat rm <id>
-  chat link|unlink <id> <url>   a pull request linked to a chat by its page (read through your account on its forge),
-                                  or unlinked; those from a chat's own branch are found on their own, every 3 minutes
+  chat link|unlink <id> <url>   a pull request linked to a chat by its page, or unlinked: read through your account
+                                  where its repository is a remote of the chat's project set from a device that can use
+                                  your accounts, else as anyone reads it; those from a chat's own branch are found on
+                                  their own, every 3 minutes
   skills [--all] | skills show <id> | skills approve <id> [-y]
                                   its skills: how it did work that passed review, kept as notes it's given again
                                   (data, never run). One that read the outside world waits for your approval

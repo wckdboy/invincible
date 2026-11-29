@@ -893,20 +893,29 @@ a log, an agent's VM or a model.
 - **A chat's pull requests** (`chat-pulls.ts`): the one found from its own branch, read every 3 minutes for the chats
   with a branch or a link that moved this fortnight or have one still open (thirty a round at most; a merged one isn't
   read again), and those you link by their page (`chatPullRequests`, yours alone). A page you link is read on its forge
-  first, through your account there: one on a forge no account of yours is on is refused, and one with a name or token
-  in its address is refused without being said back. One found from its branch is the repository's own or your fork's:
+  first, and with the rest after: through your account only where its repository is a remote of the chat's project set
+  by one who may use your accounts (the remote's key, whatever form its address takes: F9's rule, below, the lead's call
+  for links), any other with no token, as anyone reads it, so a public repository's alone, and one only your account
+  sees is refused, saying why. One on a forge no account of yours is on is refused, and one with a name or token in its
+  address is refused without being said back. One found from its branch is the repository's own or your fork's:
   its head is that branch in a repository of the project's owner or of you, never a stranger's fork of the same name
   (GitHub is asked by head). Each is shown with its page only where that page is on the forge's own web, so no forge's
   answer can send a chip elsewhere; a title is text, never markup. A chat links ten at most. A branch's is read through
   your account only where the project's remote was set by one who may use your accounts (below).
+- **Residual risk: a read with no token meets a forge's limit sooner.** GitHub answers 60 an hour from one address to
+  reads without an account. Each open link outside the project's repositories is read every 3 minutes, so three such
+  links reach it within the hour: those wait until GitHub lets them again, said once in the node's log, and the
+  chat's others are read and kept still (`chat-pulls.test.ts`).
 - **Residual risk: a token is as wide as its scopes.** GitHub's classic `repo` reaches every private repository you can;
   a fine-grained token, or the App, can be held to the repositories you choose. A Forgejo token's scopes are the forge's
   word. Each token is sent to its forge over TLS, and the node trusts its certificate as the system does.
 - Tests: `packages/core/test/forges.test.ts`, `packages/node/test/projects-accounts.e2e.test.ts` (a stand-in for both
   forges' APIs and GitHub's device flow; every token, device code and renewal in no answer of any route and no log
-  line; an agent refused), `packages/node/test/forge-pulls.test.ts` and `chat-pulls.test.ts` (a chat's pull requests: a
-  page elsewhere, a fork's head, a refusal, a page with a token in it never said back), `packages/node/test/project-cli.test.ts`
-  (a token typed hidden, never a flag, never printed).
+  line; an agent refused; a link outside the chat's project read with no token),
+  `packages/node/test/forge-pulls.test.ts` and `chat-pulls.test.ts` (a chat's pull requests: a page elsewhere, a fork's
+  head, a refusal, a page with a token in it never said back, a link read through your account only in a repository of
+  the project's remotes you set, a private one elsewhere refused, a forge's limit on reads with no token),
+  `packages/node/test/project-cli.test.ts` (a token typed hidden, never a flag, never printed).
 
 ## A project's repository address (tested)
 
