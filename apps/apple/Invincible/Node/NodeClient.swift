@@ -26,11 +26,14 @@ final class NodePin: Sendable {
         var session: URLSession?
         /// Sessions a proof that held put by, ended once the lock is let go.
         var retired: [URLSession] = []
+        /// How many sessions were made (each proof that held makes one): which the current one is.
+        var made = 0
 
         /// A proof held: what is asked from now on goes over connections made from now on, the ones before let go.
         mutating func connect() {
             if let session { retired.append(session) }
             session = NodeClient.newSession()
+            made += 1
         }
 
         /// What what waits is told now, or nil: it waits on.
@@ -77,14 +80,24 @@ final class NodePin: Sendable {
     /// that whatever held the node's port reached would go on carrying requests once the node came back, whatever a proof
     /// at the port said (the Mac shell's fourth check of 28 November 2026, M1). One made, after the node was seen gone, by
     /// the first thing that asked did: the page's reach probe, while a squatter held the port (the fifth check's P1).
-    var session: URLSession {
-        get throws {
-            guard let session = state.withLock({ $0.session }) else {
+    ///
+    /// Handed out as tasks, never as the session itself: a task is made on it under the pin's lock, so no proof lets the
+    /// session go between the two. A task made before `finishTasksAndInvalidate()` runs to its end, but one made after it
+    /// aborts the app ("Task created in a session that has been invalidated"), which a request that had just picked up the
+    /// session did as a proof let it go (the sixth check's L1).
+    func task(for request: URLRequest, delegate: any URLSessionDataDelegate) throws -> URLSessionDataTask {
+        try state.withLock { state in
+            guard let session = state.session else {
                 throw NodeError(status: 0, message: "The node was seen gone, and hasn't proved itself since.", unreachable: true)
             }
-            return session
+            let task = session.dataTask(with: request)
+            task.delegate = delegate
+            return task
         }
     }
+
+    /// Which connections those are, by when they were made (nil: none): a test's, to tell one proof's from another's.
+    var connections: Int? { state.withLock { $0.session == nil ? nil : $0.made } }
 
     /// The node was seen gone (its stream ended, a read found nothing there): what is asked from now on waits for a fresh
     /// proof, made after this (a proof asked before counts for nothing: `epoch`), and goes over connections made after it;
@@ -181,9 +194,6 @@ struct NodeClient: Sendable {
         configuration.httpShouldSetCookies = false
         return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     }
-
-    /// What this client's requests go over: its pairing's, made by the node's last proof that held (NodePin.session).
-    var session: URLSession { get throws { try pin.session } }
 
     /// The session for what isn't a pairing's requests: this Mac's own node asked with its admin credential (MacNode), and
     /// a pairing being made (NodePairTransport).
@@ -329,17 +339,16 @@ struct NodeClient: Sendable {
             do {
                 try await pin.ready()
                 request = Result { try self.request("POST", path, body: body.get(), timeout: 120) }
-                let (bytes, response) = try await session.bytes(for: request.get())
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                guard (200..<300).contains(status) else {
-                    var said = Data()
-                    for try await byte in bytes where said.count < 65_536 { said.append(byte) }
-                    throw NodeError.from(status: status, headers: Self.headers(of: response), body: said)
+                let (response, parts) = try await exchange(request.get())
+                guard (200..<300).contains(response.statusCode) else {
+                    throw NodeError.from(status: response.statusCode, headers: Self.headers(of: response), body: await Self.said(parts))
                 }
                 var parser = DesktopFrames()
-                for try await byte in bytes {
-                    // (Over, by its watcher going or by falling behind: nothing more is read.)
-                    if let frame = try parser.push(byte: byte), !DesktopStream.enqueue(frame, on: queue) { return }
+                for try await part in parts {
+                    for byte in part {
+                        // (Over, by its watcher going or by falling behind: nothing more is read.)
+                        if let frame = try parser.push(byte: byte), !DesktopStream.enqueue(frame, on: queue) { return }
+                    }
                 }
                 queue.finish()
             } catch {
@@ -359,20 +368,19 @@ struct NodeClient: Sendable {
                 do {
                     try await pin.ready()
                     request = Result { try make() }
-                    let (bytes, response) = try await session.bytes(for: request.get())
-                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    guard (200..<300).contains(status) else {
-                        var said = Data()
-                        for try await byte in bytes where said.count < 65_536 { said.append(byte) }
-                        throw NodeError.from(status: status, headers: Self.headers(of: response), body: said)
+                    let (response, parts) = try await exchange(request.get())
+                    guard (200..<300).contains(response.statusCode) else {
+                        throw NodeError.from(status: response.statusCode, headers: Self.headers(of: response), body: await Self.said(parts))
                     }
                     alive?()
                     var reader = SSEReader()
-                    for try await byte in bytes {
-                        // (Every line, a beat's too: the stream is alive.)
-                        if byte == 0x0A { alive?() }
-                        for payload in reader.feed(CollectionOfOne(byte)) {
-                            if let event = read(payload) { continuation.yield(event) }
+                    for try await part in parts {
+                        for byte in part {
+                            // (Every line, a beat's too: the stream is alive.)
+                            if byte == 0x0A { alive?() }
+                            for payload in reader.feed(CollectionOfOne(byte)) {
+                                if let event = read(payload) { continuation.yield(event) }
+                            }
                         }
                     }
                     continuation.finish()
@@ -411,16 +419,22 @@ struct NodeClient: Sendable {
         }
         let relay = RelayTask()
         // (The reach probe asks before any proof, and over a session of its own, let go once it is answered: nothing it
-        // reaches, a squatter at the node's port say, is kept for what is asked after; the fifth check's P1.)
-        let over = try signed ? session : Self.newSession()
-        let task = over.dataTask(with: request)
-        task.delegate = relay
+        // reaches, a squatter at the node's port say, is kept for what is asked after; the fifth check's P1. A signed one
+        // goes over the pairing's, its task made by the pin: NodePin.task.)
+        let own = signed ? nil : Self.newSession()
+        let task: URLSessionDataTask
+        if let own {
+            task = own.dataTask(with: request)
+            task.delegate = relay
+        } else {
+            task = try pin.task(for: request, delegate: relay)
+        }
         let parts = AsyncThrowingStream<Data, any Error> { continuation in
             relay.parts = continuation
             continuation.onTermination = { _ in task.cancel() }
         }
         task.resume()
-        if !signed { over.finishTasksAndInvalidate() }
+        own?.finishTasksAndInvalidate()
         do {
             let response = try await withTaskCancellationHandler { try await relay.head() } onCancel: { task.cancel() }
             let headers = Self.headers(of: response).filter { ["content-type", "date", "content-disposition"].contains($0.key) }
@@ -442,15 +456,54 @@ struct NodeClient: Sendable {
         let parts: AsyncThrowingStream<Data, any Error>
     }
 
+    /// `request` sent, its answer's body whole: on `session` (a proof's own), else on this pairing's connections, its task
+    /// made by the pin (NodePin.task).
     private func send(_ request: URLRequest, on session: URLSession? = nil) async throws -> Data {
         do {
-            let (data, response) = try await (session ?? self.session).data(for: request)
+            let data: Data
+            let response: URLResponse
+            if let session {
+                (data, response) = try await session.data(for: request)
+            } else {
+                let (head, parts) = try await exchange(request)
+                var whole = Data()
+                for try await part in parts { whole.append(part) }
+                (data, response) = (whole, head)
+            }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(status) else { throw NodeError.from(status: status, headers: Self.headers(of: response), body: data) }
             return data
         } catch {
             throw Self.plain(error, host: .success(request))
         }
+    }
+
+    /// `request` on this pairing's connections, as it is answered: its head, and its body in parts as they come; ending the
+    /// parts' stream (its reader gone) ends the request. Its task is made by the pin, under its lock (NodePin.task).
+    private func exchange(_ request: URLRequest) async throws -> (response: HTTPURLResponse, parts: AsyncThrowingStream<Data, any Error>) {
+        let delegate = RelayTask()
+        let task = try pin.task(for: request, delegate: delegate)
+        let parts = AsyncThrowingStream<Data, any Error> { continuation in
+            delegate.parts = continuation
+            continuation.onTermination = { _ in task.cancel() }
+        }
+        task.resume()
+        do {
+            let response = try await withTaskCancellationHandler { try await delegate.head() } onCancel: { task.cancel() }
+            return (response, parts)
+        } catch {
+            task.cancel()
+            throw error
+        }
+    }
+
+    /// What an answer that refused said: its first 64 KiB, as much as came.
+    private static func said(_ parts: AsyncThrowingStream<Data, any Error>) async -> Data {
+        var said = Data()
+        do {
+            for try await part in parts where said.count < 65_536 { said.append(part) }
+        } catch {}
+        return said
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {

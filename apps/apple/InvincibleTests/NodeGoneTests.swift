@@ -48,19 +48,69 @@ import Testing
     // and by nothing else: none once the node is seen gone, none by a proof asked before that, new ones by each that holds.
     @Test func onlyAProofThatHeldMakesTheConnectionsWhatIsAskedGoesOver() throws {
         let pin = NodePin("n", proven: true)
-        let first = try pin.session
+        let first = try #require(pin.connections)
         pin.reset()
-        #expect(throws: NodeError.self) { _ = try pin.session }
+        #expect(pin.connections == nil)
+        #expect(throws: NodeError.self) { _ = try pin.task(for: URLRequest(url: try #require(URL(string: "http://127.0.0.1:9/api/team"))), delegate: Unasked()) }
         pin.proved(at: pin.epoch - 1)
-        #expect(throws: NodeError.self) { _ = try pin.session }
+        #expect(pin.connections == nil)
         pin.proved(at: pin.epoch)
-        let second = try pin.session
-        #expect(second !== first)
+        let second = try #require(pin.connections)
+        #expect(second != first)
         pin.proved(at: pin.epoch)
-        #expect(try pin.session !== second)
+        #expect(pin.connections != second)
         pin.reset()
         pin.older()
-        #expect(throws: Never.self) { _ = try pin.session }
+        #expect(pin.connections != nil)
+    }
+
+    /// A delegate for a task that is never sent.
+    private final class Unasked: NSObject, URLSessionDataDelegate {}
+
+    /// How many proofs held, counted on the proving thread.
+    private final class Proofs: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func add() { lock.withLock { count += 1 } }
+        var held: Int { lock.withLock { count } }
+    }
+
+    // The sixth check's L1 and its PoC (mac6-pocs/race): a proof that holds lets the session before it go, and a request
+    // that had just picked that session up made its task on it after it was let go: the app aborted ("Task created in a
+    // session that has been invalidated", NSGenericException, exit 134), the iPhone's as well. Requests asked while proofs
+    // hold back to back, for as long as they're asked (the PoC so aborted at once; a millisecond apart, within 7 s): none
+    // aborts.
+    @Test(.timeLimit(.minutes(1))) func requestsAskedWhileProofsHoldBackToBackNeverAbortTheApp() async throws {
+        let pin = NodePin("n", proven: true)
+        // (Nothing listens at port 9: each request is refused at once, so as many as can be are asked.)
+        let client = NodeClient(origin: try #require(URL(string: "http://127.0.0.1:9")), signer: FakeSigner(key: P256.Signing.PrivateKey()), pin: pin)
+        let end = Date.now.addingTimeInterval(8)
+        let proofs = Proofs()
+        let proving = Thread {
+            while Date.now < end {
+                autoreleasepool { pin.proved(at: pin.epoch) }
+                proofs.add()
+            }
+        }
+        proving.start()
+        let asked = await withTaskGroup(of: Int.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    var asked = 0
+                    while Date.now < end {
+                        _ = try? await client.raw("/api/team")
+                        asked += 1
+                    }
+                    return asked
+                }
+            }
+            var all = 0
+            for await each in group { all += each }
+            return all
+        }
+        // (And proofs held all the while: one that stopped early would let any request pass.)
+        #expect(asked > 100, "only \(asked) requests were asked")
+        #expect(proofs.held > 1_000, "only \(proofs.held) proofs held while \(asked) requests were asked")
     }
 
     /// A relayed answer's body, whole.
