@@ -22,6 +22,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -105,31 +106,51 @@ object Space {
 }
 
 /**
- * The type scale beyond Material's own (the PWA's DESIGN.md: a phone's body 15, its meta 13; tighter tracking on titles,
- * tabular figures for times and money, mono only for commands and paths). Sizes in sp, so they follow the font scale.
+ * The type scale beyond Material's own (DESIGN.md's "Type": a phone's body 15, its meta 13; tighter tracking on titles).
+ * Every figure in the sans is tabular, as DESIGN.md asks of every number that changes or lines up (counts, relative
+ * times, durations, money), so the sans is everything said in words and every figure that isn't a machine value. Mono
+ * is for machine values only (ids, branches, SHAs, artifacts, file paths, model refs, commands and code, node names,
+ * repositories, a machine's own status line, exact clock times in a log), at 12, and 11 inside a sentence: never a
+ * count, a time, money or a word. Sizes in sp, so they follow the font scale.
  */
 object Type {
-    private val tnum = "tnum"
-    val display = TextStyle(fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
-    val title = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.25).sp)
-    val section = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
-    val body = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, letterSpacing = 0.sp)
-    val rowTitle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp)
+    private val tnum = TNUM
+    val display = TextStyle(fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp, fontFeatureSettings = tnum)
+    val title = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.25).sp, fontFeatureSettings = tnum)
+    val section = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp, fontFeatureSettings = tnum)
+    val body = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, letterSpacing = 0.sp, fontFeatureSettings = tnum)
+    val rowTitle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp, fontFeatureSettings = tnum)
     val meta = TextStyle(fontSize = 13.sp, lineHeight = 17.sp, letterSpacing = 0.sp, fontFeatureSettings = tnum)
     val small = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.1.sp, fontFeatureSettings = tnum)
     val word = TextStyle(fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp, fontFeatureSettings = tnum)
-    val mono = TextStyle(fontSize = 13.sp, lineHeight = 17.sp, fontFamily = FontFamily.Monospace, letterSpacing = 0.sp)
-    val badge = TextStyle(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp)
+    /** A machine value on its own line or in a meta line. */
+    val mono = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace, letterSpacing = 0.sp)
+    /** A machine value inside a sentence (an approval's code, a key's address). */
+    val monoInline = SpanStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace, letterSpacing = 0.sp)
+    val badge = TextStyle(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp, fontFeatureSettings = tnum)
 }
 
-/** Material's type, its titles and headings tracked tighter (the primary's titles are set close, as the web's Geist is). */
+/** Tabular figures (OpenType tnum): every figure the same width, so a number that changes doesn't jitter. */
+private const val TNUM = "tnum"
+
+/** Material's type, its titles and headings tracked tighter (the primary's titles are set close, as the web's Geist is), and
+ * every figure in it tabular, as the app's own (Type). */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun invincibleTypography(): Typography {
     val t = Typography()
-    fun TextStyle.tight(by: Double) = copy(letterSpacing = (fontSize.value * by).sp)
+    fun TextStyle.tight(by: Double) = copy(letterSpacing = (fontSize.value * by).sp, fontFeatureSettings = TNUM)
+    fun TextStyle.tnum() = copy(fontFeatureSettings = TNUM)
     return t.copy(
         displayLarge = t.displayLarge.tight(-0.025), displayMedium = t.displayMedium.tight(-0.025), displaySmall = t.displaySmall.tight(-0.02),
         headlineLarge = t.headlineLarge.tight(-0.02), headlineMedium = t.headlineMedium.tight(-0.02), headlineSmall = t.headlineSmall.tight(-0.015),
         titleLarge = t.titleLarge.tight(-0.012), titleMedium = t.titleMedium.tight(-0.006), titleSmall = t.titleSmall.tight(0.0),
+        bodyLarge = t.bodyLarge.tnum(), bodyMedium = t.bodyMedium.tnum(), bodySmall = t.bodySmall.tnum(),
+        labelLarge = t.labelLarge.tnum(), labelMedium = t.labelMedium.tnum(), labelSmall = t.labelSmall.tnum(),
+        displayLargeEmphasized = t.displayLargeEmphasized.tnum(), displayMediumEmphasized = t.displayMediumEmphasized.tnum(), displaySmallEmphasized = t.displaySmallEmphasized.tnum(),
+        headlineLargeEmphasized = t.headlineLargeEmphasized.tnum(), headlineMediumEmphasized = t.headlineMediumEmphasized.tnum(), headlineSmallEmphasized = t.headlineSmallEmphasized.tnum(),
+        titleLargeEmphasized = t.titleLargeEmphasized.tnum(), titleMediumEmphasized = t.titleMediumEmphasized.tnum(), titleSmallEmphasized = t.titleSmallEmphasized.tnum(),
+        bodyLargeEmphasized = t.bodyLargeEmphasized.tnum(), bodyMediumEmphasized = t.bodyMediumEmphasized.tnum(), bodySmallEmphasized = t.bodySmallEmphasized.tnum(),
+        labelLargeEmphasized = t.labelLargeEmphasized.tnum(), labelMediumEmphasized = t.labelMediumEmphasized.tnum(), labelSmallEmphasized = t.labelSmallEmphasized.tnum(),
     )
 }
 
