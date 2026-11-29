@@ -52,7 +52,7 @@ enum Connect {
     static let ticketTtlMs: Double = 90_000
     /// What a sign-in never grants by itself: these wait for your approval from another device (SSO_APPROVAL_SCOPES).
     static let approvalScopes = ["fleet:admin", "vault:write", "brain:write"]
-    /// Where the node sends an app's sign-in back: `invincible://sso-callback?tx=…&ticket=…` (returnTo "native").
+    /// Where the node sends an app's sign-in back: `invincible://sso-callback?tx=…&ticket=…&origin=…` (returnTo "native").
     static let callbackScheme = "invincible"
     static let returnTo = "native"
 
@@ -132,8 +132,9 @@ enum ConnectLink: Equatable, Sendable {
     case invite(invite: String, origin: String?)
     /// A node's address, to sign in to (and the provider the link chose, if it chose one). It carries no secret.
     case connect(origin: String, provider: SsoProvider?)
-    /// The node's answer to an app's sign-in: its ticket, or why there is none.
-    case ssoCallback(tx: String, ticket: String?, error: SsoCallbackError?)
+    /// The node's answer to an app's sign-in: its ticket, or why there is none, and the node's own address (`origin`, as
+    /// an origin is written; nil where it named none), which SignIn takes it only from.
+    case ssoCallback(tx: String, ticket: String?, error: SsoCallbackError?, origin: String?)
 
     /// Whether joining takes it (scanned, pasted, opened): an invite, or a node's address; never an app's callback.
     var joins: Bool {
@@ -171,13 +172,19 @@ enum ConnectLink: Equatable, Sendable {
 
             if JS.same(host, "sso-callback") {
                 guard let params = (query.map { $0.count > 0 } ?? false) ? query : fragment else { return nil }
-                let tx = params.one("tx"), ticket = params.one("ticket"), error = params.one("error")
-                guard case .value(let id) = tx, !id.isEmpty, ticket != .duplicate, error != .duplicate, JS.isB64u(id, length: 32) else { return nil }
+                let tx = params.one("tx"), ticket = params.one("ticket"), error = params.one("error"), named = params.one("origin")
+                guard case .value(let id) = tx, !id.isEmpty, ticket != .duplicate, error != .duplicate, named != .duplicate, JS.isB64u(id, length: 32) else { return nil }
+                // The node's own address, written as an origin is; one that isn't an origin refuses the whole answer.
+                var origin: String?
+                if case .value(let raw) = named {
+                    guard let strict = strictOrigin(raw) else { return nil }
+                    origin = strict
+                }
                 switch (ticket, error) {
                 case (.value(let given), .absent):
-                    return JS.isB64u(given, length: 43) ? ConnectLink.ssoCallback(tx: id, ticket: given, error: nil) : nil
+                    return JS.isB64u(given, length: 43) ? ConnectLink.ssoCallback(tx: id, ticket: given, error: nil, origin: origin) : nil
                 case (.absent, .value(let code)):
-                    return SsoCallbackError(rawValue: code).map { ConnectLink.ssoCallback(tx: id, ticket: nil, error: $0) }
+                    return SsoCallbackError(rawValue: code).map { ConnectLink.ssoCallback(tx: id, ticket: nil, error: $0, origin: origin) }
                 default:
                     return nil
                 }

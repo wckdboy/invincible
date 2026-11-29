@@ -18,6 +18,7 @@ import {
   PublicOrigin,
   randomBytes,
   routes,
+  sameOrigin,
   serializeSsoVaultRecord,
   sha256B64u,
   signEvent,
@@ -322,6 +323,64 @@ describe("parseConnectLink", () => {
     expect(parseConnectLink(`invincible://sso-callback?tx=${tx}&ticket=${ticket}`)).toEqual({ kind: "sso-callback", tx, ticket });
     expect(parseConnectLink(`invincible://sso-callback#tx=${tx}&ticket=${ticket}`)).toEqual({ kind: "sso-callback", tx, ticket });
     expect(parseConnectLink(`invincible://sso-callback?tx=${tx}&error=expired`)).toEqual({ kind: "sso-callback", tx, error: "expired" });
+  });
+
+  test("an app's callback names the node's own address (origin), read as an origin is; one that names it badly or twice is refused", () => {
+    const at = (origin: string) => `&origin=${encodeURIComponent(origin)}`;
+    expect(parseConnectLink(`invincible://sso-callback?tx=${tx}&ticket=${ticket}${at("https://node.example.test")}`)).toEqual({
+      kind: "sso-callback",
+      tx,
+      ticket,
+      origin: "https://node.example.test",
+    });
+    expect(parseConnectLink(`invincible://sso-callback#tx=${tx}&error=access_denied${at("http://127.0.0.1:7778")}`)).toEqual({
+      kind: "sso-callback",
+      tx,
+      error: "access_denied",
+      origin: "http://127.0.0.1:7778",
+    });
+    // Written as an origin is: the scheme and host in lower case, a default port and a final slash left out.
+    expect(parseConnectLink(`invincible://sso-callback?tx=${tx}&ticket=${ticket}${at("HTTPS://Node.Example.Test:443/")}`)).toMatchObject({ origin: "https://node.example.test" });
+    // None named: read, without one (the apps and inv refuse it: no downgrade).
+    expect(parseConnectLink(`invincible://sso-callback?tx=${tx}&ticket=${ticket}`)).not.toHaveProperty("origin");
+    for (const bad of [
+      "http://node.example.test",
+      "https://node.example.test/path",
+      "https://user@node.example.test",
+      "node.example.test",
+      "",
+    ]) {
+      expect(parseConnectLink(`invincible://sso-callback?tx=${tx}&ticket=${ticket}${at(bad)}`)).toBeNull();
+    }
+    expect(parseConnectLink(`invincible://sso-callback?tx=${tx}&ticket=${ticket}${at("https://node.example.test")}${at("https://evil.example.test")}`)).toBeNull();
+    expect(parseConnectLink(`invincible://sso-callback?tx=${tx}&ticket=${ticket}${at("https://node.example.test")}${at("https://node.example.test")}`)).toBeNull();
+  });
+
+  test("sameOrigin: one node's address however it is written, and nothing that isn't an origin", () => {
+    for (const [a, b] of [
+      ["https://node.example.test", "https://node.example.test/"],
+      ["https://node.example.test", "HTTPS://Node.Example.Test:443"],
+      ["https://node.example.test", "https://node.example.test."],
+      ["https://node.example.test:8443", "https://node.example.test:08443"],
+      ["http://127.0.0.1:7778", "http://127.0.0.1:7778/"],
+    ]) {
+      expect(sameOrigin(a!, b!)).toBe(true);
+      expect(sameOrigin(b!, a!)).toBe(true);
+    }
+    for (const [a, b] of [
+      ["https://node.example.test", "https://node-example.test"],
+      ["https://node.example.test", "https://evil.node.example.test"],
+      ["https://node.example.test", "https://node.example.test:8443"],
+      ["http://127.0.0.1:7778", "http://127.0.0.1:7779"],
+      ["http://127.0.0.1:7778", "https://127.0.0.1:7778"],
+      // A name on this machine isn't its address: inv asks the one it was given.
+      ["http://127.0.0.1:7778", "http://localhost:7778"],
+      ["http://node.example.test", "http://node.example.test"],
+      ["https://user@node.example.test", "https://node.example.test"],
+      ["", ""],
+    ]) {
+      expect(sameOrigin(a!, b!)).toBe(false);
+    }
   });
 
   test("rejects open redirects, userinfo, non-loopback HTTP, unknown schemes, HPP, and malformed links", () => {

@@ -47044,6 +47044,78 @@
         }
       },
       {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=https%3A%2F%2Fkeep.example.test",
+        "parsed": {
+          "kind": "sso-callback",
+          "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+          "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "invincible://sso-callback#tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=https%3A%2F%2Fkeep.example.test",
+        "parsed": {
+          "kind": "sso-callback",
+          "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+          "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&error=access_denied&origin=https%3A%2F%2Fkeep.example.test",
+        "parsed": {
+          "kind": "sso-callback",
+          "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+          "error": "access_denied",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "invincible://sso-callback?origin=http%3A%2F%2F127.0.0.1%3A7778&tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+        "parsed": {
+          "kind": "sso-callback",
+          "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+          "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+          "origin": "http://127.0.0.1:7778"
+        }
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=HTTPS%3A%2F%2FKeep.Example.Test%3A443%2F",
+        "parsed": {
+          "kind": "sso-callback",
+          "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+          "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=https%3A%2F%2Fkeep.example.test.",
+        "parsed": {
+          "kind": "sso-callback",
+          "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+          "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+          "origin": "https://keep.example.test."
+        }
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=http%3A%2F%2Flocalhost%3A7778",
+        "parsed": {
+          "kind": "sso-callback",
+          "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+          "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+          "origin": "http://localhost:7778"
+        }
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=+https%3A%2F%2Fkeep.example.test",
+        "parsed": {
+          "kind": "sso-callback",
+          "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+          "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
         "raw": "http://localhost:7777",
         "parsed": {
           "kind": "connect",
@@ -47245,6 +47317,42 @@
       },
       {
         "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=http%3A%2F%2Fkeep.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=https%3A%2F%2Fkeep.example.test%2Fpath",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=https%3A%2F%2Fuser%40keep.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=http%3A%2F%2F10.0.2.2%3A8443",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=keep.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&error=expired&origin=javascript%3Aalert(1)",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=https%3A%2F%2Fkeep.example.test&origin=https%3A%2F%2Fevil.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&origin=https%3A%2F%2Fkeep.example.test&origin=https%3A%2F%2Fkeep.example.test",
         "parsed": null
       },
       {

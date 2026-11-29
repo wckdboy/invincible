@@ -439,7 +439,12 @@ export function parseSsoVaultRecord(text: string): SsoVaultRecord | null {
 export type ParsedConnectLink =
   | { kind: "invite"; invite: string; origin: string | null }
   | { kind: "connect"; origin: string; provider?: SsoProvider }
-  | { kind: "sso-callback"; tx: string; ticket?: string; error?: SsoCallbackErrorCode };
+  /**
+   * The node's answer to an app's or inv's sign-in. `origin` is the node's own public address, which its page wrote and
+   * your browser had from the node itself: an app or inv takes the answer only where it is the address they asked
+   * (`sameOrigin`), and refuses one without it (docs/SECURITY.md, "a relay").
+   */
+  | { kind: "sso-callback"; tx: string; ticket?: string; error?: SsoCallbackErrorCode; origin?: string };
 
 const BARE_INVITE = /^gi1\.[A-Za-z0-9_-]+$/;
 
@@ -549,15 +554,23 @@ export function parseConnectLink(raw: string): ParsedConnectLink | null {
       const tx = singleParam(params, "tx");
       const ticket = singleParam(params, "ticket");
       const error = singleParam(params, "error");
-      if (!tx || ticket === undefined || error === undefined || !TxId.safeParse(tx).success) return null;
+      const originRaw = singleParam(params, "origin");
+      if (!tx || ticket === undefined || error === undefined || originRaw === undefined || !TxId.safeParse(tx).success) return null;
       if ((ticket !== null) === (error !== null)) return null;
+      // The node's own address, written as an origin is; one that isn't an origin refuses the whole answer.
+      let at: { origin?: string } = {};
+      if (originRaw !== null) {
+        const origin = PublicOrigin.safeParse(originRaw);
+        if (!origin.success) return null;
+        at = { origin: origin.data };
+      }
       if (ticket !== null) {
         if (!B64u32.safeParse(ticket).success) return null;
-        return { kind: "sso-callback", tx, ticket };
+        return { kind: "sso-callback", tx, ticket, ...at };
       }
       const errParsed = SsoCallbackErrorCode.safeParse(error);
       if (!errParsed.success) return null;
-      return { kind: "sso-callback", tx, error: errParsed.data };
+      return { kind: "sso-callback", tx, error: errParsed.data, ...at };
     }
 
     if (host === "connect") {
@@ -604,6 +617,26 @@ export function parseConnectLink(raw: string): ParsedConnectLink | null {
   if (/^https?:\/\//i.test(trimmed)) return parseHttpConnectLink(trimmed);
 
   return null;
+}
+
+/**
+ * Whether two addresses are one node's: each read as an origin (PublicOrigin: the scheme and host in lower case, a default
+ * port left out), its host's final dot aside, which names the same host to DNS. Anything that isn't an origin is no one's.
+ * An app or inv takes a sign-in's answer only where the node's own address in it is, so, the address it asked: a relay at
+ * another address, forwarding to your node, can't connect a device to your fleet through itself (docs/SECURITY.md).
+ */
+export function sameOrigin(a: string, b: string): boolean {
+  const one = rootless(a);
+  return one !== null && one === rootless(b);
+}
+
+/** An origin with its host's final dot dropped (`https://keep.example.test.` is `https://keep.example.test`), or null. */
+function rootless(raw: string): string | null {
+  const origin = parseStrictOrigin(raw);
+  if (!origin) return null;
+  const u = new URL(origin);
+  const host = u.hostname.endsWith(".") ? u.hostname.slice(0, -1) : u.hostname;
+  return `${u.protocol}//${host}${u.port ? `:${u.port}` : ""}`;
 }
 
 /** Build an origin-only Quick Connect deep link (zero secret). */

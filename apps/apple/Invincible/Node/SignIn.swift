@@ -135,7 +135,7 @@ struct SignIn: Sendable {
     /// Finishes `started` with the node's answer (`invincible://sso-callback?tx=…&ticket=…`): signed for the node the start
     /// proved, with the verifier, and taken only if that same node proves itself again.
     func finish(_ started: Started, callback: URL) async throws -> Finished {
-        guard case .ssoCallback(let tx, let ticket, let error)? = ConnectLink.parse(callback.absoluteString), JS.same(tx, started.tx) else {
+        guard case .ssoCallback(let tx, let ticket, let error, _)? = ConnectLink.parse(callback.absoluteString), JS.same(tx, started.tx) else {
             throw Stop.refused("The sign-in came back for another sign-in than this one. Start again.")
         }
         if let error { throw Stop.callback(error) }

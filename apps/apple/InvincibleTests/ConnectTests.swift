@@ -76,7 +76,7 @@ struct ConnectTests {
         case nil: nil
         case .invite(let invite, let origin)?: .init(kind: "invite", invite: invite, origin: origin)
         case .connect(let origin, let provider)?: .init(kind: "connect", origin: origin, provider: provider?.rawValue)
-        case .ssoCallback(let tx, let ticket, let error)?: .init(kind: "sso-callback", tx: tx, ticket: ticket, error: error?.rawValue)
+        case .ssoCallback(let tx, let ticket, let error, let origin)?: .init(kind: "sso-callback", origin: origin, tx: tx, ticket: ticket, error: error?.rawValue)
         }
     }
 
