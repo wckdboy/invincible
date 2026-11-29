@@ -231,3 +231,11 @@ describe("the look: monochrome, with colour only for the agents and for what wen
     expect(tokens.get("--failed")).toEqual(tokens.get("--danger")!);
   });
 });
+
+describe("a run's timeline on a narrow screen", () => {
+  test("below 440 px of its own width only its first and last marks are shown, so their words never run together", () => {
+    const flat = css.replace(/\/\*[^]*?\*\//g, "").replace(/\s+/g, " ");
+    expect(flat).toMatch(/\.rt \{[^}]*container-type: inline-size;/);
+    expect(flat).toMatch(/@container \(max-width: 440px\) \{ \.rt-tick:not\(\[data-at="0"\]\):not\(\[data-at="1"\]\) \{ display: none; \} \}/);
+  });
+});

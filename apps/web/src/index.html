@@ -2128,7 +2128,7 @@
       /* A run's timeline (views/run-timeline.ts, lib/run-timeline.ts; DESIGN.md, the run timeline): a bar for each agent
          over the run's own time, in its colour (red where its work didn't pass, an outline while it waits), then its events
          with their times. Placed by --x0 and --x1, which the script sets; nothing in it moves. */
-      .rt { display: flex; flex-direction: column; gap: var(--sp-3); padding: 2px 14px 14px; }
+      .rt { display: flex; flex-direction: column; gap: var(--sp-3); padding: 2px 14px 14px; container-type: inline-size; }
       .rt-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); }
       .rt-head .tech { color: var(--text-3); }
       .rt-chart { display: flex; flex-direction: column; gap: 6px; }
@@ -2145,6 +2145,8 @@
       .rt-tick { position: absolute; top: 0; left: calc(var(--x0) * 100%); transform: translateX(-50%); color: var(--text-3); font-size: 10.5px; line-height: 16px; white-space: nowrap; }
       .rt-tick[data-at="0"] { transform: none; }
       .rt-tick[data-at="1"] { transform: translateX(-100%); }
+      /* (Narrow, its first and last marks alone: five would run together.) */
+      @container (max-width: 440px) { .rt-tick:not([data-at="0"]):not([data-at="1"]) { display: none; } }
       .rt-events { display: flex; flex-direction: column; margin: 0; padding: 0; border-top: 1px solid var(--border); list-style: none; }
       .rt-event { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--sp-2); padding: 6px 0; font-size: var(--fs-13); line-height: 18px; }
       .rt-event time { color: var(--text-3); line-height: 18px; }
