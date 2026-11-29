@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -67,7 +68,7 @@ import java.time.ZoneId
  * agents, and a settings menu"; I10's page as the lead approved it): a list, as a messaging app's. Its bar: Settings (the
  * gear) and "Invincible". At its bottom, within a thumb's reach (the owner's word, 28 November 2026): search, a pill that
  * opens the search of agents, rooms and chats with its field above the keyboard, and + (a new chat with your agent, a new agent,
- * a new room), the rows scrolling under them. Your agent pinned first; then every agent and room by what it last did, the latest first (Roster.homeRows: the PWA's
+ * a new room), the rows scrolling under them, and under those the node's quiet line (its name, and Connected). Your agent pinned first, a card one step off the page; then every agent and room by what it last did, the latest first (Roster.homeRows: the PWA's
  * lib/roster.ts homeRows, held to the vectors): its face, its name, its line in plain words (RosterRow.plain), when (as a
  * chat app says it: ListTime), and an ink dot where something waits on you or is new (I10's phone-gaps, the lead's word of
  * 28 November 2026: no count, no colour, no state dot; the face breathes while it works and knocks while it waits). A row
@@ -122,6 +123,7 @@ fun HomeList(app: AppModel, open: (String) -> Unit, settings: () -> Unit, curren
                     mark = if (table.primaryNeeds > 0) "Needs you" else if (table.unread.isNotEmpty()) "New" else null,
                     selected = marked == "chat",
                     face = { PrimaryMark(44.dp) },
+                    pinned = true,
                 ) {
                     // (Your latest kept chat, the first time this session; whatever chat is open after that.)
                     app.chat.openLatest()
@@ -160,14 +162,25 @@ fun HomeList(app: AppModel, open: (String) -> Unit, settings: () -> Unit, curren
             newAgent = { app.shared.value = AppModel.Shared("Make me a new agent: ", emptyList()) },
             // (A room is made on the node, its name and its agents asked here; only where this phone may.)
             newRoom = if (app.can("fleet:admin")) ({ makingRoom = true }) else null,
+            foot = { NodeLine(app) },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
     if (makingRoom) NewRoomSheet(app, close = { makingRoom = false }, made = { id -> makingRoom = false; open(Nav.room(id)) })
 }
 
-/** What the list keeps clear for search and + at its bottom: their 56 dp, the space under them and the fade above. */
-private val ACTIONS_ROOM = 56.dp + Space.s3 + Space.s5
+/** The fade above search and + (0.3 of their 88 dp until the node's line came under them). */
+private val FADE = 26.dp
+
+/** The node's line's height: one line of the small mono face. */
+private val NODE_LINE = 16.dp
+
+/** What the list keeps clear for search and + at its bottom: their 56 dp, the node's line and the space under them, and
+ * the fade above. */
+private val ACTIONS_ROOM = 56.dp + Space.s2 + NODE_LINE + Space.s3 + Space.s5
+
+/** How far your agent's card sits in from the list's edges. */
+private val CARD_INSET = Space.s2
 
 /**
  * How this phone says when, for the list and a chat's marks (ListTime): in its time zone, in the app's words (English)
@@ -199,25 +212,28 @@ private fun HomeBar(settings: () -> Unit) {
 /**
  * The list's search and + at its bottom, within a thumb's reach (the owner's word, 28 November 2026; I10's iPhone and the
  * web the same): search a pill, + Material's round button at the right, its menu over it (New chat, New agent, and New
- * room where this phone may make one). Over the rows, which scroll under a fade into the page and end clear of them; after
- * them in the order TalkBack and the keys take. Above the gesture bar: the root keeps the system's insets.
+ * room where this phone may make one); under them, [foot] (the node's line). Over the rows, which scroll under a fade into
+ * the page and end clear of them; after them in the order TalkBack and the keys take. Above the gesture bar: the root
+ * keeps the system's insets.
  */
 @Composable
-private fun ListActions(search: () -> Unit, newChat: () -> Unit, newAgent: () -> Unit, newRoom: (() -> Unit)?, modifier: Modifier = Modifier) {
+private fun ListActions(search: () -> Unit, newChat: () -> Unit, newAgent: () -> Unit, newRoom: (() -> Unit)?, foot: @Composable () -> Unit, modifier: Modifier = Modifier) {
     val brand = LocalBrand.current
     var adding by remember { mutableStateOf(false) }
-    Row(
+    // (The fade into the page over its top 26 dp, as tall as before the node's line came under it.)
+    val fade = with(LocalDensity.current) { FADE.toPx() }
+    Column(
         modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(0f to brand.paper.copy(alpha = 0f), 0.3f to brand.paper))
+            .background(Brush.verticalGradient(0f to brand.paper.copy(alpha = 0f), 1f to brand.paper, startY = 0f, endY = fade))
             .padding(start = Space.margin, end = Space.margin, top = Space.s5, bottom = Space.s3)
             .semantics {
                 isTraversalGroup = true
                 traversalIndex = 1f
             },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.s3),
+        verticalArrangement = Arrangement.spacedBy(Space.s2),
     ) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s3)) {
         SearchPill(search, Modifier.weight(1f))
         Box {
             FloatingActionButton(
@@ -233,6 +249,51 @@ private fun ListActions(search: () -> Unit, newChat: () -> Unit, newAgent: () ->
                 DropdownMenuItem(text = { Text("New agent") }, leadingIcon = { Icon(PersonAddIcon, null) }, onClick = { adding = false; newAgent() })
                 if (newRoom != null) DropdownMenuItem(text = { Text("New room") }, leadingIcon = { Icon(agentsIcon, null) }, onClick = { adding = false; newRoom() })
             }
+        }
+      }
+        foot()
+    }
+}
+
+/**
+ * The node's quiet line at the list's foot, under search and + (the polish plan's, 29 November 2026; the web desk's
+ * sidebar foot says its node the same way, desk-nav.ts' machine): a dot, the node's name in the mono face, and how it
+ * stands in a word beside it. Reached: the dot in the ink with a soft ring round it, "Connected"; not reached, a grey dot
+ * and "Can't reach it" (being offline isn't an error: the banner over the page says the rest, with Retry); not known yet,
+ * a grey dot and "Connecting". With more than one node, how many are online beside its name. One line, its words read
+ * together.
+ */
+@Composable
+private fun NodeLine(app: AppModel) {
+    val paired by app.paired.collectAsState()
+    val link by app.online.collectAsState()
+    val problem by app.problem.collectAsState()
+    val fleet by app.fleet.collectAsState()
+    val brand = LocalBrand.current
+    val reached = sh.invincible.bot.core.reachShown(link, refused = sh.invincible.bot.core.refusalShown(problem) != null)
+    val name = paired?.nodeName ?: paired?.fleetName ?: "This node"
+    val online = fleet?.takeIf { it.nodes > 1 }?.let { "${it.online}/${it.nodes} online" }
+    val words = when (reached) {
+        true -> "Connected"
+        false -> "Can't reach it"
+        null -> "Connecting"
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = NODE_LINE)
+            .clearAndSetSemantics { contentDescription = listOfNotNull(name, online, words).joinToString(", ") },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s2),
+    ) {
+        Box(Modifier.size(10.dp), contentAlignment = Alignment.Center) {
+            if (reached == true) Box(Modifier.size(10.dp).clip(CircleShape).background(brand.ink.copy(alpha = 0.16f)))
+            Box(Modifier.size(6.dp).clip(CircleShape).background(if (reached == true) brand.ink else brand.quiet))
+        }
+        // (Its word beside its name, never at the line's end, where it would sit under + as if it were its label.)
+        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s1)) {
+            Text(listOfNotNull(name, online).joinToString(" · "), Modifier.weight(1f, fill = false), style = Type.mono.copy(fontSize = 12.sp, lineHeight = NODE_LINE.value.sp), color = brand.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("· $words", style = Type.small, color = brand.quiet, maxLines = 1)
         }
     }
 }
@@ -271,7 +332,9 @@ internal fun RoomFace(size: Dp = 44.dp) {
 /**
  * A row, as a messaging app's: its face, its name, its line in the quiet ink (never a colour, never bold), and at its end
  * when that was, and a small ink dot where something waits on you or is new ([mark], its words to a screen reader; never
- * a number). At least 72 dp tall.
+ * a number). At least 72 dp tall. [pinned]: your agent's, set apart as a card one step off the page (the polish plan's
+ * subtle tint, 29 November 2026, in our own look: DESIGN.md's cards are filled, never outlined, and colour means only
+ * status), inset so its face lines up with every other row's; chosen, one step further.
  */
 @Composable
 private fun HomeRowView(
@@ -282,13 +345,16 @@ private fun HomeRowView(
     selected: Boolean,
     face: @Composable () -> Unit,
     state: AgentState? = null,
+    pinned: Boolean = false,
     onClick: () -> Unit,
 ) {
     val brand = LocalBrand.current
+    val fill = if (pinned && selected) brand.active else if (pinned || selected) brand.raised else Color.Transparent
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (selected) brand.raised else Color.Transparent)
+            .then(if (pinned) Modifier.padding(horizontal = CARD_INSET, vertical = Space.s1).clip(MaterialTheme.shapes.medium) else Modifier)
+            .background(fill)
             .clickable(onClick = onClick)
             .clearAndSetSemantics {
                 role = Role.Button
@@ -296,7 +362,7 @@ private fun HomeRowView(
                 if (selected) this.selected = true
             }
             .heightIn(min = 72.dp)
-            .padding(horizontal = Space.margin, vertical = Space.s2),
+            .padding(horizontal = if (pinned) Space.margin - CARD_INSET else Space.margin, vertical = Space.s2),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s3),
     ) {

@@ -46,6 +46,8 @@ data class Brand(
     val onInk: Color,
     val paper: Color,
     val raised: Color,
+    /** One step past [raised], as the web's --surface-3 (hover, active): a card already raised, chosen. */
+    val active: Color,
     val line: Color,
     val quiet: Color,
     val danger: Color,
@@ -68,7 +70,7 @@ internal val LightInk = Color(0xFF0A0A0B)
 private val LightQuiet = Color(0xFF52525A)
 private val LightDanger = Color(0xFFC4141B)
 private val Light = Brand(
-    ink = LightInk, onInk = Color(0xFFFFFFFF), paper = Color(0xFFFFFFFF), raised = Color(0xFFF4F4F5), line = Color(0x1F0A0A0B),
+    ink = LightInk, onInk = Color(0xFFFFFFFF), paper = Color(0xFFFFFFFF), raised = Color(0xFFF4F4F5), active = Color(0xFFEBEBED), line = Color(0x1F0A0A0B),
     quiet = LightQuiet, danger = LightDanger, working = LightInk, needs = LightInk, failed = LightDanger, done = LightQuiet,
 )
 
@@ -76,7 +78,7 @@ internal val DarkInk = Color(0xFFFFFFFF)
 private val DarkQuiet = Color(0xFFA1A1A9)
 private val DarkDanger = Color(0xFFEE2C36)
 private val Dark = Brand(
-    ink = DarkInk, onInk = Color(0xFF0A0A0B), paper = Color(0xFF0A0A0B), raised = Color(0xFF17171A), line = Color(0x24FFFFFF),
+    ink = DarkInk, onInk = Color(0xFF0A0A0B), paper = Color(0xFF0A0A0B), raised = Color(0xFF17171A), active = Color(0xFF1F1F23), line = Color(0x24FFFFFF),
     quiet = DarkQuiet, danger = DarkDanger, working = DarkInk, needs = DarkInk, failed = DarkDanger, done = DarkQuiet,
 )
 
