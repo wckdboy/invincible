@@ -30,6 +30,33 @@ export function askProjects(ctx: Ctx): void {
   );
 }
 
+/**
+ * Your projects read again: as the ledger moves (a project made, changed, pinned, archived or removed, on any device, the
+ * desk's sidebar follows it), or at once where you made one here. One read at a time: a move while it reads is read once
+ * more after it. Drawn again only when what it says changed.
+ */
+let reading = false;
+let readAgain = false;
+export async function refreshProjects(ctx: Ctx): Promise<void> {
+  if (!ctx.can("mind:read")) return;
+  if (reading) {
+    readAgain = true;
+    return;
+  }
+  reading = true;
+  try {
+    do {
+      readAgain = false;
+      const { projects } = await ctx.api.get<{ projects: ProjectView[] }>("/api/projects");
+      if (JSON.stringify(projects) !== JSON.stringify(projectNames.value)) projectNames.set(projects);
+    } while (readAgain);
+  } catch {
+    // (Not now: the next move reads them again.)
+  } finally {
+    reading = false;
+  }
+}
+
 /** What every list of the work is drawn from: watched, it is drawn again whenever one of these changes. */
 export const workSources = (ctx: Ctx): Signal<unknown>[] => [ctx.live.team, ctx.live.actions, projectNames] as Signal<unknown>[];
 

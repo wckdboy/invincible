@@ -18,8 +18,9 @@ import { nodeTurns, onChatsChanged, startNewChat, unreadChats } from "./chat.ts"
 import { needsCount } from "./needs.ts";
 import { tableOf, tableSources } from "./roster.ts";
 import type { Sidebar } from "./sidebar.ts";
-import { askProjects, projectNames, workNow, workSources } from "./work-rows.ts";
+import { askProjects, projectNames, refreshProjects, workNow, workSources } from "./work-rows.ts";
 import { openDirect } from "./team-forms.ts";
+import { editProject } from "./project-edit.ts";
 
 /*
  * A desk's sidebar, from 1024 px (the owner's word of 28 November 2026: "a near copy of t3code"; the lead gave the wide
@@ -176,7 +177,8 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     const groups: ThreadProject[] = [...threads.projects, ...(threads.other ? [threads.other] : [])];
     replace(
       projectsSlot,
-      heading("Projects", "#/projects", ctx.can("brain:write") ? { label: "New project", run: () => ctx.navigate("projects") } : undefined),
+      // (Its + makes one, as its words say: the sheet, here; listed once made.)
+      heading("Projects", "#/projects", ctx.can("brain:write") ? { label: "New project", run: () => void editProject(ctx, projectNames.value).then((made) => void (made && refreshProjects(ctx))) } : undefined),
       ...groups.flatMap((group) => [groupHead(group.key, group.name, icon(group.key === "other" ? "layers" : "folder", { size: 14 }), group.threads.length, undefined, group.forge), ...threadsIn(group.key, group.threads, now)]),
       ...(groups.length ? [] : [h("p", { class: "desk-empty" }, "No projects yet. A project is a repository your agents work in.")]),
     );
@@ -266,7 +268,11 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   // (The chat view says when a chat opens, starts, or is renamed or deleted: the list and the mark follow.)
   stops.push(onChatsChanged(() => (readChats(), mark())));
   for (const source of [...tableSources(ctx), ...workSources(ctx), ctx.live.inboxLoaded, ctx.live.inboxCount, nodeTurns, unreadChats] as { subscribe(listener: () => void): () => void }[]) stops.push(source.subscribe(redraw));
-  if (ctx.can("mind:read")) askProjects(ctx);
+  if (ctx.can("mind:read")) {
+    askProjects(ctx);
+    // (Your projects in step with the node: one made, changed, pinned, archived or removed, on any device, moves the ledger.)
+    stops.push(ctx.live.follow(["ledger"], () => refreshProjects(ctx), null, 2000));
+  }
   stops.push(ctx.live.fleet.subscribe(drawMachine));
   // (The minutes beside each thread move on their own, once a minute, only while the page shows.)
   const minutes = setInterval(() => document.visibilityState === "visible" && redraw(), 60_000);

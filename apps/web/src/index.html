@@ -427,6 +427,11 @@
       }
       .desk-row[data-depth="1"] { padding-left: 26px; }
       .desk-row[aria-current="page"] { background: var(--surface-3); }
+      /* A thread under its project, or under your agent: on a quiet line down from its fold, the one you are on marked on
+         it in ink. Drawn beside the rows, so nothing in them moves. */
+      .desk-row[data-depth="1"], .desk-more[data-depth="1"] { position: relative; }
+      .desk-row[data-depth="1"]::before, .desk-more[data-depth="1"]::before { content: ""; position: absolute; left: 12px; top: -1px; bottom: 0; width: 1px; background: var(--border); }
+      .desk-row[data-depth="1"][aria-current="page"]::after { content: ""; position: absolute; left: 11px; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--text); }
       /* A chat's own branch, and a project's forge: quiet, never louder than the title. */
       .desk-chip { flex: none; max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; line-height: 16px; padding: 0 5px; border-radius: var(--r-sm); color: var(--text-3); background: var(--surface-2); border: 1px solid var(--border); }
       .desk-forge { flex: none; font-size: 9.5px; font-weight: 600; letter-spacing: 0.04em; line-height: 14px; padding: 0 4px; border-radius: var(--r-sm); color: var(--text-3); border: 1px solid var(--border); margin-left: 2px; }
