@@ -16,8 +16,9 @@ const NOW = 1_795_000_000_000;
 const DAY = 24 * 60 * 60_000;
 const worktree = (tag: string) => ({ environment: "vm:n_x:0123456789", path: `/work/worktrees/inv/${tag}`, branch: `invincible/${tag}`, base: "origin/main", at: 1 });
 const chatOf = (id: string, extra: Partial<ConversationSummary> = {}): ConversationSummary => ({ id, title: id, project: "inv", role: "planner", pinned: false, count: 1, createdAt: NOW - DAY, updatedAt: NOW - DAY, state: "done", ...extra }) as ConversationSummary;
-const ghPull = (number: number, ref: string, state: "open" | "closed", extra: Record<string, unknown> = {}) => ({ number, state, merged_at: null, html_url: `https://github.com/wckdboy/site/pull/${number}`, title: `#${number}`, head: { ref }, ...extra });
-const fjPull = (number: number, ref: string, state: "open" | "closed", extra: Record<string, unknown> = {}) => ({ number, state, merged: false, html_url: `https://forge.example/git/wckdboy/invincible/pulls/${number}`, title: `#${number}`, head: { ref }, ...extra });
+// (Each's head a branch of the project's own repository: wckdboy's.)
+const ghPull = (number: number, ref: string, state: "open" | "closed", extra: Record<string, unknown> = {}) => ({ number, state, merged_at: null, html_url: `https://github.com/wckdboy/site/pull/${number}`, title: `#${number}`, head: { ref, repo: { full_name: "wckdboy/site", owner: { login: "wckdboy" } } }, ...extra });
+const fjPull = (number: number, ref: string, state: "open" | "closed", extra: Record<string, unknown> = {}) => ({ number, state, merged: false, html_url: `https://forge.example/git/wckdboy/invincible/pulls/${number}`, title: `#${number}`, head: { ref, repo: { full_name: "wckdboy/invincible", owner: { login: "wckdboy" } } }, ...extra });
 
 function setup(chats: ConversationSummary[], answers: Record<string, unknown>, opts: { accounts?: AccountFacts[]; projects?: ProjectView[]; failing?: boolean } = {}) {
   const byId = new Map(chats.map((c) => [c.id, c]));

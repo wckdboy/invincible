@@ -113,11 +113,29 @@ export interface ForgePull {
   title: string;
 }
 
-/** One pull request as its forge says it, where its page is on the forge's own web (and its head is `branch`, given one); else null. */
-function pullFrom(raw: unknown, branch: string | null, web: string): ForgePull | null {
+/** Whose a pull request's head is: its repository's owner, as GitHub and a Forgejo say it (lowercased; null: none said). */
+function headOwner(head: Record<string, unknown>): string | null {
+  const repo = (head.repo ?? null) as Record<string, unknown> | null;
+  if (!repo) return null;
+  const login = ((repo.owner ?? {}) as Record<string, unknown>).login;
+  if (typeof login === "string" && login) return login.toLowerCase();
+  const full = typeof repo.full_name === "string" ? repo.full_name : "";
+  return full.includes("/") ? full.slice(0, full.indexOf("/")).toLowerCase() : null;
+}
+
+/**
+ * One pull request as its forge says it, where its page is on the forge's own web; else null. Given a branch, its head
+ * must be that branch, in a repository of one of `owners` (the repository's owner, or you: your fork of it), never a
+ * stranger's fork of the same branch's name (the security review of 29 November 2026, F6).
+ */
+function pullFrom(raw: unknown, branch: string | null, web: string, owners: readonly string[] = []): ForgePull | null {
   const one = (raw ?? {}) as Record<string, unknown>;
   const head = (one.head ?? {}) as Record<string, unknown>;
-  if (branch !== null && head.ref !== branch) return null;
+  if (branch !== null) {
+    if (head.ref !== branch) return null;
+    const owner = headOwner(head);
+    if (!owner || !owners.some((one) => one.toLowerCase() === owner)) return null;
+  }
   const number = typeof one.number === "number" && Number.isSafeInteger(one.number) && one.number > 0 ? one.number : null;
   const page = text(one.html_url, 500);
   if (!number || !page?.startsWith(`${web}/`)) return null;
@@ -127,25 +145,30 @@ function pullFrom(raw: unknown, branch: string | null, web: string): ForgePull |
 }
 
 /**
- * The newest pull request whose head is `branch` (a chat's own) in a repository, from the repository itself or a fork of
- * it, or null: none among its newest fifty, or none whose page is on the forge's own web (an answer that points
- * elsewhere is no pull request of this repository's). `known`: the one said last, asked again by its number first: open
- * or merged, it is the chat's; closed, a newer one from the same branch is looked for, else it stays.
+ * The newest pull request whose head is `branch` (a chat's own) in a repository, from the repository itself or a fork
+ * of `owners` (its owner's, or yours), or null: none, or none whose page is on the forge's own web (an answer that points
+ * elsewhere is no pull request of this repository's). GitHub is asked by head, each owner's branch in turn (a small
+ * answer, whatever else the repository holds); a Forgejo, its newest fifty, each's head read. `known`: the one said last,
+ * asked again by its number first: open or merged, it is the chat's; closed, a newer one from the same branch is looked
+ * for, else it stays.
  */
-export async function pullOf(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string, repository: { owner: string; name: string }, branch: string, known: number | null = null): Promise<ForgePull | null> {
+export async function pullOf(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string, repository: { owner: string; name: string }, branch: string, known: number | null = null, owners: readonly string[] = [repository.owner]): Promise<ForgePull | null> {
   const { pulls, web, ask } = pullsOf(fetchFn, kind, url, token, repository);
   let kept: ForgePull | null = null;
   if (known !== null && Number.isSafeInteger(known) && known > 0) {
     const answer = await ask(`${pulls}/${known}`);
-    if (answer.status === 200) kept = pullFrom(answer.body, branch, web);
+    if (answer.status === 200) kept = pullFrom(answer.body, branch, web, owners);
     if (kept && kept.state !== "closed") return kept;
   }
-  const answer = await ask(kind === "github" ? `${pulls}?state=all&sort=created&direction=desc&per_page=50` : `${pulls}?state=all&sort=recentupdate&limit=50`);
-  if (answer.status === 404) return kept;
-  if (!Array.isArray(answer.body)) throw new ForgeError(502, `${FORGE_NAMES[kind]} answered with no list of pull requests`);
-  for (const raw of answer.body.slice(0, 50)) {
-    const one = pullFrom(raw, branch, web);
-    if (one) return one;
+  const lists = kind === "github" ? [...new Set(owners.map((owner) => owner.toLowerCase()))].map((owner) => `${pulls}?state=all&head=${encodeURIComponent(`${owner}:${branch}`)}&sort=created&direction=desc&per_page=10`) : [`${pulls}?state=all&sort=recentupdate&limit=50`];
+  for (const address of lists) {
+    const answer = await ask(address);
+    if (answer.status === 404) continue;
+    if (!Array.isArray(answer.body)) throw new ForgeError(502, `${FORGE_NAMES[kind]} answered with no list of pull requests`);
+    for (const raw of answer.body.slice(0, 50)) {
+      const one = pullFrom(raw, branch, web, owners);
+      if (one) return one;
+    }
   }
   return kept;
 }

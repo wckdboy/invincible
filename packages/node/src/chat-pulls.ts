@@ -95,7 +95,8 @@ export class ChatPullWatch {
     const identity = chat.worktree && chat.project ? (this.deps.projects().find((p) => p.id === chat.project)?.identity ?? null) : null;
     const account = identity?.owner ? accounts.find((a) => a.host === identity.host) : undefined;
     if (chat.worktree && identity?.owner && account && branch?.state !== "merged") {
-      const found = await pullOf(this.deps.fetch, account.kind, account.url, await this.deps.token(account), identity, chat.worktree.branch, branch?.number ?? null);
+      // (Its branch's, from the repository's owner or your fork: never a stranger's fork of the same branch's name, F6.)
+      const found = await pullOf(this.deps.fetch, account.kind, account.url, await this.deps.token(account), identity, chat.worktree.branch, branch?.number ?? null, [identity.owner, account.login]);
       branch = found ? kept(found, "branch", at) : null;
     }
     const linked: ChatPull[] = [];
