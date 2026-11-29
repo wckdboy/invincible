@@ -70,3 +70,195 @@ extension JSONValue {
     var array: [JSONValue]? { if case .array(let array) = self { array } else { nil } }
     var object: [String: JSONValue]? { if case .object(let object) = self { object } else { nil } }
 }
+
+extension JSONValue {
+    /// `data` read as JSON, as JSONDecoder reads it, except that an object with a key twice (compared once its escapes are
+    /// read) is no JSON: JSONDecoder takes such a key's first value and JavaScript's JSON.parse its last, so what a signed
+    /// answer says must be one thing to both (the sixth check's I1). Nil: not JSON, or a key twice.
+    static func strict(_ data: Data) -> JSONValue? {
+        var reader = StrictJSON(bytes: [UInt8](data))
+        return reader.document()
+    }
+}
+
+/// JSON read strictly (JSONValue.strict): RFC 8259's grammar, a string's escapes read (a lone surrogate refused, as
+/// JSONDecoder refuses it), nesting at most 512 deep, and no object with a key twice.
+private struct StrictJSON {
+    let bytes: [UInt8]
+    var at = 0
+    var depth = 0
+
+    mutating func document() -> JSONValue? {
+        skip()
+        guard let value = value() else { return nil }
+        skip()
+        return at == bytes.count ? value : nil
+    }
+
+    private mutating func skip() {
+        while at < bytes.count, bytes[at] == 0x20 || bytes[at] == 0x09 || bytes[at] == 0x0A || bytes[at] == 0x0D { at += 1 }
+    }
+
+    private mutating func value() -> JSONValue? {
+        guard at < bytes.count, depth < 512 else { return nil }
+        switch bytes[at] {
+        case UInt8(ascii: "{"): return object()
+        case UInt8(ascii: "["): return array()
+        case UInt8(ascii: "\""): return string().map(JSONValue.string)
+        case UInt8(ascii: "t"): return literal("true", .bool(true))
+        case UInt8(ascii: "f"): return literal("false", .bool(false))
+        case UInt8(ascii: "n"): return literal("null", .null)
+        default: return number()
+        }
+    }
+
+    private mutating func literal(_ word: String, _ value: JSONValue) -> JSONValue? {
+        let spelled = Array(word.utf8)
+        guard at + spelled.count <= bytes.count, Array(bytes[at..<at + spelled.count]) == spelled else { return nil }
+        at += spelled.count
+        return value
+    }
+
+    private mutating func object() -> JSONValue? {
+        at += 1
+        depth += 1
+        defer { depth -= 1 }
+        var fields: [String: JSONValue] = [:]
+        skip()
+        if at < bytes.count, bytes[at] == UInt8(ascii: "}") {
+            at += 1
+            return .object(fields)
+        }
+        while true {
+            skip()
+            guard at < bytes.count, bytes[at] == UInt8(ascii: "\""), let key = string(), fields[key] == nil else { return nil }
+            skip()
+            guard at < bytes.count, bytes[at] == UInt8(ascii: ":") else { return nil }
+            at += 1
+            skip()
+            guard let value = value() else { return nil }
+            fields[key] = value
+            skip()
+            guard at < bytes.count else { return nil }
+            if bytes[at] == UInt8(ascii: ",") {
+                at += 1
+            } else if bytes[at] == UInt8(ascii: "}") {
+                at += 1
+                return .object(fields)
+            } else {
+                return nil
+            }
+        }
+    }
+
+    private mutating func array() -> JSONValue? {
+        at += 1
+        depth += 1
+        defer { depth -= 1 }
+        var items: [JSONValue] = []
+        skip()
+        if at < bytes.count, bytes[at] == UInt8(ascii: "]") {
+            at += 1
+            return .array(items)
+        }
+        while true {
+            skip()
+            guard let item = value() else { return nil }
+            items.append(item)
+            skip()
+            guard at < bytes.count else { return nil }
+            if bytes[at] == UInt8(ascii: ",") {
+                at += 1
+            } else if bytes[at] == UInt8(ascii: "]") {
+                at += 1
+                return .array(items)
+            } else {
+                return nil
+            }
+        }
+    }
+
+    /// A string, its quotes taken: its escapes read; nil for a control character in it, a bad escape or a lone surrogate.
+    private mutating func string() -> String? {
+        at += 1
+        var units: [UInt16] = []
+        var run: [UInt8] = []
+        func flush() {
+            units.append(contentsOf: String(decoding: run, as: UTF8.self).utf16)
+            run.removeAll()
+        }
+        while at < bytes.count {
+            let byte = bytes[at]
+            if byte == UInt8(ascii: "\"") {
+                at += 1
+                flush()
+                // (A lone surrogate is no character.)
+                var check = units.makeIterator()
+                var out = ""
+                var decoder = UTF16()
+                loop: while true {
+                    switch decoder.decode(&check) {
+                    case .scalarValue(let scalar): out.unicodeScalars.append(scalar)
+                    case .emptyInput: break loop
+                    case .error: return nil
+                    }
+                }
+                return out
+            }
+            if byte < 0x20 { return nil }
+            if byte != UInt8(ascii: "\\") {
+                run.append(byte)
+                at += 1
+                continue
+            }
+            guard at + 1 < bytes.count else { return nil }
+            flush()
+            let escape = bytes[at + 1]
+            at += 2
+            switch escape {
+            case UInt8(ascii: "\""): units.append(0x22)
+            case UInt8(ascii: "\\"): units.append(0x5C)
+            case UInt8(ascii: "/"): units.append(0x2F)
+            case UInt8(ascii: "b"): units.append(0x08)
+            case UInt8(ascii: "f"): units.append(0x0C)
+            case UInt8(ascii: "n"): units.append(0x0A)
+            case UInt8(ascii: "r"): units.append(0x0D)
+            case UInt8(ascii: "t"): units.append(0x09)
+            case UInt8(ascii: "u"):
+                guard at + 4 <= bytes.count, let unit = UInt16(String(decoding: bytes[at..<at + 4], as: UTF8.self), radix: 16) else { return nil }
+                units.append(unit)
+                at += 4
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    /// A number as RFC 8259 writes one, read as JSONDecoder reads it, a Double.
+    private mutating func number() -> JSONValue? {
+        let start = at
+        func digits() -> Int {
+            let from = at
+            while at < bytes.count, (0x30...0x39).contains(bytes[at]) { at += 1 }
+            return at - from
+        }
+        if at < bytes.count, bytes[at] == UInt8(ascii: "-") { at += 1 }
+        guard at < bytes.count else { return nil }
+        if bytes[at] == UInt8(ascii: "0") {
+            at += 1
+        } else if digits() == 0 {
+            return nil
+        }
+        if at < bytes.count, bytes[at] == UInt8(ascii: ".") {
+            at += 1
+            guard digits() > 0 else { return nil }
+        }
+        if at < bytes.count, bytes[at] == UInt8(ascii: "e") || bytes[at] == UInt8(ascii: "E") {
+            at += 1
+            if at < bytes.count, bytes[at] == UInt8(ascii: "+") || bytes[at] == UInt8(ascii: "-") { at += 1 }
+            guard digits() > 0 else { return nil }
+        }
+        guard let number = Double(String(decoding: bytes[start..<at], as: UTF8.self)), number.isFinite else { return nil }
+        return .number(number)
+    }
+}

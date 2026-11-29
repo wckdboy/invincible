@@ -25,6 +25,15 @@ struct WebBundleTests {
         #expect(WebBundle.verified(try JSONEncoder().encode(before.signed), node: before.pinned)?.built == 0)
     }
 
+    // The sixth check's I1: a key twice was read as its first by JSONDecoder and as its last by JavaScript. Read strictly on
+    // both sides, an answer with a key twice is none, however the key is spelled.
+    @Test func anAnswerWithAKeyTwiceIsNoneAsCoreJudgesIt() throws {
+        #expect(vectors.texts.contains { $0.takes } && vectors.texts.contains { !$0.takes })
+        for item in vectors.texts {
+            #expect((WebBundle.verified(Data(item.text.utf8), node: item.pinned) != nil) == item.takes, "\(item.name)")
+        }
+    }
+
     @Test func theSigningInputIsCoresByteForByte() throws {
         let signed = try #require(vectors.cases.first { $0.name == "as the node signed it" })
         guard case .object(let top) = signed.signed, let bundle = top["bundle"] else { Issue.record("no bundle"); return }

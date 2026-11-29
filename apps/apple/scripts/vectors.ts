@@ -2441,6 +2441,18 @@ const webBundle = (() => {
     { name: "a node from before, which says no time, signed", signed: changed((c) => void delete c.built, true), pinned: theNode.id, takes: true },
   ];
   for (const item of cases) if ((core.verifyWebBundle(item.signed, item.pinned) !== null) !== item.takes) fail(`core's verifyWebBundle ${item.takes ? "refuses" : "takes"} ${item.name}`);
+  // Answers as text (the sixth check's I1): a key twice is no answer to either side, as it came, however spelled.
+  const once = `"built":${built}`;
+  const asText = (bundleText: string) => `{"bundle":${bundleText},"sig":"${signed.sig}"}`;
+  const plain = core.canonical(bundle);
+  const texts: { name: string; text: string; pinned: string; takes: boolean }[] = [
+    { name: "as the node signed it, as text", text: asText(plain), pinned: theNode.id, takes: true },
+    { name: "built twice, the signed one last", text: asText(plain.replace(once, `"built":1,${once}`)), pinned: theNode.id, takes: false },
+    { name: "built twice, the signed one first", text: asText(plain.replace(once, `${once},"built":1`)), pinned: theNode.id, takes: false },
+    { name: "built twice, the other past 2^53", text: asText(plain.replace(once, `${once},"built":9e15`)), pinned: theNode.id, takes: false },
+    { name: "a key twice, once spelled with an escape", text: asText(plain.replace(once, `${once},"bui\\u006ct":${built}`)), pinned: theNode.id, takes: false },
+  ];
+  for (const item of texts) if ((core.verifyWebBundleText(item.text, item.pinned) !== null) !== item.takes) fail(`core's verifyWebBundleText ${item.takes ? "refuses" : "takes"} ${item.name}`);
   const paths = ["/", "/app.js", "/index.html", "/fonts/geist-regular.woff2", "/.well-known/a", "/a/", "/a-b_c.d/e", "app.js", "", "//app.js", "/a//b", "/./a", "/a/.", "/../a", "/a/..", "/a/../b", "/a b", "/a?b", "/a#b", "/é", `/${"a".repeat(200)}`, `/${"a".repeat(201)}`].map((path) => ({ path, ok: core.WEB_BUNDLE_PATH.test(path) }));
   return {
     domain: core.WEB_BUNDLE_DOMAIN,
@@ -2449,6 +2461,7 @@ const webBundle = (() => {
     signingInput: fromUtf8(core.webBundleSigningInput(bundle)),
     built,
     cases,
+    texts,
   };
 })();
 

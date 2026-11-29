@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { b64u, canonical, newNodeIdentity, sha256B64u, signWebBundle, utf8, verifyWebBundle, WEB_BUNDLE_DOMAIN, type WebBundle, webBundleOf, webBundleSigningInput } from "../src/index.ts";
+import { b64u, canonical, newNodeIdentity, parseStrictJson, sha256B64u, signWebBundle, utf8, verifyWebBundle, verifyWebBundleText, WEB_BUNDLE_DOMAIN, type WebBundle, webBundleOf, webBundleSigningInput } from "../src/index.ts";
 
 /*
  * The node's web app as the node signs it (web-bundle.ts; the Mac shell's fourth check of 28 November 2026, M1): each file
@@ -106,5 +106,24 @@ describe("the node's web app, signed", () => {
     }
     const { built: _, ...before } = signed.bundle;
     expect(verifyWebBundle(sign(before), node.id)).toEqual(before);
+  });
+
+  // The sixth check's I1: a key twice was read as its last by JSON.parse and as its first by the app's JSONDecoder. Each
+  // took only what was signed, but not the same thing; read strictly, a key twice is no answer on either side.
+  test("an answer with a key twice, however it is spelled, is no bundle; the same answer with it once is", () => {
+    const text = JSON.stringify(signed);
+    expect(verifyWebBundleText(text, node.id)).toEqual(signed.bundle);
+    const once = `"built":${BUILT}`;
+    for (const twice of [`"built":1,${once}`, `${once},"built":1`, `${once},"built":9e15`, `${once},"bui\\u006ct":${BUILT}`]) {
+      expect(verifyWebBundleText(text.replace(once, twice), node.id), twice).toBeNull();
+    }
+  });
+
+  test("strict JSON is JSON.parse's, but for a key twice or a lone surrogate", () => {
+    expect(parseStrictJson(' {"a":[1,{"b":"c"}],"d":null} ')).toEqual({ a: [1, { b: "c" }], d: null });
+    expect(parseStrictJson('{"a":{"x":1},"b":{"x":2},"c":"\\"\\\\"}')).toEqual({ a: { x: 1 }, b: { x: 2 }, c: '"\\' });
+    for (const bad of ['{"a":1,"a":2}', '{"a":1,"\\u0061":2}', '{"a":"\\ud800"}', '{"a":1,}', '{"a":1} x', '{"a"1}', "[1,]"]) {
+      expect(() => parseStrictJson(bad), bad).toThrow();
+    }
   });
 });

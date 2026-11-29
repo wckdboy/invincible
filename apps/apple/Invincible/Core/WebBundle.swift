@@ -47,7 +47,8 @@ struct WebBundle: Equatable, Sendable {
     /// are signed too), by the node's key, itself held to the strict rule; the bundle naming that node, of this version,
     /// its files by plain paths, each with a type, a SHA-256 and a whole size. Nil otherwise: no page.
     static func verified(_ answer: Data, node: String) -> WebBundle? {
-        guard let value = try? JSONDecoder().decode(JSONValue.self, from: answer), case .object(let top) = value,
+        // (Read strictly: a key twice is no answer, as core's verifyWebBundleText has it: the sixth check's I1.)
+        guard let value = JSONValue.strict(answer), case .object(let top) = value,
               case .object(let bundle)? = top["bundle"], case .string(let sig)? = top["sig"] else { return nil }
         let id = String(node.dropFirst(2))
         guard NodeProof.isNode(node), let key = Data(base64URLEncoded: id), key.base64URLEncodedString() == id,

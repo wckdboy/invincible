@@ -496,6 +496,8 @@ struct Vectors: Decodable {
         struct Path: Decodable { let path: String; let ok: Bool }
         struct File: Decodable { let path: String; let type: String; let bytes: String; let sha256: String }
         struct Case: Decodable { let name: String; let signed: JSONValue; let pinned: String; let takes: Bool }
+        /// An answer as text, as it came (a key twice can only be written so).
+        struct TextCase: Decodable { let name: String; let text: String; let pinned: String; let takes: Bool }
         let domain: String
         let paths: [Path]
         let files: [File]
@@ -503,6 +505,7 @@ struct Vectors: Decodable {
         /// When the node built the bundle the cases sign, ms since 1970.
         let built: Int
         let cases: [Case]
+        let texts: [TextCase]
     }
 
     let auth: Auth

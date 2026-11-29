@@ -1628,6 +1628,38 @@
         "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
         "takes": true
       }
+    ],
+    "texts": [
+      {
+        "name": "as the node signed it, as text",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\"}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": true
+      },
+      {
+        "name": "built twice, the signed one last",
+        "text": "{\"bundle\":{\"built\":1,\"built\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\"}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "built twice, the signed one first",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"built\":1,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\"}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "built twice, the other past 2^53",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"built\":9e15,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\"}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      },
+      {
+        "name": "a key twice, once spelled with an escape",
+        "text": "{\"bundle\":{\"built\":1795856400000,\"bui\\u006ct\":1795856400000,\"files\":{\"/\":{\"sha256\":\"Tq_gfODp9ZGoEco3E5fbCevJoWZonlKMYX_7i8pqSwU\",\"size\":71,\"type\":\"text/html; charset=utf-8\"},\"/app.js\":{\"sha256\":\"6qEOQm9HAUWII1gJdghBG76nuoSwfurxooJHeCFjJ9M\",\"size\":44,\"type\":\"text/javascript; charset=utf-8\"},\"/fonts/geist-regular.woff2\":{\"sha256\":\"lJ-r08puwMR137odgVdk6Hmo8sh9YN11ENZGowJ2R98\",\"size\":6,\"type\":\"font/woff2\"}},\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"v\":1},\"sig\":\"l9c1io1pByePdOyks0225xHISQdYlQtEyzeSfYL16t_2clYq_XfJplo8GFNILWiosL1foCCRfpMK95z27IuLAg\"}",
+        "pinned": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "takes": false
+      }
     ]
   },
   "words": {

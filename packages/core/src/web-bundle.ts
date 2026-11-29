@@ -3,6 +3,7 @@ import { b64u, fromB64u } from "./bytes.ts";
 import { canonical } from "./canonical.ts";
 import { sha256B64u, verifyEd25519Strict } from "./crypto.ts";
 import { domain, isStrictNodeId } from "./identity.ts";
+import { parseStrictJson } from "./json-strict.ts";
 
 /*
  * The node's web app, as the node signs it (the Mac shell's fourth check of 28 November 2026, M1, and the lead's word that
@@ -89,4 +90,16 @@ export function verifyWebBundle(signed: unknown, node: string): WebBundle | null
   if (!verifyEd25519Strict(signature, input, fromB64u(node.slice(2)))) return null;
   const parsed = WebBundle.safeParse(bundle);
   return parsed.success && parsed.data.node === node ? parsed.data : null;
+}
+
+/** `text`, the node's answer as it came, read strictly (json-strict.ts: an object with a key twice is no answer, as the
+ * app's JSONValue.strict has it), then held to verifyWebBundle. */
+export function verifyWebBundleText(text: string, node: string): WebBundle | null {
+  let signed: unknown;
+  try {
+    signed = parseStrictJson(text);
+  } catch {
+    return null;
+  }
+  return verifyWebBundle(signed, node);
 }
