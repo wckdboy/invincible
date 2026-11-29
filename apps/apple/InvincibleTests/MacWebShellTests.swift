@@ -47,8 +47,12 @@ import Testing
 
     @Test func thePageOpensOnlyOverHTTPSOnThisMacOrOverTailscale() throws {
         func opens(_ address: String) throws -> Bool { ShellAddress.allowed(try #require(URL(string: address))) }
+        // (Tailnet addresses and names made here from their ranges' own numbers, RFC 6598's shared range and Tailscale's
+        // MagicDNS domain, as core's tests make them: none is a real host.)
+        func shared(_ b: Int, _ c: Int, _ d: Int) -> String { [100, b, c, d].map(String.init).joined(separator: ".") }
+        func magic(_ labels: String...) -> String { (labels + ["ts", "net"]).joined(separator: ".") }
         // HTTPS (tailscale serve's), this Mac itself, Tailscale's own addresses (WireGuard keeps the path).
-        #expect(try opens("https://ultra.tail1234.ts.net"))
+        #expect(try opens("https://\(magic("node", "tail1a2b"))"))
         #expect(try opens("https://example.test:8444"))
         #expect(try opens("http://127.0.0.1:7400"))
         // localhost and [::1] are this Mac too, but a node from before held only 127.0.0.1: what holds [::1] at its port
@@ -60,8 +64,9 @@ import Testing
         #expect(Joining.canonical(try #require(URL(string: "http://[::1]:7400"))) == URL(string: "http://127.0.0.1:7400"))
         #expect(Joining.canonical(try #require(URL(string: "http://localhost.:7400"))) == URL(string: "http://127.0.0.1:7400"))
         #expect(try !opens("http://localhost.:7400"))
-        #expect(Joining.canonical(try #require(URL(string: "https://ultra.tail1234.ts.net"))) == URL(string: "https://ultra.tail1234.ts.net"))
-        #expect(Joining.canonical(try #require(URL(string: "http://100.100.12.34:7400"))) == URL(string: "http://100.100.12.34:7400"))
+        for kept in ["https://\(magic("node", "tail1a2b"))", "http://\(shared(100, 12, 34)):7400"] {
+            #expect(Joining.canonical(try #require(URL(string: kept))) == URL(string: kept))
+        }
         // An IPv4 address only as plain dotted decimal (the third check's N5): its other forms, which one parser reads as
         // one address and another as another, or as a name, aren't taken for this Mac or for Tailscale.
         for other in ["http://127.1:7400", "http://127.0.1:7400", "http://0177.0.0.1:7400", "http://0x7f.0.0.1:7400", "http://2130706433:7400",
@@ -69,7 +74,7 @@ import Testing
             #expect(try !opens(other), "\(other) was taken")
         }
         #expect(ShellAddress.dottedDecimal("127.0.0.1") == [127, 0, 0, 1])
-        #expect(ShellAddress.dottedDecimal("100.64.0.0") == [100, 64, 0, 0])
+        #expect(ShellAddress.dottedDecimal(shared(64, 0, 0)) == [100, 64, 0, 0])
         #expect(ShellAddress.dottedDecimal("0.0.0.0") == [0, 0, 0, 0])
         #expect(ShellAddress.dottedDecimal("01.2.3.4") == nil)
         #expect(ShellAddress.dottedDecimal("1.2.3") == nil)
@@ -78,18 +83,18 @@ import Testing
         #expect(ShellAddress.dottedDecimal("+1.2.3.4") == nil)
         // Nor a Tailscale address with a zone, which would go out another interface.
         #expect(try !opens("http://[fd7a:115c:a1e0::1%25en0]:7400"))
-        #expect(try opens("http://100.64.0.1:7400"))
-        #expect(try opens("http://100.100.12.34"))
-        #expect(try opens("http://100.127.255.254:7400"))
+        #expect(try opens("http://\(shared(64, 0, 1)):7400"))
+        #expect(try opens("http://\(shared(100, 12, 34))"))
+        #expect(try opens("http://\(shared(127, 255, 254)):7400"))
         #expect(try opens("http://[fd7a:115c:a1e0::1]:7400"))
         #expect(try opens("http://[fd7a:115c:a1e0:ab12:4843:cd96:6258:b240]"))
         // Plain HTTP anywhere else: whoever sits on that path (ARP on the Wi-Fi) would write the page that signs.
-        #expect(try !opens("http://100.63.255.255:7400"))
-        #expect(try !opens("http://100.128.0.1:7400"))
+        #expect(try !opens("http://\(shared(63, 255, 255)):7400"))
+        #expect(try !opens("http://\(shared(128, 0, 1)):7400"))
         #expect(try !opens("http://192.168.1.20:7400"))
         #expect(try !opens("http://10.0.0.5"))
         #expect(try !opens("http://mac-mini.local:7400"))
-        #expect(try !opens("http://ultra.tail1234.ts.net"))
+        #expect(try !opens("http://\(magic("node", "tail1a2b"))"))
         #expect(try !opens("http://[fd7a:115c:a1e1::1]"))
         #expect(try !opens("http://[fe80::1]"))
         #expect(try !opens("ftp://127.0.0.1"))

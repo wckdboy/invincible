@@ -68,9 +68,9 @@ enum WebRoute {
 }
 
 /// The addresses the app speaks to a node at for its window (the review's F3): HTTPS (tailscale serve's), this Mac itself, or
-/// Tailscale's own addresses over plain HTTP (100.64.0.0/10, fd7a:115c:a1e0::/48), where WireGuard keeps the path. Plain HTTP
-/// anywhere else (an address on your network, a .local name, any name at all) is whoever sits on that path: the window says
-/// so, and offers the classic window.
+/// Tailscale's own addresses over plain HTTP (RFC 6598's shared range, which Tailscale gives its machines, and
+/// fd7a:115c:a1e0::/48), where WireGuard keeps the path. Plain HTTP anywhere else (an address on your network, a .local
+/// name, any name at all) is whoever sits on that path: the window says so, and offers the classic window.
 enum ShellAddress {
     static func allowed(_ origin: URL) -> Bool {
         guard let scheme = origin.scheme?.lowercased(), let named = origin.host?.lowercased() else { return false }

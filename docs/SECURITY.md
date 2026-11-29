@@ -311,10 +311,10 @@ The review also confirmed what held up:
       node's local clients reach no admin route rather than one over TCP. What remains: the `invincible` CLI still sends
       the credential to 127.0.0.1 at the node's port, and is the next to move to the socket.
     - **Only where nothing on the way writes what the node says.** HTTPS, this Mac itself (127.0.0.1), or Tailscale's own
-      addresses (100.64.0.0/10, fd7a:115c:a1e0::/48, with no zone), where WireGuard keeps the path (`ShellAddress`). An
-      IPv4 address only as plain dotted decimal: its other forms (127.1, 0177.0.0.1, 2130706433) are read as one address
-      by one parser and as another, or as a name, by another. Paired at any other plain-HTTP address, the window opens no
-      page and offers the classic window.
+      addresses (RFC 6598's shared range, which Tailscale gives its machines, and fd7a:115c:a1e0::/48, with no zone),
+      where WireGuard keeps the path (`ShellAddress`). An IPv4 address only as plain dotted decimal: its other forms
+      (127.1, 0177.0.0.1, 2130706433) are read as one address by one parser and as another, or as a name, by another.
+      Paired at any other plain-HTTP address, the window opens no page and offers the classic window.
     - **Only the page's own main frame may ask.** The bridge answers the main frame alone, its origin the app's scheme;
       the main frame never holds a `blob:`, `data:` or `about:` page, and a sandboxed frame's origin is opaque. WebKit
       counts a same-origin frame calling the main frame's handler as the main frame, so what keeps the bridge to the
