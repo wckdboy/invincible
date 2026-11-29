@@ -75,6 +75,7 @@ import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
 import sh.invincible.bot.core.Roster
+import sh.invincible.bot.core.Ship
 import sh.invincible.bot.core.Steps
 import sh.invincible.bot.core.TaskWords
 import sh.invincible.bot.core.TeamTask
@@ -669,11 +670,12 @@ private fun ProofCard(app: AppModel, task: TeamTask, name: String, proof: Steps.
                 if ("resume" in actions) ActionButton("Resume", { scope.launch { control(app, task.id, "resume") } }, primary = false)
                 // Verified work with nothing to ship (no repository, or shipped already) can still be given again, revised.
                 if ("again" in actions || verified) ActionButton("Give again…", again, primary = !verified, icon = RetryIcon)
-                shipped?.url?.let { url ->
-                    TextButton(onClick = { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }, modifier = Modifier.heightIn(min = Space.touch)) {
+                val line = Ship.line(shipped)
+                if (line?.url != null) {
+                    TextButton(onClick = { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(line.url))) }, modifier = Modifier.heightIn(min = Space.touch)) {
                         Icon(ExternalIcon, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(Space.s1))
-                        Text(shipped.pr?.let { "Pull request #$it" } ?: "Its pull request")
+                        Text(line.text)
                     }
                 }
             }

@@ -35012,6 +35012,30 @@
           }
         },
         {
+          "id": "task-branch000000",
+          "room": "dm-gus",
+          "assignee": "gus",
+          "title": "The branch task",
+          "goal": "Do it well.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "done",
+          "verified": true,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "chain-branch",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198380000,
+          "shipped": {
+            "url": "https://github.com/wckdboy/invincible/tree/invincible/notes-a1b2c3d4",
+            "pr": null,
+            "pull": false,
+            "at": 1763198380000,
+            "by": "primary"
+          }
+        },
+        {
           "id": "task-one000000000",
           "room": "dm-cy",
           "assignee": "cy",
@@ -35323,6 +35347,28 @@
           "at": 1763198800000
         },
         {
+          "id": "task-branch000000",
+          "room": "dm-gus",
+          "title": "The branch task",
+          "project": {
+            "key": "forge.example/team/sync-kit",
+            "name": "sync-kit",
+            "badge": "S"
+          },
+          "agent": {
+            "id": "gus",
+            "name": "Gus"
+          },
+          "state": "verified",
+          "attention": "active",
+          "word": "Reviewed",
+          "tone": "neutral",
+          "age": "27m",
+          "detail": "sent",
+          "mono": false,
+          "at": 1763198380000
+        },
+        {
           "id": "task-one000000000",
           "room": "dm-cy",
           "title": "The one task",
@@ -35630,7 +35676,7 @@
           "key": "forge.example/team/sync-kit",
           "name": "sync-kit",
           "badge": "S",
-          "count": 5
+          "count": 6
         },
         {
           "key": "other",
@@ -35843,6 +35889,28 @@
           "at": 1763198500000
         },
         {
+          "id": "task-branch000000",
+          "room": "dm-gus",
+          "title": "The branch task",
+          "project": {
+            "key": "forge.example/team/sync-kit",
+            "name": "sync-kit",
+            "badge": "S"
+          },
+          "agent": {
+            "id": "gus",
+            "name": "Gus"
+          },
+          "state": "verified",
+          "attention": "active",
+          "word": "Reviewed",
+          "tone": "neutral",
+          "age": "27m",
+          "detail": "sent",
+          "mono": false,
+          "at": 1763198380000
+        },
+        {
           "id": "task-one000000000",
           "room": "dm-cy",
           "title": "The one task",
@@ -36128,7 +36196,7 @@
           "key": "forge.example/team/sync-kit",
           "name": "sync-kit",
           "badge": "S",
-          "count": 5
+          "count": 6
         },
         {
           "key": "other",
@@ -36147,6 +36215,7 @@
       "task-cut000000000",
       "task-held00000000",
       "task-pr0000000000",
+      "task-branch000000",
       "task-one000000000",
       "task-why000000000",
       "task-three0000000",
@@ -36179,6 +36248,7 @@
         "ids": [
           "task-bare00000000",
           "task-held00000000",
+          "task-branch000000",
           "task-one000000000",
           "task-gating000000",
           "task-after0000000"
@@ -36513,6 +36583,12 @@
       {
         "id": "task-sent00000000",
         "marks": null
+      },
+      {
+        "id": "task-branch000000",
+        "marks": {
+          "agent": "gus"
+        }
       },
       {
         "id": "task-one000000000",

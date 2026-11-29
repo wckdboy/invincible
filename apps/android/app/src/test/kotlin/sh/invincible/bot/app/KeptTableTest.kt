@@ -30,7 +30,10 @@ class KeptTableTest {
                    "updatedAt":1763700000000,"progress":"Running · bun test","changes":{"files":3,"patch":"diff --git a/secret.env"},"proposedBy":"operator","room":"r1","dependsOn":["t0"]},
                   {"id":"t2","title":"The importer reads ISO dates","assignee":"tester","status":"failed","verified":false,"updatedAt":1763690000000,"error":"gave up"},
                   {"id":"t3","title":"Release notes","assignee":"ada","status":"done","verified":true,"createdAt":1763600000000,"updatedAt":1763610000000,
-                   "shipped":{"url":"https://forge.example.test/private-org/pull/7","pr":7},"gates":["bun test --secret-flag"],"output":"what it said"}],
+                   "shipped":{"url":"https://forge.example.test/private-org/pull/7","pr":7},"gates":["bun test --secret-flag"],"output":"what it said"},
+                  {"id":"t4","title":"Notes on units","assignee":"tester","status":"done","verified":true,"createdAt":1763600000000,"updatedAt":1763620000000,
+                   "shipped":{"url":"https://forge.example.test/private-org/tree/invincible/notes-a1b2c3d4","pr":null,"pull":false,"at":1763620000000,"by":"primary",
+                              "device":"c_device-two","receipt":"pushed onto invincible/notes-a1b2c3d4"}}],
          "deliveries":[{"id":"d1","agent":"ada","status":"queued","updatedAt":1763700000000,"room":"r1","text":"a message's words"}],"removed":[{"id":"gone","name":"Gone"}],
          "seen":{"ada":1763690000000},
          "outcomes":[{"id":"o1","goal":"Something the agents don't draw"}]}
@@ -92,8 +95,9 @@ class KeptTableTest {
         // a message's words, what the team holds beyond the roster, a chat's words: none of it is kept.
         for (absent in listOf("instructions", "bank PIN", "memory", "staging password", "stripe-live", "goose acp", "the customer's address", "secret.env",
             "a message's words", "outcomes", "Something the agents", "words of a chat", "a temporary chat's words", "its answer",
-            // (A pull request's number is kept for its row, never where it is; a task's gates and what it said are its thread's.)
-            "private-org", "--secret-flag", "what it said")) assertFalse(absent, text.contains(absent))
+            // (A pull request's number, and whether one was opened, are kept for its row, never where it is, nor who sent it from
+            // where with what receipt; a task's gates and what it said are its thread's.)
+            "private-org", "c_device-two", "pushed onto", "--secret-flag", "what it said")) assertFalse(absent, text.contains(absent))
         val kept = KeptTable.read(Json.parse(text), node)!!
         assertEquals(listOf("agents", "rooms", "tasks", "deliveries", "removed", "seen"), (kept.team as Json.Obj).fields.keys.toList())
         assertEquals(Snapshot.of(team), Snapshot.of(kept.team).copy(agents = Snapshot.of(kept.team).agents.map { it.copy(instructions = Snapshot.of(team).agents.first { t -> t.id == it.id }.instructions) }))
@@ -104,6 +108,7 @@ class KeptTableTest {
         ) }
         assertEquals(rows(team), rows(kept.team))
         assertEquals("PR #7", rows(kept.team).first { it.id == "t3" }.detail)
+        assertEquals("sent", rows(kept.team).first { it.id == "t4" }.detail)
         assertEquals("invincible", rows(kept.team).first { it.id == "t3" }.project.name)
     }
 

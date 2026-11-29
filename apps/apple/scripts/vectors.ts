@@ -1565,6 +1565,8 @@ const workSnapshot: Pick<core.TeamSnapshot, "agents" | "tasks" | "seen"> = {
     task("halt", "fin", "stopped", { updatedAt: at(10) }),
     task("pr", "ada", "done", { verified: true, shipped: { url: "https://github.com/wckdboy/invincible/pull/12", pr: 12 }, updatedAt: at(20) }),
     task("sent", "bea", "done", { verified: true, shipped: { url: "https://forge.example/x", pr: null }, updatedAt: at(25) }),
+    // (Sent with no pull request named: its mark's address is its branch's, pull false.)
+    task("branch", "gus", "done", { verified: true, shipped: { url: "https://github.com/wckdboy/invincible/tree/invincible/notes-a1b2c3d4", pr: null, pull: false, at: at(27), by: "primary" }, updatedAt: at(27) }),
     task("one", "cy", "done", { verified: false, changes: { artifact: `art_${"b".repeat(22)}`, files: 1, base: "4f7a1c2e9b8d0a1f2e3c4b5a69788796a5b4c3d2" }, updatedAt: at(30) }),
     task("three", "eli", "done", { verified: true, changes: { artifact: `art_${"c".repeat(22)}`, files: 3, base: "4f7a1c2e9b8d0a1f2e3c4b5a69788796a5b4c3d2" }, updatedAt: at(800) }),
     task("gate2", "ada", "failed", { progress: "Gate 2/3 · exit 1 · bun run typecheck\nerror TS2322", error: "gave-up", updatedAt: at(35) }),

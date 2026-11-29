@@ -2,6 +2,7 @@ package sh.invincible.bot.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,6 +30,27 @@ class ShipVectorsTest {
         val refused = ship["refused"].list
         assertTrue(refused.isNotEmpty())
         for (case in refused) assertEquals(case["said"].string, Ship.refused(case["message"].string!!))
+    }
+
+    // The node's mark (core's TeamTaskShipped, the lead's word of 29 November 2026) in each shape a node keeps: none; one
+    // from before (its address and number alone); a pull request's, marked; one sent with no pull request named (its
+    // branch's address, pull false). What its line says, and whether Ship it is still offered for verified, kept work.
+    @Test fun aTasksShippedMarkIsReadInEachShapeANodeKeeps() {
+        val marks = ship["marks"].list
+        assertEquals(4, marks.size)
+        val kept = Json.parse(
+            """{"id":"task-a","room":"r","assignee":"ada","title":"Units","status":"done","verified":true,
+                "changes":{"artifact":"art_AAAAAAAAAAAAAAAAAAAAAA","files":2,"base":"0000000000000000000000000000000000000000"}}""",
+        ) as Json.Obj
+        for (case in marks) {
+            val mark = case["shipped"]?.takeIf { it != Json.Null }
+            val task = TeamTask.of(if (mark == null) kept else Json.Obj(kept.fields + ("shipped" to mark)))
+            val at = mark?.text() ?: "none"
+            val want = case["line"]?.takeIf { it != Json.Null }
+            if (want == null) assertNull(at, Ship.line(task.shipped))
+            else assertEquals(at, Ship.Line(want["text"].string!!, want["url"].string), Ship.line(task.shipped))
+            assertEquals(at, case["offered"].bool, "ship" in TaskWords.actions(task))
+        }
     }
 
     @Test fun shipItIsOfferedOnceOnThisPhone() {

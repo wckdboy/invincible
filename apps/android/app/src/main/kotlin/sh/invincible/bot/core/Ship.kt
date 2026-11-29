@@ -32,6 +32,12 @@ object Ship {
     /** Refused, in the node's own words: nothing was sent. */
     fun refused(message: String): String = "Not opened: $message"
 
+    /** A task's line for where its work went, and its address (null where it wasn't kept: KeptTable). */
+    data class Line(val text: String, val url: String?)
+
+    /** Its pull request's line, once you shipped its work (null: not shipped from an app). */
+    fun line(shipped: TeamTask.Shipped?): Line? = shipped?.let { Line(it.pr?.let { n -> "Pull request #$n" } ?: "Its pull request", it.url) }
+
     /** The tasks whose Ship it is under way on this phone, or was answered here (one for the app, AppModel.ships). */
     class Hold {
         private val held = MutableStateFlow<Set<String>>(emptySet())
