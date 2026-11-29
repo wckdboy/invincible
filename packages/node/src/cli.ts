@@ -526,12 +526,17 @@ function fail(message: string): never {
 class CliError extends Error {}
 
 class Admin {
+  /** The node's address on this machine (an invite's origin where Tailscale publishes none): never where its credential goes. */
   readonly base: string;
+  /** Where its admin credential goes: the node's admin socket in its home, never TCP, where whatever held the node's port
+   * in a restart's gap took it (the Mac shell's seventh check, O2). */
+  private readonly socket: string;
   private readonly token: string;
 
   constructor(home: Home) {
     const config = home.readConfig();
     this.base = `http://127.0.0.1:${loadEnv().INVINCIBLE_PORT ?? config.port}`;
+    this.socket = home.adminSocketPath;
     this.token = home.adminToken();
   }
 
@@ -539,15 +544,17 @@ class Admin {
     const route = routes[name];
     let response: Response;
     try {
-      response = await fetch(`${this.base}${route.path}`, {
+      response = await fetch(`http://localhost${route.path}`, {
+        unix: this.socket,
         method: route.method,
         headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
         body: route.method === "POST" ? JSON.stringify(input ?? {}) : undefined,
         ...(signal ? { signal } : {}),
-      });
+      } as RequestInit);
     } catch (error) {
       if (signal?.aborted) throw error;
-      throw new CliError(`no daemon on ${this.base} — start it with \`invincible serve\``);
+      // ("no daemon on" begins it, as the commands that work with the node stopped read it: doctor-cli.ts, fabric-cli.ts, sandbox layout.)
+      throw new CliError(`no daemon on ${this.socket} — start it with \`invincible serve\` (one from before its admin socket: start it again)`);
     }
     if (!response.ok) {
       const body = (await response.json().catch(() => ({}))) as { error?: string; issues?: unknown };

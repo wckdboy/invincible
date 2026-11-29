@@ -38,7 +38,8 @@ From a checkout, `bun run inv`.
   The node still lists the device until you revoke it there (`invincible revoke <device>`).
 
 **On a node's own machine, unpaired,** `inv` talks to that node as `invincible` does: through its home (`--home <dir>`,
-else `INVINCIBLE_HOME`, else `~/.invincible`) and its admin token, over loopback only.
+else `INVINCIBLE_HOME`, else `~/.invincible`) and its admin token, over the node's admin socket in its home (`admin.sock`),
+never over TCP. A node from before its admin socket isn't reached so: start it again.
 
 **Which one.** A pairing wins over the local node. `--node local` uses the local node even when paired.
 

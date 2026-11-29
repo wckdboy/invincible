@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from "node:fs";
-import { loadEnv } from "../env.ts";
 import { Home } from "../home.ts";
 import { adminClient, type FetchLike, type NodeClient, notTheNode, provenWhoami, signedClient } from "./client.ts";
 import { type CliEnv, CliHome, type Pairing } from "./config.ts";
@@ -7,8 +6,8 @@ import { CliError, EXIT } from "./exit.ts";
 
 /*
  * Which node inv talks to (docs/CLI.md, "Which one"): the one it is paired with; else, on a node's own machine, that
- * node, through its home and its admin token over loopback, as `invincible` does. `--node local` takes the local one
- * even when paired. Nothing is made here: a home with no admin token is a node that never ran.
+ * node, through its home and its admin token over its admin socket there, as `invincible` does. `--node local` takes
+ * the local one even when paired. Nothing is made here: a home with no admin token is a node that never ran.
  */
 
 export interface Connection {
@@ -56,7 +55,7 @@ export async function connect(opts: ConnectOptions): Promise<Connection> {
   }
   if (!existsSync(home.adminTokenPath)) throw new CliError(`the node at ${home.dir} has never run here (no admin token): start it with invincible serve`, EXIT.unreachable);
   const config = home.readConfig();
-  const port = (opts.env.INVINCIBLE_PORT ? loadEnv({ INVINCIBLE_PORT: opts.env.INVINCIBLE_PORT }).INVINCIBLE_PORT : undefined) ?? config.port;
   const token = readFileSync(home.adminTokenPath, "utf8").trim();
-  return { client: adminClient(`http://127.0.0.1:${port}`, token, { label: config.name, ...(opts.fetch ? { fetch: opts.fetch } : {}) }), how: "local", pairing: null };
+  // (Over the node's admin socket in its home, never TCP: whatever holds its port in a restart's gap is asked nothing.)
+  return { client: adminClient(home.adminSocketPath, token, { label: config.name, ...(opts.fetch ? { fetch: opts.fetch } : {}) }), how: "local", pairing: null };
 }

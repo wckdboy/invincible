@@ -314,13 +314,15 @@ The review also confirmed what held up:
       dual-stack socket on macOS takes an IPv4 port 127.0.0.1 holds; held by another already, the node doesn't start, as
       with 127.0.0.1, and lets go of the listeners it took (`packages/node/test/loopback-v6.test.ts`). A machine with no
       IPv6 loopback has none to hold: a listen there at any port fails, and the node says why.
-    - **This Mac's own node, as its owner.** The app sends the node's admin credential (`admin.token`, read only while
-      this account alone can read it) over the node's admin socket in its home (`admin.sock`, 0600 in the 0700 home:
-      `serveAdminSocket`, `LocalAdmin`), never over TCP: it went to whatever held 127.0.0.1 at the node's port, twice a
-      second for two minutes after a start or a restart, and another account on the Mac, waiting on the port in a
-      restart's gap, collected it (the sixth check's O1). A home whose path is too long for a socket's gets none, and its
-      node's local clients reach no admin route rather than one over TCP. What remains: the `invincible` CLI still sends
-      the credential to 127.0.0.1 at the node's port, and is the next to move to the socket.
+    - **This Mac's own node, as its owner.** The app and both CLIs, `invincible` and `inv`, send the node's admin
+      credential (`admin.token`, read only while this account alone can read it) over the node's admin socket in its
+      home (`admin.sock`, 0600 in the 0700 home: `serveAdminSocket`, `LocalAdmin`, the CLIs' admin clients), never over
+      TCP, and nothing falls back to it: it went to whatever held 127.0.0.1 at the node's port, the app's twice a second
+      for two minutes after a start or a restart and each CLI's with each command, and another account on the Mac,
+      waiting on the port in a restart's gap, collected it (the sixth check's O1, the seventh's O2). A home whose path
+      is too long for a socket's gets none, and its node's local clients reach no admin route rather than one over TCP.
+      What remains: the node's own tooling (the bench, the measuring scripts, the dev node) still sends it over TCP,
+      each to a node of its own in a temporary home.
     - **Only where nothing on the way writes what the node says.** HTTPS, this Mac itself (127.0.0.1), or Tailscale's own
       addresses (RFC 6598's shared range, which Tailscale gives its machines, and fd7a:115c:a1e0::/48, with no zone),
       where WireGuard keeps the path (`ShellAddress`). An IPv4 address only as plain dotted decimal: its other forms

@@ -54,8 +54,14 @@ describe("what went wrong, as its code", () => {
     expect(await codeOf(node.call("projects"))).toEqual([EXIT.error, "a refusal of its own"]);
     expect((await codeOf(node.call("actions")))?.[0]).toBe(EXIT.unreachable);
     expect(await codeOf(node.call("whoami"))).toEqual([EXIT.error, "it broke halfway"]);
-    // The local node's admin token, refused: said as what it is.
-    expect((await codeOf(adminClient(`http://127.0.0.1:${port}`, "adm_test").call("team")))?.[0]).toBe(EXIT.refused);
+    // The local node's admin token, refused: said as what it is (over its admin socket, as inv sends it: O2).
+    const socket = join(root, "refusing.sock");
+    const refusing = Bun.serve({ unix: socket, fetch: () => Response.json({ error: "sign the request with an enrolled device key" }, { status: 401 }) });
+    try {
+      expect((await codeOf(adminClient(socket, "adm_test").call("team")))?.[0]).toBe(EXIT.refused);
+    } finally {
+      refusing.stop(true);
+    }
   });
 
   test("nothing answers at its address: 31", async () => {

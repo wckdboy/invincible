@@ -3,10 +3,11 @@ import { CliError, EXIT } from "./exit.ts";
 
 /*
  * inv's way to its node: the same routes, scopes and checks as every client's (packages/core/src/api.ts), over HTTP.
- * Paired, every request is signed with this device's P-256 key over (method, path, time, nonce, the body's hash), as the
- * apps sign theirs. On a node's own machine, unpaired, it carries that node's admin token, over loopback only, as
- * `invincible` does. Either way, what went wrong is said with the exit code docs/CLI.md gives it: 31 when nothing (or
- * not the node) answered, 30 when the node refused this device, 1 for anything else it refused.
+ * Paired, every request is signed with this device's P-256 key over (method, path, time, nonce, the body's hash), as
+ * the apps sign theirs. On a node's own machine, unpaired, it carries that node's admin token, over the node's admin
+ * socket in its home and never over TCP, as `invincible` does. Either way, what went wrong is said with the exit code
+ * docs/CLI.md gives it: 31 when nothing (or not the node) answered, 30 when the node refused this device, 1 for
+ * anything else it refused.
  */
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -76,6 +77,8 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator
 
 interface Way {
   base: string;
+  /** Where it is reached, as it is said (its base, unless it goes over a socket). */
+  where?: string;
   label: string;
   /** What a 401 from this node means for this client, in words. */
   unknown: string;
@@ -85,7 +88,8 @@ interface Way {
 
 function client(way: Way): NodeClient {
   const root = way.base.replace(/\/+$/, "");
-  const unreachable = (why: string) => new CliError(`${way.label} isn't answering at ${root} (${why})`, EXIT.unreachable);
+  const at = way.where ?? root;
+  const unreachable = (why: string) => new CliError(`${way.label} isn't answering at ${at} (${why})`, EXIT.unreachable);
 
   /** The answer, once it has begun; `limit` bounds how long that may take (and, unless `streaming`, the whole of it). */
   async function begin(name: RouteName, input: unknown, signal: AbortSignal | undefined, limit: AbortController): Promise<Response> {
@@ -106,7 +110,7 @@ function client(way: Way): NodeClient {
     }
     if (fromProxy(response)) {
       await response.body?.cancel().catch(() => {});
-      throw new CliError(`${way.label} isn't answering at ${root}: what answered (${response.status}) wasn't the node, which may be restarting`, EXIT.unreachable);
+      throw new CliError(`${way.label} isn't answering at ${at}: what answered (${response.status}) wasn't the node, which may be restarting`, EXIT.unreachable);
     }
     if (!response.ok) {
       const said = (await response.json().catch(() => ({}))) as { error?: string };
@@ -197,14 +201,21 @@ export function notTheNode(label: string, proven: NodeProven): CliError | null {
   return null;
 }
 
-/** The local node's client: its admin token, over loopback (the node refuses it anywhere else). */
-export function adminClient(base: string, token: string, opts: { label?: string; fetch?: FetchLike } = {}): NodeClient {
+/**
+ * The local node's client: its admin token, over the node's admin socket in its home (`socket`: admin.sock, its account's
+ * alone), never over TCP, where whatever held the node's port in a restart's gap took it (the Mac shell's seventh check,
+ * O2). Nothing falls back to TCP: a node from before its socket isn't reached so, and says to start it again.
+ */
+export function adminClient(socket: string, token: string, opts: { label?: string; fetch?: FetchLike } = {}): NodeClient {
   const label = opts.label ?? "this machine's node";
+  const fetching = opts.fetch ?? fetch;
   return client({
-    base,
+    // (The socket is the way there: the address names only the path.)
+    base: "http://localhost",
+    where: socket,
     label,
     unknown: `${label} refused its own admin token: run inv as the user the node runs as, or pair it (inv pair <invite>)`,
     headers: async () => ({ authorization: `Bearer ${token}` }),
-    fetch: opts.fetch ?? fetch,
+    fetch: (input, init) => fetching(input, { ...init, unix: socket } as RequestInit),
   });
 }
