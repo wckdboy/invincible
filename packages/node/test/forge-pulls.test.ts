@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { pullOf } from "../src/forge-accounts.ts";
+import { pullOf, repositoriesOf } from "../src/forge-accounts.ts";
 
 /*
  * A chat's pull request, as a forge's API answers (pullOf): the newest whose head is the chat's own branch, from the
@@ -72,4 +72,16 @@ test("a Forgejo's: merged as it says it; its token refused is said as refused, a
   const error = await pullOf(refused.fetchFn, "forgejo", "https://sovware.example", TOKEN, fj, "invincible/invbranch000").catch((e: Error) => e);
   expect(error).toBeInstanceOf(Error);
   expect((error as Error).message).not.toContain(TOKEN);
+});
+
+test("what a forge says is shown as text: no control or direction character of it reaches a terminal or a page", async () => {
+  // (A collaborator's repository, or a pull request's title, may carry a terminal's escapes: a write to your clipboard.)
+  const sly = "Sync\u001b]52;c;ZXZpbA==\u0007 resumes\u202e\u2066 now\u0000\u009b";
+  const { fetchFn } = forge({
+    "/repos/wckdboy/site/pulls": [pr(12, "invincible/sitebranch00", "open", { title: sly })],
+    "/user/repos": [{ full_name: "wckdboy/site", name: "site", owner: { login: "wckdboy" }, private: false, default_branch: "main", clone_url: "https://github.com/wckdboy/site.git", html_url: "https://github.com/wckdboy/site", description: sly }],
+  });
+  expect((await pullOf(fetchFn, "github", "https://github.com", TOKEN, SITE, "invincible/sitebranch00"))?.title).toBe("Sync ]52;c;ZXZpbA== resumes now");
+  const { repositories } = await repositoriesOf(fetchFn, "github", "https://github.com", TOKEN, {});
+  expect(repositories.map((r) => r.description)).toEqual(["Sync ]52;c;ZXZpbA== resumes now"]);
 });
