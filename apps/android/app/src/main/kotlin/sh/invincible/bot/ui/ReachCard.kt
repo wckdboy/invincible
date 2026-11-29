@@ -7,7 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,11 +68,13 @@ fun ReachCard(app: AppModel) {
         if (shown.step == Reach.Step.SETTINGS) Text("Android isn't showing them: notifications are off for Invincible.", style = MaterialTheme.typography.bodyMedium, color = brand.needs)
         said?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = brand.failed) }
         // (Its buttons wrap where it is narrow, a tablet's sidebar: there Not now was squeezed into a column of letters.)
+        // (An answer in place, as the web's card has it: a grey pill, never the ink, which is the list's +: DESIGN.md's one
+        // primary action on a screen.)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
             if (shown.step == Reach.Step.SETTINGS) {
-                Button(onClick = { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }) { Text("Open settings") }
+                AnswerPill("Open settings", { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) })
             } else {
-                Button(enabled = !busy, onClick = { if (Build.VERSION.SDK_INT >= 33 && !Notices.allowed(context)) ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) else start() }) { Text("Turn on notifications") }
+                AnswerPill("Turn on notifications", { if (Build.VERSION.SDK_INT >= 33 && !Notices.allowed(context)) ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) else start() }, enabled = !busy)
             }
             TextButton(onClick = { app.putReachAway() }) { Text("Not now") }
         }
