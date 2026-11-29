@@ -218,9 +218,19 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
       : null;
     toggle.classList.add("workspace-toggle");
     toggle.setAttribute("aria-pressed", String(open));
-    const sideToggle = button(sideShown ? "Hide the side panel" : "Show the side panel", { variant: "ghost", size: "sm", iconOnly: true, icon: "panel", title: `${sideShown ? "Hide" : "Show"} the side panel  (${keyWords(["mod", "D"], isMac())})`, onClick: () => showSide(!sideShown) });
-    sideToggle.classList.add("side-toggle");
-    sideToggle.setAttribute("aria-pressed", String(sideShown));
+    const sideToggle = h(
+      "button",
+      {
+        type: "button",
+        class: "btn ghost sm side-toggle",
+        "aria-label": sideShown ? "Hide details" : "Show details",
+        "aria-pressed": String(sideShown),
+        title: `${sideShown ? "Hide" : "Show"} details  (${keyWords(["mod", "D"], isMac())})`,
+        onclick: () => showSide(!sideShown),
+      },
+      icon("panel", { size: 15 }),
+      h("span", { class: "label" }, "Details"),
+    );
     keepPlace(head, () =>
       replace(
         head,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationSummary, ProjectView } from "@invincible/core";
-import { age, changesLine, chatState, hunksOf, threadChips, threadsOf } from "./threads.ts";
+import { age, changesLine, chatState, hunksOf, PANEL_TABS, panelTab, threadChips, threadsOf } from "./threads.ts";
 import type { Work, WorkProject, WorkTask } from "./work.ts";
 
 /*
@@ -183,5 +183,17 @@ describe("hunksOf", () => {
     expect(hunksOf(binary)).toBe(binary);
     // (A line that only has @@ inside it isn't a hunk.)
     expect(hunksOf("diff --git a/y b/y\n--- a/y\n+++ b/y\n x @@ y\n")).toBe("diff --git a/y b/y\n--- a/y\n+++ b/y\n x @@ y\n");
+  });
+});
+
+describe("panelTab", () => {
+  test("surfaces Proof first and defaults to Proof when unset or unknown", () => {
+    expect(PANEL_TABS).toEqual(["proof", "changes", "details"]);
+    expect(panelTab(null)).toBe("proof");
+    expect(panelTab(undefined)).toBe("proof");
+    expect(panelTab("unknown")).toBe("proof");
+    expect(panelTab("proof")).toBe("proof");
+    expect(panelTab("changes")).toBe("changes");
+    expect(panelTab("details")).toBe("details");
   });
 });

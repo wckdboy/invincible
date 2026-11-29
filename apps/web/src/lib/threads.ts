@@ -152,6 +152,15 @@ export function threadChips(task: Pick<TeamTask, "shipped" | "fix" | "changes">,
   };
 }
 
+/** What a desk's Run details panel holds, Proof first so the verdict and gates speak before the diff. */
+export const PANEL_TABS = ["proof", "changes", "details"] as const;
+export type PanelTab = (typeof PANEL_TABS)[number];
+
+/** The panel tab remembered on this device, defaulting to Proof when unset or unknown. */
+export function panelTab(stored: string | null | undefined): PanelTab {
+  return stored === "changes" || stored === "details" ? stored : "proof";
+}
+
 /** What a task changed, in a line over its files (a desk's Changes panel): how many, the lines added and taken away (a
  * binary file counts none), and since when. */
 export function changesLine(view: { files: readonly Pick<TeamChangedFile, "added" | "removed">[]; base: string | null }): { files: number; added: number; removed: number; from: string } {

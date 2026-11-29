@@ -19,7 +19,8 @@ import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWa
 import { handedFrom, sensitiveLine, shippedLine, steppedLine, taskActions, taskEnd } from "../lib/task-card.ts";
 import { shipOffered } from "../lib/ship.ts";
 import { teamSpeaker } from "../lib/team.ts";
-import { changesLine, hunksOf, type ThreadChips, threadChips } from "../lib/threads.ts";
+import { changesLine, hunksOf, PANEL_TABS, type PanelTab, panelTab as parsePanelTab, type ThreadChips, threadChips } from "../lib/threads.ts";
+import { runTimeline } from "../lib/run-timeline.ts";
 import { giveAgain } from "../lib/timeline.ts";
 import { duration, relativeTime } from "../lib/time.ts";
 import { emptyTrail, takeTrail, type Trail, trailNext, type TrailPage } from "../lib/trail.ts";
@@ -38,6 +39,7 @@ import { askItem } from "./needs.ts";
 import { controlTeam, giveTask, shipTask } from "./team-forms.ts";
 import { openTerminal, runTerminal, type TerminalRun } from "./terminal.ts";
 import { onViewKey } from "./view-keys.ts";
+import { runTimelineView } from "./run-timeline.ts";
 import { askProjects, projectNames, projectTile, workNow } from "./work-rows.ts";
 import { diffParts, openWorkspace } from "./workspace.ts";
 import { rosterBack } from "./sidebar.ts";
@@ -93,16 +95,14 @@ const clock = (ms: number): string => {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
-/** A desk's panel's tabs (views/task.ts deskPanel), and the words on them. */
-type PanelTab = "changes" | "proof" | "details";
-const PANEL_WORDS: Record<PanelTab, string> = { changes: "Changes", proof: "Proof", details: "Details" };
+/** A desk's Run details panel tabs (views/task.ts deskPanel), Proof first. */
+const PANEL_WORDS: Record<PanelTab, string> = { proof: "Proof", changes: "Changes", details: "Details" };
 const PANEL_KEY = "invincible:task-panel";
 function panelTabKept(): PanelTab {
   try {
-    const kept = localStorage.getItem(PANEL_KEY);
-    return kept === "proof" || kept === "details" ? kept : "changes";
+    return parsePanelTab(localStorage.getItem(PANEL_KEY));
   } catch {
-    return "changes";
+    return "proof";
   }
 }
 function keepPanelTab(tab: PanelTab): void {
@@ -139,7 +139,7 @@ function headChips(chips: ThreadChips): HTMLElement {
     "span",
     { class: "thread-chips" },
     chips.verdict ? badge(chips.verdict.word, chips.verdict.tone, chips.verdict.proven ? "check" : undefined) : null,
-    chips.branch ? h("span", { class: "thread-chip mono", title: chips.branch.title }, icon("code", { size: 12 }), h("span", { class: "ellipsis" }, chips.branch.text)) : null,
+    chips.branch ? h("span", { class: "thread-chip mono", title: chips.branch.title }, icon("branch", { size: 12 }), h("span", { class: "ellipsis" }, chips.branch.text)) : null,
     chips.pr ? h("a", { class: "thread-chip", href: chips.pr.url, target: "_blank", rel: "noopener noreferrer", title: "Its pull request" }, icon("external", { size: 12 }), `#${chips.pr.number}`) : null,
   );
 }
@@ -409,16 +409,19 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     drawThread(true);
   };
   const detailsToggle = (): HTMLButtonElement => {
-    const toggle = button(shownDetails ? "Hide the details" : "Show the details", {
-      variant: "ghost",
-      size: "sm",
-      iconOnly: true,
-      icon: "panel",
-      title: `${shownDetails ? "Hide" : "Show"} the details  (${keyWords(["mod", "D"], isMac())})`,
-      onClick: toggleDetails,
-    });
-    toggle.classList.add("thread-details-toggle");
-    toggle.setAttribute("aria-pressed", String(wide.matches && shownDetails));
+    const toggle = h(
+      "button",
+      {
+        type: "button",
+        class: "btn ghost sm thread-details-toggle",
+        "aria-label": shownDetails ? "Hide run details" : "Show run details",
+        "aria-pressed": String(wide.matches && shownDetails),
+        title: `${shownDetails ? "Hide" : "Show"} run details  (${keyWords(["mod", "D"], isMac())})`,
+        onclick: toggleDetails,
+      },
+      icon("panel", { size: 15 }),
+      h("span", { class: "label" }, "Run details"),
+    );
     return toggle;
   };
 
@@ -909,7 +912,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
               )
             : null,
         ),
-        kv("code", task.fix ? h("span", { class: "mono" }, task.fix.branch) : task.changes ? h("span", { class: "mono" }, `from ${task.changes.base.slice(0, 10)}`) : h("span", { class: "subtle" }, n.agent?.repository ? "its repository, as fetched" : "no repository"), task.from ? `step ${task.from.step}` : null),
+        kv("branch", task.fix ? h("span", { class: "mono" }, task.fix.branch) : task.changes ? h("span", { class: "mono" }, `from ${task.changes.base.slice(0, 10)}`) : h("span", { class: "subtle" }, n.agent?.repository ? "its repository, as fetched" : "no repository"), task.from ? `step ${task.from.step}` : null),
         kv(
           "file",
           fileCount !== null ? `Changes · ${fileCount} file${fileCount === 1 ? "" : "s"}` : h("span", { class: "subtle" }, task.status === "running" ? "Changes as it works" : "No changes kept"),
@@ -932,10 +935,10 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     ];
   }
 
-  /** A desk's panel (from 1024 px): its tabs, and the one chosen (kept on this device). */
+  /** A desk's panel (from 1024 px): Proof first, then Changes and Details (including its run timeline). */
   function deskPanel(n: Now): HTMLElement {
     const [where, proof, rest] = detailParts(n);
-    const tabs = (["changes", "proof", "details"] as const).map((tab) =>
+    const tabs = PANEL_TABS.map((tab) =>
       h(
         "button",
         {
@@ -953,8 +956,9 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
         PANEL_WORDS[tab],
       ),
     );
-    const body = panelTab === "changes" ? changesPane(n) : panelTab === "proof" ? h("div", { class: "td" }, proof) : h("div", { class: "td" }, where, rest);
-    return h("div", { class: "dp" }, h("div", { class: "dp-tabs", role: "tablist", "aria-label": "The task's details" }, ...tabs), h("div", { class: "dp-body", role: "tabpanel" }, body));
+    const timeline = n.task.status !== "proposed" ? h("div", { class: "td-sec td-timeline" }, runTimelineView(runTimeline([n.task.id], n.snapshot, Date.now()))) : null;
+    const body = panelTab === "proof" ? h("div", { class: "td" }, proof) : panelTab === "changes" ? changesPane(n) : h("div", { class: "td" }, where, rest, timeline);
+    return h("div", { class: "dp" }, h("div", { class: "dp-tabs", role: "tablist", "aria-label": "Run details" }, ...tabs), h("div", { class: "dp-body", role: "tabpanel" }, body));
   }
 
   /** What it changed, as T3 Code's diff panel shows it: each file with its lines added and taken away, its part of the
