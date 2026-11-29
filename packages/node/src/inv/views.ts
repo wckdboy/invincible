@@ -134,6 +134,8 @@ export interface Shown {
   note: { tone: "ok" | "failed"; text: string } | null;
   /** y was answered (sent, its receipt naming no pull request, or waiting on your word): it isn't offered again. */
   sent?: boolean;
+  /** Your devices' names by id, this one's "this terminal": who sent its work, as its mark names the device. */
+  devices?: Readonly<Record<string, string>>;
   /** Whether a key can be pressed (a terminal): y is offered only then. */
   interactive: boolean;
 }
@@ -311,7 +313,21 @@ export function viewScreen(view: ViewName, shown: Shown, look: Look): Screen {
     if (!opened) body.push(`${m}${faint(style, "No pull request yet: a asks to open one.")}`);
     else {
       const cost = costOf(proof);
-      const lines = [`url     ${plainLine(opened.url)}`, ...(repository ? [`repo    ${repository}`] : []), `branch  ${taskBranch(task.title, task.id)}`, `proof   ${proofLine(proof)}`, ...(cost ? [`cost    ${cost}`] : []), `task    ${task.id} · ${plainLine(task.title)}`];
+      // (As its node marked it, where it did: when it went, who sent it and from which device of yours, and what its
+      // connector said. A mark from before 29 November 2026 keeps none of it.)
+      const mark = task.shipped?.url === opened.url ? task.shipped : null;
+      const from = (device: string | undefined) => (device ? plainLine(shown.devices?.[device] ?? `device ${device}`) : "the node's own terminal");
+      const lines = [
+        `url     ${plainLine(opened.url)}`,
+        ...(repository ? [`repo    ${repository}`] : []),
+        `branch  ${taskBranch(task.title, task.id)}`,
+        ...(mark?.at ? [`when    ${new Date(mark.at).toISOString().slice(0, 16).replace("T", " ")} UTC`] : []),
+        ...(mark?.by ? [`by      ${mark.by === "primary" ? "your agent, on its own word" : `you, from ${from(mark.device)}`}`] : []),
+        `proof   ${proofLine(proof)}`,
+        ...(cost ? [`cost    ${cost}`] : []),
+        `task    ${task.id} · ${plainLine(task.title)}`,
+        ...(mark?.receipt ? [`receipt ${plainLine(mark.receipt)}`] : []),
+      ];
       // (Sent with no pull request named, as the apps say it: its branch, never a pull request opened.)
       const sent = opened.pull === false;
       body.push(...framed(sent ? "Sent: its branch" : `Pull request${opened.pr ? ` #${opened.pr}` : ""} opened`, lines, style, "ok", sent ? "no pull request named: nothing is merged" : "open for review: nothing is merged"));

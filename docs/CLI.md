@@ -264,16 +264,18 @@ PROOF, DIFF, APPROVE, RECEIPT), and in a terminal its keys at the foot, as `inv`
 | `p` | **Proof** | How many of its checks (its gates and its review) passed, then its proof exactly as `inv proof` shows it. |
 | `d` | **Diff** | Its changes as its agent's VM holds them (`teamChanges`, read once, when the view first opens): how many files, additions and deletions, then each file's unified diff, and the files not yet added. Where they can't be read (its VM stopped), it says why. |
 | `a` | **Approve** | Its pull request before it is opened, framed as `inv asks` frames what waits for you: the repository, the branch, into its default branch, and its proof. Where one can't be opened, why: the task must be done, verified, with changes, not a fix, and not shipped already. |
-| after `y` | **Receipt** | The pull request opened, framed: its address, its branch, its proof and its cost. Work sent with no pull request named is framed as "Sent: its branch", by its branch's address. |
+| after `y` | **Receipt** | The pull request opened, framed: its address, its branch, its proof and its cost. Work sent with no pull request named is framed as "Sent: its branch", by its branch's address. As its node marked it, where it did: when it went (UTC), who sent it (you, from which of your devices, this one "this terminal"; or your agent, on its own word), and what its connector said. |
 
 - **`y`, on Approve:** opens its pull request, as Ship it does in the apps (`shipTeamTask`, your word). It is opened for
-  review: nothing is merged. Where the node asks you first, it says where (Needs you); where what it sent came back with
-  no pull request named, its receipt is said (the node marks it sent onto its branch); either way `y` isn't offered again.
-  Where it refuses, its words are said beneath, and the view stays. On any other view, or where one can't be opened, `y`
-  does nothing.
+  review: nothing is merged. Once it went, the receipt shows it as its node marked it, read again after `y`; from a node
+  that keeps no mark, as its answer said (where that named no pull request, its receipt beneath). Where the node asks you
+  first, it says where (Needs you); either way `y` isn't offered again. Where it refuses, its words are said beneath, and
+  the view stays. On any other view, or where one can't be opened, `y` does nothing.
 - **A task's work ships once:** a second ship of it, by `y`, an app's Ship it, your agent or an agent of yours, is
-  refused (409) once one went, and while one waits for your word or is being sent. The node's own
-  `invincible ship <artifact>` is your explicit command on its own branch: it doesn't count as the task's ship.
+  refused (409) once one went, and while one waits for your word or is being sent. Where `y`'s is refused because another
+  went first (another device's, or your agent's), its receipt shows what went, as its node marked it, and says `y` sent
+  nothing. The node's own `invincible ship <artifact>` is your explicit command on its own branch: it doesn't count as the
+  task's ship.
 - **Leaving:** `q`, Esc or Ctrl-C, with 0, and the terminal as it was (the views use its alternate screen). A view
   taller than the terminal scrolls, its head and its keys staying put: ↑ and ↓ (or `k` and `j`) a line, space and `b`
   a page.
@@ -295,7 +297,8 @@ PROOF, DIFF, APPROVE, RECEIPT), and in a terminal its keys at the foot, as `inv`
   - `proof`: the proof (above).
   - `changes`: null where it has no repository and no changes; `{"error"}` where they can't be read now; otherwise
     `{"files": [{"path", "status", "added", "removed"}], "untracked", "additions", "deletions", "cut"}`.
-  - `shipped`: `{"url", "pr"}` once its pull request is open, otherwise null.
+  - `shipped`: `{"url", "pr"}` once a ship of its work went with a pull request (its address and number), or `{"url",
+    "pr", "pull": false}` where it was sent with none named (its branch's address); otherwise null.
 
 ## Events (`--stream`)
 

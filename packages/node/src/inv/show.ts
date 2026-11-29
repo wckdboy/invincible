@@ -1,4 +1,4 @@
-import { githubRepo, plainLine, type TeamChangesView, type TeamSnapshot } from "@invincible/core";
+import { githubRepo, plainLine, type TeamChangesView, type TeamSnapshot, type TeamTask } from "@invincible/core";
 import { EXIT, usageError } from "./exit.ts";
 import { type Command, type Io, resolveTask } from "./io.ts";
 import { faint } from "./render.ts";
@@ -51,6 +51,8 @@ export const showCommand: Command = async (conn, args, flags, io) => {
     shipped: shippedOf(task),
     note: null,
     interactive,
+    // (Your devices by name, as the fleet names them; this one, this terminal.)
+    devices: { ...Object.fromEntries((facts.fleet?.devices ?? []).map((one) => [one.id, one.name])), ...(whoami?.device ? { [whoami.device]: "this terminal" } : {}) },
   };
   /** Its changes, read from its agent's VM once, as the apps' Changes view reads them; or why they couldn't be. */
   const readChanges = async () => {
@@ -84,10 +86,13 @@ export const showCommand: Command = async (conn, args, flags, io) => {
     return EXIT.ok;
   }
 
+  /** The task as its node keeps it now (after y: its mark), or null where it can't be read. */
+  const reread = async (): Promise<TeamTask | null> => (await client.call<TeamSnapshot>("team").catch(() => null))?.tasks.find((one) => one.id === task.id) ?? null;
   /**
-   * y, on approve: the node opens its pull request (shipTeamTask, your word), and the receipt shows it. Otherwise what came
-   * of it, beneath: waiting on your word, or sent with a receipt that names no pull request (which the node marks as sent
-   * onto its branch); once answered, it isn't sent again. Refused: why, and y may be pressed again.
+   * y, on approve: the node opens its pull request (shipTeamTask, your word), and the receipt shows what went as its node
+   * marked it. Otherwise what came of it, beneath: waiting on your word; or, from a node that keeps no mark, sent with a
+   * receipt that names no pull request. Once answered, it isn't sent again. Refused: why, and y may be pressed again;
+   * refused as a second, another's having gone first, what went.
    */
   const ship = async () => {
     try {
@@ -95,6 +100,16 @@ export const showCommand: Command = async (conn, args, flags, io) => {
       shown.sent = true;
       if ("asked" in done) {
         shown.note = { tone: "ok", text: `It waits for your word in Needs you (action ${done.asked}).` };
+        return;
+      }
+      // What went, as its node marked it (when, by whom, from which device of yours); where a node keeps no mark (one
+      // from before 29 November 2026), as its answer says.
+      const now = await reread();
+      if (now?.shipped) {
+        shown.task = now;
+        shown.shipped = shippedOf(now);
+        shown.note = null;
+        view = "receipt";
         return;
       }
       if (!done.url) {
@@ -105,7 +120,19 @@ export const showCommand: Command = async (conn, args, flags, io) => {
       shown.note = null;
       view = "receipt";
     } catch (error) {
-      shown.note = { tone: "failed", text: `Not opened: ${String((error as Error)?.message ?? error)}` };
+      const message = String((error as Error)?.message ?? error);
+      // A second ship refused, another's having gone first (another device's, or your agent's): what went, as its node
+      // marked it, and that y sent nothing.
+      const now = await reread();
+      if (now?.shipped) {
+        shown.task = now;
+        shown.shipped = shippedOf(now);
+        shown.sent = true;
+        shown.note = { tone: "ok", text: `Not sent again: ${message}` };
+        view = "receipt";
+        return;
+      }
+      shown.note = { tone: "failed", text: `Not opened: ${message}` };
     }
   };
   return await screenOf(io, { shown, ascii: flags.ascii === true, width, ship, readChanges, at: (to) => (view = to), view: () => view });
