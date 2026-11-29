@@ -13,7 +13,11 @@ data class UnderwayTask(val id: String, val title: String, val assignee: String,
 
 data class UnderwayLook(val id: String, val at: Long, val note: String)
 
-data class Underway(val tasks: List<UnderwayTask> = emptyList(), val looks: List<UnderwayLook> = emptyList()) {
+data class Underway(
+    val tasks: List<UnderwayTask> = emptyList(),
+    val looks: List<UnderwayLook> = emptyList(),
+    val given: List<GivenTask> = emptyList(),
+) {
     val isEmpty: Boolean get() = tasks.isEmpty() && looks.isEmpty()
 
     companion object {
@@ -28,6 +32,7 @@ data class Underway(val tasks: List<UnderwayTask> = emptyList(), val looks: List
                 val id = l["id"].string ?: return@mapNotNull null
                 UnderwayLook(id, l["at"].long ?: return@mapNotNull null, l["note"].string ?: "")
             },
+            given = Given.parseList(json["given"]),
         )
     }
 }
@@ -57,8 +62,19 @@ object UnderwayWords {
     fun look(look: UnderwayLook, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String =
         "Looking again at ${whenWords(look.at, now, zone)}: ${look.note}"
 
+    private val ENDED_LOOK = Regex("""^When the task you gave @(\S+), “([\s\S]*?)” \(([^()\s]+)\), ended: (.+?)\.?$""")
+
+    /** Core's lookedLine: hides the node's raw ended-task note (fenced output + instructions), showing which task and how it ended. */
+    fun lookedLine(look: LookNote, whenStr: String): String {
+        val first = look.note.split("\n")[0].trim()
+        val ended = ENDED_LOOK.matchEntire(first)
+        if (ended != null) return "“${ended.groupValues[2]}”, which it gave @${ended.groupValues[1]}, ended: ${ended.groupValues[4]}."
+        if (first.startsWith("When the task you gave ")) return "A task it gave ended."
+        return "It looked again, as it said at $whenStr it would: ${look.note}"
+    }
+
     fun looked(look: LookNote, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String =
-        "It looked again, as it said at ${whenWords(look.set, now, zone)} it would: ${look.note}"
+        lookedLine(look, whenWords(look.set, now, zone))
 
     /**
      * How soon to ask the node again (the PWA's nextLookMs): soon while a task is under way or it is answering; just after
