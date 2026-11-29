@@ -295,7 +295,7 @@ describe("convergence with the new kinds", () => {
       raw.exec(`DELETE FROM v_lww WHERE k LIKE 'project-def:%' OR k LIKE 'project-checkout:%' OR k LIKE 'account:%'; DELETE FROM v_rejected WHERE id = '${sent.id}'; PRAGMA user_version = 9;`);
       raw.close();
       const upgraded = new LedgerStore(path);
-      expect(upgraded.schemaVersion()).toBe(10);
+      expect(upgraded.schemaVersion()).toBe(11);
       expect({ projects: projects(upgraded), accounts: accounts(upgraded) }).toEqual(seen);
       expect(upgraded.rejection(sent.id)).toBe("an account is your word alone");
       expect(upgraded.digest()).toBe(digest);

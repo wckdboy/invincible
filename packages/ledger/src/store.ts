@@ -37,6 +37,8 @@ import {
   sha256B64u,
   signEvent,
   SIGNATURES_STRICT_FROM,
+  type SsoProvider,
+  ssoSecretName,
   toolDigest,
   evalProblem,
   type NodeIdentity,
@@ -101,8 +103,10 @@ CREATE TABLE IF NOT EXISTS pending (id TEXT PRIMARY KEY, device TEXT NOT NULL, h
  * 10: projects as T3 Code structures them, and your accounts on the forges (project.defined, project.checkout,
  *    account.set, account.removed; in v_lww as project-def:<id>, project-checkout:<id>:<environment>, account:<id>),
  *    applied the same way by a replica that held them before it knew them.
+ * 11: Easy Connect SSO provider configuration (sso.set, sso.removed; in v_lww as sso:<provider>),
+ *    applied the same way by a replica that held them before it knew them.
  */
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 const MAX_PENDING = 2000;
 
@@ -239,6 +243,16 @@ export interface LwwEntry<T = Json> {
   value: T | null;
 }
 
+export interface SsoProviderRecord {
+  provider: SsoProvider;
+  enabled: boolean;
+  scopes: Scope[];
+  policyDigest: string;
+  secret: string;
+  hlc: string;
+  device: DeviceId;
+}
+
 export class LedgerStore {
   readonly db: Database;
   readonly clock: HlcClock;
@@ -349,6 +363,10 @@ export class LedgerStore {
       } else if (from < 10 && this.db.query("SELECT 1 FROM events WHERE kind IN ('project.defined', 'project.checkout', 'account.set', 'account.removed') LIMIT 1").get()) {
         // Projects' definitions and checkouts, and your accounts, that a newer node wrote while this replica didn't know
         // them: applied now, as a rebuild would.
+        this.replay();
+      } else if (from < 11 && this.db.query("SELECT 1 FROM events WHERE kind IN ('sso.set', 'sso.removed') LIMIT 1").get()) {
+        // Easy Connect SSO provider configuration written on a newer node while this replica didn't know them: applied
+        // now, as a rebuild would.
         this.replay();
       }
       if (from < SCHEMA_VERSION) this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -1111,6 +1129,20 @@ export class LedgerStore {
         this.putLww(`account:${body.id}`, event, body as Json);
         return null;
       }
+      case "sso.set":
+      case "sso.removed": {
+        if (!isFullNode(signer)) return "only full nodes may record SSO config";
+        if (event.prov?.trust !== "owner") return "SSO config is your word alone";
+        if (event.kind === "sso.removed") {
+          this.putLww(`sso:${bodyOf(event, "sso.removed").provider}`, event, null);
+          return null;
+        }
+        const body = bodyOf(event, "sso.set");
+        if (body.scopes.includes("gateway:mint")) return "SSO cannot grant gateway:mint";
+        if (body.secret !== ssoSecretName(body.provider)) return "SSO secret name must match its provider";
+        this.putLww(`sso:${body.provider}`, event, body as Json);
+        return null;
+      }
       case "action.requested": {
         if (!isFullNode(signer)) return "only full nodes may file actions";
         const body = bodyOf(event, "action.requested");
@@ -1744,6 +1776,22 @@ export class LedgerStore {
       .filter((entry) => readForgeKind(entry.value!.kind) === null)
       .map((entry) => ({ id: entry.value!.id, kind: entry.value!.kind, url: entry.value!.url, login: entry.value!.login, addedAt: decodeHlc(entry.hlc).ms }))
       .sort((a, b) => a.addedAt - b.addedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  // ---- Easy Connect SSO providers (connect.ts) --------------------------------
+
+  /** Replicated non-sensitive SSO metadata for one provider (full policy & secret live in the vault). */
+  ssoProvider(provider: SsoProvider): SsoProviderRecord | null {
+    const entry = this.lww<BodyOf<"sso.set">>(`sso:${provider}`);
+    if (!entry?.value) return null;
+    return { ...entry.value, hlc: entry.hlc, device: entry.device };
+  }
+
+  /** All configured Easy Connect SSO providers in the fleet log. */
+  ssoProviders(): SsoProviderRecord[] {
+    return this.lwwPrefix<BodyOf<"sso.set">>("sso:")
+      .map((entry) => ({ ...entry.value!, hlc: entry.hlc, device: entry.device }))
+      .sort((a, b) => (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0));
   }
 
   // ---- screen sessions ---------------------------------------------------------

@@ -224,7 +224,7 @@ describe("your grants for hand-offs, in the mind", () => {
       raw.exec(`DELETE FROM v_lww WHERE k LIKE 'handoff:%'; DELETE FROM v_rejected WHERE id = '${sent.id}'; PRAGMA user_version = 6;`);
       raw.close();
       const upgraded = new LedgerStore(path);
-      expect(upgraded.schemaVersion()).toBe(10);
+      expect(upgraded.schemaVersion()).toBe(11);
       expect(seen(upgraded)).toEqual(grants);
       expect(upgraded.rejection(sent.id)).toBe("a hand-off grant is your word alone");
       expect(upgraded.digest()).toBe(digest);
@@ -267,7 +267,7 @@ describe("your grants for hand-offs, in the mind", () => {
       raw.exec(`DELETE FROM v_lww WHERE k LIKE 'handoff:%'; DELETE FROM v_rejected WHERE id = '${sent.id}'; PRAGMA user_version = 8;`);
       raw.close();
       const upgraded = new LedgerStore(path);
-      expect(upgraded.schemaVersion()).toBe(10);
+      expect(upgraded.schemaVersion()).toBe(11);
       expect(seen(upgraded)).toEqual(grants);
       expect(upgraded.rejection(sent.id)).toBe("a hand-off grant is your word alone");
       expect(upgraded.seats()).toEqual(seats);
