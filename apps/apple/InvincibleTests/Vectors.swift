@@ -588,6 +588,68 @@ struct Vectors: Decodable {
     /// How long the node lets a project's git run in the request that asked (packages/node's project-git.ts):
     /// NodeClientTests.swift.
     let projectGit: ProjectGit
+    /// Easy Connect (core's connect.ts): the sign-in's start and finish as signed, and every link read: ConnectTests.swift.
+    let connect: ConnectCases
+
+    struct ConnectCases: Decodable {
+        struct Constants: Decodable {
+            let providers: [String]
+            let startDomain: String
+            let finishDomain: String
+            let txTtlMs: Double
+            let ticketTtlMs: Double
+            let approvalScopes: [String]
+        }
+
+        struct Link: Decodable {
+            /// What core's parseConnectLink gave (null: refused).
+            struct Parsed: Decodable, Equatable {
+                let kind: String
+                var invite: String? = nil
+                var origin: String? = nil
+                var provider: String? = nil
+                var tx: String? = nil
+                var ticket: String? = nil
+                var error: String? = nil
+            }
+            let raw: String
+            let parsed: Parsed?
+        }
+
+        struct Start: Decodable {
+            struct Fields: Decodable {
+                let provider: String
+                let device: String
+                let name: String
+                let returnTo: String
+                let loopbackPort: Int?
+                let clientCommitment: String
+                let challenge: String
+                let ts: Int64
+            }
+            let fields: Fields
+            let signingInput: String
+            let signature: String
+        }
+
+        struct Finish: Decodable {
+            let tx: String
+            let ticket: String
+            let ticketHash: String
+            let device: String
+            let node: String
+            let challenge: String
+            let ts: Int64
+            let clientVerifier: String
+            let signingInput: String
+            let signature: String
+        }
+
+        let constants: Constants
+        let links: [Link]
+        let ssoStart: [Start]
+        let ssoFinish: [Finish]
+    }
 
     struct Computer: Decodable {
         struct Size: Decodable, Equatable { let cpus: Double; let memoryGb: Double; let diskGb: Double }

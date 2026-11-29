@@ -47044,6 +47044,106 @@
         }
       },
       {
+        "raw": "http://localhost:7777",
+        "parsed": {
+          "kind": "connect",
+          "origin": "http://localhost:7777"
+        }
+      },
+      {
+        "raw": "http://LOCALHOST:7777/",
+        "parsed": {
+          "kind": "connect",
+          "origin": "http://localhost:7777"
+        }
+      },
+      {
+        "raw": "http://[::1]:7777/#connect",
+        "parsed": {
+          "kind": "connect",
+          "origin": "http://[::1]:7777"
+        }
+      },
+      {
+        "raw": "HTTPS://Keep.Example.Test:443/",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "https://keep.example.test:08443",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test:8443"
+        }
+      },
+      {
+        "raw": "https://keep.example.test:",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "https://keep.example.test.",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test."
+        }
+      },
+      {
+        "raw": "https://keep_node.example.test",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep_node.example.test"
+        }
+      },
+      {
+        "raw": "https://keep..example.test",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep..example.test"
+        }
+      },
+      {
+        "raw": "http://127.0.0.1:80/",
+        "parsed": {
+          "kind": "connect",
+          "origin": "http://127.0.0.1"
+        }
+      },
+      {
+        "raw": "invincible://CONNECT?origin=https%3A%2F%2Fkeep.example.test",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "invincible://connect#origin=https%3A%2F%2Fkeep.example.test&provider=google",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test",
+          "provider": "google"
+        }
+      },
+      {
+        "raw": "invincible://connect?origin=+https%3A%2F%2Fkeep.example.test",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "https://keep.example.test/#connect&provider=github",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test",
+          "provider": "github"
+        }
+      },
+      {
         "raw": "http://keep.example.test",
         "parsed": null
       },
@@ -47133,6 +47233,58 @@
       },
       {
         "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&error=unknown_err",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?x=1#tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=",
+        "parsed": null
+      },
+      {
+        "raw": "https://keep.example.test/#connect&provider=okta",
+        "parsed": null
+      },
+      {
+        "raw": "https://keep.example.test/#connect&x=1",
+        "parsed": null
+      },
+      {
+        "raw": "https://keep.example.test/?",
+        "parsed": null
+      },
+      {
+        "raw": "https://keep.example.test/#",
+        "parsed": null
+      },
+      {
+        "raw": "https://keep.example.test/#pair=",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://pair?invite=&pair=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+        "parsed": null
+      },
+      {
+        "raw": "http://192.0.2.10:7777/",
+        "parsed": null
+      },
+      {
+        "raw": "https://keep.example.test:99999",
+        "parsed": null
+      },
+      {
+        "raw": "https://keep.example.test:443:1",
+        "parsed": null
+      },
+      {
+        "raw": "https://keep.example.test%2Fevil",
         "parsed": null
       },
       {
