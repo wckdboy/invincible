@@ -22,12 +22,15 @@
  *     foot, as a person does: the app opens on the primary's conversation, whose fresh chat is too short to scroll);
  *   - the list's search and + within reach: on the app's first screen, the list (a phone's whole screen, a tablet's
  *     sidebar), each found by its words in the accessibility tree, its top in the screen's bottom quarter (the owner's
- *     word of 28 November 2026: at the list's bottom right, within a thumb's reach); how many aren't, or aren't there.
+ *     word of 28 November 2026: at the list's bottom right, within a thumb's reach); how many aren't, or aren't there;
+ *   - New room's Create with the keyboard up: twelve agents on the node, the sheet opened from + as a person opens it, its
+ *     name typed on the device's keyboard and an agent ticked; Create's whole button on the screen above the keyboard,
+ *     and a tap on it making the room (the lead's word of 28 November 2026: with ten agents it sat below the fold).
  * A number over its limit fails the run (exit 1); a target missed is said in every run. The Mac's load is said beside
  * the numbers: timing on a shared Mac is only as good as its quiet. What was measured is written as each part ends.
  *
  *   bun apps/android/scripts/perf.ts --front http://127.0.0.1:<port> [--serial emulator-5554] [--out results.json]
- *     [--only start,rest,screens,said,change,deadlink,scroll,reach]   these parts alone (all of them without it)
+ *     [--only start,rest,screens,said,change,deadlink,scroll,reach,newroom]   these parts alone (all of them without it)
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -40,7 +43,7 @@ const front = arg("front");
 if (!front) throw new Error("--front: the dev node's front, as the app reaches it (http://127.0.0.1:<port>)");
 const serial = arg("serial", "emulator-5554")!;
 const out = arg("out");
-const PARTS = ["start", "rest", "screens", "said", "change", "deadlink", "scroll", "reach"] as const;
+const PARTS = ["start", "rest", "screens", "said", "change", "deadlink", "scroll", "reach", "newroom"] as const;
 const only = arg("only")?.split(",").map((part) => part.trim());
 for (const part of only ?? []) if (!(PARTS as readonly string[]).includes(part)) throw new Error(`--only: no part ${part} (${PARTS.join(", ")})`);
 const doing = (part: (typeof PARTS)[number]) => !only || only.includes(part);
@@ -290,6 +293,90 @@ if (doing("reach")) {
   results.actionsOutOfReach = { out, tops };
   save();
   checks.push(["actionsOutOfReach", out, undefined]);
+}
+// New room's Create with the keyboard up: twelve agents on the node (/__dev/agents), the sheet opened from + as a person
+// opens it, its name typed with the device's keyboard shown (Gboard for the part, whatever input method the device had put
+// back after: a test helper's draws no keyboard), an agent ticked. Create's whole button on the screen above the keyboard,
+// and a tap at its middle making the room (the sheet gone, the room open): how many of the two aren't so.
+if (doing("newroom")) {
+  const agents = ((await (await post("/__dev/agents?count=12")).json()) as { count: number }).count;
+  const GBOARD = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+  const had = (await adb("shell", "settings", "get", "secure", "default_input_method")).trim();
+  await adb("shell", "ime", "enable", GBOARD);
+  await adb("shell", "ime", "set", GBOARD);
+  const name = `Reach ${Date.now() % 100_000}`;
+  const box = (node: string | undefined) => {
+    const at = node ? /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node) : null;
+    return at ? { left: Number(at[1]), top: Number(at[2]), right: Number(at[3]), bottom: Number(at[4]) } : null;
+  };
+  /** The screen's nodes, read again a few times while it settles until one is said as asked (or not, when it must go). */
+  const nodes = async (said?: RegExp, there = true): Promise<string[]> => {
+    let all: string[] = [];
+    for (let tries = 0; tries < 6; tries++) {
+      if (tries) await sleep(1000);
+      all = [...(await adb("exec-out", "uiautomator", "dump", "/dev/tty")).matchAll(/<node [^>]*>/g)].map((m) => m[0]);
+      if (!said || all.some((node) => said.test(node)) === there) break;
+    }
+    return all;
+  };
+  const press = async (said: RegExp, what: string): Promise<void> => {
+    const at = box((await nodes(said)).find((node) => said.test(node)));
+    if (!at) throw new Error(`nothing to press on the screen: ${what} (is another reader of its accessibility tree open?)`);
+    await adb("shell", "input", "tap", String(Math.round((at.left + at.right) / 2)), String(Math.round((at.top + at.bottom) / 2)));
+    await sleep(1500);
+  };
+  try {
+    await adb("shell", "am", "force-stop", PKG);
+    await adb("shell", "am", "start", "-n", ACTIVITY);
+    await sleep(3000);
+    await press(/content-desc="New"/, "+");
+    await press(/text="New room"/, "New room");
+    // (An agent ticked first, then its name typed: the keyboard up from there on, as it is while a name is written.)
+    await press(/text="Analyst"/, "an agent (Analyst)");
+    await press(/class="android\.widget\.EditText"/, "its name");
+    await adb("shell", "input", "text", name.replace(" ", "%s"));
+    await sleep(1500);
+    const ime = /type=ime frame=\[\d+,(\d+)\]\[\d+,\d+\][^\n]*visible=true/.exec(await adb("shell", "dumpsys", "window"));
+    if (!ime) throw new Error("the keyboard didn't come up over New room");
+    const keyboardTop = Number(ime[1]);
+    const shown = await nodes(/text="Create room"/);
+    const height = box(shown[0])?.bottom ?? NaN;
+    // (Its button: the least clickable box round its words, which are a node of their own inside it.)
+    const words = box(shown.find((node) => /text="Create room"/.test(node)));
+    const create = !words
+      ? null
+      : (shown
+          .filter((node) => node.includes('clickable="true"'))
+          .map(box)
+          .filter((at): at is NonNullable<typeof at> => at !== null && at.left <= words.left && at.top <= words.top && at.right >= words.right && at.bottom >= words.bottom)
+          .sort((a, b) => (a.right - a.left) * (a.bottom - a.top) - (b.right - b.left) * (b.bottom - b.top))[0] ?? null);
+    // (Its whole button: as tall as Material's least, 48 dp, at the density the screen has: an override's, a tablet's.)
+    const density = await adb("shell", "wm", "density");
+    const dpi = Number((/Override density: (\d+)/.exec(density) ?? /Physical density: (\d+)/.exec(density))?.[1] ?? 160);
+    const least = Math.floor((48 * dpi) / 160) - 2;
+    const whole = Boolean(create && create.top >= 0 && create.bottom <= keyboardTop && create.bottom <= height && create.bottom - create.top >= least);
+    // (The name as the field holds it: a loaded emulator's keyboard drops keys, "Reach 12345" once came out "RR".)
+    const typed = /text="([^"]*)"/.exec(shown.find((node) => node.includes('class="android.widget.EditText"')) ?? "")?.[1] ?? "";
+    let made = false;
+    if (whole && create && typed) {
+      await adb("shell", "input", "tap", String(Math.round((create.left + create.right) / 2)), String(Math.round((create.top + create.bottom) / 2)));
+      // (Made: the sheet gone, its Create and Creating… with it, and the room open under the name typed.)
+      const sheet = (node: string) => /text="(Create room|Creating…)"/.test(node);
+      let after: string[] = [];
+      for (let tries = 0; tries < 15; tries++) {
+        if (tries) await sleep(1000);
+        after = await nodes();
+        if (!after.some(sheet)) break;
+      }
+      made = !after.some(sheet) && after.some((node) => !node.includes('class="android.widget.EditText"') && node.includes(`"${typed}`));
+    }
+    const missed = (whole ? 0 : 1) + (made ? 0 : 1);
+    results.newRoomCreateMissed = { missed, agents, keyboardTop, screen: height, create, typed, whole, made };
+    save();
+    checks.push(["newRoomCreateMissed", missed, undefined]);
+  } finally {
+    if (had && had !== "null") await adb("shell", "ime", "set", had);
+  }
 }
 results.loadAfter = await load();
 

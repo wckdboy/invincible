@@ -40,6 +40,8 @@ import { spawned } from "../../../bench/spawned.ts";
  *                                  yours (the agent answers after): { room, at }
  *   POST /__dev/loop               a loop drafted for you, woken by a webhook (adding it says the webhook's secret, this
  *                                  once): { draft }
+ *   POST /__dev/agents?count=N     agents added, named by their jobs, until the fleet has N (up to twenty), for a form
+ *                                  that lists them all (Android's New room, held with twelve): { count }
  *   GET  /__dev/tasks              the fixture's tasks by what they show: { working, failed, proven } (proven: --heavy's)
  *   GET  /__dev/approvals          the approvals held for you (the release bot's outward posts), oldest first: { ids }
  *   GET  /__dev/chats              --heavy's kept chats with the primary: { long: [ids], shown } (long: its three of
@@ -692,6 +694,29 @@ const front = Bun.serve({
         const label = `Poke ${++pokes} iPad`;
         const status = await askToJoin(label);
         return Response.json({ label, at: Date.now(), status });
+      }
+      if (control === "agents" && req.method === "POST") {
+        const want = Math.min(20, Math.max(0, Math.floor(Number(url.searchParams.get("count") ?? 0)) || 0));
+        const have = new Set(((await admin("team")).agents as { id: string }[]).map((agent) => agent.id));
+        const jobs = [
+          ["analyst", "Analyst", "Reads the numbers behind each release and says what moved."],
+          ["auditor", "Auditor", "Checks what the others ship against the rules it was given."],
+          ["curator", "Curator", "Keeps the fleet's notes tidy and finds what was said before."],
+          ["editor", "Editor", "Edits the docs and the release notes for plain words."],
+          ["scout", "Scout", "Looks for what changed upstream and what it breaks here."],
+          ["steward", "Steward", "Keeps the budgets and says when one runs low."],
+          ["translator", "Translator", "Puts the app's words into the languages it ships in."],
+          ["archivist", "Archivist", "Files what each task proved where it can be found again."],
+          ["mentor", "Mentor", "Explains the codebase to whoever asks, with its references."],
+          ["herald", "Herald", "Says what each release changed, to whoever needs to hear it."],
+        ] as const;
+        for (const [id, name, instructions] of jobs) {
+          if (have.size >= want) break;
+          if (have.has(id)) continue;
+          await admin("saveAgent", { id, name, role: "planner", instructions });
+          have.add(id);
+        }
+        return Response.json({ count: have.size });
       }
       if (control === "loop" && req.method === "POST") {
         const { draft } = (await admin("draftLoop", { name: `standup-${++loops}`, schedule: "0 9 * * 1-5", tz: "UTC", task: { kind: "tell", text: "Stand up: what moved yesterday, what's next" }, wakes: [{ kind: "webhook" }], label: "Morning stand-up", why: "You asked for a nudge each weekday morning." })) as { draft: { id: string } };
