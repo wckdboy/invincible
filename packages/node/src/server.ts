@@ -1007,24 +1007,31 @@ export function createApp(ctx: AppContext) {
   /** An account's renewal (GitHub's sign-in): when its token runs out, the renewal, and when that runs out. */
   const renewalOf = (id: string) => `account-renew:${id}`;
   interface Renewal {
+    /** Its token, kept with its renewal as one record: a node never holds one new and one old (the review's F8). */
+    access: string | null;
     refresh: string;
     expiresAt: number | null;
     refreshExpiresAt: number | null;
   }
+  /** How long a node GitHub refused a renewal waits for another node's new pair to reach it through sync (F8). */
+  const RENEWAL_RACE_MS = 10_000;
   const readRenewal = (id: string): Renewal | null => {
     if (!ctx.vault.has(renewalOf(id))) return null;
     try {
       const said = JSON.parse(ctx.vault.reveal(renewalOf(id))) as Partial<Renewal>;
-      return typeof said.refresh === "string" ? { refresh: said.refresh, expiresAt: typeof said.expiresAt === "number" ? said.expiresAt : null, refreshExpiresAt: typeof said.refreshExpiresAt === "number" ? said.refreshExpiresAt : null } : null;
+      return typeof said.refresh === "string" ? { access: typeof said.access === "string" ? said.access : null, refresh: said.refresh, expiresAt: typeof said.expiresAt === "number" ? said.expiresAt : null, refreshExpiresAt: typeof said.refreshExpiresAt === "number" ? said.refreshExpiresAt : null } : null;
     } catch {
       return null;
     }
   };
-  /** GitHub's tokens for an account kept: the token where every use reads it, the renewal beside it (or none). */
+  /**
+   * GitHub's tokens for an account kept: the token and its renewal as one record (F8: two records, a replica could hold
+   * one new and one old), its token beside it too, where whether an account has one is read; or the token alone.
+   */
   const keepGitHubTokens = (id: string, login: string, tokens: GitHubTokens): void => {
-    ctx.vault.set(`account:${id}`, tokens.access, { label: `GitHub · ${login}`, origin: tokenOrigin("github", GITHUB_WEB) });
-    if (tokens.refresh) ctx.vault.set(renewalOf(id), JSON.stringify({ refresh: tokens.refresh, expiresAt: tokens.expiresAt, refreshExpiresAt: tokens.refreshExpiresAt }), { label: `GitHub · ${login} (its renewal)`, origin: GITHUB_WEB });
+    if (tokens.refresh) ctx.vault.set(renewalOf(id), JSON.stringify({ access: tokens.access, refresh: tokens.refresh, expiresAt: tokens.expiresAt, refreshExpiresAt: tokens.refreshExpiresAt }), { label: `GitHub · ${login} (its renewal)`, origin: GITHUB_WEB });
     else ctx.vault.delete(renewalOf(id));
+    ctx.vault.set(`account:${id}`, tokens.access, { label: `GitHub · ${login}`, origin: tokenOrigin("github", GITHUB_WEB) });
   };
   /** What GitHub's sign-in gave, kept as an account of yours: whose the token is, asked of GitHub, then the vault and the mind. */
   const githubSignIns = new GitHubSignIns({
@@ -1047,14 +1054,25 @@ export function createApp(ctx: AppContext) {
   async function accountToken(account: AccountFacts): Promise<string> {
     if (!ctx.vault.has(`account:${account.id}`)) throw new HttpError(404, `no token for the account ${account.login} on ${FORGE_NAMES[account.kind]}: add it again`);
     const renewal = account.kind === "github" ? readRenewal(account.id) : null;
-    if (!renewal || renewal.expiresAt === null || renewal.expiresAt - 60_000 > Date.now()) return ctx.vault.reveal(`account:${account.id}`);
+    // (The pair's own token where it has one: the one its renewal goes with.)
+    if (!renewal || renewal.expiresAt === null || renewal.expiresAt - 60_000 > Date.now()) return renewal?.access ?? ctx.vault.reveal(`account:${account.id}`);
     const under = renewing.get(account.id);
     if (under) return under;
     const work = (async () => {
       const again = new HttpError(409, `GitHub's sign-in for ${account.login} has run out: sign in again (invincible account sign-in github)`);
       if (!ctx.vault.has(GITHUB_APP) || (renewal.refreshExpiresAt !== null && renewal.refreshExpiresAt <= Date.now())) throw again;
       const tokens = await renewGitHub(forgeFetch, ctx.vault.reveal(GITHUB_APP), renewal.refresh, Date.now()).catch(forgeRefusal);
-      if (!tokens) throw again;
+      if (!tokens) {
+        // Refused: another node may have spent this renewal a moment before (GitHub's is spent by its first use), its new
+        // pair on its way here through sync. It's waited for, RENEWAL_RACE_MS at most, and taken; past that, you sign in
+        // again for this call, and the next takes the pair once it arrives (F8).
+        for (const until = Date.now() + RENEWAL_RACE_MS; Date.now() < until; ) {
+          await Bun.sleep(250);
+          const now = readRenewal(account.id);
+          if (now?.access && now.refresh !== renewal.refresh && (now.expiresAt === null || now.expiresAt - 60_000 > Date.now())) return now.access;
+        }
+        throw again;
+      }
       keepGitHubTokens(account.id, account.login, tokens);
       return tokens.access;
     })().finally(() => renewing.delete(account.id));

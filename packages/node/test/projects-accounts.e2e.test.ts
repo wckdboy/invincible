@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AccountFacts, type AccountSignInView, clientIdFromKey, type EnvironmentView, type ForgeRepositoryView, type ProjectView, type RouteName, routes, signRequest, utf8 } from "@invincible/core";
 import { requestPairing, waitForApproval } from "@invincible/link";
-import { foundFleet, LedgerStore } from "@invincible/ledger";
+import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
@@ -70,8 +70,8 @@ const FJ_TOKEN = "test-forgejo-FAKE-0123456789abcdef";
 /** GitHub's own sign-in: the App's client id, the device code, and the tokens it gives and renews (each a fake). */
 const APP_ID = "Iv1.FAKE0000app00000";
 const DEVICE_CODE = "test-device-FAKE-0123456789abcdef";
-const APP_TOKENS = ["test-ghu-FAKE-first-0123456789", "test-ghu-FAKE-second-0123456789"];
-const RENEWALS = ["test-ghr-FAKE-first-0123456789", "test-ghr-FAKE-second-0123456789"];
+const APP_TOKENS = ["test-ghu-FAKE-first-0123456789", "test-ghu-FAKE-second-0123456789", "test-ghu-FAKE-third-0123456789"];
+const RENEWALS = ["test-ghr-FAKE-first-0123456789", "test-ghr-FAKE-second-0123456789", "test-ghr-FAKE-third-0123456789"];
 /** What GitHub's sign-in was asked: each poll, each renewal (with the renewal it was given). */
 const signInAsks: URLSearchParams[] = [];
 /** Its tokens run out at once (expires_in 1): the next use renews them. */
@@ -349,6 +349,25 @@ describe("your accounts on the forges: yours alone, metadata only, the token sea
     // Renewed once: the next use has what it needs.
     expect((await admin("accountRepositories", { id: github.id })).status).toBe(200);
     expect(signInAsks.filter((form) => form.get("grant_type") === "refresh_token")).toHaveLength(1);
+  });
+
+  test("two nodes renewing at once: the one GitHub refuses waits for the other's pair to reach it, and uses it (F8)", async () => {
+    // (The security review of 29 November 2026, F8. GitHub's renewal is spent by its first use: the other node's pair is
+    // written here as sync brings one, its token and its renewal one record.)
+    const github = (await admin<{ accounts: AccountFacts[] }>("accounts")).body.accounts.find((a) => a.kind === "github")!;
+    const vault = new Vault(daemon.store, daemon.identity);
+    const pair = (access: string, refresh: string, expiresAt: number) => JSON.stringify({ access, refresh, expiresAt, refreshExpiresAt: Date.now() + 1e9 });
+    // Its token about to run out, its renewal one the other node has just spent: GitHub refuses it.
+    vault.set(`account-renew:${github.id}`, pair(APP_TOKENS[1]!, RENEWALS[1]!, Date.now()), { label: "GitHub · wckdboy (its renewal)", origin: "https://github.com" });
+    const asking = admin("accountRepositories", { id: github.id });
+    await Bun.sleep(400);
+    // The other node's pair arrives.
+    vault.set(`account-renew:${github.id}`, pair(APP_TOKENS[2]!, RENEWALS[2]!, Date.now() + 8 * 3_600_000), { label: "GitHub · wckdboy (its renewal)", origin: "https://github.com" });
+    expect((await asking).status).toBe(200);
+    expect(signInAsks.filter((form) => form.get("grant_type") === "refresh_token").map((form) => form.get("refresh_token"))).toEqual([RENEWALS[0]!, RENEWALS[1]!]);
+    // (Its next use takes that pair's token, renewing nothing.)
+    expect((await admin("accountRepositories", { id: github.id })).status).toBe(200);
+    expect(signInAsks.filter((form) => form.get("grant_type") === "refresh_token")).toHaveLength(2);
   });
 
   test("no answer the node gave, and no line it logged, carries a token", () => {
