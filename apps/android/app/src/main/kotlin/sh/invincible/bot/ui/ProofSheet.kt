@@ -111,6 +111,7 @@ internal fun ProofStrip(
     resume: () -> Unit,
     lead: Boolean = true,
     showActions: Boolean = true,
+    showShippedLink: Boolean = true,
 ) {
     val brand = LocalBrand.current
     val context = LocalContext.current
@@ -166,12 +167,12 @@ internal fun ProofStrip(
             Icon(ChevronIcon, null, Modifier.size(18.dp), tint = brand.quiet)
         }
         val shipped = task.shipped
-        if (showActions && (actions.isNotEmpty() || shipped != null || verified)) {
+        val line = if (showShippedLink) Ship.line(shipped) else null
+        if (showActions && (actions.isNotEmpty() || line?.url != null || verified)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
                 if ("ship" in actions) ActionButton("Ship it…", ship, primary = lead, icon = ExternalIcon)
                 if ("resume" in actions) ActionButton("Resume", resume, primary = false)
                 if ("again" in actions || verified) ActionButton("Give again…", again, primary = !verified && lead, icon = RetryIcon)
-                val line = Ship.line(shipped)
                 if (line?.url != null) {
                     TextButton(
                         onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(line.url))) },

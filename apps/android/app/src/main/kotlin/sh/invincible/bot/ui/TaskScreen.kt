@@ -73,6 +73,7 @@ import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
+import sh.invincible.bot.core.Receipts
 import sh.invincible.bot.core.ResultWords
 import sh.invincible.bot.core.Roster
 import sh.invincible.bot.core.Steps
@@ -237,7 +238,13 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                             again = { giving = true },
                             resume = { scope.launch { control(app, task.id, "resume") } },
                             lead = asks.isEmpty(),
+                            // When shipped, the ReceiptCard directly below carries Open pull request / Open its branch.
+                            showShippedLink = task.shipped == null,
                         )
+                    }
+                    // Shipped: one calm receipt card saying what went where, whose work, its proof, cost and link.
+                    Receipts.shipReceipt(task, name, prices)?.let { receipt ->
+                        item(key = "receipt") { ReceiptCard(receipt) }
                     }
                     items(conversation(room, task), key = { "m:${it["id"].string ?: it["createdAt"].long}" }) { m -> Message(m, snapshot.agents) }
                     item(key = "end") { Spacer(Modifier.size(Space.s2)) }

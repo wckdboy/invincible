@@ -38,15 +38,18 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -56,6 +59,7 @@ import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.app.Inbox
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
+import sh.invincible.bot.core.Receipts
 import sh.invincible.bot.core.Roster
 import sh.invincible.bot.core.Work
 import sh.invincible.bot.core.get
@@ -299,6 +303,63 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
                 Rows(news, busy)
                 Hairline(inset = Space.margin)
                 PageNote("What your rules and the heartbeat told you, and what ${Primary.name} noticed about you. News: counted nowhere, and one you dismiss stays quiet until it changes.")
+            }
+            if (inbox.recent.isNotEmpty()) {
+                val fleet by app.fleet.collectAsState()
+                var showRecent by rememberSaveable { mutableStateOf(false) }
+                Hairline(inset = Space.margin)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Space.touch)
+                        .clickable { showRecent = !showRecent }
+                        .semantics(mergeDescendants = true) {
+                            role = androidx.compose.ui.semantics.Role.Button
+                            stateDescription = if (showRecent) "Expanded" else "Collapsed"
+                        }
+                        .padding(horizontal = Space.margin, vertical = Space.s3),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.s2),
+                ) {
+                    Text("Recent decisions · ${inbox.recent.size}", style = Type.section, color = brand.quiet, modifier = Modifier.weight(1f))
+                    Icon(ChevronIcon, null, Modifier.size(16.dp).rotate(if (showRecent) 90f else 0f), tint = brand.quiet)
+                }
+                if (showRecent) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+                        for (a in inbox.recent) {
+                            val receipt = Receipts.actionReceipt(
+                                action = a,
+                                deviceName = { id -> fleet?.names?.get(id) },
+                                agentName = { id -> table.snapshot?.agents?.firstOrNull { it.id == id }?.name },
+                            )
+                            if (receipt != null) {
+                                ReceiptCard(
+                                    receipt = receipt,
+                                    modifier = Modifier.padding(horizontal = Space.margin),
+                                    wholeReceipt = a["receipt"].string,
+                                )
+                            } else {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = Space.margin, vertical = Space.s1),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Space.s2),
+                                ) {
+                                    Text(
+                                        "${a["connector"].string ?: ""}.${a["tool"].string ?: ""} → ${a["target"].string ?: ""}",
+                                        style = Type.meta,
+                                        color = brand.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(a["state"].string ?: "", style = Type.small, color = brand.quiet)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             return@Column
         }

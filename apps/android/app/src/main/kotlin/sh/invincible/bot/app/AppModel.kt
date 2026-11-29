@@ -91,6 +91,8 @@ data class Inbox(
     val drafts: List<Json> = emptyList(),
     /** Connectors it or an agent asked for: to add, or (one that's its alone) to let the asker use. */
     val connectors: List<Json> = emptyList(),
+    /** Decided approvals (sent, failed, declined, expired) from GET /api/actions: shown folded in Needs you, counted nowhere. */
+    val recent: List<Json> = emptyList(),
 ) {
     val count: Int get() = actions.size + questions.size + keys.size + pairings.size + facts.size + notices.size + screens.size + drafts.size + connectors.size
 
@@ -748,6 +750,7 @@ class AppModel(context: Context) {
             screens = answers["/api/screen/sessions"]?.let { Inbox.live(it["sessions"].list) } ?: _inbox.value.screens,
             drafts = answers["/api/loops/drafts"]?.let { it["drafts"].list } ?: _inbox.value.drafts,
             connectors = answers["/api/connectors/requests"]?.let { it["requests"].list } ?: _inbox.value.connectors,
+            recent = answers["/api/actions"]?.let { j -> j["actions"].list.filter { it["state"].string != "waiting" } } ?: _inbox.value.recent,
         )
         if (inbox != _inbox.value) _inbox.value = inbox
         answers["/api/usage/meter"]?.let(UsageMeter::of)?.let { if (it != _usage.value) _usage.value = it }
