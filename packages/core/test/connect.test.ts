@@ -175,6 +175,18 @@ describe("SSO handshake schemas & P-256 PoP signing", () => {
 });
 
 describe("SsoSetInput, policyDigest, and vault serialization", () => {
+  test("Cloudflare's thisNode is one of its AUD tags, node-local: never in the policy or its digest", () => {
+    const aud = ["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "f".repeat(64)];
+    const base = { provider: "cloudflare", teamDomain: "example-team", aud, allowedEmails: ["owner@example.test"] };
+    expect(SsoSetInput.safeParse({ ...base, thisNode: aud[1] }).success).toBe(true);
+    expect(SsoSetInput.safeParse({ ...base, thisNode: null }).success).toBe(true);
+    expect(SsoSetInput.safeParse({ ...base, thisNode: "e".repeat(64) }).success).toBe(false);
+    const a = ssoPolicyFromInput(SsoSetInput.parse({ ...base, thisNode: aud[0] }));
+    const b = ssoPolicyFromInput(SsoSetInput.parse({ ...base, thisNode: aud[1] }));
+    expect(ssoPolicyDigest(a)).toBe(ssoPolicyDigest(b));
+    expect(JSON.stringify(a)).not.toContain("thisNode");
+  });
+
   test("rejects gateway:mint, empty allowlists, duplicate entries, and invalid domains", () => {
     expect(
       SsoSetInput.safeParse({

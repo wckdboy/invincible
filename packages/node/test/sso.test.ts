@@ -572,7 +572,7 @@ describe("Easy Connect: Google's first account ID is pinned on this node", () =>
 });
 
 describe("Easy Connect: Cloudflare Access (web zero-reload + native handoff + service_token rejection)", () => {
-  test("zero-reload web verify + native complete + cookie fallback + CSRF guard + rejects service_token", async () => {
+  test("zero-reload web verify + native complete from the edge's header + CSRF guard + rejects service_token", async () => {
     const h = createHarness();
     await h.sso.setProvider(
       SsoSetInput.parse({
@@ -580,6 +580,7 @@ describe("Easy Connect: Cloudflare Access (web zero-reload + native handoff + se
         teamDomain: CF_TEAM,
         aud: [CF_AUD],
         allowedEmails: ["owner@example.test"],
+        thisNode: CF_AUD,
       }),
       CLIENT_DEFAULT_SCOPES,
       { trust: "owner" },
@@ -597,6 +598,8 @@ describe("Easy Connect: Cloudflare Access (web zero-reload + native handoff + se
           sub: "cf-user-1",
           iat: Math.floor(h.getNow() / 1000) - 5,
           exp: Math.floor(h.getNow() / 1000) + 300,
+          // (The edge mints each token afresh: each is used once.)
+          identity_nonce: b64u(randomBytes(12)),
           ...overrides,
         },
       );
@@ -633,11 +636,11 @@ describe("Easy Connect: Cloudflare Access (web zero-reload + native handoff + se
     const { ticket: webTicket } = (await verifyRes.json()) as { tx: string; ticket: string };
     expect((await h.finishFlow(webClient, { tx: sWeb.tx, ticket: webTicket })).res.status).toBe(200);
 
-    // 2. Native handoff (GET /connect/sso/cloudflare/complete?tx=...) with CF_Authorization cookie fallback
+    // 2. Native handoff (GET /connect/sso/cloudflare/complete?tx=...) with the JWT the edge adds (never the cookie)
     const nativeClient = h.makeClient();
     const sNative = await (await h.startFlow(nativeClient, "cloudflare", { returnTo: "native" })).res.json();
     const completeRes = await h.req("GET", `/connect/sso/cloudflare/complete?tx=${sNative.tx}`, {
-      headers: { cookie: `other=1; CF_Authorization=${makeCfJwt()}` },
+      headers: { cookie: "other=1", "cf-access-jwt-assertion": makeCfJwt() },
     });
     expect(completeRes.status).toBe(302);
     const nativeLoc = new URL(completeRes.headers.get("location")!);
@@ -738,11 +741,78 @@ describe("Easy Connect: refusals stay on the node that refused", () => {
   });
 });
 
+describe("Easy Connect: a Cloudflare Access token is fresh, used once, from Cloudflare's header, for this node's own application", () => {
+  const OTHER_AUD = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+  async function cfHarness(thisNode: string | null = CF_AUD) {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "cloudflare", teamDomain: CF_TEAM, aud: [CF_AUD, OTHER_AUD], allowedEmails: ["owner@example.test"], thisNode }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const token = (claims: Record<string, unknown> = {}) =>
+      signRs256Jwt(
+        RSA_2048.privateKey,
+        { alg: "RS256", kid: "cf-kid-1", typ: "JWT" },
+        { iss: `https://${CF_TEAM}.cloudflareaccess.com`, aud: [CF_AUD], type: "app", email: "owner@example.test", sub: "cf-user-1", iat: Math.floor(h.getNow() / 1000) - 5, exp: Math.floor(h.getNow() / 1000) + 3600, ...claims },
+      );
+    /** A sign-in started by a new device, completed with `headers`: the device enrolled, or null. */
+    const attempt = async (headers: Record<string, string>) => {
+      const client = h.makeClient();
+      const started = await (await h.startFlow(client, "cloudflare", { returnTo: "native" })).res.json();
+      if (!started.tx) return { status: "start refused", enrolled: false };
+      const done = await h.req("GET", `/connect/sso/cloudflare/complete?tx=${started.tx}`, { headers });
+      const loc = new URL(done.headers.get("location") ?? "invincible://sso-callback");
+      const ticket = loc.searchParams.get("ticket");
+      if (!ticket) return { status: loc.searchParams.get("error") ?? String(done.status), enrolled: false };
+      const fin = await h.finishFlow(client, { tx: loc.searchParams.get("tx")!, ticket });
+      h.advance(61_000);
+      return { status: String(fin.res.status), enrolled: h.store.device(client.id) !== null };
+    };
+    return { h, token, attempt };
+  }
+
+  test("one token, issued 20 hours ago and not yet expired, enrolls nothing", async () => {
+    const { h, token, attempt } = await cfHarness();
+    const old = token({ iat: Math.floor(h.getNow() / 1000) - 20 * 3600, exp: Math.floor(h.getNow() / 1000) + 4 * 3600 });
+    expect(await attempt({ "cf-access-jwt-assertion": old })).toMatchObject({ enrolled: false });
+  });
+
+  test("a token in the CF_Authorization cookie alone (no edge header) enrolls nothing", async () => {
+    const { token, attempt } = await cfHarness();
+    expect(await attempt({ cookie: `CF_Authorization=${token()}` })).toMatchObject({ enrolled: false });
+  });
+
+  test("a fresh token enrolls once; the same token again, for another device, is refused", async () => {
+    const { token, attempt } = await cfHarness();
+    const once = token();
+    expect(await attempt({ "cf-access-jwt-assertion": once })).toEqual({ status: "200", enrolled: true });
+    expect(await attempt({ "cf-access-jwt-assertion": once })).toMatchObject({ enrolled: false });
+    // (A token minted afresh by the edge for the next sign-in is taken.)
+    expect(await attempt({ "cf-access-jwt-assertion": token({ identity_nonce: "next" }) })).toEqual({ status: "200", enrolled: true });
+  });
+
+  test("a token for another node's Access application is refused here", async () => {
+    const { token, attempt } = await cfHarness();
+    expect(await attempt({ "cf-access-jwt-assertion": token({ aud: [OTHER_AUD] }) })).toMatchObject({ enrolled: false });
+  });
+
+  test("a node that didn't opt in (the policy reached it from the fleet) offers no Cloudflare sign-in and takes none", async () => {
+    const { h, token, attempt } = await cfHarness(null);
+    expect(((await (await h.req("GET", "/connect/methods")).json()) as { cloudflare: boolean }).cloudflare).toBe(false);
+    expect(await attempt({ "cf-access-jwt-assertion": token() })).toMatchObject({ enrolled: false });
+    const cfg = await h.sso.getConfig();
+    expect(cfg.providers.cloudflare.thisNode).toBeNull();
+    expect(cfg.providers.cloudflare.healthy).toBe(false);
+    expect(cfg.providers.cloudflare.issue).toContain("this node");
+  });
+});
+
 describe("Easy Connect: Cloudflare Access service tokens never enroll", () => {
   test("a token with a common_name, or with an empty or missing sub, is refused even when it names an allowlisted email", async () => {
     const h = createHarness();
     await h.sso.setProvider(
-      SsoSetInput.parse({ provider: "cloudflare", teamDomain: CF_TEAM, aud: [CF_AUD], allowedEmails: ["owner@example.test"] }),
+      SsoSetInput.parse({ provider: "cloudflare", teamDomain: CF_TEAM, aud: [CF_AUD], allowedEmails: ["owner@example.test"], thisNode: CF_AUD }),
       CLIENT_DEFAULT_SCOPES,
       { trust: "owner" },
     );
@@ -1124,7 +1194,7 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
   test("rate limits return 429 + Retry-After and SSO_MAX_PENDING caps memory", async () => {
     const h = createHarness();
     await h.sso.setProvider(
-      SsoSetInput.parse({ provider: "cloudflare", teamDomain: CF_TEAM, aud: [CF_AUD], allowedEmails: ["owner@example.test"] }),
+      SsoSetInput.parse({ provider: "cloudflare", teamDomain: CF_TEAM, aud: [CF_AUD], allowedEmails: ["owner@example.test"], thisNode: CF_AUD }),
       CLIENT_DEFAULT_SCOPES,
       { trust: "owner" },
     );

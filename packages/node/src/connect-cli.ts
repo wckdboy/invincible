@@ -88,7 +88,8 @@ export async function connectCliCommand(
                                     show, set, or clear this node's canonical HTTPS origin (node-local)
   invincible connect sso            show configured SSO providers, callback URLs, and observed Google account IDs
   invincible connect sso set google --client-id <id> --allow <email>... [--pin-sub <sub>] [--scopes s1,s2] [--disabled] [--secret-stdin]
-  invincible connect sso set cloudflare --team <slug> --aud <tag>... --allow <email>... [--scopes s1,s2] [--disabled]
+  invincible connect sso set cloudflare --team <slug> --aud <tag>... --allow <email>... [--this-node <tag> | --not-this-node] [--scopes s1,s2] [--disabled]
+                                    --this-node: this node's own Access application (default: the one --aud given)
   invincible connect sso set github --client-id <id> --allow-user <login>... | --allow-id <num>... [--scopes s1,s2] [--disabled] [--secret-stdin]
   invincible connect sso rm <google|cloudflare|github>
   invincible connect qr [--no-qr]   print a Quick Connect QR code (invincible://connect?origin=…)
@@ -169,6 +170,7 @@ Secrets are read via hidden prompt or --secret-stdin — never as a CLI argument
       io.log(`  Bypass paths: ${cf.bypassPaths.join(", ")}`);
       if (cf.configured) {
         io.log(`  Team: ${cf.teamDomain ?? "—"} · AUD tags: ${cf.aud.length} · Allowlist: ${cf.allowedEmails.length} email(s)`);
+        io.log(`  This node: ${cf.thisNode ? `takes sign-in for its own application (AUD …${cf.thisNode.slice(-6)})` : io.dim("off (invincible connect sso set cloudflare … --this-node <its AUD>)")}`);
       }
       io.log("");
 
@@ -236,20 +238,31 @@ Secrets are read via hidden prompt or --secret-stdin — never as a CLI argument
         const aud = listFlag(flags, "aud");
         const allowedEmails = listFlag(flags, "allow");
         if (!teamDomain || aud.length === 0 || allowedEmails.length === 0) {
-          throw new Error("usage: invincible connect sso set cloudflare --team <slug> --aud <tag>... --allow <email>...");
+          throw new Error("usage: invincible connect sso set cloudflare --team <slug> --aud <tag>... --allow <email>... [--this-node <tag> | --not-this-node]");
         }
+        // Cloudflare sign-in on this node is yours to turn on, for this node's own Access application.
+        const named = strFlag(flags, "this-node");
+        let thisNode: string | null;
+        if (flags["not-this-node"] === true) thisNode = null;
+        else if (named) thisNode = named;
+        else if (aud.length === 1) thisNode = aud[0]!;
+        else throw new Error("several --aud given: name this node's own Access application with --this-node <tag> (or --not-this-node)");
+        if (thisNode !== null && !aud.includes(thisNode)) throw new Error("--this-node must be one of the --aud tags");
         const result = await admin.call<{ provider: SsoProvider; enabled: boolean; callbackUrl: string | null }>("setSsoProvider", {
           provider: "cloudflare",
           enabled,
           teamDomain,
           aud,
           allowedEmails,
+          thisNode,
           ...(scopes ? { scopes } : {}),
         });
         if (flags.json) io.log(JSON.stringify(result));
         else {
-          io.log(`Configured ${io.bold("Cloudflare Access")} SSO (${result.enabled ? "enabled" : "disabled"}).`);
+          io.log(`Configured ${io.bold("Cloudflare Access")} SSO (${result.enabled ? "enabled" : "disabled"}); ${thisNode ? "this node takes it, for its own application" : "this node doesn't take it"}.`);
           io.log("  Protect /connect/sso/cloudflare/* with Cloudflare Access (Human Allow), and Bypass /api/*, /link/pair/*, /connect/methods, /connect/sso/start, /connect/sso/finish, /connect/sso/callback/*.");
+          io.log(`  ${io.bold("One Access application per node")}, never a wildcard one (its token is good on every host it covers), with the`);
+          io.log("  shortest session duration: a token is taken only within five minutes of being issued, and once.");
         }
         return;
       }

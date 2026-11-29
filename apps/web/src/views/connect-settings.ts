@@ -288,8 +288,13 @@ function openProviderSheet(
         h("div", { class: "label" }, "Bypass paths (Topology 1 — Path-Split)"),
         copyField(cf.bypassPaths.join(", "), "Copy Bypass paths"),
         callout(
+          "warn",
+          "Give each node its own Access application (this node's hostname, the path above) with the shortest session duration: a token is taken only within five minutes of being issued, and once. Never a wildcard application: its token is good on every host it covers, so a sign-in anywhere under it would count here.",
+          { title: "One Access application per node" },
+        ),
+        callout(
           "info",
-          "Point cloudflared at this node's proxied listener (proxyPort), never its loopback port. Only human Access sessions (type: app) may enroll; Service Tokens are rejected for enrollment.",
+          "Point cloudflared at this node's proxied listener (proxyPort), never its loopback port. Only people who sign in may enroll; Service Tokens never do.",
         ),
       ),
     );
@@ -562,6 +567,21 @@ function openProviderSheet(
     };
     drawEmails();
 
+    // This node's own Access application: Cloudflare sign-in is taken on a node only where you turn it on there.
+    let onThisNode = cf.thisNode !== null || !cf.configured;
+    const thisNodeInput = h("input", {
+      class: "input mono",
+      type: "text",
+      value: cf.thisNode ?? cf.aud[0] ?? "",
+      placeholder: "This node's own AUD tag (one of those above)",
+      autocomplete: "off",
+      autocapitalize: "off",
+      autocorrect: "off",
+      spellcheck: "false",
+      "aria-label": "This node's Access application AUD tag",
+    });
+    const thisNodeBox = h("div", { class: "stack tight", hidden: !onThisNode }, thisNodeInput);
+
     parts.push(
       field("Cloudflare Zero Trust team domain", teamInput, {
         hint: "Only the team slug (e.g. myteam). Certificates are fetched from https://<team>.cloudflareaccess.com/cdn-cgi/access/certs.",
@@ -604,6 +624,16 @@ function openProviderSheet(
         ),
         emailBox,
       ),
+      h(
+        "div",
+        { class: "stack tight" },
+        switchControl("Take Cloudflare sign-in on this node", onThisNode, (checked) => {
+          onThisNode = checked;
+          thisNodeBox.hidden = !checked;
+        }),
+        thisNodeBox,
+        h("p", { class: "tiny subtle" }, "Each node takes Cloudflare sign-in only once you turn it on there, for its own application. The policy reaching another node turns nothing on."),
+      ),
     );
 
     buildPayload = () => {
@@ -615,6 +645,8 @@ function openProviderSheet(
       if (!allowedEmails.length) return "Add at least one allowed email address.";
       const scopes = scopesPicker.selected();
       if (!scopes.length) return "Choose at least one client scope.";
+      const thisNode = onThisNode ? thisNodeInput.value.trim() || (aud.length === 1 ? aud[0]! : "") : null;
+      if (thisNode !== null && !aud.includes(thisNode)) return "This node's AUD tag must be one of the AUD tags above.";
       return {
         provider: "cloudflare",
         enabled,
@@ -622,6 +654,7 @@ function openProviderSheet(
         aud,
         allowedEmails,
         scopes,
+        thisNode,
       };
     };
   } else {

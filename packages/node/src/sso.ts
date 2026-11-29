@@ -4,6 +4,7 @@ import {
   buildConnectUrl,
   CLOUDFLARE_ACCESS_PATH,
   CLOUDFLARE_BYPASS_PATHS,
+  CLOUDFLARE_MAX_IAT_AGE_SEC,
   CloudflareVerifyInput,
   type ConnectInfoResponse,
   type ConnectMethodsResponse,
@@ -22,6 +23,7 @@ import {
   SSO_DEFAULT_SCOPES,
   SSO_MAX_PENDING,
   SSO_MAX_PENDING_PER_SOURCE,
+  SSO_JWT_SKEW_SEC,
   SSO_PROVIDERS,
   SSO_TICKET_TTL_MS,
   SSO_TX_TTL_MS,
@@ -36,6 +38,7 @@ import {
   type SsoSetInput,
   SsoStartInput,
   type SsoStartResponse,
+  type SsoVaultPolicy,
   TxId,
   utf8,
   verifySsoFinishSignature,
@@ -130,6 +133,8 @@ export class SsoLocalStore {
   constructor(private readonly db: Database) {
     db.exec("CREATE TABLE IF NOT EXISTS sso_observed_subs (email TEXT PRIMARY KEY, sub TEXT NOT NULL, observed_at INTEGER NOT NULL)");
     db.exec("CREATE TABLE IF NOT EXISTS sso_alerts (key TEXT PRIMARY KEY, at INTEGER NOT NULL)");
+    db.exec("CREATE TABLE IF NOT EXISTS sso_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    db.exec("CREATE TABLE IF NOT EXISTS sso_used_tokens (hash TEXT PRIMARY KEY, until INTEGER NOT NULL)");
     db.exec(
       "CREATE TABLE IF NOT EXISTS sso_refusals (provider TEXT NOT NULL, reason TEXT NOT NULL, hour INTEGER NOT NULL, count INTEGER NOT NULL, last_at INTEGER NOT NULL, PRIMARY KEY (provider, reason, hour))",
     );
@@ -174,6 +179,25 @@ export class SsoLocalStore {
       .query<{ n: number | null; last: number | null }, [string, number]>("SELECT SUM(count) AS n, MAX(last_at) AS last FROM sso_refusals WHERE provider = ? AND hour > ?")
       .get(provider, since);
     return { lastDay: row?.n ?? 0, lastAt: row?.last ?? null };
+  }
+
+  /** A node-local Easy Connect setting (null: unset). */
+  setting(key: string): string | null {
+    return this.db.query<{ value: string }, [string]>("SELECT value FROM sso_settings WHERE key = ?").get(key)?.value ?? null;
+  }
+
+  setSetting(key: string, value: string | null): void {
+    if (value === null) this.db.query("DELETE FROM sso_settings WHERE key = ?").run(key);
+    else this.db.query("INSERT INTO sso_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  /**
+   * A credential's first use (its SHA-256, kept until `until`, after which it is refused for its age anyway): true the
+   * first time, false for every use after. Survives a restart.
+   */
+  claimOnce(hash: string, until: number, now = Date.now()): boolean {
+    this.db.query("DELETE FROM sso_used_tokens WHERE until < ?").run(now);
+    return this.db.query("INSERT INTO sso_used_tokens (hash, until) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING").run(hash, until).changes === 1;
   }
 
   /** Whether an alert under `key` may be raised now: at most one per `everyMs` (then it is marked raised). */
@@ -366,12 +390,18 @@ function readCookie(cookieHeader: string | null, name: string): string | null {
   return null;
 }
 
+/**
+ * The Access JWT Cloudflare's edge puts on every request it lets through to an Access application. Never the
+ * CF_Authorization cookie: that is whatever the client chose to send (a token lifted from anywhere), and the edge sends
+ * the header whenever there is one to send. Never Cf-Access-Authenticated-User-Email either.
+ */
 function extractCloudflareJwt(req: Request): string | null {
-  // Always prefer the header injected by Cloudflare Edge; fall back to cookie only when header is absent.
-  // Never trust Cf-Access-Authenticated-User-Email directly.
-  const header = req.headers.get("cf-access-jwt-assertion")?.trim();
-  if (header) return header;
-  return readCookie(req.headers.get("cookie"), "CF_Authorization");
+  return req.headers.get("cf-access-jwt-assertion")?.trim() || null;
+}
+
+/** For the sign-in screen's "Already signed in" hint alone: an Access session may be there. Nothing is trusted on it. */
+function mayHaveAccessSession(req: Request): boolean {
+  return extractCloudflareJwt(req) !== null || readCookie(req.headers.get("cookie"), "CF_Authorization") !== null;
 }
 
 function constantEqual(a: string, b: string): boolean {
@@ -475,7 +505,18 @@ export class SsoService {
   private isProviderActive(provider: SsoProvider, origin: string | null): boolean {
     if (!origin) return false;
     const cfg = readVerifiedSsoConfig(this.opts.store, this.opts.vault, provider);
-    return cfg.status === "ok" && cfg.enabled;
+    if (cfg.status !== "ok" || !cfg.enabled) return false;
+    return provider !== "cloudflare" || this.cloudflareAudHere(cfg.policy) !== null;
+  }
+
+  /**
+   * The AUD of this node's own Access application, where you turned Cloudflare sign-in on for this node (local.db) and
+   * the fleet's policy still names it; else null. A policy that reached this node from the fleet turns nothing on here.
+   */
+  private cloudflareAudHere(policy: SsoVaultPolicy): string | null {
+    if (policy.provider !== "cloudflare") return null;
+    const aud = this.local.setting("cloudflare.aud");
+    return aud !== null && policy.aud.includes(aud) ? aud : null;
   }
 
   // ---- Authenticated owner operations (/api/connect/*) --------------------
@@ -490,6 +531,7 @@ export class SsoService {
     const cfRes = readVerifiedSsoConfig(this.opts.store, this.opts.vault, "cloudflare");
     const cfMeta = this.opts.store.ssoProvider("cloudflare");
     const cfPolicy = cfRes.status === "ok" && cfRes.policy.provider === "cloudflare" ? cfRes.policy : null;
+    const cfHere = cfPolicy ? this.cloudflareAudHere(cfPolicy) : null;
 
     const ghRes = readVerifiedSsoConfig(this.opts.store, this.opts.vault, "github");
     const ghMeta = this.opts.store.ssoProvider("github");
@@ -525,13 +567,16 @@ export class SsoService {
           provider: "cloudflare",
           configured: cfMeta !== null,
           enabled: cfMeta?.enabled ?? false,
-          healthy: cfRes.status === "ok" && origin !== null,
+          healthy: cfRes.status === "ok" && origin !== null && cfHere !== null,
           issue:
             cfRes.status === "locked" || cfRes.status === "invalid"
               ? cfRes.reason
               : cfMeta?.enabled && !origin
                 ? "public origin is not set on this node"
-                : null,
+                : cfMeta?.enabled && cfPolicy && cfHere === null
+                  ? "Cloudflare sign-in is off on this node: name this node's own Access application (its AUD) to turn it on here"
+                  : null,
+          thisNode: cfHere,
           teamDomain: cfPolicy?.teamDomain ?? null,
           aud: cfPolicy?.aud ?? [],
           allowedEmails: cfPolicy?.allowedEmails ?? [],
@@ -615,6 +660,9 @@ export class SsoService {
       prov,
     );
 
+    // Cloudflare sign-in on this node: yours to turn on per node, for that node's own Access application (local.db).
+    if (input.provider === "cloudflare" && input.thisNode !== undefined) this.local.setSetting("cloudflare.aud", input.thisNode);
+
     // Purge any in-flight transactions & cached JWKS immediately on policy change (TOCTOU defense).
     this.purgeProvider(input.provider);
 
@@ -643,6 +691,7 @@ export class SsoService {
     this.purgeProvider(provider);
     deleteSsoVaultRecord(this.opts.vault, provider);
     if (provider === "google") this.local.clearObservedSubs();
+    if (provider === "cloudflare") this.local.setSetting("cloudflare.aud", null);
     this.opts.store.emit(this.opts.identity, "sso.removed", { provider }, prov);
     this.recordLedger({
       target: provider,
@@ -774,7 +823,7 @@ export class SsoService {
     const google = this.isProviderActive("google", origin);
     const cloudflare = this.isProviderActive("cloudflare", origin);
     const github = this.isProviderActive("github", origin);
-    const cloudflareHint = cloudflare && extractCloudflareJwt(req) !== null;
+    const cloudflareHint = cloudflare && mayHaveAccessSession(req);
 
     const payload: ConnectMethodsResponse = {
       v: 1,
@@ -827,7 +876,7 @@ export class SsoService {
     }
 
     const verified = readVerifiedSsoConfig(this.opts.store, this.opts.vault, input.provider);
-    if (verified.status !== "ok" || !verified.enabled) {
+    if (verified.status !== "ok" || !verified.enabled || (input.provider === "cloudflare" && this.cloudflareAudHere(verified.policy) === null)) {
       return connectJson({ error: "SSO provider is not enabled" }, 403);
     }
 
@@ -1210,6 +1259,8 @@ export class SsoService {
       return { ok: false, error: "not_configured", status: 403 };
     }
     const cfPolicy = cfg.policy;
+    const audHere = this.cloudflareAudHere(cfPolicy);
+    if (audHere === null) return { ok: false, error: "not_configured", status: 403 };
 
     const expectedIssuer = `https://${cfPolicy.teamDomain}.cloudflareaccess.com`;
     const certsBase = this.endpoints.cloudflareOrigin ? this.endpoints.cloudflareOrigin(cfPolicy.teamDomain) : expectedIssuer;
@@ -1217,25 +1268,31 @@ export class SsoService {
 
     let claims: Record<string, unknown>;
     try {
+      // Fresh: issued by the edge within CLOUDFLARE_MAX_IAT_AGE_SEC. An Access session's token lives as long as the
+      // session (24 hours, say), so one lifted from a log, a proxy or another host of a wildcard application would
+      // otherwise stay good all day.
       const verified = await this.jwks.verifyRs256Jwt(jwt, {
         providerKey: "cloudflare",
         jwksUrl,
+        requireIat: true,
+        maxIatAgeSec: CLOUDFLARE_MAX_IAT_AGE_SEC,
       });
       claims = verified.claims;
     } catch (error) {
       const codeName = error instanceof JwtVerifyError ? error.code : "verify_failed";
       this.opts.log(`connect.sso: cloudflare JWT rejected (${codeName})`);
-      return { ok: false, error: "access_denied", status: 401 };
+      if (codeName === "bad_iat") this.refuse("cloudflare", "Access token older than five minutes");
+      return { ok: false, error: codeName === "bad_iat" ? "expired" : "access_denied", status: 401 };
     }
 
     if (claims.iss !== expectedIssuer) {
       return { ok: false, error: "access_denied", status: 401 };
     }
 
-    const audMatched = Array.isArray(claims.aud)
-      ? claims.aud.some((a) => typeof a === "string" && cfPolicy.aud.includes(a))
-      : typeof claims.aud === "string" && cfPolicy.aud.includes(claims.aud);
+    // This node's own Access application, not any the fleet's policy names: a token for another node's is no good here.
+    const audMatched = Array.isArray(claims.aud) ? claims.aud.includes(audHere) : claims.aud === audHere;
     if (!audMatched) {
+      this.refuse("cloudflare", "Access token for another application");
       return { ok: false, error: "access_denied", status: 403 };
     }
 
@@ -1257,6 +1314,15 @@ export class SsoService {
     if (!cfPolicy.allowedEmails.includes(email)) {
       this.refuse("cloudflare", "identity not in allowlist");
       return { ok: false, error: "access_denied", status: 403 };
+    }
+
+    // Once: the token's SHA-256 is kept (local.db) until it would be refused for its age anyway.
+    const iat = claims.iat as number;
+    const exp = typeof claims.exp === "number" ? claims.exp : iat;
+    const until = Math.min(exp, iat + CLOUDFLARE_MAX_IAT_AGE_SEC + SSO_JWT_SKEW_SEC) * 1000;
+    if (!this.local.claimOnce(sha256B64u(`cloudflare|${jwt}`), until, this.now())) {
+      this.refuse("cloudflare", "Access token already used");
+      return { ok: false, error: "access_denied", status: 401 };
     }
 
     const ticket = this.issueTicket(tx, subHash);

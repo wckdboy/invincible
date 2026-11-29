@@ -23,6 +23,8 @@ export type SsoProvider = z.infer<typeof SsoProvider>;
 export const SSO_TX_TTL_MS = 5 * 60_000; // 5 min overall transaction TTL
 export const SSO_TICKET_TTL_MS = 90_000; // 90 s completion window after IdP callback
 export const SSO_JWT_SKEW_SEC = 60; // +/- 60 s JWT exp/nbf/iat tolerance
+/** A Cloudflare Access token is taken only within five minutes of its `iat` (and once): set the Access application's session short. */
+export const CLOUDFLARE_MAX_IAT_AGE_SEC = 300;
 export const SSO_MAX_PENDING = 64; // max simultaneous in-memory pending flows (past it the oldest makes room)
 export const SSO_MAX_PENDING_PER_SOURCE = 4; // one source's pending flows (past it its own oldest makes room)
 export const SSO_START_DOMAIN = "invincible-sso-start/v1";
@@ -265,23 +267,34 @@ export const SsoSetInput = z.discriminatedUnion("provider", [
       .refine((list) => new Set(list.map((e) => e.email)).size === list.length, "each email once"),
     scopes: SsoScopes.optional(),
   }),
-  z.strictObject({
-    provider: z.literal("cloudflare"),
-    enabled: z.boolean().default(true),
-    teamDomain: CloudflareTeamDomain,
-    /** 1..8 AUD tags (one for wildcard Access app, or one per node Access app). */
-    aud: z
-      .array(CloudflareAudTag)
-      .min(1)
-      .max(8)
-      .refine((list) => new Set(list).size === list.length, "each AUD tag once"),
-    allowedEmails: z
-      .array(Email)
-      .min(1)
-      .max(16)
-      .refine((list) => new Set(list).size === list.length, "each email once"),
-    scopes: SsoScopes.optional(),
-  }),
+  z
+    .strictObject({
+      provider: z.literal("cloudflare"),
+      enabled: z.boolean().default(true),
+      teamDomain: CloudflareTeamDomain,
+      /**
+       * 1..8 AUD tags: one per node's own Access application (its hostname, the path /connect/sso/cloudflare/*). Never
+       * a wildcard application's: its token is good on every host it covers, so one sign-in anywhere is one here.
+       */
+      aud: z
+        .array(CloudflareAudTag)
+        .min(1)
+        .max(8)
+        .refine((list) => new Set(list).size === list.length, "each AUD tag once"),
+      allowedEmails: z
+        .array(Email)
+        .min(1)
+        .max(16)
+        .refine((list) => new Set(list).size === list.length, "each email once"),
+      scopes: SsoScopes.optional(),
+      /**
+       * This node's own Access application (one of `aud`): Cloudflare sign-in is taken on this node, for it alone. Null
+       * turns it off on this node; omitted leaves this node as it was. Node-local: never in the policy or its digest,
+       * so a policy that reaches another node from the fleet turns nothing on there.
+       */
+      thisNode: CloudflareAudTag.nullable().optional(),
+    })
+    .refine((v) => v.thisNode == null || v.aud.includes(v.thisNode), { message: "thisNode must be one of aud", path: ["thisNode"] }),
   z.strictObject({
     provider: z.literal("github"),
     enabled: z.boolean().default(true),
@@ -671,6 +684,8 @@ export interface SsoCloudflareConfigView {
   scopes: Scope[];
   callbackUrl: string | null;
   refusals: SsoRefusalsView;
+  /** The AUD of this node's own Access application, where Cloudflare sign-in is on for this node (null: off here). */
+  thisNode: string | null;
   accessPath: string;
   bypassPaths: readonly string[];
 }

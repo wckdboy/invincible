@@ -139,6 +139,7 @@ describe("Easy Connect Settings helpers", () => {
         accessPath: "/connect/sso/cloudflare/*",
         bypassPaths: ["/api/*"],
         refusals: { lastDay: 3, lastAt: 1_797_206_400_000 },
+        thisNode: "a".repeat(64),
       }),
     ).toBe("acme.cloudflareaccess.com · 1 email · 3 refused today");
 

@@ -2653,6 +2653,7 @@ const connect = (() => {
       txTtlMs: core.SSO_TX_TTL_MS,
       ticketTtlMs: core.SSO_TICKET_TTL_MS,
       jwtSkewSec: core.SSO_JWT_SKEW_SEC,
+      cloudflareMaxIatAgeSec: core.CLOUDFLARE_MAX_IAT_AGE_SEC,
       maxPending: core.SSO_MAX_PENDING,
     },
     links: linkCases,

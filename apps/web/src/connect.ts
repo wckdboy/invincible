@@ -116,7 +116,7 @@ export function ssoErrorMessage(code: string): string {
     case "access_denied":
       return "That account isn't on this node's Easy Connect allowlist, or sign-in was declined.";
     case "expired":
-      return "That sign-in expired before it finished. Try again.";
+      return "That sign-in expired before it finished, or Cloudflare Access signed you in more than five minutes ago. Try again.";
     case "not_configured":
       return "That sign-in method isn't enabled on this node.";
     case "invalid_state":

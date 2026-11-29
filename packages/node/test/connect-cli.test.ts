@@ -233,7 +233,12 @@ describe("invincible connect (node admin CLI)", () => {
       { team: "acme-team", aud: [CF_AUD], allow: ["owner@example.test"] },
       io,
     );
-    expect(lines.join("\n")).toContain("Configured Cloudflare Access SSO (enabled)");
+    expect(lines.join("\n")).toContain("Configured Cloudflare Access SSO (enabled); this node takes it, for its own application.");
+    expect(lines.join("\n")).toContain("never a wildcard one");
+    // Several AUD tags: which one is this node's must be said.
+    await expect(
+      connectCliCommand(admin, ["sso", "set", "cloudflare"], { team: "acme-team", aud: [CF_AUD, "f".repeat(64)], allow: ["owner@example.test"] }, io),
+    ).rejects.toThrow("--this-node");
 
     // 5. Configure GitHub via --allow-user (resolves numeric ID) + --secret-stdin
     lines.length = 0;
@@ -251,6 +256,7 @@ describe("invincible connect (node admin CLI)", () => {
     const statusOut = lines.join("\n");
     expect(statusOut).toContain("Google");
     expect(statusOut).toContain("Cloudflare Access");
+    expect(statusOut).toContain(`This node: takes sign-in for its own application (AUD …${CF_AUD.slice(-6)})`);
     expect(statusOut).toContain("GitHub");
     expect(statusOut).not.toContain(GOOGLE_SECRET);
     expect(statusOut).not.toContain(GITHUB_SECRET);
