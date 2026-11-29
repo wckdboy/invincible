@@ -464,12 +464,35 @@
       .desk-empty { margin: 0; padding: 2px var(--sp-2) 4px 26px; color: var(--text-3); font-size: var(--fs-12); }
       .desk-needs[data-count="none"] { color: var(--text-2); }
       .desk-needs > .roster-count { flex: none; }
-      .desk-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-2) 0 0 var(--sp-1); border-top: 1px solid var(--border); }
-      .desk-foot > .side-pill { flex: 0 1 auto; }
-      .desk-foot-links { flex: none; display: flex; gap: 1px; }
-      .desk-foot-link { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 var(--sp-2); border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-13); text-decoration: none; }
+      .desk-foot { flex: none; padding: var(--sp-2) 0 0; border-top: 1px solid var(--border); }
+      .desk-me { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
+      .desk-me-agent {
+        display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 10px; color: var(--text); text-decoration: none;
+        -webkit-user-select: none; user-select: none; transition: background-color var(--d-1) var(--ease-out);
+      }
+      .desk-me-agent[aria-current="page"] { background: var(--surface-3); }
+      .desk-me-face { flex: none; display: grid; place-items: center; width: 22px; height: 22px; }
+      .desk-me-name { flex: 1; min-width: 0; font-size: var(--fs-13); font-weight: 600; letter-spacing: -0.005em; }
+      .desk-me-state { flex: none; font-size: var(--fs-11); color: var(--text-3); white-space: nowrap; }
+      .desk-me[data-state="failed"] .desk-me-state { color: var(--failed); }
+      .desk-me[data-state="needs"] .desk-me-state { color: var(--text); font-weight: 600; }
+      .desk-me-bar {
+        display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1); height: 32px; padding: 0 4px 0 8px;
+        border-top: 1px solid var(--border); background: var(--bg-sunken);
+      }
+      .desk-me-node {
+        flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; border-radius: var(--r-sm);
+        color: var(--text-2); font-size: var(--fs-12); text-decoration: none;
+      }
+      .desk-me-node[hidden] { display: none; }
+      .desk-me-node > .dot { flex: none; }
+      .desk-me-node[aria-current="page"] { background: var(--surface-3); color: var(--text); }
+      .desk-foot-links { flex: none; display: flex; align-items: center; gap: 1px; }
+      .desk-foot-link { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 7px; border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-12); text-decoration: none; }
+      .desk-foot-link.icon-only { width: 26px; padding: 0; justify-content: center; }
       .desk-foot-link > svg { flex: none; color: var(--text-3); }
       .desk-foot-link[aria-current="page"] { background: var(--surface-3); color: var(--text); }
+      @media (hover: hover) { .desk-me-agent:hover, .desk-me-node:hover { background: var(--surface-2); color: var(--text); } }
 
       /* ---------- the work's rows (views/work-rows.ts): a task in three lines, as T3 Code's sidebar has it ---------- */
       .work-row {
@@ -1942,6 +1965,11 @@
       @media (min-width: 1024px) {
         .chat-head { min-height: 52px; padding: calc(var(--safe-top) + 8px) 0 8px; }
         .chat-head::before { border-bottom: 1px solid var(--border); }
+      }
+      .desk-composer-context { display: none; }
+      @media (min-width: 768px) {
+        :root[data-shell="mac"] .desk-composer-context { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) var(--sp-3) 0; color: var(--text-2); font-size: var(--fs-12); }
+        .desk-composer-context > [hidden] { display: none; }
       }
       .chat-head > .btn, .chat-head > .selector-trigger { flex: none; }
       .chat-inbox { position: relative; }

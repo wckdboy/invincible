@@ -115,11 +115,11 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     );
   };
 
-  // ---- your agent, its chats; what needs you ----
-  const primarySlot = h("div", { class: "desk-group" });
+  // ---- what needs you, your projects with nested threads, your agent's own chats, your agents ----
   const needsCountEl = h("span", { class: "roster-count tnum" });
   const needs = h("a", { class: "desk-row desk-needs", href: "#/inbox" }, h("span", { class: "desk-face" }, icon("inbox", { size: 16 })), h("span", { class: "desk-title" }, "Needs you"), needsCountEl);
   const projectsSlot = h("div", { class: "desk-section", role: "group", "aria-label": "Projects" });
+  const ownSlot = h("div", { class: "desk-section", role: "group", "aria-label": "Chats" });
   const agentsSlot = h("div", { class: "desk-section", role: "group", "aria-label": "Agents" });
   const heading = (text: string, href: string, add?: { label: string; run: () => void }): HTMLElement =>
     h(
@@ -137,6 +137,47 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     needs.setAttribute("aria-label", n ? `Needs you: ${n}` : "Needs you: nothing");
   };
 
+  // ---- the foot: your agent's card with its node status pinned at the sidebar's foot ----
+  // Rendered whole at mount with fixed row heights so arriving team/fleet data updates in place (0 layout shift).
+  const meFace = h("span", { class: "desk-me-face" }, guardianMark({ size: 20, state: "idle" }));
+  const meState = h("span", { class: "desk-me-state" });
+  const meAgent = h(
+    "a",
+    { class: "desk-me-agent", href: "#/chat", "data-key": "primary", "aria-label": "Your agent" },
+    meFace,
+    h("span", { class: "desk-me-name ellipsis" }, "Your agent"),
+    meState,
+  );
+  const machine = h("a", { class: "desk-me-node", href: "#/fleet", hidden: !ctx.can("mind:read") });
+  const drawMachine = (): void => {
+    const fleet = ctx.live.fleet.value;
+    const nodes = fleet ? fleet.devices.filter((device) => device.kind === "node" && !device.revokedAt) : [];
+    const online = fleet ? nodes.filter((device) => device.id === fleet.self || fleet.peers.find((peer) => peer.device === device.id)?.online).length : 0;
+    const self = ctx.whoami.nodeName || ctx.whoami.fleetName || "This node";
+    const tone = !fleet ? null : online === nodes.length ? "ok" : online === 0 ? "danger" : "warn";
+    // (Its name is a machine value, in mono; how many are online a count, in the sans: DESIGN.md, Type.)
+    replace(machine, dot(tone), h("span", { class: "ellipsis" }, h("span", { class: "tech" }, self), fleet && nodes.length > 1 ? h("span", { class: "tnum" }, ` · ${online}/${nodes.length}`) : null));
+    machine.setAttribute("aria-label", fleet ? `${self}: ${online} of ${nodes.length} machines online` : self);
+  };
+  const everything = h("a", { class: "desk-foot-link icon-only", href: "#/more", title: "Everything else", "aria-label": "Everything else" }, icon("more", { size: 15 }));
+  const settings = h("a", { class: "desk-foot-link", href: "#/settings", title: "Settings" }, icon("settings", { size: 15 }), h("span", {}, "Settings"));
+  const meCard = h("div", { class: "desk-me", "data-state": "resting" }, meAgent, h("div", { class: "desk-me-bar" }, machine, h("span", { class: "desk-foot-links" }, everything, settings)));
+  const foot = h("div", { class: "desk-foot" }, meCard);
+
+  let primaryCardKey = "";
+  const drawPrimaryCard = (state: AgentState, line?: string): void => {
+    const words = STATES[state].words ?? "";
+    const key = `${state}|${line ?? ""}`;
+    if (key === primaryCardKey) return;
+    primaryCardKey = key;
+    meCard.dataset.state = state;
+    replace(meFace, guardianMark({ size: 20, state: glassState(markStateOfAgent(state)) }));
+    meState.textContent = words;
+    const label = withState("Your agent", state) + (line ? `: ${line}` : "");
+    meAgent.setAttribute("aria-label", label);
+    meAgent.title = label;
+  };
+
   let shown = "";
   // Its rows are drawn first once your agent's chats, the team and your projects are all in hand (or a few seconds have
   // gone by), all at once: drawn as each arrived, your agent's chats pushed what was under them down, and your projects'
@@ -147,7 +188,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   const settle = (): void => {
     if (settled) return;
     settled = true;
-    body.append(primarySlot, needs, projectsSlot, agentsSlot);
+    body.append(needs, projectsSlot, ownSlot, agentsSlot);
   };
   const draw = (): void => {
     const now = Date.now();
@@ -165,17 +206,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
 
     const [primary, ...seats] = table.seats;
     const primaryState_ = primary?.now ? primaryState(primary.now) : "resting";
-    const own = threads.own;
-    replace(
-      primarySlot,
-      h(
-        "div",
-        { class: "desk-group-head desk-primary" },
-        h("button", { type: "button", class: "desk-fold", "aria-expanded": String(open.own !== "folded"), "aria-label": `${open.own === "folded" ? "Show" : "Hide"} your agent's chats`, onclick: () => ((open.own === "folded" ? delete open.own : (open.own = "folded")), keepOpen(open), draw()) }, icon("chevron-right", { size: 12 })),
-        rowOf({ key: "primary", href: "#/chat", face: guardianMark({ size: 18, state: glassState(markStateOfAgent(primaryState_)) }), title: "Your agent", state: primaryState_, label: withState("Your agent", primaryState_) + (primary?.line ? `: ${primary.line}` : "") }),
-      ),
-      ...threadsIn("own", own, now),
-    );
+    drawPrimaryCard(primaryState_, primary?.line);
 
     const groups: ThreadProject[] = [...threads.projects, ...(threads.other ? [threads.other] : [])];
     replace(
@@ -184,6 +215,14 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
       heading("Projects", "#/projects", ctx.can("brain:write") ? { label: "New project", run: () => void editProject(ctx, projectNames.value).then((made) => void (made && refreshProjects(ctx))) } : undefined),
       ...groups.flatMap((group) => [groupHead(group.key, group.name, icon(group.key === "other" ? "layers" : "folder", { size: 14 }), group.threads.length, undefined, group.forge), ...threadsIn(group.key, group.threads, now)]),
       ...(groups.length ? [] : [h("p", { class: "desk-empty" }, "No projects yet. A project is a repository your agents work in.")]),
+    );
+
+    const own = threads.own;
+    replace(
+      ownSlot,
+      ...(own.length
+        ? [heading("Chats", "#/chat", ctx.can("chat") ? { label: "New chat", run: () => (startNewChat(), ctx.navigate("chat")) } : undefined), ...threadsIn("own", own, now)]
+        : []),
     );
 
     const agentRows = seats.map((seat) =>
@@ -214,33 +253,23 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     const chat = where.route === "chat" ? (open && conversations.some((one) => one.id === open) ? `chat:${open}` : "primary") : null;
     const agent = where.room ? table.seats.find((seat) => seat.room === where.room) : undefined;
     const current = task ?? chat ?? (agent ? `agent:${agent.id}` : where.room ? `room:${where.room}` : null);
-    for (const row of el.querySelectorAll<HTMLElement>(".desk-row[data-key]")) {
+    for (const row of el.querySelectorAll<HTMLElement>(".desk-row[data-key], .desk-me-agent[data-key]")) {
       if (row.dataset.key === current) row.setAttribute("aria-current", "page");
       else row.removeAttribute("aria-current");
     }
     if (where.route === "inbox") needs.setAttribute("aria-current", "page");
     else needs.removeAttribute("aria-current");
+    if (where.route === "fleet") machine.setAttribute("aria-current", "page");
+    else machine.removeAttribute("aria-current");
+    if (where.route === "more") everything.setAttribute("aria-current", "page");
+    else everything.removeAttribute("aria-current");
+    if (where.route === "settings") settings.setAttribute("aria-current", "page");
+    else settings.removeAttribute("aria-current");
   };
-
-  // ---- the foot: the node, and Settings ----
-  const machine = h("a", { class: "side-pill", href: "#/fleet", hidden: !ctx.can("mind:read") });
-  const drawMachine = (): void => {
-    const fleet = ctx.live.fleet.value;
-    const nodes = fleet ? fleet.devices.filter((device) => device.kind === "node" && !device.revokedAt) : [];
-    const online = fleet ? nodes.filter((device) => device.id === fleet.self || fleet.peers.find((peer) => peer.device === device.id)?.online).length : 0;
-    const self = ctx.whoami.nodeName || ctx.whoami.fleetName || "This node";
-    const tone = !fleet ? null : online === nodes.length ? "ok" : online === 0 ? "danger" : "warn";
-    // (Its name is a machine value, in mono; how many are online a count, in the sans: DESIGN.md, Type.)
-    replace(machine, dot(tone), h("span", { class: "ellipsis" }, h("span", { class: "tech" }, self), fleet && nodes.length > 1 ? h("span", { class: "tnum" }, ` · ${online}/${nodes.length}`) : null));
-    machine.setAttribute("aria-label", fleet ? `${self}: ${online} of ${nodes.length} machines online` : self);
-  };
-  const settings = h("a", { class: "desk-foot-link", href: "#/settings", title: "Settings" }, icon("settings", { size: 16 }), h("span", {}, "Settings"));
-  const everything = h("a", { class: "desk-foot-link", href: "#/more", title: "Everything else" }, icon("more", { size: 16 }), h("span", {}, "More"));
-  const foot = h("div", { class: "desk-foot" }, machine, h("span", { class: "desk-foot-links" }, everything, settings));
 
   const body = h("nav", { class: "desk-body", "aria-label": "Your work" });
   const el = h("aside", { class: "sidebar desk", "aria-label": "Everything" }, head, body, foot);
-  arrowsThrough(el, ".desk-row, .desk-more, .desk-group-name");
+  arrowsThrough(el, ".desk-row, .desk-more, .desk-group-name, .desk-me-agent");
 
   // ---- kept true while it shows, drawn at most once a frame ----
   let frame = 0;

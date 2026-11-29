@@ -761,6 +761,8 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   // once no chat is being opened in its place.
   const asks = canChat ? primaryAsks(ctx, scope, () => opening === 0) : null;
   const nowLine = h("span", { class: "chat-now ellipsis" });
+  const composerAgent = h("span", { class: "ellipsis" });
+  const composerBranch = h("span", { class: "tech ellipsis", hidden: true });
   const answers = h("span", { class: "chat-as ellipsis" });
   const who = h("button", { class: "chat-who", type: "button", onclick: () => openInHand(ctx) }, face, h("span", { class: "chat-who-text" }, h("span", { class: "chat-name" }, "Your agent", answers), nowLine));
   // On a phone its conversation is the whole screen: its arrow opens the roster.
@@ -799,6 +801,8 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     }
     // Who answers and with what, beside its name: the model, and the role when it isn't the planner (the menu changes both).
     const as = [role === "planner" ? null : role, modelName((roster ?? DEFAULT_ROLES)[role]?.models[0])].filter(Boolean).join(" · ");
+    const agent = role === "planner" ? "Your agent" : role;
+    if (composerAgent.textContent !== agent) composerAgent.textContent = agent;
     if (answers.textContent !== as) answers.textContent = as;
   }
   // ---- who answers, in which project, kept or not: one control ----
@@ -1587,6 +1591,10 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
 
   function renderSub(): void {
     options.refresh();
+    const tree = current?.worktree;
+    composerBranch.hidden = !tree;
+    composerBranch.textContent = tree?.branch ?? "";
+    composerBranch.title = tree?.path ?? "";
     if (current) {
       // The bar over a chat (the projects page's polish, 29 November 2026, in our own look): where it is, as a breadcrumb,
       // its project / its title; then at its end its branch, mono (a machine value: DESIGN.md, Type), its worktree in
@@ -1765,7 +1773,9 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       worktreeEl,
       threadEl,
       flowTail,
-      h("div", { class: "composer-wrap" }, h("div", { class: "jump-anchor" }, jump), alerts, elsewhere, keyAsks, connectorAsks, going.el, panel.el, form),
+      h("div", { class: "composer-wrap" }, h("div", { class: "jump-anchor" }, jump), alerts, elsewhere, keyAsks, connectorAsks, going.el, panel.el, form,
+        h("div", { class: "desk-composer-context", role: "group", "aria-label": "Message destination" },
+          composerAgent, composerBranch, h("span", { class: "ellipsis", title: "Connected node" }, node))),
     ),
   );
   placeWaiting();

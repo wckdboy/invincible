@@ -1505,6 +1505,7 @@ try {
       ...(projectChat
         ? [
             { name: "project-chat", hash: `#/chat?c=${projectChat}`, wait: ".turn.assistant" },
+            { name: "mac-project-chat", hash: `#/chat?c=${projectChat}`, steps: [`document.documentElement.dataset.shell = "mac"`], wait: ".desk-composer-context .tech:not([hidden])" },
             // (Its branch pressed: its worktree said under the bar.)
             { name: "project-chat-worktree", hash: `#/chat?c=${projectChat}`, steps: [press("invincible/k3j9x2mq7wte")], wait: ".chat-sub-details:not([hidden])" },
           ]
