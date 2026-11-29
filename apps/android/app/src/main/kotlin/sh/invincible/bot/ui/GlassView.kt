@@ -57,7 +57,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /*
- * An agent's glass, drawn (core/Glass.kt's numbers, core's): its shape in its ramp, as one picture made once for each
+ * An agent's glass, drawn (core/Glass.kt's numbers, core's): its shape in its ramp with its finish (a sheen across it, and
+ * from 20 dp a lit edge and a depth behind it, along the one light), as one picture made once for each
  * shape, ramp, size and page and kept (with its blur from 40 dp); its glow beside it, a pool of its light behind it on a
  * dark page and a tinted shadow under it on a light one; and its state's dot, cut out of whatever it sits on. It moves only
  * where it is live (its agent's own page, and the list's rows), while the phone's animations are on: working breathes, its
@@ -312,25 +313,25 @@ internal object GlassPictures {
     fun picture(shape: Int, ramp: Int, sizeDp: Float, box: Int, dark: Boolean): Picture {
         val key = Key(shape, ramp, box, dark)
         kept.get(key)?.let { return it }
-        val made = draw(if (shape < 0) Glass.IBEAM else Glass.SHAPES[shape], if (ramp < 0) Glass.PEARL else Glass.RAMPS[ramp], sizeDp, max(1, box), dark)
+        // (Your agent's pearl takes no finish: the owner's word, no shadow under it.)
+        val made = draw(if (shape < 0) Glass.IBEAM else Glass.SHAPES[shape], if (ramp < 0) Glass.PEARL else Glass.RAMPS[ramp], sizeDp, max(1, box), dark, finished = ramp >= 0)
         kept.put(key, made)
         return made
     }
 
-    private fun draw(shape: Glass.Shape, ramp: Glass.Ramp, sizeDp: Float, box: Int, dark: Boolean): Picture {
+    private fun draw(shape: Glass.Shape, ramp: Glass.Ramp, sizeDp: Float, box: Int, dark: Boolean, finished: Boolean): Picture {
         val blurred = sizeDp >= Glass.Glow.BLUR_FROM
+        // (From 20 dp, its edge and depth reach past the face along the light: the sliver is wide enough for them.)
+        val lipped = finished && sizeDp >= Glass.Finish.MIN_SIZE
         val origin = (box * (if (blurred) PAD else SLIVER)).roundToInt()
         val side = box + 2 * origin
         val k = box / 100f
-        val shaped = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
-        android.graphics.Canvas(shaped).apply {
-            translate(origin.toFloat(), origin.toFloat())
-            scale(k, k)
-            val path = path(shape.d)
-            val width = if (sizeDp <= 16f) shape.smallWidth else shape.width
-            // Its region, opaque: a tube's round line; a fill, and its soft round stroke.
+        val path = path(shape.d)
+        val width = if (sizeDp <= 16f) shape.smallWidth else shape.width
+        /** The shape's region in [colour]: a tube's round line; a fill, and its soft round stroke. */
+        fun android.graphics.Canvas.region(colour: Int) {
             val region = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.BLACK
+                color = colour
                 strokeCap = android.graphics.Paint.Cap.ROUND
                 strokeJoin = android.graphics.Paint.Join.ROUND
             }
@@ -347,6 +348,13 @@ internal object GlassPictures {
                     drawPath(path, region)
                 }
             }
+        }
+        val shaped = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(shaped).apply {
+            translate(origin.toFloat(), origin.toFloat())
+            scale(k, k)
+            // Its region, opaque.
+            region(android.graphics.Color.BLACK)
             // Its paint's four layers, each drawn only where the region is (atop it).
             val s = ramp.on(dark)
             val all = RectF(-origin / k, -origin / k, (side - origin) / k, (side - origin) / k)
@@ -357,19 +365,41 @@ internal object GlassPictures {
             layer(RadialGradient(p.ACCENT_X, p.ACCENT_Y, p.ACCENT_R, argb(s.accent, p.ACCENT_OPACITY), argb(s.accent, 0f), Shader.TileMode.CLAMP))
             layer(RadialGradient(p.HIGHLIGHT_X, p.HIGHLIGHT_Y, p.HIGHLIGHT_R, p.HIGHLIGHT_STOPS.map { argb(s.highlight, it.second) }.toIntArray(), p.HIGHLIGHT_STOPS.map { it.first }.toFloatArray(), Shader.TileMode.CLAMP))
             layer(RadialGradient(p.SHADE_X, p.SHADE_Y, p.SHADE_R, argb(s.deep, p.shadeOpacity(dark)), argb(s.deep, 0f), Shader.TileMode.CLAMP))
+            // Its finish's sheen, the paint's fifth layer at every size: a band across it, square to the light.
+            if (finished) {
+                val f = Glass.Finish.of(ramp)
+                val sheen = f.sheenColor.on(dark)
+                val stops = Glass.Finish.SHEEN_STOPS
+                layer(LinearGradient(f.sheenFrom.first, f.sheenFrom.second, f.sheenTo.first, f.sheenTo.second, stops.map { argb(sheen, it.second * Glass.Finish.sheenOpacity(dark)) }.toIntArray(), stops.map { it.first }.toFloatArray(), Shader.TileMode.CLAMP))
+            }
         }
-        if (!blurred) return Picture(shaped.asImageBitmap().also { it.prepareToDraw() }, origin)
-        // From 40 dp, a blurred copy of it under it: at the page's opacity, moved down on a light page.
-        val pixels = IntArray(side * side)
-        shaped.getPixels(pixels, 0, side, 0, 0, side, side)
-        val soft = Bitmap.createBitmap(GlassBlur.gaussian(pixels, side, side, Glass.Glow.BLUR_RADIUS * k), side, side, Bitmap.Config.ARGB_8888)
+        if (!blurred && !lipped) return Picture(shaped.asImageBitmap().also { it.prepareToDraw() }, origin)
         val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
-        android.graphics.Canvas(out).apply {
-            drawBitmap(soft, 0f, Glass.Glow.blurDrop(dark) * k, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { alpha = (Glass.Glow.blurOpacity(dark) * 255).roundToInt() })
-            drawBitmap(shaped, 0f, 0f, null)
+        val canvas = android.graphics.Canvas(out)
+        var soft: Bitmap? = null
+        if (blurred) {
+            // From 40 dp, a blurred copy of the face (of it alone: its edge and depth are the glass's, not its glow's) under
+            // it: at the page's opacity, moved down on a light page.
+            val pixels = IntArray(side * side)
+            shaped.getPixels(pixels, 0, side, 0, 0, side, side)
+            soft = Bitmap.createBitmap(GlassBlur.gaussian(pixels, side, side, Glass.Glow.BLUR_RADIUS * k), side, side, Bitmap.Config.ARGB_8888)
+            canvas.drawBitmap(soft, 0f, Glass.Glow.blurDrop(dark) * k, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { alpha = (Glass.Glow.blurOpacity(dark) * 255).roundToInt() })
         }
+        if (lipped) {
+            // Its edge, then its depth, each the shape again moved along the light in its ramp's colour, behind the face.
+            val f = Glass.Finish.of(ramp)
+            for ((offset, colour, opacity) in listOf(Triple(f.edge, f.edgeColor, Glass.Finish.edgeOpacity(dark)), Triple(f.depth, f.depthColor, Glass.Finish.depthOpacity(dark)))) {
+                canvas.save()
+                canvas.translate(origin.toFloat(), origin.toFloat())
+                canvas.scale(k, k)
+                canvas.translate(offset.first, offset.second)
+                canvas.region(argb(colour.on(dark), opacity))
+                canvas.restore()
+            }
+        }
+        canvas.drawBitmap(shaped, 0f, 0f, null)
         shaped.recycle()
-        soft.recycle()
+        soft?.recycle()
         return Picture(out.asImageBitmap().also { it.prepareToDraw() }, origin)
     }
 

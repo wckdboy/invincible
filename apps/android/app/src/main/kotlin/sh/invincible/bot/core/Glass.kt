@@ -76,6 +76,47 @@ data class Glass(val color: Int, val shape: Int) {
         const val PERIOD = 3.6
     }
 
+    /**
+     * Its finish (core's GLASS_FINISH; the lead's word, 29 November 2026: "a richer finish on the existing faces: depth, a
+     * soft sheen, light from one direction"), from one light at the top left ([LIGHT], a unit vector in the box): a lit
+     * edge, the shape again [EDGE_ALONG] units toward the light in the ramp's highlight, and a depth, the shape again
+     * [DEPTH_ALONG] units away from it in the ramp's deep, both behind the face from [MIN_SIZE] dp; and a sheen, a band
+     * across the face square to the light in the ramp's highlight ([SHEEN_STOPS]: where, and its weight), laid over the
+     * paint's four layers at every size. Never your agent's pearl, which stays flat.
+     */
+    object Finish {
+        val LIGHT = -0.6 to -0.8
+        const val MIN_SIZE = 20f
+        const val EDGE_ALONG = 0.9
+        const val DEPTH_ALONG = 2.2
+        val SHEEN_STOPS = listOf(0.18f to 0f, 0.31f to 1f, 0.44f to 0f)
+        fun edgeOpacity(dark: Boolean): Float = if (dark) 0.75f else 0.85f
+        fun depthOpacity(dark: Boolean): Float = if (dark) 0.9f else 0.38f
+        fun sheenOpacity(dark: Boolean): Float = if (dark) 0.26f else 0.32f
+
+        /** A ramp's finish as it is drawn (core's glassFinish): where its edge and depth sit in the box (to a hundredth,
+         * as core rounds them), their colours, and the sheen's line across the box from the light's side. */
+        data class Of(val edge: Pair<Float, Float>, val edgeColor: AgentMark.Paired, val depth: Pair<Float, Float>, val depthColor: AgentMark.Paired, val sheenFrom: Pair<Float, Float>, val sheenTo: Pair<Float, Float>, val sheenColor: AgentMark.Paired)
+
+        /** JavaScript's toFixed(2), back to a number: the nearest hundredth, a half away from zero. */
+        private fun hundredth(x: Double): Float = java.math.BigDecimal(x).setScale(2, java.math.RoundingMode.HALF_UP).toFloat()
+
+        private fun along(k: Double) = hundredth(LIGHT.first * k) to hundredth(LIGHT.second * k)
+
+        fun of(ramp: Ramp): Of {
+            val toLight = along(50.0)
+            return Of(
+                edge = along(EDGE_ALONG),
+                edgeColor = AgentMark.Paired(ramp.light.highlight, ramp.dark.highlight),
+                depth = along(-DEPTH_ALONG),
+                depthColor = AgentMark.Paired(ramp.light.deep, ramp.dark.deep),
+                sheenFrom = (50 + toLight.first) to (50 + toLight.second),
+                sheenTo = (50 - toLight.first) to (50 - toLight.second),
+                sheenColor = AgentMark.Paired(ramp.light.highlight, ramp.dark.highlight),
+            )
+        }
+    }
+
     /** The dot (core's GLASS_DOT): its colours (idle a ring in its colour), and its size by the avatar's: diameter, how far
      * past the box's bottom-right corner it sits, and the ring cut out round it. */
     object Dot {

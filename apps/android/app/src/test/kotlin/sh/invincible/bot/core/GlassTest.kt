@@ -67,6 +67,46 @@ class GlassTest {
         assertEquals(ramp(g["pearl"]), Glass.PEARL)
     }
 
+    // The finish (the vectors' glass.finish): core's constants, then each ramp's, in the palette's order.
+    @Test fun itsFinishIsCoresForEveryRamp() {
+        val f = g["finish"]
+        val F = Glass.Finish
+        fun pair(j: Json?) = floats(j).let { (x, y) -> x to y }
+        fun paired(j: Json?) = AgentMark.Paired(j["light"].string!!, j["dark"].string!!)
+        fun opacity(j: Json?, of: (Boolean) -> Float) {
+            assertEquals(j["light"].double!!.toFloat(), of(false), 0f)
+            assertEquals(j["dark"].double!!.toFloat(), of(true), 0f)
+        }
+        assertEquals(f["light"].list.map { it.double!! }, listOf(F.LIGHT.first, F.LIGHT.second))
+        assertEquals(f["minSize"].double!!.toFloat(), F.MIN_SIZE, 0f)
+        assertEquals(f["edge"]["along"].double!!, F.EDGE_ALONG, 0.0)
+        assertEquals("highlight", f["edge"]["color"].string)
+        opacity(f["edge"]["opacity"], F::edgeOpacity)
+        assertEquals(f["depth"]["along"].double!!, F.DEPTH_ALONG, 0.0)
+        assertEquals("deep", f["depth"]["color"].string)
+        opacity(f["depth"]["opacity"], F::depthOpacity)
+        assertEquals("highlight", f["sheen"]["color"].string)
+        assertEquals(f["sheen"]["stops"].list.map(::pair), F.SHEEN_STOPS)
+        opacity(f["sheen"]["opacity"], F::sheenOpacity)
+        val ramps = f["ramps"].list
+        assertEquals(Glass.RAMPS.size, ramps.size)
+        for ((ramp, want) in Glass.RAMPS.zip(ramps)) {
+            assertEquals(want["id"].string, ramp.id)
+            val got = F.of(ramp)
+            assertEquals(ramp.id, pair(want["edge"]["offset"]), got.edge)
+            assertEquals(ramp.id, paired(want["edge"]["color"]), got.edgeColor)
+            assertEquals(ramp.id, pair(want["depth"]["offset"]), got.depth)
+            assertEquals(ramp.id, paired(want["depth"]["color"]), got.depthColor)
+            assertEquals(ramp.id, pair(want["sheen"]["from"]), got.sheenFrom)
+            assertEquals(ramp.id, pair(want["sheen"]["to"]), got.sheenTo)
+            assertEquals(ramp.id, paired(want["sheen"]["color"]), got.sheenColor)
+            assertEquals(ramp.id, want["sheen"]["stops"].list.map(::pair), F.SHEEN_STOPS)
+            opacity(want["edge"]["opacity"], F::edgeOpacity)
+            opacity(want["depth"]["opacity"], F::depthOpacity)
+            opacity(want["sheen"]["opacity"], F::sheenOpacity)
+        }
+    }
+
     @Test fun itsPaintItsGlowAndItsDotAreCores() {
         val paint = g["paint"]
         assertEquals(listOf(0f, 0f), floats(paint["blend"]["from"]))
