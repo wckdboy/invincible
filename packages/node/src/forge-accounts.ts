@@ -1,4 +1,5 @@
 import { type ForgeKind, ForgeLogin, type ForgeRepositoryView, ForgeScope, parseRemote } from "@invincible/core";
+import { bytesWithin } from "./bounded.ts";
 
 /*
  * Your accounts on the forges, from the node's side (the projects page of 28 November 2026, approved): the few calls it
@@ -45,10 +46,15 @@ async function asked(fetchFn: typeof fetch, kind: ForgeKind, url: string, token:
   } catch (error) {
     throw new ForgeError(502, `${FORGE_NAMES[kind]} couldn't be reached (${(error as Error)?.name === "TimeoutError" ? "it didn't answer in time" : "no answer"})`);
   }
-  const length = Number(response.headers.get("content-length") ?? 0);
-  if (length > MAX_ANSWER) throw new ForgeError(502, `${FORGE_NAMES[kind]} answered more than this node reads`);
-  const text = await response.text();
-  if (text.length > MAX_ANSWER) throw new ForgeError(502, `${FORGE_NAMES[kind]} answered more than this node reads`);
+  // (Read as it comes, cut the byte it passes the bound: never read whole first. Its timeout holds over the read too.)
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await bytesWithin(response.body, response.headers.get("content-length"), MAX_ANSWER);
+  } catch (error) {
+    throw new ForgeError(502, `${FORGE_NAMES[kind]} ${(error as Error)?.name === "TimeoutError" ? "didn't finish its answer in time" : "broke off its answer"}`);
+  }
+  if (!bytes) throw new ForgeError(502, `${FORGE_NAMES[kind]} answered more than this node reads`);
+  const text = new TextDecoder().decode(bytes);
   let body: unknown = null;
   try {
     body = JSON.parse(text);

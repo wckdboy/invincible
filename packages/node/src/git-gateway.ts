@@ -2,6 +2,7 @@ import type { AccountFacts } from "@invincible/core";
 import { authFor, type GatewayTokens, installedConnector } from "@invincible/models";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
+import { bytesWithin } from "./bounded.ts";
 
 /*
  * The git read gateway: how a sandbox clones a private repository without ever
@@ -41,34 +42,8 @@ export const gitScope = (connector: string, owner: string, repo: string) => `git
  */
 export const UPLOAD_PACK_BODY_MAX = 4 * 1024 * 1024;
 
-/**
- * A request's body, read as it comes up to `max` bytes, whether its length was said or it comes in chunks; null past it
- * (what's past it is never read, and nothing of it goes on).
- */
-export async function bodyWithin(req: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
-  if (Number(req.headers.get("content-length") ?? 0) > max) return null;
-  if (!req.body) return new Uint8Array();
-  const reader = req.body.getReader();
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    parts.push(value);
-  }
-  const body = new Uint8Array(size);
-  let at = 0;
-  for (const part of parts) {
-    body.set(part, at);
-    at += part.byteLength;
-  }
-  return body;
-}
+/** A request's body, read as it comes up to `max` bytes, whether its length was said or it comes in chunks; null past it. */
+export const bodyWithin = (req: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null> => bytesWithin(req.body, req.headers.get("content-length"), max);
 
 /** A token's one repository through one account of yours. */
 export const accountGitScope = (account: string, owner: string, repo: string) => `git:@${account}:${owner}:${repo}`;

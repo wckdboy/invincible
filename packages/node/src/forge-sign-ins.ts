@@ -1,4 +1,5 @@
 import { type AccountFacts, type AccountSignInView, randomId } from "@invincible/core";
+import { bytesWithin } from "./bounded.ts";
 import { ForgeError, GITHUB_WEB } from "./forge-accounts.ts";
 
 /*
@@ -38,8 +39,15 @@ async function posted(fetchFn: typeof fetch, url: string, fields: Record<string,
   } catch {
     throw new ForgeError(502, "GitHub's sign-in couldn't be reached");
   }
-  const text = await response.text();
-  if (text.length > 64 * 1024) throw new ForgeError(502, "GitHub's sign-in answered more than this node reads");
+  // (Read as it comes, cut the byte it passes 64 KiB: never read whole first. Its timeout holds over the read too.)
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await bytesWithin(response.body, response.headers.get("content-length"), 64 * 1024);
+  } catch (error) {
+    throw new ForgeError(502, `GitHub's sign-in ${(error as Error)?.name === "TimeoutError" ? "didn't finish its answer in time" : "broke off its answer"}`);
+  }
+  if (!bytes) throw new ForgeError(502, "GitHub's sign-in answered more than this node reads");
+  const text = new TextDecoder().decode(bytes);
   try {
     const body = JSON.parse(text) as unknown;
     return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
