@@ -787,9 +787,12 @@ try {
       // Your agent, asked in a chat with its tools to give two tasks to the agents: it gives them (team_give), one that
       // ends verified and one that stays at work, then says who has them (the chat's card of what it gave, lib/given.ts).
       const offered = (name: string) => (body.tools ?? []).some((tool) => (tool as { function?: { name?: string } }).function?.name === name);
-      if (JSON.stringify(turns[0] ?? "").includes("DELEGATE_TWO") && offered("team_give")) {
+      // (Only as it answers that ask: when a task it gave ends, it writes first in the same chat, and gives nothing more.)
+      const last = turns.at(-1);
+      const asked = [...turns].reverse().find((message) => message.role === "user");
+      if (JSON.stringify(asked ?? "").includes("DELEGATE_TWO") && (last?.role === "user" || last?.role === "tool") && offered("team_give")) {
         const said = (data: unknown) => new Response(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
-        if (turns.some((message) => message.role === "tool")) return said({ choices: [{ delta: { content: "Two of the agents have it: one restores the workspace, the other checks the missing-file case. I'll say when each is proven." } }] });
+        if (last?.role === "tool") return said({ choices: [{ delta: { content: "Two of the agents have it: one restores the workspace, the other checks the missing-file case. I'll say when each is proven." } }] });
         const give = (index: number, title: string, goal: string) => ({ index, id: `call_give_${index}`, function: { name: "team_give", arguments: JSON.stringify({ title, goal, gates: ["test -f result.txt # gate-given"] }) } });
         return said({ choices: [{ delta: { tool_calls: [give(0, "Restore the last workspace", "TASK_KEEP: reopen the last workspace at startup, with a regression test."), give(1, "Check the missing-file case", "TASK_GIVE: replay the missing-file case and check the fallback.")] } }] });
       }
