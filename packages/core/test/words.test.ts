@@ -92,6 +92,8 @@ describe("which events are your words", () => {
       "project.defined": "brain:write",
       "account.set": "vault:write",
       "account.removed": "vault:write",
+      "sso.set": "fleet:admin",
+      "sso.removed": "fleet:admin",
     });
     expect(isWord({ kind: "rule.set", body: {} })).toBe(true);
     // A decision is yours only when it says so: your agent's own is its own word, not yours.

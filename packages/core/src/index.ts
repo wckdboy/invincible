@@ -22,6 +22,7 @@ export * from "./skills.ts";
 export * from "./skills-input.ts";
 export * from "./bytes.ts";
 export * from "./canonical.ts";
+export * from "./connect.ts";
 export * from "./connectors.ts";
 export * from "./mcp-library.ts";
 export * from "./crypto.ts";

@@ -1,0 +1,692 @@
+import { z } from "zod";
+import { b64u, fromB64u } from "./bytes.ts";
+import { canonical, type Json } from "./canonical.ts";
+import { sha256B64u, verifyP256 } from "./crypto.ts";
+import { domain, isClientId } from "./identity.ts";
+import { decodeInvite, DeviceName } from "./pairing.ts";
+import { NODE_CHALLENGE } from "./request-auth.ts";
+import { CLIENT_DEFAULT_SCOPES, Scope } from "./scopes.ts";
+
+/*
+ * Easy Connect: SSO enrollment & unified link/QR contracts.
+ *
+ * SSO is an enrollment gateway, never a session system: every client generates a hardware-backed /
+ * non-extractable ECDSA P-256 device keypair before connecting, binds every SSO transaction end-to-end
+ * with proof-of-possession signatures (`invincible-sso-start/v1` and `invincible-sso-finish/v1`) and
+ * strict Ed25519 NodeProof pinning, and enrolls exclusively as `kind: "client"` (never `gateway:mint`).
+ */
+
+export const SSO_PROVIDERS = ["google", "cloudflare", "github"] as const;
+export const SsoProvider = z.enum(SSO_PROVIDERS);
+export type SsoProvider = z.infer<typeof SsoProvider>;
+
+export const SSO_TX_TTL_MS = 5 * 60_000; // 5 min overall transaction TTL
+export const SSO_TICKET_TTL_MS = 90_000; // 90 s completion window after IdP callback
+export const SSO_JWT_SKEW_SEC = 60; // +/- 60 s JWT exp/nbf/iat tolerance
+export const SSO_MAX_PENDING = 64; // max simultaneous in-memory pending flows
+export const SSO_START_DOMAIN = "invincible-sso-start/v1";
+export const SSO_FINISH_DOMAIN = "invincible-sso-finish/v1";
+
+/** Loopback / emulator hostnames where plain http:// is allowed for local testing. */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]", "10.0.2.2"]);
+
+export const ClientDeviceId = z
+  .string()
+  .refine((id) => {
+    if (!isClientId(id)) return false;
+    try {
+      const pub = fromB64u(id.slice(2));
+      return pub.length === 65 && b64u(pub) === id.slice(2);
+    } catch {
+      return false;
+    }
+  }, "must be a P-256 client device id (c_…)");
+
+export const B64u32 = z.string().regex(/^[A-Za-z0-9_-]{43}$/); // 32 bytes base64url (SHA-256 / 32B secret)
+export const TxId = z.string().regex(/^[A-Za-z0-9_-]{32}$/); // 24 bytes base64url
+export const P256Sig = z.string().regex(/^[A-Za-z0-9_-]{86}$/); // 64-byte raw r||s base64url
+export const NodeChallenge = z.string().regex(NODE_CHALLENGE);
+export const ReturnTarget = z.enum(["web", "native", "cli-loopback", "code"]);
+export type ReturnTarget = z.infer<typeof ReturnTarget>;
+
+export const Email = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3)
+  .max(254)
+  .regex(/^[^\s@]{1,64}@[^\s@]{1,189}$/, "must be an email address");
+
+/** Strict origin check without path/query/hash/userinfo/backslash parser differentials. */
+function parseStrictOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 256) return null;
+  if (/[\p{Cc}\s\\@?#]/u.test(trimmed)) return null;
+  const match = trimmed.match(/^(https?):\/\/([^/?#\\]+)\/?$/i);
+  if (!match) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.username || u.password || u.search || u.hash || (u.pathname !== "/" && u.pathname !== "")) return null;
+    if (!u.hostname) return null;
+    const loopback = LOOPBACK_HOSTS.has(u.hostname.toLowerCase());
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Strict HTTPS origin (plain http allowed only for loopback/emulator local testing). */
+export const PublicOrigin = z
+  .string()
+  .trim()
+  .max(256)
+  .refine((raw) => parseStrictOrigin(raw) !== null, "must be an https:// origin (no path, query, fragment or credentials)")
+  .transform((raw) => parseStrictOrigin(raw)!);
+
+/** Client scopes permitted for SSO enrollment: never includes gateway:mint. */
+export type SsoScope = Exclude<Scope, "gateway:mint">;
+export const SsoScope = Scope.refine((s): s is SsoScope => s !== "gateway:mint", "SSO cannot grant gateway:mint");
+export const SSO_DEFAULT_SCOPES: readonly SsoScope[] = CLIENT_DEFAULT_SCOPES.filter((s): s is SsoScope => s !== "gateway:mint");
+export const SsoScopes = z
+  .array(SsoScope)
+  .min(1)
+  .max(16)
+  .refine((list) => new Set(list).size === list.length, "each scope once")
+  .default(() => [...SSO_DEFAULT_SCOPES]);
+
+// ---- Unauthenticated handshake schemas ------------------------------------
+
+const SsoStartBase = z.strictObject({
+  provider: SsoProvider,
+  device: ClientDeviceId,
+  name: DeviceName,
+  returnTo: ReturnTarget,
+  loopbackPort: z.number().int().min(1024).max(65535).optional(),
+  clientCommitment: B64u32, // sha256B64u(clientVerifier)
+  challenge: NodeChallenge,
+  ts: z.number().int().nonnegative(),
+});
+
+const loopbackPortRule = (v: { returnTo: ReturnTarget; loopbackPort?: number }): boolean =>
+  (v.returnTo === "cli-loopback") === (v.loopbackPort !== undefined);
+
+export const SsoStartFields = SsoStartBase.refine(loopbackPortRule, {
+  message: "loopbackPort is required iff returnTo is cli-loopback",
+});
+export type SsoStartFields = z.infer<typeof SsoStartFields>;
+
+export const SsoStartInput = SsoStartBase.extend({ sig: P256Sig }).refine(loopbackPortRule, {
+  message: "loopbackPort is required iff returnTo is cli-loopback",
+});
+export type SsoStartInput = z.infer<typeof SsoStartInput>;
+
+export const SsoFinishInput = z.strictObject({
+  tx: TxId,
+  ticket: B64u32,
+  device: ClientDeviceId,
+  clientVerifier: B64u32,
+  challenge: NodeChallenge,
+  ts: z.number().int().nonnegative(),
+  sig: P256Sig,
+});
+export type SsoFinishInput = z.infer<typeof SsoFinishInput>;
+
+export const CloudflareVerifyInput = z.strictObject({ tx: TxId });
+export type CloudflareVerifyInput = z.infer<typeof CloudflareVerifyInput>;
+
+export const SsoCallbackErrorCode = z.enum([
+  "access_denied",
+  "expired",
+  "provider_error",
+  "not_configured",
+  "invalid_state",
+]);
+export type SsoCallbackErrorCode = z.infer<typeof SsoCallbackErrorCode>;
+
+// ---- Pure signing & verification helpers ----------------------------------
+
+export const ssoStartSigningInput = (fields: SsoStartFields): Uint8Array<ArrayBuffer> => {
+  const clean: Record<string, Json> = {
+    provider: fields.provider,
+    device: fields.device,
+    name: fields.name,
+    returnTo: fields.returnTo,
+    ...(fields.loopbackPort !== undefined ? { loopbackPort: fields.loopbackPort } : {}),
+    clientCommitment: fields.clientCommitment,
+    challenge: fields.challenge,
+    ts: fields.ts,
+  };
+  return domain(SSO_START_DOMAIN, canonical(clean));
+};
+
+export interface SsoFinishSigningArgs {
+  tx: string;
+  ticketHash: string; // sha256B64u(ticket)
+  device: string;
+  node: string; // pinned n_… from start
+  challenge: string;
+  ts: number;
+}
+
+export const ssoFinishSigningInput = (args: SsoFinishSigningArgs): Uint8Array<ArrayBuffer> =>
+  domain(
+    SSO_FINISH_DOMAIN,
+    canonical({
+      tx: args.tx,
+      ticketHash: args.ticketHash,
+      device: args.device,
+      node: args.node,
+      challenge: args.challenge,
+      ts: args.ts,
+    }),
+  );
+
+function verifyClientP256(device: string, sig: string, message: Uint8Array<ArrayBuffer>): boolean {
+  if (!isClientId(device) || !P256Sig.safeParse(sig).success) return false;
+  try {
+    const pub = fromB64u(device.slice(2));
+    const sigBytes = fromB64u(sig);
+    if (pub.length !== 65 || b64u(pub) !== device.slice(2)) return false;
+    if (sigBytes.length !== 64 || b64u(sigBytes) !== sig) return false;
+    return verifyP256(sigBytes, message, pub);
+  } catch {
+    return false;
+  }
+}
+
+export function verifySsoStartSignature(input: SsoStartInput): boolean {
+  const { sig, ...fields } = input;
+  return verifyClientP256(input.device, sig, ssoStartSigningInput(fields));
+}
+
+export function verifySsoFinishSignature(input: SsoFinishInput, node: string): boolean {
+  const ticketHash = sha256B64u(input.ticket);
+  return verifyClientP256(
+    input.device,
+    input.sig,
+    ssoFinishSigningInput({
+      tx: input.tx,
+      ticketHash,
+      device: input.device,
+      node,
+      challenge: input.challenge,
+      ts: input.ts,
+    }),
+  );
+}
+
+// ---- Owner configuration schemas & Vault policy digest --------------------
+
+export const GoogleAllowEntry = z.strictObject({
+  email: Email,
+  /** Optional immutable Google OIDC `sub` claim (digits); pins against Workspace email reassignment. */
+  sub: z.string().regex(/^[0-9]{1,64}$/).optional(),
+});
+export type GoogleAllowEntry = z.infer<typeof GoogleAllowEntry>;
+
+export const CloudflareTeamDomain = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "Cloudflare team slug only (without .cloudflareaccess.com)");
+
+export const CloudflareAudTag = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9_-]{32,128}$/, "Cloudflare Access Application Audience (AUD) tag");
+
+export const GithubUsername = z.string().trim().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/);
+
+export const GithubAllowEntry = z.strictObject({
+  /** Immutable numeric GitHub user ID; ONLY this is checked at login time. */
+  id: z.number().int().positive().safe(),
+  /** Cosmetic label captured at setup time (never trusted for authorization). */
+  label: GithubUsername.optional(),
+});
+export type GithubAllowEntry = z.infer<typeof GithubAllowEntry>;
+
+export const SsoSetInput = z.discriminatedUnion("provider", [
+  z.strictObject({
+    provider: z.literal("google"),
+    enabled: z.boolean().default(true),
+    clientId: z.string().trim().min(10).max(256).regex(/^\S+$/),
+    /** Omit on update to keep existing sealed secret; required on initial setup. */
+    clientSecret: z.string().min(8).max(256).regex(/^\S+$/).optional(),
+    allowed: z
+      .array(GoogleAllowEntry)
+      .min(1)
+      .max(16)
+      .refine((list) => new Set(list.map((e) => e.email)).size === list.length, "each email once"),
+    scopes: SsoScopes.optional(),
+  }),
+  z.strictObject({
+    provider: z.literal("cloudflare"),
+    enabled: z.boolean().default(true),
+    teamDomain: CloudflareTeamDomain,
+    /** 1..8 AUD tags (one for wildcard Access app, or one per node Access app). */
+    aud: z
+      .array(CloudflareAudTag)
+      .min(1)
+      .max(8)
+      .refine((list) => new Set(list).size === list.length, "each AUD tag once"),
+    allowedEmails: z
+      .array(Email)
+      .min(1)
+      .max(16)
+      .refine((list) => new Set(list).size === list.length, "each email once"),
+    scopes: SsoScopes.optional(),
+  }),
+  z.strictObject({
+    provider: z.literal("github"),
+    enabled: z.boolean().default(true),
+    clientId: z.string().trim().min(10).max(256).regex(/^\S+$/),
+    clientSecret: z.string().min(8).max(256).regex(/^\S+$/).optional(),
+    allowed: z
+      .array(GithubAllowEntry)
+      .min(1)
+      .max(16)
+      .refine((list) => new Set(list.map((e) => e.id)).size === list.length, "each GitHub user ID once"),
+    scopes: SsoScopes.optional(),
+  }),
+]);
+export type SsoSetInput = z.infer<typeof SsoSetInput>;
+
+/** Reserved vault secret name for an SSO provider. */
+export const SSO_SECRET_NAME = /^connect:sso:(google|cloudflare|github)$/;
+export const ssoSecretName = (provider: SsoProvider): `connect:sso:${SsoProvider}` => `connect:sso:${provider}`;
+
+/** Origin pin for the vault entry (`SecretMeta.origin`). */
+export function ssoSecretOrigin(policy: SsoVaultPolicy): string {
+  switch (policy.provider) {
+    case "google":
+      return "https://oauth2.googleapis.com";
+    case "github":
+      return "https://github.com";
+    case "cloudflare":
+      return `https://${policy.teamDomain}.cloudflareaccess.com`;
+  }
+}
+
+export const SsoVaultPolicy = z.discriminatedUnion("provider", [
+  z.strictObject({
+    v: z.literal(1),
+    provider: z.literal("google"),
+    clientId: z.string().min(10).max(256).regex(/^\S+$/),
+    allowed: z.array(GoogleAllowEntry).min(1).max(16),
+  }),
+  z.strictObject({
+    v: z.literal(1),
+    provider: z.literal("cloudflare"),
+    teamDomain: CloudflareTeamDomain,
+    aud: z.array(CloudflareAudTag).min(1).max(8),
+    allowedEmails: z.array(Email).min(1).max(16),
+  }),
+  z.strictObject({
+    v: z.literal(1),
+    provider: z.literal("github"),
+    clientId: z.string().min(10).max(256).regex(/^\S+$/),
+    allowed: z.array(GithubAllowEntry).min(1).max(16),
+  }),
+]);
+export type SsoVaultPolicy = z.infer<typeof SsoVaultPolicy>;
+
+export interface SsoVaultRecord {
+  policy: SsoVaultPolicy;
+  clientSecret?: string;
+}
+
+/** Build the normalized policy object committed to by `sso.set.policyDigest`. */
+export function ssoPolicyFromInput(input: SsoSetInput): SsoVaultPolicy {
+  switch (input.provider) {
+    case "google":
+      return {
+        v: 1,
+        provider: "google",
+        clientId: input.clientId,
+        allowed: input.allowed.map((e) => (e.sub !== undefined ? { email: e.email, sub: e.sub } : { email: e.email })),
+      };
+    case "cloudflare":
+      return {
+        v: 1,
+        provider: "cloudflare",
+        teamDomain: input.teamDomain,
+        aud: [...input.aud],
+        allowedEmails: [...input.allowedEmails],
+      };
+    case "github":
+      return {
+        v: 1,
+        provider: "github",
+        clientId: input.clientId,
+        allowed: input.allowed.map((e) => (e.label !== undefined ? { id: e.id, label: e.label } : { id: e.id })),
+      };
+  }
+}
+
+/** SHA-256 base64url of canonical(policy), excluding any clientSecret. */
+export const ssoPolicyDigest = (policy: SsoVaultPolicy): string => sha256B64u(canonical(policy as Json));
+
+/**
+ * Serialize for the vault: trailing `v: 1` ensures the vault's 4-char plaintext `hint`
+ * (`…value.slice(-4)`) never leaks any character of `clientSecret`, emails, or domains.
+ */
+export function serializeSsoVaultRecord(record: SsoVaultRecord): string {
+  return JSON.stringify({
+    policy: record.policy,
+    ...(record.clientSecret !== undefined ? { clientSecret: record.clientSecret } : {}),
+    v: 1,
+  });
+}
+
+const SsoVaultRecordSchema = z.strictObject({
+  policy: SsoVaultPolicy,
+  clientSecret: z.string().min(8).max(256).regex(/^\S+$/).optional(),
+  v: z.literal(1),
+});
+
+export function parseSsoVaultRecord(text: string): SsoVaultRecord | null {
+  try {
+    const parsed = SsoVaultRecordSchema.safeParse(JSON.parse(text));
+    if (!parsed.success) return null;
+    const { policy, clientSecret } = parsed.data;
+    return clientSecret !== undefined ? { policy, clientSecret } : { policy };
+  } catch {
+    return null;
+  }
+}
+
+// ---- Unified Link / QR parser (shared via core-vectors.json) --------------
+
+export type ParsedConnectLink =
+  | { kind: "invite"; invite: string; origin: string | null }
+  | { kind: "connect"; origin: string; provider?: SsoProvider }
+  | { kind: "sso-callback"; tx: string; ticket?: string; error?: SsoCallbackErrorCode };
+
+const BARE_INVITE = /^gi1\.[A-Za-z0-9_-]+$/;
+
+function parseBareInvite(token: string, origin: string | null): ParsedConnectLink | null {
+  if (!BARE_INVITE.test(token)) return null;
+  try {
+    decodeInvite(token);
+  } catch {
+    return null;
+  }
+  return { kind: "invite", invite: token, origin };
+}
+
+function singleParam(params: URLSearchParams | null, key: string): string | null | undefined {
+  if (!params) return null;
+  const all = params.getAll(key);
+  if (all.length === 0) return null;
+  if (all.length > 1) return undefined; // duplicate parameter rejected
+  return all[0]!;
+}
+
+function parseHttpConnectLink(raw: string): ParsedConnectLink | null {
+  const match = raw.match(/^(https?):\/\/([^/?#\\]+)(\/?)(?:(\?[^#]*))?(?:(#.*))?$/i);
+  if (!match) return null;
+  const [, scheme, authority, , queryPart, hashPart] = match;
+  const origin = parseStrictOrigin(`${scheme}://${authority}`);
+  if (!origin) return null;
+
+  const query = queryPart ? new URLSearchParams(queryPart.slice(1)) : null;
+  const hashRaw = hashPart ? hashPart.slice(1) : null;
+
+  // Fragment or query carrying `pair=gi1.<...>`
+  if (hashRaw !== null) {
+    if (hashRaw === "connect") {
+      if (query && [...query.keys()].length > 0) return null;
+      return { kind: "connect", origin };
+    }
+    const hashParams = new URLSearchParams(hashRaw);
+    const pairFromHash = singleParam(hashParams, "pair");
+    if (pairFromHash === undefined) return null;
+    if (pairFromHash !== null) {
+      if (query && [...query.keys()].length > 0) return null;
+      return parseBareInvite(pairFromHash, origin);
+    }
+    if (hashRaw.startsWith("connect&")) {
+      if (query && [...query.keys()].length > 0) return null;
+      const providerRaw = singleParam(hashParams, "provider");
+      if (providerRaw === undefined) return null;
+      if (providerRaw !== null) {
+        const prov = SsoProvider.safeParse(providerRaw);
+        if (!prov.success) return null;
+        return { kind: "connect", origin, provider: prov.data };
+      }
+    }
+    return null;
+  }
+
+  if (query !== null) {
+    const keys = [...query.keys()];
+    if (keys.length === 1 && keys[0] === "pair") {
+      const pairFromQuery = singleParam(query, "pair");
+      return pairFromQuery ? parseBareInvite(pairFromQuery, origin) : null;
+    }
+    return null;
+  }
+
+  return { kind: "connect", origin };
+}
+
+/**
+ * Pure, deterministic parser for Invincible invite links, Quick Connect links, and native SSO callbacks.
+ * Rejects non-loopback HTTP, userinfo (`user:pass@`), non-root paths, open redirects, and unknown schemes.
+ */
+export function parseConnectLink(raw: string): ParsedConnectLink | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 4096 || /[\p{Cc}]/u.test(trimmed)) return null;
+
+  // 1. Bare invite token (`gi1.…`)
+  if (trimmed.startsWith("gi1.")) return parseBareInvite(trimmed, null);
+
+  // 2. Custom `invincible:` scheme
+  if (/^invincible:/i.test(trimmed)) {
+    const rest = trimmed.slice("invincible:".length);
+
+    // 2a. Legacy carried invite URL: `invincible:https://<origin>/#pair=gi1.…`
+    if (/^https?:\/\//i.test(rest)) {
+      const parsed = parseHttpConnectLink(rest);
+      return parsed?.kind === "invite" ? parsed : null;
+    }
+
+    // 2b. Legacy bare invite: `invincible:gi1.…`
+    if (rest.startsWith("gi1.")) return parseBareInvite(rest, null);
+
+    // 2c. Standard `invincible://<host>[/][?query][#fragment]`
+    if (!rest.startsWith("//")) return null;
+    const match = rest.slice(2).match(/^([^/?#\\]+)(\/?)(?:(\?[^#]*))?(?:(#.*))?$/);
+    if (!match) return null;
+    const [, authority, , queryPart, hashPart] = match;
+    if (!authority || authority.includes("@") || authority.includes(":")) return null;
+    const host = authority.toLowerCase();
+    const query = queryPart ? new URLSearchParams(queryPart.slice(1)) : null;
+    const frag = hashPart ? new URLSearchParams(hashPart.slice(1)) : null;
+
+    if (host === "sso-callback") {
+      const params = query && [...query.keys()].length > 0 ? query : frag;
+      if (!params) return null;
+      const tx = singleParam(params, "tx");
+      const ticket = singleParam(params, "ticket");
+      const error = singleParam(params, "error");
+      if (!tx || ticket === undefined || error === undefined || !TxId.safeParse(tx).success) return null;
+      if ((ticket !== null) === (error !== null)) return null;
+      if (ticket !== null) {
+        if (!B64u32.safeParse(ticket).success) return null;
+        return { kind: "sso-callback", tx, ticket };
+      }
+      const errParsed = SsoCallbackErrorCode.safeParse(error);
+      if (!errParsed.success) return null;
+      return { kind: "sso-callback", tx, error: errParsed.data };
+    }
+
+    if (host === "connect") {
+      const params = query && [...query.keys()].length > 0 ? query : frag;
+      if (!params) return null;
+      const originRaw = singleParam(params, "origin");
+      if (!originRaw) return null;
+      const origin = parseStrictOrigin(originRaw);
+      if (!origin) return null;
+      const providerRaw = singleParam(params, "provider");
+      if (providerRaw === undefined) return null;
+      if (providerRaw !== null) {
+        const prov = SsoProvider.safeParse(providerRaw);
+        if (!prov.success) return null;
+        return { kind: "connect", origin, provider: prov.data };
+      }
+      return { kind: "connect", origin };
+    }
+
+    if (host === "pair") {
+      const qInvite = singleParam(query, "invite");
+      const qPair = singleParam(query, "pair");
+      const fPair = singleParam(frag, "pair");
+      const fInvite = singleParam(frag, "invite");
+      if (qInvite === undefined || qPair === undefined || fPair === undefined || fInvite === undefined) return null;
+      const inviteToken = qInvite ?? qPair ?? fPair ?? fInvite;
+      if (!inviteToken) return null;
+      const qOrigin = singleParam(query, "origin");
+      const fOrigin = singleParam(frag, "origin");
+      if (qOrigin === undefined || fOrigin === undefined) return null;
+      const originRaw = qOrigin ?? fOrigin;
+      let origin: string | null = null;
+      if (originRaw !== null) {
+        origin = parseStrictOrigin(originRaw);
+        if (!origin) return null;
+      }
+      return parseBareInvite(inviteToken, origin);
+    }
+
+    return null;
+  }
+
+  // 3. Web origin or invite URL (`https://…` or loopback `http://…`)
+  if (/^https?:\/\//i.test(trimmed)) return parseHttpConnectLink(trimmed);
+
+  return null;
+}
+
+/** Build an origin-only Quick Connect deep link (zero secret). */
+export function buildConnectUrl(origin: string, provider?: SsoProvider): string {
+  const normalized = PublicOrigin.parse(origin);
+  return `invincible://connect?origin=${encodeURIComponent(normalized)}${provider ? `&provider=${provider}` : ""}`;
+}
+
+/** Canonical Cloudflare Access bypass paths for Topology 1 (Path-Split). */
+export const CLOUDFLARE_ACCESS_PATH = "/connect/sso/cloudflare/*";
+export const CLOUDFLARE_BYPASS_PATHS = [
+  "/api/*",
+  "/link/pair/*",
+  "/connect/methods",
+  "/connect/sso/start",
+  "/connect/sso/finish",
+  "/connect/sso/callback/*",
+] as const;
+
+// ---- HTTP response shapes -------------------------------------------------
+
+export interface ConnectMethodsResponse {
+  v: 1;
+  pair: true;
+  google: boolean;
+  cloudflare: boolean;
+  github: boolean;
+  cloudflareHint: boolean;
+}
+
+export interface SsoStartResponse {
+  tx: string;
+  authorizeUrl: string;
+  expiresAt: number;
+  node: string;
+  proof: string;
+}
+
+export interface SsoFinishResponse {
+  enrolled: true;
+  device: string;
+  name: string;
+  scopes: Scope[];
+  fleet: string;
+  fleetName: string | null;
+  node: string;
+  nodeName: string;
+  primaryName: string;
+  proof: string;
+}
+
+export interface GoogleAllowView {
+  email: string;
+  sub: string | null;
+  /** Last Google OIDC `sub` observed on this node (local.db only, never replicated). */
+  observedSub: string | null;
+}
+
+export interface GithubAllowView {
+  id: number;
+  label: string | null;
+}
+
+export interface SsoGoogleConfigView {
+  provider: "google";
+  configured: boolean;
+  enabled: boolean;
+  healthy: boolean;
+  issue: string | null;
+  clientId: string | null;
+  hasSecret: boolean;
+  allowed: GoogleAllowView[];
+  scopes: Scope[];
+  callbackUrl: string | null;
+}
+
+export interface SsoCloudflareConfigView {
+  provider: "cloudflare";
+  configured: boolean;
+  enabled: boolean;
+  healthy: boolean;
+  issue: string | null;
+  teamDomain: string | null;
+  aud: string[];
+  allowedEmails: string[];
+  scopes: Scope[];
+  callbackUrl: string | null;
+  accessPath: string;
+  bypassPaths: readonly string[];
+}
+
+export interface SsoGithubConfigView {
+  provider: "github";
+  configured: boolean;
+  enabled: boolean;
+  healthy: boolean;
+  issue: string | null;
+  clientId: string | null;
+  hasSecret: boolean;
+  allowed: GithubAllowView[];
+  scopes: Scope[];
+  callbackUrl: string | null;
+}
+
+export interface SsoConfigResponse {
+  publicOrigin: string | null;
+  originSource: "config" | "env" | "tailscale" | null;
+  providers: {
+    google: SsoGoogleConfigView;
+    cloudflare: SsoCloudflareConfigView;
+    github: SsoGithubConfigView;
+  };
+}
+
+export interface ConnectInfoResponse {
+  publicOrigin: string | null;
+  originSource: "config" | "env" | "tailscale" | null;
+  connectUrl: string | null;
+  sso: {
+    google: boolean;
+    cloudflare: boolean;
+    github: boolean;
+  };
+}

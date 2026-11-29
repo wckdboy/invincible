@@ -3,6 +3,7 @@ import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { AttachmentId, AttachmentName, AttachmentRef, AttachmentType } from "./attachment-ref.ts";
 export { AttachmentId, AttachmentName, AttachmentRef, AttachmentType };
 import { AgentLabel, ConnectorArgs, ToolName } from "./connectors.ts";
+import { GithubUsername, PublicOrigin, SsoProvider, SsoSetInput } from "./connect.ts";
 import { ActionId, ArtifactId, ConnectorId, LoopName, LoopStatus, NoticeKey, NoticeSeverity, SCREEN_SESSION_MAX_MINUTES, ScreenSessionId, THINKING_EFFORTS } from "./events.ts";
 import { Conclusion, InvestigationId, InvestigationStatus, PredictionOutcome, Preregistration } from "./investigations.ts";
 import { MAX_ORDER_DAYS, OrderId, OrderPattern } from "./orders.ts";
@@ -1657,6 +1658,20 @@ export const routes = {
   pushUnsubscribe: { method: "POST", path: "/api/notify/unsubscribe", scope: "mind:read", input: z.strictObject({ device: NotifyDeviceRef.optional() }) },
   /** One fixed test message: to the device that asks, or from a terminal to every subscribed device (or the one named). */
   notifyTest: { method: "POST", path: "/api/notify/test", scope: "mind:read", input: z.strictObject({ device: NotifyDeviceRef.optional() }) },
+
+  // ---- Easy Connect (connect.ts): SSO provider config & origin-only Quick Connect info (owner-only) ----------
+  /** Configured SSO providers (status, allowlists, hasSecret, copyable callback URLs; never secrets). */
+  ssoConfig: { method: "GET", path: "/api/connect/sso", scope: "fleet:admin", input: null },
+  /** Configure or update an SSO provider (seals policy + secret in vault; emits sso.set). */
+  setSsoProvider: { method: "POST", path: "/api/connect/sso", scope: "fleet:admin", input: SsoSetInput },
+  /** Disable and remove an SSO provider (purges pending flows, deletes vault entry, emits sso.removed). */
+  removeSsoProvider: { method: "POST", path: "/api/connect/sso/remove", scope: "fleet:admin", input: z.strictObject({ provider: SsoProvider }) },
+  /** Resolve a GitHub username to its immutable numeric user ID before pinning it in the allowlist. */
+  resolveGithubUser: { method: "POST", path: "/api/connect/sso/github-user", scope: "fleet:admin", input: z.strictObject({ username: GithubUsername }) },
+  /** This node's public origin, Quick Connect URL (`invincible://connect?origin=…`), and enabled SSO methods. */
+  connectInfo: { method: "GET", path: "/api/connect/info", scope: "fleet:admin", input: null },
+  /** Set or clear this node's node-local canonical HTTPS origin (never derived from HTTP Host). */
+  setPublicOrigin: { method: "POST", path: "/api/connect/origin", scope: "fleet:admin", input: z.strictObject({ origin: PublicOrigin.nullable() }) },
 } as const satisfies Record<string, { method: "GET" | "POST"; path: string; scope: Scope | null; input: z.ZodType | null }>;
 
 export type RouteName = keyof typeof routes;

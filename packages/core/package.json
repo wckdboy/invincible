@@ -12,6 +12,7 @@
     "./avatar": "./src/avatar.ts",
     "./blocks": "./src/blocks.ts",
     "./bytes": "./src/bytes.ts",
+    "./connect": "./src/connect.ts",
     "./crypto": "./src/crypto.ts",
     "./desktop-frames": "./src/desktop-frames.ts",
     "./doctor": "./src/doctor.ts",

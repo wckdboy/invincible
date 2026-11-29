@@ -1761,7 +1761,9 @@
       "project.set": "brain:write",
       "project.defined": "brain:write",
       "account.set": "vault:write",
-      "account.removed": "vault:write"
+      "account.removed": "vault:write",
+      "sso.set": "fleet:admin",
+      "sso.removed": "fleet:admin"
     },
     "cases": [
       {
@@ -46803,5 +46805,464 @@
   "projectGit": {
     "cloneTimeoutS": 900,
     "gitTimeoutS": 60
+  },
+  "connect": {
+    "constants": {
+      "providers": [
+        "google",
+        "cloudflare",
+        "github"
+      ],
+      "startDomain": "invincible-sso-start/v1",
+      "finishDomain": "invincible-sso-finish/v1",
+      "txTtlMs": 300000,
+      "ticketTtlMs": 90000,
+      "jwtSkewSec": 60,
+      "maxPending": 64
+    },
+    "links": [
+      {
+        "raw": "gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+        "parsed": {
+          "kind": "invite",
+          "invite": "gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+          "origin": null
+        }
+      },
+      {
+        "raw": "https://keep.example.test/#pair=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+        "parsed": {
+          "kind": "invite",
+          "invite": "gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "  https://keep.example.test/#pair=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9\n",
+        "parsed": {
+          "kind": "invite",
+          "invite": "gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "https://keep.example.test/?pair=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+        "parsed": {
+          "kind": "invite",
+          "invite": "gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "https://keep.example.test/#x=1&pair=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+        "parsed": {
+          "kind": "invite",
+          "invite": "gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "http://127.0.0.1:7778/#pair=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+        "parsed": {
+          "kind": "invite",
+          "invite": "gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+          "origin": "http://127.0.0.1:7778"
+        }
+      },
+      {
+        "raw": "invincible://pair?invite=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9&origin=https%3A%2F%2Fkeep.example.test",
+        "parsed": {
+          "kind": "invite",
+          "invite": "gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "invincible://pair#pair=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+        "parsed": {
+          "kind": "invite",
+          "invite": "gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+          "origin": null
+        }
+      },
+      {
+        "raw": "invincible:https://keep.example.test/#pair=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+        "parsed": {
+          "kind": "invite",
+          "invite": "gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "invincible:gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+        "parsed": {
+          "kind": "invite",
+          "invite": "gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+          "origin": null
+        }
+      },
+      {
+        "raw": "invincible://connect?origin=https%3A%2F%2Fkeep.example.test",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "invincible://connect?origin=https%3A%2F%2Fkeep.example.test&provider=google",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test",
+          "provider": "google"
+        }
+      },
+      {
+        "raw": "invincible://connect?origin=https%3A%2F%2Fkeep.example.test&provider=cloudflare",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test",
+          "provider": "cloudflare"
+        }
+      },
+      {
+        "raw": "invincible://connect?origin=https%3A%2F%2Fkeep.example.test&provider=github",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test",
+          "provider": "github"
+        }
+      },
+      {
+        "raw": "https://keep.example.test/#connect",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "https://keep.example.test",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "https://keep.example.test/",
+        "parsed": {
+          "kind": "connect",
+          "origin": "https://keep.example.test"
+        }
+      },
+      {
+        "raw": "http://127.0.0.1:7778",
+        "parsed": {
+          "kind": "connect",
+          "origin": "http://127.0.0.1:7778"
+        }
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+        "parsed": {
+          "kind": "sso-callback",
+          "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+          "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8"
+        }
+      },
+      {
+        "raw": "invincible://sso-callback#tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+        "parsed": {
+          "kind": "sso-callback",
+          "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+          "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8"
+        }
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&error=access_denied",
+        "parsed": {
+          "kind": "sso-callback",
+          "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+          "error": "access_denied"
+        }
+      },
+      {
+        "raw": "http://keep.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "http://keep.example.test/#pair=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://connect?origin=http%3A%2F%2Fkeep.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "https://user:pass@keep.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "https://user@keep.example.test/#pair=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://connect?origin=https%3A%2F%2Fuser%40keep.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "https://keep.example.test/evil",
+        "parsed": null
+      },
+      {
+        "raw": "https://keep.example.test/a/..",
+        "parsed": null
+      },
+      {
+        "raw": "https://keep.example.test/?next=https://evil.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://connect?origin=https%3A%2F%2Fkeep.example.test%2Fpath",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://connect?origin=https%3A%2F%2Fkeep.example.test&provider=okta",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://connect?origin=https%3A%2F%2Fkeep.example.test&origin=https%3A%2F%2Fevil.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://pair?invite=gi1.eyJlIjoiaHR0cDovLzEyNy4wLjAuMTo3Nzc3IiwiZiI6Ing0d09JeE5GcnhNdXJqeWNMbV9GbXNVZjBlQThDVnJ0Zmhwdk5XNW95Z0kiLCJpIjoiWm1GclpTMXBiblpwZEdVdGFXUXdNUSIsImsiOiJjbGllbnQiLCJzIjoiWm1GclpTMXBiblpwZEdVdGMyVmpjbVYwTFdadmNpMTBaWE4wY3kwd01ERSIsInYiOjF9&origin=http%3A%2F%2Fevil.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "https://evil.example.test\\@keep.example.test",
+        "parsed": null
+      },
+      {
+        "raw": "javascript:alert(1)",
+        "parsed": null
+      },
+      {
+        "raw": "data:text/html,hi",
+        "parsed": null
+      },
+      {
+        "raw": "file:///etc/passwd",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8&error=access_denied",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=too-short&ticket=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+        "parsed": null
+      },
+      {
+        "raw": "invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&error=unknown_err",
+        "parsed": null
+      },
+      {
+        "raw": "",
+        "parsed": null
+      }
+    ],
+    "ssoStart": [
+      {
+        "fields": {
+          "provider": "google",
+          "device": "c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q",
+          "name": "Invincible on iPhone",
+          "returnTo": "native",
+          "clientCommitment": "rN4zJ28AG73PbsJ2nR8lHWH0eIqNuKSVrG4BwHaRHGE",
+          "challenge": "c2xpY2UtOC1jaGFsbGVuZ2U",
+          "ts": 1797206400000
+        },
+        "signingInput": "invincible-sso-start/v1\n{\"challenge\":\"c2xpY2UtOC1jaGFsbGVuZ2U\",\"clientCommitment\":\"rN4zJ28AG73PbsJ2nR8lHWH0eIqNuKSVrG4BwHaRHGE\",\"device\":\"c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q\",\"name\":\"Invincible on iPhone\",\"provider\":\"google\",\"returnTo\":\"native\",\"ts\":1797206400000}",
+        "signature": "5KwjeRw15TZLtrn1tC1bXs8-mh3_qJC9o-4WonUWR5EtRsbmX6eAzsRwyiYj7r1-xt4Ony1J1stI124iwxSRag"
+      },
+      {
+        "fields": {
+          "provider": "cloudflare",
+          "device": "c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q",
+          "name": "Work Mac",
+          "returnTo": "web",
+          "clientCommitment": "rN4zJ28AG73PbsJ2nR8lHWH0eIqNuKSVrG4BwHaRHGE",
+          "challenge": "c2xpY2UtOC1jaGFsbGVuZ2U",
+          "ts": 1797206400100
+        },
+        "signingInput": "invincible-sso-start/v1\n{\"challenge\":\"c2xpY2UtOC1jaGFsbGVuZ2U\",\"clientCommitment\":\"rN4zJ28AG73PbsJ2nR8lHWH0eIqNuKSVrG4BwHaRHGE\",\"device\":\"c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q\",\"name\":\"Work Mac\",\"provider\":\"cloudflare\",\"returnTo\":\"web\",\"ts\":1797206400100}",
+        "signature": "FPAfRmLWkD2bOXlg4jrp9wGmDA3wyLClhf8smomK4hVSXQSlsdcdI8BgF9bCEQhKhch966DM8k3n6dFxWltFpw"
+      },
+      {
+        "fields": {
+          "provider": "github",
+          "device": "c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q",
+          "name": "Linux box (inv)",
+          "returnTo": "cli-loopback",
+          "loopbackPort": 43123,
+          "clientCommitment": "rN4zJ28AG73PbsJ2nR8lHWH0eIqNuKSVrG4BwHaRHGE",
+          "challenge": "c2xpY2UtOC1jaGFsbGVuZ2U",
+          "ts": 1797206400200
+        },
+        "signingInput": "invincible-sso-start/v1\n{\"challenge\":\"c2xpY2UtOC1jaGFsbGVuZ2U\",\"clientCommitment\":\"rN4zJ28AG73PbsJ2nR8lHWH0eIqNuKSVrG4BwHaRHGE\",\"device\":\"c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q\",\"loopbackPort\":43123,\"name\":\"Linux box (inv)\",\"provider\":\"github\",\"returnTo\":\"cli-loopback\",\"ts\":1797206400200}",
+        "signature": "USz4wtUxzj1CF5_2mRhI83K4PksdE5T5Czcdrcnipm94V69GFr68kU_WmzD91Cx887KfUu8klKKtuj7nokYdyw"
+      },
+      {
+        "fields": {
+          "provider": "google",
+          "device": "c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q",
+          "name": "SSH host (inv)",
+          "returnTo": "code",
+          "clientCommitment": "rN4zJ28AG73PbsJ2nR8lHWH0eIqNuKSVrG4BwHaRHGE",
+          "challenge": "c2xpY2UtOC1jaGFsbGVuZ2U",
+          "ts": 1797206400300
+        },
+        "signingInput": "invincible-sso-start/v1\n{\"challenge\":\"c2xpY2UtOC1jaGFsbGVuZ2U\",\"clientCommitment\":\"rN4zJ28AG73PbsJ2nR8lHWH0eIqNuKSVrG4BwHaRHGE\",\"device\":\"c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q\",\"name\":\"SSH host (inv)\",\"provider\":\"google\",\"returnTo\":\"code\",\"ts\":1797206400300}",
+        "signature": "VyycvVsXZezQutX8vlo_o61GhycAAp5nX1JkyeiSBXJRRfEblH6MSrO7y6bqohzeg5gEXwkuIZ95rYUL2Dadig"
+      }
+    ],
+    "ssoFinish": [
+      {
+        "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+        "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+        "ticketHash": "9F3IKnUj0Ul0zqBQ4wKOi_BqjuhVqdYwNOu0-57MIwU",
+        "device": "c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q",
+        "node": "n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+        "challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "ts": 1797206410000,
+        "clientVerifier": "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8",
+        "signingInput": "invincible-sso-finish/v1\n{\"challenge\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"device\":\"c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q\",\"node\":\"n_6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\",\"ticketHash\":\"9F3IKnUj0Ul0zqBQ4wKOi_BqjuhVqdYwNOu0-57MIwU\",\"ts\":1797206410000,\"tx\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY\"}",
+        "signature": "WXng-Gyi5bmXhIiMyglpfqjMCZlz4fW5CcBBjnhkitlzdAL6JXw1MP4S-5zoB8_BJtQrgFYll8zuLfSvGTD1rg"
+      },
+      {
+        "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+        "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+        "ticketHash": "9F3IKnUj0Ul0zqBQ4wKOi_BqjuhVqdYwNOu0-57MIwU",
+        "device": "c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q",
+        "node": "n_E5j2LG0aRXxRumpLXz29L2n8qTIWIY3ImX5Ba9F9k8o",
+        "challenge": "c2xpY2UtOC1jaGFsbGVuZ2U",
+        "ts": 1797206420000,
+        "clientVerifier": "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8",
+        "signingInput": "invincible-sso-finish/v1\n{\"challenge\":\"c2xpY2UtOC1jaGFsbGVuZ2U\",\"device\":\"c_BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q\",\"node\":\"n_E5j2LG0aRXxRumpLXz29L2n8qTIWIY3ImX5Ba9F9k8o\",\"ticketHash\":\"9F3IKnUj0Ul0zqBQ4wKOi_BqjuhVqdYwNOu0-57MIwU\",\"ts\":1797206420000,\"tx\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY\"}",
+        "signature": "-W5ebBsgE6-7OMQVqGUS22qPI0zpPp7e3omzV-gHiUVXYrM269_skSBS0hjr1jNWDLgQzqzCkkKW6CU3li735w"
+      }
+    ],
+    "events": [
+      {
+        "kind": "sso.set",
+        "policy": {
+          "v": 1,
+          "provider": "google",
+          "clientId": "1234567890-fake.apps.googleusercontent.com",
+          "allowed": [
+            {
+              "email": "owner@example.test"
+            },
+            {
+              "email": "backup@example.test",
+              "sub": "100000000000000000001"
+            }
+          ]
+        },
+        "body": {
+          "provider": "google",
+          "enabled": true,
+          "scopes": [
+            "mind:read",
+            "mind:write",
+            "chat",
+            "vault:read",
+            "vault:write",
+            "brain:write",
+            "fleet:admin",
+            "sandbox",
+            "connect"
+          ],
+          "policyDigest": "BGKqCbgJio4tA392Sa1IUa2uDTIyGdZ7eowjOMIVfDE",
+          "secret": "connect:sso:google"
+        },
+        "policyCanonical": "{\"allowed\":[{\"email\":\"owner@example.test\"},{\"email\":\"backup@example.test\",\"sub\":\"100000000000000000001\"}],\"clientId\":\"1234567890-fake.apps.googleusercontent.com\",\"provider\":\"google\",\"v\":1}",
+        "bodyCanonical": "{\"enabled\":true,\"policyDigest\":\"BGKqCbgJio4tA392Sa1IUa2uDTIyGdZ7eowjOMIVfDE\",\"provider\":\"google\",\"scopes\":[\"mind:read\",\"mind:write\",\"chat\",\"vault:read\",\"vault:write\",\"brain:write\",\"fleet:admin\",\"sandbox\",\"connect\"],\"secret\":\"connect:sso:google\"}",
+        "wordDigest": "9Nt-nrsJ7PKRHb2ZjRNqvZOW1xkWKfZbPVtmOEr9Duc"
+      },
+      {
+        "kind": "sso.set",
+        "policy": {
+          "v": 1,
+          "provider": "cloudflare",
+          "teamDomain": "example-team",
+          "aud": [
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          ],
+          "allowedEmails": [
+            "owner@example.test"
+          ]
+        },
+        "body": {
+          "provider": "cloudflare",
+          "enabled": true,
+          "scopes": [
+            "mind:read",
+            "chat"
+          ],
+          "policyDigest": "gBvwVZx3Vd2P7CgRizfTBDI0vpe_ARk3yLY1gZ-fVRs",
+          "secret": "connect:sso:cloudflare"
+        },
+        "policyCanonical": "{\"allowedEmails\":[\"owner@example.test\"],\"aud\":[\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],\"provider\":\"cloudflare\",\"teamDomain\":\"example-team\",\"v\":1}",
+        "bodyCanonical": "{\"enabled\":true,\"policyDigest\":\"gBvwVZx3Vd2P7CgRizfTBDI0vpe_ARk3yLY1gZ-fVRs\",\"provider\":\"cloudflare\",\"scopes\":[\"mind:read\",\"chat\"],\"secret\":\"connect:sso:cloudflare\"}",
+        "wordDigest": "ITnUg8aE2iNi95N2RRmVhvRJSprs9Om_YUvv73JmPII"
+      },
+      {
+        "kind": "sso.set",
+        "policy": {
+          "v": 1,
+          "provider": "github",
+          "clientId": "Iv1.0123456789abcdef",
+          "allowed": [
+            {
+              "id": 583231,
+              "label": "owner"
+            }
+          ]
+        },
+        "body": {
+          "provider": "github",
+          "enabled": false,
+          "scopes": [
+            "mind:read",
+            "mind:write",
+            "chat",
+            "vault:read",
+            "vault:write",
+            "brain:write",
+            "fleet:admin",
+            "sandbox",
+            "connect"
+          ],
+          "policyDigest": "KHJeuvXwJA5QwFT2LmrQvBhn7AovNfYWnArOg71yr00",
+          "secret": "connect:sso:github"
+        },
+        "policyCanonical": "{\"allowed\":[{\"id\":583231,\"label\":\"owner\"}],\"clientId\":\"Iv1.0123456789abcdef\",\"provider\":\"github\",\"v\":1}",
+        "bodyCanonical": "{\"enabled\":false,\"policyDigest\":\"KHJeuvXwJA5QwFT2LmrQvBhn7AovNfYWnArOg71yr00\",\"provider\":\"github\",\"scopes\":[\"mind:read\",\"mind:write\",\"chat\",\"vault:read\",\"vault:write\",\"brain:write\",\"fleet:admin\",\"sandbox\",\"connect\"],\"secret\":\"connect:sso:github\"}",
+        "wordDigest": "AHdI7pExsfDsWGjrr5cLhuq9gz1MrKZRtmzpH9j9LOg"
+      },
+      {
+        "kind": "sso.removed",
+        "policy": null,
+        "body": {
+          "provider": "github"
+        },
+        "policyCanonical": null,
+        "bodyCanonical": "{\"provider\":\"github\"}",
+        "wordDigest": "j8V0XkAAJVPHw84z9jAO8OeLBFF7mXO3Ziz4CjG2tyE"
+      }
+    ]
   }
 }

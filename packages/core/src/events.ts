@@ -5,6 +5,7 @@ import { sha256B64u } from "./crypto.ts";
 import { decodeHlc, isHlc } from "./hlc.ts";
 import { type DeviceId, domain, isNodeId, type NodeIdentity, verifyDeviceSignature } from "./identity.ts";
 import { ProjectId } from "./chats.ts";
+import { B64u32, SSO_SECRET_NAME, SsoProvider } from "./connect.ts";
 import { AccountId, CheckoutPath, EnvironmentId, ForgeKindWord, ForgeLogin, ForgeScope, ForgeUrl, ForgeVia } from "./forges.ts";
 import { Conclusion, InvestigationId, InvestigationStatus, PredictionOutcome } from "./investigations.ts";
 import { OrderId, OrderTerms } from "./orders.ts";
@@ -233,6 +234,23 @@ export const Bodies = {
    */
   "account.set": z.strictObject({ id: AccountId, kind: ForgeKindWord, url: ForgeUrl, login: ForgeLogin, scopes: z.array(ForgeScope).max(32), via: ForgeVia }),
   "account.removed": z.strictObject({ id: AccountId }),
+  /**
+   * Easy Connect SSO provider configuration (connect.ts): non-sensitive metadata + policyDigest alone.
+   * Zero emails, team domains, or secrets in the plaintext log; full policy & secret stay encrypted in
+   * the vault under `connect:sso:<provider>` and are verified against `policyDigest` before every login.
+   */
+  "sso.set": z.strictObject({
+    provider: SsoProvider,
+    enabled: z.boolean(),
+    scopes: z.array(Scope).min(1).max(16),
+    /** SHA-256 base64url of canonical(vaultPolicyWithoutSecret). Verified before every SSO login. */
+    policyDigest: B64u32,
+    /** Reserved vault secret name (`connect:sso:<provider>`). */
+    secret: z.string().regex(SSO_SECRET_NAME),
+  }),
+  "sso.removed": z.strictObject({
+    provider: SsoProvider,
+  }),
   /** The outbox: an action the policy says to ask about, recorded before anything is sent. */
   "action.requested": z.strictObject({
     id: ActionId,

@@ -57,6 +57,8 @@ export const WORD_SCOPES = {
   "project.defined": "brain:write",
   "account.set": "vault:write",
   "account.removed": "vault:write",
+  "sso.set": "fleet:admin",
+  "sso.removed": "fleet:admin",
 } as const satisfies Record<string, Scope>;
 
 export type WordKind = keyof typeof WORD_SCOPES;

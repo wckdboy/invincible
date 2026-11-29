@@ -2485,6 +2485,180 @@ const webBundle = (() => {
   };
 })();
 
+// ---- Easy Connect (SSO handshake signing, unified link/QR parser, sso.set / sso.removed canonical encodings) --------
+const connect = (() => {
+  const tx = b64u(bytesOf(...Array.from({ length: 24 }, (_, i) => i + 1)));
+  const ticket = b64u(bytesOf(...Array.from({ length: 32 }, (_, i) => 0x40 + i)));
+  const clientVerifier = b64u(bytesOf(...Array.from({ length: 32 }, (_, i) => 0x80 + i)));
+  const clientCommitment = core.sha256B64u(clientVerifier);
+  const challenge1 = "c2xpY2UtOC1jaGFsbGVuZ2U";
+  const challenge2 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const linkCases = [
+    token,
+    `https://keep.example.test/#pair=${token}`,
+    `  https://keep.example.test/#pair=${token}\n`,
+    `https://keep.example.test/?pair=${token}`,
+    `https://keep.example.test/#x=1&pair=${token}`,
+    `http://127.0.0.1:7778/#pair=${token}`,
+    `invincible://pair?invite=${token}&origin=${encodeURIComponent("https://keep.example.test")}`,
+    `invincible://pair#pair=${token}`,
+    `invincible:https://keep.example.test/#pair=${token}`,
+    `invincible:${token}`,
+    `invincible://connect?origin=${encodeURIComponent("https://keep.example.test")}`,
+    `invincible://connect?origin=${encodeURIComponent("https://keep.example.test")}&provider=google`,
+    `invincible://connect?origin=${encodeURIComponent("https://keep.example.test")}&provider=cloudflare`,
+    `invincible://connect?origin=${encodeURIComponent("https://keep.example.test")}&provider=github`,
+    "https://keep.example.test/#connect",
+    "https://keep.example.test",
+    "https://keep.example.test/",
+    "http://127.0.0.1:7778",
+    `invincible://sso-callback?tx=${tx}&ticket=${ticket}`,
+    `invincible://sso-callback#tx=${tx}&ticket=${ticket}`,
+    `invincible://sso-callback?tx=${tx}&error=access_denied`,
+    // Rejected cases: non-loopback HTTP, userinfo, non-root paths, open redirects, unknown schemes, HPP, bad callbacks.
+    "http://keep.example.test",
+    `http://keep.example.test/#pair=${token}`,
+    `invincible://connect?origin=${encodeURIComponent("http://keep.example.test")}`,
+    "https://user:pass@keep.example.test",
+    `https://user@keep.example.test/#pair=${token}`,
+    `invincible://connect?origin=${encodeURIComponent("https://user@keep.example.test")}`,
+    "https://keep.example.test/evil",
+    "https://keep.example.test/a/..",
+    "https://keep.example.test/?next=https://evil.example.test",
+    `invincible://connect?origin=${encodeURIComponent("https://keep.example.test/path")}`,
+    `invincible://connect?origin=${encodeURIComponent("https://keep.example.test")}&provider=okta`,
+    `invincible://connect?origin=${encodeURIComponent("https://keep.example.test")}&origin=${encodeURIComponent("https://evil.example.test")}`,
+    `invincible://pair?invite=${token}&origin=${encodeURIComponent("http://evil.example.test")}`,
+    "https://evil.example.test\\@keep.example.test",
+    "javascript:alert(1)",
+    "data:text/html,hi",
+    "file:///etc/passwd",
+    `invincible://sso-callback?tx=${tx}&ticket=${ticket}&error=access_denied`,
+    `invincible://sso-callback?tx=${tx}`,
+    `invincible://sso-callback?tx=too-short&ticket=${ticket}`,
+    `invincible://sso-callback?tx=${tx}&error=unknown_err`,
+    "",
+  ].map((raw) => ({ raw, parsed: core.parseConnectLink(raw) }));
+
+  const ssoStart = (
+    [
+      { provider: "google" as const, device, name: "Invincible on iPhone", returnTo: "native" as const, clientCommitment, challenge: challenge1, ts: 1_797_206_400_000 },
+      { provider: "cloudflare" as const, device, name: "Work Mac", returnTo: "web" as const, clientCommitment, challenge: challenge1, ts: 1_797_206_400_100 },
+      { provider: "github" as const, device, name: "Linux box (inv)", returnTo: "cli-loopback" as const, loopbackPort: 43123, clientCommitment, challenge: challenge1, ts: 1_797_206_400_200 },
+      { provider: "google" as const, device, name: "SSH host (inv)", returnTo: "code" as const, clientCommitment, challenge: challenge1, ts: 1_797_206_400_300 },
+    ] satisfies core.SsoStartFields[]
+  ).map((fields) => {
+    const parsedFields = core.SsoStartFields.parse(fields);
+    const input = core.ssoStartSigningInput(parsedFields);
+    const sig = b64u(core.signP256(scalar, input));
+    const full = core.SsoStartInput.parse({ ...parsedFields, sig });
+    if (!core.verifySsoStartSignature(full)) fail(`core refuses ssoStart signature for ${fields.provider}/${fields.returnTo}`);
+    if (core.verifySsoStartSignature({ ...full, ts: full.ts + 1 })) fail(`core accepts tampered ssoStart ts for ${fields.provider}`);
+    return { fields: parsedFields, signingInput: fromUtf8(input), signature: sig };
+  });
+
+  const ticketHash = core.sha256B64u(ticket);
+  const ssoFinish = [
+    { tx, ticket, ticketHash, device, node: theNode.id, challenge: challenge2, ts: 1_797_206_410_000 },
+    { tx, ticket, ticketHash, device, node: anotherNode.id, challenge: challenge1, ts: 1_797_206_420_000 },
+  ].map((row) => {
+    const args: core.SsoFinishSigningArgs = { tx: row.tx, ticketHash: row.ticketHash, device: row.device, node: row.node, challenge: row.challenge, ts: row.ts };
+    const input = core.ssoFinishSigningInput(args);
+    const sig = b64u(core.signP256(scalar, input));
+    const full = core.SsoFinishInput.parse({ tx: row.tx, ticket: row.ticket, device: row.device, clientVerifier, challenge: row.challenge, ts: row.ts, sig });
+    if (!core.verifySsoFinishSignature(full, row.node)) fail(`core refuses ssoFinish signature for ${row.node}`);
+    if (core.verifySsoFinishSignature(full, row.node === theNode.id ? anotherNode.id : theNode.id)) fail("core accepts ssoFinish for wrong node");
+    return { ...row, clientVerifier, signingInput: fromUtf8(input), signature: sig };
+  });
+
+  const googlePolicy = core.ssoPolicyFromInput(
+    core.SsoSetInput.parse({
+      provider: "google",
+      enabled: true,
+      clientId: "1234567890-fake.apps.googleusercontent.com",
+      allowed: [{ email: "Owner@Example.Test" }, { email: "backup@example.test", sub: "100000000000000000001" }],
+    }),
+  );
+  const cloudflarePolicy = core.ssoPolicyFromInput(
+    core.SsoSetInput.parse({
+      provider: "cloudflare",
+      enabled: true,
+      teamDomain: "example-team",
+      aud: ["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
+      allowedEmails: ["owner@example.test"],
+    }),
+  );
+  const githubPolicy = core.ssoPolicyFromInput(
+    core.SsoSetInput.parse({
+      provider: "github",
+      enabled: true,
+      clientId: "Iv1.0123456789abcdef",
+      allowed: [{ id: 583231, label: "owner" }],
+    }),
+  );
+  const events = [
+    {
+      kind: "sso.set" as const,
+      policy: googlePolicy,
+      body: core.Bodies["sso.set"].parse({
+        provider: "google",
+        enabled: true,
+        scopes: core.CLIENT_DEFAULT_SCOPES,
+        policyDigest: core.ssoPolicyDigest(googlePolicy),
+        secret: core.ssoSecretName("google"),
+      }),
+    },
+    {
+      kind: "sso.set" as const,
+      policy: cloudflarePolicy,
+      body: core.Bodies["sso.set"].parse({
+        provider: "cloudflare",
+        enabled: true,
+        scopes: ["mind:read", "chat"],
+        policyDigest: core.ssoPolicyDigest(cloudflarePolicy),
+        secret: core.ssoSecretName("cloudflare"),
+      }),
+    },
+    {
+      kind: "sso.set" as const,
+      policy: githubPolicy,
+      body: core.Bodies["sso.set"].parse({
+        provider: "github",
+        enabled: false,
+        scopes: core.CLIENT_DEFAULT_SCOPES,
+        policyDigest: core.ssoPolicyDigest(githubPolicy),
+        secret: core.ssoSecretName("github"),
+      }),
+    },
+    {
+      kind: "sso.removed" as const,
+      policy: null,
+      body: core.Bodies["sso.removed"].parse({ provider: "github" }),
+    },
+  ].map((entry) => ({
+    ...entry,
+    policyCanonical: entry.policy ? core.canonical(entry.policy) : null,
+    bodyCanonical: core.canonical(entry.body),
+    wordDigest: core.wordDigest(entry.body),
+  }));
+
+  return {
+    constants: {
+      providers: core.SSO_PROVIDERS,
+      startDomain: core.SSO_START_DOMAIN,
+      finishDomain: core.SSO_FINISH_DOMAIN,
+      txTtlMs: core.SSO_TX_TTL_MS,
+      ticketTtlMs: core.SSO_TICKET_TTL_MS,
+      jwtSkewSec: core.SSO_JWT_SKEW_SEC,
+      maxPending: core.SSO_MAX_PENDING,
+    },
+    links: linkCases,
+    ssoStart,
+    ssoFinish,
+    events,
+  };
+})();
+
 const vectors = {
   about: "Made by apps/apple/scripts/vectors.ts from packages/core (and the PWA's roster). Every key here is a fake made for these tests.",
   auth: {
@@ -2556,6 +2730,7 @@ const vectors = {
   seats,
   computer,
   projectGit,
+  connect,
 };
 const text = `${JSON.stringify(vectors, null, 2)}\n`;
 if (Bun.argv.includes("--check")) {

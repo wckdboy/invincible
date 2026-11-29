@@ -5641,6 +5641,24 @@ export function createApp(ctx: AppContext) {
       ownerOfNotify(p);
       return notifyErrors(() => ctx.notify.test(notifyTarget(input.device, p) ?? undefined));
     },
+    ssoConfig: () => {
+      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    },
+    setSsoProvider: () => {
+      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    },
+    removeSsoProvider: () => {
+      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    },
+    resolveGithubUser: () => {
+      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    },
+    connectInfo: () => {
+      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    },
+    setPublicOrigin: () => {
+      throw new HttpError(501, "Easy Connect not yet enabled on this node");
+    },
   };
   routesExist();
 
