@@ -8,6 +8,7 @@ import { type Ctx, errorMessage } from "../context.ts";
 import { hasDesktop, hasHardware } from "../lib/desktop.ts";
 import { budgetFrom, gatesFrom, type Given, giveInput, givenTo } from "../lib/give.ts";
 import { growWords } from "../lib/sandbox.ts";
+import { shipOutcome, type ShipAnswer } from "../lib/ship.ts";
 import { STEER_WORDS } from "../lib/steer.ts";
 import { HANDLE_PATTERN, HARNESS, type AgentModelChoice, agentModelChoices, agentModelsLine, agentRoleLine, agentRoles, removalPlan, takenHandles, agentId, toggleAgentModel } from "../lib/team.ts";
 import { asCaps, type RoleSpec } from "../types.ts";
@@ -275,8 +276,8 @@ export function shipTask(ctx: Ctx, task: TeamTask): void {
   const title = h("input", { class: "input", required: true, maxlength: 120, value: task.title.slice(0, 120) });
   const files = task.changes ? `${task.changes.files} file${task.changes.files === 1 ? "" : "s"}` : "Its changes";
   editor(ctx, "Ship it as a pull request?", `${files}, on a new invincible/… branch of its repository, as it was verified. Its checks are followed after.`, [field("Pull request title", title)], "Open pull request", async () => {
-    const shipped = await ctx.api.post<{ url: string | null; pr: number | null }>("/api/team/ship", { task: task.id, title: title.value.trim() });
-    toast(shipped.pr ? `Pull request #${shipped.pr} opened` : "Pull request opened", { tone: "info", ...(shipped.url ? { action: { label: "Open", run: () => window.open(shipped.url!, "_blank", "noopener") } } : {}) });
+    const { shipped, said } = shipOutcome(await ctx.api.post<ShipAnswer>("/api/team/ship", { task: task.id, title: title.value.trim() }));
+    toast(said, { tone: "info", ...(shipped ? { action: { label: "Open", run: () => window.open(shipped.url, "_blank", "noopener") } } : {}) });
   });
 }
 
