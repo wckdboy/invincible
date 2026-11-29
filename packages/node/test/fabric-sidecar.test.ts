@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { didKeyOfEd25519, fromB64u, qampEndpointOf, signingPublicKey } from "@invincible/core";
-import { probeSidecar, Sidecar, sidecarListen, type SidecarProcess } from "../src/fabric/sidecar.ts";
+import { probeSidecar, Sidecar, sidecarListen, spawnSidecar, type SidecarProcess } from "../src/fabric/sidecar.ts";
 import { commandOf } from "../src/processes.ts";
 import { Home, type Secrets, transportKeyOf } from "../src/home.ts";
 import { unspecified } from "../src/qamp-grants.ts";
@@ -114,7 +114,12 @@ describe("the node's transport key", () => {
     writeFileSync(binary, `#!/bin/sh\nif [ "$1" = "sidecar" ] && [ "$2" = "--key" ]; then cat "$3" > ${JSON.stringify(out)}; fi\nexit 0\n`);
     chmodSync(binary, 0o755);
     const key = await someKey();
-    const sidecar = new Sidecar({ home: join(dir, "home"), key: async () => key, binary: () => binary, listen: () => null, name: "n", log: () => {}, probe: () => ({ sidecar: true, version: "0.2.0" }) });
+    // Started by the real spawnSidecar, its key on its stdin as ever, but as `/bin/sh <file>`: macOS scans a newly written
+    // executable on its first exec, and the exec waits for it, 28 to 33 ms for a small script and 121 to 131 ms for this
+    // one, against 4 to 8 ms for /bin/sh reading it. At a load of 333 that scan held 8 of 200 runs of this file past 5 s,
+    // the stand-in's first line never run (29 November 2026; bench/exec-scan.ts measures it, and makes that overload).
+    const spawn = (_b: string, args: string[], env: Record<string, string>, line: (text: string) => void, given: string) => spawnSidecar("/bin/sh", [binary, ...args], env, line, given);
+    const sidecar = new Sidecar({ home: join(dir, "home"), key: async () => key, binary: () => binary, listen: () => null, name: "n", log: () => {}, spawn, probe: () => ({ sidecar: true, version: "0.2.0" }) });
     await sidecar.start();
     await sidecar.stop();
     expect(readFileSync(out, "utf8")).toBe(key.text);
