@@ -248,7 +248,10 @@ class ChatModel(private val app: AppModel) {
     }
 
     private suspend fun read(id: String, attach: Boolean) {
-        val c = app.client ?: return
+        // (Once its node has proved itself, as openLatest asks: until then the client sends nothing but whoami, and a chat
+        // opened by a link or a notification on a cold start was refused on the phone, never asked again, its welcome drawn
+        // in its place: perf.ts' chatOpenMissed, 3 of 5 starts on 29 November 2026.)
+        val c = app.provenClient() ?: return
         try {
             val view = c.post("/api/conversations/get", Json.obj("id" to id))["conversation"]
             if (_conversation.value != id) return
