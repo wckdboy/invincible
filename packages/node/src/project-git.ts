@@ -1,5 +1,5 @@
 import { HELD_GIT } from "@invincible/agents";
-import { type ProjectGitView, redact } from "@invincible/core";
+import { type ProjectGitView, redact, REPOSITORY_LEASE_FILE } from "@invincible/core";
 import { LookError } from "./workspace-look.ts";
 
 /*
@@ -107,6 +107,40 @@ os.makedirs(os.path.dirname(dest),exist_ok=True)
 # (Not a fetch with a lease: its transport is the repository's address, as git takes it.)
 r=subprocess.run(['git',*RUN_OFF,'clone','--',repo,dest],capture_output=True,timeout=840,env=GIT_ENV)
 print(json.dumps({"ok":r.returncode==0,"said":(r.stderr or r.stdout).decode(errors='replace')[-600:]}))`;
+
+/**
+ * `python3 -I -c CLONE_INTO <checkout> <standing> <remotes JSON> <source>`: a project's first clone with its remotes as
+ * you set them (the projects page of 28 November 2026). `source` is `lease`: its repository through the git gateway, on
+ * the lease the node wrote in the VM's HOME (core's REPOSITORY_LEASE_FILE), read and removed before anything else, its
+ * token a header of the clone alone, by HTTP or HTTPS alone (held git's LEASE_OFF), never in the repository's
+ * configuration. Or its own address, a public one's. Either way the remote that stands for it is named as you named it,
+ * and every remote then has its own address: the gateway's was the clone's alone.
+ */
+export const CLONE_INTO_SCRIPT = `${HELD}dest,standing,remotes,source=sys.argv[1],sys.argv[2],json.loads(sys.argv[3]),sys.argv[4]
+header=[]
+if source=='lease':
+    lease=os.path.join(os.path.expanduser('~'),'${REPOSITORY_LEASE_FILE}')
+    try:
+        d=json.load(open(lease))
+    except (OSError,ValueError):
+        print(json.dumps({"ok":False,"said":"its lease on the repository isn't there: ask again"}));sys.exit(0)
+    finally:
+        try: os.remove(lease)
+        except OSError: pass
+    source=d.get('INVINCIBLE_REPO_URL','')
+    header=[*LEASE_OFF,'-c','http.extraHeader=Authorization: Bearer '+d.get('INVINCIBLE_TOKEN','')]
+if os.path.isdir(dest) and os.listdir(dest):
+    print(json.dumps({"ok":False,"said":"the checkout is there already"}));sys.exit(0)
+os.makedirs(os.path.dirname(dest),exist_ok=True)
+r=subprocess.run(['git',*RUN_OFF,*header,'clone','--origin',standing,'--',source,dest],capture_output=True,timeout=840,env=GIT_ENV)
+if r.returncode:
+    print(json.dumps({"ok":False,"said":(r.stderr or r.stdout).decode(errors='replace')[-600:]}));sys.exit(0)
+for name,url in remotes:
+    a=['remote','set-url',name,url] if name==standing else ['remote','add',name,url]
+    r=subprocess.run(['git','-C',dest,*RUN_OFF,*a],capture_output=True,timeout=60,env=GIT_ENV)
+    if r.returncode:
+        print(json.dumps({"ok":False,"said":(r.stderr or r.stdout).decode(errors='replace')[-600:]}));sys.exit(0)
+print(json.dumps({"ok":True,"said":""}))`;
 
 /** How long each may run in the VM, in seconds: a look and a commit are quick; a clone may be large. */
 export const GIT_TIMEOUT = 60;

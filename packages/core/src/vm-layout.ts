@@ -30,5 +30,10 @@ export const isGateUid = (uid: number): boolean => Number.isInteger(uid) && uid 
 export const VM_BUN_CACHE = "/cache/bun";
 /** The lease's file in a VM's HOME: its gateway token and where its gateway is (JSON, never a shell's configuration). */
 export const LEASE_FILE = ".invincible-gateway.json";
+/**
+ * A VM's lease on one repository through the git gateway (a project's clone on your agent's computer): beside its model
+ * lease, in a file of its own, so it never takes that one's place; read and removed by the one command it was for.
+ */
+export const REPOSITORY_LEASE_FILE = ".invincible-repository.json";
 /** Where the agent's notes (Engram) are kept, in its HOME: in layout 2 a tree of their own in its store, mounted there. */
 export const NOTES_DIR = ".memory/engram";

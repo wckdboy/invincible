@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BranchName } from "@invincible/core";
-import { actionDone, BRANCH_SCRIPT, CLONE_SCRIPT, COMMIT_SCRIPT, GIT_SCRIPT, gitView } from "../src/project-git.ts";
+import { actionDone, BRANCH_SCRIPT, CLONE_INTO_SCRIPT, CLONE_SCRIPT, COMMIT_SCRIPT, GIT_SCRIPT, gitView } from "../src/project-git.ts";
 import { LookError } from "../src/workspace-look.ts";
 
 // Each script here runs as its computer runs it, Python 3 and git as processes of their own, so its time is the
@@ -290,5 +290,120 @@ describe("a checkout's own git settings, held off", () => {
     actionDone(await inVm(vmHome(`[init]\n\ttemplateDir = ${templates}\n`), CLONE_SCRIPT, dest, origin));
     expect(gitView(await inVm(vmHome(), GIT_SCRIPT, dest), "/work/projects/site")).toMatchObject({ state: "ready", branch: "main" });
     expect(ran(said)).toBe("");
+  });
+});
+
+/*
+ * A project cloned through the git gateway on a lease (the projects page of 28 November 2026, approved): its
+ * repository's, of an account of yours, without its token ever in the VM. The lease (the gateway's address for that
+ * one repository, and a token for it alone) is read and removed before anything else; the token goes to git only as a
+ * header of the clone, never into the repository's configuration; its remotes are then as you set them, their own
+ * addresses. A public one is cloned at its own address, its remotes set the same way. Here the gateway is a stand-in
+ * that serves a real repository over git's smart HTTP (git http-backend) and takes that token alone.
+ */
+describe("a project cloned on a lease, or at its own address", () => {
+  const TOKEN = "test-only-repository-lease-0123456789";
+  const REMOTES = JSON.stringify([
+    ["origin", "https://forge.example/wckdboy/invincible.git"],
+    ["github", "https://github.com/wckdboy/invincible.git"],
+  ]);
+
+  /** A stand-in gateway: git's smart HTTP for the repositories under `root`, for a bearer of TOKEN alone. */
+  function gateway(root: string) {
+    const asked: (string | null)[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const url = new URL(req.url);
+        asked.push(req.headers.get("authorization"));
+        if (req.headers.get("authorization") !== `Bearer ${TOKEN}`) return new Response("not this token\n", { status: 401 });
+        const body = req.method === "POST" ? new Uint8Array(await req.arrayBuffer()) : new Uint8Array();
+        const cgi = Bun.spawn(["git", "http-backend"], {
+          env: {
+            PATH: process.env.PATH ?? "/usr/bin:/bin",
+            GIT_PROJECT_ROOT: root,
+            GIT_HTTP_EXPORT_ALL: "1",
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: "/dev/null",
+            PATH_INFO: url.pathname,
+            QUERY_STRING: url.search.slice(1),
+            REQUEST_METHOD: req.method,
+            CONTENT_TYPE: req.headers.get("content-type") ?? "",
+            CONTENT_LENGTH: String(body.length),
+            HTTP_CONTENT_ENCODING: req.headers.get("content-encoding") ?? "",
+            GIT_PROTOCOL: req.headers.get("git-protocol") ?? "",
+          },
+          stdin: body,
+          stdout: "pipe",
+          stderr: "ignore",
+        });
+        const out = Buffer.from(await new Response(cgi.stdout).arrayBuffer());
+        await cgi.exited;
+        const split = out.indexOf("\r\n\r\n") >= 0 ? out.indexOf("\r\n\r\n") + 4 : out.indexOf("\n\n") + 2;
+        const headers = new Headers();
+        let status = 200;
+        for (const line of out.subarray(0, split).toString().split(/\r?\n/)) {
+          const at = line.indexOf(":");
+          if (at <= 0) continue;
+          const [name, value] = [line.slice(0, at).trim(), line.slice(at + 1).trim()];
+          if (name.toLowerCase() === "status") status = Number(value.split(" ")[0]);
+          else headers.set(name, value);
+        }
+        return new Response(out.subarray(split), { status, headers });
+      },
+    });
+    return { url: `http://127.0.0.1:${server.port}`, asked, stop: () => server.stop(true) };
+  }
+
+  /** The repository, served bare as the gateway serves one. */
+  async function served(): Promise<string> {
+    const source = await repository();
+    const root = folder();
+    await git(root, "clone", "-q", "--bare", source, join(root, "invincible.git"));
+    return root;
+  }
+
+  test("through the lease: read and removed first, the token a header of the clone alone, the remotes as you set them", async () => {
+    const at = gateway(await served());
+    try {
+      writeFileSync(join(home, ".invincible-repository.json"), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: `${at.url}/invincible.git` }));
+      const dest = join(folder(), "projects", "invincible");
+      expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "origin", REMOTES, "lease"))).toEqual({ ok: true, said: "" });
+      expect(existsSync(join(home, ".invincible-repository.json"))).toBe(false);
+      expect(at.asked.length).toBeGreaterThan(0);
+      expect(at.asked.every((auth) => auth === `Bearer ${TOKEN}`)).toBe(true);
+      expect(await git(dest, "remote", "-v")).toBe(
+        [
+          "github\thttps://github.com/wckdboy/invincible.git (fetch)",
+          "github\thttps://github.com/wckdboy/invincible.git (push)",
+          "origin\thttps://forge.example/wckdboy/invincible.git (fetch)",
+          "origin\thttps://forge.example/wckdboy/invincible.git (push)",
+        ].join("\n"),
+      );
+      expect(readFileSync(join(dest, ".git", "config"), "utf8")).not.toContain(TOKEN);
+      expect(readFileSync(join(dest, "README.md"), "utf8")).toBe("# Hi\n");
+    } finally {
+      at.stop();
+    }
+  });
+
+  test("with no lease there, nothing is cloned and it says why; into a folder that has something, it is refused, its lease removed all the same", async () => {
+    const dest = join(folder(), "projects", "invincible");
+    expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "origin", REMOTES, "lease"))).toEqual({ ok: false, said: "its lease on the repository isn't there: ask again" });
+    expect(existsSync(dest)).toBe(false);
+    const full = folder();
+    writeFileSync(join(full, "x"), "x");
+    writeFileSync(join(home, ".invincible-repository.json"), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: "http://127.0.0.1:9/invincible.git" }));
+    expect(JSON.parse(await run(CLONE_INTO_SCRIPT, full, "origin", REMOTES, "lease"))).toEqual({ ok: false, said: "the checkout is there already" });
+    expect(existsSync(join(home, ".invincible-repository.json"))).toBe(false);
+  });
+
+  test("a public one at its own address: cloned, its remotes as you set them, the one that stands for it named as you named it", async () => {
+    const source = await repository();
+    const dest = join(folder(), "projects", "site");
+    expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "upstream", JSON.stringify([["upstream", "https://github.com/wckdboy/site.git"]]), source))).toEqual({ ok: true, said: "" });
+    expect(await git(dest, "remote")).toBe("upstream");
+    expect(await git(dest, "remote", "get-url", "upstream")).toBe("https://github.com/wckdboy/site.git");
   });
 });

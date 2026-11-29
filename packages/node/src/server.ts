@@ -172,7 +172,7 @@ import { writeFirst } from "./write-first.ts";
 import { type AnswerRecord, asideMessages, broughtBack, keepStep, type LiveTurn, TurnError, type TurnHub, type TurnSpec } from "./turns.ts";
 import { filesFor, UploadError, type Uploads, withAttachments } from "./uploads.ts";
 import { CHANGES_SCRIPT, changesView, fileView, filesView, KEPT_FROM_VIEW, LIST_SCRIPT, LookError, READ_SCRIPT } from "./workspace-look.ts";
-import { actionDone, BRANCH_SCRIPT, CLONE_SCRIPT, CLONE_TIMEOUT, COMMIT_SCRIPT, GIT_SCRIPT, GIT_TIMEOUT, gitView } from "./project-git.ts";
+import { actionDone, BRANCH_SCRIPT, CLONE_INTO_SCRIPT, CLONE_SCRIPT, CLONE_TIMEOUT, COMMIT_SCRIPT, GIT_SCRIPT, GIT_TIMEOUT, gitView } from "./project-git.ts";
 import { FORGE_NAMES, ForgeError, GITHUB_WEB, repositoriesOf, tokenOrigin, whoAmI } from "./forge-accounts.ts";
 import { type GitHubTokens, GitHubSignIns, renewGitHub } from "./forge-sign-ins.ts";
 import { GatewaySpend } from "./gateway-spend.ts";
@@ -187,7 +187,7 @@ import { type GivenSkills, SkillError, type SkillsService, type SkillWriter } fr
 import type { Assets } from "./assets.ts";
 import { compressedJson } from "./compress.ts";
 import { type Capabilities, isAlwaysOn } from "./capabilities.ts";
-import { handleGitGateway } from "./git-gateway.ts";
+import { accountGitScope, handleGitGateway } from "./git-gateway.ts";
 import { handleKeyGateway, leasedScopes, ungivable } from "./key-gateway.ts";
 import { handleSandboxSearch, SearchError, searchWeb } from "./search.ts";
 import { type Caller, ConnectorCallError, type ConnectorService } from "./connectors.ts";
@@ -4321,6 +4321,54 @@ export function createApp(ctx: AppContext) {
       return longRunning(looked(async () => {
         actionDone(await lookInWorkspace(TEAM_PRIMARY, CLONE_SCRIPT, [project.checkout, project.repo!], req.signal, CLONE_TIMEOUT));
         return gitView(await lookInWorkspace(TEAM_PRIMARY, GIT_SCRIPT, [project.checkout], req.signal, GIT_TIMEOUT), project.checkout);
+      }));
+    },
+    projectCheckout: async (input, p, req) => {
+      if (!isOwner(p) && p.kind !== "node") throw new HttpError(403, "only you clone a project");
+      const project = projectNamed(input.id);
+      // Its VM: your agent's computer, as your agent's node knows it; or, asked by that node, the one it names on this node.
+      let vm: { node: string; id: string };
+      if (p.kind === "node") {
+        const named = input.on?.split(":");
+        if (!named || named[0] !== "vm" || named[1] !== ctx.identity.id) throw new HttpError(400, "a checkout another node asks of this one names a VM on it");
+        vm = { node: named[1], id: named[2]! };
+      } else {
+        const computer = ctx.team?.store.computer() ?? null;
+        if (!computer) throw new HttpError(424, "your agent has no computer yet: make it first, and its checkouts go there");
+        if (input.on !== undefined && input.on !== `vm:${computer.node}:${computer.id}`) throw new HttpError(409, `a project's checkout goes on your agent's computer (vm:${computer.node}:${computer.id}) in this build: other environments take one later`);
+        vm = computer;
+      }
+      const environment = `vm:${vm.node}:${vm.id}`;
+      // (Your agent's computer is the asking node's agent's, or this node's own agent's.)
+      const its = armRun(teamArmLabel(p.kind === "node" ? p.device : ctx.identity.id, TEAM_PRIMARY));
+      const identity = project.identity;
+      const standing = identity ? (project.remotes.find((remote) => remote.name === identity.remote) ?? null) : null;
+      if (!identity || !standing) throw new HttpError(409, "this project has no remote to clone: give it one");
+      // Through the git gateway on a lease where an account of yours is on its forge (a repository there has an owner);
+      // else at its own address, a public one's.
+      const account = identity.owner ? (ctx.store.accounts().find((a) => a.host === identity.host) ?? null) : null;
+      if (!account && !standing.url.startsWith("https://")) throw new HttpError(409, `its remote is reached over ssh, and no key of yours reaches it from a VM: add your account on ${identity.host}, or give it an https remote`);
+      const dest = projectCheckout(project.id);
+      const clone = ["python3", "-I", "-c", CLONE_INTO_SCRIPT, dest, identity.remote, JSON.stringify(project.remotes.map((remote) => [remote.name, remote.url])), account ? "lease" : standing.url];
+      return longRunning(looked(async () => {
+        // The clone itself, on the node its computer is on: that node mints the lease, its gateway the one its VM reaches.
+        const cloned = await onNode<{ said: string }>(p, vm.node, routes.projectCheckout.path, { id: project.id, on: environment }, async () => {
+          const sandbox = ctx.sandbox!;
+          const view = await sandbox.get(vm.id);
+          outOfReach(view);
+          if (!view || view.run !== its) throw new HttpError(409, "a project's checkout goes in your agent's computer alone");
+          const ran = account
+            ? await sandbox.withRepositoryLease(vm.id, accountGitScope(account.id, identity.owner, identity.name), `/git/@${account.id}/${identity.owner}/${identity.name}.git`, clone, CLONE_TIMEOUT)
+            : await sandbox.exec(vm.id, clone, CLONE_TIMEOUT);
+          if (ran.exitCode !== 0) throw new HttpError(502, `the clone couldn't run in its computer: ${redact(ran.stderr || ran.stdout).trim().slice(0, 300) || `it ended with ${ran.exitCode}`}`);
+          return { said: ran.stdout };
+        }, { sandbox: vm.id });
+        // (Another node asked, for its agent's computer here: it reads what the clone said, records it, and answers you.)
+        if (p.kind === "node") return cloned;
+        actionDone(cloned.said);
+        // Recorded by the node you asked, a full one (the computer's may not be): every node then knows where it lives.
+        ctx.store.emit(ctx.identity, "project.checkout", { id: project.id, environment, path: dest });
+        return gitView(await lookInWorkspace(TEAM_PRIMARY, GIT_SCRIPT, [dest], req.signal, GIT_TIMEOUT), dest);
       }));
     },
     removeProject: (input) => {

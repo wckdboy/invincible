@@ -2,15 +2,16 @@ import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { avatarExpression, bodyFingerprint, ceilingThreads, clientIdFromKey, KERNEL, type LedgerEntry, type NoticeView, REFERENCE_SINGLE, routes, type Scope, signRequest, teamArmLabel, type RouteName, type SandboxView, type TeamEngramStatus, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
+import { avatarExpression, b64u, bodyFingerprint, ceilingThreads, clientIdFromKey, KERNEL, type LedgerEntry, newNodeIdentity, type NoticeView, REFERENCE_SINGLE, REPOSITORY_LEASE_FILE, routes, type Scope, sha256B64u, signRequest, teamArmLabel, type RouteName, type SandboxView, type TeamEngramStatus, type TeamSnapshot, type TeamTask, utf8 } from "@invincible/core";
 import { signInWindowsOf, windowsOf } from "@invincible/models";
 import { requestPairing, waitForApproval } from "@invincible/link";
-import { foundFleet, LedgerStore } from "@invincible/ledger";
+import { enrollDevice, foundFleet, LedgerStore, revokeDevice } from "@invincible/ledger";
 import { NETWORKS, OWN_IMAGES } from "@invincible/sandbox";
 import { startDaemon, type Daemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
 import type { Capabilities } from "../src/capabilities.ts";
 import { Database } from "bun:sqlite";
+import { armRun } from "../src/arms.ts";
 import { fakeDocker } from "./fake-docker.ts";
 import { answeringStarts } from "./start-answers.ts";
 import { freePort } from "./ports.ts";
@@ -46,6 +47,36 @@ let hisHold: Promise<void> | undefined;
 let cloneEntered = false;
 let releaseClone: (() => void) | undefined;
 let cloneHold: Promise<void> | undefined;
+/**
+ * A project's clone with its remotes as you set them (project-git.ts's CLONE_INTO_SCRIPT): the command it was, and the
+ * scope of the lease on its repository as the node held it while the clone ran (null: it had none).
+ */
+const clonesInto: { command: string[]; token: { providers: string[] | null } | null }[] = [];
+/** GitHub's API for this test alone (whose a token is), reached through the node's fetch: the real github.com, never. */
+const GITHUB_TOKEN = "test-only-github-token-0001";
+const forgeStrays: string[] = [];
+const forgeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (url === "https://api.github.com/user") {
+    const mine = new Headers(init?.headers).get("authorization") === `Bearer ${GITHUB_TOKEN}`;
+    return mine ? Response.json({ login: "wckdboy" }, { headers: { "x-oauth-scopes": "repo" } }) : new Response("Bad credentials", { status: 401 });
+  }
+  if (/^https:\/\/(?:[a-z0-9-]+\.)*(?:github\.com|sovware\.io|example\.test)(?:[/:]|$)/.test(url)) {
+    forgeStrays.push(url);
+    return new Response("not in this test", { status: 599 });
+  }
+  return fetch(input, init);
+}) as typeof fetch;
+/** A gateway token as the node holds it (its scope), or null: none, or revoked. */
+function tokenRow(token: string): { providers: string[] | null } | null {
+  const local = new Database(home.localPath, { readonly: true });
+  try {
+    const row = local.query<{ providers: string | null }, [string]>("SELECT providers FROM gw_tokens WHERE hash=?").get(sha256B64u(token));
+    return row ? { providers: row.providers ? (JSON.parse(row.providers) as string[]) : null } : null;
+  } finally {
+    local.close();
+  }
+}
 let cleanupFailure = false;
 let dockerSilent = false;
 /** What a vendor's tool says of itself in a VM, when its bridge is asked (`--status`; Antigravity's, `--check`): by tool. */
@@ -143,7 +174,7 @@ const start = () => startDaemon(home, { capabilities: caps, proxyPort: freePort(
     const threads = ceilingThreads(body, limit);
     return { at: Date.now(), tookMs: 1, reason, body: bodyFingerprint(body, limit), cpu: { single: REFERENCE_SINGLE, multi: REFERENCE_SINGLE * threads, threads, kernel: KERNEL } };
   },
-  shutdownGraceMs: 100, defaultHeartbeat: false, archiveIntervalMs: false,
+  shutdownGraceMs: 100, defaultHeartbeat: false, archiveIntervalMs: false, fetch: forgeFetch,
 });
 
 beforeAll(async () => {
@@ -164,6 +195,13 @@ beforeAll(async () => {
     if (text.includes("write-steer")) { steerEntered = true; await steerHold; }
     if (text.includes("hold-its")) { hisEntered = true; await hisHold; }
     // A project's clone, and a look at its checkout, answered as their scripts print (project-git.ts).
+    if (text.includes("'clone','--origin'")) {
+      // (Its lease, where it has one, as the node wrote it a moment before: the scope its token has while the clone runs.)
+      const lease = command.at(-1) === "lease" ? [...events].reverse().find((event) => event.kind === "lease" && event.text.includes(REPOSITORY_LEASE_FILE)) : undefined;
+      const token = lease ? (JSON.parse(Buffer.from(lease.text.split("\n").at(-1)!, "base64").toString()) as { INVINCIBLE_TOKEN: string }).INVINCIBLE_TOKEN : null;
+      clonesInto.push({ command, token: token ? tokenRow(token) : null });
+      return { code: 0, stdout: JSON.stringify({ ok: true, said: "" }) };
+    }
     if (text.includes("'clone','--',")) { cloneEntered = true; await cloneHold; return { code: 0, stdout: JSON.stringify({ ok: true, said: "Cloning into '/work/projects/slow'..." }) }; }
     if (text.includes("'symbolic-ref','--short'")) return { code: 0, stdout: JSON.stringify({ state: "ready", branch: "main", head: "abc1234", branches: ["main"], changed: 0, upstream: "origin/main", ahead: 0, behind: 0, remote: "https://example.test/slow.git", log: [] }) };
     return { code: 0, stdout: text.includes("gate-") ? "required gate passed" : "command completed" };
@@ -818,6 +856,98 @@ test("a project's first clone is answered as it goes: its head comes while the c
     await api("removeProject", { id: "slow" });
   }
 });
+
+test("a project cloned on your agent's computer: on a lease for its one repository where your account is on its forge, else at its own address; then recorded where it is", async () => {
+  // (The projects page of 28 November 2026, approved: its VM never holds your account's token, only a lease on the one
+  // repository through the git gateway, in a file of its own beside its model lease, revoked once the clone ends.)
+  if (!(await snapshot()).computer) await api("provisionAgent", { id: "primary" });
+  const computer = (await snapshot()).computer!;
+  const environment = `vm:${computer.node}:${computer.id}`;
+  const { account } = await api<{ account: { id: string } }>("addAccount", { kind: "github", token: GITHUB_TOKEN });
+  const remotes = [{ name: "origin", url: "https://github.com/wckdboy/invincible.git" }, { name: "mirror", url: "git@sovware.io:wckdboy/invincible.git" }];
+  await api("setProject", { id: "inv", name: "Invincible", remotes });
+  await api("setProject", { id: "site", name: "Site", remotes: [{ name: "origin", url: "https://example.test/team/site.git" }] });
+  await api("setProject", { id: "ssh-only", name: "Over ssh", remotes: [{ name: "origin", url: "git@example.test:team/app.git" }] });
+  await api("setProject", { id: "bare", name: "Bare" });
+  try {
+    const before = events.length;
+    expect(await api("projectCheckout", { id: "inv" })).toMatchObject({ checkout: "/work/projects/inv", state: "ready", branch: "main" });
+    // Its lease: in a file of its own, never the model lease; for its one repository, at the gateway, under your account.
+    const its = events.slice(before).filter((event) => event.target === `invincible-sbx-${computer.id}`);
+    const leases = its.filter((event) => event.kind === "lease");
+    expect(leases).toHaveLength(1);
+    expect(leases[0]!.text).toContain(`'${REPOSITORY_LEASE_FILE}'`);
+    expect(leases[0]!.text).not.toContain(".invincible-gateway.json");
+    const lease = JSON.parse(Buffer.from(leases[0]!.text.split("\n").at(-1)!, "base64").toString()) as { INVINCIBLE_TOKEN: string; INVINCIBLE_REPO_URL: string };
+    expect(lease.INVINCIBLE_REPO_URL).toEndWith(`/git/@${account.id}/wckdboy/invincible.git`);
+    // While the clone ran, its token read that repository alone; once it ended, it was revoked.
+    expect(clonesInto.at(-1)!.token).toEqual({ providers: [`git:@${account.id}:wckdboy:invincible`] });
+    expect(tokenRow(lease.INVINCIBLE_TOKEN)).toBeNull();
+    // The clone was given its remotes as you set them, the one that stands for it by its name, and no token, yours or the lease's.
+    expect(clonesInto.at(-1)!.command.slice(-4)).toEqual(["/work/projects/inv", "origin", JSON.stringify(remotes.map((remote) => [remote.name, remote.url])), "lease"]);
+    expect(its.filter((event) => event.kind !== "lease").map((event) => event.text).join("\n")).not.toContain(lease.INVINCIBLE_TOKEN);
+    expect(its.map((event) => event.text).join("\n")).not.toContain(GITHUB_TOKEN);
+    // Recorded where it is, so every node knows.
+    const projects = (await api<{ projects: { id: string; checkouts: { environment: string; path: string }[] }[] }>("projects")).projects;
+    expect(projects.find((project) => project.id === "inv")!.checkouts).toMatchObject([{ environment, path: "/work/projects/inv" }]);
+
+    // A repository on a host with no account of yours: at its own address, with no lease at all.
+    const plain = events.length;
+    expect(await api("projectCheckout", { id: "site", on: environment })).toMatchObject({ checkout: "/work/projects/site" });
+    expect(events.slice(plain).some((event) => event.kind === "lease" && event.text.includes(REPOSITORY_LEASE_FILE))).toBe(false);
+    expect(clonesInto.at(-1)).toEqual({ command: expect.arrayContaining(["/work/projects/site", "origin", "https://example.test/team/site.git"]), token: null });
+
+    // What it refuses before anything runs: an ssh remote with no account (no key of yours reaches it from a VM), no
+    // remote, another environment.
+    const tried = clonesInto.length;
+    await expect(api("projectCheckout", { id: "ssh-only" })).rejects.toThrow(/409 .*ssh/);
+    await expect(api("projectCheckout", { id: "bare" })).rejects.toThrow(/409 .*no remote/);
+    await expect(api("projectCheckout", { id: "inv", on: `vm:${computer.node}:0000000000` })).rejects.toThrow(/409 .*your agent's computer/);
+    expect(clonesInto).toHaveLength(tried);
+    expect(forgeStrays).toEqual([]);
+  } finally {
+    for (const id of ["inv", "site", "ssh-only", "bare"]) await api("removeProject", { id });
+    await api("removeAccount", { id: account.id });
+  }
+});
+
+test("a checkout another node asks of this one: into that node's agent's computer here, named, alone; never another VM", async () => {
+  // (Its computer may be on a node other than the one its agent runs on: that node mints the lease its VM reaches.)
+  if (!(await snapshot()).computer) await api("provisionAgent", { id: "primary" });
+  const computer = (await snapshot()).computer!;
+  const other = newNodeIdentity();
+  enrollDevice(daemon.store, daemon.identity, { device: other.id, name: "rack", kind: "node", box: b64u(other.boxPublic) });
+  const asOther = async (input: unknown): Promise<{ status: number; body: { error?: string } & Record<string, unknown> }> => {
+    const route = routes.projectCheckout;
+    const bytes = utf8(JSON.stringify(input));
+    const headers = await signRequest(other.id, (message) => other.sign(message), route.method, route.path, bytes, Date.now(), daemon.identity.id);
+    const response = await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { ...headers, "content-type": "application/json" }, body: bytes });
+    return { status: response.status, body: JSON.parse((await response.text()).trim()) };
+  };
+  await api("setProject", { id: "fwd", name: "Forwarded", remotes: [{ name: "origin", url: "https://example.test/team/fwd.git" }] });
+  // The asking node's agent's computer, on this node (small: the VMs before it here hold most of the host's room).
+  const { sandbox: its } = await api<{ sandbox: SandboxView }>("createSandbox", { persistent: true, isolation: "vm", network: "online", cpus: 1, memoryGb: 1, run: armRun(teamArmLabel(other.id, "primary")) });
+  try {
+    const tried = clonesInto.length;
+    // It names a VM on this node, or nothing runs.
+    expect(await asOther({ id: "fwd" })).toMatchObject({ status: 400 });
+    expect(await asOther({ id: "fwd", on: `vm:${other.id}:${computer.id}` })).toMatchObject({ status: 400 });
+    // This node's own agent's computer isn't the asking node's agent's: refused, and nothing runs in it.
+    expect(await asOther({ id: "fwd", on: `vm:${daemon.identity.id}:${computer.id}` })).toMatchObject({ status: 409, body: { error: expect.stringContaining("your agent's computer alone") } });
+    expect(clonesInto).toHaveLength(tried);
+    // Its own: cloned there, and what the clone said goes back to the node that asked, which records it (a full node,
+    // as the node a VM is on may not be) and answers you; this one records nothing of it.
+    const environment = `vm:${daemon.identity.id}:${its.id}`;
+    expect(await asOther({ id: "fwd", on: environment })).toEqual({ status: 200, body: { said: JSON.stringify({ ok: true, said: "" }) } });
+    expect(clonesInto.at(-1)).toEqual({ command: expect.arrayContaining(["/work/projects/fwd", "https://example.test/team/fwd.git"]), token: null });
+    const projects = (await api<{ projects: { id: string; checkouts: { environment: string }[] }[] }>("projects")).projects;
+    expect(projects.find((project) => project.id === "fwd")!.checkouts).toEqual([]);
+  } finally {
+    await api("destroySandbox", { id: its.id });
+    await api("removeProject", { id: "fwd" });
+    revokeDevice(daemon.store, daemon.identity, other.id, "the test is over");
+  }
+}, 20000);
 
 test("what a VM says that a look can't take comes back as its own error, never as an internal one", async () => {
   // (I10's finding, 27 November 2026: the converter caught only what its look threw at once, not what it threw later.)

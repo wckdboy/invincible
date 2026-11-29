@@ -17,7 +17,7 @@ import type { Usage } from "./spend.ts";
 import { PricedModel, PriceSchema, SpendLines, type EvalSpent, UsageBudgetInput } from "./usage.ts";
 import { COMPUTER_START, type ComputeUsage, EffortAsk, EffortLevel } from "./compute.ts";
 import { DecisionRequest } from "./decisions.ts";
-import { CancelLookInput, ConversationId, LookLaterInput, ProjectBranchInput, ProjectCommitInput, ProjectGitInput, ProjectId, ProjectInput } from "./chats.ts";
+import { CancelLookInput, ConversationId, LookLaterInput, ProjectBranchInput, ProjectCheckoutInput, ProjectCommitInput, ProjectGitInput, ProjectId, ProjectInput } from "./chats.ts";
 import { AccountAppInput, AccountId, AccountRepositoriesInput, AccountSignInInput, AccountSignInStateInput, AddAccountInput } from "./forges.ts";
 import { AgentId, AgentInput, TeamBacklogInput, TeamMergeInput, TeamOwnDailyInput, TeamPrimaryAgainInput, TeamPrimaryControlInput, TeamChangesInput, TeamCiInput, TeamFirstInput, TeamEngramInput, TeamShipInput, TeamFileInput, TeamFilesInput, TeamRecruitInput, TeamRemoveInput, TeamRoomId, TeamRoomInput, TeamPostInput, TeamSayInput, TeamSeenInput, TeamTaskId, TeamTaskInput, TeamGiveInput, TeamControlInput, TeamOutcomeControlInput, TeamOutcomeInput, TeamSteerInput, TeamWorkspaceRun, AgentModels } from "./team.ts";
 import { RunGates, RunProgressInput } from "./runs.ts";
@@ -915,6 +915,8 @@ export const routes = {
   projectCommit: { method: "POST", path: "/api/projects/commit", scope: "sandbox", input: ProjectCommitInput },
   /** Clone its repository into its checkout, the first time. */
   projectClone: { method: "POST", path: "/api/projects/clone", scope: "sandbox", input: ProjectGitInput },
+  /** A project cloned on an environment, through the git gateway on a lease where an account of yours is on its forge: yours alone. */
+  projectCheckout: { method: "POST", path: "/api/projects/checkout", scope: "sandbox", input: ProjectCheckoutInput },
   /** Where checkouts live and work runs (forges.ts EnvironmentView): the fleet's full nodes, and the VMs on them. */
   environments: { method: "GET", path: "/api/environments", scope: "mind:read", input: null },
   // ---- Your accounts on the forges (forges.ts): metadata in the mind, the token sealed in the vault, yours alone ----

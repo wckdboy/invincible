@@ -1,6 +1,6 @@
 import { chownSync, existsSync, mkdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type ActionClass, COMPUTER_START, type Decision, decide, type ExecResult, isGateUid, isReservedGatewayScope, LEASE_FILE, MAC_VM_OVERHEAD, NOTES_DIR, randomBytes, redact, type SandboxNetwork, type SandboxView, type SeatKind, TeamWorkspaceRun, VM_OVERHEAD, type VmOverhead, WORKSPACE_OWN } from "@invincible/core";
+import { type ActionClass, COMPUTER_START, type Decision, decide, type ExecResult, isGateUid, isReservedGatewayScope, LEASE_FILE, MAC_VM_OVERHEAD, REPOSITORY_LEASE_FILE, NOTES_DIR, randomBytes, redact, type SandboxNetwork, type SandboxView, type SeatKind, TeamWorkspaceRun, VM_OVERHEAD, type VmOverhead, WORKSPACE_OWN } from "@invincible/core";
 import { gateLeftArgs, gateSweepArgs, gateUsers } from "./gate.ts";
 import { FILL_PROXY_SOCKET, FILLER_UID, fillerArgs } from "./install-cache.ts";
 import { REGISTRY, type RegistryProxy, registryProxy } from "./registry-proxy.ts";
@@ -655,6 +655,8 @@ async function readCapped(stream: ReadableStream<Uint8Array>, max: number): Prom
  */
 /** The lease's write in the VM (python3 -I -c, its JSON as base64 the one argument): atomic, in its HOME. */
 const LEASE_WRITE = `import os,sys,base64,tempfile; h=os.path.expanduser('~'); f,p=tempfile.mkstemp(prefix='.invincible-gateway-',dir=h); os.write(f,base64.b64decode(sys.argv[1])); os.fsync(f); os.close(f); os.replace(p,os.path.join(h,'${LEASE_FILE}'))`;
+/** The same, for a lease on one repository (withRepositoryLease): a file of its own, beside the model lease, never over it. */
+const REPOSITORY_LEASE_WRITE = `import os,sys,base64,tempfile; h=os.path.expanduser('~'); f,p=tempfile.mkstemp(prefix='.invincible-gateway-',dir=h); os.write(f,base64.b64decode(sys.argv[1])); os.fsync(f); os.close(f); os.replace(p,os.path.join(h,'${REPOSITORY_LEASE_FILE}'))`;
 /** The exit of STOP_THEN_LEASE when its command failed: no lease was written. */
 const NOT_STOPPED = 86;
 /**
@@ -1552,6 +1554,44 @@ export class SandboxHost {
       return ran.code === 0 ? "written" : ran.code === NOT_STOPPED ? "not stopped" : "not written";
     } catch {
       return "not written";
+    }
+  }
+
+  /** A lease on one repository written in a VM's HOME (core's REPOSITORY_LEASE_FILE), beside its model lease: its held
+   * command session goes on, as that lease does (writeLease ends one). Whether it was. */
+  private async writeRepositoryLease(id: string, env: Record<string, string>): Promise<boolean> {
+    const payload = Buffer.from(JSON.stringify(env)).toString("base64");
+    try {
+      return (await this.docker(this.commandArgs(id, ["python3", "-I", "-c", REPOSITORY_LEASE_WRITE, payload], 30), 45_000)).code === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Owner only. A command run in a VM, an agent's included (your agent's computer), with a lease on one repository
+   * through the git gateway (the projects page of 28 November 2026): minted for that repository alone (`scope`, git:…),
+   * written in the VM's HOME in a file of its own beside its model lease (REPOSITORY_LEASE_FILE: never that one, which the
+   * VM goes on using), read and removed by the command, given it in no argument, and taken out of what the command says,
+   * then revoked once the command ends, whatever happened. `gitPath`: the gateway's path for the repository. The command
+   * runs as exec runs one (the VM busy while it does, a ledger line of it).
+   */
+  async withRepositoryLease(id: string, scope: string, gitPath: string, cmd: string[], timeoutSec: number): Promise<ExecResult> {
+    if (!/^git:/.test(scope) || !/^\/git\/[^\s]+\.git$/.test(gitPath)) throw new SandboxError("a lease on one repository is a git: scope and its gateway path", 400);
+    const sandbox = await this.get(id);
+    if (!sandbox) throw new SandboxError("no such sandbox on this node", 404);
+    if (sandbox.network === "isolated") throw new SandboxError("a VM with no network can't reach the git gateway", 409);
+    if (sandbox.status !== "running") throw new SandboxError(`its VM is ${sandbox.status}`, 409);
+    const minted = this.opts.tokens.mint({ label: `sandbox:${id}`, providers: [scope], ttlMinutes: 15, maxRequests: 200 });
+    try {
+      const { INVINCIBLE_GATEWAY } = gatewayEnv(minted.token, []);
+      if (!(await this.writeRepositoryLease(id, { INVINCIBLE_TOKEN: minted.token, INVINCIBLE_REPO_URL: `${INVINCIBLE_GATEWAY!.replace(/\/gw$/, "")}${gitPath}` }))) {
+        throw new SandboxError("could not give the VM its lease on the repository", 424);
+      }
+      const ran = await this.exec(id, cmd, timeoutSec);
+      return { ...ran, stdout: ran.stdout.replaceAll(minted.token, "…"), stderr: ran.stderr.replaceAll(minted.token, "…") };
+    } finally {
+      this.opts.tokens.revoke(minted.info.hash);
     }
   }
 

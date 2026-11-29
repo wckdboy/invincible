@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AttachmentRef } from "./api.ts";
-import { type AccountHost, canonicalRemote, parseRemote, Remote, RemoteName, repositoryIdentity, type RepositoryIdentity } from "./forges.ts";
+import { type AccountHost, canonicalRemote, EnvironmentId, parseRemote, Remote, RemoteName, repositoryIdentity, type RepositoryIdentity } from "./forges.ts";
 import type { TeamWorkStatus } from "./team.ts";
 import type { AnswerStatus, ChatNeeds, ChatState, QueuedMessage, QueueHold, TurnView } from "./turns.ts";
 
@@ -271,6 +271,12 @@ export const BranchName = z
 export const ProjectGitInput = z.strictObject({ id: ProjectId });
 export const ProjectBranchInput = z.strictObject({ id: ProjectId, branch: BranchName, create: z.boolean().default(false) });
 export const ProjectCommitInput = z.strictObject({ id: ProjectId, message: z.string().trim().min(1).max(2000) });
+/**
+ * A project cloned on an environment (the projects page of 28 November 2026): its remote that stands for it, through the
+ * git gateway on a lease where an account of yours is on its forge, else at its own address; its remotes then as you set
+ * them; the clone recorded as a checkout. On your agent's computer in this build (`on` left out, or its id).
+ */
+export const ProjectCheckoutInput = z.strictObject({ id: ProjectId, on: EnvironmentId.optional() });
 
 /** A project's checkout as git has it (`POST /api/projects/git`). */
 export interface ProjectGitView {
