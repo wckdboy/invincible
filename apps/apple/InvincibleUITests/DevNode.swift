@@ -129,6 +129,23 @@ struct DevNode {
     /// Something that needs you, at once: a device asking to join, by the label it returns.
     func poke() throws -> Poked { try JSONDecoder().decode(Poked.self, from: fetch("poke", method: "POST")) }
 
+    /// An Easy Connect ask waiting (GET /__dev/sso/asks): a device that signed in with the dev node's stand-in GitHub.
+    struct SignedIn: Decodable {
+        let name: String
+        let device: String
+        let sas: String
+        let via: String
+        let scopes: [String]
+    }
+
+    func signedIn() throws -> [SignedIn] {
+        struct Listed: Decodable { let asks: [SignedIn] }
+        return try JSONDecoder().decode(Listed.self, from: fetch("sso/asks")).asks
+    }
+
+    /// Every Easy Connect ask rejected and every sign-in's alert dismissed: the fleet as the tests after expect it.
+    func tidySignIns() throws { _ = try fetch("sso/tidy", method: "POST") }
+
     struct Drafted: Decodable { let draft: String }
 
     /// A loop drafted for you, woken by a webhook: adding it says the webhook's secret, this once.
@@ -211,6 +228,25 @@ extension XCUIApplication {
             tries += 1
             _ = primary.waitForExistence(timeout: 2)
         }
+    }
+
+    /// Forgets this device (Settings, This device, Forget), where it is paired: the Join screen after.
+    func forgetThisDevice() {
+        let join = descendants(matching: .any)["invite-link"]
+        guard !join.waitForExistence(timeout: 3) else { return }
+        home()
+        let settings = homeRow("home.settings")
+        guard settings.waitForExistence(timeout: 20) else { return }
+        settings.tap()
+        let device = descendants(matching: .any)["settings.device"].firstMatch
+        guard device.waitForExistence(timeout: 10) else { return }
+        device.tap()
+        let forget = buttons["settings.forget"]
+        guard forget.waitForExistence(timeout: 10) else { return }
+        forget.tap()
+        let sure = buttons.matching(NSPredicate(format: "label == 'Forget this device'")).firstMatch
+        if sure.waitForExistence(timeout: 5) { sure.tap() }
+        _ = join.waitForExistence(timeout: 10)
     }
 
     /// Your agent's chat, from Home.

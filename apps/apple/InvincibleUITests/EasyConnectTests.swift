@@ -1,0 +1,89 @@
+import XCTest
+
+/*
+ * Easy Connect on the iPhone, against the dev node's stand-in GitHub (scripts/dev-node.ts): Join offers the sign-in the
+ * node at the address you give offers, signs in through the system's web session and the node's own confirmation page,
+ * and shows the code another device approves the rest by. It leaves the fleet and the app as the tests after expect them:
+ * its asks rejected, its alerts dismissed, and the app paired by invite again (DevNode.openApp).
+ *
+ * With INVINCIBLE_SHOTS (TEST_RUNNER_INVINCIBLE_SHOTS) each screen is pictured in light and in dark, the app's own
+ * Appearance set for the launch, as attachments named `shot-connect-<screen>-<look>`.
+ */
+final class EasyConnectTests: XCTestCase {
+    /// The looks pictured: both where pictures were asked for, else the system's alone.
+    private var looks: [String] { ProcessInfo.processInfo.environment["INVINCIBLE_SHOTS"] != nil ? ["light", "dark"] : ["system"] }
+
+    override func tearDown() {
+        try? DevNode.named().tidySignIns()
+        super.tearDown()
+    }
+
+    @MainActor
+    func testJoinSignsInWithWhatTheNodeOffersAndShowsTheCodeForTheRest() throws {
+        let node = try DevNode.named()
+        let app = XCUIApplication()
+        for look in looks {
+            app.terminate()
+            app.launchArguments = look == "system" ? [] : ["-invincible.theme", look]
+            app.launch()
+            app.forgetThisDevice()
+            let field = app.descendants(matching: .any)["invite-link"]
+            XCTAssertTrue(field.waitForExistence(timeout: 20), "The Join screen never came")
+            // The node's address alone: it offers GitHub, so that is the screen's one way in, above the keyboard.
+            field.tap()
+            field.typeText(node.front.absoluteString)
+            let github = app.buttons["signin.github"]
+            XCTAssertTrue(github.waitForExistence(timeout: 15), "Join offered no sign-in for a node that offers GitHub")
+            XCTAssertFalse(app.buttons["ask-to-join"].exists, "Ask to join beside the sign-in: two ways in at the foot")
+            XCTAssertTrue(github.isHittable, "Continue with GitHub is under the keyboard")
+            shot("01-join-signin", look)
+            github.tap()
+            // The system asks once whether the app may sign in there.
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let allow = springboard.buttons["Continue"]
+            if allow.waitForExistence(timeout: 10) { allow.tap() }
+            // GitHub's stand-in signs in at once; the node's own page asks whether to connect this device.
+            let connect = button(beginning: "Connect", in: [app, XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")], timeout: 30)
+            XCTAssertNotNil(connect, "The node's confirmation page never came")
+            if look != "system" { shot("02-node-confirm", look) }
+            connect?.tap()
+            // Signed in: everyday use now, and the code the rest is approved by, the same as the node holds it by.
+            let code = app.descendants(matching: .any)["signin-code"]
+            XCTAssertTrue(code.waitForExistence(timeout: 30), "Signed in, but no code for the rest")
+            let shown = (code.label).filter(\.isNumber)
+            let held = try node.signedIn().map { $0.sas.filter(\.isNumber) }
+            XCTAssertTrue(held.contains(shown), "The app shows \(shown); the node holds \(held)")
+            shot("03-signed-in", look)
+            app.buttons["signin.continue"].tap()
+            let opened = Date().addingTimeInterval(30)
+            while !app.opened, Date() < opened { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+            XCTAssertTrue(app.opened, "Home never came after signing in")
+            // As the tests after expect it: the ask gone, the alert dismissed, the app paired by invite again.
+            try node.tidySignIns()
+            app.forgetThisDevice()
+        }
+        try app.openApp(node)
+    }
+
+    /// The first button whose words begin so, in any of these apps (the web session's page may be the app's or Safari's).
+    @MainActor
+    private func button(beginning words: String, in apps: [XCUIApplication], timeout: TimeInterval) -> XCUIElement? {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            for app in apps {
+                let found = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch
+                if found.exists, found.isHittable { return found }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return nil
+    }
+
+    @MainActor
+    private func shot(_ screen: String, _ look: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "shot-connect-\(screen)-\(look)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

@@ -113,3 +113,52 @@ struct ConnectTests {
         #expect(Connect.deviceName("\u{0007}") == "")
     }
 }
+
+/// What the Join screen's one field holds, and what a link handed to it (pasted, scanned, opened) puts there.
+@MainActor struct JoinTargetTests {
+    let pairing = Vectors.shared.pairing
+
+    @Test func theFieldHoldsAnInviteANodeToSignInToOrNothing() throws {
+        let keep = try #require(URL(string: "https://keep.example.test"))
+        #expect(PairingModel.target("") == nil)
+        #expect(PairingModel.target("  ") == nil)
+        // An invite as pairing reads it: its link's address, or a bare one's own endpoint.
+        #expect(PairingModel.target(pairing.url) == .invite(origin: Joining.origin(for: pairing.url, invite: pairing.invite)))
+        #expect(PairingModel.target(pairing.token) == .invite(origin: Joining.origin(for: pairing.token, invite: pairing.invite)))
+        // A node's address, as a Quick Connect link gives it, a link to it, or typed alone.
+        #expect(PairingModel.target("invincible://connect?origin=https%3A%2F%2Fkeep.example.test&provider=github") == .node(origin: keep, provider: .github))
+        #expect(PairingModel.target("https://keep.example.test/") == .node(origin: keep, provider: nil))
+        #expect(PairingModel.target("keep.example.test") == .node(origin: keep, provider: nil))
+        #expect(PairingModel.target("http://localhost:7777") == .node(origin: try #require(URL(string: "http://127.0.0.1:7777")), provider: nil))
+        // Never plain http to another machine, an emulator's alias, a path, or words.
+        #expect(PairingModel.target("http://192.0.2.10:7777") == nil)
+        #expect(PairingModel.target("http://10.0.2.2:8443") == nil)
+        #expect(PairingModel.target("https://keep.example.test/evil") == nil)
+        #expect(PairingModel.target("my node") == nil)
+        #expect(PairingModel.target("invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&error=expired") == nil)
+    }
+
+    @Test func aLinkHandedOverIsPutInTheFieldAsCoreReadsIt() throws {
+        let model = PairingModel()
+        // An invite at the app's own scheme, which pairing's reader doesn't read, becomes its link at the node it names.
+        model.take("invincible://pair?invite=\(pairing.token)&origin=https%3A%2F%2Fkeep.example.test")
+        #expect(model.link == "https://keep.example.test/#pair=\(pairing.token)")
+        #expect(try Invite.decode(model.link) == pairing.invite)
+        #expect(model.target == .invite(origin: URL(string: "https://keep.example.test")))
+        // A Quick Connect link becomes its node's address, the provider it chose offered first.
+        model.take("invincible://connect?origin=https%3A%2F%2Fkeep.example.test&provider=cloudflare")
+        #expect(model.link == "https://keep.example.test")
+        #expect(model.chosen == .cloudflare)
+        // Anything else as it came, for pairing to say what it is.
+        model.take("not a link")
+        #expect(model.link == "not a link")
+    }
+
+    @Test func noSignInIsOfferedForAnInviteNorBeforeTheNodeSaid() {
+        let model = PairingModel()
+        model.take(pairing.url)
+        #expect(model.offered.isEmpty)
+        model.take("https://keep.example.test")
+        #expect(model.offered.isEmpty)
+    }
+}

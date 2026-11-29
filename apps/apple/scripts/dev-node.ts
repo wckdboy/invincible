@@ -56,6 +56,14 @@ import { spawned } from "../../../bench/spawned.ts";
  *   POST /__dev/demo/until?task=<id>&state=running|review|done|failed
  *                                  a demo let go step by step until it is there (review: its reviewer held, reading it),
  *                                  answered once it is: { status, held }; 504 after four minutes
+ *   GET  /__dev/sso/asks           the Easy Connect asks waiting: { asks: [{ name, device, sas, via, scopes }] }
+ *   POST /__dev/sso/tidy           every Easy Connect ask waiting rejected and every sign-in's alert dismissed, so the
+ *                                  tests after a sign-in find the fleet as they would have: { rejected, dismissed }
+ *
+ * Easy Connect is on with GitHub, through a stand-in of GitHub's own on loopback (its authorize page, its token and its
+ * user, as packages/node/test/sso.test.ts mocks them): it signs you in at once as the one user the node's list names
+ * (id 583231), and the node's own confirmation page follows, as it would after GitHub's. The node's public address is
+ * the front's.
  *
  *   bun apps/apple/scripts/dev-node.ts [--dir <dir>] [--heavy] [--auto-approve] [--desktop-frames <file>]
  *   (SIGINT or SIGTERM stops it, deleting its home)
@@ -395,10 +403,54 @@ const standInShell = (_argv: string[], _size: { cols: number; rows: number }, on
   };
 };
 
+// ---------- a stand-in GitHub, for Easy Connect ----------
+// Its authorize page sends you straight back with a code (PKCE's challenge kept), its token endpoint takes that code with
+// its verifier and the node's client secret, and its user is the one the node's list names. Nothing here is GitHub's.
+const GITHUB_SECRET = "stand-in-client-secret";
+const GITHUB_USER = { id: 583231, login: "owner", type: "User" };
+const githubCodes = new Map<string, string>();
+const githubTokens = new Set<string>();
+const standInGithub = Bun.serve({
+  port: 0,
+  hostname: "127.0.0.1",
+  fetch: async (req) => {
+    const url = new URL(req.url);
+    if (url.pathname === "/login/oauth/authorize") {
+      const back = url.searchParams.get("redirect_uri");
+      const state = url.searchParams.get("state");
+      const challenge = url.searchParams.get("code_challenge");
+      if (!back || !state || !challenge || url.searchParams.get("code_challenge_method") !== "S256") return new Response("bad request", { status: 400 });
+      const code = core.b64u(crypto.getRandomValues(new Uint8Array(16)));
+      githubCodes.set(code, challenge);
+      return Response.redirect(`${back}?code=${code}&state=${encodeURIComponent(state)}`, 302);
+    }
+    if (url.pathname === "/login/oauth/access_token" && req.method === "POST") {
+      const form = new URLSearchParams(await req.text());
+      const challenge = githubCodes.get(form.get("code") ?? "");
+      githubCodes.delete(form.get("code") ?? "");
+      if (!challenge || core.sha256B64u(form.get("code_verifier") ?? "") !== challenge || form.get("client_secret") !== GITHUB_SECRET) {
+        return Response.json({ error: "bad_verification_code" }, { status: 401 });
+      }
+      const token = core.b64u(crypto.getRandomValues(new Uint8Array(16)));
+      githubTokens.add(token);
+      return Response.json({ access_token: token, token_type: "bearer" });
+    }
+    if (url.pathname === "/user") {
+      const token = (req.headers.get("authorization") ?? "").replace(/^Bearer /, "");
+      if (!githubTokens.delete(token)) return Response.json({ message: "Bad credentials" }, { status: 401 });
+      return Response.json(GITHUB_USER);
+    }
+    return new Response("not found", { status: 404 });
+  },
+});
+servers.push(standInGithub);
+const github = `http://127.0.0.1:${standInGithub.port}`;
+
 // ---------- start ----------
 const proxyPort = freePort();
 const started = await startDaemon(home, {
   ...liveDesktop,
+  ssoEndpoints: { githubAuthorize: `${github}/login/oauth/authorize`, githubToken: `${github}/login/oauth/access_token`, githubApi: github },
   capabilities: caps,
   proxyPort,
   log: () => {},
@@ -625,6 +677,11 @@ const askToJoin = async (name: string): Promise<number> => {
   await response.text();
   return response.status;
 };
+/** The Easy Connect asks waiting (pairing rows whose invite is a sign-in's). */
+const ssoAsks = async () =>
+  ((await admin("pairings")) as { pairings: core.PairingView[] }).pairings
+    .filter((ask) => ask.invite.startsWith("sso.") && ask.via)
+    .map((ask) => ({ invite: ask.invite, name: ask.name, device: ask.device, sas: ask.sas, via: ask.via, scopes: ask.scopes ?? [] }));
 let invite: { url: string; invite: string };
 const appInvites = new Set<string>();
 const front = Bun.serve({
@@ -696,6 +753,15 @@ const front = Bun.serve({
           await Bun.sleep(250);
         }
         return Response.json({ error: `the demo didn't reach ${want} in four minutes` }, { status: 504 });
+      }
+      if (control === "sso/asks") return Response.json({ asks: await ssoAsks() });
+      if (control === "sso/tidy" && req.method === "POST") {
+        const asks = await ssoAsks();
+        for (const ask of asks) await admin("rejectPairing", { invite: ask.invite, device: ask.device });
+        const { notices } = (await admin("notices")) as { notices: { key: string }[] };
+        const alerts = notices.filter((notice) => notice.key.startsWith("sso-enrolled:"));
+        for (const notice of alerts) await admin("dismissNotice", { key: notice.key });
+        return Response.json({ rejected: asks.length, dismissed: alerts.length });
       }
       if (control === "poke" && req.method === "POST") {
         const label = `Poke ${++pokes} iPad`;
@@ -773,10 +839,14 @@ const origin = `http://127.0.0.1:${front.port}`;
 invite = await admin("createInvite", { kind: "client", origin, scopes: core.CLIENT_DEFAULT_SCOPES });
 /** The app's own invites, by their ids (invite.txt's, and each /__dev/invite gave): a request made with one is an app's. */
 appInvites.add(core.decodeInvite(invite.invite).i);
+// Easy Connect, with GitHub's stand-in: the node's public address is the front's, where the app comes in.
+await admin("setPublicOrigin", { origin });
+await admin("setSsoProvider", { provider: "github", clientId: "Iv1.dev-node-stand-in", clientSecret: GITHUB_SECRET, allowed: [{ id: GITHUB_USER.id, label: GITHUB_USER.login }] });
 writeFileSync(join(dir, "invite.txt"), `${invite.url}\n`);
 writeFileSync(join(dir, "front.txt"), `${origin}\n`);
 say(`node keep (fleet homelab) at ${origin}`);
 say(`invite: ${invite.url}`);
+say(`Easy Connect: Continue with GitHub (a stand-in at ${github}, signing you in as ${GITHUB_USER.login}) at ${origin}`);
 say(`(also in ${join(dir, "invite.txt")}; approve a request with: echo <code> > ${join(dir, "approve")}${autoApprove ? ", or it is let in by itself (--auto-approve)" : ""})`);
 
 // A second device asks too once the app is in, so the app's Inbox has a device to answer: a fake key, a code of its own.
