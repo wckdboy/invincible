@@ -84,17 +84,20 @@ object NotifyPayload {
     }
 
     /** Where a tap opens, as Nav's address: the very task, the chat (the kept one is opened by its id), the Inbox, Settings;
-     * the Overview (the web's) is Home here, where the work is. */
+     * the Overview (the web's), and anything else, is the list here (Nav.ROOT), every agent and room. */
     fun address(n: Notice): String = addressOf(n.open, n.task)
 
-    /** The same, from what a notification's intent carries (its place, and the task it names): anything else is Home. */
+    /** The same, from what a notification's intent carries (its place, and the task it names): anything else is the list. */
     fun addressOf(open: String?, task: String?): String = when (open) {
-        "task" -> task?.takeIf(::isTaskId)?.let { "task:$it" } ?: "home"
+        "task" -> task?.takeIf(::isTaskId)?.let { "task:$it" } ?: LIST
         "chat" -> "chat"
         "inbox" -> "inbox"
         "settings" -> "settings"
-        else -> "home"
+        else -> LIST
     }
+
+    /** The list's address (Nav.ROOT): where the app opens, every agent and room. */
+    private const val LIST = "list"
 
     fun isTaskId(id: String): Boolean = TASK.matches(id)
     fun isConversationId(id: String): Boolean = CONVERSATION.matches(id)

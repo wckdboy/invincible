@@ -86,11 +86,11 @@ class NotifyPayloadTest {
         assertEquals("chat", NotifyPayload.address(NotifyPayload.read(finished)!!))
         assertEquals("inbox", NotifyPayload.address(NotifyPayload.read(approval)!!))
         assertEquals("settings", NotifyPayload.address(NotifyPayload.read(with(approval, "kind" to "test", "open" to "settings", "action" to null, "approvable" to null))!!))
-        // The Overview is the web's: here, Home, where the work is.
-        assertEquals("home", NotifyPayload.address(NotifyPayload.read(with(finished, "open" to "overview", "conversation" to null))!!))
+        // The Overview is the web's: here, the list (Nav.ROOT), every agent and room; the work's own page is gone.
+        assertEquals("list", NotifyPayload.address(NotifyPayload.read(with(finished, "open" to "overview", "conversation" to null))!!))
         // What a notification's intent carries is read again at the tap: only the app's own places, and a task by its own id.
         assertEquals("task:task-abc123def456", NotifyPayload.addressOf("task", "task-abc123def456"))
-        for ((open, task) in listOf("task" to null, "task" to "../evil", "journal" to null, null to null, "https://evil.example" to null)) assertEquals("home", NotifyPayload.addressOf(open, task))
+        for ((open, task) in listOf("task" to null, "task" to "../evil", "journal" to null, null to null, "https://evil.example" to null)) assertEquals("list", NotifyPayload.addressOf(open, task))
         assertTrue(NotifyPayload.isActionId("a_0123456789abcdefghijkl"))
         assertFalse(NotifyPayload.isActionId("a_short"))
         assertTrue(NotifyPayload.isConversationId(chat))
@@ -101,11 +101,11 @@ class NotifyPayloadTest {
         val t = NotifyPayload.read(task)!!
         assertTrue(NotifyPayload.aboutWhatShows(t, "task:task-abc123def456"))
         assertFalse(NotifyPayload.aboutWhatShows(t, "task:task-zzz999zzz999"))
-        assertFalse(NotifyPayload.aboutWhatShows(t, "home"))
+        assertFalse(NotifyPayload.aboutWhatShows(t, "list"))
         assertFalse(NotifyPayload.aboutWhatShows(t, null))
         val a = NotifyPayload.read(approval)!!
         assertTrue(NotifyPayload.aboutWhatShows(a, "inbox"))
-        assertFalse(NotifyPayload.aboutWhatShows(a, "home"))
+        assertFalse(NotifyPayload.aboutWhatShows(a, "list"))
         // A test always shows: it's what you asked to see.
         val test = NotifyPayload.read(with(approval, "kind" to "test", "open" to "settings", "action" to null, "approvable" to null))!!
         assertFalse(NotifyPayload.aboutWhatShows(test, "settings"))
