@@ -579,12 +579,13 @@ describe("Easy Connect: Cloudflare Access (web zero-reload + native handoff + se
     expect(nativeLoc.host).toBe("sso-callback");
     expect((await h.finishFlow(nativeClient, { tx: nativeLoc.searchParams.get("tx")!, ticket: nativeLoc.searchParams.get("ticket")! })).res.status).toBe(200);
 
-    // 3. Reject service_token JWT (even with valid signature, iss, aud, and owner email!)
+    // 3. Reject a service token's JWT, in the shape Cloudflare Access sends one (type "app" like a person's, a
+    //    common_name of the token's client id, an empty sub, no email): valid signature, iss and aud notwithstanding.
     const svcClient = h.makeClient();
     const sSvc = await (await h.startFlow(svcClient, "cloudflare", { returnTo: "web" })).res.json();
     const svcRes = await h.req("POST", "/connect/sso/cloudflare/verify", {
       body: { tx: sSvc.tx },
-      headers: { "sec-fetch-site": "same-origin", "cf-access-jwt-assertion": makeCfJwt({ type: "service_token" }) },
+      headers: { "sec-fetch-site": "same-origin", "cf-access-jwt-assertion": makeCfJwt({ common_name: "FAKE-client-id.access", sub: "", email: undefined }) },
     });
     expect(svcRes.status).toBe(403);
 
@@ -596,6 +597,41 @@ describe("Easy Connect: Cloudflare Access (web zero-reload + native handoff + se
       headers: { "sec-fetch-site": "same-origin", "cf-access-authenticated-user-email": "owner@example.test" },
     });
     expect(spoofRes.status).toBe(401);
+  });
+});
+
+describe("Easy Connect: Cloudflare Access service tokens never enroll", () => {
+  test("a token with a common_name, or with an empty or missing sub, is refused even when it names an allowlisted email", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "cloudflare", teamDomain: CF_TEAM, aud: [CF_AUD], allowedEmails: ["owner@example.test"] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const cfJwt = (claims: Record<string, unknown>) =>
+      signRs256Jwt(
+        RSA_2048.privateKey,
+        { alg: "RS256", kid: "cf-kid-1", typ: "JWT" },
+        { iss: `https://${CF_TEAM}.cloudflareaccess.com`, aud: [CF_AUD], type: "app", iat: Math.floor(h.getNow() / 1000) - 5, exp: Math.floor(h.getNow() / 1000) + 300, ...claims },
+      );
+    // Cloudflare's service-token shape (no email at all), then the same with an allowlisted email added, then a
+    // person's shape whose sub is empty or missing: none is a person who signed in.
+    for (const claims of [
+      { common_name: "FAKE-client-id.access", sub: "" },
+      { common_name: "FAKE-client-id.access", sub: "", email: "owner@example.test" },
+      { common_name: "FAKE-client-id.access", sub: "cf-user-1", email: "owner@example.test" },
+      { sub: "", email: "owner@example.test" },
+      { email: "owner@example.test" },
+    ]) {
+      const client = h.makeClient();
+      const started = await (await h.startFlow(client, "cloudflare", { returnTo: "web" })).res.json();
+      const res = await h.req("POST", "/connect/sso/cloudflare/verify", {
+        body: { tx: started.tx },
+        headers: { "sec-fetch-site": "same-origin", "cf-access-jwt-assertion": cfJwt(claims) },
+      });
+      expect({ claims, status: res.status }).toEqual({ claims, status: 403 });
+      expect(h.store.device(client.id)).toBeNull();
+    }
   });
 });
 

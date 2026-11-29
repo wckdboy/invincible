@@ -55,7 +55,7 @@ import { JwksCache, JwtVerifyError, readBoundedText } from "./jwks.ts";
  * Easy Connect SSO engine:
  *   - 3-step callback-hijack & Login-CSRF resistant enrollment handshake (start -> IdP callback -> finish)
  *   - Hardened verifiers for Google OIDC (RS256 + PKCE + nonce + email_verified + optional sub pin),
- *     Cloudflare Access (RS256 + iss + aud + type==="app" + allowlist; rejects service_token), and
+ *     Cloudflare Access (RS256 + iss + aud + a person's app token + allowlist; rejects service tokens), and
  *     GitHub OAuth (PKCE + api.github.com/user immutable numeric id + type==="User").
  *   - Enrolls exclusively `kind: "client"` devices (never full nodes, never `gateway:mint`).
  *   - Zero tokens, codes, tickets, or raw emails ever logged or persisted in the replicated ledger.
@@ -1131,8 +1131,11 @@ export class SsoService {
       return { ok: false, error: "access_denied", status: 403 };
     }
 
-    // Strict guard: require human interactive Access token (`type === "app"`), rejecting `service_token` / `org`!
-    if (claims.type !== "app") {
+    // A person who signed in, never a service token. Cloudflare marks both `type: "app"`; a service token's JWT carries
+    // `common_name` (its client id), an empty `sub` and no email, a person's an identity `sub` and an email. So: an app
+    // token, with no common_name at all, and a non-empty sub.
+    const serviceToken = "common_name" in claims || typeof claims.sub !== "string" || claims.sub.length === 0;
+    if (claims.type !== "app" || serviceToken) {
       this.recordLedger({
         target: tx.device,
         verdict: "deny",
@@ -1147,7 +1150,7 @@ export class SsoService {
     }
 
     const email = claims.email.trim().toLowerCase();
-    const subHash = this.subjectHash("cloudflare", typeof claims.sub === "string" && claims.sub ? claims.sub : email);
+    const subHash = this.subjectHash("cloudflare", claims.sub as string);
     if (!cfPolicy.allowedEmails.includes(email)) {
       this.recordLedger({
         target: tx.device,
