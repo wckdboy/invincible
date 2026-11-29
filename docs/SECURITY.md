@@ -874,6 +874,32 @@ The lead's ruling of 29 November 2026: a credential in a URL never enters the re
   projects-accounts.e2e.test.ts` (no answer, line or event carries a refused one; an old one is shown without its token,
   never cloned, and the doctor says so), `import/import.test.ts`, `doctor.test.ts` and `inv/work.test.ts`.
 
+## A project's checkout through your account (tested)
+
+- **Yours alone.** `projectCheckout` needs `sandbox` and a device of yours or the admin token: an agent is refused. A peer
+  full node may ask this node only for a checkout into its own agent's computer here, told by the VM's run label.
+- **The VM never holds your account's token.** Where an account of yours is on the repository's forge, the clone goes
+  through the git gateway on a lease minted for that one repository (`git:@<account>:<owner>:<repo>`: upload-pack alone,
+  to that forge alone; 15 minutes or 200 requests). The lease is written to `.invincible-repository.json` in the VM's
+  HOME, beside its model lease and never over it, read and removed by the clone before anything else, and revoked when
+  the clone ends, whatever happened; what the clone says comes back with it taken out. With no account there, it is
+  cloned at its own https address. An ssh remote with no account is refused: no key of yours reaches it from a VM.
+- **Residual risk: the lease while the clone runs.** git takes the lease's header in its environment
+  (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`), never on its command line. Measured on Linux (git 2.47.3, 29 November 2026), another
+  user of the VM read the token in none of its `ps` lines, /proc command lines or environments, where `-c` put it in
+  git's command line. The clone's own user, which is the agent's processes in its computer, can read it in the clone's
+  environment while the clone runs. It reads one repository, the one the agent then has in full, for at most 15 minutes
+  or 200 requests, and is revoked when the clone ends.
+- **Recorded where it lives.** The node you asked records `project.checkout`. It is a full node, and the ledger takes a
+  checkout from full nodes alone, so every node knows where a clone of it is.
+- Tests: `packages/sandbox/test/repository-lease.test.ts` (the lease's one scope, its own file, revoked after and taken
+  out of what the command says; none for a VM with no network), `packages/node/test/project-git.test.ts` (a stand-in
+  gateway on git http-backend: the clone through the lease, its token in no command line git is given, the remotes as
+  you set them), `packages/node/test/team-vm.e2e.test.ts` (the route; a public repository at its own address; ssh with
+  no account, no remote and another environment refused; a peer node's checkout into its own agent's computer alone),
+  `packages/node/test/git-gateway.test.ts` (receive-pack, another repository, another account and a climbing path
+  refused).
+
 ## Coding agents (tested)
 
 - **Keys stay out.** OpenCode in a sandbox reaches models only through the gateway, on a token scoped to one provider that dies with the sandbox; the provider key never enters the sandbox. Its config is written by Invincible and holds only `{env:…}` references.

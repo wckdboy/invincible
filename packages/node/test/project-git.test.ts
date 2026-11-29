@@ -366,10 +366,22 @@ describe("a project cloned on a lease, or at its own address", () => {
 
   test("through the lease: read and removed first, the token a header of the clone alone, the remotes as you set them", async () => {
     const at = gateway(await served());
+    // (git a stand-in on its PATH, writing down each command line it is given and whether the lease is in its environment:
+    // the token reaches git there alone, never in a command line, where another user's `ps` reads it; the lead's ask of
+    // 29 November 2026, measured on Linux: none of that user's ps lines or /proc command lines held it so, one did as -c.)
+    const bin = folder();
+    const argv = join(bin, "argv.log");
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${argv}'\ncase "\${GIT_CONFIG_VALUE_0-}" in *'${TOKEN}'*) echo lease >> '${argv}.env';; esac\nexec '${Bun.which("git")}' "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
     try {
       writeFileSync(join(home, ".invincible-repository.json"), JSON.stringify({ INVINCIBLE_TOKEN: TOKEN, INVINCIBLE_REPO_URL: `${at.url}/invincible.git` }));
       const dest = join(folder(), "projects", "invincible");
-      expect(JSON.parse(await run(CLONE_INTO_SCRIPT, dest, "origin", REMOTES, "lease"))).toEqual({ ok: true, said: "" });
+      const ran = await spawned(["python3", "-I", "-c", CLONE_INTO_SCRIPT, dest, "origin", REMOTES, "lease"], { stdout: "pipe", stderr: "pipe", env: { ...env, PATH: `${bin}:${process.env.PATH}` } });
+      expect(JSON.parse(ran.stdout.toString())).toEqual({ ok: true, said: "" });
+      expect(readFileSync(argv, "utf8")).toContain("clone --origin origin");
+      expect(readFileSync(argv, "utf8")).not.toContain(TOKEN);
+      // The clone alone had it, in its environment; the remotes set after it, none.
+      expect(readFileSync(`${argv}.env`, "utf8").trim().split("\n")).toEqual(["lease"]);
       expect(existsSync(join(home, ".invincible-repository.json"))).toBe(false);
       expect(at.asked.length).toBeGreaterThan(0);
       expect(at.asked.every((auth) => auth === `Bearer ${TOKEN}`)).toBe(true);

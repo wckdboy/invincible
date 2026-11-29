@@ -113,11 +113,15 @@ print(json.dumps({"ok":r.returncode==0,"said":(r.stderr or r.stdout).decode(erro
  * you set them (the projects page of 28 November 2026). `source` is `lease`: its repository through the git gateway, on
  * the lease the node wrote in the VM's HOME (core's REPOSITORY_LEASE_FILE), read and removed before anything else, its
  * token a header of the clone alone, by HTTP or HTTPS alone (held git's LEASE_OFF), never in the repository's
- * configuration. Or its own address, a public one's. Either way the remote that stands for it is named as you named it,
+ * configuration. The header reaches git in its environment (GIT_CONFIG_COUNT/KEY/VALUE), never on its command line,
+ * which another user of the VM reads in `ps` (the lead's ask of 29 November 2026, measured on Linux: as `-c`, one of
+ * that user's ps lines held it; so, none). Processes of the clone's own user still read its environment while it runs.
+ * Or its own address, a public one's. Either way the remote that stands for it is named as you named it,
  * and every remote then has its own address: the gateway's was the clone's alone.
  */
 export const CLONE_INTO_SCRIPT = `${HELD}dest,standing,remotes,source=sys.argv[1],sys.argv[2],json.loads(sys.argv[3]),sys.argv[4]
 header=[]
+lease={}
 if source=='lease':
     lease=os.path.join(os.path.expanduser('~'),'${REPOSITORY_LEASE_FILE}')
     try:
@@ -128,11 +132,12 @@ if source=='lease':
         try: os.remove(lease)
         except OSError: pass
     source=d.get('INVINCIBLE_REPO_URL','')
-    header=[*LEASE_OFF,'-c','http.extraHeader=Authorization: Bearer '+d.get('INVINCIBLE_TOKEN','')]
+    header=LEASE_OFF
+    lease={'GIT_CONFIG_COUNT':'1','GIT_CONFIG_KEY_0':'http.extraHeader','GIT_CONFIG_VALUE_0':'Authorization: Bearer '+d.get('INVINCIBLE_TOKEN','')}
 if os.path.isdir(dest) and os.listdir(dest):
     print(json.dumps({"ok":False,"said":"the checkout is there already"}));sys.exit(0)
 os.makedirs(os.path.dirname(dest),exist_ok=True)
-r=subprocess.run(['git',*RUN_OFF,*header,'clone','--origin',standing,'--',source,dest],capture_output=True,timeout=840,env=GIT_ENV)
+r=subprocess.run(['git',*RUN_OFF,*header,'clone','--origin',standing,'--',source,dest],capture_output=True,timeout=840,env={**GIT_ENV,**lease})
 if r.returncode:
     print(json.dumps({"ok":False,"said":(r.stderr or r.stdout).decode(errors='replace')[-600:]}));sys.exit(0)
 for name,url in remotes:
