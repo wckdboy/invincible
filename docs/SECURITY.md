@@ -952,7 +952,11 @@ The lead's ruling of 29 November 2026: a credential in a URL never enters the re
   (`.invincible-repository-<random>.json`, core's `REPOSITORY_LEASE_NAME`), beside its model lease and never over it;
   the clone is given that name and reads only a file of such a name, read and removed before anything else; the lease is
   revoked when the clone ends, whatever happened; what the clone says comes back with it taken out. One VM's leases go
-  one at a time, from the lease's write to its revoke, so two checkouts at once never read each other's.
+  one at a time, from the lease's write to its revoke, so two checkouts at once never read each other's. A lease file
+  whose command never read it (the command threw first, as a VM gone away does) is removed as the VM's next lease is
+  written; its token was revoked as the command ended or, where the node itself stopped first, runs out within its 15
+  minutes (the re-check of 29 November 2026, R2; `packages/sandbox/test/repository-lease.test.ts`, the write's own
+  script run in a real HOME).
 - **Only remotes you set clone through your account.** Who set each remote is recorded beside them (project.defined's
   `withAccount`): one set by a device that holds `vault:write`, or the admin token, or the import, is cloned through
   your account; one set by a device that may not (a phone with `brain:write` alone), or before this was recorded, is

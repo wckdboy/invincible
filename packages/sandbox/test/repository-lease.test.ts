@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { LEASE_FILE, REPOSITORY_LEASE_NAME } from "@invincible/core";
+import { spawned } from "../../../bench/spawned.ts";
 import { containerName, LABEL, SandboxHost, type TokenMinter } from "../src/index.ts";
 
 /*
@@ -146,5 +150,61 @@ describe("two at once on one VM (the security review of 29 November 2026, F2)", 
     // (One at a time: the first's write, command and revoke, then the second's; nothing left behind in HOME.)
     expect(events).toEqual(["write", "run:public-site", "revoke:1", "write", "run:private-app", "revoke:2"]);
     expect([...home.keys()]).toEqual([]);
+  });
+});
+
+describe("a lease whose command threw before its read (the re-check of 29 November 2026, R2)", () => {
+  test("its file, left in HOME, is removed as the VM's next lease is written: the next one's own file alone, beside the model lease and yours", async () => {
+    // (The VM's HOME a real folder, each lease written by the node's own script run by python3 as the VM runs it; the
+    // command a stand-in that reads and removes the lease it was named, or throws first, as a VM gone away does.)
+    const home = mkdtempSync(join(tmpdir(), "invincible-lease-home-"));
+    try {
+      writeFileSync(join(home, LEASE_FILE), "{}");
+      writeFileSync(join(home, ".invincible-repository-notes.txt"), "yours");
+      const leases = (): string[] => readdirSync(home).filter((name) => REPOSITORY_LEASE_NAME.test(name));
+      const seen: string[][] = [];
+      let fail = true;
+      let n = 0;
+      const labels = { [LABEL]: "1", [`${LABEL}.id`]: ID, [`${LABEL}.node`]: "test", [`${LABEL}.run`]: "team:primary", [`${LABEL}.network`]: "online", [`${LABEL}.isolation`]: "vm", [`${LABEL}.providers`]: "search" };
+      const host = new SandboxHost({
+        node: "test", maxCpus: 8, maxMemoryGb: 16,
+        tokens: { mint: () => ({ token: lease(++n), info: { hash: `test-only-repository-hash-${n}` } }), revoke: () => true },
+        ledger: () => {},
+        runner: async (args) => {
+          if (args[0] === "ps") return { code: 0, stdout: ID, stderr: "" };
+          if (args[0] === "inspect") return { code: 0, stdout: JSON.stringify([{ Config: { Labels: labels, Image: "invincible/sandbox:1" }, State: { Status: "running" } }]), stderr: "" };
+          if (args[0] === "exec" && args.at(-1) === DEST) {
+            seen.push(leases());
+            if (fail) {
+              fail = false;
+              throw new Error("docker went away mid-command");
+            }
+            const named = String(args.at(-2)).slice("lease:".length);
+            readFileSync(join(home, named));
+            rmSync(join(home, named));
+            return { code: 0, stdout: "cloned\n", stderr: "" };
+          }
+          if (args[0] === "exec") {
+            const ran = await spawned(args.slice(args.indexOf("python3")), { env: { PATH: process.env.PATH, HOME: home }, stdout: "pipe", stderr: "pipe" });
+            return { code: ran.exitCode ?? 1, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() };
+          }
+          return { code: 0, stdout: "", stderr: "" };
+        },
+      });
+      const clone = (name: string) => ["python3", "-I", "-c", "CLONE_INTO", `lease:${name}`, DEST];
+      await expect(host.withRepositoryLease(ID, SCOPE, PATH, clone, 600)).rejects.toThrow("docker went away mid-command");
+      // (Left behind, its token revoked: dead.)
+      const [left] = leases();
+      expect(left).toMatch(REPOSITORY_LEASE_NAME);
+      expect(await host.withRepositoryLease(ID, SCOPE, PATH, clone, 600)).toMatchObject({ exitCode: 0 });
+      // The next lease's command found its own file alone; once it read it, none is left. The model lease and your file stay.
+      expect(seen[1]).toHaveLength(1);
+      expect(seen[1]).not.toContain(left);
+      expect(leases()).toEqual([]);
+      expect(readdirSync(home).filter((name) => !name.startsWith(".invincible-gateway-")).sort()).toEqual([LEASE_FILE, ".invincible-repository-notes.txt"].sort());
+      expect(readFileSync(join(home, LEASE_FILE), "utf8")).toBe("{}");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

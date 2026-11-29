@@ -659,8 +659,20 @@ async function readCapped(stream: ReadableStream<Uint8Array>, max: number): Prom
  */
 /** The lease's write in the VM (python3 -I -c, its JSON as base64 the one argument): atomic, in its HOME. */
 const LEASE_WRITE = `import os,sys,base64,tempfile; h=os.path.expanduser('~'); f,p=tempfile.mkstemp(prefix='.invincible-gateway-',dir=h); os.write(f,base64.b64decode(sys.argv[1])); os.fsync(f); os.close(f); os.replace(p,os.path.join(h,'${LEASE_FILE}'))`;
-/** The same, for a lease on one repository (withRepositoryLease): a file of its own, beside the model lease, never over it. */
-const REPOSITORY_LEASE_WRITE = `import os,re,sys,base64,tempfile; h=os.path.expanduser('~'); n=sys.argv[2]; assert re.fullmatch(r'\\.invincible-repository-[A-Za-z0-9_-]{16,64}\\.json',n); f,p=tempfile.mkstemp(prefix='.invincible-gateway-',dir=h); os.write(f,base64.b64decode(sys.argv[1])); os.fsync(f); os.close(f); os.replace(p,os.path.join(h,n))`;
+/**
+ * The same, for a lease on one repository (withRepositoryLease): a file of its own, beside the model lease, never over it.
+ * Any other such file in HOME is one whose command never read it (it threw first, as a VM gone away does), its token
+ * revoked: removed as this one is written, since a VM's leases go one at a time (the re-check of 29 November 2026, R2).
+ */
+const REPOSITORY_LEASE_WRITE = [
+  "import os,re,sys,base64,tempfile",
+  "h=os.path.expanduser('~'); n=sys.argv[2]; L=r'\\.invincible-repository-[A-Za-z0-9_-]{16,64}\\.json'; assert re.fullmatch(L,n)",
+  "for x in os.listdir(h):",
+  "  if x!=n and re.fullmatch(L,x):",
+  "    try: os.unlink(os.path.join(h,x))",
+  "    except OSError: pass",
+  "f,p=tempfile.mkstemp(prefix='.invincible-gateway-',dir=h); os.write(f,base64.b64decode(sys.argv[1])); os.fsync(f); os.close(f); os.replace(p,os.path.join(h,n))",
+].join("\n");
 /** The exit of STOP_THEN_LEASE when its command failed: no lease was written. */
 const NOT_STOPPED = 86;
 /**
