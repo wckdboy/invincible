@@ -121,4 +121,13 @@ struct HomeTests {
         #expect(rules.map(\.name) == ["locks", "newer"])
         #expect(rules[1].rule == nil)
     }
+
+    /// A grant that names no agents (any of them, as the web and core read its terms) is read, and so are the fields a
+    /// newer node adds that this version doesn't know (beside a grant's terms and in them); a grant naming its harness says
+    /// the tool its hand-offs run on (batch 45). Permissions reads the grants all at once, so one the app couldn't read took
+    /// the whole list with it.
+    @Test func aGrantNamingNoAgentsAndANewerNodesFieldsAreRead() throws {
+        let grants = try JSONDecoder().decode([HandoffGrantView].self, from: Data(#"[{"from":{"id":"n_a","name":"keep"},"to":{"id":"n_b","name":"ultra"},"terms":{"tools":[],"budgetUsdPerDay":0.5,"window":"nightly"},"mesh":{"hops":2},"via":null,"at":1,"by":{"id":"n_a","name":"keep"}},{"from":{"id":"n_a","name":"keep"},"to":{"id":"n_c","name":"mini"},"terms":{"agents":["builder"],"harness":"codex"},"at":2}]"#.utf8))
+        #expect(grants.map { Permissions.terms($0) } == ["To any of its agents · up to $0.50 a day", "To builder · on Codex"])
+    }
 }
