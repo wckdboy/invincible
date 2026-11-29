@@ -1473,9 +1473,10 @@ try {
       { name: "agents", hash: "#/team" },
       // Settings' ten groups and what its new ones hold, and the sheets they open (the projects page of 28 November 2026),
       // where the checkout has them: at the same addresses an older one shows its own Settings at.
-      { name: "settings-projects", hash: "#/settings/projects", wait: ".settings-panel .list-row, .settings-panel .empty, main .page" },
-      { name: "settings-accounts", hash: "#/settings/accounts", wait: ".settings-panel .list-row, main .page" },
-      { name: "settings-environments", hash: "#/settings/environments", wait: ".settings-panel .list-row, main .page" },
+      // (A group's rows are the kit's .item, in the page or, on a tablet, in Settings' sheet over the chat.)
+      { name: "settings-projects", hash: "#/settings/projects", wait: ".settings-panel .item, .settings-panel .empty" },
+      { name: "settings-accounts", hash: "#/settings/accounts", wait: ".settings-panel .item" },
+      { name: "settings-environments", hash: "#/settings/environments", wait: ".settings-panel .item" },
       ...(routes.accounts
         ? [
             { name: "sheet-add-account", hash: "#/settings/accounts", steps: [press("Add an account")], wait: "dialog[open] .segmented" },
@@ -1487,7 +1488,8 @@ try {
               hash: "#/settings/projects",
               steps: [
                 inPanel("New project"),
-                `(() => { const sheet = document.querySelector("dialog[open]"); const set = (el, value) => { el.value = value; el.dispatchEvent(new Event("input", { bubbles: true })); }; set(sheet.querySelector("input.input:not(.remote-name):not(.remote-url)"), "Wiki"); set(sheet.querySelector(".remote-url"), "https://wckdboy:FAKE-measure-token-0000@sovware.io/wckdboy/wiki.git"); })()`,
+                // (The sheet opened last: on a tablet, Settings is a sheet itself, under it.)
+                `(() => { const sheet = [...document.querySelectorAll("dialog[open]")].at(-1); const set = (el, value) => { el.value = value; el.dispatchEvent(new Event("input", { bubbles: true })); }; set(sheet.querySelector("input.input:not(.remote-name):not(.remote-url)"), "Wiki"); set(sheet.querySelector(".remote-url"), "https://wckdboy:FAKE-measure-token-0000@sovware.io/wckdboy/wiki.git"); })()`,
                 press("Make project"),
               ],
               wait: "dialog[open] .field-error:not(:empty)",
