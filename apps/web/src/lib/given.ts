@@ -1,6 +1,7 @@
 import type { GivenTask } from "@invincible/core";
 import type { Agent, TeamSnapshot, TeamTask } from "@invincible/core/team";
 import { factsOfRecord, verdictOf, workedFor } from "./steps.ts";
+import { shippedPull } from "./receipt.ts";
 import { firstSentence } from "./result.ts";
 import { taskEnd } from "./task-card.ts";
 
@@ -67,7 +68,7 @@ export function givenRows(ids: readonly string[], team: GivenTeam): GivenRow[] {
     if (!task) return [];
     const agent = team.agents.find((one) => one.id === task.assignee);
     const name = agent?.name ?? team.removed?.find((one) => one.id === task.assignee)?.name ?? task.assignee;
-    const base = { id, assignee: task.assignee, name, avatar: agent?.avatar, pr: task.shipped ? (task.shipped.pr !== null ? `PR #${task.shipped.pr}` : "Pull request") : null };
+    const base = { id, assignee: task.assignee, name, avatar: agent?.avatar, pr: task.shipped ? (!shippedPull(task.shipped) ? "Branch sent" : task.shipped.pr !== null ? `PR #${task.shipped.pr}` : "Pull request") : null };
     const hand = IN_HAND[task.status];
     if (hand) return [{ ...base, line: task.title, end: hand.end, tone: hand.tone, verdict: null }];
     const said = taskEnd(task)?.said;

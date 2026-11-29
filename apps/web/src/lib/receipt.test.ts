@@ -38,6 +38,17 @@ describe("a receipt: what was done, by whom, with what proof and at what cost, i
     expect(cost({ record })).toBe("$0.0060 · 6m 12s");
   });
 
+  test("a pull request only where the node's shipped mark names one: work sent as a branch (pull false) says so, and absent means a pull request", () => {
+    const BRANCH = "https://github.com/acme/polykrom/tree/invincible/restore-last-workspace-x1";
+    const branch = shipReceipt(task({ record, shipped: { url: BRANCH, pr: null, pull: false } as TeamTask["shipped"] }), "Ada", PRICES)!;
+    expect([branch.title, branch.line, branch.link]).toEqual(["Sent: its branch", "Restore the last workspace", { url: BRANCH, text: "Open its branch" }]);
+    expect(branch.rows.find((row) => row.label === "Where")?.value).toBe("acme/polykrom");
+    for (const pull of [true, undefined]) {
+      const opened = shipReceipt(task({ record, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128, ...(pull === undefined ? {} : { pull }) } as TeamTask["shipped"] }), "Ada", PRICES)!;
+      expect([opened.title, opened.line, opened.link?.text]).toEqual(["Pull request opened", "#128 · Restore the last workspace", "Open pull request"]);
+    }
+  });
+
   test("not shipped: no receipt; prices not known yet: no cost said; a pull request whose number isn't known says its title alone", () => {
     expect(shipReceipt(task(), "Ada", PRICES)).toBeNull();
     const shipped = shipReceipt(task({ record, shipped: { url: "https://example.test/merge/9", pr: null } }), "Ada", null)!;

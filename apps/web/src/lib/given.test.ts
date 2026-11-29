@@ -64,6 +64,8 @@ describe("the tasks it gave, as one card under the answer that gave them", () =>
   test("a task whose work was shipped says its pull request on its row (its receipt is in its thread)", () => {
     const rows = givenRows(["s", "t"], team([task("s", { record: record(42_000), shipped: { url: "https://github.com/o/r/pull/128", pr: 128 } }), task("t", { shipped: { url: "https://example.test/9", pr: null } })]));
     expect(rows.map((row) => row.pr)).toEqual(["PR #128", "Pull request"]);
+    // Sent as a branch (the node's shipped mark: pull false): no pull request said.
+    expect(givenRows(["b"], team([task("b", { shipped: { url: "https://github.com/o/r/tree/b", pr: null, pull: false } as TeamTask["shipped"] })]))[0]!.pr).toBe("Branch sent");
   });
 
   test("its head says how many and how they stand, in a line", () => {

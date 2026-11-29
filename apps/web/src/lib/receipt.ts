@@ -29,8 +29,16 @@ export interface Receipt {
   link: { url: string; text: string } | null;
 }
 
-/** owner/repo from a pull request's address on GitHub (null: elsewhere). */
-const repoOf = (url: string): string | null => /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)\/pull\/\d+/.exec(url)?.[1] ?? null;
+/** owner/repo from a pull request's or a branch's address on GitHub (null: elsewhere). */
+const repoOf = (url: string): string | null => /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)\/(pull\/\d+|tree\/)/.exec(url)?.[1] ?? null;
+
+/**
+ * Whether a task's shipped mark is a pull request, as the node marks it (as Ship it's answer reads the node's receipt,
+ * lib/ship.ts: a pull request only where it names one): its `pull`, false for work sent as a branch; absent, as every
+ * mark before it, a pull request. (The node's `shipped.pull` comes with the apps agent's next batch, and the vectors'
+ * `ship.marks` with it: hold this to them then.)
+ */
+export const shippedPull = (shipped: TeamTask["shipped"]): boolean => Boolean(shipped) && (shipped as { pull?: boolean }).pull !== false;
 
 /** What a shipped task cost, as its receipt says it: the figure at your prices against its budget where its calls'
  * spend is known; else what isn't known yet, beside its budget ("not counted yet · budget $3.00"; "no price yet" for a
@@ -56,17 +64,19 @@ export function shipReceipt(task: Pick<TeamTask, "title" | "shipped" | "status" 
   const proof = proofLine(task);
   const cost = prices ? receiptCost(task, prices) : "";
   const repo = repoOf(shipped.url);
+  const pull = shippedPull(shipped);
   return {
-    title: "Pull request opened",
+    // (A pull request only where the node's mark says one: else what was sent, its branch.)
+    title: pull ? "Pull request opened" : "Sent: its branch",
     passed: true,
-    line: shipped.pr !== null ? `#${shipped.pr} · ${task.title}` : task.title,
+    line: pull && shipped.pr !== null ? `#${shipped.pr} · ${task.title}` : task.title,
     rows: [
       { label: "Work", value: `${agent}'s`, tech: false },
       ...(proof ? [{ label: "Proof", value: proof, tech: false }] : []),
       ...(cost ? [{ label: "Cost", value: cost, tech: true }] : []),
       ...(repo ? [{ label: "Where", value: repo, tech: true }] : []),
     ],
-    link: { url: shipped.url, text: "Open pull request" },
+    link: { url: shipped.url, text: pull ? "Open pull request" : "Open its branch" },
   };
 }
 

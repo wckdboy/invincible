@@ -1,5 +1,6 @@
 import type { TeamTask } from "@invincible/core/team";
 import { factsOfProof, factsOfRecord, type GateState, type Proof, proofSeal } from "./steps.ts";
+import { shippedPull } from "./receipt.ts";
 import { taskAnswers, taskEnd } from "./task-card.ts";
 import { duration } from "./time.ts";
 
@@ -107,6 +108,7 @@ export function proofSummary(task: ProofSummaryTask, proof: Proof, known: { wher
     checks,
     caveats,
     files: known.files ?? (task.changes ? { files: task.changes.files, added: null, removed: null } : null),
-    next: task.shipped ? "pr" : answer === "ship" || answer === "again" || answer === "resume" || answer === "approve" ? answer : null,
+    // (Its pull request where the node's mark says one; sent as a branch, nothing left to do here: its receipt says it.)
+    next: task.shipped ? (shippedPull(task.shipped) ? "pr" : null) : answer === "ship" || answer === "again" || answer === "resume" || answer === "approve" ? answer : null,
   };
 }

@@ -2148,6 +2148,7 @@ const proofCases: { name: string; task: ProofSummaryTask; lines: string[]; known
   },
   { name: "shipped", task: proofTask({ changes: PROOF_CHANGES, shipped: { url: "https://github.com/o/r/pull/7", pr: 7 } }), lines: ["Submitted for review · x", "Gate 1/2 · exit 0 · a", "Gate 2/2 · exit 0 · b", "Review · pass\nok"], known: {} },
   { name: "stopped", task: proofTask({ status: "stopped", verified: false }), lines: ["Plan · x"], known: {} },
+  { name: "sent as a branch", task: proofTask({ changes: PROOF_CHANGES, shipped: { url: "https://github.com/o/r/tree/b", pr: null, pull: false } as ProofSummaryTask["shipped"] }), lines: ["Submitted for review · x", "Gate 1/2 · exit 0 · a", "Gate 2/2 · exit 0 · b", "Review · pass\nok"], known: {} },
 ];
 const proofSummaries = proofCases.map(({ name, task, lines, known }) => ({ name, task, lines, known, summary: proofSummary(task, proofOf(task, proofTrail(...lines)), known) }));
 
@@ -2167,6 +2168,8 @@ const givenTeam: GivenTeam = {
     givenTask("p", { status: "proposed", verified: false, title: "Rename the importer" }),
     givenTask("i", { status: "interrupted", verified: false, title: "Cut off work", record: givenRecord(30_000) }),
     givenTask("o", { assignee: "old", status: "stopped", verified: false, title: "Old work" }),
+    givenTask("sp", { record: givenRecord(42_000), shipped: { url: "https://github.com/o/r/pull/128", pr: 128 } }),
+    givenTask("sb", { record: givenRecord(42_000), shipped: { url: "https://github.com/o/r/tree/b", pr: null, pull: false } }),
   ],
   agents: [{ id: "ada", name: "Ada", avatar: core.glassProfile({ color: 2, shape: 3 }) }, { id: "lin", name: "Lin" }] as GivenTeam["agents"],
   removed: [{ id: "old", name: "Old" }] as GivenTeam["removed"],
@@ -2190,7 +2193,7 @@ const given = {
   turns: givenTurns,
   placements: givenPlacements.map((list) => ({ given: list, placed: [...givenToTurns(givenTurns, list).entries()] })),
   team: givenTeam,
-  rows: [["a", "b"], ["f", "r", "q", "p", "i", "gone", "o"]].map((ids) => {
+  rows: [["a", "b"], ["f", "r", "q", "p", "i", "gone", "o"], ["sp", "sb"]].map((ids) => {
     const rows = givenRows(ids, givenTeam);
     return { ids, rows, head: givenHead(rows) };
   }),
@@ -2240,6 +2243,9 @@ const receipts = {
     { task: givenTask("s4", { title: "Restore the last workspace", record: { ...receiptRecord, spent: [{ role: "engineer", model: "stand-in/engineer", calls: 3, unknown: 3, input: 0, output: 0, cached: 0, reasoning: 0 }] }, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128 } }), agent: "Ada", prices: receiptPrices },
     // A model you have no price for: no price yet, beside its budget.
     { task: givenTask("s5", { title: "Restore the last workspace", record: receiptRecord, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128 } }), agent: "Ada", prices: {} },
+    // The node's shipped mark says no pull request (pull false): sent as a branch; one that says so (pull true) as absent.
+    { task: givenTask("s6", { title: "Restore the last workspace", record: receiptRecord, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/tree/invincible/restore-last-workspace-x1", pr: null, pull: false } }), agent: "Ada", prices: receiptPrices },
+    { task: givenTask("s7", { title: "Restore the last workspace", record: receiptRecord, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128, pull: true } }), agent: "Ada", prices: receiptPrices },
   ].map((c) => ({ ...c, receipt: shipReceipt(c.task, c.agent, c.prices) })),
   actions: [
     receiptAction({ decidedVia: "c_phone" }),

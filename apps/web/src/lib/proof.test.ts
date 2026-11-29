@@ -113,6 +113,9 @@ describe("a task's proof, summarised (the desk's panel and a phone's sheet)", ()
     expect(alone.checks.at(-1)!.facts).toBe("by the same model that did the work · “ok”");
     const shipped = proofSummary(task({ changes: CHANGES, shipped: { url: "https://github.com/o/r/pull/7", pr: 7 } }), proofOf({ gates: GATES, status: "done" }, PROVEN));
     expect(shipped.next).toBe("pr");
+    // Sent as a branch (pull false): no pull request to open; its receipt says what was sent.
+    const branch = proofSummary(task({ changes: CHANGES, shipped: { url: "https://github.com/o/r/tree/b", pr: null, pull: false } as TeamTask["shipped"] }), proofOf({ gates: GATES, status: "done" }, PROVEN));
+    expect(branch.next).toBeNull();
   });
 
   test("a stopped task, cut short, is resumed or given again: its next step is to resume it", () => {
