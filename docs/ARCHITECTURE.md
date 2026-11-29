@@ -523,6 +523,10 @@ The run loop is carried and renamed (§10), the most proven part of it:
   - A mark from before 29 November 2026 holds its address and number alone, and is read as a pull request's.
   - A second ship of the task is refused (409), saying what went. So is one while a ship of it waits for your word or is
     being sent. A ship that was refused or failed marks nothing, so the work may be shipped again.
+  - The same holds whichever way a ship comes (your tap, your agent's `team_ship`, an agent's own call): each passes one
+    gate as it is called (Connectors' `gateShips`), also while another ship of the task is still being filed, as your
+    agent's own approval reads GitHub first. The owner's own `invincible ship <artifact>` names its own branch, so it
+    doesn't count as the task's ship.
 - **Each agent's glass:** its shape and its colour (core's `glass.ts`; the look in DESIGN.md), the node's to give, once,
   as the agent joins (after the agents here before it, by the designer's rule: `assignGlass`), and saved as its avatar,
   `{v: 4, color, shape}`. Agents from before the glass get theirs once, in the order they joined (the team store's

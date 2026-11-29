@@ -271,6 +271,9 @@ PROOF, DIFF, APPROVE, RECEIPT), and in a terminal its keys at the foot, as `inv`
   no pull request named, its receipt is said (the node marks it sent onto its branch); either way `y` isn't offered again.
   Where it refuses, its words are said beneath, and the view stays. On any other view, or where one can't be opened, `y`
   does nothing.
+- **A task's work ships once:** a second ship of it, by `y`, an app's Ship it, your agent or an agent of yours, is
+  refused (409) once one went, and while one waits for your word or is being sent. The node's own
+  `invincible ship <artifact>` is your explicit command on its own branch: it doesn't count as the task's ship.
 - **Leaving:** `q`, Esc or Ctrl-C, with 0, and the terminal as it was (the views use its alternate screen). A view
   taller than the terminal scrolls, its head and its keys staying put: ↑ and ↓ (or `k` and `j`) a line, space and `b`
   a page.
