@@ -291,8 +291,10 @@ The review also confirmed what held up:
       seen gone counts for nothing. Once a proof holds, the stream is opened again, after it. Each request's task is made
       under the pin's lock, so a proof that lets a session go never meets a request about to use it (one made on a
       session let go aborted the app: the sixth check's L1). What remains: a node gone between a proof and the app's
-      seeing it (its stream's end, three beats at most) leaves its port to whatever takes it meanwhile, which then
-      answers what the app asks, signed for the node and of no use at any other.
+      seeing it leaves its port to whatever takes it meanwhile, which then answers what the app asks, signed for the node
+      and of no use at any other. Its stream's end shows the node gone, three beats at most; but the stream reopened after
+      a proof proves nothing itself, so if what took the port answers the stream too (a hello, then beats), the node is
+      not seen gone until the next proof: a pull to refresh, Try Again, a page opened (the sixth check's L3).
     - **This Mac's own node at 127.0.0.1.** Paired at http://localhost, `localhost.` or [::1] (an invite link made at
       localhost carries its address), the app speaks to the node at 127.0.0.1, which the node holds, from the pairing on,
       and a pairing kept from before is read so (`Joining.canonical`): its own requests (the menu bar's, a notification's),

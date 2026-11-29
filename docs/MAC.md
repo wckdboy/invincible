@@ -30,7 +30,9 @@ This page says what it is and does today. The code cites its sections by name (M
       nothing for the page.
     - The moment the node is seen gone (its stream ends, however it ends, or a read finds nothing), nothing more is asked
       of it until it proves itself afresh, and what is asked after goes over connections only that proof makes (the
-      page's reach probe meanwhile over ones of its own); then the stream opens again. Paired at localhost, the app speaks to the node at 127.0.0.1, from the pairing on.
+      page's reach probe meanwhile over ones of its own); then the stream opens again. The stream reopened proves nothing
+      itself: if what took the node's port answers it too, the node isn't seen gone until its next proof (a pull to
+      refresh, Try Again, a page opened). Paired at localhost, the app speaks to the node at 127.0.0.1, from the pairing on.
     - Only over HTTPS, on this Mac, or at Tailscale's own addresses. Paired at any other plain-HTTP address, the window
       opens no page and offers the classic window.
   - **What the page opens.** Its own pages stay in the window. Another site opens in your browser on your click, never
