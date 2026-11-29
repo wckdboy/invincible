@@ -1382,7 +1382,9 @@ try {
     moved: { what: string; score: number }[];
   }
   const shifted: Record<string, Partial<Record<Profile, Shifted>>> = {};
-  for (const name of SHIFTS ? (Object.keys(PROFILES) as Profile[]).filter((profile) => !SHIFT_PROFILES || SHIFT_PROFILES.includes(profile)) : []) {
+  /** The profiles watched (--shift-profiles; every one by default), in their order. */
+  const watched = (Object.keys(PROFILES) as Profile[]).filter((profile) => !SHIFT_PROFILES || SHIFT_PROFILES.includes(profile));
+  for (const name of SHIFTS ? watched : []) {
     await setProfile(name);
     await open("#/team", false);
     for (const place of shiftPlaces) {
@@ -1408,10 +1410,10 @@ try {
     console.error(`watched every place for shifts on the ${name} profile`);
   }
   if (SHIFTS) {
-    const rows = [["place", ...Object.keys(PROFILES).map((name) => `${name} (median, max)`), "what moved most"]];
+    const rows = [["place", ...watched.map((name) => `${name} (median, max)`), "what moved most"]];
     for (const [place, profiles] of Object.entries(shifted)) {
       const most = Object.values(profiles).flatMap((p) => p!.moved).sort((a, b) => b.score - a.score)[0];
-      rows.push([place, ...Object.keys(PROFILES).map((name) => { const p = profiles[name as Profile]!; return `${p.median.toFixed(4)}  ${p.max.toFixed(4)}`; }), most ? `${most.what} (${most.score})` : ""]);
+      rows.push([place, ...watched.map((name) => { const p = profiles[name]!; return `${p.median.toFixed(4)}  ${p.max.toFixed(4)}`; }), most ? `${most.what} (${most.score})` : ""]);
     }
     const widths = rows[0]!.map((_, column) => Math.max(...rows.map((row) => row[column]!.length)));
     console.log(`\nLayout shift per place, ${SHIFT_RUNS} returning visits each, watched until ${SETTLE_MS / 1000} s after usable (the sum of every shift):`);
