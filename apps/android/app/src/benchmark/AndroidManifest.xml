@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The benchmark build (build.gradle.kts): profileable from the shell, so a trace shows its own sections (atrace -a),
+     as a debug build's does, without being debuggable. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <profileable android:shell="true" />
+    </application>
+</manifest>

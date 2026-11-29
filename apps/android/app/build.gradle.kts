@@ -57,6 +57,17 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (keystore != null) signingConfig = signingConfigs.getByName("release")
         }
+        // What phones run, for timing it (scripts/perf.ts): the release's R8 and its shipped profile, not debuggable,
+        // profileable from the shell (src/benchmark), signed with the debug key so any developer's machine builds it, and
+        // beside the others as sh.invincible.bot.benchmark. A debug build runs its code through the interpreter and the
+        // JIT, so its times are a debug build's (29 November 2026: a cold start 2.5 s against 0.46 to 0.7).
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".benchmark"
+            versionNameSuffix = " benchmark"
+            isDebuggable = false
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

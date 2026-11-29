@@ -73,6 +73,7 @@ Needs JDK 17 and the Android SDK (platform 37, build tools); Gradle comes with t
 cd apps/android
 ./gradlew testDebugUnitTest        # against apps/apple's parity vectors, and the rest of its pure logic
 ./gradlew assembleDebug            # app/build/outputs/apk/debug/app-debug.apk (sh.invincible.bot.debug)
+./gradlew assembleBenchmark        # app/build/outputs/apk/benchmark/app-benchmark.apk (sh.invincible.bot.benchmark): the release, debug-signed
 scripts/make-key.sh                # once, the owner's: the release key, outside the repository, its password in the keychain
 scripts/release.sh                 # the owner's: build/release/Invincible-<build>.apk, tested, shrunk by R8, signed, verified
 ```
@@ -82,7 +83,9 @@ writes it from this repository's `packages/core` and `apps/web/src/lib`, and CI 
 same bytes as the Apple app: request signing, the device id, canonical JSON, invites, the pairing proofs and codes, the
 agents' rows, their marks, the work by attention, a task's steps and verdict, the message box's words, and every answer
 block. `bun apps/android/scripts/perf.ts --front http://127.0.0.1:<port>` holds it to its performance budgets
-(`perf/Budgets.json`) on an emulator against the dev node below: a limit over fails, a target missed is said.
+(`perf/Budgets.json`) on an emulator against the dev node below: a limit over fails, a target missed is said. It times
+the benchmark build, as phones run it (the release's R8 and shipped profile, not debuggable), and reads the debug build
+only for what the app's own marks tell: install both and join both to the dev node.
 
 ## Running it against a throwaway node
 

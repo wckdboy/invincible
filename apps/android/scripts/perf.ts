@@ -32,8 +32,16 @@
  * scroll's janky frames) is held only where a GPU draws, as on a phone: launch the emulator with -gpu host. On a software
  * renderer (SwiftShader, which the Device panel's headless boot gets) it is said, marked "software renderer, not a
  * phone", and not held: there even a list with no faces and no bar was 94.9 % janky (Budgets.json).
+ * Each number comes from the build phones run, the benchmark build (./gradlew :app:assembleBenchmark: the release's R8 and
+ * its shipped profile, not debuggable, the debug key; sh.invincible.bot.benchmark, its profile applied and compiled before
+ * the run, as a phone's background dexopt leaves it), but those read from the app's own marks (words shown, a change
+ * shown, a dead link: PerfProbe, debuggable builds only), which come from the debug build; both installed and joined to
+ * the dev node. Each line names its build, and Budgets.json's builds says the same of each number (the lead's word, 29
+ * November 2026: a debug build runs its code through the interpreter and the JIT; its cold start was 2.5 s, the
+ * benchmark build's 0.46 to 0.7).
  *
  *   bun apps/android/scripts/perf.ts --front http://127.0.0.1:<port> [--serial emulator-5554] [--out results.json]
+ *     [--bench sh.invincible.bot.benchmark]   the benchmark build's package
  *     [--only start,rest,screens,said,change,deadlink,scroll,reach,newroom]   these parts alone (all of them without it)
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -53,8 +61,26 @@ for (const part of only ?? []) if (!(PARTS as readonly string[]).includes(part))
 const doing = (part: (typeof PARTS)[number]) => !only || only.includes(part);
 const PKG = "sh.invincible.bot.debug";
 const ACTIVITY = `${PKG}/sh.invincible.bot.MainActivity`;
+/** The app as phones run it (the lead's word, 29 November 2026): the benchmark build (./gradlew :app:assembleBenchmark: the
+ * release's R8 and its shipped profile, not debuggable, the debug key), installed and joined to the dev node beside the
+ * debug build. Every part runs on it but those that read the app's own marks (PerfProbe: debuggable builds only), which
+ * run on the debug build; Budgets.json's builds says the same of each number, and a run that differs fails. */
+const BENCH = arg("bench", "sh.invincible.bot.benchmark")!;
+const BENCH_ACTIVITY = `${BENCH}/sh.invincible.bot.MainActivity`;
+type Build = "benchmark" | "debug";
+const BUILD_OF: Record<(typeof PARTS)[number], Build> = {
+  start: "benchmark",
+  rest: "benchmark",
+  screens: "benchmark",
+  said: "debug",
+  change: "debug",
+  deadlink: "debug",
+  scroll: "benchmark",
+  reach: "benchmark",
+  newroom: "benchmark",
+};
 const ADB = process.env.ADB ?? `${process.env.HOME}/Library/Android/sdk/platform-tools/adb`;
-const budgets = JSON.parse(readFileSync(join(import.meta.dir, "../perf/Budgets.json"), "utf8")) as Record<string, number | string>;
+const budgets = JSON.parse(readFileSync(join(import.meta.dir, "../perf/Budgets.json"), "utf8")) as Record<string, unknown>;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const adb = async (...args: string[]) => (await Bun.$`${ADB} -s ${serial} ${args}`.quiet().nothrow()).stdout.toString();
 const load = async () => (await Bun.$`sysctl -n vm.loadavg`.text()).trim();
@@ -62,6 +88,13 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 const post = (path: string) => fetch(`${front}${path}`, { method: "POST" });
 /** The app's requests to the node since then, as the dev node's front counted them. */
 const requestsSince = async (since: number) => ((await (await fetch(`${front}/__dev/requests?since=${since}`)).json()) as { requests: { path: string }[] }).requests;
+/** The build a part runs on, its package and activity, the other build stopped so only this one is in front (and asks the
+ * node anything). */
+const runOn = async (part: (typeof PARTS)[number]) => {
+  const bench = BUILD_OF[part] === "benchmark";
+  await adb("shell", "am", "force-stop", bench ? PKG : BENCH);
+  return bench ? { pkg: BENCH, activity: BENCH_ACTIVITY } : { pkg: PKG, activity: ACTIVITY };
+};
 
 /** The app's marks (PerfProbe) from now on, as they come: each with the device's own time of it, in ms. */
 async function marks(): Promise<{ next: (pattern: RegExp, within: number) => Promise<{ at: number; line: string } | null>; skip: () => void; stop: () => void }> {
@@ -117,39 +150,57 @@ const DRAWN = new Set(["scrollJankyPercent"]);
 const save = () => {
   if (out) writeFileSync(out, JSON.stringify(results, null, 2));
 };
-/** Held to the budgets at the end: [name, what was measured, its target]. */
-const checks: [string, number, number | undefined][] = [];
+/** Held to the budgets at the end: [name, what was measured, its target, the build it was measured on]. */
+const checks: [string, number, number | undefined, Build][] = [];
+
+// The benchmark build, where a part runs on it: there, not debuggable, its shipped profile in place and compiled with
+// it, as a phone's background dexopt leaves it (an install alone only verifies it, and the profile is applied later):
+// the state most launches see.
+if (PARTS.some((part) => doing(part) && BUILD_OF[part] === "benchmark")) {
+  if (!(await adb("shell", "pm", "list", "packages", BENCH)).split("\n").some((line) => line.trim() === `package:${BENCH}`)) {
+    throw new Error(`--bench: ${BENCH} isn't installed: ./gradlew :app:assembleBenchmark, adb install app/build/outputs/apk/benchmark/app-benchmark.apk, then join it to the dev node`);
+  }
+  if (/\bDEBUGGABLE\b/.test(await adb("shell", "dumpsys", "package", BENCH))) throw new Error(`--bench: ${BENCH} is debuggable, and a debug build's times are a debug build's`);
+  await adb("shell", "am", "broadcast", "-a", "androidx.profileinstaller.action.INSTALL_PROFILE", "-n", `${BENCH}/androidx.profileinstaller.ProfileInstallReceiver`);
+  await adb("shell", "cmd", "package", "compile", "-m", "speed-profile", "-f", BENCH);
+  const compiled = /\[status=([a-z-]+)\]/.exec((await adb("shell", "dumpsys", "package", "dexopt")).split(`[${BENCH}]`)[1] ?? "")?.[1] ?? "unknown";
+  results.benchmark = { package: BENCH, compiled };
+  if (compiled !== "speed-profile") console.log(`the benchmark build is compiled ${compiled}, not with its profile: its times are said as they are`);
+}
 
 // Cold start. (A start the emulator gives no time for, starved by the Mac's other work, is said and counted out.)
 if (doing("start")) {
+  const { pkg, activity } = await runOn("start");
   const starts: number[] = [];
   for (let i = 0; i < 5; i++) {
-    await adb("shell", "am", "force-stop", PKG);
+    await adb("shell", "am", "force-stop", pkg);
     await sleep(1500);
-    starts.push(Number(/TotalTime: (\d+)/.exec(await adb("shell", "am", "start", "-W", "-n", ACTIVITY))?.[1] ?? NaN));
+    starts.push(Number(/TotalTime: (\d+)/.exec(await adb("shell", "am", "start", "-W", "-n", activity))?.[1] ?? NaN));
     await sleep(3000);
   }
   const timed = starts.filter(Number.isFinite);
   results.coldStartMs = { each: starts, median: timed.length ? median(timed) : NaN, untimed: starts.length - timed.length };
   save();
-  checks.push(["coldStartMs", (results.coldStartMs as { median: number }).median, budgets.coldStartTargetMs as number]);
+  checks.push(["coldStartMs", (results.coldStartMs as { median: number }).median, budgets.coldStartTargetMs as number, BUILD_OF.start]);
 }
 
 // At rest: its first screen in front (the primary's conversation), a minute, nothing changing.
 if (doing("rest")) {
-  await adb("shell", "am", "start", "-n", ACTIVITY);
+  const { activity } = await runOn("rest");
+  await adb("shell", "am", "start", "-n", activity);
   await sleep(5000);
   const since = Date.now();
   await sleep(60_000);
   const asked = (await requestsSince(since)).length;
   results.requestsAtRestPerMinute = asked;
   save();
-  checks.push(["requestsAtRestPerMinute", asked, undefined]);
+  checks.push(["requestsAtRestPerMinute", asked, undefined, BUILD_OF.rest]);
 }
 
 // Screens at rest, each opened by its link from a cold start: what each asks in a minute, by path, and whether it read
 // only as its topics moved.
 if (doing("screens")) {
+  const { pkg, activity } = await runOn("screens");
   const tasks = (await (await fetch(`${front}/__dev/tasks`)).json()) as { working: string; failed: string; proven: string | null };
   const chats = (await (await fetch(`${front}/__dev/chats`)).json()) as { long: string[]; shown: string | null };
   const screens: [string, string][] = [["agent", "invincible://agent/builder"], ["task-working", `invincible://task/${tasks.working}`], ["task-failed", `invincible://task/${tasks.failed}`]];
@@ -158,9 +209,9 @@ if (doing("screens")) {
   const atRest: Record<string, { total: number; byPath: Record<string, number>; follows: boolean; why?: string }> = {};
   let unfollowed = 0;
   for (const [name, link] of screens) {
-    await adb("shell", "am", "force-stop", PKG);
+    await adb("shell", "am", "force-stop", pkg);
     await sleep(1500);
-    await adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", link, "-n", ACTIVITY);
+    await adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", link, "-n", activity);
     // (Its first reads, and the app's, done: a cold start reads everything once.)
     await sleep(15_000);
     const since = Date.now();
@@ -182,14 +233,15 @@ if (doing("screens")) {
   }
   results.screensAtRest = atRest;
   save();
-  checks.push(["screensReadingOnATimer", unfollowed, undefined]);
+  checks.push(["screensReadingOnATimer", unfollowed, undefined, BUILD_OF.screens]);
 }
 
 // Words shown: yours, written on the node as from another device, until the agent's page in front shows them.
 if (doing("said")) {
-  await adb("shell", "am", "force-stop", PKG);
+  const { pkg, activity } = await runOn("said");
+  await adb("shell", "am", "force-stop", pkg);
   await sleep(1500);
-  await adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "invincible://agent/builder", "-n", ACTIVITY);
+  await adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "invincible://agent/builder", "-n", activity);
   await sleep(15_000);
   const log = await marks();
   const shown: number[] = [];
@@ -205,12 +257,13 @@ if (doing("said")) {
   log.stop();
   results.saidShownMs = { each: shown, worst: Math.max(...shown) };
   save();
-  console.log(`words shown in ${shown.join(", ")} ms (said, not held)`);
+  console.log(`words shown in ${shown.join(", ")} ms, on the debug build (said, not held)`);
 }
 
 // A change shown, and a dead link said and back.
 if (doing("change") || doing("deadlink")) {
-  await adb("shell", "am", "start", "-n", ACTIVITY);
+  const { activity } = await runOn("change");
+  await adb("shell", "am", "start", "-n", activity);
   await sleep(5000);
   const log = await marks();
   if (doing("change")) {
@@ -224,7 +277,7 @@ if (doing("change") || doing("deadlink")) {
     }
     results.changeShownMs = { each: shown, worst: Math.max(...shown) };
     save();
-    checks.push(["changeShownMs", (results.changeShownMs as { worst: number }).worst, undefined]);
+    checks.push(["changeShownMs", (results.changeShownMs as { worst: number }).worst, undefined, BUILD_OF.change]);
   }
   if (doing("deadlink")) {
     const noticed: number[] = [];
@@ -243,8 +296,8 @@ if (doing("change") || doing("deadlink")) {
     results.deadLinkNoticedMs = { each: noticed, worst: Math.max(...noticed) };
     results.deadLinkBackMs = { each: back, worst: Math.max(...back) };
     save();
-    checks.push(["deadLinkNoticedMs", (results.deadLinkNoticedMs as { worst: number }).worst, undefined]);
-    checks.push(["deadLinkBackMs", (results.deadLinkBackMs as { worst: number }).worst, undefined]);
+    checks.push(["deadLinkNoticedMs", (results.deadLinkNoticedMs as { worst: number }).worst, undefined, BUILD_OF.deadlink]);
+    checks.push(["deadLinkBackMs", (results.deadLinkBackMs as { worst: number }).worst, undefined, BUILD_OF.deadlink]);
   }
   log.stop();
 }
@@ -253,29 +306,31 @@ if (doing("change") || doing("deadlink")) {
 // to the busy fleet's by /__dev/agents) and the rooms', more than the screen holds. (The work's page, which this scrolled
 // until 29 November 2026, went with the list as home.)
 if (doing("scroll")) {
+  const { pkg, activity } = await runOn("scroll");
   const fleet = (await (await post("/__dev/agents?count=20")).json()) as { count: number; rooms: number };
-  await adb("shell", "am", "force-stop", PKG);
+  await adb("shell", "am", "force-stop", pkg);
   // (From its first frame drawn, -W: a cold start can take longer than the wait, 4.8 s with the Mac's load at 11 on 29
   // November 2026, and the frames counted would then be the launch's.)
-  await adb("shell", "am", "start", "-W", "-n", ACTIVITY);
+  await adb("shell", "am", "start", "-W", "-n", activity);
   await sleep(4000);
-  await adb("shell", "dumpsys", "gfxinfo", PKG, "reset");
+  await adb("shell", "dumpsys", "gfxinfo", pkg, "reset");
   for (let i = 0; i < 8; i++) {
     await adb("shell", "input", "swipe", "540", "1800", "540", "500", "250");
     await sleep(500);
     await adb("shell", "input", "swipe", "540", "500", "540", "1800", "250");
     await sleep(500);
   }
-  const info = await adb("shell", "dumpsys", "gfxinfo", PKG);
+  const info = await adb("shell", "dumpsys", "gfxinfo", pkg);
   const janky = Number(/Janky frames: \d+ \(([\d.]+)%\)/.exec(info)?.[1] ?? NaN);
   results.scrollJankyPercent = { janky, p50: /50th percentile: (\d+)ms/.exec(info)?.[1], p90: /90th percentile: (\d+)ms/.exec(info)?.[1], rows: 1 + fleet.count + fleet.rooms };
   save();
-  checks.push(["scrollJankyPercent", janky, budgets.scrollJankyTargetPercent as number]);
+  checks.push(["scrollJankyPercent", janky, budgets.scrollJankyTargetPercent as number, BUILD_OF.scroll]);
 }
 // The list's search and + within a thumb's reach: their tops, as a share of the screen's height, from the accessibility
 // tree of the app's first screen (read again a few times while it settles); the bottom quarter starts at 0.75.
 if (doing("reach")) {
-  await adb("shell", "am", "start", "-n", ACTIVITY);
+  const { activity } = await runOn("reach");
+  await adb("shell", "am", "start", "-n", activity);
   await sleep(3000);
   let tops: { search: number | null; plus: number | null } = { search: null, plus: null };
   for (let tries = 0; tries < 5 && (tops.search === null || tops.plus === null); tries++) {
@@ -291,13 +346,14 @@ if (doing("reach")) {
   const out = Object.values(tops).filter((top) => top === null || top < 0.75).length;
   results.actionsOutOfReach = { out, tops };
   save();
-  checks.push(["actionsOutOfReach", out, undefined]);
+  checks.push(["actionsOutOfReach", out, undefined, BUILD_OF.reach]);
 }
 // New room's Create with the keyboard up: twelve agents on the node (/__dev/agents), the sheet opened from + as a person
 // opens it, its name typed with the device's keyboard shown (Gboard for the part, whatever input method the device had put
 // back after: a test helper's draws no keyboard), an agent ticked. Create's whole button on the screen above the keyboard,
 // and a tap at its middle making the room (the sheet gone, the room open): how many of the two aren't so.
 if (doing("newroom")) {
+  const { pkg, activity } = await runOn("newroom");
   const agents = ((await (await post("/__dev/agents?count=12")).json()) as { count: number }).count;
   const GBOARD = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
   const had = (await adb("shell", "settings", "get", "secure", "default_input_method")).trim();
@@ -325,8 +381,8 @@ if (doing("newroom")) {
     await sleep(1500);
   };
   try {
-    await adb("shell", "am", "force-stop", PKG);
-    await adb("shell", "am", "start", "-n", ACTIVITY);
+    await adb("shell", "am", "force-stop", pkg);
+    await adb("shell", "am", "start", "-n", activity);
     await sleep(3000);
     await press(/content-desc="New"/, "+");
     await press(/text="New room"/, "New room");
@@ -372,7 +428,7 @@ if (doing("newroom")) {
     const missed = (whole ? 0 : 1) + (made ? 0 : 1);
     results.newRoomCreateMissed = { missed, agents, keyboardTop, screen: height, create, typed, whole, made };
     save();
-    checks.push(["newRoomCreateMissed", missed, undefined]);
+    checks.push(["newRoomCreateMissed", missed, undefined, BUILD_OF.newroom]);
   } finally {
     if (had && had !== "null") await adb("shell", "ime", "set", had);
   }
@@ -381,15 +437,23 @@ results.loadAfter = await load();
 
 // Held to the budgets: a limit over fails; a target missed is said.
 let failed = false;
-for (const [name, got, target] of checks) {
+const builds = (budgets.builds ?? {}) as Record<string, Build>;
+for (const [name, got, target, build] of checks) {
   const limit = budgets[name] as number;
+  // (Budgets.json says which build each number comes from: one measured on another isn't that number.)
+  if (builds[name] !== build) {
+    failed = true;
+    console.log(`WRONG  ${name}: measured on the ${build} build, which Budgets.json's builds says is the ${builds[name] ?? "(none)"} build's`);
+    continue;
+  }
   const held = !(software && DRAWN.has(name));
   const over = held && (!Number.isFinite(got) || got > limit);
   if (over) failed = true;
   const missed = target !== undefined && Number.isFinite(got) && got > target;
   const verdict = !held ? "said " : over ? "OVER " : missed ? "below its limit, target missed" : "met  ";
-  console.log(`${verdict}  ${name}: ${got} (limit ${limit}${target !== undefined ? `, target ${target}` : ""}), on ${renderer}${held ? "" : ": not held"}`);
+  console.log(`${verdict}  ${name}: ${got} (limit ${limit}${target !== undefined ? `, target ${target}` : ""}), on the ${build} build, on ${renderer}${held ? "" : ": not held"}`);
 }
+if (results.benchmark) console.log(`the benchmark build: ${(results.benchmark as { package: string }).package}, compiled ${(results.benchmark as { compiled: string }).compiled}`);
 console.log(`the renderer: ${gles}`);
 console.log(`the Mac's load: ${results.load} before, ${results.loadAfter} after`);
 save();
