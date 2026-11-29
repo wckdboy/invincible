@@ -1,0 +1,71 @@
+import { describe, expect, test } from "bun:test";
+import type { ActionView } from "@invincible/core";
+import type { TeamTask } from "@invincible/core/team";
+import { actionReceipt, shipReceipt } from "./receipt.ts";
+
+const T0 = 1_764_000_000_000;
+const task = (over: Partial<TeamTask> = {}): TeamTask =>
+  ({ id: "task-aaaaaaaaaaaa", room: "r", assignee: "ada", title: "Restore the last workspace", goal: "", dependsOn: [], gates: ["bun test"], status: "done", verified: true, progress: "", output: "", error: null, chainId: "c", createdAt: T0, updatedAt: T0, ...over }) as TeamTask;
+const record = { startedAt: T0, endedAt: T0 + 372_000, ended: "done" as const, commands: 4, revisions: 0, spent: [{ role: "engineer", model: "stand-in/engineer", calls: 3, unknown: 0, input: 1000, output: 200, cached: 0, reasoning: 0 }], proof: { before: [1], after: [0], review: "pass" as const, sameModel: false } } as unknown as NonNullable<TeamTask["record"]>;
+const NONE = { device: () => null, agent: () => null };
+const PRICES = { "stand-in/engineer": { input: 3, output: 15 } };
+
+describe("a receipt: what was done, by whom, with what proof and at what cost, in one card", () => {
+  test("shipped work: its pull request, whose work it was, its proof and what it cost", () => {
+    const shipped = task({ record, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128 } });
+    expect(shipReceipt(shipped, "Ada", PRICES)).toEqual({
+      title: "Pull request opened",
+      passed: true,
+      line: "#128 · Restore the last workspace",
+      rows: [
+        { label: "Work", value: "Ada's", tech: false },
+        { label: "Proof", value: "Proven · 1 of 1 gate passed", tech: false },
+        { label: "Cost", value: "$0.0060 of $3.00 · 6m 12s", tech: true },
+        { label: "Where", value: "acme/polykrom", tech: true },
+      ],
+      link: { url: "https://github.com/acme/polykrom/pull/128", text: "Open pull request" },
+    });
+  });
+
+  test("not shipped: no receipt; prices not known yet: no cost said; a pull request whose number isn't known says its title alone", () => {
+    expect(shipReceipt(task(), "Ada", PRICES)).toBeNull();
+    const shipped = shipReceipt(task({ record, shipped: { url: "https://example.test/merge/9", pr: null } }), "Ada", null)!;
+    expect(shipped.line).toBe("Restore the last workspace");
+    expect(shipped.rows.map((row) => row.label)).toEqual(["Work", "Proof"]);
+  });
+
+  const action = (over: Partial<ActionView> = {}): ActionView => ({
+    id: "a_AAAAAAAAAAAAAAAAAAAAAA", connector: "github", tool: "create_pull_request", args: {}, class: "outward", target: "acme/polykrom", by: "run:task-aaaaaaaaaaaa", why: null, node: "n_x", requestedAt: "", expires: T0, state: "done", sendBy: null, decidedVia: null, order: null,
+    receipt: "201 Created\nhttps://github.com/acme/polykrom/pull/128", note: null, self: false, ...over,
+  });
+
+  test("an approval that was sent: what it did and to what, who asked, who approved it, and its receipt's first line as proof", () => {
+    expect(actionReceipt(action({ decidedVia: "c_phone" }), { device: (id) => (id === "c_phone" ? "Ada's iPhone" : null), agent: () => null })).toEqual({
+      title: "Sent",
+      passed: true,
+      line: "github.create_pull_request → acme/polykrom",
+      rows: [
+        { label: "Asked by", value: "the run task-aaaaaaaaaaaa", tech: false },
+        { label: "Approved", value: "by you, from Ada's iPhone", tech: false },
+        { label: "Proof", value: "201 Created", tech: true },
+      ],
+      link: null,
+    });
+  });
+
+  test("approved by a standing order, or by your agent itself; failed says so; one not yet sent has no receipt", () => {
+    expect(actionReceipt(action({ order: { id: "o", label: "Draft PRs on polykrom" } }), NONE)!.rows[1]).toEqual({ label: "Approved", value: "by your standing order “Draft PRs on polykrom”", tech: false });
+    expect(actionReceipt(action({ self: true, by: "primary" }), NONE)!.rows.slice(0, 2)).toEqual([
+      { label: "Asked by", value: "your agent", tech: false },
+      { label: "Approved", value: "by your agent itself, as its to approve", tech: false },
+    ]);
+    const failed = actionReceipt(action({ state: "failed", receipt: "422 Unprocessable Entity: a pull request already exists" }), NONE)!;
+    expect([failed.title, failed.passed, failed.rows.at(-1)]).toEqual(["Failed", false, { label: "Proof", value: "422 Unprocessable Entity: a pull request already exists", tech: true }]);
+    for (const state of ["waiting", "approved", "denied", "expired", "lapsed"] as const) expect(actionReceipt(action({ state }), NONE)).toBeNull();
+    // What you said with your answer (or, for one it approved itself, why) is kept on it.
+    expect(actionReceipt(action({ note: "Draft only, please." }), NONE)!.rows.at(-1)).toEqual({ label: "Said", value: "Draft only, please.", tech: false });
+    // An agent's own call says its name; a loop of yours, its name too.
+    expect(actionReceipt(action({ by: "arm:team.0123456789.ada" }), { device: () => null, agent: (id) => (id === "ada" ? "Ada" : null) })!.rows[0]!.value).toBe("Ada");
+    expect(actionReceipt(action({ by: "loop:morning" }), NONE)!.rows[0]!.value).toBe("the loop morning");
+  });
+});

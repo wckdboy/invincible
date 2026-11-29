@@ -42619,6 +42619,524 @@
       "plain": ""
     }
   ],
+  "receipts": {
+    "ships": [
+      {
+        "task": {
+          "id": "s1",
+          "room": "room-s1",
+          "assignee": "ada",
+          "title": "Restore the last workspace",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "done",
+          "verified": true,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000,
+          "record": {
+            "startedAt": 1764000000000,
+            "endedAt": 1764000372000,
+            "ended": "done",
+            "commands": 4,
+            "revisions": 0,
+            "spent": [
+              {
+                "role": "engineer",
+                "model": "stand-in/engineer",
+                "calls": 3,
+                "unknown": 0,
+                "input": 1000,
+                "output": 200,
+                "cached": 0,
+                "reasoning": 0
+              }
+            ],
+            "proof": {
+              "before": [
+                1
+              ],
+              "after": [
+                0
+              ],
+              "review": "pass",
+              "sameModel": false
+            }
+          },
+          "budgetUsd": 3,
+          "shipped": {
+            "url": "https://github.com/acme/polykrom/pull/128",
+            "pr": 128
+          }
+        },
+        "agent": "Ada",
+        "prices": {
+          "stand-in/engineer": {
+            "input": 3,
+            "output": 15
+          }
+        },
+        "receipt": {
+          "title": "Pull request opened",
+          "passed": true,
+          "line": "#128 · Restore the last workspace",
+          "rows": [
+            {
+              "label": "Work",
+              "value": "Ada's",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "Proven · 1 of 1 gate passed",
+              "tech": false
+            },
+            {
+              "label": "Cost",
+              "value": "$0.0060 of $3.00 · 6m 12s",
+              "tech": true
+            },
+            {
+              "label": "Where",
+              "value": "acme/polykrom",
+              "tech": true
+            }
+          ],
+          "link": {
+            "url": "https://github.com/acme/polykrom/pull/128",
+            "text": "Open pull request"
+          }
+        }
+      },
+      {
+        "task": {
+          "id": "s2",
+          "room": "room-s2",
+          "assignee": "ada",
+          "title": "Restore the last workspace",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "done",
+          "verified": true,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000,
+          "record": {
+            "startedAt": 1764000000000,
+            "endedAt": 1764000372000,
+            "ended": "done",
+            "commands": 4,
+            "revisions": 0,
+            "spent": [
+              {
+                "role": "engineer",
+                "model": "stand-in/engineer",
+                "calls": 3,
+                "unknown": 0,
+                "input": 1000,
+                "output": 200,
+                "cached": 0,
+                "reasoning": 0
+              }
+            ],
+            "proof": {
+              "before": [
+                1
+              ],
+              "after": [
+                0
+              ],
+              "review": "pass",
+              "sameModel": false
+            }
+          },
+          "shipped": {
+            "url": "https://example.test/merge/9",
+            "pr": null
+          }
+        },
+        "agent": "Ada",
+        "prices": null,
+        "receipt": {
+          "title": "Pull request opened",
+          "passed": true,
+          "line": "Restore the last workspace",
+          "rows": [
+            {
+              "label": "Work",
+              "value": "Ada's",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "Proven · 1 of 1 gate passed",
+              "tech": false
+            }
+          ],
+          "link": {
+            "url": "https://example.test/merge/9",
+            "text": "Open pull request"
+          }
+        }
+      },
+      {
+        "task": {
+          "id": "s3",
+          "room": "room-s3",
+          "assignee": "ada",
+          "title": "Task s3",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "done",
+          "verified": true,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1764000000000,
+          "updatedAt": 1764000000000
+        },
+        "agent": "Ada",
+        "prices": {
+          "stand-in/engineer": {
+            "input": 3,
+            "output": 15
+          }
+        },
+        "receipt": null
+      }
+    ],
+    "actions": [
+      {
+        "action": {
+          "id": "a_AAAAAAAAAAAAAAAAAAAAAA",
+          "connector": "github",
+          "tool": "create_pull_request",
+          "args": {},
+          "class": "outward",
+          "target": "acme/polykrom",
+          "by": "run:task-aaaaaaaaaaaa",
+          "why": null,
+          "node": "n_x",
+          "requestedAt": "",
+          "expires": 1764000000000,
+          "state": "done",
+          "sendBy": null,
+          "decidedVia": "c_phone",
+          "order": null,
+          "receipt": "201 Created\nhttps://github.com/acme/polykrom/pull/128",
+          "note": null,
+          "self": false
+        },
+        "receipt": {
+          "title": "Sent",
+          "passed": true,
+          "line": "github.create_pull_request → acme/polykrom",
+          "rows": [
+            {
+              "label": "Asked by",
+              "value": "the run task-aaaaaaaaaaaa",
+              "tech": false
+            },
+            {
+              "label": "Approved",
+              "value": "by you, from Ada's iPhone",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "201 Created",
+              "tech": true
+            }
+          ],
+          "link": null
+        }
+      },
+      {
+        "action": {
+          "id": "a_AAAAAAAAAAAAAAAAAAAAAA",
+          "connector": "github",
+          "tool": "create_pull_request",
+          "args": {},
+          "class": "outward",
+          "target": "acme/polykrom",
+          "by": "run:task-aaaaaaaaaaaa",
+          "why": null,
+          "node": "n_x",
+          "requestedAt": "",
+          "expires": 1764000000000,
+          "state": "done",
+          "sendBy": null,
+          "decidedVia": null,
+          "order": {
+            "id": "o",
+            "label": "Draft PRs on polykrom"
+          },
+          "receipt": "201 Created\nhttps://github.com/acme/polykrom/pull/128",
+          "note": null,
+          "self": false
+        },
+        "receipt": {
+          "title": "Sent",
+          "passed": true,
+          "line": "github.create_pull_request → acme/polykrom",
+          "rows": [
+            {
+              "label": "Asked by",
+              "value": "the run task-aaaaaaaaaaaa",
+              "tech": false
+            },
+            {
+              "label": "Approved",
+              "value": "by your standing order “Draft PRs on polykrom”",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "201 Created",
+              "tech": true
+            }
+          ],
+          "link": null
+        }
+      },
+      {
+        "action": {
+          "id": "a_AAAAAAAAAAAAAAAAAAAAAA",
+          "connector": "github",
+          "tool": "create_pull_request",
+          "args": {},
+          "class": "outward",
+          "target": "acme/polykrom",
+          "by": "primary",
+          "why": null,
+          "node": "n_x",
+          "requestedAt": "",
+          "expires": 1764000000000,
+          "state": "done",
+          "sendBy": null,
+          "decidedVia": null,
+          "order": null,
+          "receipt": "201 Created\nhttps://github.com/acme/polykrom/pull/128",
+          "note": null,
+          "self": true
+        },
+        "receipt": {
+          "title": "Sent",
+          "passed": true,
+          "line": "github.create_pull_request → acme/polykrom",
+          "rows": [
+            {
+              "label": "Asked by",
+              "value": "your agent",
+              "tech": false
+            },
+            {
+              "label": "Approved",
+              "value": "by your agent itself, as its to approve",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "201 Created",
+              "tech": true
+            }
+          ],
+          "link": null
+        }
+      },
+      {
+        "action": {
+          "id": "a_AAAAAAAAAAAAAAAAAAAAAA",
+          "connector": "github",
+          "tool": "create_pull_request",
+          "args": {},
+          "class": "outward",
+          "target": "acme/polykrom",
+          "by": "arm:team.0123456789.ada",
+          "why": null,
+          "node": "n_x",
+          "requestedAt": "",
+          "expires": 1764000000000,
+          "state": "done",
+          "sendBy": null,
+          "decidedVia": null,
+          "order": null,
+          "receipt": "201 Created\nhttps://github.com/acme/polykrom/pull/128",
+          "note": null,
+          "self": false
+        },
+        "receipt": {
+          "title": "Sent",
+          "passed": true,
+          "line": "github.create_pull_request → acme/polykrom",
+          "rows": [
+            {
+              "label": "Asked by",
+              "value": "Ada",
+              "tech": false
+            },
+            {
+              "label": "Approved",
+              "value": "by you",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "201 Created",
+              "tech": true
+            }
+          ],
+          "link": null
+        }
+      },
+      {
+        "action": {
+          "id": "a_AAAAAAAAAAAAAAAAAAAAAA",
+          "connector": "github",
+          "tool": "create_pull_request",
+          "args": {},
+          "class": "outward",
+          "target": "acme/polykrom",
+          "by": "loop:morning",
+          "why": null,
+          "node": "n_x",
+          "requestedAt": "",
+          "expires": 1764000000000,
+          "state": "done",
+          "sendBy": null,
+          "decidedVia": "c_gone",
+          "order": null,
+          "receipt": "201 Created\nhttps://github.com/acme/polykrom/pull/128",
+          "note": null,
+          "self": false
+        },
+        "receipt": {
+          "title": "Sent",
+          "passed": true,
+          "line": "github.create_pull_request → acme/polykrom",
+          "rows": [
+            {
+              "label": "Asked by",
+              "value": "the loop morning",
+              "tech": false
+            },
+            {
+              "label": "Approved",
+              "value": "by you",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "201 Created",
+              "tech": true
+            }
+          ],
+          "link": null
+        }
+      },
+      {
+        "action": {
+          "id": "a_AAAAAAAAAAAAAAAAAAAAAA",
+          "connector": "github",
+          "tool": "create_pull_request",
+          "args": {},
+          "class": "outward",
+          "target": "acme/polykrom",
+          "by": "run:task-aaaaaaaaaaaa",
+          "why": null,
+          "node": "n_x",
+          "requestedAt": "",
+          "expires": 1764000000000,
+          "state": "failed",
+          "sendBy": null,
+          "decidedVia": null,
+          "order": null,
+          "receipt": "422 Unprocessable Entity: a pull request already exists",
+          "note": null,
+          "self": false
+        },
+        "receipt": {
+          "title": "Failed",
+          "passed": false,
+          "line": "github.create_pull_request → acme/polykrom",
+          "rows": [
+            {
+              "label": "Asked by",
+              "value": "the run task-aaaaaaaaaaaa",
+              "tech": false
+            },
+            {
+              "label": "Approved",
+              "value": "by you",
+              "tech": false
+            },
+            {
+              "label": "Proof",
+              "value": "422 Unprocessable Entity: a pull request already exists",
+              "tech": true
+            }
+          ],
+          "link": null
+        }
+      },
+      {
+        "action": {
+          "id": "a_AAAAAAAAAAAAAAAAAAAAAA",
+          "connector": "github",
+          "tool": "create_pull_request",
+          "args": {},
+          "class": "outward",
+          "target": "acme/polykrom",
+          "by": "run:task-aaaaaaaaaaaa",
+          "why": null,
+          "node": "n_x",
+          "requestedAt": "",
+          "expires": 1764000000000,
+          "state": "approved",
+          "sendBy": null,
+          "decidedVia": null,
+          "order": null,
+          "receipt": "201 Created\nhttps://github.com/acme/polykrom/pull/128",
+          "note": null,
+          "self": false
+        },
+        "receipt": null
+      },
+      {
+        "action": {
+          "id": "a_AAAAAAAAAAAAAAAAAAAAAA",
+          "connector": "github",
+          "tool": "create_pull_request",
+          "args": {},
+          "class": "outward",
+          "target": "acme/polykrom",
+          "by": "run:task-aaaaaaaaaaaa",
+          "why": null,
+          "node": "n_x",
+          "requestedAt": "",
+          "expires": 1764000000000,
+          "state": "denied",
+          "sendBy": null,
+          "decidedVia": null,
+          "order": null,
+          "receipt": "201 Created\nhttps://github.com/acme/polykrom/pull/128",
+          "note": null,
+          "self": false
+        },
+        "receipt": null
+      }
+    ]
+  },
   "runTimelines": {
     "team": {
       "tasks": [

@@ -955,9 +955,27 @@ try {
     headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" },
     body: JSON.stringify({ role: "planner", save: true, messages: [{ role: "user", content: "DELEGATE_TWO: have the agents restore the last workspace and check the missing-file case." }] }),
   });
+  let shippedTask: string | null = null;
   const givenChat = /"(cv_[A-Za-z0-9_-]{22})"/.exec(await gaveIn.text())?.[1] ?? null;
   if (!gaveIn.ok || !givenChat) throw new Error(`the chat that gives work wasn't made: ${gaveIn.status}`);
   await until("the chat that gives work to be answered", async () => (await admin("turns")).turns.length === 0);
+  // One of the tasks it gave, shipped once it ended (as your word on it does: its pull request), and one approval of
+  // yours sent, with its receipt (as a connector writes one): their receipts, in its thread, under the card of what it
+  // gave and in Needs you's recent decisions (where the checkout draws them).
+  const restore = ((await admin("team")).tasks as { id: string; title: string }[]).find((task) => task.title === "Restore the last workspace");
+  if (restore) {
+    await until("the task it gave to end", ended(restore.id), 45_000).catch((error) => console.error((error as Error).message));
+    // (As the node's markShipped writes it: its pull request on the task's own record, in team.db.)
+    const { Database } = await import("bun:sqlite");
+    const db = new Database(join(home.dir, "team.db"));
+    db.query("UPDATE team_jobs SET data = json_set(data, '$.shipped', json(?)) WHERE id = ?").run(JSON.stringify({ url: "https://github.com/acme/polykrom/pull/128", pr: 128 }), restore.id);
+    db.close();
+    shippedTask = restore.id;
+  }
+  const sent = `a_${"S".repeat(22)}`;
+  started.store.emit(started.identity, "action.requested", { id: sent, connector: "github", tool: "create_pull_request", args: { title: "Restore the last workspace", base: "main" }, class: "outward", target: "acme/polykrom", by: "loop:release", why: "Open the pull request for the workspace restore.", expires: Date.now() + 3_600_000 });
+  started.store.emit(started.identity, "action.decided", { id: sent, verdict: "approved", note: "Draft only, please." }, { trust: "owner" });
+  started.store.emit(started.identity, "action.done", { id: sent, ok: true, status: 201, receipt: "201 Created\nhttps://github.com/acme/polykrom/pull/128" });
   await admin("runProgress", { run: "measure-1", goal: "Make sync resume after a dropped connection", state: "working", plan: "1. Reproduce the drop.\n2. Resume from the last acknowledged entry.\n3. Run the gate.", step: 3, maxSteps: 30, doing: "bun test packages/link", revisions: 0, gates: [{ command: "bun test packages/link", by: "owner", exitCode: null }] });
   await admin("requestSecret", { name: "github-token", purpose: "To open the pull request for the sync fix." });
   // What it knows of you (with routes any checkout has): a fact you kept, and one it noticed, waiting for you.
@@ -1415,6 +1433,7 @@ try {
       // Files with a message: a kept one that carried a picture and a text, and the message box with two waiting to go.
       ...(attachedChat ? [{ name: "primary-attached", hash: `#/chat?c=${attachedChat}`, wait: ".attached-picture img[src]" }] : []),
       { name: "primary-given", hash: `#/chat?c=${givenChat}`, wait: ".turn.assistant .given-row" },
+      ...(shippedTask ? [{ name: "task-shipped", hash: `#/task/${shippedTask}`, wait: ".thread-page .proof" }] : []),
       { name: "primary-given-timeline", hash: `#/chat?c=${givenChat}`, steps: [RUN_TIMELINE], wait: ".given-more[open] .rt" },
       { name: "chat-attaching", hash: "#/chat", steps: [ATTACHING], wait: ".composer-file.up ~ .composer-file.up" },
       { name: "ada-running-task", hash: `#/team?room=${own.ada}` },
@@ -1458,6 +1477,8 @@ try {
       // Its terminal (a desk's, T3 Code's ⌘J): a drawer under the thread, a shell in its agent's VM.
       { name: "task-running-terminal", hash: `#/task/${first.id}`, steps: [press("Show the terminal")], wait: ".thread-drawer .xterm-screen" },
       { name: "inbox", hash: "#/inbox" },
+      // Its recent decisions opened: an approval sent is a receipt there (since 29 November 2026).
+      { name: "inbox-decided", hash: "#/inbox", steps: [`[...document.querySelectorAll("details")].find((fold) => fold.textContent.includes("Recent decisions"))?.setAttribute("open", "")`], wait: ".receipt, details[open] .list-row, details[open] li" },
       { name: "memory", hash: "#/memory", wait: "#memory-results .item" },
       { name: "more", hash: "#/more" },
       // Every other place the app has, by its own list, each as far down as it goes too.

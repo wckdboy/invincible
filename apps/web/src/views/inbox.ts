@@ -10,6 +10,8 @@ import { icon } from "../ui/icons.ts";
 import { toast } from "../ui/toast.ts";
 import { CLASS_INFO, deviceName } from "./activity.ts";
 import { describeWakes } from "../lib/wakes.ts";
+import { actionReceipt } from "../lib/receipt.ts";
+import { receiptCard } from "../ui/receipt.ts";
 import { describeTask } from "../lib/loops.ts";
 import { loopsChanged, showHookSecret } from "./loops.ts";
 import { openOrderFromAction } from "./orders.ts";
@@ -388,6 +390,12 @@ export function questionCard(ctx: Ctx, q: QuestionView): HTMLElement {
 
 /** An approval that was answered, or expired, as Recent decisions lists it: what, how it ended, who asked, and how. */
 export function decidedRow(ctx: Ctx, action: ActionView): HTMLElement {
+  // Sent, or failed: its receipt, one card (lib/receipt.ts), its whole receipt a tap away inside it.
+  const receipt = actionReceipt(action, { device: (id) => deviceName(ctx, id), agent: (id) => ctx.live.team.value?.agents.find((person) => person.id === id)?.name ?? null });
+  if (receipt) {
+    const whole = action.receipt && action.receipt.trim().includes("\n") ? h("details", { class: "process receipt-whole" }, h("summary", { "data-key": `receipt:${action.id}` }, icon("chevron-right", { size: 14, class: "chev" }), "The whole receipt"), h("pre", { class: "result process-body" }, action.receipt)) : null;
+    return h("div", { class: "receipt-item", "data-key": `decided:${action.id}` }, receiptCard(receipt, whole));
+  }
   const state = STATE[action.state] ?? { label: action.state, tone: "neutral" as Tone };
   const asked = hlcMs(action.requestedAt);
   return listRow({

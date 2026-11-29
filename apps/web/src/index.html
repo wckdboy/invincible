@@ -2095,6 +2095,22 @@
       .given-end { align-self: start; margin-top: 1px; color: var(--text-3); white-space: nowrap; }
       .given-row[data-tone="work"] .given-end { color: var(--text); }
       @media (max-width: 767px) { .given-line { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
+      /* A receipt (ui/receipt.ts, lib/receipt.ts; DESIGN.md, the receipt): after a ship or an approval, what was done, by
+         whom, its proof and its cost, in one card filled one step off the page; red only where it failed. Still. */
+      .receipt { --verdict: var(--ok); display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-3); padding: var(--card-pad); border-radius: var(--r-lg); background: var(--surface-2); }
+      .receipt[data-passed="false"] { --verdict: var(--failed); }
+      .receipt-head { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); }
+      .receipt-head strong { color: var(--verdict); font-weight: 650; }
+      .receipt-mark { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--verdict); color: var(--bg); }
+      .receipt-line { margin: 0; color: var(--text); font-size: var(--fs-15); font-weight: 600; line-height: 1.4; letter-spacing: -0.005em; overflow-wrap: anywhere; }
+      .receipt-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 4px var(--sp-4); margin: 2px 0 0; }
+      .receipt-rows dt { line-height: 20px; }
+      .receipt-rows dd { margin: 0; color: var(--text-2); font-size: var(--fs-13); line-height: 20px; overflow-wrap: anywhere; }
+      .receipt-rows dd.tech { font-size: var(--fs-tech); }
+      .receipt-link { align-self: flex-start; margin-top: var(--sp-1); }
+      .receipt-whole > summary { color: var(--text-3); font-size: var(--fs-12); }
+      .receipt-item + .receipt-item, .receipt-item { margin-bottom: var(--sp-2); }
+      .receipt-item > .receipt { margin-top: 0; }
       .given-more { border-top: 1px solid var(--border); }
       .given-more > summary { display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; color: var(--text-2); font-size: var(--fs-13); list-style: none; cursor: pointer; }
       .given-more > summary > .tech { color: var(--text-3); }

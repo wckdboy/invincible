@@ -55,6 +55,7 @@ import { chatStateWords } from "../../../packages/core/src/turns.ts";
 import { atAGlance, attended, byAttention, doingNow, failedGate, inboxBeyond, inProject, NEW_FOR_MS, projectBadge, projectKey, seenOnOpen, shortSpan, spentSince, type Attended } from "../../web/src/lib/work.ts";
 import { proofSummary, type ProofSummaryTask } from "../../web/src/lib/proof.ts";
 import { firstSentence, plainLine, resultOf } from "../../web/src/lib/result.ts";
+import { actionReceipt, shipReceipt } from "../../web/src/lib/receipt.ts";
 import { runTimeline, spanWords } from "../../web/src/lib/run-timeline.ts";
 import { GIVEN_SKEW_MS, givenHead, givenRows, givenToTurns, type GivenTeam } from "../../web/src/lib/given.ts";
 import { commandKind, costWords, factsOfRecord, gateRows, judgedWith, liveStep, proofOf, reviewOf, sameModelReview, stepGroups, steersOf, summaryWords, verdictOf, workedFor, workSummary, proofLine } from "../../web/src/lib/steps.ts";
@@ -2216,6 +2217,29 @@ const resultCases = [
 ];
 const results = resultCases.map((said) => ({ said, result: resultOf(said), first: firstSentence(said), plain: plainLine(said) }));
 
+// ---- a receipt (lib/receipt.ts): after a ship or an approval, what was done, by whom, its proof and its cost -----------
+const receiptRecord = { startedAt: G0, endedAt: G0 + 372_000, ended: "done", commands: 4, revisions: 0, spent: [{ role: "engineer", model: "stand-in/engineer", calls: 3, unknown: 0, input: 1000, output: 200, cached: 0, reasoning: 0 }], proof: { before: [1], after: [0], review: "pass", sameModel: false } };
+const receiptPrices = { "stand-in/engineer": { input: 3, output: 15 } };
+const receiptAction = (over: Partial<core.ActionView>): core.ActionView => ({ id: "a_AAAAAAAAAAAAAAAAAAAAAA", connector: "github", tool: "create_pull_request", args: {}, class: "outward", target: "acme/polykrom", by: "run:task-aaaaaaaaaaaa", why: null, node: "n_x", requestedAt: "", expires: G0, state: "done", sendBy: null, decidedVia: null, order: null, receipt: "201 Created\nhttps://github.com/acme/polykrom/pull/128", note: null, self: false, ...over });
+const receiptNames = { device: (id: string) => (id === "c_phone" ? "Ada's iPhone" : null), agent: (id: string) => (id === "ada" ? "Ada" : null) };
+const receipts = {
+  ships: [
+    { task: givenTask("s1", { title: "Restore the last workspace", record: receiptRecord, budgetUsd: 3, shipped: { url: "https://github.com/acme/polykrom/pull/128", pr: 128 } }), agent: "Ada", prices: receiptPrices },
+    { task: givenTask("s2", { title: "Restore the last workspace", record: receiptRecord, shipped: { url: "https://example.test/merge/9", pr: null } }), agent: "Ada", prices: null },
+    { task: givenTask("s3"), agent: "Ada", prices: receiptPrices },
+  ].map((c) => ({ ...c, receipt: shipReceipt(c.task, c.agent, c.prices) })),
+  actions: [
+    receiptAction({ decidedVia: "c_phone" }),
+    receiptAction({ order: { id: "o", label: "Draft PRs on polykrom" } }),
+    receiptAction({ self: true, by: "primary" }),
+    receiptAction({ by: "arm:team.0123456789.ada" }),
+    receiptAction({ by: "loop:morning", decidedVia: "c_gone" }),
+    receiptAction({ state: "failed", receipt: "422 Unprocessable Entity: a pull request already exists" }),
+    receiptAction({ state: "approved" }),
+    receiptAction({ state: "denied" }),
+  ].map((action) => ({ action, receipt: actionReceipt(action, receiptNames) })),
+};
+
 // ---- a run's timeline (lib/run-timeline.ts): a bar for each agent over the run's time, and its events with their times
 const runT0 = Date.UTC(2026, 10, 29, 9, 40, 0);
 const runRecord = (start: number, end: number, ended = "done") => ({ startedAt: runT0 + start, endedAt: runT0 + end, ended, commands: 1, revisions: 0, spent: [] });
@@ -2398,6 +2422,7 @@ const vectors = {
   proofSummaries,
   given,
   results,
+  receipts,
   runTimelines,
   loops,
   seats,

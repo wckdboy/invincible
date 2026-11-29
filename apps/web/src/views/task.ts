@@ -13,6 +13,8 @@ import { agentOfCaller } from "../lib/roster.ts";
 import { costWords, factsOfProof, factsOfRecord, type GateRow, judgedWith, liveStep, type Proof, proofOf, saidBesideProof, type StepGroup, stepGroups, summaryWords, verdictOf, workedLine, workSummary } from "../lib/steps.ts";
 import { proofSummary } from "../lib/proof.ts";
 import { resultOf } from "../lib/result.ts";
+import { shipReceipt } from "../lib/receipt.ts";
+import { receiptCard } from "../ui/receipt.ts";
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../lib/steer.ts";
 import { handedFrom, sensitiveLine, shippedLine, steppedLine, taskActions, taskEnd } from "../lib/task-card.ts";
 import { shipOffered } from "../lib/ship.ts";
@@ -588,7 +590,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
         warned ? h("span", { class: "proof-warned", title: [...s.caveats, proof.sameModel ? "The review was by the same model that did the work: no other reviewer model could answer." : null].filter(Boolean).join(" "), "aria-label": "A warning, in its proof" }, icon("alert", { size: 13 })) : null,
         icon("chevron-right", { size: 14, class: "chev" }),
       ),
-      (actions.length || task.shipped) && !summaryShown()
+      actions.length && !summaryShown()
         ? h(
             "div",
             { class: "proof-acts" },
@@ -603,7 +605,6 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
             ),
             // Verified work with nothing to ship (no repository, or shipped already) can still be given again, revised.
             verified && !actions.includes("again") && canAct ? button("Give again…", { size: "sm", icon: "retry", onClick: () => room && giveTask(ctx, room, giveAgain(task)) }) : null,
-            task.shipped ? h("a", { class: "btn ghost sm", href: task.shipped.url, target: "_blank", rel: "noopener noreferrer" }, icon("external", { size: 14 }), shippedLine(task)!.text) : null,
           )
         : null,
     );
@@ -815,6 +816,8 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
         // action is its proof's, right under it.
         said ? saidView(n, said) : null,
         proofCard(n, proof),
+        // Shipped: its receipt (lib/receipt.ts), what was done, whose work, its proof, its cost and its pull request.
+        ((receipt) => (receipt ? receiptCard(receipt) : null))(shipReceipt(task, n.name, prices)),
         // What you or your agent said that its run never took: it ended first.
         ((never) => (never ? h("div", { class: "thread-ask" }, callout("quiet", never.lines.map((line) => h("p", { class: "pre-wrap" }, line)), { title: never.title, icon: "arrow-up" })) : null))(neverReached(task)),
         // What was said in its conversation since: your words and the agent's replies.

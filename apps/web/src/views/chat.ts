@@ -13,6 +13,8 @@ import { duration, relativeTime } from "../lib/time.ts";
 import { lookedWords } from "../lib/underway.ts";
 import { givenHead, givenRows, givenToTurns } from "../lib/given.ts";
 import { runTimeline } from "../lib/run-timeline.ts";
+import { shipReceipt } from "../lib/receipt.ts";
+import { receiptCard } from "../ui/receipt.ts";
 import { runTimelineView } from "./run-timeline.ts";
 import { hashOf } from "../lib/nav.ts";
 import { applyEvent, ASIDE_NOTHING_YET, asideOf, beginTurn, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keysAskedIn, NOT_KEPT, shownAgain, stateBadge, type Step, type Thread, type Turn, turnOf, undeliveredWords } from "../lib/turns.ts";
@@ -865,7 +867,9 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     // Its run's timeline, a tap away, kept open as the card is drawn again (and drawn again as its work moves on).
     const open = host.dataset.timeline === "open";
     const moved = open && snapshot ? ids.map((id) => snapshot.tasks.find((task) => task.id === id)).map((task) => task && [task.status, task.record?.startedAt, task.record?.endedAt, task.steers?.length]) : null;
-    const key = JSON.stringify([rows, moved]);
+    // What it gave that was shipped since: each one's receipt, under the card.
+    const shipped = snapshot ? ids.flatMap((id) => snapshot.tasks.filter((task) => task.id === id && task.shipped)) : [];
+    const key = JSON.stringify([rows, moved, shipped.map((task) => [task.id, task.shipped, task.record?.endedAt])]);
     if (host.dataset.key === key) return;
     host.dataset.key = key;
     host.hidden = !rows.length;
@@ -888,6 +892,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
             timelineFold(host, ids, open),
           )
         : null,
+      ...(rows.length ? shipped.flatMap((task) => ((receipt) => (receipt ? [receiptCard(receipt)] : []))(shipReceipt(task, rows.find((row) => row.id === task.id)?.name ?? task.assignee, null))) : []),
     );
   }
   /** A run's timeline (lib/run-timeline.ts), folded under the card of the tasks it gave: drawn once opened. */
