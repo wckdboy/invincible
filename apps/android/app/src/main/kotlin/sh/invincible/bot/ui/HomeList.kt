@@ -66,7 +66,7 @@ import java.time.ZoneId
  * Home (the owner's word, 28 November 2026, after Grok Bot: "like a chat app, with the primary at the top, the other
  * agents, and a settings menu"; I10's page as the lead approved it): a list, as a messaging app's. Its bar: Settings (the
  * gear) and "Invincible". At its bottom, within a thumb's reach (the owner's word, 28 November 2026): search, a pill that
- * opens the search of agents and chats with its field above the keyboard, and + (a new chat with your agent, a new agent,
+ * opens the search of agents, rooms and chats with its field above the keyboard, and + (a new chat with your agent, a new agent,
  * a new room), the rows scrolling under them. Your agent pinned first; then every agent and room by what it last did, the latest first (Roster.homeRows: the PWA's
  * lib/roster.ts homeRows, held to the vectors): its face, its name, its line in plain words (RosterRow.plain), when (as a
  * chat app says it: ListTime), and an ink dot where something waits on you or is new (I10's phone-gaps, the lead's word of
@@ -237,7 +237,7 @@ private fun ListActions(search: () -> Unit, newChat: () -> Unit, newAgent: () ->
     }
 }
 
-/** The search, as a pill at the list's bottom: a tap opens the search of agents and chats, its field above the keyboard. */
+/** The search, as a pill at the list's bottom: a tap opens the search of agents, rooms and chats, its field above the keyboard. */
 @Composable
 private fun SearchPill(open: () -> Unit, modifier: Modifier = Modifier) {
     val brand = LocalBrand.current
@@ -248,7 +248,7 @@ private fun SearchPill(open: () -> Unit, modifier: Modifier = Modifier) {
             .clickable(onClick = open)
             .clearAndSetSemantics {
                 role = Role.Button
-                contentDescription = "Search agents and chats"
+                contentDescription = "Search agents, rooms and chats"
             }
             .heightIn(min = 48.dp)
             .padding(horizontal = Space.s4),

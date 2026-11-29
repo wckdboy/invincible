@@ -273,7 +273,7 @@ if (doing("reach")) {
       const at = /bounds="\[\d+,(\d+)\]/.exec(nodes.find((node) => node.includes(`content-desc="${label}"`)) ?? "");
       return at && height ? Math.round((Number(at[1]) / height) * 1000) / 1000 : null;
     };
-    tops = { search: top("Search agents and chats"), plus: top("New") };
+    tops = { search: top("Search agents, rooms and chats"), plus: top("New") };
   }
   const out = Object.values(tops).filter((top) => top === null || top < 0.75).length;
   results.actionsOutOfReach = { out, tops };
