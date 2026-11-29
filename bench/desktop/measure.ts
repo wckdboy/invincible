@@ -172,6 +172,9 @@ export async function paths(vm: BenchVm): Promise<Paths> {
   must(await vm.raw(["desktop", "open", PAGE("color.html")]), "open color.html");
   const ownerClick = await timed(10, async () => (await vm.owner({ do: "click", x: 640, y: 450 })).ms);
   const ownerKey = await timed(10, async () => (await vm.owner({ do: "key", keys: ["space"] })).ms);
+  // (The owner's input took the desktop over, C1 step 9: given back, as the app's Give back does, so that the agent's
+  // next command isn't held. 29 November 2026: the suite's next measure was refused, exit 75.)
+  await vm.giveBack();
   return { execClick, agentTrue, agentClick, agentKey, agentShot, ownerLook, ownerClick, ownerKey, lookBytes };
 }
 
@@ -363,6 +366,8 @@ export async function fragile(vm: BenchVm, navigations: number): Promise<Fragile
     const arrived = (await vm.owner({ do: "look" })).view.shot.data;
     const stale = digest(after) === digest(before) || (digest(after) !== digest(arrived) && Math.abs(after.length - before.length) < Math.abs(after.length - arrived.length));
     if (stale) staleAfterNavigation++;
+    // (The owner's move and click took the desktop over: given back, so that the next open, the agent's, isn't held.)
+    await vm.giveBack();
   }
 
   // F7: five double clicks, 0.3 s apart.

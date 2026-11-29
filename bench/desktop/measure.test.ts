@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { grownAt, guestMemory, leftOver, type MemoryLine, restartCycles } from "./measure.ts";
-import type { Ran } from "./vm.ts";
+import { grownAt, guestMemory, leftOver, type MemoryLine, paths, restartCycles } from "./measure.ts";
+import type { BenchVm, Ran } from "./vm.ts";
 
 /* What C1 step 10's numbers are read from, in the VM: its memory, what a stopped desktop left running, and when it grew. */
 
@@ -122,5 +122,24 @@ describe("when the guest had the memory it was grown by", () => {
   test("nothing said yet is nothing grown", () => {
     expect(grownAt([], added, 4 * GB)).toBeNull();
     expect(grownAt([line(0, 4_000_000, 2 * GB)], added, 4 * GB)).toBeNull();
+  });
+});
+
+describe("the paths' numbers, the agent's and the owner's", () => {
+  test("the owner's measures give the desktop back once done, as the app's Give back does: the agent's next command isn't held", async () => {
+    // (29 November 2026: the suite broke at its next measure, its `desktop open` refused with exit 75, "the owner took
+    // this desktop over 33 s ago": an owner's click takes the desktop over since C1 step 9, and nothing gave it back.)
+    const did: string[] = [];
+    const ran = (stdout = ""): Ran => ({ code: 0, stdout, stderr: "", ms: 1 });
+    const vm = {
+      raw: async (argv: string[]) => (did.push(`raw ${argv.slice(0, 2).join(" ")}`), ran()),
+      agent: async (command: string) => (did.push(`agent ${command.split(" ").slice(0, 2).join(" ")}`), ran()),
+      owner: async (action: { do: string }) => (did.push(`owner ${action.do}`), { view: { shot: { data: "AAAA" } }, ms: 1 }),
+      giveBack: async () => void did.push("give back"),
+    } as unknown as BenchVm;
+    await paths(vm);
+    const firstOwner = did.findIndex((d) => d.startsWith("owner"));
+    expect(did.slice(firstOwner).filter((d) => !d.startsWith("owner") && !d.startsWith("raw desktop open"))).toEqual(["give back"]);
+    expect(did.at(-1)).toBe("give back");
   });
 });

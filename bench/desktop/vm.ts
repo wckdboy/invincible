@@ -170,6 +170,14 @@ export class BenchVm {
     return { view, ms: performance.now() - t0 };
   }
 
+  /**
+   * The owner gives the desktop back, as the app's Give back does (SandboxHost.desktopHold): an owner's input takes it
+   * over (C1 step 9), and the agent's commands wait until it is given back, 120 s with no input, or 15 min.
+   */
+  async giveBack(): Promise<void> {
+    await this.bench.host.desktopHold(this.id, this.run, false);
+  }
+
   /** The container's whole id, which its microVM's processes on the host carry. */
   async containerId(): Promise<string> {
     const r = await spawnDocker(["inspect", "--format", "{{.Id}}", this.container], 30_000);
