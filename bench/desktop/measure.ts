@@ -516,6 +516,23 @@ export interface Costs {
   afterBusy: Cost;
   /** What the owner's watching moves while the screen is still (the app's look every 2 s), kbit/s. */
   stillKbit: number;
+  /** The idle desktop's windows (IDLE_WINDOWS of them): their CPU, lowest and highest, and how many. */
+  idleCpu: [number, number];
+  idleWindows: number;
+}
+
+/** How many windows an idle desktop's cost is the median of (29 November 2026: one window read one moment of it). */
+export const IDLE_WINDOWS = 5;
+
+/** A state's cost from its windows: each measure's median, and the spread of their CPU. */
+export function idleOf(windows: readonly Cost[]): { cost: Cost; cpu: [number, number]; n: number } {
+  if (!windows.length) throw new Error("no window to read an idle desktop's cost from");
+  const cpu = windows.map((w) => w.cpuPct);
+  return {
+    cost: { cpuPct: median(cpu), pssMb: median(windows.map((w) => w.pssMb)), qemuRssMb: median(windows.map((w) => w.qemuRssMb)) },
+    cpu: [Math.min(...cpu), Math.max(...cpu)],
+    n: windows.length,
+  };
 }
 
 /** The owner watching as the app does: a look every 2 s until `end`. Its pictures' sizes, base64. */
@@ -550,7 +567,11 @@ export async function costs(b: Bench, seed: number, seconds: number): Promise<Co
     await vm.ready(seed);
     must(await vm.raw(["desktop", "open", PAGE("form.html")]), "open form.html");
     await Bun.sleep(3000);
-    const idle = await window(id, seconds);
+    // (Its median over IDLE_WINDOWS windows, each `seconds` long, beside their spread.)
+    const idleWindows: Cost[] = [];
+    for (let i = 0; i < IDLE_WINDOWS; i++) idleWindows.push(await window(id, seconds));
+    const idled = idleOf(idleWindows);
+    const idle = idled.cost;
     must(await vm.raw(["desktop", "open", PAGE("anim.html")]), "open anim.html");
     await Bun.sleep(2000);
     const busy = await window(id, seconds);
@@ -579,7 +600,7 @@ export async function costs(b: Bench, seed: number, seconds: number): Promise<Co
     await Bun.sleep(2000);
     const afterBusy = await window(id, seconds);
     const stillKbit = sizes.length ? (median(sizes) * 8) / 2 / 1000 : 0;
-    return { workshopIdle, unstarted, idle, busy, watchedBusy, watched, afterBusy, stillKbit };
+    return { workshopIdle, unstarted, idle, busy, watchedBusy, watched, afterBusy, stillKbit, idleCpu: idled.cpu, idleWindows: idled.n };
   } finally {
     await vm.remove();
   }
