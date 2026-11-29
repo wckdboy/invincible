@@ -14,7 +14,8 @@ import { toast } from "../ui/toast.ts";
 
 type ChatPull = NonNullable<ConversationSummary["pulls"]>[number];
 
-const TONE: Readonly<Record<ChatPull["state"], Tone>> = { open: "ok", merged: "accent", closed: "neutral" };
+/** Open, it stands out; merged or closed, it ended, and is quiet as what ended is (the page's tones: ink, grey, red). */
+const TONE: Readonly<Record<ChatPull["state"], Tone>> = { open: "ok", merged: "neutral", closed: "neutral" };
 
 /** A pull request's row: its number and title, how it stands, how the chat has it; its page a tap away. */
 export function pullRow(pull: ChatPull, unlink?: () => void): HTMLElement {

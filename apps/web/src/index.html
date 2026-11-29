@@ -1946,8 +1946,8 @@
       .chat-sub > .chat-branch { flex-shrink: 3; }
       .chat-sub > .pull-chip { flex: none; }
       .desk-chip.pull-open, .desk-chip.pull-merged, .desk-chip.pull-closed { max-width: 104px; }
+      /* (Open, it stands out in ink; merged or closed, it ended, and is grey as what ended is.) */
       .pull-chip.pull-open svg, .desk-chip.pull-open { color: var(--ok); }
-      .pull-chip.pull-merged svg, .desk-chip.pull-merged { color: var(--accent); }
       .pull-chip:hover { border-color: var(--border-strong); color: var(--text); }
       .chat-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font: inherit; font-weight: 600; color: var(--text); background: none; border: 0; cursor: pointer; padding: 2px 6px; margin-left: -6px; border-radius: var(--r-sm); max-width: min(100%, 520px); }
       .selector-trigger.icon-only { width: var(--control-h-sm); padding: 0; justify-content: center; flex: none; }
