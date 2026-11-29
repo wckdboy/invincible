@@ -933,6 +933,36 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       .catch(() => {});
   }
 
+  // The welcome's place (its top margin, px): centred as it first shows, then held there, so what comes after it (your
+  // recent chats, what happened while you were away, the asks) grows it downward and moves nothing above it; centred
+  // anew when the window's size changes. (A tablet's tall thread centred it, and your recent chats coming in their
+  // skeleton's place, 156 px taller, lifted it 78 px: the scorecard's layout shift, whenever /api/conversations
+  // answered after its first frame, as on a Mac under load.)
+  let heroTop: number | null = null;
+  let hero: HTMLElement | null = null;
+  function holdHero(el: HTMLElement, tries = 3): void {
+    hero = el;
+    if (heroTop !== null) {
+      el.style.marginTop = `${heroTop}px`;
+      el.style.marginBottom = "auto";
+      return;
+    }
+    // (Read where centring put it once it is laid out, before its first frame is drawn.)
+    requestAnimationFrame(() => {
+      if (hero !== el || heroTop !== null) return;
+      if (!el.isConnected) return void (tries > 0 && holdHero(el, tries - 1));
+      heroTop = parseFloat(getComputedStyle(el).marginTop) || 0;
+      holdHero(el);
+    });
+  }
+  scope.listen(window, "resize", () => {
+    heroTop = null;
+    if (!hero?.isConnected) return;
+    hero.style.marginTop = "";
+    hero.style.marginBottom = "";
+    holdHero(hero);
+  });
+
   function emptyState(): HTMLElement {
     const suggestions: [string, string][] = [
       ["Catch me up", "What has my fleet been doing today, and does anything need me?"],
@@ -940,7 +970,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       ["Recall", "What do we remember about how the fleet is deployed?"],
       ["Place", "Which of my machines should run a long build, and why?"],
     ];
-    return h(
+    const welcome = h(
       "div",
       { class: "chat-hero" },
       // The primary itself, the orb you talk to, at your service.
@@ -971,9 +1001,12 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
         : null,
       recentChats(),
       awayBox,
-      // (Last, as what happened while you were away is: they come once the node has said, and below all else they move nothing.)
+      // (Last, as what happened while you were away is: they come once the node has said, and below all else, the welcome
+      // held where it first showed, they move nothing.)
       asks?.box,
     );
+    holdHero(welcome);
+    return welcome;
   }
 
   function renderAll(): void {
