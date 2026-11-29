@@ -81,6 +81,8 @@ const ICONS = {
   zap: ["M13.25 3 5.5 13.25h6L10.75 21l7.75-10.25h-6z"],
   compass: [circle(12, 12, 8.75), "M15.5 8.5l-2 5-5 2 2-5z"],
   code: ["M8.5 7.5 4 12l4.5 4.5M15.5 7.5 20 12l-4.5 4.5", "M13.5 5l-3 14"],
+  // A branch: the line its work began from, and the one it left it by (a chat's own, its worktree's).
+  branch: [circle(6.5, 6, 2.25), circle(6.5, 18, 2.25), circle(17.5, 6, 2.25), "M6.5 8.25v7.5", "M17.5 8.25c0 4.5-4.25 6.75-10.25 7.75"],
   review: [circle(10.75, 10.75, 6.25), "M15.5 15.5 20 20", "M8.25 10.75l1.75 1.75 3.25-3.25"],
   sidebar: [rect(3.25, 4.5, 17.5, 15, 2.25), "M9.5 4.5v15"],
   // The sidebar's mirror: a panel at the right (an agent's, beside its timeline).

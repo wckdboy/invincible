@@ -97,6 +97,13 @@ export function mainPull(pulls: readonly ChatPull[] | null | undefined): ChatPul
   return pulls?.find((p) => p.state === "open") ?? pulls?.[0] ?? null;
 }
 
+type ChatWorktree = NonNullable<ConversationSummary["worktree"]>;
+
+/** A chat's own worktree as its bar's details say it: its folder, what it began from, and the computer it is on. */
+export function worktreeDetails(worktree: ChatWorktree): { path: string; from: string | null; on: string } {
+  return { path: worktree.path, from: worktree.base, on: worktree.environment.startsWith("vm:") ? "your agent's computer" : "a node of yours" };
+}
+
 export interface KeptStep {
   kind: "asked" | "model" | "fallback" | "archive" | "tool" | "answer" | "error" | "stopped" | "steered";
   text: string;

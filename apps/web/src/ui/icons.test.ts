@@ -29,6 +29,12 @@ test("the agents' icon is three of them, apart, drawn as strokes on the grid; yo
   expect(corners).toEqual(MARK_POLYGON.split(" ").map((pair) => pair.split(",").map((n) => Math.round(Number(n) * 0.24 * 100) / 100)));
 });
 
+test("a branch is two lines on the grid, one leaving the other: three points and two strokes, none filled", () => {
+  const parts = draw("branch").children;
+  expect(parts).toHaveLength(5);
+  for (const one of parts) expect(one.attrs.fill).not.toBe("currentColor");
+});
+
 test("the agents are shown by their own icon wherever the app names the place", () => {
   expect(PLACES.find((place) => place.id === "team")!.icon).toBe("agents");
 });

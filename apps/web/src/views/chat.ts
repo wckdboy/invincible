@@ -4,7 +4,7 @@ import type { QueuedMessage, QueueHold, TurnView } from "@invincible/core/turns"
 import { type Api, ApiError, isAbort } from "../api.ts";
 import { errorMessage, type Live, type View } from "../context.ts";
 import { isWaiting } from "../live.ts";
-import { type ChatAction, chatActions, CHATS_MENU, filterConversations, groupConversations, mainPull, mostRecent, titleRepeats } from "../lib/chats.ts";
+import { type ChatAction, chatActions, CHATS_MENU, filterConversations, groupConversations, mainPull, mostRecent, titleRepeats, worktreeDetails } from "../lib/chats.ts";
 import { primaryNow, type NowInput } from "../lib/now.ts";
 import { runInHand } from "../lib/runs.ts";
 import { primaryNeeds } from "../lib/roster.ts";
@@ -1405,6 +1405,9 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
 
   // ---- your history and projects ----
   const subHead = h("div", { class: "chat-sub" });
+  // Its own worktree, said in full under the bar while its branch's chip is pressed (closed again as another chat opens).
+  const worktreeEl = h("div", { class: "chat-sub-details", id: "chat-worktree", role: "region", "aria-label": "Its worktree", hidden: true });
+  let worktreeOpen: string | null = null;
   const node = ctx.whoami.nodeName ?? "this node";
   const projectName = (id: string) => projects?.find((p) => p.id === id)?.name ?? id;
 
@@ -1583,32 +1586,76 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   function renderSub(): void {
     options.refresh();
     if (current) {
-      // Its title, unless it is only its first message's first words, which the thread says right under it (nothing said
-      // twice): then its place is kept, quiet, so nothing under it moves, and Rename is in the ⋯ menu.
+      // The bar over a chat (the projects page's polish, 29 November 2026, in our own look): where it is, as a breadcrumb,
+      // its project / its title; then at its end its branch, mono, its worktree in details under it, and its pull request.
+      // Its title isn't said where it only repeats its first message's first words, which the thread says right under it
+      // (nothing said twice): then its place is kept, quiet, so nothing under it moves, and Rename is in the ⋯ menu.
       const first = thread.turns.find((turn) => turn.role === "user");
       const repeats = first !== undefined && titleRepeats(current.title, first.content);
+      const chatId = current.id;
+      const worktree = current.worktree ?? null;
+      if (worktreeOpen !== chatId || !worktree) worktreeOpen = null;
+      const title = repeats
+        ? h("span", { class: "chat-sub-kept", "aria-hidden": "true" }, current.pinned ? icon("pin", { size: 13, class: "subtle" }) : null)
+        : h("button", { class: "chat-title", type: "button", title: "Rename", onclick: () => rename() }, current.pinned ? icon("pin", { size: 13, class: "subtle", label: "Pinned" }) : null, h("span", { class: "ellipsis" }, current.title));
       replace(
         subHead,
-        repeats
-          ? h("span", { class: "chat-sub-kept", "aria-hidden": "true" }, current.pinned ? icon("pin", { size: 13, class: "subtle" }) : null)
-          : h("button", { class: "chat-title", type: "button", title: "Rename", onclick: () => rename() }, current.pinned ? icon("pin", { size: 13, class: "subtle", label: "Pinned" }) : null, h("span", { class: "ellipsis" }, current.title)),
-        current.project
-          ? h("a", { class: "chip", href: "#/projects", onclick: (e: Event) => { e.preventDefault(); ctx.navigate("projects", { project: current!.project! }); } }, icon("folder", { size: 12 }), h("span", { class: "ellipsis" }, projectName(current.project)))
-          : null,
-        // Its own worktree, where its project gives each chat one: its branch, and where it is (the lead's answer 7).
-        current.worktree
-          ? h("span", { class: "chip mono chat-branch", title: `Its own worktree, on your agent's computer: ${current.worktree.path}${current.worktree.base ? `, begun from ${current.worktree.base}` : ""}` }, icon("code", { size: 12 }), h("span", { class: "ellipsis" }, current.worktree.branch))
+        h(
+          "nav",
+          { class: "chat-crumbs", "aria-label": "Where this chat is" },
+          current.project
+            ? h("a", { class: "crumb", href: "#/projects", onclick: (e: Event) => { e.preventDefault(); ctx.navigate("projects", { project: current!.project! }); } }, icon("folder", { size: 13 }), h("span", { class: "ellipsis" }, projectName(current.project)))
+            : null,
+          current.project && !repeats ? h("span", { class: "crumb-sep", "aria-hidden": "true" }, "/") : null,
+          title,
+        ),
+        // Its own worktree, where its project gives each chat one: its branch, and where it is, a press away (the lead's
+        // answer 7).
+        worktree
+          ? h(
+              "button",
+              {
+                class: "chip mono chat-branch",
+                type: "button",
+                "aria-expanded": String(worktreeOpen === chatId),
+                "aria-controls": "chat-worktree",
+                title: `Its own worktree: ${worktree.path}`,
+                onclick: () => ((worktreeOpen = worktreeOpen === chatId ? null : chatId), renderSub()),
+              },
+              icon("branch", { size: 12 }),
+              h("span", { class: "ellipsis" }, worktree.branch),
+            )
           : null,
         // Its pull request, as its forge last said it (its first open one, else its first): its number and how it
         // stands, opening its page on the forge; how many more, where it has more (all of them in ⋯, Pull requests).
         pullChip(mainPull(current.pulls), (current.pulls?.length ?? 0) - 1),
       );
+      if (worktree && worktreeOpen === chatId) {
+        const said = worktreeDetails(worktree);
+        replace(
+          worktreeEl,
+          h("span", { class: "chat-sub-details-label" }, "Worktree"),
+          h("span", { class: "mono" }, said.path),
+          said.from ? h("span", {}, "begun from ", h("span", { class: "mono" }, said.from)) : null,
+          h("span", {}, `on ${said.on}`),
+          button("Copy its path", { size: "sm", variant: "ghost", iconOnly: true, icon: "copy", onClick: () => void copyText(said.path, "Path copied") }),
+        );
+        worktreeEl.hidden = false;
+      } else {
+        replace(worktreeEl);
+        worktreeEl.hidden = true;
+      }
     } else if (temporary) {
+      worktreeEl.hidden = true;
       replace(subHead, badge("temporary", "warn", "eye"), h("span", { class: "small muted" }, "Not kept: gone when you start another chat or close the app."));
     } else if (opening) {
       // Its title's place, while the chat is opened: the thread under it doesn't drop when it comes.
+      worktreeEl.hidden = true;
       replace(subHead, h("span", { class: "skeleton sk-line chat-sub-pending", "aria-hidden": "true" }));
-    } else replace(subHead);
+    } else {
+      worktreeEl.hidden = true;
+      replace(subHead);
+    }
   }
 
   function chatRow(c: ConversationSummary, after: () => void): HTMLElement {
@@ -1710,6 +1757,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       announcer,
       h("div", { class: "chat-head" }, back, who, computer, inbox, options.el),
       subHead,
+      worktreeEl,
       threadEl,
       flowTail,
       h("div", { class: "composer-wrap" }, h("div", { class: "jump-anchor" }, jump), alerts, elsewhere, keyAsks, connectorAsks, going.el, panel.el, form),

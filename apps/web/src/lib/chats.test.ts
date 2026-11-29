@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationSummary, StoredMessage } from "@invincible/core";
 import { titleFrom } from "../../../../packages/core/src/chats.ts";
-import { chatActions, CHATS_MENU, filterConversations, groupConversations, mainPull, mostRecent, projectIdFrom, stepsOf, timeMarks, titleRepeats } from "./chats.ts";
+import { chatActions, CHATS_MENU, filterConversations, groupConversations, mainPull, mostRecent, projectIdFrom, stepsOf, timeMarks, titleRepeats, worktreeDetails } from "./chats.ts";
 
 const now = new Date(2026, 10, 10, 15, 0).getTime();
 const HOUR = 3_600_000;
@@ -134,6 +134,14 @@ describe("a chat's pull requests", () => {
     expect(mainPull([pull(3, "closed", "branch"), pull(5, "merged", "linked")])?.number).toBe(3);
     expect(mainPull([])).toBeNull();
     expect(mainPull(undefined)).toBeNull();
+  });
+});
+
+describe("a chat's own worktree, as its bar's details say it", () => {
+  test("its folder, what it began from, and the computer it is on", () => {
+    expect(worktreeDetails({ environment: "vm:n_x:0123456789", path: "/work/worktrees/inv/abcdefghijkl", branch: "invincible/abcdefghijkl", base: "origin/main", at: 1 })).toEqual({ path: "/work/worktrees/inv/abcdefghijkl", from: "origin/main", on: "your agent's computer" });
+    // (Begun from nothing it knows: none said. On a node itself: a node of yours.)
+    expect(worktreeDetails({ environment: "n_x", path: "/w/x", branch: "invincible/x", base: null, at: 1 })).toEqual({ path: "/w/x", from: null, on: "a node of yours" });
   });
 });
 

@@ -1954,6 +1954,19 @@
       /* (Open, it stands out in ink; merged or closed, it ended, and is grey as what ended is.) */
       .pull-chip.pull-open svg, .desk-chip.pull-open { color: var(--ok); }
       .pull-chip:hover { border-color: var(--border-strong); color: var(--text); }
+      /* The bar over a chat: where it is, a breadcrumb (its project, quiet / its title, in ink), then at its end its branch
+         and its pull request; its worktree said under it while its branch is pressed. */
+      .chat-crumbs { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
+      .chat-crumbs > .chat-title { flex: 0 1 auto; }
+      .crumb { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; color: var(--text-2); font-weight: 550; text-decoration: none; }
+      .crumb > svg { flex: none; color: var(--text-3); }
+      .crumb:hover { color: var(--text); }
+      .crumb-sep { flex: none; color: var(--text-3); }
+      button.chip[aria-expanded="true"] { border-color: var(--border-strong); color: var(--text); }
+      .chat-sub-details { display: flex; align-items: center; flex-wrap: wrap; gap: 4px var(--sp-2); margin-top: calc(-1 * var(--sp-2)); padding-bottom: var(--sp-3); min-width: 0; color: var(--text-2); font-size: var(--fs-12); }
+      .chat-sub-details[hidden] { display: none; }
+      .chat-sub-details .mono { color: var(--text); overflow-wrap: anywhere; }
+      .chat-sub-details-label { color: var(--text-3); font-size: var(--fs-11); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
       .chat-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font: inherit; font-weight: 600; color: var(--text); background: none; border: 0; cursor: pointer; padding: 2px 6px; margin-left: -6px; border-radius: var(--r-sm); max-width: min(100%, 520px); }
       .selector-trigger.icon-only { width: var(--control-h-sm); padding: 0; justify-content: center; flex: none; }
       .selector-trigger.icon-only .sel-current, .selector-trigger.icon-only .sel-chev { display: none; }
