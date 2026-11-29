@@ -68,6 +68,10 @@ Avatar profiles are cosmetic, versioned data: fixed enums and six-digit hex colo
     <why>`, in shadow `Shadow · no rounds beside its VM: <why>`), and its record says where its gates ran (`gatesIn`,
     `vm` or `rounds`). Off, nothing of it is said or kept (OG2-2, the review of own-gates-2).
   - A plain `desktop …` gate runs in its round too, never through the agent's VM's held desktop session (OG2-3).
+  - What the engineer's model asks for in its own task runs in its VM whatever the setting, in its held command session
+    where its node keeps one (the section on it below): rounds take its gates, the node's checks of its work and its
+    review's evidence, and nothing it asked for itself (`packages/node/test/team-runtime.test.ts`, "held commands with
+    an own task's gates in rounds").
   - The node's reads in the agent's VM read no profile (`bash --noprofile --norc`): its worktree's tree as its gates
     begin, and as its review reads it. Read as `bash -lc`, a profile its work wrote named the tree its round judged, and
     the task came back verified in Kata and runc (TASK_OWN_PROFILE in `handed-real.integration.test.ts`). It comes back
