@@ -53,6 +53,10 @@ export interface KeyGatewayContext {
  * Null: it can be; else why not.
  */
 export function ungivable(vault: Pick<Vault, "info">, secret: string): string | null {
+  // Easy Connect's own records (core's connect.ts, `connect:sso:<provider>`): a sign-in provider's policy and its OAuth
+  // client secret, read by the node alone to enroll your devices. Whatever address one is pinned to, it is never an
+  // agent's to use.
+  if (secret.startsWith("connect:")) return `${secret} is Easy Connect's own record (a sign-in provider's policy and client secret): it is never given to an agent`;
   const info = vault.info(secret);
   if (!info) return `there is no secret ${secret} in the vault: invincible secret set ${secret} --base-url https://api.example.com`;
   if (info.provider) return `${secret} is ${info.provider}'s key, used where your agent holds its terms (the model gateway, a connector's calls): make a key of its own for the agent`;

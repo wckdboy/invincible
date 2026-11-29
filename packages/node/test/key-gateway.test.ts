@@ -103,6 +103,17 @@ describe("the key gateway", () => {
     expect(w.reached).toEqual([]);
   });
 
+  test("Easy Connect's own records (connect:…, an SSO provider's policy and OAuth client secret) are never given to an agent", async () => {
+    const w = world([{ secret: "connect:sso:google" }]);
+    // Sealed as Easy Connect seals it (ledger's writeSsoVaultRecord): pinned to the provider's https token endpoint.
+    w.vault.set("connect:sso:google", JSON.stringify({ policy: { v: 1, provider: "google" }, clientSecret: "FAKE-google-client-secret", v: 1 }), { origin: "https://oauth2.googleapis.com" });
+    w.vault.set("connect:sso:github", JSON.stringify({ policy: { v: 1, provider: "github" }, clientSecret: "FAKE-github-client-secret", v: 1 }), { origin: "https://github.com" });
+    for (const name of ["connect:sso:google", "connect:sso:github"]) expect(ungivable(w.vault, name)).toContain("Easy Connect");
+    // (A grant's name and the gateway's path take no ":" today either: asked for anyway, it goes nowhere and carries nothing.)
+    expect((await w.call("/key/connect:sso:google/token", { method: "GET", headers: { authorization: `Bearer ${w.token}` } })).ok).toBe(false);
+    expect(w.reached).toEqual([]);
+  });
+
   test("an agent's uses of a key are counted from the ledger, by the VM that made them, over the days asked", () => {
     const identity = newNodeIdentity();
     const store = new LedgerStore(":memory:");
