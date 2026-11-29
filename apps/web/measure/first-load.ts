@@ -1383,6 +1383,8 @@ try {
       `(() => { const all = [...document.querySelectorAll("button, a.btn, [role=option]")].filter((el) => el.getClientRects().length); const el = ${JSON.stringify(labels)}.map((label) => all.find((b) => b.textContent.trim() === label || b.getAttribute("aria-label") === label)).find(Boolean); if (!el) throw new Error("nothing to press: " + ${JSON.stringify(labels.join(" / "))}); el.click(); })()`;
     // A task's proof line pressed once its thread has drawn it (since 29 November 2026 a button that opens its summary:
     // a phone's sheet, a desk's panel on Proof); an older checkout's line is a fold, opened by the step before it.
+    // The card of what it gave, its run's timeline opened (since 29 November 2026), once the card is drawn.
+    const RUN_TIMELINE = `new Promise((done) => { const at = Date.now(); const look = () => { const fold = document.querySelector(".turn.assistant .given-more"); if (fold) { fold.open = true; done(true); } else if (Date.now() - at > 15000) done(false); else setTimeout(look, 100); }; look(); })`;
     const PROOF_SEAL = `new Promise((done) => { const at = Date.now(); const look = () => { const seal = document.querySelector("button.proof-seal"); if (seal) { seal.click(); done(true); } else if (Date.now() - at > 15000) done(false); else setTimeout(look, 100); }; look(); })`;
     // (⌘ on a Mac, Ctrl elsewhere, as the app reads them: lib/keys.ts. Both at once is neither, a Mac's ⌃⌘ the system's.)
     const key = (k: string, meta = false) =>
@@ -1410,6 +1412,7 @@ try {
       // Files with a message: a kept one that carried a picture and a text, and the message box with two waiting to go.
       ...(attachedChat ? [{ name: "primary-attached", hash: `#/chat?c=${attachedChat}`, wait: ".attached-picture img[src]" }] : []),
       { name: "primary-given", hash: `#/chat?c=${givenChat}`, wait: ".turn.assistant .given-row" },
+      { name: "primary-given-timeline", hash: `#/chat?c=${givenChat}`, steps: [RUN_TIMELINE], wait: ".given-more[open] .rt" },
       { name: "chat-attaching", hash: "#/chat", steps: [ATTACHING], wait: ".composer-file.up ~ .composer-file.up" },
       { name: "ada-running-task", hash: `#/team?room=${own.ada}` },
       { name: "noa-kept-changes", hash: `#/team?room=${own.noa}&tab=work`, wait: ".team-task" },

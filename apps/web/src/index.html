@@ -482,8 +482,8 @@
       .work-age { flex: none; min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
       /* An agent's orb where the work shows it (ui/orb.ts agentFace, still): sized here, as the face's own sheet is only
          given to the page with a seat's. */
-      :is(.work-row, .need, .decision, .thread-page, .td, .thread-said-by, .given-row) .agent-orb { display: block; flex: none; width: var(--orb-size, 16px); height: var(--orb-size, 16px); }
-      :is(.work-row, .need, .decision, .thread-page, .td, .thread-said-by, .given-row) .agent-orb > :is(svg, canvas) { display: block; width: 100%; height: 100%; }
+      :is(.work-row, .need, .decision, .thread-page, .td, .thread-said-by, .given-row, .rt-who) .agent-orb { display: block; flex: none; width: var(--orb-size, 16px); height: var(--orb-size, 16px); }
+      :is(.work-row, .need, .decision, .thread-page, .td, .thread-said-by, .given-row, .rt-who) .agent-orb > :is(svg, canvas) { display: block; width: 100%; height: 100%; }
       .work-agent { flex: none; color: var(--text-2); }
       .work-detail { min-width: 0; }
       .work-detail.mono { font-family: var(--font-mono); font-size: 11.5px; }
@@ -2095,6 +2095,40 @@
       .given-end { align-self: start; margin-top: 1px; color: var(--text-3); white-space: nowrap; }
       .given-row[data-tone="work"] .given-end { color: var(--text); }
       @media (max-width: 767px) { .given-line { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
+      .given-more { border-top: 1px solid var(--border); }
+      .given-more > summary { display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; color: var(--text-2); font-size: var(--fs-13); list-style: none; cursor: pointer; }
+      .given-more > summary > .tech { color: var(--text-3); }
+      .given-more > summary::-webkit-details-marker { display: none; }
+      .given-more > summary .chev { transition: transform var(--d-1) var(--ease-out); }
+      .given-more[open] > summary .chev { transform: rotate(90deg); }
+      @media (hover: hover) { .given-more > summary:hover { background: var(--surface-2); } }
+      @media (pointer: coarse) { .given-more > summary { min-height: 44px; } }
+      /* A run's timeline (views/run-timeline.ts, lib/run-timeline.ts; DESIGN.md, the run timeline): a bar for each agent
+         over the run's own time, in its colour (red where its work didn't pass, an outline while it waits), then its events
+         with their times. Placed by --x0 and --x1, which the script sets; nothing in it moves. */
+      .rt { display: flex; flex-direction: column; gap: var(--sp-3); padding: 2px 14px 14px; }
+      .rt-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); }
+      .rt-head .tech { color: var(--text-3); }
+      .rt-chart { display: flex; flex-direction: column; gap: 6px; }
+      .rt-row { display: grid; grid-template-columns: minmax(64px, 112px) minmax(0, 1fr) 56px; align-items: center; gap: var(--sp-2); min-height: 24px; }
+      .rt-who { --orb-size: 16px; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-13); font-weight: 550; }
+      .rt-track { position: relative; height: 12px; border-right: 1px solid var(--border); background: linear-gradient(to right, var(--border) 1px, transparent 1px) 0 0 / 25% 100% repeat-x; }
+      .rt-bar { position: absolute; top: 2px; bottom: 2px; left: calc(var(--x0) * 100%); width: max(6px, calc((var(--x1) - var(--x0)) * 100%)); border-radius: 4px; background: var(--bar, var(--text-3)); }
+      .rt-row[data-tone="failed"] .rt-bar { background: var(--failed); }
+      .rt-row[data-tone="waiting"] .rt-bar { background: transparent; box-shadow: inset 0 0 0 1.5px var(--border-strong); }
+      .rt-len { color: var(--text-3); text-align: right; white-space: nowrap; }
+      .rt-row[data-tone="work"] .rt-len { color: var(--text); }
+      .rt-scale { min-height: 16px; }
+      .rt-scale .rt-track { height: 16px; border: 0; background: none; }
+      .rt-tick { position: absolute; top: 0; left: calc(var(--x0) * 100%); transform: translateX(-50%); color: var(--text-3); font-size: 10.5px; line-height: 16px; white-space: nowrap; }
+      .rt-tick[data-at="0"] { transform: none; }
+      .rt-tick[data-at="1"] { transform: translateX(-100%); }
+      .rt-events { display: flex; flex-direction: column; margin: 0; padding: 0; border-top: 1px solid var(--border); list-style: none; }
+      .rt-event { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--sp-2); padding: 6px 0; font-size: var(--fs-13); line-height: 18px; }
+      .rt-event time { color: var(--text-3); line-height: 18px; }
+      .rt-event-text { color: var(--text-2); overflow-wrap: anywhere; }
+      .rt-event-text strong { color: var(--text); font-weight: 600; }
+      .rt-event[data-tone="failed"] .rt-event-text { color: var(--failed); }
       .underway { display: flex; flex-direction: column; margin-bottom: var(--sp-2); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-2); overflow: hidden; }
       .underway[hidden] { display: none; }
       .underway-row { display: flex; align-items: center; gap: var(--sp-2); padding: 6px 8px 6px 10px; min-height: 44px; }

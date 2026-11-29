@@ -55,6 +55,7 @@ import { chatStateWords } from "../../../packages/core/src/turns.ts";
 import { atAGlance, attended, byAttention, doingNow, failedGate, inboxBeyond, inProject, NEW_FOR_MS, projectBadge, projectKey, seenOnOpen, shortSpan, spentSince, type Attended } from "../../web/src/lib/work.ts";
 import { proofSummary, type ProofSummaryTask } from "../../web/src/lib/proof.ts";
 import { firstSentence, plainLine, resultOf } from "../../web/src/lib/result.ts";
+import { runTimeline, spanWords } from "../../web/src/lib/run-timeline.ts";
 import { GIVEN_SKEW_MS, givenHead, givenRows, givenToTurns, type GivenTeam } from "../../web/src/lib/given.ts";
 import { commandKind, costWords, factsOfRecord, gateRows, judgedWith, liveStep, proofOf, reviewOf, sameModelReview, stepGroups, steersOf, summaryWords, verdictOf, workedFor, workSummary, proofLine } from "../../web/src/lib/steps.ts";
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../../web/src/lib/steer.ts";
@@ -2215,6 +2216,31 @@ const resultCases = [
 ];
 const results = resultCases.map((said) => ({ said, result: resultOf(said), first: firstSentence(said), plain: plainLine(said) }));
 
+// ---- a run's timeline (lib/run-timeline.ts): a bar for each agent over the run's time, and its events with their times
+const runT0 = Date.UTC(2026, 10, 29, 9, 40, 0);
+const runRecord = (start: number, end: number, ended = "done") => ({ startedAt: runT0 + start, endedAt: runT0 + end, ended, commands: 1, revisions: 0, spent: [] });
+const runTask = (id: string, over: Record<string, unknown>) => givenTask(id, { createdAt: runT0, updatedAt: runT0, ...over });
+const runTeam = {
+  tasks: [
+    runTask("a", { title: "Restore the last workspace", record: runRecord(1_000, 43_000), steers: [{ at: runT0 + 20_000, by: "owner", text: "Keep the old path working." }] }),
+    runTask("b", { assignee: "lin", title: "Check the missing-file case", createdAt: runT0 + 2_000, status: "failed", verified: false, error: "gave-up", record: runRecord(42_000, 60_000, "gave-up") }),
+    runTask("r", { status: "running", verified: false, title: "Make sync resumable" }),
+    runTask("q", { assignee: "lin", status: "queued", verified: false, createdAt: runT0 + 30_000, title: "Then ship it" }),
+  ],
+  agents: [{ id: "ada", name: "Ada" }, { id: "lin", name: "Lin" }] as GivenTeam["agents"],
+};
+const runTimelines = {
+  team: runTeam,
+  zone: "UTC",
+  cases: [
+    { ids: ["a", "b"], now: runT0 + 90_000 },
+    { ids: ["r", "q", "gone"], now: runT0 + 60_000 },
+    { ids: ["a", "r"], now: runT0 + 3_600_000 },
+    { ids: [], now: runT0 },
+  ].map((c) => ({ ...c, timeline: runTimeline(c.ids, runTeam, c.now, "UTC") })),
+  spans: [0, 999, 15_000, 60_000, 90_000, 372_000, 3_600_000, 5_400_000].map((ms) => ({ ms, words: spanWords(ms) })),
+};
+
 // ---- a loop's task and what wakes it, in words (lib/loops.ts, lib/wakes.ts): a loop it drafted, in Needs you --------
 const loops = {
   tasks: [
@@ -2372,6 +2398,7 @@ const vectors = {
   proofSummaries,
   given,
   results,
+  runTimelines,
   loops,
   seats,
   computer,

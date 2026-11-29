@@ -12,6 +12,8 @@ import { plural } from "../lib/text.ts";
 import { duration, relativeTime } from "../lib/time.ts";
 import { lookedWords } from "../lib/underway.ts";
 import { givenHead, givenRows, givenToTurns } from "../lib/given.ts";
+import { runTimeline } from "../lib/run-timeline.ts";
+import { runTimelineView } from "./run-timeline.ts";
 import { hashOf } from "../lib/nav.ts";
 import { applyEvent, ASIDE_NOTHING_YET, asideOf, beginTurn, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keysAskedIn, NOT_KEPT, shownAgain, stateBadge, type Step, type Thread, type Turn, turnOf, undeliveredWords } from "../lib/turns.ts";
 import { awaySince, chatEnter, lastRole, markAwaySeen, openChatId, rememberOpenChat, rememberRole } from "../prefs.ts";
@@ -860,7 +862,10 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   function fillGiven(host: HTMLElement, ids: readonly string[]): void {
     const snapshot = ctx.live.team.value;
     const rows = snapshot && ids.length ? givenRows(ids, snapshot) : [];
-    const key = JSON.stringify(rows);
+    // Its run's timeline, a tap away, kept open as the card is drawn again (and drawn again as its work moves on).
+    const open = host.dataset.timeline === "open";
+    const moved = open && snapshot ? ids.map((id) => snapshot.tasks.find((task) => task.id === id)).map((task) => task && [task.status, task.record?.startedAt, task.record?.endedAt, task.steers?.length]) : null;
+    const key = JSON.stringify([rows, moved]);
     if (host.dataset.key === key) return;
     host.dataset.key = key;
     host.hidden = !rows.length;
@@ -880,9 +885,22 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
                 row.end ? h("span", { class: "tech given-end" }, row.end) : null,
               ),
             ),
+            timelineFold(host, ids, open),
           )
         : null,
     );
+  }
+  /** A run's timeline (lib/run-timeline.ts), folded under the card of the tasks it gave: drawn once opened. */
+  function timelineFold(host: HTMLElement, ids: readonly string[], open: boolean): HTMLElement {
+    const timeline = () => runTimeline(ids, ctx.live.team.value ?? { tasks: [], agents: [] }, Date.now());
+    const draw = () => runTimelineView(timeline(), { headed: false });
+    // (Its fold says what it is and how long the run took: the timeline under it doesn't say them again.)
+    const fold = h("details", { class: "given-more", open }, h("summary", { "data-key": `timeline:${ids[0] ?? ""}` }, icon("chevron-right", { size: 14, class: "chev" }), h("span", { class: "grow" }, "Run timeline"), h("span", { class: "tech" }, timeline().span)), open ? draw() : null);
+    fold.addEventListener("toggle", () => {
+      host.dataset.timeline = fold.open ? "open" : "";
+      if (fold.open && fold.childElementCount === 1) fold.append(draw());
+    });
+    return fold;
   }
   function drawGiven(): void {
     const placed = givenOf();

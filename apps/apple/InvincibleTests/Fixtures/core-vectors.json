@@ -42619,6 +42619,450 @@
       "plain": ""
     }
   ],
+  "runTimelines": {
+    "team": {
+      "tasks": [
+        {
+          "id": "a",
+          "room": "room-a",
+          "assignee": "ada",
+          "title": "Restore the last workspace",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "done",
+          "verified": true,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1795945200000,
+          "updatedAt": 1795945200000,
+          "record": {
+            "startedAt": 1795945201000,
+            "endedAt": 1795945243000,
+            "ended": "done",
+            "commands": 1,
+            "revisions": 0,
+            "spent": []
+          },
+          "steers": [
+            {
+              "at": 1795945220000,
+              "by": "owner",
+              "text": "Keep the old path working."
+            }
+          ]
+        },
+        {
+          "id": "b",
+          "room": "room-b",
+          "assignee": "lin",
+          "title": "Check the missing-file case",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "failed",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": "gave-up",
+          "chainId": "c",
+          "createdAt": 1795945202000,
+          "updatedAt": 1795945200000,
+          "record": {
+            "startedAt": 1795945242000,
+            "endedAt": 1795945260000,
+            "ended": "gave-up",
+            "commands": 1,
+            "revisions": 0,
+            "spent": []
+          }
+        },
+        {
+          "id": "r",
+          "room": "room-r",
+          "assignee": "ada",
+          "title": "Make sync resumable",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "running",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1795945200000,
+          "updatedAt": 1795945200000
+        },
+        {
+          "id": "q",
+          "room": "room-q",
+          "assignee": "lin",
+          "title": "Then ship it",
+          "goal": "",
+          "dependsOn": [],
+          "gates": [],
+          "status": "queued",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "c",
+          "createdAt": 1795945230000,
+          "updatedAt": 1795945200000
+        }
+      ],
+      "agents": [
+        {
+          "id": "ada",
+          "name": "Ada"
+        },
+        {
+          "id": "lin",
+          "name": "Lin"
+        }
+      ]
+    },
+    "zone": "UTC",
+    "cases": [
+      {
+        "ids": [
+          "a",
+          "b"
+        ],
+        "now": 1795945290000,
+        "timeline": {
+          "from": 1795945200000,
+          "to": 1795945260000,
+          "span": "1m",
+          "ticks": [
+            {
+              "x": 0,
+              "label": "0s"
+            },
+            {
+              "x": 0.25,
+              "label": "15s"
+            },
+            {
+              "x": 0.5,
+              "label": "30s"
+            },
+            {
+              "x": 0.75,
+              "label": "45s"
+            },
+            {
+              "x": 1,
+              "label": "1m"
+            }
+          ],
+          "bars": [
+            {
+              "id": "a",
+              "assignee": "ada",
+              "name": "Ada",
+              "x0": 0.016666666666666666,
+              "x1": 0.7166666666666667,
+              "label": "42s",
+              "tone": "passed"
+            },
+            {
+              "id": "b",
+              "assignee": "lin",
+              "name": "Lin",
+              "x0": 0.7,
+              "x1": 1,
+              "label": "18s",
+              "tone": "failed"
+            }
+          ],
+          "events": [
+            {
+              "at": 1795945200000,
+              "time": "09:40:00",
+              "who": "Ada",
+              "text": "Given “Restore the last workspace”",
+              "tone": "neutral"
+            },
+            {
+              "at": 1795945201000,
+              "time": "09:40:01",
+              "who": "Ada",
+              "text": "Began",
+              "tone": "neutral"
+            },
+            {
+              "at": 1795945202000,
+              "time": "09:40:02",
+              "who": "Lin",
+              "text": "Given “Check the missing-file case”",
+              "tone": "neutral"
+            },
+            {
+              "at": 1795945220000,
+              "time": "09:40:20",
+              "who": "Ada",
+              "text": "You: Keep the old path working.",
+              "tone": "neutral"
+            },
+            {
+              "at": 1795945242000,
+              "time": "09:40:42",
+              "who": "Lin",
+              "text": "Began",
+              "tone": "neutral"
+            },
+            {
+              "at": 1795945243000,
+              "time": "09:40:43",
+              "who": "Ada",
+              "text": "Ended · Reviewed",
+              "tone": "passed"
+            },
+            {
+              "at": 1795945260000,
+              "time": "09:41:00",
+              "who": "Lin",
+              "text": "Ended · Gave up",
+              "tone": "failed"
+            }
+          ]
+        }
+      },
+      {
+        "ids": [
+          "r",
+          "q",
+          "gone"
+        ],
+        "now": 1795945260000,
+        "timeline": {
+          "from": 1795945200000,
+          "to": 1795945260000,
+          "span": "1m",
+          "ticks": [
+            {
+              "x": 0,
+              "label": "0s"
+            },
+            {
+              "x": 0.25,
+              "label": "15s"
+            },
+            {
+              "x": 0.5,
+              "label": "30s"
+            },
+            {
+              "x": 0.75,
+              "label": "45s"
+            },
+            {
+              "x": 1,
+              "label": "1m"
+            }
+          ],
+          "bars": [
+            {
+              "id": "r",
+              "assignee": "ada",
+              "name": "Ada",
+              "x0": 0,
+              "x1": 1,
+              "label": "Working",
+              "tone": "work"
+            },
+            {
+              "id": "q",
+              "assignee": "lin",
+              "name": "Lin",
+              "x0": 0.5,
+              "x1": 0.5,
+              "label": "Queued",
+              "tone": "waiting"
+            }
+          ],
+          "events": [
+            {
+              "at": 1795945200000,
+              "time": "09:40:00",
+              "who": "Ada",
+              "text": "Given “Make sync resumable”",
+              "tone": "neutral"
+            },
+            {
+              "at": 1795945230000,
+              "time": "09:40:30",
+              "who": "Lin",
+              "text": "Given “Then ship it”",
+              "tone": "neutral"
+            }
+          ]
+        }
+      },
+      {
+        "ids": [
+          "a",
+          "r"
+        ],
+        "now": 1795948800000,
+        "timeline": {
+          "from": 1795945200000,
+          "to": 1795948800000,
+          "span": "1h",
+          "ticks": [
+            {
+              "x": 0,
+              "label": "0s"
+            },
+            {
+              "x": 0.25,
+              "label": "15m"
+            },
+            {
+              "x": 0.5,
+              "label": "30m"
+            },
+            {
+              "x": 0.75,
+              "label": "45m"
+            },
+            {
+              "x": 1,
+              "label": "1h"
+            }
+          ],
+          "bars": [
+            {
+              "id": "a",
+              "assignee": "ada",
+              "name": "Ada",
+              "x0": 0.0002777777777777778,
+              "x1": 0.011944444444444445,
+              "label": "42s",
+              "tone": "passed"
+            },
+            {
+              "id": "r",
+              "assignee": "ada",
+              "name": "Ada",
+              "x0": 0,
+              "x1": 1,
+              "label": "Working",
+              "tone": "work"
+            }
+          ],
+          "events": [
+            {
+              "at": 1795945200000,
+              "time": "09:40:00",
+              "who": "Ada",
+              "text": "Given “Restore the last workspace”",
+              "tone": "neutral"
+            },
+            {
+              "at": 1795945200000,
+              "time": "09:40:00",
+              "who": "Ada",
+              "text": "Given “Make sync resumable”",
+              "tone": "neutral"
+            },
+            {
+              "at": 1795945201000,
+              "time": "09:40:01",
+              "who": "Ada",
+              "text": "Began",
+              "tone": "neutral"
+            },
+            {
+              "at": 1795945220000,
+              "time": "09:40:20",
+              "who": "Ada",
+              "text": "You: Keep the old path working.",
+              "tone": "neutral"
+            },
+            {
+              "at": 1795945243000,
+              "time": "09:40:43",
+              "who": "Ada",
+              "text": "Ended · Reviewed",
+              "tone": "passed"
+            }
+          ]
+        }
+      },
+      {
+        "ids": [],
+        "now": 1795945200000,
+        "timeline": {
+          "from": 1795945200000,
+          "to": 1795945200000,
+          "span": "0s",
+          "ticks": [
+            {
+              "x": 0,
+              "label": "0s"
+            },
+            {
+              "x": 0.25,
+              "label": "0s"
+            },
+            {
+              "x": 0.5,
+              "label": "0s"
+            },
+            {
+              "x": 0.75,
+              "label": "0s"
+            },
+            {
+              "x": 1,
+              "label": "0s"
+            }
+          ],
+          "bars": [],
+          "events": []
+        }
+      }
+    ],
+    "spans": [
+      {
+        "ms": 0,
+        "words": "0s"
+      },
+      {
+        "ms": 999,
+        "words": "0s"
+      },
+      {
+        "ms": 15000,
+        "words": "15s"
+      },
+      {
+        "ms": 60000,
+        "words": "1m"
+      },
+      {
+        "ms": 90000,
+        "words": "1m 30s"
+      },
+      {
+        "ms": 372000,
+        "words": "6m 12s"
+      },
+      {
+        "ms": 3600000,
+        "words": "1h"
+      },
+      {
+        "ms": 5400000,
+        "words": "1h 30m"
+      }
+    ]
+  },
   "loops": {
     "tasks": [
       {
