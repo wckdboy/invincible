@@ -12,6 +12,8 @@ struct JoinView: View {
     @State private var model = PairingModel()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.webAuthenticationSession) private var webSession
+    /// The camera open on a code to join by (an iPhone's and an iPad's).
+    @State private var scanning = false
 
     var body: some View {
         NavigationStack {
@@ -59,6 +61,14 @@ struct JoinView: View {
             if let link, model.stage == .entering { model.take(link) }
         }
         .onChange(of: model.link) { model.look() }
+        #if os(iOS)
+        // An invite or a Quick Connect link opened in this app (the Camera app's reading of a code, a link tapped): taken
+        // as a paste is. (The Mac app hands its links over itself: `handed`.)
+        .onOpenURL { url in
+            if model.stage == .entering, ConnectLink.parse(url.absoluteString)?.joins == true { model.take(url.absoluteString) }
+        }
+        .sheet(isPresented: $scanning) { ScanSheet { model.take($0) } }
+        #endif
     }
 
     @ViewBuilder private var asking: some View {
@@ -75,6 +85,17 @@ struct JoinView: View {
                 model.take(strings.first ?? "")
             }
             .disabled(model.stage != .entering)
+            #if os(iOS)
+            if ScanSheet.canScan {
+                Button {
+                    scanning = true
+                } label: {
+                    Label("Scan a QR code", systemImage: "qrcode.viewfinder")
+                }
+                .disabled(model.stage != .entering)
+                .accessibilityIdentifier("join.scan")
+            }
+            #endif
             if let said = nodeSaid {
                 said
                     .font(.footnote)

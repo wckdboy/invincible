@@ -65,6 +65,25 @@ final class EasyConnectTests: XCTestCase {
         try app.openApp(node)
     }
 
+    /// A Quick Connect link opened in the app, as the Camera app opens one it read from a code: the node's address in the
+    /// field and its sign-in offered, the provider the link chose first. (The app's own scanner needs a camera, which a
+    /// simulator hasn't: it reads with the same parser, ConnectTests.)
+    @MainActor
+    func testAQuickConnectLinkOpenedInTheAppIsTakenAsAPasteIs() throws {
+        let node = try DevNode.named()
+        let app = XCUIApplication()
+        app.terminate()
+        app.launch()
+        app.forgetThisDevice()
+        let field = app.descendants(matching: .any)["invite-link"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "The Join screen never came")
+        let origin = node.front.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        app.open(try XCTUnwrap(URL(string: "invincible://connect?origin=\(origin)&provider=github")))
+        XCTAssertTrue(app.buttons["signin.github"].waitForExistence(timeout: 15), "The link opened offered no sign-in")
+        XCTAssertEqual(field.value as? String, node.front.absoluteString, "The field doesn't hold the node's address")
+        try app.openApp(node)
+    }
+
     /// The first button whose words begin so, in any of these apps (the web session's page may be the app's or Safari's).
     @MainActor
     private func button(beginning words: String, in apps: [XCUIApplication], timeout: TimeInterval) -> XCUIElement? {

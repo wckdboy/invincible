@@ -135,6 +135,12 @@ enum ConnectLink: Equatable, Sendable {
     /// The node's answer to an app's sign-in: its ticket, or why there is none.
     case ssoCallback(tx: String, ticket: String?, error: SsoCallbackError?)
 
+    /// Whether joining takes it (scanned, pasted, opened): an invite, or a node's address; never an app's callback.
+    var joins: Bool {
+        if case .ssoCallback = self { return false }
+        return true
+    }
+
     static func parse(_ raw: String) -> ConnectLink? {
         let trimmed = JS.trim(raw)
         guard !trimmed.isEmpty, trimmed.utf16.count <= 4096, !trimmed.unicodeScalars.contains(where: JS.isControl) else { return nil }

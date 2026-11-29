@@ -152,6 +152,11 @@ struct ConnectTests {
         // Anything else as it came, for pairing to say what it is.
         model.take("not a link")
         #expect(model.link == "not a link")
+        // Scanned, only an invite or a node's address is taken; an app's callback never is.
+        #expect(ConnectLink.parse(pairing.url)?.joins == true)
+        #expect(ConnectLink.parse("https://keep.example.test")?.joins == true)
+        #expect(ConnectLink.parse("invincible://sso-callback?tx=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&error=expired")?.joins == false)
+        #expect(ConnectLink.parse("https://example.test/menu") == nil)
     }
 
     @Test func noSignInIsOfferedForAnInviteNorBeforeTheNodeSaid() {
