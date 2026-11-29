@@ -44,7 +44,15 @@ export const ProjectInput = z
     name: z.string().trim().min(1).max(80),
     instructions: z.string().max(8000).optional(),
     /** An older app's word for its repository: the https address of the remote that stands for it (null: none). */
-    repo: z.string().url().max(300).regex(/^https:\/\//, "an https:// URL").nullable().optional(),
+    repo: z
+      .string()
+      .url()
+      .max(300)
+      .regex(/^https:\/\//, "an https:// URL")
+      // (Refused as said, never dropped: a remote can't hold a password or token, a query, or no repository at all.)
+      .refine((url) => parseRemote(url) !== null, "an https:// address of a repository, with no password or token in it")
+      .nullable()
+      .optional(),
     /** Its remotes, all of them, in your order (an app of today, the CLI); left out, they stay as they are. */
     remotes: z.array(Remote).max(8).optional(),
     /** Your mark: the remote that stands for it (null: T3 Code's order chooses: upstream, origin, the first by name). */
@@ -126,11 +134,13 @@ const standingHttps = (definition: Pick<ProjectDefinition, "remotes" | "canonica
 
 /** An older app's word for its repository: the remote that stands for it takes that address (or gains one), none takes it away. */
 function withRepo(definition: ProjectDefinition, repo: string | null): ProjectDefinition {
+  // (An address no remote can be, as an older node may have written: its remotes stay as they were.)
+  if (repo !== null && !parseRemote(repo)) return definition;
   const standing = canonicalRemote(definition.remotes, definition.canonical);
   let remotes: Remote[];
   if (repo === null) remotes = standing ? definition.remotes.filter((remote) => remote.name !== standing.name) : definition.remotes;
   else if (standing) remotes = definition.remotes.map((remote) => (remote.name === standing.name ? { name: remote.name, url: repo } : remote));
-  else remotes = parseRemote(repo) && !definition.remotes.some((remote) => remote.name === "origin") ? [...definition.remotes, { name: "origin", url: repo }] : definition.remotes;
+  else remotes = definition.remotes.some((remote) => remote.name === "origin") ? definition.remotes : [...definition.remotes, { name: "origin", url: repo }];
   const canonical = definition.canonical && remotes.some((remote) => remote.name === definition.canonical) ? definition.canonical : null;
   return { ...definition, remotes, canonical };
 }

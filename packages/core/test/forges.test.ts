@@ -34,6 +34,19 @@ describe("a remote's address", () => {
     expect(parseRemote("https://gitlab.com/group/sub/project.git")).toEqual({ protocol: "https", host: "gitlab.com", owner: "group/sub", name: "project" });
   });
 
+  test("a repository at its host's root (as cgit or git's own http-backend serve one, and an older app could name): its name, no owner", () => {
+    // (The address an older app gave a project, kept: main's setProject took any https:// address as its repository.)
+    expect(parseRemote("https://example.test/slow.git")).toEqual({ protocol: "https", host: "example.test", owner: "", name: "slow" });
+    expect(parseRemote("git@example.test:slow.git")).toEqual({ protocol: "ssh", host: "example.test", owner: "", name: "slow" });
+    // (A one-letter prefix with no user is a Windows drive, never a host: T3 Code's rule.)
+    expect(parseRemote("C:slow.git")).toBeNull();
+    expect(parseRemote("c:team/slow.git")).toBeNull();
+    expect(canonicalKeyOf("https://Example.test/Slow.git")).toBe("example.test/slow");
+    expect(Remote.safeParse(remote("origin", "https://example.test/slow.git")).success).toBe(true);
+    // Its name alone is shown; no page is known for it, even on a forge (a forge's root path is a person's page, not a repository's).
+    expect(repositoryIdentity([remote("origin", "https://github.com/slow.git")], null, [])).toMatchObject({ canonicalKey: "github.com/slow", owner: "", name: "slow", displayName: "slow", webUrl: null });
+  });
+
   test("one repository, one key: lowercased, without .git, the port, the user or a trailing slash, its escapes read", () => {
     const forms = [
       "https://sovware.io/wckdboy/invincible.git",
@@ -45,7 +58,7 @@ describe("a remote's address", () => {
     for (const url of forms) expect([url, canonicalKeyOf(url)]).toEqual([url, "sovware.io/wckdboy/invincible"]);
   });
 
-  test("no plain http, no file or local path, no password or token in it, no owner-less or climbing path, nothing blank", () => {
+  test("no plain http, no file or local path, no password or token in it, no climbing path, no path at all, nothing blank", () => {
     for (const url of [
       "http://sovware.io/wckdboy/invincible.git",
       "file:///srv/git/invincible.git",
@@ -53,7 +66,10 @@ describe("a remote's address", () => {
       "../invincible",
       "https://wckdboy:FAKE-password-0000@sovware.io/wckdboy/invincible.git",
       "https://x-access-token:FAKE-token-0000@github.com/wckdboy/invincible.git",
-      "https://sovware.io/invincible",
+      "https://sovware.io",
+      "https://sovware.io/",
+      "https://sovware.io/.git",
+      "git@sovware.io:.git",
       "https://sovware.io/wckdboy/../invincible",
       "https://sovware.io/wckdboy/invincible?ref=main",
       "git@sovware.io:/srv/invincible.git",

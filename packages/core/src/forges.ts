@@ -27,12 +27,15 @@ export interface ParsedRemote {
   protocol: "https" | "ssh" | "git";
   /** Lowercased, without its port. */
   host: string;
-  /** As it was written: its case kept (a group within a group is its path, GitLab's). */
+  /**
+   * As it was written: its case kept (a group within a group is its path, GitLab's). Empty for a repository at its host's
+   * root (as cgit or git's own http-backend serve one): an older app could name such an address, and main took it.
+   */
   owner: string;
   name: string;
 }
 
-/** The path's segments read: its escapes decoded, no climbing, none empty or blank; the last without .git. */
+/** The path's segments read: its escapes decoded, no climbing, none blank; the last without .git; at least a name. */
 function segments(path: string): { owner: string; name: string } | null {
   const parts: string[] = [];
   for (const raw of path.split("/")) {
@@ -46,7 +49,7 @@ function segments(path: string): { owner: string; name: string } | null {
     if (part === "." || part === ".." || !PLAIN.test(part) || part.includes("/") || part.includes("\\")) return null;
     parts.push(part);
   }
-  if (parts.length < 2) return null;
+  if (parts.length === 0) return null;
   const name = parts.at(-1)!.replace(/\.git$/i, "");
   if (!name) return null;
   return { owner: parts.slice(0, -1).join("/"), name };
@@ -83,17 +86,21 @@ export function parseRemote(url: string): ParsedRemote | null {
     return at ? { protocol: scheme, host, ...at } : null;
   }
   const scp = SCP.exec(url);
-  if (!scp) return null;
+  // (A one-letter prefix with no user is a Windows drive, not a host: T3 Code's rule.)
+  if (!scp || (scp[1]!.length === 1 && !url.includes("@"))) return null;
   const host = scp[1]!.toLowerCase();
   if (!HOST.test(host)) return null;
   const at = segments(scp[2]!);
   return at ? { protocol: "ssh", host, ...at } : null;
 }
 
+/** host/owner/name, lowercased (host/name at its host's root). */
+const keyOf = (at: Pick<ParsedRemote, "host" | "owner" | "name">): string => (at.owner ? `${at.host}/${at.owner}/${at.name}` : `${at.host}/${at.name}`).toLowerCase();
+
 /** The key a repository is known by, whatever its address's form: host/owner/name, lowercased (T3 Code's canonicalKey). */
 export function canonicalKeyOf(url: string): string | null {
   const at = parseRemote(url);
-  return at ? `${at.host}/${at.owner}/${at.name}`.toLowerCase() : null;
+  return at ? keyOf(at) : null;
 }
 
 /** A remote's name as git takes one. */
@@ -105,7 +112,7 @@ export const RemoteName = z
 /** One of a project's remotes: its name, and an address a forge serves a repository at, with no secret in it. */
 export const Remote = z.strictObject({
   name: RemoteName,
-  url: z.string().max(300).refine((url) => parseRemote(url) !== null, "an https://, ssh:// or user@host:owner/name address of a repository, with no password or token in it"),
+  url: z.string().max(300).refine((url) => parseRemote(url) !== null, "an https://, ssh:// or user@host:path address of a repository, with no password or token in it"),
 });
 export type Remote = z.infer<typeof Remote>;
 
@@ -265,15 +272,15 @@ export function canonicalRemote<R extends { name: string; url: string }>(remotes
 
 /** A repository as every surface shows it: computed, never stored, the same on every replica. */
 export interface RepositoryIdentity {
-  /** host/owner/name, lowercased. */
+  /** host/owner/name, lowercased (host/name at its host's root). */
   canonicalKey: string;
   provider: RepositoryProvider;
   host: string;
   owner: string;
   name: string;
-  /** owner/name, as written. */
+  /** owner/name, as written (its name alone at its host's root). */
   displayName: string;
-  /** Its page on its forge; null on plain git. */
+  /** Its page on its forge; null on plain git, or at its host's root (a forge's root path is a person's page). */
   webUrl: string | null;
   /** The remote that stands for it. */
   remote: string;
@@ -291,13 +298,13 @@ export function repositoryIdentity(remotes: readonly { name: string; url: string
   const provider: RepositoryProvider = account ? account.kind : providerByHost(at.host);
   const web = account ? account.url : provider === "git" ? null : `https://${at.host}`;
   return {
-    canonicalKey: `${at.host}/${at.owner}/${at.name}`.toLowerCase(),
+    canonicalKey: keyOf(at),
     provider,
     host: at.host,
     owner: at.owner,
     name: at.name,
-    displayName: `${at.owner}/${at.name}`,
-    webUrl: web ? `${web}/${at.owner}/${at.name}` : null,
+    displayName: at.owner ? `${at.owner}/${at.name}` : at.name,
+    webUrl: web && at.owner ? `${web}/${at.owner}/${at.name}` : null,
     remote: standing.name,
     others: remotes.flatMap((remote) => {
       const key = remote.name === standing.name ? null : canonicalKeyOf(remote.url);

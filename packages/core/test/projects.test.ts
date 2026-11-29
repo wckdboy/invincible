@@ -63,6 +63,24 @@ describe("what you set: a whole new project, or a change to one", () => {
     const fromOlder = applyProjectInput(null, ProjectInput.parse({ id: "site", name: "Site", repo: "https://github.com/wckdboy/site" }), T);
     expect(fromOlder.set).toEqual({ id: "site", name: "Site", instructions: "", repo: "https://github.com/wckdboy/site" });
     expect(fromOlder.definition.remotes).toEqual([{ name: "origin", url: "https://github.com/wckdboy/site" }]);
+    // An older app's address at its host's root is its origin all the same (main took any https:// address).
+    const atRoot = applyProjectInput(null, ProjectInput.parse({ id: "slow", name: "Slow", repo: "https://example.test/slow.git" }), T);
+    expect(atRoot.set.repo).toBe("https://example.test/slow.git");
+    expect(atRoot.definition.remotes).toEqual([{ name: "origin", url: "https://example.test/slow.git" }]);
+  });
+
+  test("an older app's address that no remote can be is refused as it is said, never dropped: a password or token in it, a query, no path", () => {
+    for (const repo of ["https://me:FAKE-password-0000@sovware.io/wckdboy/invincible.git", "https://sovware.io/wckdboy/invincible?ref=main", "https://sovware.io/"]) {
+      const read = ProjectInput.safeParse({ id: "x", name: "X", repo });
+      expect([repo, read.success]).toEqual([repo, false]);
+      expect(read.error?.issues[0]?.path).toEqual(["repo"]);
+    }
+  });
+
+  test("an older node's address that no remote can be leaves its remotes as they were (the view reads the log leniently)", () => {
+    const made = applyProjectInput(null, ProjectInput.parse({ id: "invincible", name: "Invincible", remotes: [{ name: "origin", url: origin }] }), T);
+    const registers = { set: { ...made.set, repo: "https://me:FAKE-password-0000@sovware.io/a/b" }, setAt: T + 5, defined: { definition: made.definition, at: T }, checkouts: [] };
+    expect(projectView(registers, [])).toMatchObject({ remotes: [{ name: "origin", url: origin }], repo: origin });
   });
 
   test("its remotes replace them all; the address older apps read is the one that stands for it, where that's https", () => {
