@@ -33,6 +33,43 @@ const PATH = /^\/git\/([a-z][a-z0-9-]{0,39})\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0
 const ACCOUNT_PATH = /^\/git\/@(ac_[A-Za-z0-9_-]{22})\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})\.git\/(info\/refs|git-upload-pack)$/;
 
 export const gitScope = (connector: string, owner: string, repo: string) => `git:${connector}:${owner}:${repo}`;
+/**
+ * The most a request to git-upload-pack carries here (the lead's call of 29 November 2026): what git sends for one,
+ * with room. Measured with git 2.55 against git's own http-backend: each ref a clone wants and each commit a fetch offers
+ * is about 50 bytes; a clone wanting 20,000 refs sent 1,000,174 bytes, and a fetch whose 100,000 commits share nothing
+ * with the remote sent 1,090,465 at most in one request. 4 MB holds some 80,000 such lines: four times either.
+ */
+export const UPLOAD_PACK_BODY_MAX = 4 * 1024 * 1024;
+
+/**
+ * A request's body, read as it comes up to `max` bytes, whether its length was said or it comes in chunks; null past it
+ * (what's past it is never read, and nothing of it goes on).
+ */
+export async function bodyWithin(req: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (Number(req.headers.get("content-length") ?? 0) > max) return null;
+  if (!req.body) return new Uint8Array();
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  const body = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    body.set(part, at);
+    at += part.byteLength;
+  }
+  return body;
+}
+
 /** A token's one repository through one account of yours. */
 export const accountGitScope = (account: string, owner: string, repo: string) => `git:@${account}:${owner}:${repo}`;
 /** A name in a path that only climbs, or stands still: never a repository's. */
@@ -126,10 +163,13 @@ async function accountGit(req: Request, url: URL, match: [string, string, string
   // (GitHub takes a token as x-access-token's password; a Forgejo, as its login's.)
   headers.set("authorization", `Basic ${Buffer.from(`${account.kind === "github" ? "x-access-token" : account.login}:${key}`).toString("base64")}`);
   if (rest === "info/refs") ctx.ledger?.({ class: "read", resource: `account.${id}`, target: `git fetch ${owner}/${repo}`, verdict: "allow", reason: "a VM reads a repository of your account's through the git gateway" });
+  // (At most what git sends for one request: past it, refused before anything reaches the forge.)
+  const body = req.method === "POST" ? await bodyWithin(req, UPLOAD_PACK_BODY_MAX) : undefined;
+  if (body === null) return text(413, `a request to git-upload-pack is at most ${UPLOAD_PACK_BODY_MAX / 1024 / 1024} MB`);
   const upstream = await (ctx.fetch ?? fetch)(`${account.url}/${owner}/${repo}.git/${rest}${url.search}`, {
     method: req.method,
     headers,
-    body: req.method === "POST" ? await req.arrayBuffer() : undefined,
+    body,
     redirect: "manual",
   });
   const out = new Headers();

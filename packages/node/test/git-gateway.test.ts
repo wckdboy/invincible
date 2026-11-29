@@ -4,7 +4,7 @@ import { newNodeIdentity } from "@invincible/core";
 import { CATALOG, GatewayTokens } from "@invincible/models";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
-import { accountGitScope, gitScope, handleGitGateway } from "../src/git-gateway.ts";
+import { accountGitScope, gitScope, handleGitGateway, UPLOAD_PACK_BODY_MAX } from "../src/git-gateway.ts";
 
 /*
  * The git read gateway: a sandbox clones one repository, private ones included,
@@ -96,11 +96,11 @@ describe("the git read gateway, for your accounts' repositories", () => {
     const tokens = new GatewayTokens(new Database(":memory:"));
     const mint = (owner: string, repo: string, account = ACCOUNT) => tokens.mint({ label: "git:q-test", providers: [accountGitScope(account, owner, repo)], ttlMinutes: 60, maxRequests: 10 }).token;
     const token = mint("wckdboy", "invincible");
-    const seen: { url: string; method: string; auth: string | null }[] = [];
+    const seen: { url: string; method: string; auth: string | null; size?: number }[] = [];
     const ledger: LedgerEntryInput[] = [];
     const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const req = new Request(input as string, init);
-      seen.push({ url: req.url, method: req.method, auth: req.headers.get("authorization") });
+      seen.push({ url: req.url, method: req.method, auth: req.headers.get("authorization"), ...(req.method === "POST" ? { size: (await req.arrayBuffer()).byteLength } : {}) });
       if (req.url.includes("/info/refs")) return new Response("001e# service=git-upload-pack\n0000", { headers: { "content-type": "application/x-git-upload-pack-advertisement" } });
       return new Response("PACK…", { headers: { "content-type": "application/x-git-upload-pack-result" } });
     }) as typeof globalThis.fetch;
@@ -137,6 +137,24 @@ describe("the git read gateway, for your accounts' repositories", () => {
     const evil = mint("evil.example", "x");
     expect((await call(`/git/@${ACCOUNT}/evil.example/x.git/info/refs?service=git-upload-pack`, { token: evil })).status).toBe(200);
     expect(seen.map((s) => new URL(s.url).host)).toEqual(["forge.example"]);
+  });
+
+  test("a request to upload-pack carries at most what git sends for one: at the cap it goes, a byte over is refused, whole or in chunks", async () => {
+    // (The lead's call of 29 November 2026. Measured with git 2.55 against its own http-backend: a clone wanting 20,000
+    // refs sends 1,000,174 bytes; a fetch whose 100,000 commits share nothing with the remote, 1,090,465 at most.)
+    const { call, seen } = accountSetup();
+    const at = new Uint8Array(UPLOAD_PACK_BODY_MAX).fill(0x30);
+    const over = new Uint8Array(UPLOAD_PACK_BODY_MAX + 1).fill(0x30);
+    const chunked = (bytes: Uint8Array) => new ReadableStream<Uint8Array>({ start(c) { for (let i = 0; i < bytes.length; i += 65_536) c.enqueue(bytes.subarray(i, i + 65_536)); c.close(); } });
+    const post = (body: BodyInit) => call(`${AT}/git-upload-pack`, { method: "POST", body, headers: { "content-type": "application/x-git-upload-pack-request" } });
+    expect((await post(at)).status).toBe(200);
+    expect((await post(chunked(at))).status).toBe(200);
+    const refused = await post(over);
+    expect(refused.status).toBe(413);
+    expect(await refused.text()).toContain("at most 4 MB");
+    expect((await post(chunked(over))).status).toBe(413);
+    // (What's over it never reaches the forge; what's at it reaches it whole.)
+    expect(seen.map((s) => s.size)).toEqual([UPLOAD_PACK_BODY_MAX, UPLOAD_PACK_BODY_MAX]);
   });
 
   test("an account taken away has no repositories here", async () => {
