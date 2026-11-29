@@ -1,4 +1,5 @@
 import type { LookView, UnderwayTask } from "@invincible/core";
+import { lookedLine } from "@invincible/core/turns";
 
 /*
  * What is under way in a chat, in words (views/underway.ts draws it above the message box): each task it gave an agent
@@ -26,7 +27,7 @@ export function lookWords(look: Pick<LookView, "at" | "note">, now: number, tz?:
 
 /** A look of its come back, as the thread shows its message: when it said it would, and what at. */
 export function lookedWords(look: { set: number; note: string }, now: number, tz?: string): string {
-  return `It looked again, as it said at ${whenWords(look.set, now, tz)} it would: ${look.note}`;
+  return lookedLine(look, whenWords(look.set, now, tz));
 }
 
 /**

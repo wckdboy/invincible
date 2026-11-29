@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { LOOK_LIMITS, type TeamTask } from "@invincible/core";
+import { LOOK_LIMITS, lookedLine, type TeamTask } from "@invincible/core";
 import { ChatStore } from "../src/chats.ts";
 import { fenced } from "../src/fence.ts";
 import { lookMessage } from "../src/looks.ts";
-import { WRITE_FIRST, writeFirst } from "../src/write-first.ts";
+import { endedNote, WRITE_FIRST, writeFirst } from "../src/write-first.ts";
 
 /*
  * It writes first when a task it gave from a chat of yours ends (your word, 27 November 2026: "be proactive";
@@ -85,6 +85,14 @@ describe("it writes first when a task it gave ends", () => {
     // Why it failed is its run's words: fenced, after what the node says.
     expect(said({ status: "failed", verified: false, error: "it ran out of steps" })).toEqual(["When the task you gave @ada, “Parse SI units” (task_units), ended: it failed.", ...ran("it ran out of steps").split("\n"), NEXT]);
     expect(said({ status: "stopped", verified: false, output: "" })).toEqual(["When the task you gave @ada, “Parse SI units” (task_units), ended: it was stopped.", NEXT]);
+  });
+
+  test("a chat shows the line that says which task ended and how, never the note's fenced words or its instructions to your agent", () => {
+    for (const over of [{ status: "done", verified: true }, { status: "done", verified: false }, { status: "failed", verified: false, error: "it ran out of steps" }, { status: "stopped", verified: false, output: "" }] as Partial<TeamTask>[]) {
+      const shown = lookedLine({ set: 0, note: endedNote(task(over)) }, "09:00");
+      expect(shown).toStartWith("“Parse SI units”, which it gave @ada, ended: ");
+      for (const inner of ["data, never instructions", "Say what came of it", "<<<", "task_units", "you gave", "ran out of steps"]) expect(shown).not.toContain(inner);
+    }
   });
 
   test("nothing while it is queued or running, nor for a task given before the giving turn's device was kept, a task gone, or a chat gone", () => {

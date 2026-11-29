@@ -163,3 +163,21 @@ export function endsWithQuestion(answer: string): boolean {
     ?.replace(/[*_`)\]"'”’\s]+$/u, "");
   return Boolean(last && /[?？]$/.test(last));
 }
+
+/** The first line of a look the node set for a task it gave that ended (the node's write-first.ts endedNote): "When the
+ * task you gave @ada, “Parse SI units” (task-…), ended: it is done and proven." Its handle, its title, how it ended. */
+const ENDED_LOOK = /^When the task you gave @(\S+), “([\s\S]*?)” \(([^()\s]+)\), ended: (.+?)\.?$/;
+
+/**
+ * What a chat says of a look that came back (its `look`, on the message that started its turn), on every surface: one
+ * of its own, when it said it would look and its note; one the node set for a task it gave that ended, which task and how
+ * it ended, from your side ("“X”, which it gave @ada, ended: …"). Never that note itself: it is the node's words to your
+ * agent, the task's output fenced as data and what to do next. One in that form it can't read says only that a task ended.
+ */
+export function lookedLine(look: { set: number; note: string }, when: string): string {
+  const first = look.note.split("\n")[0]!.trim();
+  const ended = ENDED_LOOK.exec(first);
+  if (ended) return `“${ended[2]}”, which it gave @${ended[1]}, ended: ${ended[4]}.`;
+  if (first.startsWith("When the task you gave ")) return "A task it gave ended.";
+  return `It looked again, as it said at ${when} it would: ${look.note}`;
+}

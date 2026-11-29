@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { type ArtifactView, type AwayView, b64u, type LookView, type ChatStreamEvent, decodeInvite, encodeQr, type FleetView, type InvestigationView, qrToTerminal, type RouteName, routes, type SandboxLayoutView, type SandboxView, type ScreenSessionView, type ScreenStatus, type ScreenView, type TeamOutcome, type SlackView, SLACK_APP_MANIFEST, type TelegramView, type EvalView, type QuestionView, plainLine, type LiveEvent } from "@invincible/core";
+import { type ArtifactView, type AwayView, b64u, type LookView, type ChatStreamEvent, decodeInvite, encodeQr, type FleetView, type InvestigationView, qrToTerminal, type RouteName, routes, type SandboxLayoutView, type SandboxView, type ScreenSessionView, type ScreenStatus, type ScreenView, type TeamOutcome, type SlackView, SLACK_APP_MANIFEST, type TelegramView, type EvalView, type QuestionView, plainLine, type LiveEvent, lookedLine } from "@invincible/core";
 import { onPlan, planOf, sseData } from "@invincible/models";
 import { provenNode, requestPairing, signedPost, type SyncPage, waitForApproval } from "@invincible/link";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
@@ -1493,7 +1493,8 @@ Next:
       const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
       for (const m of conversation.messages) {
         // A look of its come back is its own note, as every app shows it: never your words.
-        if (m.role === "user" && m.look) console.log(`${dim(`It looked again, as it said at ${lookTime(m.look.set, here, Date.now())} it would: ${m.look.note}`)}\n`);
+        // (A look the node set for a task that ended says which and how, never its note to your agent: lookedLine.)
+        if (m.role === "user" && m.look) console.log(`${dim(lookedLine(m.look, lookTime(m.look.set, here, Date.now())))}\n`);
         else if (m.role === "user") console.log(`${bold("You:")} ${m.content}\n`);
         else {
           const tools = m.steps.filter((s) => s.kind === "tool").map((s) => (s.kind === "tool" ? s.title : ""));
