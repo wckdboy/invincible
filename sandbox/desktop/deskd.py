@@ -2433,7 +2433,7 @@ def cli(desk, argv, cwd="/work", env=None):
             answer = dict(answer, did="%s (ref=%d, %s \"%s\"%s)" % (answer.get("did", ""), ref, node["role"], node["name"][:80], ", scrolled into view" if node.get("scrolled") else ""))
         elif verb == "click":
             if len(args) < 2:
-                raise Refused("click takes two whole numbers: desktop click <x> <y> [left|right|middle|double|triple]")
+                raise Refused(click_needs(desk, args))
             x, y = _whole(args[0], "click"), _whole(args[1], "click")
             kind = args[2] if len(args) > 2 else "left"
             name = {"left": "left_click", "right": "right_click", "middle": "middle_click", "double": "double_click", "triple": "triple_click"}.get(kind)
@@ -2772,6 +2772,23 @@ ASKING = {"help", "--help", "-h", "status"}
 # desktop over if it is free, and starts a hold's idle time again; looking does neither, so a page that shows them the
 # screen every few seconds keeps no hold of theirs alive.
 LOOKS = UNHELD | {"screenshot", "zoom", "cursor_position", "text", "windows", "tree", "find", "settle", "look"}
+
+
+CLICK_NEEDS = "click takes two whole numbers, x and y (desktop click <x> <y> [left|right|middle|double|triple]), or a ref the tree gave (desktop click ref=<N>)"
+
+
+def click_needs(desk, args):
+    """What a click given one number, or none, is told: the two forms a click takes, and where the number is a ref the
+    tree gave, the click that is (29 November 2026: models gave `desktop click 18` for the tree's [18], were told only
+    to give two numbers, and clicked a place: the tree's, or one of their own outside it). Said, never done: what was
+    meant isn't guessed."""
+    tree = desk._tree
+    if len(args) == 1 and re.fullmatch(r"\d{1,6}", args[0]) and tree is not None:
+        with tree.lock:
+            node = tree.refs.get(int(args[0]))
+        if node is not None:
+            return '%s: desktop click ref=%s clicks %s "%s"' % (CLICK_NEEDS, args[0], node["role"], node["name"][:80])
+    return CLICK_NEEDS
 
 
 def agent_waits(desk, verb):

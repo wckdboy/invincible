@@ -2075,6 +2075,23 @@ print(json.dumps({"box": box, "gone": gone, "unknown": unknown}))`) as Record<st
     expect(got).toEqual({ box: [100, 500, 60, 24], gone: 'ref=5 (push button "Send") is gone: desktop tree, again', unknown: "there is no ref=99: desktop tree (or find) gives them" });
   }, BUSY(3.2));
 
+  test("a click given one number is told the ref form, with the node the tree gave that number, never sent to guess a place", async () => {
+    // (29 November 2026: three of fifteen form runs gave `desktop click 18` for the tree's [18] Send and were told only to
+    // give two numbers: a call more for each, and for one that then clicked a place of its own, outside Send, four.)
+    const got = await py(`${BUS}
+t.actable(pid=300, title="Form - Chromium")
+desk = d.Desk(pieces=object(), display=object(), watch=object(), tree=t)
+def said(*args):
+    code, out, err = d.cli(desk, ["click", *args])
+    return [code, err.strip()]
+print(json.dumps({"ref": said("5"), "unknown": said("99"), "none": said()}))`) as Record<string, [number, string]>;
+    const needs = "desktop: click takes two whole numbers, x and y (desktop click <x> <y> [left|right|middle|double|triple]), or a ref the tree gave (desktop click ref=<N>)";
+    expect(got.ref).toEqual([2, `${needs}: desktop click ref=5 clicks push button "Send"`]);
+    expect(got.unknown).toEqual([2, needs]);
+    expect(got.none).toEqual([2, needs]);
+    // (Its own time with 2 % of a core, loadrun.sh's cycle on the MacBook: 5.1 to 6.3 s.)
+  }, BUSY(6.3));
+
   test("an app that isn't on the bus is named among those that are", async () => {
     expect(await py(`${BUS}
 try:
