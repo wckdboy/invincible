@@ -50,3 +50,18 @@ export function placer(made: readonly DockerCall[], at: { task: string; her: str
     return labels.some((label) => label.startsWith(`${at.label}.gate=`)) ? "other" : "task's";
   };
 }
+
+/**
+ * Current epoch time in milliseconds for the bash Docker wrapper (`handed-real.integration.test.ts`). Never uses
+ * `date +%s%3N`: Ubuntu 26.04's `date (uutils coreutils) 0.10.0` strips leading zeros from `%3N`, turning e.g. 090 ms
+ * into 900 ms (up to +899 ms into the future), which caused Ultra's deploy of 524e690b to include the previous test's
+ * final `count` call inside the next test's timestamp window. Uses Bash 5's built-in `EPOCHREALTIME` under `LC_ALL=C`
+ * (zero fork, fixed 6-digit fractional seconds), falling back to `date +%s%N` trimmed by 6 digits or `python3 -I`.
+ */
+export const WRAPPER_NOW_MS = `ms_of() { local s=\${1%.*} u=\${1#*.}; printf '%s%s' "$s" "\${u:0:3}"; }
+now_ms() { local LC_ALL=C t=$EPOCHREALTIME; if [ -n "$t" ]; then ms_of "$t"; else local n=$(date +%s%N 2>/dev/null); case $n in ''|*[!0-9]*) /usr/bin/python3 -I -c 'import time; print(int(time.time()*1000))';; *) printf '%s' "\${n%??????}";; esac; fi; }`;
+
+/** Calls appended to the wrapper's log since `fromLine` (immune to any clock skew across consecutive tasks). */
+export function callsSince<T>(all: readonly T[], fromLine: number): T[] {
+  return all.slice(fromLine);
+}

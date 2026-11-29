@@ -9,7 +9,7 @@ import { DEFAULT_IMAGE, type DockerRunner, KATA_RUNTIME, LABEL } from "@invincib
 import type { Measure } from "../src/compute/service.ts";
 import { HAVE_QAMP, type Pair, sandboxCaps, startPair, until } from "./fabric-pair.ts";
 import { spawnText } from "../../../bench/spawned.ts";
-import { dockerCalls, placer } from "./docker-calls.ts";
+import { callsSince, dockerCalls, placer, WRAPPER_NOW_MS } from "./docker-calls.ts";
 
 /*
  * Another node's task, end to end on real VMs: two nodes over real Q-AMP sidecars (fabric-pair.ts), alpha handing a task
@@ -77,12 +77,13 @@ function wrapper(runtime: "kata" | "runc"): { path: string; log: string } {
   writeFileSync(
     join(at, "docker"),
     `#!/bin/bash
+${WRAPPER_NOW_MS}
 # (When the node asked: before anything here, so that what this takes is never counted as the node's.)
-asked=$(date +%s%3N)
+asked=$(now_ms)
 REAL=${REAL}; PREFIX=${PREFIX}; LOG=${log}; RUNTIME=${runtime}
 args=()
 for a in "$@"; do args+=("\${a//invincible-sbx-/\${PREFIX}sbx-}"); done
-refuse() { printf '%s %s\\n' "$(date +%s%3N)" "$1" >> "$LOG.refused"; echo "e2e docker: refused: $1" >&2; exit 125; }
+refuse() { printf '%s %s\\n' "$(now_ms)" "$1" >> "$LOG.refused"; echo "e2e docker: refused: $1" >&2; exit 125; }
 case \${args[0]} in
   build|buildx|builder|rmi|tag|push|pull|load|save|import|commit|plugin|swarm|compose|context|login|logout|system) refuse "\${args[0]}";;
   network) case \${args[1]} in inspect|ls) ;; *) refuse "network \${args[1]}";; esac;;
@@ -109,7 +110,7 @@ kind=\${args[0]}
   *tree-index*) kind=tree;; *"no such receive"*) kind=receive;; *"tagged()"*) kind=pipe-end;; *"its gates run on the tree alone"*) kind=copy;;
   *gate-faker*|*PROFILE*|*zz-work*) kind=work;; *"test -f result-real.txt"*) kind=gate;; *"> result-real.txt"*) kind=work;;
 esac
-printf '%s %s %s (+%s ms here)\\n' "$asked" "$kind" "$(printf '%q ' "\${args[@]:0:12}" | cut -c1-300)" "$(( $(date +%s%3N) - asked ))" >> "$LOG"
+printf '%s %s %s (+%s ms here)\\n' "$asked" "$kind" "$(printf '%q ' "\${args[@]:0:12}" | cut -c1-300)" "$(( $(now_ms) - asked ))" >> "$LOG"
 # (And in a file of its own, for where it ran: its container, an exec's first word after its options or a run's --name,
 # and for one it makes, its labels. The test places each call by those labels: docker-calls.ts.)
 target=-; labels=-
@@ -710,10 +711,14 @@ for (const runtime of ["kata", "runc"] as const) {
         return { herVm, madeMs: made - began, seededMs: Date.now() - made };
       })());
 
+    const logLines = (path: string) => (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter((line) => line.trim() !== "") : []);
+
     /** A task handed to beta's agent, whose work is `work`, followed to its end on alpha; its stages and calls printed. */
     async function handOff(work: Work, gates: string[] = ["test -f result-real.txt"]) {
       const { callA } = pair;
       const { herVm, madeMs, seededMs } = await her();
+      const logFrom = logLines(log).length;
+      const callsFrom = logLines(`${log}.calls`).length;
       const handedAt = Date.now();
       const view = await callA<HandedView>("handTask", { node: "beta", goal: `${work}: write the file and prove it`, gates, agent: "ada" });
       await until(async () => (await callA<HandedView>("handedTask", { id: view.id, after: 0 })).phase === "ended", 480_000, "the task ended");
@@ -721,25 +726,25 @@ for (const runtime of ["kata", "runc"] as const) {
       const done = await callA<HandedView>("handedTask", { id: view.id, after: 0 });
 
       // Its stages, as alpha saw them come back and as beta's Docker was asked them.
-      const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => {
+      const calls = callsSince(logLines(log), logFrom).map((line) => {
         const [at, kind] = line.split(" ");
         return { at: Number(at), kind: kind!, line };
       });
-      const first = (kind: string, after = 0) => calls.find((c) => c.kind === kind && c.at >= after)?.at;
+      const first = (kind: string) => calls.find((c) => c.kind === kind)?.at;
       const last = (kind: string) => calls.filter((c) => c.kind === kind).at(-1)?.at;
-      const taskVm = calls.find((c) => c.kind === "run-task" && c.at >= handedAt);
+      const taskVm = calls.find((c) => c.kind === "run-task");
       const timeline: [string, number | undefined][] = [
         ["handed (alpha)", handedAt],
         ["task VM asked (run)", taskVm?.at],
-        ["clone given (give)", first("give", handedAt)],
-        ["clone made in it (take)", first("take", handedAt)],
-        ["first round's VM asked (run)", first("run-gate", handedAt)],
-        ["its tree kept there (store)", first("store", handedAt)],
-        ["its first sweep (sweep)", first("sweep", handedAt)],
-        ["first gates' copy (copy)", first("copy", handedAt)],
-        ["first gate, before the work", first("gate", handedAt)],
-        ["the work's command", first("work", handedAt)],
-        ["first bring-back (send)", first("send", handedAt)],
+        ["clone given (give)", first("give")],
+        ["clone made in it (take)", first("take")],
+        ["first round's VM asked (run)", first("run-gate")],
+        ["its tree kept there (store)", first("store")],
+        ["its first sweep (sweep)", first("sweep")],
+        ["first gates' copy (copy)", first("copy")],
+        ["first gate, before the work", first("gate")],
+        ["the work's command", first("work")],
+        ["first bring-back (send)", first("send")],
         ["last gates' copy", last("copy")],
         ["last bring-back's apply", last("apply")],
         ["last gate", last("gate")],
@@ -749,13 +754,13 @@ for (const runtime of ["kata", "runc"] as const) {
       ];
       console.log(`\n${runtime}, ${work}: her VM ${madeMs} ms, her repository ${seededMs} ms (made once); from the hand-off:`);
       for (const [what, at] of timeline) console.log(`  ${at === undefined ? "    —" : `${String(at - handedAt).padStart(6)} ms`}  ${what}`);
-      console.log(`  docker calls: ${calls.filter((c) => c.at >= handedAt).length}; trail:\n${done.trail.map((t) => `  ${String(t.at - handedAt).padStart(6)} ms  ${t.text.split("\n")[0]!.slice(0, 150)}`).join("\n")}`);
+      console.log(`  docker calls: ${calls.length}; trail:\n${done.trail.map((t) => `  ${String(t.at - handedAt).padStart(6)} ms  ${t.text.split("\n")[0]!.slice(0, 150)}`).join("\n")}`);
       // What the wrapper took itself, after the node asked (never counted above: each call is timed as it was asked).
-      const here = calls.filter((c) => c.at >= handedAt).map((c) => Number(/\(\+(\d+) ms here\)$/.exec(c.line)?.[1] ?? 0));
+      const here = calls.map((c) => Number(/\(\+(\d+) ms here\)$/.exec(c.line)?.[1] ?? 0));
       console.log(`  the wrapper's own time: at most ${Math.max(...here)} ms a call, ${here.reduce((a, b) => a + b, 0)} ms in all; the task VM's run +${/\(\+(\d+) ms here\)$/.exec(taskVm?.line ?? "")?.[1] ?? "?"} ms`);
       // Each call of the task's own, as it was asked: when, what, and in which VM (hers, or the task's).
       const vmOf = (line: string) => (line.includes(herVm) ? "hers" : new RegExp(`${PREFIX}sbx-[0-9a-f]+`).test(line) ? "task's" : "");
-      const own = calls.filter((c) => c.at >= handedAt && !["ps", "inspect", "info", "version", "image", "volume", "update", "stats"].includes(c.kind));
+      const own = calls.filter((c) => !["ps", "inspect", "info", "version", "image", "volume", "update", "stats"].includes(c.kind));
       console.log(`  its calls:\n${own.map((c) => `  ${String(c.at - handedAt).padStart(6)} ms  ${c.kind.padEnd(9)} ${vmOf(c.line).padEnd(6)} ${c.line.split(" ").slice(2, 9).join(" ").slice(0, 110)}`).join("\n")}`);
 
       // Nothing of anything else's was asked of Docker, and nothing reached it but through the wrapper.
@@ -763,7 +768,7 @@ for (const runtime of ["kata", "runc"] as const) {
       if (STRAY) expect(existsSync(STRAY) ? readFileSync(STRAY, "utf8") : "").toBe("");
       // Its work ran in a VM of its own beside hers, never in hers, and that VM is gone.
       expect(taskVm).toBeDefined();
-      const workIn = calls.filter((c) => c.kind === "work" && c.at >= handedAt).map((c) => c.line);
+      const workIn = calls.filter((c) => c.kind === "work").map((c) => c.line);
       expect(workIn.length).toBeGreaterThan(0);
       expect(workIn.every((line) => !line.includes(herVm))).toBe(true);
       expect((await docker("ps", "-a", "--filter", `label=${LABEL}.node=${pair.b.identity.id}`, "--filter", `label=${LABEL}.task`, "--format", "{{.Names}}")).stdout.trim()).toBe("");
@@ -771,7 +776,7 @@ for (const runtime of ["kata", "runc"] as const) {
       // gave its container as it was made (docker-calls.ts), never by whether its making was logged in its window.
       const made = dockerCalls(readFileSync(`${log}.calls`, "utf8"));
       const place = placer(made, { task: done.task ?? "", her: herVm, label: LABEL });
-      const mine = made.filter((c) => c.at >= handedAt);
+      const mine = callsSince(made, callsFrom);
       const placed = (kinds: string[]) => [...new Set(mine.filter((c) => kinds.includes(c.kind)).map(place))];
       const rounds = new Set(mine.filter((c) => c.kind === "run-gate" && place(c) === "round's").map((c) => c.target));
       console.log(`  rounds: ${rounds.size}; its gates, copies and sweeps ran in: ${placed(["gate", "copy", "sweep"]).join(", ") || "none"}; its work in: ${placed(["work"]).join(", ")}`);
@@ -794,6 +799,8 @@ for (const runtime of ["kata", "runc"] as const) {
     async function ownTask(work: Work, gates: string[] = ["test -f result-real.txt"]) {
       const { callB } = pair;
       const { herVm } = await her();
+      const logFrom = logLines(log).length;
+      const callsFrom = logLines(`${log}.calls`).length;
       const givenAt = Date.now();
       const { task } = await callB<{ task: TeamTask }>("createTeamTask", { room: "own-forge", assignee: "ada", title: work, goal: `${work}: write the file and prove it`, gates });
       const now = async () => (await callB<TeamSnapshot>("team")).tasks.find((t) => t.id === task.id)!;
@@ -801,16 +808,16 @@ for (const runtime of ["kata", "runc"] as const) {
       const endedAt = Date.now();
       const done = await now();
       const trail = (await callB<{ entries: { n: number; at: number; text: string }[] }>("teamTrail", { task: task.id })).entries;
-      const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => {
+      const calls = callsSince(logLines(log), logFrom).map((line) => {
         const [at, kind] = line.split(" ");
         return { at: Number(at), kind: kind!, line };
-      }).filter((c) => c.at >= givenAt);
+      });
       // Where each ran: her VM, a round of this task's, or another's, by the labels Docker gave its container as it was made
       // (docker-calls.ts), never by whether its making was logged in its window: Ultra refused main 6263884a on a placement
       // read that way, which said "other" and couldn't say which call it was.
       const made = dockerCalls(readFileSync(`${log}.calls`, "utf8"));
       const place = placer(made, { task: task.id, her: herVm, label: LABEL });
-      const mine = made.filter((c) => c.at >= givenAt);
+      const mine = callsSince(made, callsFrom);
       const placed = (kinds: string[]) => [...new Set(mine.filter((c) => kinds.includes(c.kind)).map(place))];
       const roundNames = new Set(mine.filter((c) => c.kind === "run-gate" && place(c) === "round's").map((c) => c.target));
       const first = (kind: string) => calls.find((c) => c.kind === kind)?.at;

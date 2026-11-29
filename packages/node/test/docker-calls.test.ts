@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { dockerCalls, placer } from "./docker-calls.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { spawned } from "../../../bench/spawned.ts";
+import { callsSince, dockerCalls, placer, WRAPPER_NOW_MS } from "./docker-calls.ts";
 
 /*
  * The real-VM suite places each of a node's calls to Docker by the labels its container was made with (docker-calls.ts):
@@ -55,5 +58,46 @@ describe("where a node's call to Docker ran, by its container's labels", () => {
       // (A handed task's own VM, for its work.)
       "work task's",
     ]);
+  });
+
+  test("the wrapper's millisecond clock keeps leading zeros and never uses date +%s%3N (uutils coreutils 0.10.0 shifts sub-100ms up to +899 ms into the future)", async () => {
+    const src = readFileSync(join(import.meta.dir, "handed-real.integration.test.ts"), "utf8");
+    expect(src).not.toContain("%3N");
+    const run = await spawned([
+      "bash",
+      "-c",
+      `${WRAPPER_NOW_MS}\nfor t in 1700000000.000000 1700000000.005123 1700000000.090600 1700000000.102000 1700000000.999999; do ms_of "$t"; printf '\\n'; done; now_ms; printf '\\n'; now_ms; printf '\\n'`,
+    ]);
+    expect(run.exitCode).toBe(0);
+    const out = run.stdout.toString("utf8").trim().split("\n");
+    expect(out.slice(0, 5)).toEqual([
+      "1700000000000",
+      "1700000000005",
+      "1700000000090",
+      "1700000000102",
+      "1700000000999",
+    ]);
+    const t1 = Number(out[5]);
+    const t2 = Number(out[6]);
+    expect(Math.abs(t1 - Date.now())).toBeLessThan(5_000);
+    expect(t2).toBeGreaterThanOrEqual(t1);
+  });
+
+  test("slicing by starting line count excludes an earlier task's call even if its logged timestamp is ahead of the next task's start", () => {
+    const before = [
+      line(100, "run", "e2e-x-sbx-her0000001", [`${L}.run=arm.team.t.ada`, `${L}.node=n_b`]),
+      line(900, "run-gate", "e2e-x-sbx-round0000a", [`${L}.task=task-a`, `${L}.gate=1`]),
+      // Logged before task-b started, but stamped +5 ms past task-b's start (1000) by a skewed clock.
+      line(1005, "count", "e2e-x-sbx-round0000a"),
+    ];
+    const after = [
+      ...before,
+      line(1010, "run-gate", "e2e-x-sbx-round0000b", [`${L}.task=task-b`, `${L}.gate=1`]),
+      line(1020, "count", "e2e-x-sbx-round0000b"),
+    ];
+    const all = dockerCalls(after.join("\n"));
+    const place = placer(all, { task: "task-b", her: "e2e-x-sbx-her0000001", label: L });
+    const mine = callsSince(all, before.length);
+    expect(mine.filter((c) => c.kind === "count").map(place)).toEqual(["round's"]);
   });
 });
