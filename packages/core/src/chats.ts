@@ -307,6 +307,32 @@ export function chatWorktreeOf(project: string, chat: string): { path: string; b
   return { path: `/work/worktrees/${project}/${tag}`, branch: `invincible/${tag}` };
 }
 
+/**
+ * A chat's pull request, as its forge last said it. The projects page of 28 November 2026 (approved): "Its PRs are links
+ * it made (when the node ships it), links you add, or ones found from its branch through your account (polled every 3
+ * minutes, as the GitHub wakes are)". Each is read with your account's token on its forge, and kept beside the chat.
+ */
+export interface ChatPull {
+  number: number;
+  state: "open" | "closed" | "merged";
+  /** Its page on its forge. */
+  url: string;
+  title: string;
+  /** How the chat has it: found from its own branch through your account, or linked by you. */
+  source: "branch" | "linked";
+  /** When its forge last said so. */
+  at: number;
+}
+/** Link a pull request to a chat by its page, as your browser shows it; or unlink one you linked (`remove`). */
+export const ChatPullRequestsInput = z.strictObject({ chat: ConversationId, url: z.string().trim().min(1).max(500), remove: z.boolean().optional() });
+/** The most a chat links by hand. */
+export const CHAT_LINKED_PULLS_MAX = 10;
+
+/** The one a chat's chip says: its first open one (its branch's before those you linked), else its first. */
+export function mainPull(pulls: readonly ChatPull[] | null | undefined): ChatPull | null {
+  return pulls?.find((p) => p.state === "open") ?? pulls?.[0] ?? null;
+}
+
 /** A chat's own worktree, as its node keeps it: where (its environment and folder), its branch, and what it began from. */
 export interface ChatWorktree {
   environment: string;
@@ -457,6 +483,8 @@ export interface ConversationSummary {
   unread?: boolean;
   /** Its own worktree, where its project gives each chat one (null: none yet, or it works in the project's checkout). Absent from an older node. */
   worktree?: ChatWorktree | null;
+  /** Its pull requests, as their forges last said them: the one from its own branch first, then those you linked, newest first. Absent from an older node. */
+  pulls?: ChatPull[];
 }
 
 /** A chat with an answer you haven't read yet, as `GET /api/turns` lists them (the newest answer first). */

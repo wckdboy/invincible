@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationSummary, StoredMessage } from "@invincible/core";
 import { titleFrom } from "../../../../packages/core/src/chats.ts";
-import { chatActions, CHATS_MENU, filterConversations, groupConversations, mostRecent, projectIdFrom, stepsOf, timeMarks, titleRepeats } from "./chats.ts";
+import { chatActions, CHATS_MENU, filterConversations, groupConversations, mainPull, mostRecent, projectIdFrom, stepsOf, timeMarks, titleRepeats } from "./chats.ts";
 
 const now = new Date(2026, 10, 10, 15, 0).getTime();
 const HOUR = 3_600_000;
@@ -111,8 +111,8 @@ describe("a chat's one menu", () => {
     expect(CHATS_MENU.map((action) => [action.value, action.label])).toEqual([["new", "New chat"], ["history", "All chats…"]]);
   });
   const values = (chat: Parameters<typeof chatActions>[0]) => chatActions(chat).map((action) => action.value);
-  test("a kept chat can be asked about on the side, renamed, pinned and deleted", () => {
-    expect(values({ kept: true, pinned: false, aside: true, node: "keep" })).toEqual(["aside", "rename", "pin", "delete"]);
+  test("a kept chat can be asked about on the side, renamed, pinned, given its pull requests and deleted", () => {
+    expect(values({ kept: true, pinned: false, aside: true, node: "keep" })).toEqual(["aside", "rename", "pin", "pulls", "delete"]);
     const actions = chatActions({ kept: true, pinned: false, aside: true, node: "keep" });
     expect(actions.find((action) => action.value === "pin")!.label).toBe("Pin to the top of your chats");
     expect(actions.find((action) => action.value === "delete")!.meta).toBe("For good, on keep");
@@ -123,7 +123,17 @@ describe("a chat's one menu", () => {
     expect(values({ kept: false, pinned: false, aside: false, node: "keep" })).toEqual([]);
   });
   test("a device that may not chat is offered no side question", () => {
-    expect(values({ kept: true, pinned: false, aside: false, node: "keep" })).toEqual(["rename", "pin", "delete"]);
+    expect(values({ kept: true, pinned: false, aside: false, node: "keep" })).toEqual(["rename", "pin", "pulls", "delete"]);
+  });
+});
+
+describe("a chat's pull requests", () => {
+  const pull = (number: number, state: "open" | "closed" | "merged", source: "branch" | "linked") => ({ number, state, url: `https://github.com/wckdboy/site/pull/${number}`, title: "", source, at: 1 });
+  test("its chip says its first open one (its branch's before those you linked), else its first; none, none", () => {
+    expect(mainPull([pull(3, "merged", "branch"), pull(7, "open", "linked"), pull(8, "open", "linked")])?.number).toBe(7);
+    expect(mainPull([pull(3, "closed", "branch"), pull(5, "merged", "linked")])?.number).toBe(3);
+    expect(mainPull([])).toBeNull();
+    expect(mainPull(undefined)).toBeNull();
   });
 });
 

@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import type { AccountFacts, AccountSignInView, EnvironmentView, ForgeRepositoryView, ProjectView, RouteName } from "@invincible/core";
-import { accountCommand, environmentsCommand, projectSetInput, projectsCommand } from "../src/project-cli.ts";
+import { accountCommand, chatBranchLines, chatBranchWords, chatLinkCommand, environmentsCommand, projectSetInput, projectsCommand } from "../src/project-cli.ts";
 
 /*
  * Projects as T3 Code structures them, your forge accounts and where checkouts live, at a terminal (the projects page of
@@ -137,4 +137,38 @@ test("environments: the fleet's full nodes and the VMs on them, the one that ans
   const text = await printed(() => environmentsCommand(api, {}));
   expect(text).toContain("ultra  a node · linux x64 · this one");
   expect(text).toContain("Your agent's computer  a VM on ultra");
+});
+
+test("a chat's own branch and its pull requests: under its title, and the one its chip says in the list; none, nothing said", () => {
+  const worktree = { environment: `vm:n_${"u".repeat(43)}:0123456789`, path: "/work/worktrees/invincible/k3j9x2mq7wte", branch: "invincible/k3j9x2mq7wte", base: "origin/main", at: 1 };
+  const pulls = [
+    { number: 12, state: "merged" as const, url: "https://sovware.io/wckdboy/invincible/pulls/12", title: "Make sync quicker", source: "branch" as const, at: 2 },
+    { number: 7, state: "open" as const, url: "https://github.com/wckdboy/site/pull/7", title: "Its page too", source: "linked" as const, at: 2 },
+  ];
+  expect(chatBranchLines({ worktree, pulls })).toEqual([
+    "On its own branch, invincible/k3j9x2mq7wte, in /work/worktrees/invincible/k3j9x2mq7wte on your agent's computer (begun from origin/main)",
+    "Its pull request #12, merged (from its branch): Make sync quicker  https://sovware.io/wckdboy/invincible/pulls/12",
+    "Its pull request #7, open (linked): Its page too  https://github.com/wckdboy/site/pull/7",
+  ]);
+  // (The chip says the first open one, else the first.)
+  expect(chatBranchWords({ worktree, pulls })).toBe(" · invincible/k3j9x2mq7wte · PR #7 open");
+  expect(chatBranchWords({ worktree: null, pulls: [pulls[0]!] })).toBe(" · PR #12 merged");
+  expect(chatBranchLines({ worktree: null, pulls: [] })).toEqual([]);
+  expect(chatBranchWords({ worktree: null })).toBe("");
+});
+
+test("a pull request linked to a chat by its page, and unlinked: the node reads it on its forge; the address is the one thing sent", async () => {
+  const linked = { number: 7, state: "open" as const, url: "https://github.com/wckdboy/site/pull/7", title: "Its page too", source: "linked" as const, at: 2 };
+  const { api, asked } = node({ chatPullRequests: (input: unknown) => ({ pulls: (input as { remove?: boolean }).remove ? [] : [linked] }) });
+  const text = await printed(() => chatLinkCommand(api, "link", ["c_1", "https://github.com/wckdboy/site/pull/7"]));
+  expect(text).toContain("Linked.");
+  expect(text).toContain("Its pull request #7, open (linked): Its page too  https://github.com/wckdboy/site/pull/7");
+  expect(await printed(() => chatLinkCommand(api, "unlink", ["c_1", "https://github.com/wckdboy/site/pull/7"]))).toBe("Unlinked.");
+  expect(asked).toEqual([
+    { name: "chatPullRequests", input: { chat: "c_1", url: "https://github.com/wckdboy/site/pull/7" } },
+    { name: "chatPullRequests", input: { chat: "c_1", url: "https://github.com/wckdboy/site/pull/7", remove: true } },
+  ]);
+  // (Its usage, before anything is sent.)
+  await expect(chatLinkCommand(api, "link", ["c_1"])).rejects.toThrow("usage: invincible chat link <chat id> <its page");
+  expect(asked).toHaveLength(2);
 });

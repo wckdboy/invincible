@@ -1,0 +1,187 @@
+import { type AccountFacts, CHAT_LINKED_PULLS_MAX, type ChatPull, type ConversationSummary, type ProjectView } from "@invincible/core";
+import { FORGE_NAMES, type ForgePull, pullAt, pullOf } from "./forge-accounts.ts";
+
+/*
+ * A chat's pull requests (the projects page of 28 November 2026, approved): "Its PRs are links it made (when the node
+ * ships it), links you add, or ones found from its branch through your account (polled every 3 minutes, as the GitHub
+ * wakes are)". Each is read on its forge with your account's token there, which never leaves the node, and kept beside
+ * the chat (chats.db), so every device sees the same. The node doesn't ship a chat's work yet: none is "made" so far.
+ */
+
+/** How often the chats' pull requests are read again: every 3 minutes, as the GitHub wakes are. */
+export const PULL_WATCH_MS = 3 * 60_000;
+/** A chat is read again while it moved in the last fortnight, or while a pull request of its is open. */
+const ACTIVE_MS = 14 * 24 * 60 * 60_000;
+/** At most this many chats a round, the most recently active first: what a round asks its forges stays bounded. */
+const PER_ROUND = 30;
+
+/** What's refused about a link, said as the node says it (never the address back: it may hold what it shouldn't). */
+export class PullRefusal extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface PullDeps {
+  /** The chats, as the node keeps them. */
+  chats: { list(): ConversationSummary[]; summary(id: string): ConversationSummary | null; setPulls(id: string, pulls: readonly ChatPull[]): void };
+  projects: () => ProjectView[];
+  /** Your accounts whose token the vault holds. */
+  accounts: () => AccountFacts[];
+  /** An account's token, renewed where its sign-in renews (it throws where it can't be had). */
+  token: (account: AccountFacts) => Promise<string>;
+  fetch: typeof fetch;
+  log: (line: string) => void;
+  now?: () => number;
+}
+
+/** A pull request's page, as you'd paste it from your browser: on a forge an account of yours is on, its repository and number. */
+export function pullPage(url: string, accounts: readonly AccountFacts[]): { account: AccountFacts; owner: string; name: string; number: number; url: string } | { why: string } {
+  let page: URL;
+  try {
+    page = new URL(url.trim());
+  } catch {
+    return { why: "that isn't a page's address: give a pull request's, as your browser shows it" };
+  }
+  if (page.protocol !== "https:") return { why: "a pull request's page is an https:// one" };
+  if (page.username || page.password) return { why: "an address with a name or token in it is never kept: give the page as your browser shows it" };
+  for (const account of accounts) {
+    const base = new URL(account.url);
+    if (page.host !== base.host) continue;
+    const prefix = base.pathname.replace(/\/+$/, "");
+    if (prefix && !page.pathname.startsWith(`${prefix}/`)) continue;
+    const parts = page.pathname.slice(prefix.length).split("/").filter(Boolean);
+    const word = account.kind === "github" ? "pull" : "pulls";
+    if (parts.length < 4 || parts[2] !== word || !/^[1-9]\d{0,9}$/.test(parts[3]!)) continue;
+    const [owner, name] = [parts[0]!, parts[1]!];
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(owner) || !/^[A-Za-z0-9._-]{1,100}$/.test(name)) continue;
+    const number = Number(parts[3]);
+    return { account, owner, name, number, url: `${base.origin}${prefix}/${owner}/${name}/${word}/${number}` };
+  }
+  const hosts = [...new Set(accounts.map((a) => a.host))];
+  return { why: hosts.length ? `it isn't a pull request's page on ${hosts.join(" or ")}, where your accounts are: add the account of its forge first` : "no account of yours is on a forge yet: add one, then link its pull requests" };
+}
+
+/** The same pull requests, as far as a chip says them (their times aside). */
+const same = (a: readonly ChatPull[], b: readonly ChatPull[]): boolean => JSON.stringify(a.map(({ at: _, ...p }) => p)) === JSON.stringify(b.map(({ at: _, ...p }) => p));
+const kept = (found: ForgePull, source: ChatPull["source"], at: number): ChatPull => ({ ...found, source, at });
+
+export class ChatPullWatch {
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private running = false;
+  private lastFailure = "";
+
+  constructor(private readonly deps: PullDeps) {}
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  /**
+   * A chat's pull requests as their forges say them now: the newest from its own branch (where its project has a
+   * repository on a forge an account of yours is on), then those you linked. A merged one is as it stays. Kept where it
+   * changed, so the live stream is told no more than that.
+   */
+  async refresh(chat: ConversationSummary): Promise<ChatPull[]> {
+    const at = this.now();
+    const had = chat.pulls ?? [];
+    const accounts = this.deps.accounts();
+    let branch = had.find((p) => p.source === "branch") ?? null;
+    const identity = chat.worktree && chat.project ? (this.deps.projects().find((p) => p.id === chat.project)?.identity ?? null) : null;
+    const account = identity?.owner ? accounts.find((a) => a.host === identity.host) : undefined;
+    if (chat.worktree && identity?.owner && account && branch?.state !== "merged") {
+      const found = await pullOf(this.deps.fetch, account.kind, account.url, await this.deps.token(account), identity, chat.worktree.branch, branch?.number ?? null);
+      branch = found ? kept(found, "branch", at) : null;
+    }
+    const linked: ChatPull[] = [];
+    for (const one of had.filter((p) => p.source === "linked")) {
+      const page = one.state === "merged" ? null : pullPage(one.url, accounts);
+      // (Merged, or its account taken away since: kept as it was last said.)
+      if (!page || "why" in page) {
+        linked.push(one);
+        continue;
+      }
+      const now = await pullAt(this.deps.fetch, page.account.kind, page.account.url, await this.deps.token(page.account), page, page.number);
+      linked.push(now ? kept(now, "linked", at) : one);
+    }
+    const pulls = [...(branch ? [branch] : []), ...linked.filter((p) => p.url !== branch?.url)];
+    if (!same(had, pulls)) this.deps.chats.setPulls(chat.id, pulls);
+    return pulls;
+  }
+
+  /** Link one to a chat by its page: read on its forge first, so it's a pull request your account there can see. */
+  async link(chat: ConversationSummary, url: string): Promise<ChatPull[]> {
+    const page = pullPage(url, this.deps.accounts());
+    if ("why" in page) throw new PullRefusal(400, page.why);
+    const had = chat.pulls ?? [];
+    const others = had.filter((p) => !(p.source === "linked" && p.url === page.url));
+    if (others.filter((p) => p.source === "linked").length >= CHAT_LINKED_PULLS_MAX) throw new PullRefusal(409, `a chat links at most ${CHAT_LINKED_PULLS_MAX} pull requests: unlink one first`);
+    const found = await pullAt(this.deps.fetch, page.account.kind, page.account.url, await this.deps.token(page.account), page, page.number);
+    if (!found) throw new PullRefusal(404, `${FORGE_NAMES[page.account.kind]} has no pull request #${page.number} in ${page.owner}/${page.name} that your account ${page.account.login} can see`);
+    const branch = others.filter((p) => p.source === "branch");
+    const pulls = [...branch, ...(branch.some((p) => p.url === found.url) ? [] : [kept(found, "linked", this.now())]), ...others.filter((p) => p.source === "linked")];
+    if (!same(had, pulls)) this.deps.chats.setPulls(chat.id, pulls);
+    return pulls;
+  }
+
+  /** Unlink one you linked. One found from its own branch goes when its branch has none, not by your word. */
+  unlink(chat: ConversationSummary, url: string): ChatPull[] {
+    const had = chat.pulls ?? [];
+    const page = pullPage(url, this.deps.accounts());
+    const address = "why" in page ? url.trim() : page.url;
+    const one = had.find((p) => p.url === address);
+    if (!one) throw new PullRefusal(404, "no pull request at that page is linked to this chat");
+    if (one.source === "branch") throw new PullRefusal(409, "that one is found from the chat's own branch: it goes when its branch has none");
+    const pulls = had.filter((p) => p !== one);
+    this.deps.chats.setPulls(chat.id, pulls);
+    return pulls;
+  }
+
+  /** The chats read again this round: those with a branch of their own or a link, active lately or with one still open. */
+  due(): ConversationSummary[] {
+    const at = this.now();
+    return this.deps.chats
+      .list()
+      .filter((c) => c.worktree || c.pulls?.length)
+      .filter((c) => at - c.updatedAt < ACTIVE_MS || c.pulls?.some((p) => p.state === "open"))
+      // (Every one merged, its branch's too: nothing more to read.)
+      .filter((c) => !(c.pulls?.length && c.pulls.every((p) => p.state === "merged") && (!c.worktree || c.pulls.some((p) => p.source === "branch"))))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, PER_ROUND);
+  }
+
+  /** One round: each due chat read again; one that can't be is kept as it was, and said once, not every round. */
+  async round(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      const failed: string[] = [];
+      for (const chat of this.due()) {
+        try {
+          await this.refresh(chat);
+        } catch (error) {
+          failed.push((error as Error).message);
+        }
+      }
+      const said = failed.length ? `chat pull requests: ${failed.length} not read this round (${failed[0]})` : "";
+      if (said && said !== this.lastFailure) this.deps.log(said);
+      this.lastFailure = said;
+    } finally {
+      this.running = false;
+    }
+  }
+
+  start(everyMs = PULL_WATCH_MS): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => void this.round(), everyMs);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+}

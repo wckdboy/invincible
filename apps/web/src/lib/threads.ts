@@ -1,6 +1,7 @@
 import type { ConversationSummary, ProjectView, TeamChangedFile, TeamTask } from "@invincible/core";
 import type { ChatState } from "@invincible/core/turns";
 import type { AgentState } from "./agent-state.ts";
+import { mainPull } from "./chats.ts";
 import type { Verdict } from "./steps.ts";
 import { projectKey, type Work, type WorkTask } from "./work.ts";
 
@@ -26,6 +27,8 @@ export interface Thread {
   at: number;
   /** A chat's own worktree's branch, where its project gives it one (null: none, or a task's). */
   branch: string | null;
+  /** The pull request a chat's chip says, as its forge last said it (null: none known, or a task's). */
+  pull: { number: number; state: "open" | "closed" | "merged" } | null;
 }
 
 export interface ThreadProject {
@@ -54,7 +57,7 @@ export function chatState(chat: Pick<ConversationSummary, "state" | "unread">): 
   return state === "resting" && chat.unread ? "unread" : state;
 }
 
-const taskThread = (task: WorkTask): Thread => ({ kind: "task", id: task.id, title: task.title, href: `#/task/${encodeURIComponent(task.id)}`, state: task.state, agent: task.agent, at: task.at, branch: null });
+const taskThread = (task: WorkTask): Thread => ({ kind: "task", id: task.id, title: task.title, href: `#/task/${encodeURIComponent(task.id)}`, state: task.state, agent: task.agent, at: task.at, branch: null, pull: null });
 
 const chatThread = (chat: ConversationSummary): Thread => ({
   kind: "chat",
@@ -65,6 +68,7 @@ const chatThread = (chat: ConversationSummary): Thread => ({
   agent: null,
   at: chat.updatedAt,
   branch: chat.worktree?.branch ?? null,
+  pull: ((p) => (p ? { number: p.number, state: p.state } : null))(mainPull(chat.pulls)),
 });
 
 /**

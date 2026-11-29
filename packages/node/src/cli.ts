@@ -19,7 +19,7 @@ import { runMcpServer } from "./mcp.ts";
 import { runAcpAgent } from "./acp-agent.ts";
 import { archiveCommand } from "./archive-cli.ts";
 import { keyAddCommand, keyElsewhereLine } from "./key-cli.ts";
-import { accountCommand, environmentsCommand, projectSetInput, projectsCommand } from "./project-cli.ts";
+import { accountCommand, chatBranchLines, chatBranchWords, chatLinkCommand, environmentsCommand, projectSetInput, projectsCommand } from "./project-cli.ts";
 import { skillsCommand } from "./skills-cli.ts";
 import { ruleCommand } from "./rule-cli.ts";
 import { qampCommand } from "./qamp-cli.ts";
@@ -238,6 +238,8 @@ Keys & models (keys are typed into a hidden prompt — never into chat, never on
                                   they're held until you resume
   runs [--all]                  the runs in hand on this node: plan, the step it's on, each gate's last result
   chats [--project id] | chat <id> | chat rm <id>
+  chat link|unlink <id> <url>   a pull request linked to a chat by its page (read through your account on its forge),
+                                  or unlinked; those from a chat's own branch are found on their own, every 3 minutes
   skills [--all] | skills show <id> | skills approve <id> [-y]
                                   its skills: how it did work that passed review, kept as notes it's given again
                                   (data, never run). One that read the outside world waits for your approval
@@ -1494,7 +1496,7 @@ Next:
         // Where each stands, at a glance: working, needs you, queued, stopped, failed (nothing to say when it's done); and
         // whether an answer in it is new to you (read it with invincible chat <id>, or on any device).
         const state = chatStateWords(c);
-        console.log(`${c.pinned ? "★ " : "  "}${c.title}  ${c.unread ? `${bold("new")}  ` : ""}${state ? `${bold(state)}  ` : ""}${dim(`${c.id} · ${c.count} messages · ${new Date(c.updatedAt).toLocaleString()}${c.project ? ` · ${c.project}` : ""}`)}`);
+        console.log(`${c.pinned ? "★ " : "  "}${c.title}  ${c.unread ? `${bold("new")}  ` : ""}${state ? `${bold(state)}  ` : ""}${dim(`${c.id} · ${c.count} messages · ${new Date(c.updatedAt).toLocaleString()}${c.project ? ` · ${c.project}` : ""}${chatBranchWords(c)}`)}`);
       }
       return;
     }
@@ -1508,9 +1510,12 @@ Next:
         console.log(deleted ? "Deleted." : "No such chat.");
         return;
       }
-      if (!sub) fail("usage: invincible chat <id> | invincible chat rm <id>   (invincible chats lists them)");
+      if (sub === "link" || sub === "unlink") return chatLinkCommand(admin, sub, rest);
+      if (!sub) fail("usage: invincible chat <id> | invincible chat rm <id> | invincible chat link|unlink <id> <url>   (invincible chats lists them)");
       const { conversation } = await admin.call<{ conversation: ConversationView }>("conversation", { id: sub });
-      console.log(`${bold(conversation.title)}  ${dim(`${conversation.id}${conversation.project ? ` · project ${conversation.project}` : ""}`)}\n`);
+      // Its own branch, where its project gives it a worktree, and its pull requests, as their forges last said them.
+      const branch = chatBranchLines(conversation);
+      console.log(`${bold(conversation.title)}  ${dim(`${conversation.id}${conversation.project ? ` · project ${conversation.project}` : ""}`)}\n${branch.length ? `${dim(branch.join("\n"))}\n` : ""}`);
       const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
       for (const m of conversation.messages) {
         // A look of its come back is its own note, as every app shows it: never your words.

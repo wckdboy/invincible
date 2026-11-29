@@ -4,7 +4,7 @@ import type { QueuedMessage, QueueHold, TurnView } from "@invincible/core/turns"
 import { type Api, ApiError, isAbort } from "../api.ts";
 import { errorMessage, type Live, type View } from "../context.ts";
 import { isWaiting } from "../live.ts";
-import { type ChatAction, chatActions, CHATS_MENU, filterConversations, groupConversations, mostRecent, titleRepeats } from "../lib/chats.ts";
+import { type ChatAction, chatActions, CHATS_MENU, filterConversations, groupConversations, mainPull, mostRecent, titleRepeats } from "../lib/chats.ts";
 import { primaryNow, type NowInput } from "../lib/now.ts";
 import { runInHand } from "../lib/runs.ts";
 import { primaryNeeds } from "../lib/roster.ts";
@@ -32,6 +32,7 @@ import { signal } from "../ui/signal.ts";
 import { toast } from "../ui/toast.ts";
 import { attachedView, attachTray, type Waiting } from "./attach-tray.ts";
 import { openAside } from "./chat-aside.ts";
+import { openChatPulls } from "./chat-pulls.ts";
 import { openComputer } from "./computer.ts";
 import { openWaiting } from "./needs.ts";
 import { underway } from "./underway.ts";
@@ -72,7 +73,7 @@ const DEFAULT_ROLES: Record<string, RoleSpec> = {
   swift: { models: [], configured: false, description: "cheap and fast: routing, classification, summaries" },
 };
 const ROLE_ICON: Record<string, IconName> = { planner: "compass", engineer: "code", reviewer: "review", swift: "zap", decider: "sparkle" };
-const ACTION_ICON: Record<ChatAction["value"], IconName> = { aside: "chat", rename: "edit", pin: "pin", delete: "trash" };
+const ACTION_ICON: Record<ChatAction["value"], IconName> = { aside: "chat", rename: "edit", pin: "pin", pulls: "review", delete: "trash" };
 const roleTitle = (name: string): string => name[0]!.toUpperCase() + name.slice(1);
 /** A model as people say it: "claude-opus-5-5" for anthropic/claude-opus-5-5, "ollama" for ollama/*. */
 const modelName = (ref: string | undefined): string => {
@@ -181,6 +182,8 @@ interface Current {
   pinned: boolean;
   /** Its own worktree, where its project gives each chat one (absent: none known yet). */
   worktree?: ConversationSummary["worktree"];
+  /** Its pull requests, as their forges last said them (absent: none known). */
+  pulls?: ConversationSummary["pulls"];
 }
 let current: Current | null = null;
 /** Not kept anywhere: gone when you start another chat or close the tab. */
@@ -207,7 +210,7 @@ function refreshKept(api: Api): Promise<void> {
     try {
       kept = (await api.get<{ conversations: ConversationSummary[] }>("/api/conversations")).conversations;
       const mine = current && kept.find((c) => c.id === current!.id);
-      if (mine) current = { id: mine.id, title: mine.title, project: mine.project, pinned: mine.pinned, worktree: mine.worktree ?? null };
+      if (mine) current = { id: mine.id, title: mine.title, project: mine.project, pinned: mine.pinned, worktree: mine.worktree ?? null, pulls: mine.pulls ?? [] };
       for (const fn of keptChanged) fn();
     } catch {
       // A node without chat history yet (or out of reach): chats still work; no recent ones to show.
@@ -287,7 +290,7 @@ function handle(w: Watching, event: ChatStreamEvent): void {
       stopChat();
     }
   } else if (event.type === "conversation") {
-    current = { id: event.id, title: event.title, project: event.project, pinned: current?.pinned ?? false, worktree: current?.id === event.id ? current.worktree : null };
+    current = { id: event.id, title: event.title, project: event.project, pinned: current?.pinned ?? false, worktree: current?.id === event.id ? current.worktree : null, pulls: current?.id === event.id ? current.pulls : [] };
     startIn = null;
     rememberOpenChat(event.id);
     for (const fn of keptChanged) fn();
@@ -458,7 +461,8 @@ export async function openConversation(api: Api, id: string): Promise<void> {
   thread.turns = keptMessages(conversation).map((m) => turnOf(m, conversation.role, thread.nextId++));
   thread.target = null;
   thread.base = null;
-  current = { id: conversation.id, title: conversation.title, project: conversation.project, pinned: conversation.pinned, worktree: (conversation as { worktree?: ConversationSummary["worktree"] }).worktree ?? null };
+  const said = conversation as { worktree?: ConversationSummary["worktree"]; pulls?: ConversationSummary["pulls"] };
+  current = { id: conversation.id, title: conversation.title, project: conversation.project, pinned: conversation.pinned, worktree: said.worktree ?? null, pulls: said.pulls ?? [] };
   temporary = false;
   startIn = null;
   rememberOpenChat(conversation.id);
@@ -1446,6 +1450,17 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     });
   }
 
+  // Its pull requests: the one from its own branch, and those you link by their page (views/chat-pulls.ts).
+  function openPulls(): void {
+    if (!current) return;
+    const id = current.id;
+    openChatPulls(ctx.api, { id, pulls: current.pulls ?? [] }, (pulls) => {
+      if (current?.id !== id) return;
+      current = { ...current, pulls };
+      renderSub();
+    });
+  }
+
   async function deleteCurrent(): Promise<void> {
     if (!current) return;
     const ok = await confirmAction({
@@ -1534,6 +1549,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
         if (option.value === "aside") openChatAside(ctx.api);
         else if (option.value === "rename") rename();
         else if (option.value === "pin") void changeKept({ pinned: !current?.pinned });
+        else if (option.value === "pulls") openPulls();
         else void deleteCurrent();
         return;
       }
@@ -1558,6 +1574,12 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     },
   });
 
+  function pullChip(pull: ReturnType<typeof mainPull>, more: number): HTMLElement | null {
+    if (!pull) return null;
+    const words = `#${pull.number} · ${pull.state}${more > 0 ? ` · +${more}` : ""}`;
+    return h("a", { class: `chip pull-chip pull-${pull.state}`, href: pull.url, target: "_blank", rel: "noopener noreferrer", title: pull.title, "aria-label": `Its pull request, #${pull.number}, ${pull.state}${pull.title ? `: ${pull.title}` : ""}${more > 0 ? `, and ${more} more` : ""}` }, icon("review", { size: 12 }), words);
+  }
+
   function renderSub(): void {
     options.refresh();
     if (current) {
@@ -1571,12 +1593,15 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
           ? h("span", { class: "chat-sub-kept", "aria-hidden": "true" }, current.pinned ? icon("pin", { size: 13, class: "subtle" }) : null)
           : h("button", { class: "chat-title", type: "button", title: "Rename", onclick: () => rename() }, current.pinned ? icon("pin", { size: 13, class: "subtle", label: "Pinned" }) : null, h("span", { class: "ellipsis" }, current.title)),
         current.project
-          ? h("a", { class: "chip", href: "#/projects", onclick: (e: Event) => { e.preventDefault(); ctx.navigate("projects", { project: current!.project! }); } }, icon("folder", { size: 12 }), projectName(current.project))
+          ? h("a", { class: "chip", href: "#/projects", onclick: (e: Event) => { e.preventDefault(); ctx.navigate("projects", { project: current!.project! }); } }, icon("folder", { size: 12 }), h("span", { class: "ellipsis" }, projectName(current.project)))
           : null,
         // Its own worktree, where its project gives each chat one: its branch, and where it is (the lead's answer 7).
         current.worktree
-          ? h("span", { class: "chip mono", title: `Its own worktree, on your agent's computer: ${current.worktree.path}${current.worktree.base ? `, begun from ${current.worktree.base}` : ""}` }, icon("code", { size: 12 }), current.worktree.branch)
+          ? h("span", { class: "chip mono chat-branch", title: `Its own worktree, on your agent's computer: ${current.worktree.path}${current.worktree.base ? `, begun from ${current.worktree.base}` : ""}` }, icon("code", { size: 12 }), h("span", { class: "ellipsis" }, current.worktree.branch))
           : null,
+        // Its pull request, as its forge last said it (its first open one, else its first): its number and how it
+        // stands, opening its page on the forge; how many more, where it has more (all of them in ⋯, Pull requests).
+        pullChip(mainPull(current.pulls), (current.pulls?.length ?? 0) - 1),
       );
     } else if (temporary) {
       replace(subHead, badge("temporary", "warn", "eye"), h("span", { class: "small muted" }, "Not kept: gone when you start another chat or close the app."));

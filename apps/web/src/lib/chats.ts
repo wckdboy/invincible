@@ -67,7 +67,7 @@ export const CHATS_MENU = [
 ] as const;
 
 export interface ChatAction {
-  value: "aside" | "rename" | "pin" | "delete";
+  value: "aside" | "rename" | "pin" | "pulls" | "delete";
   label: string;
   meta?: string;
 }
@@ -83,10 +83,18 @@ export function chatActions(chat: { kept: boolean; pinned: boolean; aside: boole
       ? [
           { value: "rename" as const, label: "Rename…" },
           { value: "pin" as const, label: chat.pinned ? "Unpin" : "Pin to the top of your chats" },
+          { value: "pulls" as const, label: "Pull requests…", meta: "Its own branch's, and those you link" },
           { value: "delete" as const, label: "Delete…", meta: `For good, on ${chat.node}` },
         ]
       : []),
   ];
+}
+
+type ChatPull = NonNullable<ConversationSummary["pulls"]>[number];
+
+/** The pull request a chat's chip says: its first open one (its branch's before those you linked), else its first. */
+export function mainPull(pulls: readonly ChatPull[] | null | undefined): ChatPull | null {
+  return pulls?.find((p) => p.state === "open") ?? pulls?.[0] ?? null;
 }
 
 export interface KeptStep {

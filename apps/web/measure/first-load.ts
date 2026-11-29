@@ -1006,8 +1006,11 @@ try {
     projectChat = /"(cv_[A-Za-z0-9_-]{22})"/.exec(await sent.text())?.[1] ?? null;
     await until("the project's chat to be answered", async () => (await admin("turns")).turns.length === 0);
     // (Its worktree, as a turn of its makes one on your agent's computer, where the node keeps a chat's.)
-    const chats = started.chats as unknown as { setWorktree?: (id: string, worktree: unknown) => void };
+    const chats = started.chats as unknown as { setWorktree?: (id: string, worktree: unknown) => void; setPulls?: (id: string, pulls: unknown[]) => void };
     if (projectChat && chats.setWorktree) chats.setWorktree(projectChat, { environment: `vm:${started.identity.id}:0123456789`, path: "/work/worktrees/invincible/k3j9x2mq7wte", branch: "invincible/k3j9x2mq7wte", base: "origin/main", at: Date.now() });
+    // (Its pull request, found from its branch, as its forge last said it: kept beside it. This node holds no account's
+    // token, so it reads no forge.)
+    if (projectChat && chats.setPulls) chats.setPulls(projectChat, [{ number: 12, state: "open", url: "https://sovware.io/wckdboy/invincible/pulls/12", title: "Make sync quicker under load", source: "branch", at: Date.now() }]);
   }
   await admin("runProgress", { run: "measure-1", goal: "Make sync resume after a dropped connection", state: "working", plan: "1. Reproduce the drop.\n2. Resume from the last acknowledged entry.\n3. Run the gate.", step: 3, maxSteps: 30, doing: "bun test packages/link", revisions: 0, gates: [{ command: "bun test packages/link", by: "owner", exitCode: null }] });
   await admin("requestSecret", { name: "github-token", purpose: "To open the pull request for the sync fix." });

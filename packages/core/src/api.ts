@@ -17,7 +17,7 @@ import type { Usage } from "./spend.ts";
 import { PricedModel, PriceSchema, SpendLines, type EvalSpent, UsageBudgetInput } from "./usage.ts";
 import { COMPUTER_START, type ComputeUsage, EffortAsk, EffortLevel } from "./compute.ts";
 import { DecisionRequest } from "./decisions.ts";
-import { CancelLookInput, ConversationId, LookLaterInput, ProjectBranchInput, ProjectCheckoutInput, ProjectCommitInput, ProjectGitInput, ProjectId, ProjectInput } from "./chats.ts";
+import { CancelLookInput, ChatPullRequestsInput, ConversationId, LookLaterInput, ProjectBranchInput, ProjectCheckoutInput, ProjectCommitInput, ProjectGitInput, ProjectId, ProjectInput } from "./chats.ts";
 import { AccountAppInput, AccountId, AccountRepositoriesInput, AccountSignInInput, AccountSignInStateInput, AddAccountInput } from "./forges.ts";
 import { AgentId, AgentInput, TeamBacklogInput, TeamMergeInput, TeamOwnDailyInput, TeamPrimaryAgainInput, TeamPrimaryControlInput, TeamChangesInput, TeamCiInput, TeamFirstInput, TeamEngramInput, TeamShipInput, TeamFileInput, TeamFilesInput, TeamRecruitInput, TeamRemoveInput, TeamRoomId, TeamRoomInput, TeamPostInput, TeamSayInput, TeamSeenInput, TeamTaskId, TeamTaskInput, TeamGiveInput, TeamControlInput, TeamOutcomeControlInput, TeamOutcomeInput, TeamSteerInput, TeamWorkspaceRun, AgentModels } from "./team.ts";
 import { RunGates, RunProgressInput } from "./runs.ts";
@@ -862,6 +862,11 @@ export const routes = {
   deleteConversation: { method: "POST", path: "/api/conversations/delete", scope: "chat", input: z.strictObject({ id: ConversationId }) },
   /** You have read it, on whichever device: its answers so far are no longer new, as email's read (`unread`). */
   seeConversation: { method: "POST", path: "/api/conversations/seen", scope: "chat", input: z.strictObject({ id: ConversationId }) },
+  /**
+   * Link a pull request to a chat by its page, or unlink one (chats.ts ChatPull): read on its forge with your account's
+   * token there, so yours alone. Those found from a chat's own branch need nothing: the node reads them every 3 minutes.
+   */
+  chatPullRequests: { method: "POST", path: "/api/conversations/pull-requests", scope: "chat", input: ChatPullRequestsInput },
   /*
    * Turns the node owns (turns.ts): a chat turn of yours (the chat route, with its tools) runs on the node to
    * its end whether or not anyone is listening. Yours alone, like your chats: never an agent's. A temporary chat's

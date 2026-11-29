@@ -122,7 +122,7 @@ export interface Bytes {
  * The POSTs that change nothing: they leave what the places showed as it was (and keep their own answers), where any
  * other POST forgets it all. Every route whose scope is a reading one, and these few that read under another scope:
  * the doctor (it changes nothing), watching a turn, opening a kept chat, listing sandboxes, a task's trail and its steps,
- * a room, and watching an agent's desktop.
+ * a room, watching an agent's desktop, an account's repositories, and its sign-in's state.
  * api.test.ts holds the list to the routes. Kept here, not read from the routes, so the app's bundle carries no schema.
  */
 export const READS_UNDER_OTHER_SCOPES = ["/api/doctor", "/api/turns/attach", "/api/conversations/get", "/api/sandboxes/list", "/api/team/trail", "/api/team/steps", "/api/team/room", "/api/team/desktop/stream", "/api/accounts/repositories", "/api/accounts/sign-in/state"] as const;

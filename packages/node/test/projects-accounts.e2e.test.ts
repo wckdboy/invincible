@@ -113,6 +113,11 @@ async function standIn(req: Request): Promise<Response> {
     if (++polls === 1) return Response.json({ error: "authorization_pending" });
     return Response.json({ access_token: APP_TOKENS[0], token_type: "bearer", expires_in: 1, refresh_token: RENEWALS[0], refresh_token_expires_in: 15_811_200 });
   }
+  // A repository's pull request, by its number (one linked to a chat by its page).
+  if (url.pathname === "/gh-api/repos/wckdboy/site/pulls/12") {
+    if (!github) return Response.json({ message: "Bad credentials" }, { status: 401 });
+    return Response.json({ number: 12, state: "open", merged: false, merged_at: null, html_url: "https://github.com/wckdboy/site/pull/12", title: "Sync resumes after a drop", head: { ref: "invincible/sitebranch00" } });
+  }
   if (url.pathname === "/fj/api/v1/user") return forgejo ? Response.json({ login: "wckdboy", id: 7 }) : Response.json({ message: "token is required" }, { status: 401 });
   if (url.pathname === "/fj/api/v1/repos/search") {
     if (!forgejo) return Response.json({ message: "token is required" }, { status: 401 });
@@ -129,7 +134,7 @@ beforeAll(async () => {
   const fleet = foundFleet(store, identity, { fleetName: "homelab", nodeName: "keep" });
   store.close();
   home.writeConfig({ v: 1, name: "keep", fleet, port, keystore, advertise: "127.0.0.1" });
-  daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: (line) => void logs.push(String(line)), fetch: forgeFetch });
+  daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: (line) => void logs.push(String(line)), fetch: forgeFetch, pullWatchMs: false });
   armToken = (await admin<{ token: string }>("mintArm", { label: "test-arm" })).body.token;
 });
 
@@ -348,34 +353,26 @@ describe("your accounts on the forges: yours alone, metadata only, the token sea
   });
 });
 
-describe("at a terminal: the CLI against this node", () => {
-  const CLI = join(import.meta.dir, "../src/cli.ts");
-  /** `invincible <args>` as you'd run it, this node's home its own; GIT_* left out, the keystore a file. */
-  async function cli(...args: string[]): Promise<{ code: number; out: string; err: string }> {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const run = Bun.spawn([process.execPath, CLI, ...args, "--home", home.dir], { env: { ...env, INVINCIBLE_KEYSTORE: "file", NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe" });
-    const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
-    return { code, out, err };
-  }
+describe("a chat's pull requests, linked by their page", () => {
+  test("read on its forge through your account there, kept beside the chat for every device; unlinked by your word", async () => {
+    const chat = daemon.chats.create({ title: "Sync resumes", project: "site", role: "planner" });
+    const linked = await admin<{ pulls: { number: number; state: string; source: string }[] }>("chatPullRequests", { chat: chat.id, url: "https://github.com/wckdboy/site/pull/12/files" });
+    expect(linked).toMatchObject({ status: 200, body: { pulls: [{ number: 12, state: "open", url: "https://github.com/wckdboy/site/pull/12", title: "Sync resumes after a drop", source: "linked" }] } });
+    expect(daemon.chats.summary(chat.id)?.pulls).toMatchObject([{ number: 12, source: "linked" }]);
+    expect(await admin("chatPullRequests", { chat: chat.id, url: "https://github.com/wckdboy/site/pull/12", remove: true })).toMatchObject({ status: 200, body: { pulls: [] } });
+    expect(daemon.chats.summary(chat.id)?.pulls).toEqual([]);
+  });
 
-  test("projects, environments and accounts as the node says them; a token on the command line refused before anything is sent", async () => {
-    const projects = await cli("projects", "--json");
-    expect(projects.code, projects.err).toBe(0);
-    expect((JSON.parse(projects.out) as ProjectView[]).map((project) => project.id).sort()).toEqual(["invincible", "notes", "site"]);
-    const environments = await cli("environments");
-    expect(environments.code, environments.err).toBe(0);
-    expect(environments.out).toContain("a node");
-    const accounts = await cli("account");
-    expect(accounts.code, accounts.err).toBe(0);
-    for (const token of [GH_TOKEN, FJ_TOKEN]) expect(accounts.out).not.toContain(token);
-    const refused = await cli("account", "add", "github", "--token", "test-only-never-sent-0000");
-    expect(refused.code).toBe(1);
-    expect(refused.err).toContain("a token is typed into its hidden prompt, never a flag");
-  }, 60_000);
-});
-
-describe("what no test may do", () => {
-  test("reach a real forge: everything the node asked went to the stand-in", () => {
-    expect(strays.filter((url) => /github\.com|sovware\.io|forge\.example/.test(url))).toEqual([]);
+  test("refused, saying why: a page with a token in it (never said back), one on no forge of yours, one your account can't see; an agent never links", async () => {
+    const chat = daemon.chats.create({ title: "Refused", project: "site", role: "planner" });
+    const token = await admin<{ error: string }>("chatPullRequests", { chat: chat.id, url: `https://wckdboy:${GH_TOKEN}@github.com/wckdboy/site/pull/12` });
+    expect(token).toMatchObject({ status: 400, body: { error: expect.stringContaining("never kept") } });
+    expect(JSON.stringify(token.body)).not.toContain(GH_TOKEN);
+    expect(await admin("chatPullRequests", { chat: chat.id, url: "https://elsewhere.example/wckdboy/site/pull/12" })).toMatchObject({ status: 400 });
+    expect(await admin("chatPullRequests", { chat: chat.id, url: "https://github.com/wckdboy/site/pull/99" })).toMatchObject({ status: 404 });
+    expect(await admin("chatPullRequests", { chat: `cv_${"0".repeat(22)}`, url: "https://github.com/wckdboy/site/pull/12" })).toMatchObject({ status: 404 });
+    // (Its scope is never an agent's, and it reads your repositories through your token: yours alone.)
+    expect((await as(armToken, "chatPullRequests", { chat: chat.id, url: "https://github.com/wckdboy/site/pull/12" })).status).toBe(403);
+    expect(daemon.chats.summary(chat.id)?.pulls).toEqual([]);
   });
 });

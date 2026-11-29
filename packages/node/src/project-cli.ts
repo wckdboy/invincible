@@ -1,4 +1,4 @@
-import type { AccountSignInView, AccountsView, EnvironmentView, ForgeRepositoryView, ProjectInput, ProjectView, RouteName } from "@invincible/core";
+import { type AccountSignInView, type AccountsView, type ChatPull, type ConversationSummary, type EnvironmentView, type ForgeRepositoryView, mainPull, type ProjectInput, type ProjectView, type RouteName } from "@invincible/core";
 
 /*
  * Projects as T3 Code structures them, your forge accounts and where checkouts live, at a terminal (the projects page of
@@ -166,4 +166,32 @@ export async function environmentsCommand(api: Api, flags: Flags): Promise<void>
     const said = e.kind === "node" ? `a node${system ? ` · ${system}` : ""}${e.here ? " · this one" : ""}` : `a VM on ${names.get(e.node) ?? e.node.slice(0, 12)}`;
     console.log(`  ${bold(e.label)}  ${dim(said)}`);
   }
+}
+
+type ChatBranch = Pick<ConversationSummary, "worktree" | "pulls">;
+
+const pullLine = (p: ChatPull): string => `Its pull request #${p.number}, ${p.state} (${p.source === "branch" ? "from its branch" : "linked"}): ${p.title}  ${p.url}`;
+
+/** A chat's own branch, where its project gives it a worktree, and its pull requests: as `invincible chat` says them. */
+export function chatBranchLines(chat: ChatBranch): string[] {
+  return [...(chat.worktree ? [`On its own branch, ${chat.worktree.branch}, in ${chat.worktree.path} on your agent's computer${chat.worktree.base ? ` (begun from ${chat.worktree.base})` : ""}`] : []), ...(chat.pulls ?? []).map(pullLine)];
+}
+
+/** The same in a few words, as `invincible chats` lists them: its branch, and the pull request its chip says. */
+export function chatBranchWords(chat: ChatBranch): string {
+  const main = mainPull(chat.pulls);
+  return `${chat.worktree ? ` · ${chat.worktree.branch}` : ""}${main ? ` · PR #${main.number} ${main.state}` : ""}`;
+}
+
+/**
+ * `invincible chat link <id> <url>` and `chat unlink <id> <url>`: a pull request linked to a chat by its page, as your
+ * browser shows it (read on its forge through your account there first), or one you linked unlinked. Those found from
+ * a chat's own branch need nothing: the node reads them every 3 minutes.
+ */
+export async function chatLinkCommand(api: Api, sub: "link" | "unlink", rest: string[]): Promise<void> {
+  const [chat, url] = rest;
+  if (!chat || !url) usage(`usage: invincible chat ${sub} <chat id> <its page, e.g. https://github.com/you/project/pull/12>`);
+  const { pulls } = await api.call<{ pulls: ChatPull[] }>("chatPullRequests", { chat, url, ...(sub === "unlink" ? { remove: true } : {}) });
+  console.log(sub === "link" ? "Linked." : "Unlinked.");
+  for (const line of pulls.map(pullLine)) console.log(`  ${dim(line)}`);
 }

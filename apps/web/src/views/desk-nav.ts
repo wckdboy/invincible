@@ -66,10 +66,10 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   const head = h("div", { class: "side-head" }, brand, fresh, search, fold);
 
   // ---- one row: a thread, an agent, your agent ----
-  const rowOf = (opts: { key: string; href: string; run?: () => void; face: HTMLElement | SVGElement; title: string; chip?: string; meta?: string; state: AgentState; label: string; depth?: number }): HTMLElement => {
+  const rowOf = (opts: { key: string; href: string; run?: () => void; face: HTMLElement | SVGElement; title: string; chip?: string; chipTone?: string; meta?: string; state: AgentState; label: string; depth?: number }): HTMLElement => {
     const attrs = { class: "desk-row", "data-key": opts.key, "data-state": opts.state, "data-depth": opts.depth ? String(opts.depth) : null, title: opts.label, "aria-label": opts.label };
     // (A chat's own branch, where its project gives it a worktree: after its title, as T3 Code's rows show a thread's.)
-    const parts = [h("span", { class: "desk-face" }, opts.face), h("span", { class: "desk-title" }, opts.title), opts.chip ? h("span", { class: "desk-chip mono" }, opts.chip) : null, opts.meta ? h("span", { class: "desk-meta tnum" }, opts.meta) : null];
+    const parts = [h("span", { class: "desk-face" }, opts.face), h("span", { class: "desk-title" }, opts.title), opts.chip ? h("span", { class: `desk-chip mono${opts.chipTone ? ` ${opts.chipTone}` : ""}` }, opts.chip) : null, opts.meta ? h("span", { class: "desk-meta tnum" }, opts.meta) : null];
     return opts.run ? h("button", { ...attrs, type: "button", onclick: () => opts.run?.() }, ...parts) : h("a", { ...attrs, href: opts.href }, ...parts);
   };
   const threadRow = (thread: Thread, now: number, depth = 1): HTMLElement => {
@@ -77,9 +77,11 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
       ? agentMark({ id: thread.agent.id, profile: thread.agent.avatar as never, size: 16, state: markStateOfAgent(thread.state) })
       : guardianMark({ size: 14, state: glassState(markStateOfAgent(thread.state)) });
     const who = thread.agent ? thread.agent.name : "Your agent";
-    // (Its branch's own part, after invincible/, its first six: enough to tell two apart, short enough for a row; whole in its label.)
-    const chip = thread.branch ? thread.branch.replace(/^invincible\//, "").slice(0, 6) : undefined;
-    return rowOf({ key: `${thread.kind}:${thread.id}`, href: thread.href, face, title: thread.title, ...(chip ? { chip } : {}), meta: age(thread.at, now), state: thread.state, label: `${thread.title}: ${withState(who, thread.state)}${thread.branch ? `, on ${thread.branch}` : ""}, ${age(thread.at, now)}`, depth });
+    // (Its pull request, "#12 · open", toned by how it stands, where its forge has said one (the projects page's chip);
+    // else its branch's own part, after invincible/, its first six: enough to tell two apart. Both whole in its label.)
+    const chip = thread.pull ? `#${thread.pull.number} · ${thread.pull.state}` : thread.branch ? thread.branch.replace(/^invincible\//, "").slice(0, 6) : undefined;
+    const said = `${thread.branch ? `, on ${thread.branch}` : ""}${thread.pull ? `, pull request #${thread.pull.number} ${thread.pull.state}` : ""}`;
+    return rowOf({ key: `${thread.kind}:${thread.id}`, href: thread.href, face, title: thread.title, ...(chip ? { chip } : {}), ...(thread.pull ? { chipTone: `pull-${thread.pull.state}` } : {}), meta: age(thread.at, now), state: thread.state, label: `${thread.title}: ${withState(who, thread.state)}${said}, ${age(thread.at, now)}`, depth });
   };
   const more = (key: string, hidden: number): HTMLElement =>
     h("button", { type: "button", class: "desk-more", "data-depth": "1", onclick: () => ((open[key] = "all"), keepOpen(open), draw()) }, `Show ${hidden} more`);

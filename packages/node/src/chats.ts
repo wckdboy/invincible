@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { closeSync, existsSync, openSync } from "node:fs";
-import { type AnswerStatus, AttachmentRef, type ChatMessage, chatState, type ChatWorktree, ConversationId, type ConversationSummary, LookHeld, type LookView, type QueueHold, randomId, type StoredMessage, type StoredStep } from "@invincible/core";
+import { type AnswerStatus, AttachmentRef, CHAT_LINKED_PULLS_MAX, type ChatMessage, type ChatPull, chatState, type ChatWorktree, ConversationId, type ConversationSummary, LookHeld, type LookView, type QueueHold, randomId, type StoredMessage, type StoredStep } from "@invincible/core";
 import { z } from "zod";
 
 /*
@@ -34,6 +34,8 @@ interface ConversationRow {
   seen_at: number | null;
   /** Its own worktree, as JSON (null: none). */
   worktree: string | null;
+  /** Its pull requests, as their forges last said them, as JSON (null: none). */
+  pulls: string | null;
 }
 
 interface MessageRow {
@@ -184,6 +186,28 @@ function worktreeOf(raw: string | null): ChatWorktree | null {
   }
 }
 
+/** A chat's pull requests as its row keeps them, read leniently: one that can't be read is left out. */
+function pullsOf(raw: string | null): ChatPull[] {
+  if (!raw) return [];
+  let said: unknown;
+  try {
+    said = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(said)) return [];
+  const pulls: ChatPull[] = [];
+  for (const one of said.slice(0, 1 + CHAT_LINKED_PULLS_MAX)) {
+    const p = (one ?? {}) as Partial<ChatPull>;
+    if (typeof p.number !== "number" || !Number.isSafeInteger(p.number) || p.number < 1) continue;
+    if (p.state !== "open" && p.state !== "closed" && p.state !== "merged") continue;
+    if (typeof p.url !== "string" || !p.url.startsWith("https://") || p.url.length > 500) continue;
+    if (p.source !== "branch" && p.source !== "linked") continue;
+    pulls.push({ number: p.number, state: p.state, url: p.url, title: typeof p.title === "string" ? p.title.slice(0, 300) : "", source: p.source, at: typeof p.at === "number" && Number.isSafeInteger(p.at) ? p.at : 0 });
+  }
+  return pulls;
+}
+
 const summaryOf = (r: ConversationRow): KeptSummary => ({
   id: r.id,
   title: r.title,
@@ -201,6 +225,7 @@ const summaryOf = (r: ConversationRow): KeptSummary => ({
   // An answer of its ended after you last read it: new to you, on every device, until you read it on one.
   unread: r.answered_at !== null && r.answered_at > (r.seen_at ?? 0),
   worktree: worktreeOf(r.worktree),
+  pulls: pullsOf(r.pulls),
   last: r.last,
   waits: waitsOf(r.waiting),
 });
@@ -295,6 +320,8 @@ export class ChatStore {
     if (!columns.has("queue_held")) this.db.exec("ALTER TABLE conversations ADD COLUMN queue_held TEXT");
     // A database from before a chat's own worktree (the lead's answer 7, 28 November 2026): none for any chat.
     if (!columns.has("worktree")) this.db.exec("ALTER TABLE conversations ADD COLUMN worktree TEXT");
+    // A database from before a chat's pull requests: none for any chat.
+    if (!columns.has("pulls")) this.db.exec("ALTER TABLE conversations ADD COLUMN pulls TEXT");
     if (!columns.has("waiting")) this.db.exec("ALTER TABLE conversations ADD COLUMN waiting TEXT");
     // A database from before read and unread: when its latest answer in each chat ended, and when you last read it.
     // Everything it answered before then counts as read.
@@ -510,6 +537,12 @@ export class ChatStore {
   setWaits(conversation: string, waits: Waits | null): void {
     const empty = !waits || (!waits.actions.length && !waits.secrets.length && !waits.question);
     this.db.query("UPDATE conversations SET waiting = ? WHERE id = ?").run(empty ? null : JSON.stringify(waits), conversation);
+    this.changed();
+  }
+
+  /** Its pull requests, as their forges last said them (none: none): in its summary, so the live stream is told. */
+  setPulls(id: string, pulls: readonly ChatPull[]): void {
+    this.db.query("UPDATE conversations SET pulls = ? WHERE id = ?").run(pulls.length ? JSON.stringify(pulls) : null, id);
     this.changed();
   }
 

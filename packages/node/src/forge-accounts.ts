@@ -89,6 +89,70 @@ function repositoryOf(raw: unknown): ForgeRepositoryView | null {
   return { fullName, owner: at.owner, name: at.name, private: one.private === true, defaultBranch: text(one.default_branch, 200), cloneUrl, webUrl, description: text(one.description, 1000) };
 }
 
+/** A pull request as its forge says it: its number, how it stands, its page (on the forge's own web alone), its title. */
+export interface ForgePull {
+  number: number;
+  state: "open" | "closed" | "merged";
+  url: string;
+  title: string;
+}
+
+/** One pull request as its forge says it, where its page is on the forge's own web (and its head is `branch`, given one); else null. */
+function pullFrom(raw: unknown, branch: string | null, web: string): ForgePull | null {
+  const one = (raw ?? {}) as Record<string, unknown>;
+  const head = (one.head ?? {}) as Record<string, unknown>;
+  if (branch !== null && head.ref !== branch) return null;
+  const number = typeof one.number === "number" && Number.isSafeInteger(one.number) && one.number > 0 ? one.number : null;
+  const page = text(one.html_url, 500);
+  if (!number || !page?.startsWith(`${web}/`)) return null;
+  // (GitHub's list says merged_at alone; its one pull request, and a Forgejo's, say merged too.)
+  const state = typeof one.merged_at === "string" || one.merged === true ? "merged" : one.state === "open" ? "open" : "closed";
+  return { number, state, url: page, title: text(one.title, 300) ?? "" };
+}
+
+/**
+ * The newest pull request whose head is `branch` (a chat's own) in a repository, from the repository itself or a fork of
+ * it, or null: none among its newest fifty, or none whose page is on the forge's own web (an answer that points
+ * elsewhere is no pull request of this repository's). `known`: the one said last, asked again by its number first: open
+ * or merged, it is the chat's; closed, a newer one from the same branch is looked for, else it stays.
+ */
+export async function pullOf(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string, repository: { owner: string; name: string }, branch: string, known: number | null = null): Promise<ForgePull | null> {
+  const { pulls, web, ask } = pullsOf(fetchFn, kind, url, token, repository);
+  let kept: ForgePull | null = null;
+  if (known !== null && Number.isSafeInteger(known) && known > 0) {
+    const answer = await ask(`${pulls}/${known}`);
+    if (answer.status === 200) kept = pullFrom(answer.body, branch, web);
+    if (kept && kept.state !== "closed") return kept;
+  }
+  const answer = await ask(kind === "github" ? `${pulls}?state=all&sort=created&direction=desc&per_page=50` : `${pulls}?state=all&sort=recentupdate&limit=50`);
+  if (answer.status === 404) return kept;
+  if (!Array.isArray(answer.body)) throw new ForgeError(502, `${FORGE_NAMES[kind]} answered with no list of pull requests`);
+  for (const raw of answer.body.slice(0, 50)) {
+    const one = pullFrom(raw, branch, web);
+    if (one) return one;
+  }
+  return kept;
+}
+
+/** One pull request of a repository's, by its number, as its forge says it now (null: none, or none your token sees). */
+export async function pullAt(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string, repository: { owner: string; name: string }, number: number): Promise<ForgePull | null> {
+  const { pulls, web, ask } = pullsOf(fetchFn, kind, url, token, repository);
+  const answer = await ask(`${pulls}/${number}`);
+  return answer.status === 200 ? pullFrom(answer.body, null, web) : null;
+}
+
+/** Where a repository's pull requests are on its forge's API, its web, and how they're asked (refused said as refused). */
+function pullsOf(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string, repository: { owner: string; name: string }) {
+  const pulls = `${kind === "github" ? GITHUB_API : apiOf(kind, url)}/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/pulls`;
+  const ask = async (address: string): Promise<{ status: number; body: unknown }> => {
+    const answer = await asked(fetchFn, kind, address, token);
+    if (answer.status === 401 || answer.status === 403) throw refused(kind);
+    if (answer.status !== 200 && answer.status !== 404) throw new ForgeError(502, `${FORGE_NAMES[kind]} answered ${answer.status} when asked for a pull request`);
+    return answer;
+  };
+  return { pulls, web: kind === "github" ? GITHUB_WEB : url, ask };
+}
+
 /**
  * A page of an account's repositories, those whose name holds `query`: GitHub's (yours, and those you work on or your
  * organizations hold), a Forgejo's (those its search shows your token). `more`: a next page.

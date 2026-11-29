@@ -79,6 +79,14 @@ describe("threadsOf", () => {
     expect(threads.projects[0]!.threads.map((t) => [t.id, t.branch])).toEqual([["w", "invincible/abcdefghijkl"], ["plain", null]]);
   });
 
+  test("a chat's pull request, as its forge last said it: its number and how it stands; none where none is known", () => {
+    const inv = project("inv", "Invincible", "https://sovware.io/wckdboy/invincible.git");
+    const pull = { number: 12, state: "merged" as const, url: "https://sovware.io/wckdboy/invincible/pulls/12", title: "Make sync quicker", source: "branch" as const, at: 5 };
+    const shipped = { ...chat("p", 3, "inv"), worktree: { environment: "vm:n_x:0123456789", path: "/work/worktrees/inv/abcdefghijkl", branch: "invincible/abcdefghijkl", base: null, at: 1 }, pulls: [pull] } as ConversationSummary;
+    const threads = threadsOf({ work: { projects: [], other: null }, projects: [inv], conversations: [shipped, { ...chat("none", 2, "inv"), pulls: [] } as ConversationSummary, chat("older", 1, "inv")] });
+    expect(threads.projects[0]!.threads.map((t) => [t.id, t.pull])).toEqual([["p", { number: 12, state: "merged" }], ["none", null], ["older", null]]);
+  });
+
   test("an address no remote can be, as an older app wrote it, is never a repository the desk groups by", () => {
     // (The node shows it without its secret, and among no remotes: the project is its own, its agents' work in no group of it.)
     const shown = { ...project("wiki", "Wiki", "https://…@sovware.io/wckdboy/wiki.git"), remotes: [] } as unknown as ProjectView;

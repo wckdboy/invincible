@@ -177,6 +177,7 @@ import { filesFor, UploadError, type Uploads, withAttachments } from "./uploads.
 import { CHANGES_SCRIPT, changesView, fileView, filesView, KEPT_FROM_VIEW, LIST_SCRIPT, LookError, READ_SCRIPT } from "./workspace-look.ts";
 import { actionDone, BRANCH_SCRIPT, CLONE_INTO_SCRIPT, CLONE_SCRIPT, CLONE_TIMEOUT, COMMIT_SCRIPT, GIT_SCRIPT, GIT_TIMEOUT, gitView, WORKTREE_SCRIPT, worktreeDone } from "./project-git.ts";
 import { FORGE_NAMES, ForgeError, GITHUB_WEB, repositoriesOf, tokenOrigin, whoAmI } from "./forge-accounts.ts";
+import { ChatPullWatch, PULL_WATCH_MS, PullRefusal } from "./chat-pulls.ts";
 import { type GitHubTokens, GitHubSignIns, renewGitHub } from "./forge-sign-ins.ts";
 import { GatewaySpend } from "./gateway-spend.ts";
 import { type UsageStore } from "./usage.ts";
@@ -330,6 +331,8 @@ export interface AppContext {
   oauthEndpoints?: Partial<OAuthEndpoints>;
   /** Aborted when the node stops: what would otherwise hold it up (a doctor's full check under way) ends. */
   shutdown?: AbortSignal;
+  /** How often the chats' pull requests are read again (chat-pulls.ts; false: never, for tests). Only with `shutdown`. */
+  pullWatchMs?: number | false;
 }
 
 interface Principal {
@@ -1058,6 +1061,25 @@ export function createApp(ctx: AppContext) {
     renewing.set(account.id, work);
     return work;
   }
+
+  /** The chats' pull requests (chat-pulls.ts): found from each one's own branch, and those you link, read through your accounts. */
+  const pullWatch = new ChatPullWatch({
+    chats: ctx.chats,
+    projects: () => projectsView(),
+    accounts: () => ctx.store.accounts().filter((a) => ctx.vault.has(`account:${a.id}`)),
+    token: accountToken,
+    fetch: forgeFetch,
+    log: ctx.log,
+  });
+  if (ctx.shutdown && ctx.pullWatchMs !== false) {
+    pullWatch.start(ctx.pullWatchMs ?? PULL_WATCH_MS);
+    ctx.shutdown.addEventListener("abort", () => pullWatch.stop(), { once: true });
+  }
+  /** A link refused, in the node's words; a forge's refusal as its own. */
+  const pullRefusal = (error: unknown): never => {
+    if (error instanceof PullRefusal) throw new HttpError(error.status, error.message);
+    return forgeRefusal(error);
+  };
 
   /* ---------- your private data (PRIVATE_CONNECTORS): what an agent's read of the node leaves out ---------- */
 
@@ -3820,6 +3842,13 @@ export function createApp(ctx: AppContext) {
       const account = ctx.store.accounts().find((a) => a.id === input.id);
       if (!account || !ctx.vault.has(`account:${account.id}`)) throw new HttpError(404, `no account ${input.id}`);
       return repositoriesOf(forgeFetch, account.kind, account.url, await accountToken(account), { ...(input.query ? { query: input.query } : {}), ...(input.page ? { page: input.page } : {}) }).catch(forgeRefusal);
+    },
+    chatPullRequests: async (input, p) => {
+      yoursAlone(p, "only you link a chat's pull requests: they're read through your accounts");
+      const chat = ctx.chats.summary(input.chat);
+      if (!chat) throw new HttpError(404, "no such chat on this node");
+      const pulls = await (input.remove ? Promise.resolve().then(() => pullWatch.unlink(chat, input.url)) : pullWatch.link(chat, input.url)).catch(pullRefusal);
+      return { pulls };
     },
     accountSignIn: async (_input, p) => {
       yoursAlone(p, "only you sign an account in");

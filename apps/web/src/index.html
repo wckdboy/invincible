@@ -1940,6 +1940,15 @@
       /* A title that only repeats the first message under it isn't said: its place is kept (a pin, if pinned). */
       .chat-sub-kept { display: inline-flex; min-width: 1px; }
       .chat-sub:empty { display: none; }
+      /* (Its chips give way before its line does: its branch first, its pull request never; each keeps its icon whole.) */
+      .chat-sub > .chip { flex: 0 1 auto; min-width: 0; }
+      .chat-sub > .chip svg { flex: none; }
+      .chat-sub > .chat-branch { flex-shrink: 3; }
+      .chat-sub > .pull-chip { flex: none; }
+      .desk-chip.pull-open, .desk-chip.pull-merged, .desk-chip.pull-closed { max-width: 104px; }
+      .pull-chip.pull-open svg, .desk-chip.pull-open { color: var(--ok); }
+      .pull-chip.pull-merged svg, .desk-chip.pull-merged { color: var(--accent); }
+      .pull-chip:hover { border-color: var(--border-strong); color: var(--text); }
       .chat-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font: inherit; font-weight: 600; color: var(--text); background: none; border: 0; cursor: pointer; padding: 2px 6px; margin-left: -6px; border-radius: var(--r-sm); max-width: min(100%, 520px); }
       .selector-trigger.icon-only { width: var(--control-h-sm); padding: 0; justify-content: center; flex: none; }
       .selector-trigger.icon-only .sel-current, .selector-trigger.icon-only .sel-chev { display: none; }

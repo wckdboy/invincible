@@ -124,6 +124,8 @@ export interface DaemonOptions {
   ciWatchMs?: number | false;
   /** How often what wakes its loops (mail, GitHub) is read (false: never, for tests). */
   wakeWatchMs?: number | false;
+  /** How often the chats' pull requests are read again (chat-pulls.ts; false: never, for tests). */
+  pullWatchMs?: number | false;
   /** Where Telegram's Bot API is (tests: a stand-in). */
   telegramBase?: string;
   /** Where Slack's Web API is (tests: a stand-in). */
@@ -993,6 +995,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     usage,
     ledger,
     shutdown: shutdown.signal,
+    ...(opts.pullWatchMs !== undefined ? { pullWatchMs: opts.pullWatchMs } : {}),
     ...(opts.oauthEndpoints ? { oauthEndpoints: opts.oauthEndpoints } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
   });
