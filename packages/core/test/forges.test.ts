@@ -136,6 +136,21 @@ describe("an address no remote can be: refused, said why, never said back (the l
     expect(shownAddress("ssh://git@sovware.io/wckdboy/invincible.git")).toBe("ssh://git@sovware.io/wckdboy/invincible.git");
     expect(shownAddress("https://sovware.io/wckdboy/invincible?ref=main")).toBe("https://sovware.io/wckdboy/invincible?ref=main");
   });
+
+  test("read as WHATWG reads an address: a password with an @ in it, a leading space, https:/ with one slash (F5)", () => {
+    // (The security review of 29 November 2026, F5: each slipped past, shown with its password and unseen by the doctor.)
+    const forms = [`https://wckdboy:pa@ss${TOKEN}@sovware.io/wckdboy/invincible.git`, ` https://wckdboy:${TOKEN}@sovware.io/wckdboy/invincible.git`, `\thttps://wckdboy:${TOKEN}@sovware.io/wckdboy/invincible.git`, `https:/wckdboy:${TOKEN}@sovware.io/wckdboy/invincible.git`, `HTTPS://wckdboy:${TOKEN}@sovware.io/wckdboy/invincible.git`];
+    for (const form of forms) {
+      expect([form, credentialsIn(form)]).toEqual([form, true]);
+      expect(shownAddress(form)).toBe("https://…@sovware.io/wckdboy/invincible.git");
+    }
+    // (One no URL reader reads: any @ before its first / is a user's.)
+    expect(credentialsIn(`https://wckdboy:${TOKEN}@sovware.io:bad port/x`)).toBe(true);
+    expect(shownAddress(`https://wckdboy:${TOKEN}@sovware.io:bad port/x`)).not.toContain(TOKEN);
+    // (ssh's login is still no secret, nor an address without one.)
+    expect(credentialsIn(" ssh://git@sovware.io/wckdboy/invincible.git")).toBe(false);
+    expect(credentialsIn("https:/sovware.io/wckdboy/invincible.git")).toBe(false);
+  });
 });
 
 describe("the forge a host is", () => {

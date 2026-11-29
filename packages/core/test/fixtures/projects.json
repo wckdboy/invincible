@@ -1,9 +1,20 @@
 {
   "about": "A project from before (project.set alone) and one written now (project.set and project.defined, a checkout), as the log holds them, and the views every replica, the CLI and the apps read from them (core's projectView). Two from before whose address no remote can be (the lead's ruling of 29 November 2026): one with a query, shown as given and never used as a remote; one with a password or token in it, an obviously fake one, never shown again. The node id and the workspace are obviously fake.",
-  "accounts": [{ "kind": "forgejo", "url": "https://sovware.io", "host": "sovware.io" }],
+  "accounts": [
+    {
+      "kind": "forgejo",
+      "url": "https://sovware.io",
+      "host": "sovware.io"
+    }
+  ],
   "old": {
     "registers": {
-      "set": { "id": "site", "name": "Site", "instructions": "Keep it small.", "repo": "https://github.com/wckdboy/site" },
+      "set": {
+        "id": "site",
+        "name": "Site",
+        "instructions": "Keep it small.",
+        "repo": "https://github.com/wckdboy/site"
+      },
       "setAt": 1795000000000,
       "defined": null,
       "checkouts": []
@@ -15,7 +26,12 @@
       "repo": "https://github.com/wckdboy/site",
       "checkout": "/work/projects/site",
       "updatedAt": 1795000000000,
-      "remotes": [{ "name": "origin", "url": "https://github.com/wckdboy/site" }],
+      "remotes": [
+        {
+          "name": "origin",
+          "url": "https://github.com/wckdboy/site"
+        }
+      ],
       "canonical": null,
       "identity": {
         "canonicalKey": "github.com/wckdboy/site",
@@ -39,7 +55,11 @@
   },
   "oldNoRepo": {
     "registers": {
-      "set": { "id": "notes", "name": "Notes", "instructions": "" },
+      "set": {
+        "id": "notes",
+        "name": "Notes",
+        "instructions": ""
+      },
       "setAt": 1795000000000,
       "defined": null,
       "checkouts": []
@@ -65,7 +85,12 @@
   },
   "oldQuery": {
     "registers": {
-      "set": { "id": "docs", "name": "Docs", "instructions": "", "repo": "https://sovware.io/wckdboy/docs?ref=main" },
+      "set": {
+        "id": "docs",
+        "name": "Docs",
+        "instructions": "",
+        "repo": "https://sovware.io/wckdboy/docs?ref=main"
+      },
       "setAt": 1795000000000,
       "defined": null,
       "checkouts": []
@@ -91,7 +116,105 @@
   },
   "oldCredentials": {
     "registers": {
-      "set": { "id": "wiki", "name": "Wiki", "instructions": "", "repo": "https://wckdboy:FAKE-test-token-0000@sovware.io/wckdboy/wiki.git" },
+      "set": {
+        "id": "wiki",
+        "name": "Wiki",
+        "instructions": "",
+        "repo": "https://wckdboy:FAKE-test-token-0000@sovware.io/wckdboy/wiki.git"
+      },
+      "setAt": 1795000000000,
+      "defined": null,
+      "checkouts": []
+    },
+    "view": {
+      "id": "wiki",
+      "name": "Wiki",
+      "instructions": "",
+      "repo": "https://…@sovware.io/wckdboy/wiki.git",
+      "checkout": "/work/projects/wiki",
+      "updatedAt": 1795000000000,
+      "remotes": [],
+      "canonical": null,
+      "identity": null,
+      "mode": "local",
+      "modeChosen": false,
+      "model": null,
+      "icon": null,
+      "pinnedAt": null,
+      "archivedAt": null,
+      "checkouts": []
+    }
+  },
+  "oldCredentialsAt": {
+    "registers": {
+      "set": {
+        "id": "wiki",
+        "name": "Wiki",
+        "instructions": "",
+        "repo": "https://wckdboy:FAKE-test@token-0000@sovware.io/wckdboy/wiki.git"
+      },
+      "setAt": 1795000000000,
+      "defined": null,
+      "checkouts": []
+    },
+    "view": {
+      "id": "wiki",
+      "name": "Wiki",
+      "instructions": "",
+      "repo": "https://…@sovware.io/wckdboy/wiki.git",
+      "checkout": "/work/projects/wiki",
+      "updatedAt": 1795000000000,
+      "remotes": [],
+      "canonical": null,
+      "identity": null,
+      "mode": "local",
+      "modeChosen": false,
+      "model": null,
+      "icon": null,
+      "pinnedAt": null,
+      "archivedAt": null,
+      "checkouts": []
+    }
+  },
+  "oldCredentialsSpace": {
+    "registers": {
+      "set": {
+        "id": "wiki",
+        "name": "Wiki",
+        "instructions": "",
+        "repo": "\t https://wckdboy:FAKE-test-token-0000@sovware.io/wckdboy/wiki.git"
+      },
+      "setAt": 1795000000000,
+      "defined": null,
+      "checkouts": []
+    },
+    "view": {
+      "id": "wiki",
+      "name": "Wiki",
+      "instructions": "",
+      "repo": "https://…@sovware.io/wckdboy/wiki.git",
+      "checkout": "/work/projects/wiki",
+      "updatedAt": 1795000000000,
+      "remotes": [],
+      "canonical": null,
+      "identity": null,
+      "mode": "local",
+      "modeChosen": false,
+      "model": null,
+      "icon": null,
+      "pinnedAt": null,
+      "archivedAt": null,
+      "checkouts": []
+    }
+  },
+  "oldCredentialsSlash": {
+    "registers": {
+      "set": {
+        "id": "wiki",
+        "name": "Wiki",
+        "instructions": "",
+        "repo": "https:/wckdboy:FAKE-test-token-0000@sovware.io/wckdboy/wiki.git"
+      },
       "setAt": 1795000000000,
       "defined": null,
       "checkouts": []
@@ -117,25 +240,44 @@
   },
   "new": {
     "registers": {
-      "set": { "id": "invincible", "name": "Invincible", "instructions": "", "repo": "https://sovware.io/wckdboy/invincible.git" },
+      "set": {
+        "id": "invincible",
+        "name": "Invincible",
+        "instructions": "",
+        "repo": "https://sovware.io/wckdboy/invincible.git"
+      },
       "setAt": 1795000000000,
       "defined": {
         "definition": {
           "remotes": [
-            { "name": "origin", "url": "https://sovware.io/wckdboy/invincible.git" },
-            { "name": "github", "url": "https://github.com/wckdboy/invincible.git" }
+            {
+              "name": "origin",
+              "url": "https://sovware.io/wckdboy/invincible.git"
+            },
+            {
+              "name": "github",
+              "url": "https://github.com/wckdboy/invincible.git"
+            }
           ],
           "canonical": "origin",
           "mode": null,
           "model": "opencode-go/glm-5.3",
-          "icon": { "kind": "letters", "value": "IN", "color": "blue" },
+          "icon": {
+            "kind": "letters",
+            "value": "IN",
+            "color": "blue"
+          },
           "pinnedAt": 1795000001000,
           "archivedAt": null
         },
         "at": 1795000002000
       },
       "checkouts": [
-        { "environment": "vm:n_uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu:0123456789", "path": "/work/projects/invincible", "at": 1795000003000 }
+        {
+          "environment": "vm:n_uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu:0123456789",
+          "path": "/work/projects/invincible",
+          "at": 1795000003000
+        }
       ]
     },
     "view": {
@@ -146,8 +288,14 @@
       "checkout": "/work/projects/invincible",
       "updatedAt": 1795000002000,
       "remotes": [
-        { "name": "origin", "url": "https://sovware.io/wckdboy/invincible.git" },
-        { "name": "github", "url": "https://github.com/wckdboy/invincible.git" }
+        {
+          "name": "origin",
+          "url": "https://sovware.io/wckdboy/invincible.git"
+        },
+        {
+          "name": "github",
+          "url": "https://github.com/wckdboy/invincible.git"
+        }
       ],
       "canonical": "origin",
       "identity": {
@@ -159,16 +307,29 @@
         "displayName": "wckdboy/invincible",
         "webUrl": "https://sovware.io/wckdboy/invincible",
         "remote": "origin",
-        "others": [{ "remote": "github", "canonicalKey": "github.com/wckdboy/invincible" }]
+        "others": [
+          {
+            "remote": "github",
+            "canonicalKey": "github.com/wckdboy/invincible"
+          }
+        ]
       },
       "mode": "worktree",
       "modeChosen": false,
       "model": "opencode-go/glm-5.3",
-      "icon": { "kind": "letters", "value": "IN", "color": "blue" },
+      "icon": {
+        "kind": "letters",
+        "value": "IN",
+        "color": "blue"
+      },
       "pinnedAt": 1795000001000,
       "archivedAt": null,
       "checkouts": [
-        { "environment": "vm:n_uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu:0123456789", "path": "/work/projects/invincible", "at": 1795000003000 }
+        {
+          "environment": "vm:n_uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu:0123456789",
+          "path": "/work/projects/invincible",
+          "at": 1795000003000
+        }
       ]
     }
   }

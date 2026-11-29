@@ -23,6 +23,13 @@ describe("the view from the log: a project from before, and one written now", ()
     const credentials = projectView(fixtures.oldCredentials.registers, fixtures.accounts as never);
     expect(credentials).toEqual(fixtures.oldCredentials.view as never);
     expect(JSON.stringify(credentials)).not.toContain("FAKE-test-token-0000");
+    // (The security review of 29 November 2026, F5: a password with an @ in it, a leading space or tab, and https:/ with
+    // one slash, as an older setProject or event let them in: each read as WHATWG reads it, and never shown again.)
+    for (const form of [fixtures.oldCredentialsAt, fixtures.oldCredentialsSpace, fixtures.oldCredentialsSlash]) {
+      const view = projectView(form.registers, fixtures.accounts as never);
+      expect(view).toEqual(form.view as never);
+      expect(JSON.stringify(view)).not.toMatch(/FAKE-test|token-0000/);
+    }
   });
 
   test("written now: its remotes, your mark, its forge (your account there), its model, icon, pin and checkout", () => {

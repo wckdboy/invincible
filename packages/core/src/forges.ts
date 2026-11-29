@@ -103,26 +103,52 @@ export function parseRemote(url: string): ParsedRemote | null {
 /** host/owner/name, lowercased (host/name at its host's root). */
 const keyOf = (at: Pick<ParsedRemote, "host" | "owner" | "name">): string => (at.owner ? `${at.host}/${at.owner}/${at.name}` : `${at.host}/${at.name}`).toLowerCase();
 
-/** scheme://user[:password]@, its scheme and what's before the @. */
-const USERINFO = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#@]*)@/;
+/**
+ * A user's part of an address no URL reader reads, as git's would: its scheme, then everything before the last @ ahead
+ * of its first / (the security review of 29 November 2026, F5: a password with an @ in it splits at its last, as WHATWG
+ * splits it, never its first).
+ */
+const USERINFO = /^\s*([A-Za-z][A-Za-z0-9+.-]*):[/\\]+([^/\\?#]*)@/;
 /** user:password@host:path, scp's form with a password. */
-const SCP_PASSWORD = /^[^/@\s:]+:[^/@\s]*@/;
+const SCP_PASSWORD = /^\s*[^/@\s:]+:[^/@\s]*@/;
+
+/** An address as WHATWG (a browser, zod's url()) reads it, its spaces trimmed as that reading trims them; null where none. */
+function urlOf(address: string): URL | null {
+  try {
+    return new URL(address.trim());
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a user's part is a credential: a password, or a user on anything but ssh (where git@ is a login, no secret). */
+const secretUser = (scheme: string, user: string, password: string): boolean => password !== "" || (user !== "" && scheme.toLowerCase() !== "ssh");
 
 /**
  * Whether an address carries a credential: a password, a user on anything but ssh (where git@ is a login, no secret),
  * or anything shaped like a secret (core's secret scan). Never re-served, whatever else it is (the lead's ruling of 29
- * November 2026): a project's address is in the log, which every replica keeps.
+ * November 2026): a project's address is in the log, which every replica keeps. Read as WHATWG reads it, then as git
+ * would read one it doesn't (the security review's F5).
  */
 export function credentialsIn(url: string): boolean {
+  const read = urlOf(url);
+  if (read && secretUser(read.protocol.slice(0, -1), read.username, read.password)) return true;
   const user = USERINFO.exec(url);
-  if (user && (user[1]!.toLowerCase() !== "ssh" || user[2]!.includes(":"))) return true;
+  if (user && secretUser(user[1]!, user[2]!.split(":")[0]!, user[2]!.includes(":") ? user[2]!.slice(user[2]!.indexOf(":") + 1) || ":" : "")) return true;
   return SCP_PASSWORD.test(url) || findSecrets(url).length > 0;
 }
 
-/** An address as a view shows it: its user and password taken out (ssh's login kept), and anything shaped like a secret. */
+/**
+ * An address as a view shows it: its user and password taken out (ssh's login kept), and anything shaped like a secret.
+ * One WHATWG reads with a credential is said again from its parts, its scheme, host and path; one it doesn't, with
+ * everything before the last @ ahead of its first / taken out.
+ */
 export function shownAddress(url: string): string {
+  const read = urlOf(url);
+  if (read && secretUser(read.protocol.slice(0, -1), read.username, read.password)) return redact(`${read.protocol}//…@${read.host}${read.pathname}`);
   const out = url
-    .replace(USERINFO, (whole, scheme: string, user: string) => (scheme.toLowerCase() === "ssh" && !user.includes(":") ? whole : `${scheme}://…@`))
+    .trim()
+    .replace(USERINFO, (whole, scheme: string, user: string) => (scheme.toLowerCase() === "ssh" && !user.includes(":") ? whole.trim() : `${scheme}://…@`))
     .replace(SCP_PASSWORD, "…@");
   return redact(out);
 }
