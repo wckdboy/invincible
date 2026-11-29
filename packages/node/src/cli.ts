@@ -266,6 +266,8 @@ Keys & models (keys are typed into a hidden prompt — never into chat, never on
                                   its repositories, to add one as a project; GitHub's own sign-in on your GitHub App
   environments [--json]           where checkouts live and work runs: the fleet's full nodes and the VMs on them
   token mint --label opencode [--providers deepseek,anthropic] [--ttl 60] [--max 1000]
+                                  with no --providers, every model provider; search and a repository (git:…) only
+                                  where --providers names them
 
 Work
   investigate "<question>" [--net isolated|online] [--workshop] [--steps 40] [--timeout 600] [--keep]

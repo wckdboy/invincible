@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { randomId, redact, sha256B64u, type Usage } from "@invincible/core";
+import { isReservedGatewayScope, randomId, redact, sha256B64u, type Usage } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { usageReader } from "./gateway-usage.ts";
 import { gatewaySession, keyHeaders, planOf, preset, resolveProvider } from "./providers.ts";
@@ -68,9 +68,10 @@ export class GatewayTokens {
     const info = this.info(hash);
     if (!info) return { ok: false, reason: "unknown token" };
     if (info.expiresAt <= this.now()) return { ok: false, reason: "token expired" };
-    // (A repository of one of your accounts is had by naming its scope alone: a token that names none covers the model
-    // providers it was minted for, never your accounts' repositories (the security review of 29 November 2026, F3).)
-    if (info.providers ? !info.providers.includes(provider) : provider.startsWith("git:@")) return { ok: false, reason: `token not valid for ${provider}` };
+    // (The gateway's own scopes, a repository of yours, a connector's or an account's, and search, are had by naming them
+    // alone: a token that names none covers the model providers it was minted for, never those (the security review of
+    // 29 November 2026, F3).)
+    if (info.providers ? !info.providers.includes(provider) : isReservedGatewayScope(provider)) return { ok: false, reason: `token not valid for ${provider}` };
     const updated = this.db
       .query("UPDATE gw_tokens SET used = used + 1 WHERE hash = ? AND used < max_requests")
       .run(hash).changes;

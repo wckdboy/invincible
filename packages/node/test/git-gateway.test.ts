@@ -71,6 +71,18 @@ describe("the git read gateway", () => {
     expect(seen.map((s) => s.body.length)).toEqual([UPLOAD_PACK_BODY_MAX, UPLOAD_PACK_BODY_MAX]);
   });
 
+  test("a token that names no scope reads no connector's repository, nor searches: those scopes are named, or not had (F3)", async () => {
+    // (The security review of 29 November 2026, F3, the GitHub connector's same gap: a token minted with no list of
+    // providers read every repository the connector's key reads, and searched.)
+    const { call, seen, tokens } = setup();
+    const open = tokens.mint({ label: "run:opencode", ttlMinutes: 60, maxRequests: 1000 }).token;
+    expect(tokens.consume(open, gitScope("github-amiriteorg", "amiriteorg", "private"))).toEqual({ ok: false, reason: "token not valid for git:github-amiriteorg:amiriteorg:private" });
+    expect(tokens.consume(open, "search")).toEqual({ ok: false, reason: "token not valid for search" });
+    expect(tokens.consume(open, "openai")).toEqual({ ok: true });
+    expect((await call(REFS, { token: open })).status).toBe(401);
+    expect(seen).toEqual([]);
+  });
+
   test("pushing is refused, whatever the path says", async () => {
     const { call, seen } = setup();
     expect((await call("/git/github-amiriteorg/amiriteorg/invincible.git/info/refs?service=git-receive-pack")).status).toBe(403);
