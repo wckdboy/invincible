@@ -57,6 +57,20 @@ describe("the git read gateway", () => {
     expect(ledger).toEqual([expect.objectContaining({ class: "read", resource: "connector.github-amiriteorg", target: "git fetch amiriteorg/invincible" })]);
   });
 
+  test("a request to upload-pack carries at most what git sends for one, as through your accounts: at the cap it goes, a byte over is refused", async () => {
+    const { call, seen } = setup();
+    const at = new Uint8Array(UPLOAD_PACK_BODY_MAX).fill(0x30);
+    const over = new Uint8Array(UPLOAD_PACK_BODY_MAX + 1).fill(0x30);
+    const chunked = (bytes: Uint8Array) => new ReadableStream<Uint8Array>({ start(c) { for (let i = 0; i < bytes.length; i += 65_536) c.enqueue(bytes.subarray(i, i + 65_536)); c.close(); } });
+    const post = (body: BodyInit) => call("/git/github-amiriteorg/amiriteorg/invincible.git/git-upload-pack", { method: "POST", body, headers: { "content-type": "application/x-git-upload-pack-request" } });
+    expect((await post(at)).status).toBe(200);
+    expect((await post(chunked(at))).status).toBe(200);
+    expect((await post(over)).status).toBe(413);
+    expect((await post(chunked(over))).status).toBe(413);
+    // (What's over it never reaches github.com; what's at it reaches it whole.)
+    expect(seen.map((s) => s.body.length)).toEqual([UPLOAD_PACK_BODY_MAX, UPLOAD_PACK_BODY_MAX]);
+  });
+
   test("pushing is refused, whatever the path says", async () => {
     const { call, seen } = setup();
     expect((await call("/git/github-amiriteorg/amiriteorg/invincible.git/info/refs?service=git-receive-pack")).status).toBe(403);

@@ -123,10 +123,13 @@ export async function handleGitGateway(req: Request, ctx: GitGatewayContext): Pr
   if (rest === "info/refs") {
     ctx.ledger?.({ class: "read", resource: `connector.${connector}`, target: `git fetch ${owner}/${repo}`, verdict: "allow", reason: "a sandbox reads a repository through the git gateway" });
   }
+  // (At most what git sends for one request, as through your accounts: past it, refused before anything reaches the host.)
+  const body = req.method === "POST" ? await bodyWithin(req, UPLOAD_PACK_BODY_MAX) : undefined;
+  if (body === null) return text(413, `a request to git-upload-pack is at most ${UPLOAD_PACK_BODY_MAX / 1024 / 1024} MB`);
   const upstream = await (ctx.fetch ?? fetch)(`${host}/${owner}/${repo}.git/${rest}${url.search}`, {
     method: req.method,
     headers,
-    body: req.method === "POST" ? await req.arrayBuffer() : undefined,
+    body,
     redirect: "manual",
   });
   const out = new Headers();
