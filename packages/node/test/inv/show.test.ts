@@ -200,6 +200,25 @@ describe("inv show, in a terminal", () => {
     expect(viewOf(lastFrame(io.stdout()))).toBe("APPROVE");
   });
 
+  test("sent with no pull request named (its node keeps it unshipped), or waiting on your word: said as it is, and sent once", async () => {
+    const cases = [
+      [{ receipt: "pushed invincible/fix-it-c3d4e5f6; no pull request", url: null, pr: null }, "Sent. Its receipt: pushed invincible/fix-it-c3d4e5f6; no pull request"],
+      [{ asked: "act_0123456789" }, "It waits for your word in Needs you (action act_0123456789)."],
+    ] as const;
+    for (const [said, words] of cases) {
+      const n = node({ ship: () => said });
+      // (y twice, then away and back: still said, never sent again.)
+      const io = terminal(["a", "y", "y", "r", "a", "q"]);
+      expect(await showCommand(n.conn, [ID], flags(), io)).toBe(EXIT.ok);
+      const last = lastFrame(io.stdout());
+      expect([words, viewOf(last)]).toEqual([words, "APPROVE"]);
+      expect(last).toContain(words);
+      expect(last).not.toContain("y opens it");
+      expect(last).not.toMatch(/Pull request( #\d+)? opened/);
+      expect(n.names().filter((name) => name === "shipTeamTask")).toHaveLength(1);
+    }
+  });
+
   test("q, Esc and Ctrl-C each leave at once, with 0, the screen as it was", async () => {
     for (const key of ["q", "\x1b", "\x03"]) {
       const io = terminal([key, "y"]);

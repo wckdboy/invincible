@@ -132,6 +132,8 @@ export interface Shown {
   shipped: { url: string; pr: number | null } | null;
   /** What came of y: said beneath the view. */
   note: { tone: "ok" | "failed"; text: string } | null;
+  /** y was answered (sent, its receipt naming no pull request, or waiting on your word): it isn't offered again. */
+  sent?: boolean;
   /** Whether a key can be pressed (a terminal): y is offered only then. */
   interactive: boolean;
 }
@@ -295,7 +297,7 @@ export function viewScreen(view: ViewName, shown: Shown, look: Look): Screen {
     if (why) body.push(...framed("No pull request to open", [why], style, "neutral", shown.interactive ? "r back to its run" : ""));
     else {
       const lines = [`repo    ${repository}`, `branch  ${taskBranch(task.title, task.id)}`, "into    its default branch", `proof   ${proofLine(proof)}`, "", "Opening it publishes this branch to GitHub,", "for review: nothing is merged.", ""];
-      lines.push(!shown.interactive ? `in a terminal: inv show ${task.id} --view approve, then y` : "y opens it · r back to its run");
+      lines.push(!shown.interactive ? `in a terminal: inv show ${task.id} --view approve, then y` : shown.sent ? "r back to its run" : "y opens it · r back to its run");
       body.push(...framed("Open a pull request?", lines, style, "needs"));
     }
   } else {

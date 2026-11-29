@@ -84,29 +84,37 @@ export const showCommand: Command = async (conn, args, flags, io) => {
     return EXIT.ok;
   }
 
-  /** y, on approve: the node opens its pull request (shipTeamTask, your word), and the receipt shows it; or why not, beneath. */
+  /**
+   * y, on approve: the node opens its pull request (shipTeamTask, your word), and the receipt shows it. Otherwise what came
+   * of it, beneath: waiting on your word, or sent with a receipt that names no pull request (which the node doesn't keep
+   * as shipped either); once answered, it isn't sent again. Refused: why, and y may be pressed again.
+   */
   const ship = async () => {
     try {
       const done = await client.call<{ receipt: string; url: string | null; pr: number | null } | { asked: string }>("shipTeamTask", { task: task.id });
+      shown.sent = true;
       if ("asked" in done) {
         shown.note = { tone: "ok", text: `It waits for your word in Needs you (action ${done.asked}).` };
         return;
       }
-      shown.shipped = { url: done.url ?? done.receipt, pr: done.pr };
+      if (!done.url) {
+        shown.note = { tone: "ok", text: `Sent. Its receipt: ${done.receipt}` };
+        return;
+      }
+      shown.shipped = { url: done.url, pr: done.pr };
       shown.note = null;
       view = "receipt";
     } catch (error) {
       shown.note = { tone: "failed", text: `Not opened: ${String((error as Error)?.message ?? error)}` };
     }
   };
-  return await screenOf(io, { shown, ascii: flags.ascii === true, width, first: view, ship, readChanges, at: (to) => (view = to), view: () => view });
+  return await screenOf(io, { shown, ascii: flags.ascii === true, width, ship, readChanges, at: (to) => (view = to), view: () => view });
 };
 
 interface Screenful {
   shown: Shown;
   ascii: boolean;
   width: number | null;
-  first: ViewName;
   ship: () => Promise<void>;
   readChanges: () => Promise<void>;
   at: (view: ViewName) => void;
@@ -154,11 +162,12 @@ async function screenOf(io: Io, s: Screenful): Promise<number> {
           if (to !== s.view()) {
             s.at(to);
             scroll = 0;
-            s.shown.note = null;
+            // (What came of y stays said once it was sent; why it was refused goes with the view it was said on.)
+            if (!s.shown.sent) s.shown.note = null;
             if (to === "diff") await s.readChanges();
           }
           draw();
-        } else if ((key === "y" || key === "Y") && s.view() === "approve" && !s.shown.shipped && !cantOpen(s.shown.task, s.shown.repository)) {
+        } else if ((key === "y" || key === "Y") && s.view() === "approve" && !s.shown.shipped && !s.shown.sent && !cantOpen(s.shown.task, s.shown.repository)) {
           await s.ship();
           scroll = 0;
           draw();

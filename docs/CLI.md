@@ -265,8 +265,10 @@ PROOF, DIFF, APPROVE, RECEIPT), and in a terminal its keys at the foot, as `inv`
 | after `y` | **Receipt** | The pull request opened, framed: its address, its branch, its proof and its cost. |
 
 - **`y`, on Approve:** opens its pull request, as Ship it does in the apps (`shipTeamTask`, your word). It is opened for
-  review: nothing is merged. Where the node asks you first, it says where (Needs you); where it refuses, its words are
-  said beneath, and the view stays. On any other view, or where one can't be opened, `y` does nothing.
+  review: nothing is merged. Where the node asks you first, it says where (Needs you); where what it sent came back with
+  no pull request named, its receipt is said (the node doesn't keep it as shipped); either way `y` isn't offered again.
+  Where it refuses, its words are said beneath, and the view stays. On any other view, or where one can't be opened, `y`
+  does nothing.
 - **Leaving:** `q`, Esc or Ctrl-C, with 0, and the terminal as it was (the views use its alternate screen). A view
   taller than the terminal scrolls, its head and its keys staying put: ↑ and ↓ (or `k` and `j`) a line, space and `b`
   a page.

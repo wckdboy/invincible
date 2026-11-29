@@ -203,8 +203,9 @@ describe("inv show's views", () => {
     expect(text("approve", shown({ task: noChanges as TeamTask })).join("\n")).toContain("It kept no changes to open.");
     expect(why({}, null)).toContain("Its agent works in no GitHub repository.");
     for (const over of [{ status: "running" as const }, { verified: false }]) expect(why(over)).not.toContain("y opens it");
-    // Its node's refusal, said beneath.
+    // Its node's refusal, said beneath; and once it was sent, y isn't offered again.
     expect(text("approve", shown({ note: { tone: "failed", text: "Not opened: no GitHub connector" } }))).toContain(" Not opened: no GitHub connector");
+    expect(text("approve", shown({ sent: true })).join("\n")).not.toContain("y opens it");
   });
 
   test("the receipt: the pull request opened, framed, by its number and address, with its proof and its cost", () => {
