@@ -199,16 +199,16 @@ private fun Page(app: AppModel, nav: Nav, address: String, wide: Boolean, roomy:
     val (kind, rest) = address.substringBefore(':') to address.substringAfter(':', "")
     when (kind) {
         // The list (a phone's home); on a tablet, where the list is the sidebar, your agent's chat at the root.
-        "list" -> if (wide) ChatScreen(app, back = back, roster = null, root = true, openTask = { nav.go(Nav.task(it)) }, give = give, go = { nav.go(it) })
+        "list" -> if (wide) ChatScreen(app, back = back, root = true, openTask = { nav.go(Nav.task(it)) }, give = give, go = { nav.go(it) })
         else HomeList(app, open = { nav.go(it) }, settings = { nav.go("settings") })
-        "chat" -> ChatScreen(app, back = back, roster = null, root = false, openTask = { nav.go(Nav.task(it)) }, give = give, go = { nav.go(it) })
+        "chat" -> ChatScreen(app, back = back, root = false, openTask = { nav.go(Nav.task(it)) }, give = give, go = { nav.go(it) })
         "chats" -> Chats(app, close = back, opened = { if (nav.under == "chat" || (wide && nav.under == Nav.ROOT)) nav.back() else nav.replace("chat") })
         "task" -> TaskScreen(app, rest, nav, wide, roomy)
         "agent" -> AgentScreen(app, rest, back = back, openTask = { nav.go(Nav.task(it)) }, go = { nav.go(it) })
         "room" -> RoomScreen(app, rest, back = back, openTask = { nav.go(Nav.task(it)) })
         "agents" -> AgentsScreen(app, back = back, openChat = { app.chat.fresh(); nav.go("chat") }, openAgent = { nav.go(Nav.agent(it)) }, openRoom = { nav.go(Nav.room(it)) })
         // (What Needs you was: your agent's chat, every ask at once over it.)
-        "inbox" -> ChatScreen(app, back = back, roster = null, root = false, openTask = { nav.go(Nav.task(it)) }, give = give, go = { nav.go(it) }, waiting = true)
+        "inbox" -> ChatScreen(app, back = back, root = false, openTask = { nav.go(Nav.task(it)) }, give = give, go = { nav.go(it) }, waiting = true)
         "search" -> SearchScreen(app, nav, back = back)
         // (Its list at "settings"; each of its pages one tap deep, at "settings:<page>".)
         "settings" -> SettingsScreen(app, page = rest.ifEmpty { null }, open = { nav.go("settings:$it") }, openKeys = { nav.go("keys") }, openConnectors = { nav.go("connectors") }, back = back)
@@ -221,6 +221,7 @@ private fun Page(app: AppModel, nav: Nav, address: String, wide: Boolean, roomy:
             val agent = rest.substringAfter(':', "")
             TerminalScreen(app, sandbox, table.snapshot?.agents?.firstOrNull { it.id == agent }?.name ?: "Its VM", back)
         }
-        else -> HomeScreen(app, nav, back = back)
+        // (An address it doesn't know: the list, as a notification with no place of its own opens it.)
+        else -> Page(app, nav, Nav.ROOT, wide, roomy, give)
     }
 }

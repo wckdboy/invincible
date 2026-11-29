@@ -73,7 +73,7 @@ import androidx.compose.ui.text.withStyle
  * model writes it). [waiting]: it opens with every ask at once (••• › Waiting on you), as a link to them does.
  */
 @Composable
-fun ChatScreen(app: AppModel, back: () -> Unit, roster: (() -> Unit)? = null, root: Boolean = false, openTask: (String) -> Unit = {}, give: (() -> Unit)? = null, go: (String) -> Unit = {}, waiting: Boolean = false) {
+fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask: (String) -> Unit = {}, give: (() -> Unit)? = null, go: (String) -> Unit = {}, waiting: Boolean = false) {
     val chat = app.chat
     val bubbles by chat.bubbles.collectAsState()
     val live by chat.live.collectAsState()
@@ -138,15 +138,9 @@ fun ChatScreen(app: AppModel, back: () -> Unit, roster: (() -> Unit)? = null, ro
         return
     }
     Column(Modifier.fillMaxSize().imePadding()) {
-        // Almost no chrome (the owner's word, 27 November 2026): at the root its top-left opens the roster (a phone's drawer;
-        // a wide screen has it beside), elsewhere it goes back; its name; and one menu, a new chat and your chats.
-        // (A phone's way to the roster: a back arrow that counts what needs you, as Messages' counts what is unread.)
-        val needs by app.needsYou.collectAsState()
-        val lead: (@Composable () -> Unit)? = when {
-            !root -> null
-            roster != null -> ({ RosterBack(needs, roster) })
-            else -> ({})
-        }
+        // Almost no chrome (the owner's word, 27 November 2026): at the root (a tablet's, the list beside it) nothing at its
+        // top-left, elsewhere it goes back; its name; and one menu, a new chat and your chats.
+        val lead: (@Composable () -> Unit)? = if (root) ({}) else null
         // As Grok Bot's (the owner's word, 28 November 2026): back, your agent's face and name in a pill (the chat's title
         // said with it), and one menu: a new chat, all your chats ("All chats", the iPhone's word too), its own computer, a
         // task to give. A side question is "/btw" in the box.
@@ -348,30 +342,6 @@ private fun WaitingSheet(app: AppModel, openTask: (String) -> Unit, go: (String)
             if (work == null) Text("Asking your node…", style = Type.body, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(Space.margin))
             else NeedsYou(app, work, openTask = { close(); openTask(it) }, openAll = {}, watch = { close(); go("mac:$it") }, openConnectors = { close(); go("connectors") }, page = true)
         }
-    }
-}
-/**
- * A phone's way to the roster from the chat it opens on (the iPhone's, as Messages' back counts what is unread): a back
- * arrow, with how many things need you beside it. A swipe from the left edge opens the roster too.
- */
-@Composable
-private fun RosterBack(needs: Int, open: () -> Unit) {
-    Row(
-        Modifier
-            .padding(start = Space.s1)
-            .heightIn(min = Space.touch)
-            .clip(androidx.compose.foundation.shape.CircleShape)
-            .clickable(onClick = open)
-            .semantics(mergeDescendants = true) {
-                role = androidx.compose.ui.semantics.Role.Button
-                contentDescription = if (needs > 0) "Your agents: $needs need you" else "Your agents"
-            }
-            .padding(horizontal = Space.s2),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Icon(BackIcon, contentDescription = null)
-        if (needs > 0) Text("$needs", style = Type.word)
     }
 }
 

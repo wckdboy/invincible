@@ -56,11 +56,10 @@ import sh.invincible.bot.core.AgentMark
 import androidx.compose.ui.unit.sp
 
 /*
- * The work's rows, as every list of them draws them (a tablet's sidebar, a phone's Home): a task in three lines, as T3
- * Code's sidebar has it (your word, 26 November 2026: "project/tasks/coding t3code style for the agents"): its project's
- * badge and name with how it stands in a word in its state's colour; its title; its agent's mark, still, with its name and
- * what it is doing or what it came to. A row opens the task's own thread. What the rows say is core/Work.kt's; this only
- * draws them. Nothing is asked of the node per row.
+ * What the lists' rows share: the minute their ages are said against, the work by attention, a project's badge, how a
+ * task's row looks (its project's line, its tick), a hairline and a section's head. The work's own page and its rows went
+ * with the list as home (28 November 2026); a task's thread and an agent's page draw its tasks with these. What the rows
+ * say is core/Work.kt's; this only draws them. Nothing is asked of the node per row.
  */
 
 /** The minute now, moving on each minute while it is on screen ("4m" ages): what the rows' ages are said against. */
@@ -88,10 +87,6 @@ fun rememberWork(app: AppModel): Work.Attended? {
         Work.attended(snapshot.agents, table.tasks, snapshot.seen, projects, app.asks(), System.currentTimeMillis())
     }
 }
-
-/** A row's words, for a screen reader: what it is, where, how it stands and who is on it. */
-fun rowLabel(row: Work.Row): String =
-    listOfNotNull(row.title, row.project.name, row.word, "${row.agentName}${if (row.detail.isNotEmpty()) ": ${row.detail}" else ""}", row.age?.let { "$it ago" }).joinToString(", ")
 
 /** A project's badge: its letter on a small tile (other work's is an empty, dashed one). */
 @Composable
@@ -138,83 +133,6 @@ internal fun rowLook(row: Work.Row, named: Boolean): RowLook = RowLook(
     detail = row.detail.takeUnless { it.isEmpty() || it.equals(row.word, ignoreCase = true) } ?: "",
 )
 
-/** A Work row's title, as the web's Home has it: large and firm, in the ink whether or not its task is at work. */
-private val HomeTitle = Type.rowTitle.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight(650), letterSpacing = (-0.19).sp)
-
-/** How it stands beside a Work row's title: its word and its age a step larger than the lines under it, as the web's. */
-private val HomeWord = Type.word.copy(fontSize = 14.sp, lineHeight = 22.sp)
-
-/**
- * How a row stands in a word: a dot of its tone and its word, or once it has ended its verdict as its proof allows (Proven
- * with a tick in the ink, Reviewed, not proven in grey, Failed · gate 2 in red), never colour alone.
- */
-@Composable
-fun StateWord(row: Work.Row, modifier: Modifier = Modifier, style: androidx.compose.ui.text.TextStyle = Type.word) {
-    val brand = LocalBrand.current
-    val verdict = row.verdict
-    val color = when {
-        verdict == null -> brand.of(row.tone) ?: MaterialTheme.colorScheme.onSurfaceVariant
-        verdict.verdict == Steps.Verdict.PROVEN -> brand.ink
-        verdict.verdict.wrong -> brand.danger
-        else -> brand.quiet
-    }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (verdict?.verdict == Steps.Verdict.PROVEN) Icon(CheckIcon, null, Modifier.size(14.dp), tint = color)
-        else androidx.compose.foundation.layout.Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
-        Text(row.word, style = style, color = color, maxLines = 1)
-    }
-}
-
-/**
- * A task as a row, as the web's Work (views/work-rows.ts workRow): two lines where the work is in one project (its title,
- * firm and in the ink, with how it stands and its age; then its agent and what it is doing), three where [named] (its
- * project's line above). [face]: its agent's mark's size (14 to 18; still: only the mark in focus moves). [current]: it is
- * the task open now (a wide screen's sidebar marks it).
- */
-@Composable
-fun WorkRow(row: Work.Row, onOpen: () -> Unit, face: Dp = 18.dp, current: Boolean = false, inset: Dp = Space.margin, named: Boolean = true) {
-    val brand = LocalBrand.current
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    val look = rowLook(row, named)
-    val big = LocalDensity.current.fontScale > 1.3f
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .then(if (current) Modifier.background(brand.raised) else Modifier)
-            .clickable(onClick = onOpen)
-            .clearAndSetSemantics {
-                contentDescription = rowLabel(row)
-                role = Role.Button
-                if (current) selected = true
-            }
-            .heightIn(min = Space.touch)
-            .padding(horizontal = inset, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        if (look.projectLine) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ProjectBadge(row.project)
-                Text(row.project.name, style = Type.meta, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                StateWord(row)
-                row.age?.let { Text(it, style = Type.meta, color = quiet, maxLines = 1) }
-            }
-            Text(row.title, style = HomeTitle, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        } else {
-            // Its title, with how it stands and its age at the end of its first line.
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(row.title, style = HomeTitle, color = MaterialTheme.colorScheme.onSurface, maxLines = if (big) 3 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alignByBaseline())
-                StateWord(row, Modifier.alignByBaseline(), style = HomeWord)
-                row.age?.let { Text(it, style = Type.meta.copy(fontSize = 14.sp, lineHeight = 22.sp), color = quiet, maxLines = 1, modifier = Modifier.alignByBaseline()) }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AgentMarkView(row.agent, row.avatar, face, state = AgentMark.state(row.state))
-            Text(row.agentName, style = Type.meta, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f), maxLines = 1)
-            if (look.detail.isNotEmpty()) Text(look.detail, style = if (row.mono) Type.mono else Type.meta, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        }
-    }
-}
-
 /** A hairline between two things in a list (the primary's 1 px borders). */
 @Composable
 fun Hairline(modifier: Modifier = Modifier, inset: Dp = 0.dp) {
@@ -237,60 +155,5 @@ fun SectionHead(text: String, count: Int? = null, tone: Color? = null, modifier:
     ) {
         Text(text.uppercase(), style = style, color = color)
         count?.let { Text("$it", style = style, color = color) }
-    }
-}
-
-/** A folded section's head (T3's "Done 14 ›"): its words, how many, and a chevron that turns as it opens. */
-@Composable
-fun FoldHead(text: String, count: Int, open: Boolean, onToggle: () -> Unit, inset: Dp = Space.margin) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .clearAndSetSemantics {
-                role = Role.Button
-                stateDescription = if (open) "shown" else "folded"
-                contentDescription = "$text, $count"
-            }
-            .heightIn(min = Space.touch)
-            .padding(horizontal = inset),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(text, style = Type.section, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        Text("$count", style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Icon(ChevronIcon, null, Modifier.size(16.dp).rotate(if (open) 90f else 0f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/** A filter for each project with work, when there is more than one: All, then each by its badge and name. */
-@Composable
-fun ProjectFilters(projects: List<Work.Counted>, chosen: String?, choose: (String?) -> Unit) {
-    if (projects.size < 2) return
-    val brand = LocalBrand.current
-    val colors = FilterChipDefaults.filterChipColors(
-        containerColor = Color.Transparent,
-        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        selectedContainerColor = brand.ink,
-        selectedLabelColor = brand.onInk,
-    )
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.margin),
-        horizontalArrangement = Arrangement.spacedBy(Space.s2),
-    ) {
-        FilterChip(selected = chosen == null, onClick = { choose(null) }, label = { Text("All", style = Type.meta) }, colors = colors, border = FilterChipDefaults.filterChipBorder(true, chosen == null, borderColor = brand.line))
-        for (p in projects) {
-            val on = chosen == p.key
-            FilterChip(
-                selected = on,
-                onClick = { choose(if (on) null else p.key) },
-                label = { Text(p.name, style = Type.meta, maxLines = 1) },
-                leadingIcon = { ProjectBadge(sh.invincible.bot.core.Work.Project(p.key, p.name, p.badge), 14.dp) },
-                colors = colors,
-                border = FilterChipDefaults.filterChipBorder(true, on, borderColor = brand.line),
-                modifier = Modifier.semantics { contentDescription = "${p.name}, ${p.count} task${if (p.count == 1) "" else "s"}" },
-            )
-        }
-        Spacer(Modifier.width(Space.s2))
     }
 }

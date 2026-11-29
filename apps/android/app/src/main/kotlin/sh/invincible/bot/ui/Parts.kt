@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
 import sh.invincible.bot.core.AgentState
 
 /** A state in a word, in its colour: a still chip, never an animation. None for an agent at rest. */
@@ -251,4 +252,12 @@ fun ActionButton(text: String, onClick: () -> Unit, primary: Boolean = true, ena
     }
     if (primary) Button(onClick = onClick, enabled = enabled, contentPadding = padding, modifier = Modifier.heightIn(min = 36.dp), content = content)
     else OutlinedButton(onClick = onClick, enabled = enabled, contentPadding = padding, modifier = Modifier.heightIn(min = 36.dp), border = androidx.compose.foundation.BorderStroke(1.dp, LocalBrand.current.line), content = content)
+}
+
+/** Centred words where a page has nothing to show yet: what is there, or what is being asked. */
+@Composable
+fun Waiting(text: String) {
+    Box(Modifier.fillMaxWidth().padding(Space.s8), contentAlignment = Alignment.Center) {
+        Text(text, style = Type.body, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
 }
