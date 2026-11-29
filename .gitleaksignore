@@ -273,3 +273,10 @@ b454a3b93ab9454b03ba4fe83c50b26e1729654f:apps/apple/InvincibleTests/Fixtures/cor
 b454a3b93ab9454b03ba4fe83c50b26e1729654f:apps/apple/InvincibleTests/Fixtures/core-vectors.json:generic-api-key:974
 b454a3b93ab9454b03ba4fe83c50b26e1729654f:apps/apple/InvincibleTests/Fixtures/core-vectors.json:generic-api-key:983
 b454a3b93ab9454b03ba4fe83c50b26e1729654f:apps/apple/InvincibleTests/Fixtures/core-vectors.json:generic-api-key:992
+
+# Easy Connect's SSO tests (1cbda8e3, packages/node/test/sso.test.ts, lines 663 and 679 there): `h.mock.googleSigningKey =
+# RSA_2048.privateKey` and `= RSA_2048_ALT.privateKey`, a mock's field set to a variable holding an RSA key pair the test
+# makes when it runs (generateKeyPairSync, line 39). No key is in the file; generic-api-key matches the name
+# "SigningKey =". Checked by the lead, 29 November 2026.
+1cbda8e3531dcee163716248ef2b08df74bc4810:packages/node/test/sso.test.ts:generic-api-key:663
+1cbda8e3531dcee163716248ef2b08df74bc4810:packages/node/test/sso.test.ts:generic-api-key:679
