@@ -594,6 +594,34 @@ yours alone). It is an enrolment, never a session: the device makes its own P-25
   page's one-time token). "It wasn't me" issues nothing. A completion code, where one is shown, says not to share it.
   The one exception: the web app's own Cloudflare call (`POST /connect/sso/cloudflare/verify`), a same-origin JSON
   post for a sign-in that browser started itself, which is its confirmation.
+- **A relay can't connect a device to your fleet through itself** (Easy Connect's review, 29 November 2026, H1). A link
+  or a QR code can name an address that isn't your node's and forwards everything to it. Every check a device makes
+  there passes (it is your node answering, proving its id), and the node can't tell the relay from you: a device that
+  took its answer would be enrolled in your fleet at the relay's address, and the relay would read all it said from
+  then on (it can't sign as the device). So the node's answer to an app's sign-in
+  (`invincible://sso-callback?tx=…&ticket=…&origin=…`) and to `inv connect`'s
+  (`http://127.0.0.1:<port>/sso-callback?…&origin=…`) names the node's configured public origin, and the app and `inv`
+  take it only where that is the address they asked (core's `sameOrigin`: case, a default port and a host's final dot
+  aside; the Apple app also reads a node on its own machine at 127.0.0.1), refusing one that names another address or
+  none, before anything more is sent (tested with a relay in `packages/node/test/sso.test.ts` and
+  `connect-cli.test.ts`, and in the Apple app's `SignInTests`). The relay can't rewrite that answer: it is a redirect
+  from the node's own confirmation page, which your browser loaded from the node itself. Google sends the browser only
+  to the redirect_uri registered for the node, GitHub only to the registered callback's host, and Cloudflare's token
+  is minted only by the edge of the node's own host, for its own Access application, so the relay can neither take the
+  browser's return nor stand in for it. The web's return needs none of this: it lands on the node's public origin
+  (`/#sso=…`), and a page loaded from a relay holds none of its sign-in's keys there. Where it doesn't hold:
+  - a pasted completion code (`inv connect --manual`): you carry it, so `inv` can't tell which address its page was at.
+    Check that the page showing it is at the address you gave `inv connect`;
+  - GitHub also takes a redirect_uri on a subdomain of the registered callback's host, so whoever can make names under
+    your node's host could take the browser's return there: keep the node on a host no one else makes names under (and
+    never a wildcard Access application, above);
+  - a public origin over plain http (loopback, for testing) can be rewritten by anything on its way, and whoever holds
+    your node's host (its DNS and its certificate) is, to every client, your node;
+  - it binds the device to the address it asked, not that address to your node. An address that isn't your node's can
+    still pretend to be a node, as a lookalike site can, and since `/connect/sso/start` gives the node's proof for any
+    challenge, it can claim your node's id. What it can't do any more is enrol the device in your fleet through itself.
+    Read the address before you sign in;
+  - a client that doesn't check (an `inv` from before) is as it was.
 - **The approval rule: as pairing.** A sign-in grants the everyday scopes of its policy at once. What runs the fleet,
   holds its keys or changes how your agent acts on its own (`fleet:admin`, `vault:write`, `brain:write`: core's
   `SSO_APPROVAL_SCOPES`) waits for your approval from a device that already holds `fleet:admin`, on pairing's own path:
