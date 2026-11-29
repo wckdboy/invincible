@@ -659,6 +659,24 @@ export interface TeamTaskShipped {
   pr: number | null;
 }
 
+/** owner/repo of a github.com clone URL, or null. */
+export function githubRepo(url: string): { owner: string; repo: string } | null {
+  const m = url.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/);
+  return m ? { owner: m[1]!, repo: m[2]! } : null;
+}
+
+/** A branch name from a title: invincible/<words>-<run> (a run's ship, and a task's: taskBranch). */
+export function shipBranch(title: string, run: string): string {
+  const words = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
+  return `invincible/${words || "changes"}-${run.replace(/^q-/, "")}`;
+}
+
+/**
+ * A task's branch: its title's words and its id's last eight characters, all of them. shipBranch takes a run's id and drops
+ * the q- it begins with, so a task's own is given its own q- to drop: one id in 2048 ends in q- and six more.
+ */
+export const taskBranch = (title: string, task: string): string => shipBranch(title, `q-${task.slice(-8)}`);
+
 /** An agent's verified work shipped as a pull request, on your word; `title` is the pull request's (the task's when absent). */
 export const TeamShipInput = z.strictObject({ task: TeamTaskId, title: z.string().trim().min(1).max(120).optional() });
 /**

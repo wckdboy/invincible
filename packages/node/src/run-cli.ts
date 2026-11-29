@@ -33,6 +33,9 @@ import {
   type ClientCall,
   type ChatMessage,
   type AttachmentRef,
+  shipBranch,
+  taskBranch,
+  githubRepo,
 } from "@invincible/core";
 import type { ModelMessage, ToolImage } from "@invincible/models";
 import { DESKTOP_EVIDENCE, desktopBriefing, hardwareBriefing, SHIPMENT_SCRIPT, stepsNamed } from "@invincible/agents";
@@ -269,23 +272,8 @@ export const runId = (prefix = "q"): string =>
     .toString(36)
     .padStart(3, "0")}`;
 
-/** owner/repo of a github.com clone URL, or null. */
-export function githubRepo(url: string): { owner: string; repo: string } | null {
-  const m = url.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/);
-  return m ? { owner: m[1]!, repo: m[2]! } : null;
-}
-
-/** A branch name from a title: primary/<words>-<run>. */
-export function shipBranch(title: string, run: string): string {
-  const words = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
-  return `invincible/${words || "changes"}-${run.replace(/^q-/, "")}`;
-}
-
-/**
- * A task's branch: its title's words and its id's last eight characters, all of them. shipBranch takes a run's id and drops
- * the q- it begins with, so a task's own is given its own q- to drop: one id in 2048 ends in q- and six more.
- */
-export const taskBranch = (title: string, task: string): string => shipBranch(title, `q-${task.slice(-8)}`);
+// (A ship's branch, named in core, where inv reads it too; kept here for those that take it from here.)
+export { githubRepo, shipBranch, taskBranch };
 
 /** The GitHub connector for an owner: github-<owner> if installed with its key, else github if installed, else null. */
 export async function installedGithubConnector(node: NodeClient, owner: string): Promise<string | null> {
