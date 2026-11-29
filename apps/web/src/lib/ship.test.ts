@@ -17,7 +17,7 @@ describe("what came of Ship it, as the node says it", () => {
     });
   });
 
-  test("a receipt that names none is said as sent: the node keeps the task unshipped, so no pull request is claimed", () => {
+  test("a receipt that names none is said as sent: no pull request is claimed (the node marks it sent onto its branch)", () => {
     expect(shipOutcome({ receipt: "Pushed invincible/fix-sync-1a2b; the pull request wasn't opened", url: null, pr: null })).toEqual({
       shipped: null,
       said: "Sent. Its receipt: Pushed invincible/fix-sync-1a2b; the pull request wasn't opened",

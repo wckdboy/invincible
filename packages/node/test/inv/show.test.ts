@@ -205,7 +205,7 @@ describe("inv show, in a terminal", () => {
     expect(viewOf(lastFrame(io.stdout()))).toBe("APPROVE");
   });
 
-  test("sent with no pull request named (its node keeps it unshipped), or waiting on your word: said as it is, and sent once", async () => {
+  test("sent with no pull request named (its node marks it sent onto its branch), or waiting on your word: said as it is, and sent once", async () => {
     const cases = [
       [{ receipt: "pushed invincible/fix-it-c3d4e5f6; no pull request", url: null, pr: null }, "Sent. Its receipt: pushed invincible/fix-it-c3d4e5f6; no pull request"],
       [{ asked: "act_0123456789" }, "It waits for your word in Needs you (action act_0123456789)."],

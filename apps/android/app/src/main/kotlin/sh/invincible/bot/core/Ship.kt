@@ -8,8 +8,8 @@ import kotlinx.coroutines.flow.update
 /**
  * What came of Ship it (POST /api/team/ship: the node's shipTeamTask), said as the node says it (the PWA's lib/ship.ts,
  * held to the vectors' ship; inv's ce0b86a8): its pull request, with its link, only where the receipt names one's
- * address, which is when the node marks the task shipped; otherwise sent, with its receipt (the node keeps the task
- * unshipped), or waiting on your word in Needs you. And whether a task's Ship it is offered on this phone: never while one
+ * address; otherwise sent, with its receipt (the node marks the task sent onto its branch: TeamTask.Shipped, pull
+ * false), or waiting on your word in Needs you. And whether a task's Ship it is offered on this phone: never while one
  * is under way, nor again once it was answered, as a second would send the work twice; refused, nothing went, so it may
  * be asked again. (The speed agent's find, 29 November 2026: the app said nothing of what came of it, and offered it
  * again.)

@@ -1,8 +1,8 @@
 /**
  * What came of Ship it (POST /api/team/ship: the node's shipTeamTask), said as the node says it and as inv says it
- * (packages/node/src/inv/show.ts, ce0b86a8): a pull request opened only where the node's receipt names one's address,
- * which is when the node marks the task shipped; otherwise sent with a receipt that names none (the node keeps the task
- * unshipped), or waiting on your word in Needs you. And whether a task's Ship it is offered on this device: never while
+ * (packages/node/src/inv/show.ts, ce0b86a8): a pull request opened only where the node's receipt names one's address;
+ * otherwise sent with a receipt that names none (the node marks the task sent onto its branch: core's TeamTaskShipped,
+ * pull false), or waiting on your word in Needs you. And whether a task's Ship it is offered on this device: never while
  * one is under way, nor again once it was answered, as a second would send the work twice; refused, nothing was sent, so
  * it may be asked again. (The speed agent's find, 29 November 2026: every answer was said "Pull request opened".)
  */

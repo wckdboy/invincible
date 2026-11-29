@@ -3,8 +3,8 @@ import Observation
 
 /// What came of Ship it (POST /api/team/ship: the node's shipTeamTask), said as the node says it (the PWA's lib/ship.ts,
 /// held to the vectors' ship; inv's ce0b86a8): its pull request, with its link, only where the receipt names one's
-/// address, which is when the node marks the task shipped; otherwise sent, with its receipt (the node keeps the task
-/// unshipped), or waiting on your word in Needs you; refused, in the node's own words. (The speed agent's find, 29
+/// address; otherwise sent, with its receipt (the node marks the task sent onto its branch: TeamTask.Shipped, pull
+/// false), or waiting on your word in Needs you; refused, in the node's own words. (The speed agent's find, 29
 /// November 2026: the app said nothing of what came of it, and offered it again.)
 enum Ship {
     /// The node's answer: its receipt (with the pull request's address and number where it names them), or the action

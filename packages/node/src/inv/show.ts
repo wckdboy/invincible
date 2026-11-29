@@ -86,8 +86,8 @@ export const showCommand: Command = async (conn, args, flags, io) => {
 
   /**
    * y, on approve: the node opens its pull request (shipTeamTask, your word), and the receipt shows it. Otherwise what came
-   * of it, beneath: waiting on your word, or sent with a receipt that names no pull request (which the node doesn't keep
-   * as shipped either); once answered, it isn't sent again. Refused: why, and y may be pressed again.
+   * of it, beneath: waiting on your word, or sent with a receipt that names no pull request (which the node marks as sent
+   * onto its branch); once answered, it isn't sent again. Refused: why, and y may be pressed again.
    */
   const ship = async () => {
     try {

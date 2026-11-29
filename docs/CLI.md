@@ -142,6 +142,8 @@ Errors go to stderr as `inv: <what went wrong>`. With `--json` or `--stream`, st
 - **`inv give`:** `{"task", "agent", "room", "why"}`, or with `--wait` the proof.
 - **`inv watch`, `inv proof`:** the proof.
 - **`inv show`:** `{"task", "title", "word", "state", "timeline", "proof", "changes", "shipped"}` (below, "The views").
+  `shipped` is the task's mark, `{"url", "pr"}`, with `"pull": false` where its ship named no pull request (its `url`
+  then its branch's), or null.
 - **`inv peek`:** `{"task", "state", "word", "lines": [{"n", "at", "text"}], "asks": [asks]}`.
 - **`inv stop`, `inv again`, `inv allow`, `inv deny`:** `{"task"}`, or `{"id", "state"}` for an approval.
 - **`inv steer`:** `{"task", "waiting"}`, `waiting` being how many of its steers its run hasn't taken yet, this one
@@ -262,11 +264,11 @@ PROOF, DIFF, APPROVE, RECEIPT), and in a terminal its keys at the foot, as `inv`
 | `p` | **Proof** | How many of its checks (its gates and its review) passed, then its proof exactly as `inv proof` shows it. |
 | `d` | **Diff** | Its changes as its agent's VM holds them (`teamChanges`, read once, when the view first opens): how many files, additions and deletions, then each file's unified diff, and the files not yet added. Where they can't be read (its VM stopped), it says why. |
 | `a` | **Approve** | Its pull request before it is opened, framed as `inv asks` frames what waits for you: the repository, the branch, into its default branch, and its proof. Where one can't be opened, why: the task must be done, verified, with changes, not a fix, and not shipped already. |
-| after `y` | **Receipt** | The pull request opened, framed: its address, its branch, its proof and its cost. |
+| after `y` | **Receipt** | The pull request opened, framed: its address, its branch, its proof and its cost. Work sent with no pull request named is framed as "Sent: its branch", by its branch's address. |
 
 - **`y`, on Approve:** opens its pull request, as Ship it does in the apps (`shipTeamTask`, your word). It is opened for
   review: nothing is merged. Where the node asks you first, it says where (Needs you); where what it sent came back with
-  no pull request named, its receipt is said (the node doesn't keep it as shipped); either way `y` isn't offered again.
+  no pull request named, its receipt is said (the node marks it sent onto its branch); either way `y` isn't offered again.
   Where it refuses, its words are said beneath, and the view stays. On any other view, or where one can't be opened, `y`
   does nothing.
 - **Leaving:** `q`, Esc or Ctrl-C, with 0, and the terminal as it was (the views use its alternate screen). A view
