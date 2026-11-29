@@ -42355,6 +42355,7 @@
               "color": "#007745",
               "shape": 3
             },
+            "pr": null,
             "line": "Implemented workspace recovery and a missing-file fallback.",
             "end": "42s",
             "tone": "passed",
@@ -42364,6 +42365,7 @@
             "id": "b",
             "assignee": "lin",
             "name": "Lin",
+            "pr": null,
             "line": "Re-run the tests",
             "end": "6m 12s",
             "tone": "passed",
@@ -42392,6 +42394,7 @@
               "color": "#007745",
               "shape": 3
             },
+            "pr": null,
             "line": "The gate needs a Postgres this VM does not have: bun test db/ exits 1.",
             "end": "1m 30s",
             "tone": "failed",
@@ -42406,6 +42409,7 @@
               "color": "#007745",
               "shape": 3
             },
+            "pr": null,
             "line": "Make sync resumable",
             "end": "Working",
             "tone": "work",
@@ -42420,6 +42424,7 @@
               "color": "#007745",
               "shape": 3
             },
+            "pr": null,
             "line": "Then ship it",
             "end": "Queued",
             "tone": "waiting",
@@ -42434,6 +42439,7 @@
               "color": "#007745",
               "shape": 3
             },
+            "pr": null,
             "line": "Rename the importer",
             "end": "Asks you",
             "tone": "waiting",
@@ -42448,6 +42454,7 @@
               "color": "#007745",
               "shape": 3
             },
+            "pr": null,
             "line": "Cut off work",
             "end": "30s",
             "tone": "waiting",
@@ -42457,6 +42464,7 @@
             "id": "o",
             "assignee": "old",
             "name": "Old",
+            "pr": null,
             "line": "Old work",
             "end": "",
             "tone": "failed",

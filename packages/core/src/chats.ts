@@ -205,6 +205,9 @@ export interface ConversationView extends ConversationSummary {
   turn: TurnView | null;
   /** Your queued messages, in the order they'll be sent. */
   queue: QueuedMessage[];
+  /** Every task it gave from it and when (as UnderwayView's `given`), so the chat draws them with its first frame. Absent:
+   * a node from before them. */
+  given?: GivenTask[];
 }
 
 /** A title from the first thing you asked: its first line, at most 60 characters. */

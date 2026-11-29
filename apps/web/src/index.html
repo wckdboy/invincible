@@ -2089,7 +2089,10 @@
          a row each, the agent's face and name, what it did in a line, how long it took. Still: nothing in it moves. */
       .given { display: flex; flex-direction: column; margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
       .given-head { padding: 10px 14px 4px; }
-      .given-row { --orb-size: 24px; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); min-height: 52px; padding: 8px 14px; color: inherit; text-decoration: none; }
+      /* Each row the same height, read or in waiting (its line one line), so nothing moves as the tasks come. */
+      .given-row { --orb-size: 24px; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); height: 56px; padding: 0 14px; color: inherit; text-decoration: none; }
+      .given-face-wait { width: 24px; height: 24px; border-radius: 50%; background: var(--surface-3); }
+      .given-wait { width: 60%; height: 12px; }
       .given-row + .given-row { border-top: 1px solid var(--border); }
       @media (hover: hover) { .given-row:hover { background: var(--surface-2); } }
       .given-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -2098,7 +2101,6 @@
       .given-verdict { color: var(--failed); }
       .given-end { align-self: start; margin-top: 1px; color: var(--text-3); white-space: nowrap; }
       .given-row[data-tone="work"] .given-end { color: var(--text); }
-      @media (max-width: 767px) { .given-line { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
       /* A receipt (ui/receipt.ts, lib/receipt.ts; DESIGN.md, the receipt): after a ship or an approval, what was done, by
          whom, its proof and its cost, in one card filled one step off the page; red only where it failed. Still. */
       .receipt { --verdict: var(--ok); display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-3); padding: var(--card-pad); border-radius: var(--r-lg); background: var(--surface-2); }

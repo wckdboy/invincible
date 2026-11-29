@@ -3990,7 +3990,7 @@ export function createApp(ctx: AppContext) {
       if (!conversation) throw new HttpError(404, "no such conversation");
       const { messages, ...kept } = conversation;
       const running = ctx.turns.runningIn(kept.id);
-      const view: ConversationView = { ...chatSummary(kept), messages, turn: running ? turnView(running, p) : null, queue: queueView(kept.id).queue };
+      const view: ConversationView = { ...chatSummary(kept), messages, turn: running ? turnView(running, p) : null, queue: queueView(kept.id).queue, given: ctx.team?.store ? ctx.chats.handoffsGiven(kept.id) : [] };
       return { conversation: view };
     },
     updateConversation: (input, p) => {

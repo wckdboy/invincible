@@ -420,6 +420,8 @@ test("a task it gives from a kept chat is in that chat's row of what is under wa
   expect(given).toEqual([{ task: task.id, at: expect.any(Number) }]);
   expect(given![0]!.at).toBeGreaterThanOrEqual(task.createdAt - 1000);
   expect(given![0]!.at).toBeLessThanOrEqual(task.updatedAt);
+  // And the conversation itself carries them, so a chat opened draws the card with its first frame (no layout shift).
+  expect((await api<{ conversation: { given?: unknown[] } }>("conversation", { id })).conversation.given).toEqual(given);
   const other = daemon.chats.create({ title: "Elsewhere", project: null, role: "planner" }).id;
   expect(daemon.chats.handoffs(other)).toEqual([]);
   expect((await api<{ given?: unknown[] }>("underway", { id: other })).given).toEqual([]);

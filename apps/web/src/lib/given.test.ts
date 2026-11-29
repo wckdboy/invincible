@@ -40,9 +40,9 @@ describe("the tasks it gave, as one card under the answer that gave them", () =>
       task("b", { assignee: "lin", title: "Re-run the tests", record: record(372_000), output: "" }),
     ]));
     expect(rows).toEqual([
-      { id: "a", assignee: "ada", name: "Ada", avatar: { v: 4, color: "#ffd18a", shape: 2 }, line: "Implemented workspace recovery and a missing-file fallback.", end: "42s", tone: "passed", verdict: null },
+      { id: "a", assignee: "ada", name: "Ada", avatar: { v: 4, color: "#ffd18a", shape: 2 }, line: "Implemented workspace recovery and a missing-file fallback.", end: "42s", tone: "passed", verdict: null, pr: null },
       // (Nothing said: its title.)
-      { id: "b", assignee: "lin", name: "Lin", avatar: undefined, line: "Re-run the tests", end: "6m 12s", tone: "passed", verdict: null },
+      { id: "b", assignee: "lin", name: "Lin", avatar: undefined, line: "Re-run the tests", end: "6m 12s", tone: "passed", verdict: null, pr: null },
     ]);
   });
 
@@ -59,6 +59,11 @@ describe("the tasks it gave, as one card under the answer that gave them", () =>
       ["q", "Ada", "Then ship it", "Queued", "waiting", null],
       ["o", "Old", "Old work", "", "failed", "Stopped"],
     ]);
+  });
+
+  test("a task whose work was shipped says its pull request on its row (its receipt is in its thread)", () => {
+    const rows = givenRows(["s", "t"], team([task("s", { record: record(42_000), shipped: { url: "https://github.com/o/r/pull/128", pr: 128 } }), task("t", { shipped: { url: "https://example.test/9", pr: null } })]));
+    expect(rows.map((row) => row.pr)).toEqual(["PR #128", "Pull request"]);
   });
 
   test("its head says how many and how they stand, in a line", () => {

@@ -922,6 +922,38 @@ try {
       });
     }
   }
+  // A kept chat where your agent gave two tasks to the agents, with its tools (the stand-in above calls team_give twice):
+  // under its answer, the card of what it gave (where the checkout draws one). Made before the kept chat below, so Chat
+  // opens that one as it always did; and its agent doesn't write first in it as they end (where the node has the switch).
+  if (routes.teamFirst) await admin("teamFirst", { on: false });
+  const gaveIn = await fetch(`http://127.0.0.1:${port}${routes.chat!.path}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" },
+    body: JSON.stringify({ role: "planner", save: true, messages: [{ role: "user", content: "DELEGATE_TWO: have the agents restore the last workspace and check the missing-file case." }] }),
+  });
+  let shippedTask: string | null = null;
+  const givenChat = /"(cv_[A-Za-z0-9_-]{22})"/.exec(await gaveIn.text())?.[1] ?? null;
+  if (!gaveIn.ok || !givenChat) throw new Error(`the chat that gives work wasn't made: ${gaveIn.status}`);
+  await until("the chat that gives work to be answered", async () => (await admin("turns")).turns.length === 0);
+  // One of the tasks it gave, shipped once it ended (as your word on it does: its pull request), and one approval of
+  // yours sent, with its receipt (as a connector writes one): their receipts, in its thread, under the card of what it
+  // gave and in Needs you's recent decisions (where the checkout draws them).
+  const restore = ((await admin("team")).tasks as { id: string; title: string }[]).find((task) => task.title === "Restore the last workspace");
+  if (restore) {
+    await until("the task it gave to end", ended(restore.id), 45_000).catch((error) => console.error((error as Error).message));
+    // (As the node's markShipped writes it: its pull request on the task's own record, in team.db.)
+    const { Database } = await import("bun:sqlite");
+    const db = new Database(join(home.dir, "team.db"));
+    db.query("UPDATE team_jobs SET data = json_set(data, '$.shipped', json(?)) WHERE id = ?").run(JSON.stringify({ url: "https://github.com/acme/polykrom/pull/128", pr: 128 }), restore.id);
+    db.close();
+    shippedTask = restore.id;
+  }
+  // (Only where pictures are taken: Needs you's recent decisions, read after its parts, would otherwise move the place
+  // the shifts watch; that is the page's own, and said apart.)
+  const sent = `a_${"S".repeat(22)}`;
+  if (SHOTS && !SHIFTS) started.store.emit(started.identity, "action.requested", { id: sent, connector: "github", tool: "create_pull_request", args: { title: "Restore the last workspace", base: "main" }, class: "outward", target: "acme/polykrom", by: "loop:release", why: "Open the pull request for the workspace restore.", expires: Date.now() + 3_600_000 });
+  if (SHOTS && !SHIFTS) started.store.emit(started.identity, "action.decided", { id: sent, verdict: "approved", note: "Draft only, please." }, { trust: "owner" });
+  if (SHOTS && !SHIFTS) started.store.emit(started.identity, "action.done", { id: sent, ok: true, status: 201, receipt: "201 Created\nhttps://github.com/acme/polykrom/pull/128" });
   // A kept chat (asked through the real chat route, answered by the stand-in), a run in hand and a key it asked for.
   const asked = await fetch(`http://127.0.0.1:${port}${routes.chat!.path}`, {
     method: "POST",
@@ -948,34 +980,6 @@ try {
     if (!sent.ok || !attachedChat) throw new Error(`the kept chat with files wasn't made: ${sent.status}`);
     await until("the kept chat with files to be answered", async () => (await admin("turns")).turns.length === 0);
   }
-  // A kept chat where your agent gave two tasks to the agents, with its tools (the stand-in above calls team_give twice):
-  // under its answer, the card of what it gave (where the checkout draws one).
-  const gaveIn = await fetch(`http://127.0.0.1:${port}${routes.chat!.path}`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" },
-    body: JSON.stringify({ role: "planner", save: true, messages: [{ role: "user", content: "DELEGATE_TWO: have the agents restore the last workspace and check the missing-file case." }] }),
-  });
-  let shippedTask: string | null = null;
-  const givenChat = /"(cv_[A-Za-z0-9_-]{22})"/.exec(await gaveIn.text())?.[1] ?? null;
-  if (!gaveIn.ok || !givenChat) throw new Error(`the chat that gives work wasn't made: ${gaveIn.status}`);
-  await until("the chat that gives work to be answered", async () => (await admin("turns")).turns.length === 0);
-  // One of the tasks it gave, shipped once it ended (as your word on it does: its pull request), and one approval of
-  // yours sent, with its receipt (as a connector writes one): their receipts, in its thread, under the card of what it
-  // gave and in Needs you's recent decisions (where the checkout draws them).
-  const restore = ((await admin("team")).tasks as { id: string; title: string }[]).find((task) => task.title === "Restore the last workspace");
-  if (restore) {
-    await until("the task it gave to end", ended(restore.id), 45_000).catch((error) => console.error((error as Error).message));
-    // (As the node's markShipped writes it: its pull request on the task's own record, in team.db.)
-    const { Database } = await import("bun:sqlite");
-    const db = new Database(join(home.dir, "team.db"));
-    db.query("UPDATE team_jobs SET data = json_set(data, '$.shipped', json(?)) WHERE id = ?").run(JSON.stringify({ url: "https://github.com/acme/polykrom/pull/128", pr: 128 }), restore.id);
-    db.close();
-    shippedTask = restore.id;
-  }
-  const sent = `a_${"S".repeat(22)}`;
-  started.store.emit(started.identity, "action.requested", { id: sent, connector: "github", tool: "create_pull_request", args: { title: "Restore the last workspace", base: "main" }, class: "outward", target: "acme/polykrom", by: "loop:release", why: "Open the pull request for the workspace restore.", expires: Date.now() + 3_600_000 });
-  started.store.emit(started.identity, "action.decided", { id: sent, verdict: "approved", note: "Draft only, please." }, { trust: "owner" });
-  started.store.emit(started.identity, "action.done", { id: sent, ok: true, status: 201, receipt: "201 Created\nhttps://github.com/acme/polykrom/pull/128" });
   await admin("runProgress", { run: "measure-1", goal: "Make sync resume after a dropped connection", state: "working", plan: "1. Reproduce the drop.\n2. Resume from the last acknowledged entry.\n3. Run the gate.", step: 3, maxSteps: 30, doing: "bun test packages/link", revisions: 0, gates: [{ command: "bun test packages/link", by: "owner", exitCode: null }] });
   await admin("requestSecret", { name: "github-token", purpose: "To open the pull request for the sync fix." });
   // What it knows of you (with routes any checkout has): a fact you kept, and one it noticed, waiting for you.

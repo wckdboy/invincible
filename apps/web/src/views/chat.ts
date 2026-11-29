@@ -13,8 +13,6 @@ import { duration, relativeTime } from "../lib/time.ts";
 import { lookedWords } from "../lib/underway.ts";
 import { givenHead, givenRows, givenToTurns } from "../lib/given.ts";
 import { runTimeline } from "../lib/run-timeline.ts";
-import { shipReceipt } from "../lib/receipt.ts";
-import { receiptCard } from "../ui/receipt.ts";
 import { runTimelineView } from "./run-timeline.ts";
 import { hashOf } from "../lib/nav.ts";
 import { applyEvent, ASIDE_NOTHING_YET, asideOf, beginTurn, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keysAskedIn, NOT_KEPT, shownAgain, stateBadge, type Step, type Thread, type Turn, turnOf, undeliveredWords } from "../lib/turns.ts";
@@ -412,7 +410,11 @@ async function sync(api: Api): Promise<void> {
 const keptMessages = (conversation: ConversationView) => conversation.messages.map((m) => (m.status === "streaming" && !conversation.turn ? { ...m, status: "stopped" as const } : m));
 
 /** Show a kept chat as the node has it, and attach to the turn running in it. */
+/** What the chat on screen gave and when, as its conversation came (so its card is drawn with its first frame). */
+let keptGiven: { conversation: string; list: GivenTask[] } | null = null;
+
 function adopt(api: Api, conversation: ConversationView): void {
+  if (conversation.given) keptGiven = { conversation: conversation.id, list: conversation.given };
   const running = conversation.turn;
   unwatchable = running && !running.watchable ? running : null;
   if (live) return;
@@ -857,17 +859,23 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   /** Every task this chat gave and when, as the node last said (views/underway.ts): drawn as one card under the answer
    * that gave them (lib/given.ts), and drawn again as the team moves on. */
   let given: { conversation: string; list: GivenTask[] } | null = null;
-  const givenOf = (): Map<number, string[]> => (given && given.conversation === current?.id ? givenToTurns(thread.turns, given.list) : new Map());
+  const givenOf = (): Map<number, string[]> => {
+    // (What its live view of what is under way last said, else what came with the conversation.)
+    const list = given && given.conversation === current?.id ? given.list : keptGiven && keptGiven.conversation === current?.id ? keptGiven.list : null;
+    return list ? givenToTurns(thread.turns, list) : new Map();
+  };
   /** The card of the tasks an answer gave: each agent's face and name, what it did in a line, how long it took. */
   function fillGiven(host: HTMLElement, ids: readonly string[]): void {
     const snapshot = ctx.live.team.value;
-    const rows = snapshot && ids.length ? givenRows(ids, snapshot) : [];
+    // A row for each task it gave, each the same height: a task the team doesn't hold yet (or before the team is read) is
+    // a row in waiting, so nothing moves as they come (no layout shift).
+    const known = snapshot ? givenRows(ids, snapshot) : [];
+    const rows = ids.map((id) => known.find((row) => row.id === id) ?? null);
     // Its run's timeline, a tap away, kept open as the card is drawn again (and drawn again as its work moves on).
     const open = host.dataset.timeline === "open";
     const moved = open && snapshot ? ids.map((id) => snapshot.tasks.find((task) => task.id === id)).map((task) => task && [task.status, task.record?.startedAt, task.record?.endedAt, task.steers?.length]) : null;
-    // What it gave that was shipped since: each one's receipt, under the card.
-    const shipped = snapshot ? ids.flatMap((id) => snapshot.tasks.filter((task) => task.id === id && task.shipped)) : [];
-    const key = JSON.stringify([rows, moved, shipped.map((task) => [task.id, task.shipped, task.record?.endedAt])]);
+    const key = JSON.stringify([rows, moved]);
+    const head = givenHead(rows.map((row) => row ?? { tone: "waiting" as const }));
     if (host.dataset.key === key) return;
     host.dataset.key = key;
     host.hidden = !rows.length;
@@ -876,21 +884,22 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       rows.length
         ? h(
             "section",
-            { class: "given", "aria-label": givenHead(rows) },
-            h("p", { class: "eyebrow given-head" }, givenHead(rows)),
-            ...rows.map((row) =>
-              h(
-                "a",
-                { class: "given-row", href: hashOf("task", { task: row.id }), "data-tone": row.tone, title: `${row.name}'s task` },
-                agentFace({ id: row.assignee, profile: row.avatar, size: 24 }),
-                h("span", { class: "given-text" }, h("strong", { class: "given-name" }, row.name), h("span", { class: "given-line" }, row.verdict ? h("span", { class: "given-verdict" }, `${row.verdict} · `) : null, row.line)),
-                row.end ? h("span", { class: "tech given-end" }, row.end) : null,
-              ),
+            { class: "given", "aria-label": head },
+            h("p", { class: "eyebrow given-head" }, head),
+            ...rows.map((row, i) =>
+              row
+                ? h(
+                    "a",
+                    { class: "given-row", href: hashOf("task", { task: row.id }), "data-tone": row.tone, title: `${row.name}'s task` },
+                    agentFace({ id: row.assignee, profile: row.avatar, size: 24 }),
+                    h("span", { class: "given-text" }, h("strong", { class: "given-name" }, row.name), h("span", { class: "given-line" }, row.verdict ? h("span", { class: "given-verdict" }, `${row.verdict} · `) : null, row.line)),
+                    row.end || row.pr ? h("span", { class: "tech given-end" }, [row.pr, row.end].filter(Boolean).join(" · ")) : null,
+                  )
+                : h("a", { class: "given-row", href: hashOf("task", { task: ids[i]! }), "aria-busy": "true", "aria-label": "A task it gave, being read" }, h("span", { class: "given-face-wait", "aria-hidden": "true" }), h("span", { class: "given-text" }, h("span", { class: "skeleton sk-line given-wait" }))),
             ),
             timelineFold(host, ids, open),
           )
         : null,
-      ...(rows.length ? shipped.flatMap((task) => ((receipt) => (receipt ? [receiptCard(receipt)] : []))(shipReceipt(task, rows.find((row) => row.id === task.id)?.name ?? task.assignee, null))) : []),
     );
   }
   /** A run's timeline (lib/run-timeline.ts), folded under the card of the tasks it gave: drawn once opened. */
