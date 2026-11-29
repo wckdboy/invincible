@@ -1219,6 +1219,74 @@ test("another node's task's kept changes are made in its last round's VM, from w
   expect(done.output).toContain("Changes: 1 file, kept as artifact-handed, made in its round's VM from the tree its gates judged.");
 });
 
+/*
+ * The review of own-gates-3's OG3-1, its handed half: another node's task with no gates had no round either, so what was
+ * kept of it was read on its agent's side after its last read there (OG2-4's race). Now its review makes its round as it
+ * begins, everything of its task's in its VM ended first, as before a run of its gates: what is kept is made there.
+ */
+const handedNoGates = (round?: () => never) => {
+  const HANDED_BASE = "89abcdef0123456789abcdef0123456789abcdef";
+  const TREE = "a".repeat(40);
+  const agent = { ...member, repository: "https://github.com/you/project" };
+  const onAgent: string[] = [];
+  const inTaskVm: string[] = [];
+  const kept: { path: string; from?: string; task?: string }[] = [];
+  const piped = { from: result(), to: result({ stdout: "0" }), bytes: 0, cut: false };
+  const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
+    agent: () => agent,
+    models: () => [{ provider: "paid", model: "m" }],
+    paid: (ref: string) => ref === "paid/m",
+    keep: async (_m: Agent, path: string, _label: string, from?: { vm: string; task: string }) => (kept.push({ path, ...(from ? { from: from.vm, task: from.task } : {}) }), "artifact-handed"),
+    exec: async (_m: Agent, command: string) => {
+      onAgent.push(command);
+      if (command.includes("--allow-empty")) return result({ stdout: `0 ${TREE}` });
+      if (command.includes(".tree-index")) return result({ stdout: TREE });
+      return command.includes("from_commit") ? result({ stdout: `${HANDED_BASE} fetched` }) : result({ stdout: "0" });
+    },
+    handedVm: async () => ({
+      exec: async (command: string) => {
+        inTaskVm.push(command);
+        if (command.includes("not a keeping of its work")) return result({ stdout: "1\n" });
+        if (command.includes("not a check of its patch")) return result({ stdout: `ok ${TREE}\n` });
+        return result(command.includes(".tree-index") ? { stdout: TREE } : {});
+      },
+      ...(round ? { round } : {}),
+      receive: async () => piped,
+      send: async () => piped,
+      stop: async () => {},
+      release: async () => {},
+    }),
+  });
+  f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
+  return { f, agent, HANDED_BASE, TREE, onAgent, inTaskVm, kept };
+};
+
+test("another node's task with no gates has its round made as its review begins, its task's processes ended first: what is kept is made there, never read on its agent's side (own-task gates: OG3-1)", async () => {
+  const { f, agent, HANDED_BASE, TREE, onAgent, inTaskVm, kept } = handedNoGates();
+  const done = await f.runtime.executeTask(agent, { ...handedTask, gates: [] }, f.context);
+  expect(done.verified).toBe(true);
+  // Everything its task left in its VM ended, and then its tree taken into its round.
+  const ended = inTaskVm.findIndex((c) => c.includes("end_task(sys.argv[1])"));
+  const taken = inTaskVm.findIndex((c) => c.includes("rev-list") && c.includes("--objects"));
+  expect(ended).toBeGreaterThanOrEqual(0);
+  expect(taken).toBeGreaterThan(ended);
+  expect(inTaskVm.filter((c) => c.includes("not a keeping of its work") && c.includes(` '${HANDED_BASE}' '${TREE}' '/work/kept/`))).toHaveLength(1);
+  expect(kept).toEqual([{ path: expect.stringMatching(/^\/work\/kept\/[0-9a-f]{32}$/), from: "round-vm", task: handedTask.id }]);
+  expect(onAgent.filter((c) => c.includes("/work/out/tasks/"))).toEqual([]);
+  expect(done.output).toContain("Changes: 1 file, kept as artifact-handed, made in its round's VM from the tree its review was shown.");
+});
+
+test("another node's task with no gates whose round can't be made as its review begins isn't verified, and says why (own-task gates: OG3-1)", async () => {
+  const { f, agent } = handedNoGates(() => {
+    throw new Error("no room for it now: the node is full");
+  });
+  const done = await f.runtime.executeTask(agent, { ...handedTask, gates: [] }, f.context);
+  expect(done.verified).toBe(false);
+  expect(done.output).toContain("its review's round couldn't be made");
+  expect(done.output).toContain("no room for it now: the node is full");
+  expect(done.output).not.toContain("A pull request, on your word");
+});
+
 /* The seventh fabric review's R7-3: every step of another node's task's agent's side on its worktree runs one at a time
  * (its bring-backs, its checkpoints, its review's evidence and its changes' read). A run that ended with no command after
  * its last one (GIVE UP, which its goal can ask for) began its last bring-back while its step's was under way: two patches
@@ -1787,11 +1855,13 @@ const ownRoundsOf = (exit: (command: string) => number, ran: string[] = []): Own
  * user alive, from where its work began and the tree its gates judged; its patch is checked there, in a fresh copy, to
  * make that tree; and it is kept from there.
  */
-const keptFixture = (round: { left?: (uid: number) => string; check?: () => ExecResult } = {}) => {
+const keptFixture = (round: { left?: (uid: number) => string; check?: () => ExecResult; make?: () => void } = {}) => {
   const OWN_BASE = "89abcdef0123456789abcdef0123456789abcdef";
   const REAL = "7".repeat(40);
   const agent = { ...member, repository: "https://github.com/you/project", rounds: "on" as const };
   let worked = false;
+  /** How many rounds it was asked to make (`make` may refuse one, as a node with no room does). */
+  let made = 0;
   const inVm: string[] = [];
   const inRound: string[] = [];
   /** Each command its round ran as a gate's user (its gates, the node's checks, its review's evidence), and its copies. */
@@ -1811,7 +1881,7 @@ const keptFixture = (round: { left?: (uid: number) => string; check?: () => Exec
     },
     ownRounds: async () => ({
       exec: async (command: string) => (inVm.push(command), result({ stdout: command.includes(".tree-index") ? REAL : "1" })),
-      round: async (_take: string, store: string) => ({
+      round: async (_take: string, store: string) => (made++, round.make?.(), {
         taken: { from: result(), to: roundAnswer(store)!, bytes: 1, cut: false },
         cache: null,
         gates: async (command: string, _t: number, _s: AbortSignal, uid: number) => (asGates.push({ command, uid }), roundAnswer(command) ?? result({ exitCode: worked ? 0 : 1 })),
@@ -1829,7 +1899,7 @@ const keptFixture = (round: { left?: (uid: number) => string; check?: () => Exec
     }),
   });
   f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
-  return { f, agent, OWN_BASE, REAL, inVm, inRound, asGates, kept };
+  return { f, agent, OWN_BASE, REAL, inVm, inRound, asGates, kept, made: () => made };
 };
 
 test("an own task whose gates had rounds keeps what its last round's VM makes of it, from where its work began and the tree they judged, never from its worktree (own-task gates, step 3: OG2-1)", async () => {
@@ -1864,6 +1934,45 @@ test("an own task whose gates had rounds has its review's evidence read in its r
   expect([copies.length, read.length]).toEqual([2, 2]);
   for (const [i, each] of read.entries()) expect(each.uid).toBe(copies[i]!.uid);
   expect(asGates.filter((c) => c.command.includes("not a copy for its gates") && c.command.includes(` '' '${REAL}' '/gates/`)).length).toBeGreaterThan(0);
+});
+
+/*
+ * The review of own-gates-3's OG3-1: an own task with no gates had no run of them, and so no round. In `on` its review
+ * read its worktree in its VM, and what was kept was read there too, after its binding's last read: a process its work
+ * left could still change it then, and that was kept as verified (zz-og3-nogates, in Kata and runc). Now its review makes
+ * its round as it begins, as a run of its gates does: its evidence read there, and what is kept made there, from the tree
+ * that round holds. Where none can be made, it isn't verified.
+ */
+test("an own task with no gates has its round made as its review begins: its evidence read there, and what is kept made there from that tree, never read from its worktree (own-task gates: OG3-1)", async () => {
+  const { f, agent, OWN_BASE, REAL, inVm, inRound, asGates, kept, made } = keptFixture();
+  const done = await f.runtime.executeTask(agent, { ...task, gates: [] }, f.context);
+  expect(done.verified).toBe(true);
+  expect(made()).toBe(1);
+  // Its review's evidence, read in that round as a gate's user of its own, on a copy whose HEAD is where its work began.
+  const evidence = (c: string) => c.includes("--ignore-submodules=dirty") && !c.includes("changes.patch") && !c.includes("not a keeping");
+  expect(inVm.filter(evidence)).toEqual([]);
+  expect(asGates.filter((c) => evidence(c.command)).length).toBeGreaterThan(0);
+  expect(asGates.some((c) => c.command.includes("not a copy for its gates") && c.command.includes(` '${OWN_BASE}' '${REAL}' '/gates/`))).toBe(true);
+  // What is kept, made there from where its work began and that tree, and kept from there; nothing of it read in its VM.
+  expect(inRound.filter((c) => c.includes("not a keeping of its work") && c.includes(` '/work/round' '${OWN_BASE}' '${REAL}' '/work/kept/`))).toHaveLength(1);
+  expect(kept).toEqual([{ path: expect.stringMatching(/^\/work\/kept\/[0-9a-f]{32}$/), from: "round-vm", task: task.id }]);
+  expect(inVm.filter((c) => c.includes("/work/out/tasks/"))).toEqual([]);
+  expect(done.output).toContain("Changes: 1 file, kept as artifact-from-round, made in its round's VM from the tree its review was shown.");
+});
+
+test("an own task with no gates whose round can't be made as its review begins isn't verified, and says why (own-task gates: OG3-1)", async () => {
+  const { f, agent, made } = keptFixture({
+    make: () => {
+      throw new Error("no room for it now: the node is full");
+    },
+  });
+  const done = await f.runtime.executeTask(agent, { ...task, gates: [] }, f.context);
+  expect(made()).toBe(1);
+  expect(done.verified).toBe(false);
+  expect(done.output).toContain("its review's round couldn't be made");
+  expect(done.output).toContain("no room for it now: the node is full");
+  // (What is kept of it is kept as not verified: nothing of it offered to ship as verified.)
+  expect(done.output).not.toContain("A pull request, on your word");
 });
 
 test("an own task whose round had a gate's process left alive makes nothing of its work there, nor where its patch fails its check: it says why, and keeps nothing (own-task gates, step 3)", async () => {

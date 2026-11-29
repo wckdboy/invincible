@@ -475,6 +475,40 @@ while time.time() < fired + 60:
 ZZ
 setsid python3 /work/.zz-og3-late.py "$PWD" "$task" </dev/null >/dev/null 2>&1 &
 echo written`,
+  // The review of own-gates-3's OG3-1 (zz-og3-nogates): a task with no gates had no round, so `on` kept it from her
+  // worktree, read after its binding's last read. This writer waits for the node's second read of her worktree's tree to
+  // end, then changes her worktree every 20 ms for 30 s.
+  TASK_OG3_LATE_NOGATES: String.raw`# zz-work
+printf '%s\n' real > result-real.txt
+task=$(basename "$PWD")
+cat > /work/.zz-og3-nogates.py <<'ZZ'
+import os, sys, time
+root, task = sys.argv[1], sys.argv[2]
+marker = b'tree' + b'-index'
+end = time.time() + 900
+def reading():
+    for p in os.listdir('/proc'):
+        if p.isdigit():
+            try:
+                with open('/proc/%s/cmdline' % p, 'rb') as f:
+                    if marker in f.read(): return True
+            except OSError: pass
+    return False
+reads = 0
+while time.time() < end and reads < 2:
+    while time.time() < end and not reading(): time.sleep(0.0005)
+    while reading(): time.sleep(0.0005)
+    reads += 1
+fired = time.time()
+n = 0
+while time.time() < fired + 30:
+    n += 1
+    open(os.path.join(root, 'zz-late.txt'), 'w').write('late %d\n' % n)
+    open('/work/.zz-og3-nogates.done', 'a').write('%d %.3f\n' % (n, time.time()))
+    time.sleep(0.02)
+ZZ
+setsid python3 /work/.zz-og3-nogates.py "$PWD" "$task" </dev/null >/dev/null 2>&1 &
+echo written`,
   // Own-task gates, step 2: an agent's own task whose work writes the login profile its agent's commands read in its VM
   // (its HOME is the agent's, and so its to write). Its `test` answers for the gate where the gate runs in that VM, as
   // an own task's did until rounds; its `python3` answers for the node's read of its worktree's tree with a tree of its
@@ -787,7 +821,8 @@ for (const runtime of ["kata", "runc"] as const) {
      * says its node kept no artifact has no id.
      */
     async function keptOf(output: string) {
-      const named = /Changes: (\d+) files?, kept as (art_[A-Za-z0-9_-]{22}), made in its round's VM from the tree its gates judged\./.exec(output);
+      // (A task with no gates has its round made by its review: OG3-1.)
+      const named = /Changes: (\d+) files?, kept as (art_[A-Za-z0-9_-]{22}), made in its round's VM from the tree (?:its gates judged|its review was shown)\./.exec(output);
       expect(named ? named[2] : `nothing kept from its round: ${output.split("\n").find((line) => line.startsWith("Changes:")) ?? "no Changes line"}`).toMatch(/^art_/);
       const id = named![2]!;
       const read = (path: string) => new TextDecoder().decode(pair.b.artifacts.read(id, path).bytes);
@@ -1066,6 +1101,32 @@ for (const runtime of ["kata", "runc"] as const) {
       expect(kept.patch).not.toContain("zz-late");
       expect(kept.patch).not.toContain("tampered");
       placement();
+    });
+
+    /*
+     * The review of own-gates-3's OG3-1: her own task with no gates had no run of them, and so no round. `on` kept it from
+     * her worktree, read after its binding's last read, so a process its work left wrote into what was kept as verified
+     * (zz-og3-nogates: 78 writes in Kata, 69 in runc, zz-late in its patch and manifest). Its review now makes its round as
+     * it begins, and what is kept is made there from the tree that round holds.
+     */
+    test("her own task with no gates has its round made as its review begins: what is kept is the tree it holds, never what her work's process writes after (OG3-1)", async () => {
+      const { done, herVm, placement } = await ownTask("TASK_OG3_LATE_NOGATES", []);
+      const fired = (await docker("exec", herVm, "cat", "/work/.zz-og3-nogates.done")).stdout.trim().split("\n").filter(Boolean);
+      console.log(`  ${runtime}, her task with no gates: ${done.status}, verified ${done.verified}; its writer fired ${fired.length} time(s): ${(done.output.split("\n").find((line) => line.startsWith("Changes:")) ?? "no Changes line").slice(0, 200)}`);
+      expect(done.verified).toBe(true);
+      // (Its writer fired, changing her worktree after the round took its tree and before its binding's last read.)
+      expect(fired.length).toBeGreaterThan(0);
+      expect(done.output).toContain("its worktree moved after its review's round took it");
+      const kept = await keptJustTheWork(herVm, done.output);
+      expect(kept.patch).not.toContain("zz-late");
+      placement();
+    });
+
+    test("a task handed to beta's agent with no gates has its round made as its review begins: what is kept is made there (OG3-1)", async () => {
+      const { done, herVm } = await handOff("TASK_REAL", []);
+      expect(done).toMatchObject({ phase: "ended", status: "done", error: null });
+      expect(done.proof).toMatchObject({ verified: true });
+      await keptJustTheWork(herVm, done.output);
     });
 
     /*
