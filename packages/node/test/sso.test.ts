@@ -1524,6 +1524,33 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
     expect((await callback(await stateOf(yours.res))).status).toBe(303);
   });
 
+  // The re-check of 29 November 2026, N2: room was made from sign-ins in any state, so behind a proxy you haven't named
+  // (every request one source) a stranger's four starts pushed out yours while it waited on its confirmation page.
+  test("a sign-in past its provider, on its confirmation page, is never pushed out to make room: only those still pending are", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_SECRET, allowed: [{ id: 583231 }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const yours = await h.startFlow(h.makeClient(), "github", { peer: "192.0.2.5", returnTo: "native" });
+    const state = new URL(((await yours.res.json()) as { authorizeUrl: string }).authorizeUrl).searchParams.get("state")!;
+    const page = await h.req("GET", `/connect/sso/callback/github?code=c&state=${encodeURIComponent(state)}`, { peer: "192.0.2.5" });
+    const form = confirmFields(await page.text());
+    expect(form).not.toBeNull();
+
+    // A stranger at the same address (one source, as behind an unnamed proxy): more starts than one source may hold.
+    for (let i = 0; i < 6; i++) expect((await h.startFlow(h.makeClient(), "github", { peer: "192.0.2.5" })).res.status).toBe(200);
+
+    const confirmed = await h.req("POST", "/connect/sso/confirm", {
+      body: new URLSearchParams({ ...form!, action: "connect" }).toString(),
+      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin" },
+      peer: "192.0.2.5",
+    });
+    expect(confirmed.status).toBe(303);
+    expect(new URL(confirmed.headers.get("location") ?? "invincible://sso-callback").searchParams.get("ticket")).not.toBeNull();
+  });
+
   test("a source's limit is the same every minute: ten starts, not eleven, after a quiet minute", async () => {
     const h = createHarness();
     await h.sso.setProvider(

@@ -828,11 +828,17 @@ export class SsoService {
 
   /**
    * Room for one more pending sign-in from `source`, never by refusing it: past SSO_MAX_PENDING_PER_SOURCE its own
-   * oldest goes; with every slot taken, the oldest of the source holding the most. One client can't lock you out.
+   * oldest goes; with every slot taken, the oldest of the source holding the most. One client can't lock you out. Only
+   * sign-ins still pending (not yet back from their provider) count, and only they make room: one past its provider,
+   * on its confirmation page or holding its ticket, is someone who signed in, and no stranger's start pushes it out (the
+   * re-check of 29 November 2026, N2: behind a proxy you haven't named, every request is one source).
    */
   private makeRoom(source: string): void {
     const bySource = new Map<string, SsoTx[]>();
+    let pending = 0;
     for (const tx of this.txs.values()) {
+      if (tx.state !== "pending") continue;
+      pending++;
       const list = bySource.get(tx.source) ?? [];
       list.push(tx);
       bySource.set(tx.source, list);
@@ -843,7 +849,7 @@ export class SsoService {
       this.txs.delete(oldest.tx);
       return;
     }
-    if (this.txs.size < SSO_MAX_PENDING) return;
+    if (pending < SSO_MAX_PENDING) return;
     let busiest: SsoTx[] = [];
     for (const list of bySource.values()) if (list.length > busiest.length) busiest = list;
     const oldest = busiest.reduce((a, b) => (b.createdAt < a.createdAt ? b : a));
