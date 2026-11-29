@@ -44,7 +44,8 @@ export class GovernedSandboxHost extends SandboxHost {
     let ticket: Awaited<ReturnType<Governor["acquire"]>>;
     try {
       // A persistent one (an agent's own VM) takes no slot: it holds its memory of the ceiling, and its threads while it works.
-      ticket = await this.governed.governor.acquire(need, { run: input.run ?? "adhoc", kept: input.persistent }, wait.signal);
+      // (One made only if there is room now, a shadow's round, takes a slot free at once or none: OG3-4.)
+      ticket = await this.governed.governor.acquire(need, { run: input.run ?? "adhoc", kept: input.persistent, ...(wait.now ? { now: true } : {}) }, wait.signal);
     } catch (error) {
       if (error instanceof CapacityError) throw new SandboxError(error.message, error.status);
       throw error;

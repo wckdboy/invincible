@@ -205,13 +205,14 @@ export class TaskVms {
       gating = null;
       if (was) await this.remove(host, was, run);
     };
-    const round = async (take: string, store: string, fill: string, timeoutSec: number, signal: AbortSignal): Promise<HandedRound> => {
+    const round = async (take: string, store: string, fill: string, timeoutSec: number, signal: AbortSignal, now?: boolean): Promise<HandedRound> => {
       if (signal.aborted) throw new Error("its work has stopped");
       await endRound();
       // Its install cache filled first, from the tree's bun.lock alone, as the round's VM mounts it as it is made.
       const cache = fill && host.hasInstallCache() ? await filled(host, vm, fill, from.own ? { task: from.task } : undefined) : null;
       if (signal.aborted) throw new Error("its work has stopped");
-      const gate = (await host.createGateVm({ task: from.task, of: vm, beside: from.beside, run, ttlMinutes: TASK_VM_MINUTES, ...(from.own ? { own: true } : {}) }, signal)).id;
+      // (A shadow's round only where there is room for it now: it waits for nothing. OG3-4.)
+      const gate = (await host.createGateVm({ task: from.task, of: vm, beside: from.beside, run, ttlMinutes: TASK_VM_MINUTES, ...(from.own ? { own: true } : {}), ...(now ? { now: true as const } : {}) }, signal)).id;
       gating = gate;
       // (A task that ended while it was made has it removed now: its end removed the round it knew of.)
       if (signal.aborted || stopped()) {

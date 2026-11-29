@@ -131,7 +131,8 @@ export interface OwnRounds {
    * review's evidence and the changes kept of it are read so, and nothing its work writes in its HOME answers for them.
    */
   exec(command: string, timeoutSec: number, signal: AbortSignal): Promise<ExecResult>;
-  round(take: string, store: string, fill: string, timeoutSec: number, signal: AbortSignal): Promise<HandedRound>;
+  /** `now`: made only if its node has room for it now, never waiting for a slot (a shadow's round: the review of own-gates-3's OG3-4). */
+  round(take: string, store: string, fill: string, timeoutSec: number, signal: AbortSignal, now?: boolean): Promise<HandedRound>;
   release(): Promise<void>;
 }
 const releasingRounds = (rounds: OwnRounds) => ({ rounds, [Symbol.asyncDispose]: () => rounds.release().catch(() => {}) });
@@ -1345,7 +1346,8 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         return { on: at, uid, ms: made.durationMs };
       };
       /** What its gates judge, as their run begins: its clone's tree read in its VM, or its folder, given to a round's VM of its own. */
-      const gatesBegin = async (): Promise<void> => {
+      /** (`now`: its round made only if its node has room for it now, as a shadow's is: OG3-4.) */
+      const gatesBegin = async (now = false): Promise<void> => {
         judged = null;
         round = null;
         let tree = "";
@@ -1363,7 +1365,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         try {
           // (In a repository, where its work began goes with its tree: what is kept of it is made there from the two.)
           const asked = [handedRoundTake(root, tree, tree ? base : ""), handedRoundStore(tree, HANDED_ROUND_STORE, tree ? base : ""), handedManifests(root, tree)] as const;
-          made = await (own ? own.vm.round(...asked, 900, ctx.signal) : rounds!.rounds.round(...asked, 900, ctx.signal));
+          made = await (own ? own.vm.round(...asked, 900, ctx.signal) : rounds!.rounds.round(...asked, 900, ctx.signal, now));
         } catch (error) {
           judged = { why: `its gates' VM couldn't be made: ${redact(String((error as Error)?.message ?? error)).slice(0, 200)}` };
           return;
@@ -1434,7 +1436,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
        * are (`before`, `after`); whether every gate and every check of the node's came out there as in its VM (`same`); why
        * any part of them couldn't be had (the first); and what they took, all of it (`ms`), the price of switching them on.
        */
-      const shadow = { exits: [] as number[], before: [] as number[], after: [] as number[], same: true, why: null as string | null, ms: 0 };
+      const shadow = { exits: [] as number[], before: [] as number[], after: [] as number[], same: true, why: null as string | null, ms: 0, skipped: false };
       /** A part of its rounds in shadow, timed: what it took is counted, whatever came of it. */
       const timed = async <T>(step: () => Promise<T>): Promise<T> => {
         const began = Date.now();
@@ -1445,10 +1447,23 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         }
       };
       /** In shadow, a run of its gates' beginning: its round made beside them, as `on` makes it (gatesBegin). */
+      /**
+       * In shadow, a run of its gates' beginning: its round made beside them, as `on` makes it (gatesBegin), but only if
+       * its node has room for it now. Shadow never waits for a slot before today's gates run, nor holds the node's queue
+       * (the review of own-gates-3's OG3-4: on a node with no room for a second VM as big, up to 30 minutes at each run of
+       * its gates). With no room, or no round, that run of its rounds is skipped: why is kept and said, and today's gates
+       * go on at once.
+       */
       const shadowGatesBegin = async () => {
         shadow.exits = [];
-        await timed(gatesBegin);
-        if (judged && "why" in judged) shadow.why ??= judged.why;
+        shadow.skipped = false;
+        await timed(() => gatesBegin(true));
+        if (judged && "why" in judged) {
+          shadow.skipped = true;
+          shadow.same = false;
+          shadow.why ??= `skipped: ${judged.why}`;
+          ctx.emit(`Shadow · this run of its gates' rounds skipped: ${judged.why}`);
+        }
       };
       /**
        * In shadow: a gate, a check of the node's or its review's evidence that ran in its VM, which decides (`ran`), run again
@@ -1458,7 +1473,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
        * was committed, which is no difference of theirs). Anything else, as it came.
        */
       const beside = async (command: string, limit: number, what: "gate" | "evidence" | "check" | "own" | undefined, ran: ExecResult): Promise<ExecResult> => {
-        if (!shadowed || !rounds || !what || what === "own" || (what === "evidence" && !(judged && "tree" in judged))) return ran;
+        if (!shadowed || !rounds || !what || what === "own" || shadow.skipped || (what === "evidence" && !(judged && "tree" in judged))) return ran;
         const there = await timed(() => onCopy(command, limit, what)).catch(failed);
         // (Exit -1: it couldn't be had there, its copy, its round or its check.)
         if (there.exitCode === -1) shadow.why ??= said(there);

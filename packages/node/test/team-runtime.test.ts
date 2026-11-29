@@ -1921,6 +1921,8 @@ const shadowFixture = (opts: { inRound?: () => number; digest?: string; movedAtK
   const asGates: { command: string; uid: number }[] = [];
   const kept: { path: string; from?: string; task?: string }[] = [];
   const lines: string[] = [];
+  /** How each of its rounds was asked: in shadow, only where its node has room for it now (OG3-4). */
+  const nows: (boolean | undefined)[] = [];
   const f = fixture([say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")], {
     agent: () => agent,
     models: () => [{ provider: "paid", model: "m" }],
@@ -1943,7 +1945,8 @@ const shadowFixture = (opts: { inRound?: () => number; digest?: string; movedAtK
         : {
             // Its worktree's tree, by no profile: as its gates began; and as what is kept of it was read, where it moved.
             exec: async (command: string) => result({ stdout: command.includes(".tree-index") ? (opts.movedAtKeep && read ? MOVED : REAL) : "1" }),
-            round: async (_take: string, store: string) => {
+            round: async (_take: string, store: string, _fill: string, _timeout: number, _signal: AbortSignal, now?: boolean) => {
+              nows.push(now);
               await Bun.sleep(opts.slowMs ?? 0);
               if (opts.noRound) throw new Error(opts.noRound);
               return {
@@ -1965,15 +1968,18 @@ const shadowFixture = (opts: { inRound?: () => number; digest?: string; movedAtK
   });
   f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
   const run = () => f.runtime.executeTask(agent, { ...task, gates: ["bun test tests/a.test.ts"] }, { ...f.context, emit: (line: string) => void lines.push(line) });
-  return { run, REAL, inVm, inRound, asGates, kept, lines };
+  return { run, REAL, inVm, inRound, asGates, kept, lines, nows };
 };
 const gateOf = (c: string) => c.includes("bun test tests/a.test.ts") && !c.includes("not a copy");
 const shadowSaid = (lines: string[]) => lines.filter((line) => line.startsWith("Shadow · "));
 
 test("an agent's own task in shadow: its gates in its VM decide and what is kept is read there from its worktree, as ever; its rounds run beside as `on` runs them, come out as its VM's, and are kept with its record and said; nothing of theirs ships (own-task gates, step 3)", async () => {
-  const { run, REAL, inVm, inRound, asGates, kept, lines } = shadowFixture({ slowMs: 150 });
+  const { run, REAL, inVm, inRound, asGates, kept, lines, nows } = shadowFixture({ slowMs: 150 });
   const done = await run();
   expect(done.verified).toBe(true);
+  // (Each of its rounds asked only where its node has room for it now: shadow waits for no slot. OG3-4.)
+  expect(nows.length).toBeGreaterThanOrEqual(2);
+  expect(nows.every((now) => now === true)).toBe(true);
   // Its gate in its VM, which decided (before the work, and after), and the node's check of its test there.
   expect(inVm.filter(gateOf)).toHaveLength(2);
   expect(inVm.filter((c) => c.includes("sha256sum")).length).toBeGreaterThanOrEqual(2);
@@ -2019,15 +2025,18 @@ test("an agent's own task in shadow whose node has no rounds for it, or whose ro
   expect(none.lines).toContain("Shadow · no rounds beside its VM: its agent's VM isn't on this node");
   expect(none.lines.filter((line) => line.startsWith("Gates · in its VM"))).toEqual([]);
   expect(unmade.record).toMatchObject({ gatesIn: "vm", shadow: { before: [], after: [], same: false, seconds: 0, why: "its agent's VM isn't on this node" } });
-  // Its round's VM can't be made: each gate and check beside fails to run there, and nothing is made of what it'd keep.
-  const refused = shadowFixture({ noRound: "no room for it on this node" });
+  // Its round's VM can't be made (no room for it now, as its node says where a shadow's round waits for none: OG3-4):
+  // that run of its rounds is skipped, nothing of it runs beside, and nothing is made of what it'd keep.
+  const refused = shadowFixture({ noRound: "no room for it now: every slot is in use" });
   const done = await refused.run();
   expect(done.verified).toBe(true);
   expect(refused.kept).toEqual([{ path: `/work/out/tasks/${task.id}` }]);
   expect(refused.inRound).toEqual([]);
-  expect(done.record).toMatchObject({ gatesIn: "vm", shadow: { before: [-1], after: [-1], same: false, why: "its gates' VM couldn't be made: no room for it on this node" } });
+  expect(refused.asGates).toEqual([]);
+  expect(done.record).toMatchObject({ gatesIn: "vm", shadow: { before: [], after: [], same: false, why: "skipped: its gates' VM couldn't be made: no room for it now: every slot is in use" } });
   expect("tree" in done.record!.shadow!).toBe(false);
-  expect(refused.lines).toContain(`Shadow · "bun test tests/a.test.ts" exited -1 in its round, 1 in its VM (its gates' VM couldn't be made: no room for it on this node)`);
+  expect(refused.lines).toContain("Shadow · this run of its gates' rounds skipped: its gates' VM couldn't be made: no room for it now: every slot is in use");
+  expect(refused.lines.filter((line) => line.includes("in its round,"))).toEqual([]);
 });
 
 /*

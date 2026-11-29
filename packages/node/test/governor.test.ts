@@ -224,6 +224,28 @@ describe("sandbox slots", () => {
     expect(g.usage().queued).toBe(0);
   });
 
+  /*
+   * The review of own-gates-3's OG3-4: a shadow's round waited for a slot before its task's own gates ran, up to 30 minutes
+   * at each run of them, at the head of the queue meanwhile. One asked `now` takes a slot free at once, in its turn, or is
+   * refused at once, saying why, and nothing of it waits.
+   */
+  test("one asked now takes a slot free at once, in its turn, or is refused at once, saying why, and leaves nothing waiting", async () => {
+    // (A minute's wait: one that waited would be this test's timeout, never a refusal.)
+    const { g } = governor({ maxWaitMs: 60_000 });
+    const a = await g.acquire(slot, { run: "a", now: true });
+    await g.acquire(slot, { run: "b" });
+    await expect(g.acquire(slot, { run: "c", now: true })).rejects.toThrow(/^no room for it now: every slot is in use/);
+    expect(g.usage().queued).toBe(0);
+    // Behind one that waits, in its turn: refused too, and the one waiting is next.
+    const waiting = g.acquire(slot, { run: "d" });
+    await settle();
+    await expect(g.acquire(slot, { run: "e", now: true })).rejects.toThrow(/^no room for it now: /);
+    expect(g.usage().queued).toBe(1);
+    g.release(a);
+    await waiting;
+    expect(g.usage().queued).toBe(0);
+  });
+
   test("a caller that goes away leaves the queue", async () => {
     const { g } = governor();
     await g.acquire(slot, { run: "a" });

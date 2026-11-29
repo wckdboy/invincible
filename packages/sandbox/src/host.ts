@@ -428,6 +428,8 @@ export interface CreateOptions {
   /** A VM for a round of that task's gates, beside its task's VM (createGateVm's alone), and its users' files. */
   gate?: true;
   gateUsers?: { passwd: string; group: string };
+  /** Made only if its host has room for it now, never waiting for any (a host behind a governor: GovernedSandboxHost). */
+  now?: true;
 }
 
 /** A VM for a seat (createSeatVm): which seat, how many VMs its home may be in at once, and an agent's VM whose /work it shares. */
@@ -477,6 +479,8 @@ export interface GateVmInput {
   ttlMinutes: number;
   /** An agent's own task's round (own-task gates, step 2): `of` is that agent's own VM, the one it is beside. */
   own?: boolean;
+  /** Made only if there is room for it now, never waiting for any: a shadow's round (the review of own-gates-3's OG3-4). */
+  now?: true;
 }
 
 /** What a pipe between two of a host's sandboxes did (SandboxHost.pipe): each side's end, and how much went through. */
@@ -2754,7 +2758,7 @@ export class SandboxHost {
     // (Its disk as big as its task's VM's, where this host holds a VM's disk to a size: its copies of the tree are in it.)
     return this.create(
       { network: "isolated", image: of.image, cpus: of.cpus, memoryGb: of.memoryGb, ...(of.disk ? { diskGb: of.disk.limitGb } : {}), ttlMinutes: input.ttlMinutes, persistent: false, run: input.run, isolation: of.isolation },
-      { task: input.task, beside: input.beside, gate: true, ...(users ? { gateUsers: users } : {}), ...(signal ? { signal } : {}) },
+      { task: input.task, beside: input.beside, gate: true, ...(users ? { gateUsers: users } : {}), ...(signal ? { signal } : {}), ...(input.now ? { now: true as const } : {}) },
     );
   }
 

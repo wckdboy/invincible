@@ -202,9 +202,10 @@ export class Governor {
 
   /**
    * A slot for one sandbox: resolves when it fits (at once, when it does), in turn. Rejects when the wait
-   * outlasts `maxWaitMs`, the caller goes away, or this node takes no sandboxes at all.
+   * outlasts `maxWaitMs`, the caller goes away, or this node takes no sandboxes at all. `now`: only a slot free at once,
+   * in turn, else refused at once, with why (a shadow's round, which waits for nothing: the review of own-gates-3's OG3-4).
    */
-  acquire(need: { cpus: number; memoryGb: number }, meta: { run: string; kept?: boolean }, signal?: AbortSignal): Promise<Ticket> {
+  acquire(need: { cpus: number; memoryGb: number }, meta: { run: string; kept?: boolean; now?: boolean }, signal?: AbortSignal): Promise<Ticket> {
     if (this.opts.capacity().sandboxes <= 0) return Promise.reject(new CapacityError("this node takes no sandboxes (its ceiling is none)", 409));
     if (signal?.aborted) return Promise.reject(new CapacityError("the caller gave up waiting for a slot", 499));
     return new Promise<Ticket>((resolve, reject) => {
@@ -243,6 +244,13 @@ export class Governor {
       this.waiting.push(entry);
       this.pump();
       if (!this.waiting.includes(entry)) return;
+      if (meta.now) {
+        leave();
+        entry.refuse(new CapacityError(`no room for it now: ${entry.why || "the node is full"}`));
+        this.pump();
+        this.changed();
+        return;
+      }
       signal?.addEventListener("abort", onAbort, { once: true });
       timeout = setTimeout(() => {
         leave();
