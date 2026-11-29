@@ -1,0 +1,22 @@
+#!/bin/sh
+# A test's stand-in, as its link runs it (bench/stand-in.ts): the script kept beside the link, <link>.script, run by its
+# shebang. A shell's is read by that shell with $0 the link, as if the link were the script; any other's is given to its
+# interpreter by its path. Every stand-in is this one file, which macOS scans once, on its first exec, instead of once
+# for each stand-in a test writes (bench/exec-scan.ts).
+script="$0.script"
+first=
+IFS= read -r first < "$script"
+case "$first" in
+  '#!'*) words=${first#??} ;;
+  *) words=/bin/sh ;;
+esac
+set -f
+name=
+for word in $words; do
+  name=${word##*/}
+  [ "$name" = env ] || break
+done
+case "$name" in
+  sh | bash | dash | ksh | zsh) exec $words -c '. "$0.script"' "$0" "$@" ;;
+  *) exec $words "$script" "$@" ;;
+esac
