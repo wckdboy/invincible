@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { routes, sha256B64u, verifyWebBundle } from "@invincible/core";
@@ -71,6 +71,17 @@ describe("the web app as a node serves it, signed", () => {
 
   test("the same each time it is asked: signed once, as the app was bundled", async () => {
     expect(await bundleNow()).toEqual(await bundleNow());
+  });
+
+  // The sixth check's L4: kept in the home, each run's said later than the last whatever the clock says (one that ran
+  // ahead once and was set back), so a device's floor never stays ahead of the node it came from.
+  test("each run's said later than the last, whatever the clock says: kept in its home", () => {
+    const kept = new Home(join(root, "kept"));
+    mkdirSync(kept.dir, { recursive: true });
+    expect(kept.nextWebBuilt(2_000)).toBe(2_000);
+    expect(kept.nextWebBuilt(1_000)).toBe(2_001);
+    expect(kept.nextWebBuilt(5_000)).toBe(5_000);
+    expect(new Home(kept.dir).nextWebBuilt(4_000)).toBe(5_001);
   });
 
   // The fifth check's P2: a device keeps the newest it took from its node, and takes nothing built before it.

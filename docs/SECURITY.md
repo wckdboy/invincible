@@ -255,10 +255,15 @@ The review also confirmed what held up:
     - **Nothing older than what this Mac took.** The bundle says when the node built it (`built`, ms since 1970: as the
       node's run first signs it), signed with the rest. The app keeps the newest it took from each node it pinned, for
       good, and takes nothing built before it: a bundle the node signed once, kept by whatever held its port and said
-      again (old code the app has moved past), is no page; the window says so and tries again (the fifth check's P2).
-      What remains: the first bundle this Mac takes from a node (after pairing, or once what it kept is gone) is taken
-      for its time; a node whose clock went back signs times before the newest, refused until its clock passes it; a
-      node set back to an older release signs its own run's time, so its web app is taken.
+      again (old code the app has moved past), is no page; the window says it as itself ("This node's web app is older
+      than one this Mac already took"), never as a node it can't reach, and tries again (the fifth check's P2). The
+      node says each run's time as a millisecond after the last it signed if its clock is behind that (kept in its home,
+      `web-built`), so a clock that ran ahead once leaves no floor ahead of it; and this Mac forgets its floors when it
+      is forgotten, or paired again (the sixth check's L4). What remains: the first bundle this Mac takes from a node
+      (after pairing, or once what it kept is gone) is taken for its time; a node set back to an older release signs its
+      own run's time, so its web app is taken; and a bundle the node signed after this Mac's newest, of code it has since
+      replaced, is taken too when this Mac never opened its window while the newer code ran (the bundle is answered to
+      any enrolled device, as whoami is).
     - **The page makes no request of its own.** What it asks of its node it asks the app (the bridge's `request`), which
       sends it as it sends its own requests (`NodeClient.relay`: only to the node's API, signed for the pinned node once
       it has proved itself; the pairing's status unsigned, as anyone asks it) and hands the answer back, a streamed one

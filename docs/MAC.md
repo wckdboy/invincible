@@ -22,7 +22,8 @@ This page says what it is and does today. The code cites its sections by name (M
       (`invincible-app://app`), only if its bytes are the ones the node signed. WebKit fetches nothing of it. A node that
       proves to be another, or whose bundle isn't its own, gets no page: the window says so, with Try Again and Forget
       This Mac. A node from before, which signs no bundle, is said to be older. A bundle built before the newest this Mac
-      took from its node is no page either (the window says so and tries again).
+      took from its node is no page either: the window says the node's web app is older than one this Mac already took,
+      and tries again. Forgetting this Mac, or pairing it again, lets it take its node's web app as at first.
     - The page makes no request of its own: what it asks of its node it asks the app, which makes it as it makes its own
       (signed for the node it pinned, once that node proved itself) and hands the answer back, a stream in parts. WebKit
       loads nothing over http(s) or ws(s), and keeps nothing; WebRTC it can't hold off (no switch for it). The key signs

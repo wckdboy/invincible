@@ -72,6 +72,25 @@ struct WebBundle: Equatable, Sendable {
         return WebBundle(node: node, files: files, built: built)
     }
 
+    /// A node's web app built before the newest this Mac took from it (PageFiles), said as itself: never as a node that
+    /// can't be reached (the sixth check's L4).
+    struct Older: LocalizedError {
+        var errorDescription: String? {
+            "This node's web app is older than one this Mac already took, so it isn't opened. If your node was set up anew, forget this Mac and pair again."
+        }
+    }
+
+    /// Where the newest web app `device` took from `node` is kept (when the node built it): its floor, that device's.
+    static func floorKey(device: String, node: String) -> String { "\(floorPrefix)\(device).\(node)" }
+    private static let floorPrefix = "sh.invincible.bot.web-app-built."
+
+    /// `device`'s floors forgotten: forgotten, or paired again (a new device), it takes its node's web app as at first (the
+    /// sixth check's L4: a floor set by a node whose clock ran ahead, or one set up anew, had no way back).
+    static func forgetFloors(device: String, _ defaults: UserDefaults = .standard) {
+        let its = "\(floorPrefix)\(device)."
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(its) { defaults.removeObject(forKey: key) }
+    }
+
     /// core's WEB_BUNDLE_PATH: from the root, only characters a URL carries as they are, never an empty part, and never
     /// one that is `.` or `..`.
     static func isPath(_ path: String) -> Bool {

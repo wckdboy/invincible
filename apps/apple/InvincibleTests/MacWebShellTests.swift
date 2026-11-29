@@ -430,7 +430,10 @@ import Testing
         let node = try await LocalNode(.a)
         defer {
             node.stop()
-            UserDefaults.standard.removeObject(forKey: "sh.invincible.bot.web-app-built.\(node.a)")
+            // (Its floor, however this device keeps it.)
+            for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("sh.invincible.bot.web-app-built.") && key.hasSuffix(node.a) {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
         }
         node.serve(page: Self.page, built: 1_795_000_000_000)
         let tag = "sh.invincible.bot.tests.shell.older-bundle"
@@ -445,6 +448,8 @@ import Testing
         node.serve(page: Self.page, built: 1_794_000_000_000)
         shell.tryAgain()
         #expect(await eventually(10) { shell.state.trouble != nil || shell.state.refused != nil }, "an older web app was taken")
+        // Said as itself, never as a node that can't be reached (the sixth check's L4).
+        #expect(shell.state.trouble?.hasPrefix("This node's web app is older than one this Mac already took") == true, "\(shell.state.trouble ?? "")")
     }
 
     @Test func aStreamTheAppMakesForThePageComesInPartsAndEnds() async throws {

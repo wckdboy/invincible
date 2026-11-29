@@ -91,8 +91,9 @@ struct PairedNode: Codable, Equatable, Sendable {
 
     func paired(key: DeviceKey, node: PairedNode) {
         node.save()
-        // Another pairing's kept team goes: what is kept from now is this one's.
+        // Another pairing's kept team goes: what is kept from now is this one's. So do the web apps' floors (WebBundle).
         KeptTable.Store.here?.forget()
+        WebBundle.forgetFloors(device: key.device)
         phase = .paired(Session(key: key, node: node, keeping: KeptTable.Store.here))
     }
 
@@ -121,7 +122,10 @@ struct PairedNode: Codable, Equatable, Sendable {
         try DeviceKey.delete(tag: tag)
         PairedNode.forget()
         // The agents this device kept goes with the node, after any write still under way, and none is kept after.
-        if case .paired(let session) = phase { session.stopKeeping() }
+        if case .paired(let session) = phase {
+            session.stopKeeping()
+            WebBundle.forgetFloors(device: session.key.device)
+        }
         KeptTable.Store.here?.forget()
         phase = .unpaired
     }

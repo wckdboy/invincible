@@ -13,6 +13,7 @@ import { loadEnv } from "./env.ts";
  *   local.db      node-local state that never replicates (gateway tokens)
  *   admin.token   local CLI credential (0600)
  *   admin.sock    where the admin credential is taken from this account's own processes (0600; daemon.ts serveAdminSocket)
+ *   web-built     when this node last signed its web app (core's web-bundle.ts `built`), so each run's is later
  *   keys.json     device private keys, only when the OS keychain is unavailable (0600)
  *   push-key.json this node's notification key (VAPID), only when the OS keychain is unavailable (0600)
  *   transport-key.json  its Q-AMP transport key (the fabric), only when the OS keychain is unavailable (0600)
@@ -80,6 +81,8 @@ export class Home {
   readonly adminTokenPath: string;
   /** The admin credential's own listener, a Unix socket (daemon.ts serveAdminSocket). */
   readonly adminSocketPath: string;
+  /** When this node last signed its web app, kept so the next run's is later whatever the clock says (nextWebBuilt). */
+  readonly webBuiltPath: string;
   readonly keyFilePath: string;
   readonly pushKeyPath: string;
   /** The transport key, only when the OS keychain is unavailable (0600); before the keystore, it was <home>/qamp/node.qamp-key. */
@@ -96,7 +99,27 @@ export class Home {
     this.localPath = join(dir, "local.db");
     this.adminTokenPath = join(dir, "admin.token");
     this.adminSocketPath = join(dir, "admin.sock");
+    this.webBuiltPath = join(dir, "web-built");
     this.keyFilePath = join(dir, "keys.json");
+  }
+
+  /**
+   * When this run's web app is said to be built (core's web-bundle.ts `built`): now, or a millisecond after the last this
+   * node signed if that is later (a clock that ran ahead once, set back since), kept in its home. So each run signs a
+   * later one than the last whatever the clock does, and a device's floor (the newest it took) never stays ahead of the
+   * node it came from (the Mac shell's sixth check, L4).
+   */
+  nextWebBuilt(now: number = Date.now()): number {
+    let last = 0;
+    try {
+      const kept = Number(readFileSync(this.webBuiltPath, "utf8").trim());
+      if (Number.isSafeInteger(kept) && kept > 0) last = kept;
+    } catch {
+      /* none kept yet */
+    }
+    const built = Math.max(Math.floor(now), last + 1);
+    writeFileSync(this.webBuiltPath, `${built}\n`);
+    return built;
   }
 
   static resolve(dir?: string): Home {

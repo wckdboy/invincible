@@ -178,17 +178,14 @@ enum PageAddress {
     func load(node: String) async throws -> WebBundle {
         let answer = try await client.raw(WebBundle.path)
         guard let bundle = WebBundle.verified(answer, node: node) else { throw NodeError.notYours(other: nil) }
-        let newest = UserDefaults.standard.integer(forKey: Self.builtKey(node))
-        guard bundle.built >= newest else {
-            throw NodeError(status: 0, message: "What answers at its address gave a web app built before one your node gave this Mac already, so it isn't taken.")
-        }
-        if bundle.built > newest { UserDefaults.standard.set(bundle.built, forKey: Self.builtKey(node)) }
+        let floor = WebBundle.floorKey(device: client.signer.device, node: node)
+        let newest = UserDefaults.standard.integer(forKey: floor)
+        guard bundle.built >= newest else { throw WebBundle.Older() }
+        if bundle.built > newest { UserDefaults.standard.set(bundle.built, forKey: floor) }
         self.bundle = bundle
         return bundle
     }
 
-    /// Where the newest web app this Mac took from `node` is kept: when the node built it.
-    static func builtKey(_ node: String) -> String { "sh.invincible.bot.web-app-built.\(node)" }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         let id = ObjectIdentifier(task)
@@ -650,7 +647,8 @@ struct WebGo: Equatable {
     private func failed(_ error: Error) {
         if (error as NSError).code == NSURLErrorCancelled || error is CancellationError { return }
         let name = session.node.nodeName ?? "your node"
-        state.trouble = "Can't reach \(name) right now. \(error.localizedDescription)"
+        // (An older web app is said as itself, and tried again as the rest: the node itself may give a newer one soon.)
+        state.trouble = error is WebBundle.Older ? error.localizedDescription : "Can't reach \(name) right now. \(error.localizedDescription)"
         retry?.cancel()
         let wait = min(30, 3 * pow(2, Double(tries)))
         tries += 1

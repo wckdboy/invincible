@@ -274,6 +274,9 @@ export interface AppContext {
   qamp: QampGrants;
   adminToken: string;
   assets: Assets;
+  /** When this run's web app is said to be built (the home's nextWebBuilt: later than the last run's whatever the clock
+   * says); now, where none is given. */
+  webBuilt?: () => number;
   caps: () => Capabilities | null;
   presence: () => Promise<Presence>;
   log: (message: string) => void;
@@ -5727,8 +5730,9 @@ export function createApp(ctx: AppContext) {
   /** The web app as this node serves it, signed by its identity key once, as it is first asked for (core's web-bundle.ts):
    * what the Mac app holds the page's code to (the Mac shell's fourth check of 28 November 2026, M1). */
   let signedBundle: SignedWebBundle | null = null;
-  // (Built as this run of the node first signs it, so each run's says a later time than the last: core's web-bundle.ts.)
-  const webBundle = (): SignedWebBundle => (signedBundle ??= signWebBundle(webBundleOf(ctx.identity.id, ctx.assets.files(), Date.now()), (message) => ctx.identity.sign(message)));
+  // (Built as this run of the node first signs it, kept in its home so each run's says a later time than the last, whatever
+  // the clock says: core's web-bundle.ts, the home's nextWebBuilt.)
+  const webBundle = (): SignedWebBundle => (signedBundle ??= signWebBundle(webBundleOf(ctx.identity.id, ctx.assets.files(), ctx.webBuilt?.() ?? Date.now()), (message) => ctx.identity.sign(message)));
   /** The run that holds one of this node's sandboxes, as its host says (a gateway token names only its sandbox). */
   const sandboxRun = async (id: string): Promise<string | undefined> => (await ctx.sandbox?.get(id))?.run || undefined;
 

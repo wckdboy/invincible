@@ -83,6 +83,30 @@ import Testing
         #expect(session.shipToOpen == "task-abcdefghijkl", "a notification's Ship it was left to the page, with no Touch ID")
     }
 
+    @Test func forgettingThisMacOrPairingAgainForgetsWhatItTookOfANodesWebApp() async throws {
+        // The sixth check's L4: the newest web app this Mac took from a node is its floor (WebShell's PageFiles), and it had
+        // no way back: a node whose clock once ran ahead, or one set up anew at the same id, was refused from then on.
+        // Pairing again, and forgetting this Mac, forget it. Paired with the test's own key and a node it never reaches.
+        let app = MacApp.shared.app
+        let tag = "sh.invincible.bot.tests.floor.\(UUID().uuidString)"
+        app.start(tag: tag)
+        try #require(MacApp.shared.session == nil, "paired before the test paired it")
+        let key = try DeviceKey.create(tag: tag)
+        // (The floor as this device keeps it: its own, so no other test's is touched.)
+        let floor = "sh.invincible.bot.web-app-built.\(key.device).n_floor_test"
+        defer {
+            try? app.forget(tag: tag)
+            UserDefaults.standard.removeObject(forKey: floor)
+        }
+        UserDefaults.standard.set(1_795_000_000_000, forKey: floor)
+        let nowhere = try #require(URL(string: "http://127.0.0.1:9"))
+        app.paired(key: key, node: PairedNode(origin: nowhere, device: key.device, name: "Invincible app on Mac", fleet: "f_floor_test", nodeName: nil, fleetName: nil))
+        #expect(UserDefaults.standard.object(forKey: floor) == nil, "pairing again kept a node's floor")
+        UserDefaults.standard.set(1_795_000_000_000, forKey: floor)
+        try app.forget(tag: tag)
+        #expect(UserDefaults.standard.object(forKey: floor) == nil, "forgetting this Mac kept a node's floor")
+    }
+
     @Test func theMenusComeOnWhenThisMacIsPairedWhileTheAppRuns() async throws {
         // A first run's join pairs this Mac while the app runs (AppModel.paired): File's Build comes on at once, with no
         // menu opened since, and goes off again as it is forgotten. Before 27 November 2026 the menus kept the state they

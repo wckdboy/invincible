@@ -1025,6 +1025,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     qamp,
     adminToken: home.adminToken(),
     assets,
+    webBuilt: () => home.nextWebBuilt(),
     doctor: (options) => runDoctor(doctorDeps, options),
     notify,
     caps: () => caps,
