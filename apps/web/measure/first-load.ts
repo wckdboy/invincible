@@ -1453,6 +1453,9 @@ try {
     // The card of what it gave, its run's timeline opened (since 29 November 2026), once the card is drawn.
     const RUN_TIMELINE = `new Promise((done) => { const at = Date.now(); const look = () => { const fold = document.querySelector(".turn.assistant .given-more"); if (fold) { fold.open = true; done(true); } else if (Date.now() - at > 15000) done(false); else setTimeout(look, 100); }; look(); })`;
     const PROOF_SEAL = `new Promise((done) => { const at = Date.now(); const look = () => { const seal = document.querySelector("button.proof-seal"); if (seal) { seal.click(); done(true); } else if (Date.now() - at > 15000) done(false); else setTimeout(look, 100); }; look(); })`;
+    /** The same, among what's inside `within` alone: a page's own button, where the desk beside it has one of the same words. */
+    const pressIn = (within: string, ...labels: string[]) =>
+      `(() => { const all = [...document.querySelectorAll(${JSON.stringify(["button", "a.btn", "[role=option]"].map((what) => `${within} ${what}`).join(", "))})].filter((el) => el.getClientRects().length); const el = ${JSON.stringify(labels)}.map((label) => all.find((b) => b.textContent.trim() === label || b.getAttribute("aria-label") === label)).find(Boolean); if (!el) throw new Error("nothing to press in ${within}: " + ${JSON.stringify(labels.join(" / "))}); el.click(); })()`;
     // (⌘ on a Mac, Ctrl elsewhere, as the app reads them: lib/keys.ts. Both at once is neither, a Mac's ⌃⌘ the system's.)
     const key = (k: string, meta = false) =>
       `(() => { const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent); document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, code: ${JSON.stringify(/^[a-z]$/i.test(k) ? `Key${k.toUpperCase()}` : /^[0-9]$/.test(k) ? `Digit${k}` : "")}, metaKey: ${meta} && mac, ctrlKey: ${meta} && !mac, bubbles: true })); })()`;
@@ -1590,7 +1593,8 @@ try {
       // Rio's VM made again: its desktop chosen, and on it the hardware tools (C1 step 11). (Its provisioning shows the
       // same choice, on an agent with no VM yet: here every agent has one.)
       { name: "sheet-remake-vm", hash: `#/team?room=${own.rio}&tab=workspace`, open: [press("Make VM again")] },
-      { name: "sheet-new-project", hash: "#/projects", open: [press("New project")] },
+      // (The page's own: on a desk, the sidebar's Projects has a + of the same words, which opens the page.)
+      { name: "sheet-new-project", hash: "#/projects", open: [pressIn("main", "New project")] },
       { name: "sheet-add-loop", hash: "#/loops", open: [press("Add loop", "Add a loop")] },
       { name: "sheet-add-tripwire", hash: "#/loops", open: [press("Add rule")] },
       { name: "sheet-remember", hash: "#/memory", open: [press("Remember something", "Remember")] },
