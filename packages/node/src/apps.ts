@@ -1,7 +1,6 @@
 import type { Database } from "bun:sqlite";
 import {
   APP_APPROVAL_SCOPES,
-  APP_EVERYDAY_SCOPES,
   APP_LIMITS,
   APP_SCOPES,
   APP_SPEND_NONE,
@@ -24,7 +23,7 @@ import {
   type Scope,
   sameOrigin,
 } from "@invincible/core";
-import { type AuthClient, type AuthEvent, type AuthServer, type Grant, returnOf } from "./auth-server.ts";
+import { type AuthClient, type AuthEvent, type AuthServer, type Grant, type ProtectedResource, resourceLabel, returnOf } from "./auth-server.ts";
 import { type PrimaryTool, toolScopes, toolsFor } from "./tools.ts";
 
 /*
@@ -35,8 +34,8 @@ import { type PrimaryTool, toolScopes, toolsFor } from "./tools.ts";
  * node's, whatever its scopes.
  */
 
-/** The MCP endpoint, as the authorization server knows it: its one protected resource for apps. */
-export const APP_RESOURCE = { id: "mcp", path: "/mcp", name: "Invincible", scopes: [...APP_SCOPES] } as const;
+/** The MCP endpoint, as the authorization server knows it: a protected resource whose wider scopes wait for you. */
+export const APP_RESOURCE: ProtectedResource = { path: "/mcp", scopes: [...APP_SCOPES], waiting: [...APP_APPROVAL_SCOPES], name: "Invincible", label: "MCP" };
 
 /** Who asks, as the routes know it (server.ts's Principal). */
 export interface Asker {
@@ -46,11 +45,9 @@ export interface Asker {
   label?: string;
 }
 
-/** A grant's own terms: what it reads, which agents it may ask for work, what it may commit a day. */
+/** What the MCP endpoint keeps of a grant's own (its agents and its day are the grant's, in the module): what it reads. */
 export interface AppTerms {
   reads: AppReads;
-  agents: string[];
-  spendUsd: number;
 }
 
 export class AppError extends Error {
@@ -73,8 +70,6 @@ export interface AppsOptions {
   origin: () => Promise<string | null> | string | null;
   /** Your agents, to name which an app may ask for work. */
   agents: () => { id: string; name: string }[];
-  /** What a grant committed in the last day: the budgets of the tasks it asked for (those you declined aside). */
-  committed: (grant: string) => number;
   /** The tools an app may be given, beyond the primary's own: its own (team_ask, team_asked, needs_you). */
   ownTools: readonly PrimaryTool[];
   ledger: (line: { class: "read" | "create" | "modify" | "outward" | "delete"; target: string; verdict: "allow" | "deny"; run?: string; reason?: string; detail?: string }) => void;
@@ -101,9 +96,13 @@ export class Apps {
     return this.opts.db.query<{ value: string }, [string]>("SELECT value FROM app_settings WHERE key = ?").get("on")?.value === "1";
   }
 
-  /** What the authorization server tells the resource's owner: a refresh token or a code used twice, or the app's sign-out. */
+  /** What the authorization server tells the resource's owner: a code or a refresh token used twice, a limit, or the app's sign-out. */
   event(event: AuthEvent): void {
     const grant = event.grant;
+    if (event.kind === "limit") {
+      this.limitReached(grant, `reached its spend limit ($${grant.dailyUsd.toFixed(2)} a day; $${event.left.toFixed(2)} left)`);
+      return;
+    }
     if (event.kind === "reused") {
       this.opts.ledger({ class: "modify", target: grant.id, verdict: "deny", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} ${event.what} used twice: every token of the grant ended` });
       this.opts.notice(appReusedNotice(grant.id), "alert", `"${grant.client.name}" had its sign-in used twice`, `A ${event.what} of the app "${grant.client.name}" was used twice, so someone else may hold one: every token of its grant has ended, and it must be allowed again to connect. If you didn't just reconnect it, revoke it in Settings → Permissions → Connected apps.`);
@@ -127,7 +126,8 @@ export class Apps {
       on: this.on(),
       origin,
       endpoint: origin ? `${origin}${APP_RESOURCE.path}` : null,
-      grants: this.opts.auth.grants(APP_RESOURCE.id).map((g) => this.view(g)),
+      // Every app's, whichever resource it is for (an A2A endpoint's too), each saying which.
+      grants: this.opts.auth.grants().map((g) => this.view(g)),
     };
   }
 
@@ -142,9 +142,13 @@ export class Apps {
     this.yours(p);
     const pending = this.opts.auth.request(id);
     if (!pending) throw new AppError(404, "that request to connect has ended, or never was: start again from the app");
+    const resource = this.opts.auth.resourceOf(pending.resource)!;
     return {
       id: pending.id,
       client: clientView(pending.client, pending.redirect),
+      resource: { path: resource.path, label: resourceLabel(resource) },
+      offered: APP_SCOPES.filter((s) => resource.scopes.includes(s)),
+      waits: APP_SCOPES.filter((s) => resource.waiting.includes(s)),
       asked: pending.asked.filter((s): s is AppScope => (APP_SCOPES as readonly string[]).includes(s)),
       unknown: pending.unknown,
       startedAt: pending.createdAt,
@@ -168,23 +172,27 @@ export class Apps {
     if (!input.allow) return { redirect: this.opts.auth.consent(input.request, { allow: false }, origin).redirect, grant: null };
     const pending = this.opts.auth.request(input.request);
     if (!pending) throw new AppError(404, "that request to connect has ended: start again from the app");
-    const chosen = [...new Set(input.scopes ?? pending.asked.filter((s): s is AppScope => (APP_SCOPES as readonly string[]).includes(s)))];
-    const now = chosen.filter((s) => APP_EVERYDAY_SCOPES.includes(s));
-    const waiting = chosen.filter((s) => APP_APPROVAL_SCOPES.includes(s));
+    // What its resource may grant: the rest of it waits for your approval, as that resource says (the MCP endpoint's
+    // wider scopes; an A2A endpoint may leave none waiting).
+    const resource = this.opts.auth.resourceOf(pending.resource)!;
+    const chosen = [...new Set(input.scopes ?? pending.asked.filter((s): s is AppScope => (APP_SCOPES as readonly string[]).includes(s)))].filter((s) => resource.scopes.includes(s));
+    const now = chosen.filter((s) => !resource.waiting.includes(s));
+    const waiting = chosen.filter((s) => resource.waiting.includes(s));
     const lacking = now.filter((s) => !p.scopes.includes(s));
     if (lacking.length) throw new AppError(403, `this device doesn't hold ${lacking.join(", ")}, so it can't give it to an app`);
-    const spendUsd = input.spendUsd ?? 0;
-    if (spendUsd > 0 && !p.scopes.includes("fleet:admin")) throw new AppError(403, "a spend limit above $0 is set from a device that holds fleet:admin: money is yours");
+    const dailyUsd = input.dailyUsd ?? 0;
+    if (dailyUsd > 0 && !p.scopes.includes("fleet:admin")) throw new AppError(403, "a spend limit above $0 is set from a device that holds fleet:admin: money is yours");
     const known = new Set(this.opts.agents().map((a) => a.id));
     const strangers = (input.agents ?? []).filter((a) => !known.has(a));
     if (strangers.length) throw new AppError(400, `no agent named ${strangers.join(", ")}`);
-    const terms: AppTerms = { reads: input.reads ?? "memory", agents: [...new Set(input.agents ?? [])], spendUsd };
+    const terms: AppTerms = { reads: input.reads ?? "memory" };
+    const agents = [...new Set(input.agents ?? [])];
     const days = input.days ?? APP_LIMITS.defaultDays;
-    const { redirect, grant } = this.opts.auth.consent(input.request, { allow: true, scopes: now, waiting, terms: { ...terms }, expiresAt: this.now() + days * 86_400_000, by: p.device }, origin);
+    const { redirect, grant } = this.opts.auth.consent(input.request, { allow: true, scopes: now, waiting, agents, dailyUsd, terms: { ...terms }, expiresAt: this.now() + days * 86_400_000, by: p.device }, origin);
     if (!grant) return { redirect, grant: null };
     const name = grant.client.name;
-    this.opts.ledger({ class: "create", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: name, detail: `app=${grant.id} client=${clientPlace(grant)} connected by=${p.device} scopes=${now.join(",") || "-"} waiting=${waiting.join(",") || "-"} reads=${terms.reads} agents=${terms.agents.join(",") || "-"} usd/day=${spendUsd} days=${days}` });
-    this.opts.notice(appConnectedNotice(grant.id), "alert", `"${name}" connected to your node`, `An app calling itself "${name}" (${clientPlace(grant)}) was allowed to reach this node as an MCP server, for ${days} days, with ${now.join(", ") || "nothing"} now${waiting.length ? ` and ${waiting.join(", ")} waiting for your approval` : ""}. If that wasn't you, revoke it in Settings → Permissions → Connected apps.`);
+    this.opts.ledger({ class: "create", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: name, detail: `app=${grant.id} client=${clientPlace(grant)} resource=${grant.resource} connected by=${p.device} scopes=${now.join(",") || "-"} waiting=${waiting.join(",") || "-"} reads=${terms.reads} agents=${agents.join(",") || "-"} usd/day=${dailyUsd} days=${days}` });
+    this.opts.notice(appConnectedNotice(grant.id), "alert", `"${name}" connected to your node`, `An app calling itself "${name}" (${clientPlace(grant)}) was allowed to reach this node through its ${resourceLabel(resource)} endpoint, for ${days} days, with ${now.join(", ") || "nothing"} now${waiting.length ? ` and ${waiting.join(", ")} waiting for your approval` : ""}. If that wasn't you, revoke it in Settings → Permissions → Connected apps.`);
     if (waiting.length) this.waitingNotice(grant);
     return { redirect, grant: this.view(grant) };
   }
@@ -209,8 +217,8 @@ export class Apps {
   limit(p: Asker, input: AppLimitInput): AppGrantView {
     this.yours(p);
     const grant = this.live(input.id);
-    const after = this.opts.auth.setTerms(grant.id, { ...termsOf(grant), spendUsd: input.spendUsd });
-    this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} usd/day=${input.spendUsd} by=${p.device}` });
+    const after = this.opts.auth.setDaily(grant.id, input.dailyUsd);
+    this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} usd/day=${input.dailyUsd} by=${p.device}` });
     this.opts.clearNotice(appLimitNotice(grant.id));
     return this.view(after);
   }
@@ -218,7 +226,7 @@ export class Apps {
   revoke(p: Asker, id: string): AppGrantView {
     this.yours(p);
     const grant = this.opts.auth.grant(id);
-    if (!grant || grant.resource !== APP_RESOURCE.id) throw new AppError(404, "no such app");
+    if (!grant) throw new AppError(404, "no such app");
     if (this.opts.auth.end(id, "you")) this.opts.ledger({ class: "delete", target: id, verdict: "allow", run: appArm(id), reason: grant.client.name, detail: `app=${id} revoked by=${p.device}` });
     this.clear(id);
     return this.view(this.opts.auth.grant(id)!);
@@ -234,22 +242,24 @@ export class Apps {
 
   private live(id: string): Grant {
     const grant = this.opts.auth.grant(id);
-    if (!grant || grant.resource !== APP_RESOURCE.id) throw new AppError(404, "no such app");
+    if (!grant) throw new AppError(404, "no such app");
     if (grant.revokedAt !== null || grant.expiresAt <= this.now()) throw new AppError(409, "that app's grant has ended");
     return grant;
   }
 
   view(grant: Grant): AppGrantView {
     const terms = termsOf(grant);
+    const resource = this.opts.auth.resourceOf(grant.resource);
     return {
       id: grant.id,
       client: clientView({ id: grant.client.id, kind: grant.client.kind, name: grant.client.name, redirectUris: [grant.client.redirect] }, grant.client.redirect),
+      resource: { path: grant.resource, label: resource ? resourceLabel(resource) : resourceLabel({ path: grant.resource }) },
       scopes: grant.scopes as AppScope[],
       waiting: grant.waiting as AppScope[],
       reads: terms.reads,
-      agents: terms.agents,
-      spendUsd: terms.spendUsd,
-      committedUsd: Math.round(this.opts.committed(grant.id) * 100) / 100,
+      agents: grant.agents,
+      dailyUsd: grant.dailyUsd,
+      committedUsd: this.opts.auth.committed(grant.id),
       createdAt: grant.createdAt,
       by: grant.by,
       expiresAt: grant.expiresAt,
@@ -263,14 +273,14 @@ export class Apps {
 
   /** An app's principal: an agent of its own (`arm:app.<grant>`), holding its grant's scopes now. */
   principal(grant: Grant): Asker & { label: string } {
-    return { device: `arm:${appArm(grant.id)}`, kind: "arm", label: appArm(grant.id), scopes: grant.scopes as Scope[] };
+    return { device: `arm:${grant.principal}`, kind: "arm", label: grant.principal, scopes: grant.scopes as Scope[] };
   }
 
   /** The tools an app is offered: the primary's own cut to its scopes and what it reads, `decide` held back, and its own. */
   tools(grant: Grant): PrimaryTool[] {
     const terms = termsOf(grant);
     const holds = (t: PrimaryTool) => toolScopes(t).every((s) => grant.scopes.includes(s));
-    const offered = [...toolsFor(grant.scopes), ...this.opts.ownTools.filter(holds)].filter((t) => !HELD_BACK.has(t.name) && (t.name !== "team_ask" || terms.agents.length > 0));
+    const offered = [...toolsFor(grant.scopes), ...this.opts.ownTools.filter(holds)].filter((t) => !HELD_BACK.has(t.name) && (t.name !== "team_ask" || grant.agents.length > 0));
     // The ledger alone: no tool that reads the mind but the ledger's and what needs you.
     return terms.reads === "ledger" ? offered.filter((t) => !toolScopes(t).includes("mind:read") || LEDGER_READS.has(t.name)) : offered;
   }
@@ -316,19 +326,16 @@ export class Apps {
   }
 
   /**
-   * Whether a task an app asks for may be asked: of an agent its grant names, within what is left of its day. Why not
-   * (and, at its spend limit, a notice), or null.
+   * A task an app asks for, asked: of an agent its grant names, its budget charged against the grant's day (the module's
+   * one count, whichever resource the grant acts at), and `make` run only once it fits (it makes the proposal, and
+   * returns the task's id, which the charge is kept under: declined, it is given back). Why not, or null.
    */
-  mayAsk(grant: Grant, agent: string, budgetUsd: number): string | null {
-    const terms = termsOf(grant);
-    if (!terms.agents.includes(agent)) return `this app may ask only ${terms.agents.length ? terms.agents.join(", ") : "none of your agents"} for work`;
-    if (terms.spendUsd <= 0) return APP_SPEND_NONE.replace("<id>", grant.id);
-    const left = Math.round((terms.spendUsd - this.opts.committed(grant.id)) * 100) / 100;
-    if (budgetUsd > left) {
-      this.limitReached(grant, `reached its spend limit ($${terms.spendUsd.toFixed(2)} a day; $${Math.max(0, left).toFixed(2)} left)`);
-      return `that budget ($${budgetUsd.toFixed(2)}) is more than this app has left of its $${terms.spendUsd.toFixed(2)} a day ($${Math.max(0, left).toFixed(2)}): ask for less, or the owner raises its limit in Settings → Permissions → Connected apps (\`invincible apps limit ${grant.id} <dollars>\`)`;
-    }
-    return null;
+  ask(grant: Grant, agent: string, budgetUsd: number, make: () => string): string | null {
+    if (!grant.agents.includes(agent)) return `this app may ask only ${grant.agents.length ? grant.agents.join(", ") : "none of your agents"} for work`;
+    if (grant.dailyUsd <= 0) return APP_SPEND_NONE.replace("<id>", grant.id);
+    const charged = this.opts.auth.charge(grant, budgetUsd, "team_ask", make);
+    if (charged.ok) return null;
+    return `that budget ($${budgetUsd.toFixed(2)}) is more than this app has left of its $${charged.dailyUsd.toFixed(2)} a day ($${charged.left.toFixed(2)}): ask for less, or the owner raises its limit in Settings → Permissions → Connected apps (\`invincible apps limit ${grant.id} <dollars>\`)`;
   }
 
   terms(grant: Grant): AppTerms {
@@ -336,14 +343,10 @@ export class Apps {
   }
 }
 
-/** A grant's terms, read strictly: anything else is the least (memory unread is not assumed; no agents; $0). */
+/** What the MCP endpoint keeps of a grant's own, read strictly: the ledger alone where it says so, else memory and the ledger. */
 export function termsOf(grant: Grant): AppTerms {
   const t = grant.terms as Partial<AppTerms>;
-  return {
-    reads: t.reads === "ledger" ? "ledger" : "memory",
-    agents: Array.isArray(t.agents) ? t.agents.filter((a): a is string => typeof a === "string") : [],
-    spendUsd: typeof t.spendUsd === "number" && Number.isFinite(t.spendUsd) && t.spendUsd > 0 ? Math.min(t.spendUsd, APP_LIMITS.spendMaxUsd) : 0,
-  };
+  return { reads: t.reads === "ledger" ? "ledger" : "memory" };
 }
 
 /** Where a grant's app is from, as a ledger line says it: its metadata document's host, or the id this node registered. */

@@ -38,10 +38,9 @@ function world(): World {
     db: new Database(":memory:"),
     origin: () => ORIGIN,
     on: () => on.value,
-    resources: [
-      { id: "mcp", path: "/mcp", name: "Invincible", scopes: ["mind:read", "chat", "mind:write", "connect", "sandbox"] },
-      { id: "a2a", path: "/a2a", name: "Invincible A2A", scopes: ["mind:read"] },
-    ],
+    resources: [{ path: "/mcp", scopes: ["mind:read", "chat", "mind:write", "connect", "sandbox"], waiting: ["mind:write", "connect", "sandbox"], label: "MCP" }],
+    // What is given back: a charge kept under a key named "declined".
+    released: (key) => key.startsWith("declined"),
     consentPath: (id) => `/#/apps/allow/${id}`,
     now: () => clock.now,
     onEvent: (e) => events.push(e),
@@ -54,6 +53,8 @@ function world(): World {
       return new Response(JSON.stringify(doc.body), { status: doc.status ?? 200, headers: { "content-type": "application/json", ...(doc.headers ?? {}) } });
     }) as typeof fetch,
   });
+  // An A2A endpoint registers itself as the A2A thread does: its path, its scopes, none of them waiting.
+  auth.register({ path: "/a2a", scopes: ["chat"], waiting: [] });
   return { auth, clock, events, documents, addresses, fetched, on };
 }
 
@@ -88,11 +89,11 @@ async function asked(w: World, over: Record<string, string | null> = {}): Promis
 }
 
 /** Allowed, and the code exchanged: the app's tokens. */
-async function connected(w: World, scopes = ["mind:read", "chat"]): Promise<{ access: string; refresh: string; grant: string }> {
-  const id = await asked(w);
-  const { redirect, grant } = w.auth.consent(id, { allow: true, scopes, waiting: [], terms: {}, expiresAt: w.clock.now + 30 * 86_400_000, by: "c_owner" }, ORIGIN);
+async function connected(w: World, scopes = ["mind:read", "chat"], resource = MCP, terms: { agents?: string[]; dailyUsd?: number } = {}): Promise<{ access: string; refresh: string; grant: string }> {
+  const id = await asked(w, { resource, scope: scopes.join(" ") });
+  const { redirect, grant } = w.auth.consent(id, { allow: true, scopes, waiting: [], agents: terms.agents ?? [], dailyUsd: terms.dailyUsd ?? 0, terms: {}, expiresAt: w.clock.now + 30 * 86_400_000, by: "c_owner" }, ORIGIN);
   const code = new URL(redirect).searchParams.get("code")!;
-  const response = (await post(w, "/oauth/token", { grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: CIMD, code_verifier: VERIFIER, resource: MCP }))!;
+  const response = (await post(w, "/oauth/token", { grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: CIMD, code_verifier: VERIFIER, resource }))!;
   expect(response.status).toBe(200);
   const body = (await response.json()) as { access_token: string; refresh_token: string };
   return { access: body.access_token, refresh: body.refresh_token, grant: grant!.id };
@@ -112,6 +113,17 @@ describe("where it serves", () => {
     const prm = (await (await get(w, "/.well-known/oauth-protected-resource/mcp"))!.json()) as Record<string, unknown>;
     expect(prm).toMatchObject({ resource: MCP, authorization_servers: [ORIGIN] });
     expect(((await (await get(w, "/.well-known/oauth-protected-resource"))!.json()) as Record<string, unknown>).resource).toBe(MCP);
+    // A registered A2A endpoint: its own document, the same authorization server.
+    const a2a = (await (await get(w, "/.well-known/oauth-protected-resource/a2a"))!.json()) as Record<string, unknown>;
+    expect(a2a).toMatchObject({ resource: `${ORIGIN}/a2a`, authorization_servers: [ORIGIN], scopes_supported: ["chat"] });
+    expect((await get(w, "/.well-known/oauth-protected-resource/nowhere"))!.status).toBe(404);
+  });
+
+  test("a resource registers once, at a plain path, with what waits among its scopes", () => {
+    const w = world();
+    expect(() => w.auth.register({ path: "/a2a", scopes: ["chat"], waiting: [] })).toThrow("registered already");
+    expect(() => w.auth.register({ path: "a2a", scopes: ["chat"], waiting: [] })).toThrow();
+    expect(() => w.auth.register({ path: "/x", scopes: ["chat"], waiting: ["sandbox"] })).toThrow("among its scopes");
   });
 
   test("off, or with no public origin, nothing of it answers", async () => {
@@ -119,7 +131,7 @@ describe("where it serves", () => {
     w.on.value = false;
     for (const path of ["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp", authorizeUrl()]) expect((await get(w, path))!.status).toBe(404);
     expect((await post(w, "/oauth/token", { grant_type: "refresh_token" }))!.status).toBe(404);
-    const none = new AuthServer({ db: new Database(":memory:"), origin: () => null, on: () => true, resources: [{ id: "mcp", path: "/mcp", name: "x", scopes: ["mind:read"] }], consentPath: (id) => id });
+    const none = new AuthServer({ db: new Database(":memory:"), origin: () => null, on: () => true, resources: [{ path: "/mcp", scopes: ["mind:read"], waiting: [] }], consentPath: (id) => id });
     expect((await none.handle(new Request(`${ORIGIN}/.well-known/oauth-authorization-server`), "/.well-known/oauth-authorization-server", "x"))!.status).toBe(404);
   });
 
@@ -211,7 +223,7 @@ describe("tokens", () => {
   test("the code goes only with its verifier, its redirect and its client", async () => {
     const w = world();
     const id = await asked(w);
-    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
+    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], agents: [], dailyUsd: 0, terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
     const code = new URL(redirect).searchParams.get("code")!;
     expect(new URL(redirect).searchParams.get("iss")).toBe(ORIGIN);
     const exchange = (over: Record<string, string>) => post(w, "/oauth/token", { grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: CIMD, code_verifier: VERIFIER, ...over });
@@ -227,41 +239,66 @@ describe("tokens", () => {
   test("a code used twice ends every token it gave", async () => {
     const w = world();
     const id = await asked(w);
-    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
+    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], agents: [], dailyUsd: 0, terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
     const code = new URL(redirect).searchParams.get("code")!;
     const form = { grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: CIMD, code_verifier: VERIFIER };
     const first = (await (await post(w, "/oauth/token", form))!.json()) as { access_token: string };
-    expect(w.auth.verify(first.access_token, "mcp").ok).toBe(true);
+    expect(w.auth.verify(first.access_token, "/mcp").ok).toBe(true);
     expect((await (await post(w, "/oauth/token", form))!.json()).error).toBe("invalid_grant");
-    expect(w.auth.verify(first.access_token, "mcp").ok).toBe(false);
+    expect(w.auth.verify(first.access_token, "/mcp").ok).toBe(false);
     expect(w.events.map((e) => e.kind)).toEqual(["reused"]);
   });
 
   test("a code past five minutes is refused", async () => {
     const w = world();
     const id = await asked(w);
-    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
+    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], agents: [], dailyUsd: 0, terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
     w.clock.now += 5 * 60_000 + 1;
     const response = (await post(w, "/oauth/token", { grant_type: "authorization_code", code: new URL(redirect).searchParams.get("code")!, redirect_uri: REDIRECT, client_id: CIMD, code_verifier: VERIFIER }))!;
     expect((await response.json()).error).toBe("invalid_grant");
   });
 
-  test("a token is its resource's alone", async () => {
+  test("an MCP grant's token is refused at /a2a", async () => {
     const w = world();
     const { access } = await connected(w);
-    expect(w.auth.verify(access, "mcp").ok).toBe(true);
-    expect(w.auth.verify(access, "a2a")).toEqual({ ok: false, why: "the token is for another resource" });
+    expect(w.auth.verify(access, "/mcp").ok).toBe(true);
+    expect(w.auth.verify(access, "/a2a")).toEqual({ ok: false, why: "the token is for another resource" });
+  });
+
+  test("an A2A grant's token is refused at /mcp", async () => {
+    const w = world();
+    const { access } = await connected(w, ["chat"], `${ORIGIN}/a2a`);
+    expect(w.auth.verify(access, "/a2a").ok).toBe(true);
+    expect(w.auth.verify(access, "/mcp")).toEqual({ ok: false, why: "the token is for another resource" });
+  });
+
+  test("verify hands the resource the grant itself: its scopes, agents, day, end, the app as consented, its principal", async () => {
+    const w = world();
+    const { access, grant } = await connected(w, ["mind:read", "chat"], MCP, { agents: ["ada"], dailyUsd: 5 });
+    const verified = w.auth.verify(access, "/mcp");
+    expect(verified.ok).toBe(true);
+    if (!verified.ok) return;
+    expect(verified.grant).toMatchObject({
+      id: grant,
+      resource: "/mcp",
+      scopes: ["mind:read", "chat"],
+      agents: ["ada"],
+      dailyUsd: 5,
+      principal: `app.${grant}`,
+      client: { id: CIMD, name: "Example App", redirect: REDIRECT },
+    });
+    expect(verified.grant.expiresAt).toBe(w.clock.now + 30 * 86_400_000);
   });
 
   test("an expired token is refused, and so is a revoked grant's", async () => {
     const w = world();
     const { access, grant } = await connected(w);
     w.clock.now += 15 * 60_000 + 1;
-    expect(w.auth.verify(access, "mcp")).toEqual({ ok: false, why: "the token has expired" });
+    expect(w.auth.verify(access, "/mcp")).toEqual({ ok: false, why: "the token has expired" });
     const again = await connected(w);
-    expect(w.auth.verify(again.access, "mcp").ok).toBe(true);
+    expect(w.auth.verify(again.access, "/mcp").ok).toBe(true);
     expect(w.auth.end(again.grant, "you")).toBe(true);
-    expect(w.auth.verify(again.access, "mcp").ok).toBe(false);
+    expect(w.auth.verify(again.access, "/mcp").ok).toBe(false);
     expect((await (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: again.refresh, client_id: CIMD }))!.json()).error).toBe("invalid_grant");
     expect(w.auth.grant(grant)!.revokedAt).toBeNull();
   });
@@ -269,11 +306,11 @@ describe("tokens", () => {
   test("a grant past its end gives no token, whatever the token says", async () => {
     const w = world();
     const id = await asked(w);
-    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], terms: {}, expiresAt: w.clock.now + 60_000, by: "c_owner" }, ORIGIN);
+    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], agents: [], dailyUsd: 0, terms: {}, expiresAt: w.clock.now + 60_000, by: "c_owner" }, ORIGIN);
     const tokens = (await (await post(w, "/oauth/token", { grant_type: "authorization_code", code: new URL(redirect).searchParams.get("code")!, redirect_uri: REDIRECT, client_id: CIMD, code_verifier: VERIFIER }))!.json()) as { access_token: string; expires_in: number; refresh_token: string };
     expect(tokens.expires_in).toBe(60);
     w.clock.now += 60_001;
-    expect(w.auth.verify(tokens.access_token, "mcp").ok).toBe(false);
+    expect(w.auth.verify(tokens.access_token, "/mcp").ok).toBe(false);
     expect((await (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: CIMD }))!.json()).error).toBe("invalid_grant");
   });
 
@@ -282,10 +319,10 @@ describe("tokens", () => {
     const { refresh } = await connected(w);
     const rotated = (await (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: refresh, client_id: CIMD }))!.json()) as { access_token: string; refresh_token: string };
     expect(rotated.refresh_token).not.toBe(refresh);
-    expect(w.auth.verify(rotated.access_token, "mcp").ok).toBe(true);
+    expect(w.auth.verify(rotated.access_token, "/mcp").ok).toBe(true);
     const reuse = (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: refresh, client_id: CIMD }))!;
     expect((await reuse.json()).error).toBe("invalid_grant");
-    expect(w.auth.verify(rotated.access_token, "mcp").ok).toBe(false);
+    expect(w.auth.verify(rotated.access_token, "/mcp").ok).toBe(false);
     expect((await (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: rotated.refresh_token, client_id: CIMD }))!.json()).error).toBe("invalid_grant");
     expect(w.events.map((e) => [e.kind, e.kind === "reused" ? e.what : ""])).toEqual([["reused", "refresh token"]]);
   });
@@ -300,7 +337,7 @@ describe("tokens", () => {
     const w = world();
     const { access, refresh, grant } = await connected(w);
     expect((await post(w, "/oauth/revoke", { token: refresh, client_id: CIMD }))!.status).toBe(200);
-    expect(w.auth.verify(access, "mcp").ok).toBe(false);
+    expect(w.auth.verify(access, "/mcp").ok).toBe(false);
     expect(w.auth.grant(grant)!.ended).toBe("the app");
     expect((await post(w, "/oauth/revoke", { token: "apr_unknown" }))!.status).toBe(200);
   });
@@ -308,7 +345,7 @@ describe("tokens", () => {
   test("approval moves what waits into what it holds; a decline drops it", async () => {
     const w = world();
     const id = await asked(w);
-    const { grant } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: ["sandbox", "connect", "vault:write"], terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
+    const { grant } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: ["sandbox", "connect", "vault:write"], agents: [], dailyUsd: 0, terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
     expect(grant!.waiting).toEqual(["sandbox", "connect"]);
     expect(w.auth.decide(grant!.id, ["sandbox"], true)).toMatchObject({ scopes: ["mind:read", "sandbox"], waiting: ["connect"] });
     expect(w.auth.decide(grant!.id, ["connect"], false)).toMatchObject({ scopes: ["mind:read", "sandbox"], waiting: [] });
@@ -344,5 +381,39 @@ describe("registration (RFC 7591), the fallback", () => {
     for (let i = 0; i < 12; i++) statuses.push((await register(w, { client_name: `App ${i}`, redirect_uris: ["https://app.example.test/cb"] }))!.status);
     expect(statuses.filter((s) => s === 201)).toHaveLength(10);
     expect(statuses.at(-1)).toBe(429);
+  });
+});
+
+describe("a grant's day: one count, whichever resource it acts at", () => {
+  test("a charge is taken only if it fits what is left, and refusing one is a limit reached", async () => {
+    const w = world();
+    const { grant: id } = await connected(w, ["chat"], `${ORIGIN}/a2a`, { dailyUsd: 2 });
+    const grant = w.auth.grant(id)!;
+    let made = 0;
+    expect(w.auth.charge(grant, 1.5, "a task", () => `task-${++made}`)).toEqual({ ok: true, key: "task-1" });
+    expect(w.auth.charge(grant, 1, "a task", () => `task-${++made}`)).toEqual({ ok: false, left: 0.5, dailyUsd: 2 });
+    expect(made).toBe(1);
+    expect(w.events.at(-1)).toMatchObject({ kind: "limit", usd: 1, left: 0.5 });
+    // What is spent after the fact counts in the same day.
+    w.auth.spent(grant, 0.5, "a turn's model calls");
+    expect(w.auth.committed(id)).toBe(2);
+    expect(w.auth.left(grant)).toBe(0);
+    expect(w.auth.charge(grant, 0.01, "a task").ok).toBe(false);
+    // A day later, it is all left again.
+    w.clock.now += 86_400_001;
+    expect(w.auth.left(grant)).toBe(2);
+  });
+
+  test("$0 a day takes nothing; a charge given back (a declined task) no longer counts", async () => {
+    const w = world();
+    const free = w.auth.grant((await connected(w)).grant)!;
+    expect(w.auth.charge(free, 0.01, "a task").ok).toBe(false);
+    const paid = w.auth.grant((await connected(w, ["mind:read"], MCP, { dailyUsd: 1 })).grant)!;
+    expect(w.auth.charge(paid, 1, "a task", () => "declined-1").ok).toBe(true);
+    expect(w.auth.committed(paid.id)).toBe(0);
+    expect(w.auth.charge(paid, 1, "a task", () => "kept-1").ok).toBe(true);
+    expect(w.auth.committed(paid.id)).toBe(1);
+    // A limit raised from now on.
+    expect(w.auth.left(w.auth.setDaily(paid.id, 3))).toBe(2);
   });
 });

@@ -1667,6 +1667,11 @@ export function createApp(ctx: AppContext) {
         ...(ctx.fetch ? { fetch: ctx.fetch } : {}),
         ...(ctx.appsLookup ? { lookup: ctx.appsLookup } : {}),
         onEvent: (event) => apps?.event(event),
+        // A charge kept under a task an app asked for is given back once you declined it, before it ran (no record of a run).
+        released: (key) => {
+          const task = ctx.team?.store.task(key);
+          return !!task && task.status === "stopped" && !task.record;
+        },
         log: ctx.log,
       })
     : null;
@@ -1676,7 +1681,6 @@ export function createApp(ctx: AppContext) {
       auth: authServer,
       origin: publicOrigin,
       agents: () => (ctx.team ? ctx.team.store.agents().map((a) => ({ id: a.id, name: a.name })) : []),
-      committed: (grant) => ctx.team?.store.asked(appGiver(grant), Date.now() - 86_400_000).usd ?? 0,
       ownTools: appTools(""),
       ledger: (line) => {
         try {
@@ -3629,21 +3633,27 @@ export function createApp(ctx: AppContext) {
       const asked = ctx.team.store.asked(appGiver(grant.id), Date.now() - 86_400_000);
       if (asked.tasks.length >= APP_LIMITS.asksPerDay) throw new HttpError(429, `this app asked for ${APP_LIMITS.asksPerDay} tasks in the last day, its most`);
       if (asked.waiting >= APP_LIMITS.asksWaiting) throw new HttpError(429, `${asked.waiting} tasks this app asked for already wait for the user's approval`);
-      const why = known.mayAsk(grant, input.agent, input.budgetUsd);
-      if (why) throw new HttpError(403, why);
-      teamMember(input.agent);
-      // A proposal: it waits for you, and only you approve it (TeamService.approveOwn refuses an app's).
-      const room = teamOf().direct(input.agent);
-      const task = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, appGiver(grant.id));
-      ctx.team.store.noteTask(task.id, `Asked by the app "${grant.client.name}" you connected (${grant.id}), within its spend limit of $${known.terms(grant).spendUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.`.slice(0, 500));
-      const left = Math.max(0, Math.round((known.terms(grant).spendUsd - ctx.team.store.asked(appGiver(grant.id), Date.now() - 86_400_000).usd) * 100) / 100);
-      return { task: askedView(task), leftUsd: left };
+      // Its budget is charged against the grant's day (the module's one count, whatever resource the grant acts at), and
+      // the proposal is made only once it fits: a proposal, which waits for you, and only you approve (TeamService.approveOwn
+      // refuses an app's). Declined before it runs, its charge is given back (the authorization server's `released`).
+      const team = ctx.team;
+      let task: AskedTask | null = null;
+      const why = known.ask(grant, input.agent, input.budgetUsd, () => {
+        teamMember(input.agent);
+        const room = teamOf().direct(input.agent);
+        const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, appGiver(grant.id));
+        team.store.noteTask(made.id, `Asked by the app "${grant.client.name}" you connected (${grant.id}), within its spend limit of $${grant.dailyUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.`.slice(0, 500));
+        task = made;
+        return made.id;
+      });
+      if (why || !task) throw new HttpError(403, why ?? "it couldn't be asked");
+      return { task: askedView(task), leftUsd: authServer!.left(authServer!.grant(grant.id)!) };
     },
     teamAsked: (input, p) => {
       const grant = appGrantOf(p);
       if (!ctx.team) throw new HttpError(503, "the team controller is unavailable");
       const tasks = ctx.team.store.asked(appGiver(grant.id), 0).tasks.filter((t) => !input.task || t.id === input.task);
-      return { tasks: tasks.map(askedView), agents: appsOf().terms(grant).agents };
+      return { tasks: tasks.map(askedView), agents: grant.agents };
     },
     team: (_input, p) => { ownerOnly(p); return teamOf().snapshot(); },
     saveAgent: (input, p) => {

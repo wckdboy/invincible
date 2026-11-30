@@ -14,6 +14,7 @@ import {
   placeOf,
   randomId,
   RegisteredClientId,
+  appArm,
   redirectProblem,
   returnsOf,
   type Returns,
@@ -43,13 +44,22 @@ import { readBoundedText } from "./jwks.ts";
  *   and one used twice ends every token of its grant. Tokens are kept as SHA-256 hashes; nothing here is replicated.
  */
 
-/** A protected resource this server grants: its path at the public origin, the scopes it may grant, and its name. */
+/**
+ * A protected resource this server grants (the MCP endpoint; an A2A endpoint registers itself the same way): its path at
+ * the public origin, which is also how a grant names it; the scopes it may grant; which of them a consent never grants
+ * but leaves waiting for your approval; and how a page names it (by default its path in capitals: "MCP", "A2A").
+ */
 export interface ProtectedResource {
-  id: string;
   path: string;
-  name: string;
   scopes: readonly string[];
+  waiting: readonly string[];
+  /** Its name in its protected resource metadata (RFC 9728 resource_name). Default: Invincible. */
+  name?: string;
+  label?: string;
 }
+
+/** How a page names a resource: its label, or its path in capitals. */
+export const resourceLabel = (resource: Pick<ProtectedResource, "path" | "label">): string => resource.label ?? resource.path.replace(/^\//, "").toUpperCase();
 
 export interface AuthClient {
   id: string;
@@ -58,13 +68,26 @@ export interface AuthClient {
   redirectUris: string[];
 }
 
-/** A grant as kept: its client, resource, scopes (and those waiting for you), its terms (the resource's own), its life. */
+/**
+ * A grant as kept, and as `verify` hands it to the resource a token is for: the one resource it is bound to (its path),
+ * the app as you consented to it (its client_id, its own name for itself, where it returns), its scopes and those
+ * waiting for you, the agents it may ask for work, what it may commit a day, its principal, any terms its resource keeps
+ * of its own, and its life.
+ */
 export interface Grant {
   id: string;
+  /** The path of the one resource it is for ("/mcp", "/a2a"): its tokens work there alone. */
   resource: string;
   client: { id: string; kind: AuthClient["kind"]; name: string; redirect: string };
   scopes: string[];
   waiting: string[];
+  /** The agents it may ask for work: none unless you named them. */
+  agents: string[];
+  /** What everything it causes that spends may commit in a day, in US dollars (0: nothing that spends runs). */
+  dailyUsd: number;
+  /** Who it is when it acts in the node: `app.<grant>`, a name no arm can be minted under. */
+  principal: string;
+  /** What its resource keeps of its own (the MCP endpoint: what it reads). */
   terms: Record<string, unknown>;
   by: string;
   createdAt: number;
@@ -89,7 +112,14 @@ export interface PendingAuthorization {
 }
 
 /** What happened that the resource's owner may want to tell you of. */
-export type AuthEvent = { kind: "reused"; grant: Grant; what: "code" | "refresh token" } | { kind: "ended-by-app"; grant: Grant };
+export type AuthEvent =
+  | { kind: "reused"; grant: Grant; what: "code" | "refresh token" }
+  | { kind: "ended-by-app"; grant: Grant }
+  /** Something it asked would have spent past its day (refused), or what it spent took it there. */
+  | { kind: "limit"; grant: Grant; usd: number; left: number };
+
+/** A charge against a grant's day: taken (with the key it was kept under), or refused with what was left. */
+export type Charged = { ok: true; key: string | null } | { ok: false; left: number; dailyUsd: number };
 
 export interface AuthServerOptions {
   db: Database;
@@ -98,6 +128,11 @@ export interface AuthServerOptions {
   /** Whether it serves at all (apps may connect): off, nothing here answers. */
   on: () => boolean;
   resources: readonly ProtectedResource[];
+  /**
+   * Whether what a charge was kept under has been given back (a task asked for that you declined before it ran): then
+   * it no longer counts against its grant's day. Absent: nothing is given back.
+   */
+  released?: (key: string) => boolean;
   /** Where your browser goes to consent, at the public origin: a path of the node's own web app. */
   consentPath: (request: string) => string;
   /** How a Client ID Metadata Document is fetched (tests: a stand-in). */
@@ -163,6 +198,8 @@ interface GrantRow {
   scopes: string;
   waiting: string;
   terms: string;
+  agents: string;
+  daily_usd: number;
   by: string;
   created_at: number;
   expires_at: number;
@@ -177,6 +214,9 @@ const grantOf = (row: GrantRow): Grant => ({
   client: { id: row.client, kind: row.kind as AuthClient["kind"], name: row.name, redirect: row.redirect },
   scopes: JSON.parse(row.scopes) as string[],
   waiting: JSON.parse(row.waiting) as string[],
+  agents: JSON.parse(row.agents) as string[],
+  dailyUsd: row.daily_usd,
+  principal: appArm(row.id),
   terms: JSON.parse(row.terms) as Record<string, unknown>,
   by: row.by,
   createdAt: row.created_at,
@@ -214,17 +254,27 @@ export class AuthServer {
   private readonly codes = new Map<string, CodeRecord>();
   private readonly limits = new Limits();
   private readonly metadata = new Map<string, { client: AuthClient; until: number }>();
+  private readonly resources: ProtectedResource[];
 
   constructor(private readonly opts: AuthServerOptions) {
     this.db = opts.db;
     this.now = opts.now ?? Date.now;
     this.fetch = opts.fetch ?? fetch;
     this.lookup = opts.lookup ?? defaultLookup;
+    this.resources = [];
+    for (const resource of opts.resources) this.register(resource);
     this.db.exec(`CREATE TABLE IF NOT EXISTS oauth_clients (id TEXT PRIMARY KEY, metadata TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER)`);
     this.db.exec(`CREATE TABLE IF NOT EXISTS oauth_grants (
       id TEXT PRIMARY KEY, resource TEXT NOT NULL, client TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, redirect TEXT NOT NULL,
-      scopes TEXT NOT NULL, waiting TEXT NOT NULL, terms TEXT NOT NULL, by TEXT NOT NULL, created_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL, revoked_at INTEGER, ended TEXT, used_at INTEGER)`);
+      scopes TEXT NOT NULL, waiting TEXT NOT NULL, terms TEXT NOT NULL, agents TEXT NOT NULL DEFAULT '[]', daily_usd REAL NOT NULL DEFAULT 0,
+      by TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER, ended TEXT, used_at INTEGER)`);
+    // (A table made before a grant kept its agents and its day: given them, empty and $0.)
+    const columns = new Set(this.db.query<{ name: string }, []>("PRAGMA table_info(oauth_grants)").all().map((c) => c.name));
+    if (!columns.has("agents")) this.db.exec("ALTER TABLE oauth_grants ADD COLUMN agents TEXT NOT NULL DEFAULT '[]'");
+    if (!columns.has("daily_usd")) this.db.exec("ALTER TABLE oauth_grants ADD COLUMN daily_usd REAL NOT NULL DEFAULT 0");
+    // What each grant committed, whichever resource it acts at: one day's money, counted once (`charge`, `spent`).
+    this.db.exec(`CREATE TABLE IF NOT EXISTS oauth_spend (id INTEGER PRIMARY KEY, grant_id TEXT NOT NULL, usd REAL NOT NULL, what TEXT NOT NULL, key TEXT, at INTEGER NOT NULL)`);
+    this.db.exec(`CREATE INDEX IF NOT EXISTS oauth_spend_grant ON oauth_spend (grant_id, at)`);
     this.db.exec(`CREATE TABLE IF NOT EXISTS oauth_tokens (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, grant_id TEXT NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, created_at INTEGER NOT NULL)`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id)`);
   }
@@ -237,20 +287,36 @@ export class AuthServer {
     return (await this.opts.origin()) ?? null;
   }
 
-  private resource(id: string): ProtectedResource {
-    const found = this.opts.resources.find((r) => r.id === id);
-    if (!found) throw new Error(`no protected resource ${id}`);
+  /**
+   * A resource it grants from now on (an A2A endpoint registers itself so, beside the MCP endpoint): its own protected
+   * resource metadata, its own tokens. The authorization server's metadata and endpoints are the same for every one.
+   */
+  register(resource: ProtectedResource): void {
+    if (!/^\/[a-z0-9][a-z0-9/_-]{0,63}$/.test(resource.path) || resource.path.endsWith("/")) throw new Error(`a resource's path is /lowercase (${resource.path})`);
+    if (this.resources.some((r) => r.path === resource.path)) throw new Error(`${resource.path} is registered already`);
+    if (resource.waiting.some((s) => !resource.scopes.includes(s))) throw new Error(`what waits at ${resource.path} must be among its scopes`);
+    this.resources.push({ ...resource, scopes: [...resource.scopes], waiting: [...resource.waiting] });
+  }
+
+  /** A registered resource, by its path; or null. */
+  resourceOf(path: string): ProtectedResource | null {
+    return this.resources.find((r) => r.path === path) ?? null;
+  }
+
+  private resource(path: string): ProtectedResource {
+    const found = this.resourceOf(path);
+    if (!found) throw new Error(`no protected resource ${path}`);
     return found;
   }
 
   /** A resource's canonical URL at the public origin (RFC 8707), what its tokens are bound to. */
-  resourceUrl(origin: string, id: string): string {
-    return `${origin}${this.resource(id).path}`;
+  resourceUrl(origin: string, path: string): string {
+    return `${origin}${this.resource(path).path}`;
   }
 
   /** Where a resource's protected resource metadata is (RFC 9728, the path inserted after the well-known prefix). */
-  resourceMetadataUrl(origin: string, id: string): string {
-    return `${origin}/.well-known/oauth-protected-resource${this.resource(id).path}`;
+  resourceMetadataUrl(origin: string, path: string): string {
+    return `${origin}/.well-known/oauth-protected-resource${this.resource(path).path}`;
   }
 
   private metadataOf(origin: string): Record<string, unknown> {
@@ -266,7 +332,7 @@ export class AuthServer {
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
       revocation_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: [...new Set(this.opts.resources.flatMap((r) => r.scopes))],
+      scopes_supported: [...new Set(this.resources.flatMap((r) => r.scopes))],
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
     };
@@ -286,17 +352,17 @@ export class AuthServer {
     if (req.method === "GET" && path.startsWith("/.well-known/oauth-protected-resource")) {
       const rest = path.slice("/.well-known/oauth-protected-resource".length);
       // The path inserted (RFC 9728 §3.1), or the root: the first resource, where nothing else names one.
-      const resource = rest === "" ? this.opts.resources[0] : this.opts.resources.find((r) => r.path === rest);
+      const resource = rest === "" ? this.resources[0] : this.resources.find((r) => r.path === rest);
       if (!resource) return json({ error: "not_found" }, 404);
       return json(
-        { resource: this.resourceUrl(origin, resource.id), authorization_servers: [origin], scopes_supported: resource.scopes, bearer_methods_supported: ["header"], resource_name: resource.name },
+        { resource: this.resourceUrl(origin, resource.path), authorization_servers: [origin], scopes_supported: resource.scopes, bearer_methods_supported: ["header"], resource_name: resource.name ?? "Invincible" },
         200,
         { "cache-control": "public, max-age=300" },
       );
     }
     if (req.method === "GET" && path === "/oauth/authorize") return this.authorize(req, origin, source);
     if (req.method === "POST" && path === "/oauth/token") return this.token(req, origin, source);
-    if (req.method === "POST" && path === "/oauth/register") return this.register(req, source);
+    if (req.method === "POST" && path === "/oauth/register") return this.registerClient(req, source);
     if (req.method === "POST" && path === "/oauth/revoke") return this.revoke(req, source);
     return json({ error: "not_found" }, 404);
   }
@@ -352,7 +418,7 @@ export class AuthServer {
   }
 
   /** Dynamic Client Registration (RFC 7591), the fallback: a public client with exact redirects, rate limited. */
-  private async register(req: Request, source: string): Promise<Response> {
+  private async registerClient(req: Request, source: string): Promise<Response> {
     if (!this.limits.allow(`register:${source}`, OAUTH_LIMITS.perMinute.register, this.now())) return json({ error: "slow_down", error_description: "too many registrations from here: try again in a minute" }, 429);
     let meta: ClientMetadata;
     try {
@@ -417,7 +483,7 @@ export class AuthServer {
     const asked = one("resource");
     if (!asked) return back("invalid_target", "name this node's resource (RFC 8707)");
     const canonical = canonicalResource(asked);
-    const resource = this.opts.resources.find((r) => canonical !== null && this.resourceUrl(origin, r.id) === canonical);
+    const resource = this.resources.find((r) => canonical !== null && this.resourceUrl(origin, r.path) === canonical);
     if (!resource) return back("invalid_target", "that resource isn't this node's");
     const scope = one("scope");
     if (scope === undefined) return back("invalid_scope", "scope, once");
@@ -426,7 +492,7 @@ export class AuthServer {
       id: `ar_${randomId(24)}`,
       client,
       redirect,
-      resource: resource.id,
+      resource: resource.path,
       asked: [...new Set(words.filter((w) => resource.scopes.includes(w)))],
       unknown: [...new Set(words.filter((w) => !resource.scopes.includes(w)))].map((w) => clientWords(w, 64)),
       createdAt: now,
@@ -462,7 +528,7 @@ export class AuthServer {
    * these scopes now and those waiting, these terms, for these days, and a code for the app. Denied: access_denied.
    * Either way the authorization is used up. Where your browser goes next, and the grant made.
    */
-  consent(id: string, answer: { allow: false } | { allow: true; scopes: string[]; waiting: string[]; terms: Record<string, unknown>; expiresAt: number; by: string }, origin: string): { redirect: string; grant: Grant | null } {
+  consent(id: string, answer: { allow: false } | { allow: true; scopes: string[]; waiting: string[]; agents: string[]; dailyUsd: number; terms: Record<string, unknown>; expiresAt: number; by: string }, origin: string): { redirect: string; grant: Grant | null } {
     const p = this.pending.get(id);
     if (!p || p.expiresAt <= this.now()) throw new Error("that request to connect has ended: start again from the app");
     this.pending.delete(id);
@@ -476,12 +542,16 @@ export class AuthServer {
     }
     const allowed = this.resource(p.resource).scopes;
     const now = this.now();
+    const grantId = `ag_${randomId(16)}`;
     const grant: Grant = {
-      id: `ag_${randomId(16)}`,
+      id: grantId,
       resource: p.resource,
       client: { id: p.client.id, kind: p.client.kind, name: p.client.name, redirect: p.redirect },
       scopes: [...new Set(answer.scopes.filter((s) => allowed.includes(s)))],
       waiting: [...new Set(answer.waiting.filter((s) => allowed.includes(s) && !answer.scopes.includes(s)))],
+      agents: [...new Set(answer.agents)],
+      dailyUsd: Number.isFinite(answer.dailyUsd) && answer.dailyUsd > 0 ? answer.dailyUsd : 0,
+      principal: appArm(grantId),
       terms: answer.terms,
       by: answer.by,
       createdAt: now,
@@ -491,8 +561,8 @@ export class AuthServer {
       usedAt: null,
     };
     this.db
-      .query("INSERT INTO oauth_grants (id, resource, client, kind, name, redirect, scopes, waiting, terms, by, created_at, expires_at, revoked_at, ended, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)")
-      .run(grant.id, grant.resource, grant.client.id, grant.client.kind, grant.client.name, grant.client.redirect, JSON.stringify(grant.scopes), JSON.stringify(grant.waiting), JSON.stringify(grant.terms), grant.by, grant.createdAt, grant.expiresAt);
+      .query("INSERT INTO oauth_grants (id, resource, client, kind, name, redirect, scopes, waiting, terms, agents, daily_usd, by, created_at, expires_at, revoked_at, ended, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)")
+      .run(grant.id, grant.resource, grant.client.id, grant.client.kind, grant.client.name, grant.client.redirect, JSON.stringify(grant.scopes), JSON.stringify(grant.waiting), JSON.stringify(grant.terms), JSON.stringify(grant.agents), grant.dailyUsd, grant.by, grant.createdAt, grant.expiresAt);
     if (p.client.kind === "registered") this.db.query("UPDATE oauth_clients SET used_at = ? WHERE id = ?").run(now, p.client.id);
     const code = `apc_${randomId(32)}`;
     for (const [hash, c] of this.codes) if (c.expiresAt <= now) this.codes.delete(hash);
@@ -664,6 +734,52 @@ export class AuthServer {
   setTerms(id: string, terms: Record<string, unknown>): Grant {
     this.db.query("UPDATE oauth_grants SET terms = ? WHERE id = ?").run(JSON.stringify(terms), id);
     return this.grant(id)!;
+  }
+
+  /** What a grant may commit a day, in US dollars, from now on (0: nothing that spends). */
+  setDaily(id: string, usd: number): Grant {
+    this.db.query("UPDATE oauth_grants SET daily_usd = ? WHERE id = ?").run(Number.isFinite(usd) && usd > 0 ? usd : 0, id);
+    return this.grant(id)!;
+  }
+
+  // ---- A grant's day: one count, whichever resource it acts at ---------------
+
+  /** What a grant committed in the last 24 hours: every charge and every spend, those given back aside. */
+  committed(grant: string): number {
+    const since = this.now() - 86_400_000;
+    const rows = this.db.query<{ usd: number; key: string | null }, [string, number]>("SELECT usd, key FROM oauth_spend WHERE grant_id = ? AND at > ?").all(grant, since);
+    const released = this.opts.released;
+    const usd = rows.reduce((sum, row) => sum + (row.key !== null && released?.(row.key) ? 0 : row.usd), 0);
+    return Math.round(usd * 100) / 100;
+  }
+
+  /** What is left of a grant's day, in US dollars. */
+  left(grant: Grant): number {
+    return Math.max(0, Math.round((grant.dailyUsd - this.committed(grant.id)) * 100) / 100);
+  }
+
+  /**
+   * Commit `usd` of a grant's day before it is spent (a task's budget as it is asked): taken only if it fits what is
+   * left, and kept under the key `make` returns (it runs only then, in the same turn, so nothing else takes the same
+   * room meanwhile); refused, it is a limit reached. Every resource a grant may act at charges here, so its day is one.
+   */
+  charge(grant: Grant, usd: number, what: string, make: () => string | null = () => null): Charged {
+    const left = this.left(grant);
+    if (!(usd > 0) || usd > left) {
+      this.opts.onEvent?.({ kind: "limit", grant, usd, left });
+      return { ok: false, left, dailyUsd: grant.dailyUsd };
+    }
+    const key = make();
+    this.db.query("INSERT INTO oauth_spend (grant_id, usd, what, key, at) VALUES (?, ?, ?, ?, ?)").run(grant.id, usd, what.slice(0, 64), key, this.now());
+    return { ok: true, key };
+  }
+
+  /** What a grant spent after the fact (a turn's model calls, as its provider counted them): kept, and said if it passed its day. */
+  spent(grant: Grant, usd: number, what: string): void {
+    if (!(usd > 0)) return;
+    this.db.query("INSERT INTO oauth_spend (grant_id, usd, what, key, at) VALUES (?, ?, ?, NULL, ?)").run(grant.id, usd, what.slice(0, 64), this.now());
+    const left = this.left(grant);
+    if (left <= 0) this.opts.onEvent?.({ kind: "limit", grant, usd, left });
   }
 
   /** It was used now. */

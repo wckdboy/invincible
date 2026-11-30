@@ -1018,7 +1018,7 @@ try {
   if (routes.switchApps && routes.appConsent) {
     await admin("setPublicOrigin", { origin });
     await admin("switchApps", { on: true });
-    await allowApp((await appAt("Claude", "https://claude.example.test/api/mcp/auth_callback", "mind:read chat")).request, { scopes: ["mind:read", "chat"], agents: ["ada"], spendUsd: 5, days: 30 });
+    await allowApp((await appAt("Claude", "https://claude.example.test/api/mcp/auth_callback", "mind:read chat")).request, { scopes: ["mind:read", "chat"], agents: ["ada"], dailyUsd: 5, days: 30 });
     await allowApp((await appAt("Cursor", "cursor://anysphere.cursor-mcp/oauth/callback", "mind:read sandbox")).request, { scopes: ["mind:read", "sandbox"], reads: "ledger", days: 7 });
   }
   const gaveIn = await fetch(`http://127.0.0.1:${port}${routes.chat!.path}`, {

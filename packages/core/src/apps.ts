@@ -37,7 +37,7 @@ export const AppConsentInput = z.strictObject({
   reads: AppReads.optional(),
   agents: z.array(AgentId).max(32).optional(),
   /** Dollars a day: above 0 only from a device that holds fleet:admin. */
-  spendUsd: z.number().min(0).max(APP_LIMITS.spendMaxUsd).optional(),
+  dailyUsd: z.number().min(0).max(APP_LIMITS.dailyMaxUsd).optional(),
   days: AppDays.optional(),
 });
 export type AppConsentInput = z.infer<typeof AppConsentInput>;
@@ -45,7 +45,7 @@ export const AppIdInput = z.strictObject({ id: AppGrantId });
 /** Approve (or decline) what a grant waits for: those named, or all of it. */
 export const AppApproveInput = z.strictObject({ id: AppGrantId, approve: z.boolean(), scopes: z.array(AppScope).min(1).max(APP_SCOPES.length).optional() });
 export type AppApproveInput = z.infer<typeof AppApproveInput>;
-export const AppLimitInput = z.strictObject({ id: AppGrantId, spendUsd: z.number().min(0).max(APP_LIMITS.spendMaxUsd) });
+export const AppLimitInput = z.strictObject({ id: AppGrantId, dailyUsd: z.number().min(0).max(APP_LIMITS.dailyMaxUsd) });
 export type AppLimitInput = z.infer<typeof AppLimitInput>;
 export const AppSwitchInput = z.strictObject({ on: z.boolean() });
 
@@ -54,7 +54,7 @@ export const TeamAskInput = z.strictObject({
   agent: AgentId,
   title: z.string().trim().min(1).max(200),
   goal: z.string().trim().min(1).max(8000),
-  budgetUsd: z.number().positive().max(APP_LIMITS.spendMaxUsd),
+  budgetUsd: z.number().positive().max(APP_LIMITS.dailyMaxUsd),
 });
 export type TeamAskInput = z.infer<typeof TeamAskInput>;
 
@@ -72,10 +72,21 @@ export interface AppClientView {
   returns: "web" | "this-computer" | "app";
 }
 
+/** The one resource a grant is for, and how a page names it: the MCP endpoint ("/mcp", MCP) or an A2A one ("/a2a", A2A). */
+export interface AppResourceView {
+  path: string;
+  label: string;
+}
+
 /** An authorization waiting for your consent, as the consent page reads it. */
 export interface AppRequestView {
   id: string;
   client: AppClientView;
+  /** What it asks to reach: its tokens will work there alone. */
+  resource: AppResourceView;
+  /** What that resource may grant, and which of those a consent leaves waiting for your approval. */
+  offered: AppScope[];
+  waits: AppScope[];
   /** The scopes it asked for that an app may have; `unknown`, those it can't (never granted, said). */
   asked: AppScope[];
   unknown: string[];
@@ -97,13 +108,16 @@ export interface AppConsentView {
 export interface AppGrantView {
   id: string;
   client: AppClientView;
+  /** The one resource it is for: its tokens work there alone. */
+  resource: AppResourceView;
   scopes: AppScope[];
   /** Scopes it waits for your approval of. */
   waiting: AppScope[];
   reads: AppReads;
   agents: string[];
-  spendUsd: number;
-  /** What it committed in the last 24 hours: the budgets of the tasks it asked for (declined ones aside). */
+  /** What everything it causes that spends may commit in a day, in US dollars. */
+  dailyUsd: number;
+  /** What it committed in the last 24 hours, at whichever resource: the budgets of the tasks it asked for (those you declined aside) and what it spent. */
   committedUsd: number;
   createdAt: number;
   /** The device that consented. */

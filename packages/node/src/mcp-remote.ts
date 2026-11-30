@@ -161,13 +161,13 @@ export async function serveMcp(req: Request, deps: RemoteMcpDeps): Promise<Respo
   if (page !== null && !sameOrigin(page, origin)) return rpcError(403, -32000, "Forbidden: this page's origin isn't the node's own");
   if (req.method !== "POST") return new Response(JSON.stringify({ error: "only POST: this server keeps no session and opens no stream" }), { status: 405, headers: { "content-type": "application/json", allow: "POST", ...HEADERS } });
 
-  const metadata = deps.auth.resourceMetadataUrl(origin, APP_RESOURCE.id);
+  const metadata = deps.auth.resourceMetadataUrl(origin, APP_RESOURCE.path);
   const challenge = (error?: string, description?: string) =>
     `Bearer resource_metadata="${metadata}", scope="${APP_EVERYDAY_SCOPES.join(" ")}"${error ? `, error="${error}", error_description="${(description ?? "").replace(/["\\]/g, "")}"` : ""}`;
   const bearer = req.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
   if (!bearer) return rpcError(401, -32001, "Unauthorized: sign in to this node as an app", null, undefined, { "www-authenticate": challenge() });
   // A token is this endpoint's only if a live grant's for it: never a token of another resource, nor an arm's or a device's.
-  const verified = deps.auth.verify(bearer, APP_RESOURCE.id);
+  const verified = deps.auth.verify(bearer, APP_RESOURCE.path);
   if (!verified.ok) return rpcError(401, -32001, `Unauthorized: ${verified.why}`, null, undefined, { "www-authenticate": challenge("invalid_token", verified.why) });
   const grant = verified.grant;
 

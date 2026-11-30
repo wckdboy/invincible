@@ -1,5 +1,5 @@
 import type { AppConsentView, AppGrantView, AppRequestView, AppsView } from "@invincible/core";
-import { APP_APPROVAL_SCOPES, APP_DAYS, APP_EVERYDAY_SCOPES, APP_LIMITS, APP_NOT_PRIVATE, APP_SCOPE_WORDS, type AppScopeName } from "@invincible/core/apps-words";
+import { APP_DAYS, APP_LIMITS, APP_NOT_PRIVATE, APP_SCOPE_WORDS, type AppScopeName } from "@invincible/core/apps-words";
 import type { Api } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import type { WhoAmI } from "../types.ts";
@@ -87,8 +87,10 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
   }
   const name = asked.client.name;
   const where = returnsWords(asked.client);
-  const chosen = new Set<AppScopeName>(asked.asked.filter((s) => APP_EVERYDAY_SCOPES.includes(s) && asked.holds.includes(s)));
-  const waits = new Set<AppScopeName>(asked.asked.filter((s) => APP_APPROVAL_SCOPES.includes(s)));
+  // What its resource grants at once, and what it leaves waiting for your approval (the MCP endpoint's wider scopes).
+  const atOnce = asked.offered.filter((s) => !asked.waits.includes(s));
+  const chosen = new Set<AppScopeName>(asked.asked.filter((s) => atOnce.includes(s) && asked.holds.includes(s)));
+  const waits = new Set<AppScopeName>(asked.asked.filter((s) => asked.waits.includes(s)));
   let reads: "memory" | "ledger" = "memory";
   let spend = 0;
   let days: number = APP_LIMITS.defaultDays;
@@ -109,7 +111,7 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
         : h("p", { class: "small muted" }, "You have no agents yet."),
     );
   drawAgents();
-  const everyday = APP_EVERYDAY_SCOPES.map((scope) =>
+  const everyday = atOnce.map((scope) =>
     check(
       SHORT[scope],
       asked.holds.includes(scope) ? scopeWords(scope, name) : `${scopeWords(scope, name)} This device doesn't hold ${scope}, so it can't give it.`,
@@ -123,7 +125,7 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
       !asked.holds.includes(scope),
     ),
   );
-  const wider = APP_APPROVAL_SCOPES.map((scope) => check(SHORT[scope], scopeWords(scope, name), waits.has(scope), (on) => (on ? waits.add(scope) : waits.delete(scope))));
+  const wider = asked.waits.map((scope) => check(SHORT[scope], scopeWords(scope, name), waits.has(scope), (on) => (on ? waits.add(scope) : waits.delete(scope))));
   const spendNote = h("p", { class: "small muted" });
   const sayNoSpend = () => (spendNote.textContent = spend === 0 ? "$0: nothing it asks for that spends money runs. You can raise it later in Connected apps." : `What the tasks it asks for may commit in a day, each one's budget as it is asked.`);
   sayNoSpend();
@@ -148,7 +150,7 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
           scopes: [...chosen, ...waits],
           reads: chosen.has("mind:read") ? reads : "memory",
           agents: chosen.has("chat") ? [...agents] : [],
-          spendUsd: spend,
+          dailyUsd: spend,
           days,
         });
         afterConsent(body, deps, answer, name);
@@ -174,13 +176,14 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
     h("div", { class: "consent-head" }, h("h1", {}, "Allow ", h("q", {}, name), " to reach your agent?"), h("p", { class: "muted" }, "An app asks to use your node as a connector. Nothing is given until you choose here.")),
     kv([
       ["It calls itself", h("q", { class: "strong" }, name)],
+      ["It asks to reach", asked.resource.label === "MCP" ? "your agent's tools, as a remote MCP server" : `your agent, as an ${asked.resource.label} agent`],
       ["Its address", asked.client.idHost ? h("span", { class: "mono" }, asked.client.idHost) : h("span", {}, "registered here, with no address of its own")],
       ["It returns to", h("span", { class: "mono" }, where.line)],
     ]),
     where.warn ? callout("warn", where.warn) : null,
     asked.unknown.length ? note(`It also asked for ${asked.unknown.join(", ")}, which no app can have.`) : null,
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "What it may do now"), ...everyday, chosen.size || asked.holds.includes("mind:read") ? field("What it reads", readsChoice.el, { hint: "The ledger alone: the ledger and what needs you, nothing of your memory, archive, skills or kept work." }) : null),
-    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "What waits for your approval"), note("Asked for here, each waits for your approval from a device that holds it: it isn't given by this page."), ...wider),
+    wider.length ? h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "What waits for your approval"), note("Asked for here, each waits for your approval from a device that holds it: it isn't given by this page."), ...wider) : null,
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Which agents it may ask for work"), agentsBox),
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Its money"), spendChoice, spendNote),
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "For how long"), daysChoice),
@@ -264,7 +267,7 @@ function grantRow(ctx: Ctx, g: AppGrantView, redraw: () => void): HTMLElement {
   return listRow({
     lead: "plug",
     title: h("q", {}, g.client.name),
-    sub: h("span", {}, g.client.idHost ? h("span", { class: "mono" }, g.client.idHost) : "registered here", " · returns to ", h("span", { class: "mono" }, g.client.returnsTo)),
+    sub: h("span", {}, `${g.resource.label} · `, g.client.idHost ? h("span", { class: "mono" }, g.client.idHost) : "registered here", " · returns to ", h("span", { class: "mono" }, g.client.returnsTo)),
     meta: [holds],
     body: h(
       "div",
@@ -273,7 +276,7 @@ function grantRow(ctx: Ctx, g: AppGrantView, redraw: () => void): HTMLElement {
       h(
         "p",
         { class: "small tnum" },
-        `${usd(g.committedUsd)} of ${usd(g.spendUsd)} a day`,
+        `${usd(g.committedUsd)} of ${usd(g.dailyUsd)} a day`,
         g.agents.length ? ` · may ask ${g.agents.map((a) => `@${a}`).join(", ")}` : " · may ask no agent",
         ` · ${used}, ${g.callsToday} calls today · ${ends}`,
       ),
@@ -308,22 +311,22 @@ async function revoke(ctx: Ctx, g: AppGrantView, redraw: () => void): Promise<vo
 }
 
 function openLimit(ctx: Ctx, g: AppGrantView, redraw: () => void): void {
-  const input = h("input", { class: "input", type: "number", min: "0", max: String(APP_LIMITS.spendMaxUsd), step: "0.5", value: String(g.spendUsd), inputmode: "decimal" });
+  const input = h("input", { class: "input", type: "number", min: "0", max: String(APP_LIMITS.dailyMaxUsd), step: "0.5", value: String(g.dailyUsd), inputmode: "decimal" });
   const problem = h("div", { class: "hint", "aria-live": "polite" });
   const sheet = openSheet({
     title: `What “${g.client.name}” may commit`,
     description: "In dollars a day: the budgets of the tasks it asks for, counted as it asks. $0: nothing that spends runs.",
     size: "small",
-    body: h("div", { class: "stack" }, field("Dollars a day", input, { hint: `0 to ${APP_LIMITS.spendMaxUsd}` }), problem),
+    body: h("div", { class: "stack" }, field("Dollars a day", input, { hint: `0 to ${APP_LIMITS.dailyMaxUsd}` }), problem),
     footer: formActions(
       button("Cancel", { onClick: () => sheet.close() }),
       button("Save", {
         variant: "primary",
         onClick: async () => {
           const value = Number(input.value);
-          if (!Number.isFinite(value) || value < 0 || value > APP_LIMITS.spendMaxUsd) return void (problem.textContent = `0 to ${APP_LIMITS.spendMaxUsd} dollars`);
+          if (!Number.isFinite(value) || value < 0 || value > APP_LIMITS.dailyMaxUsd) return void (problem.textContent = `0 to ${APP_LIMITS.dailyMaxUsd} dollars`);
           try {
-            await ctx.api.post("/api/apps/limit", { id: g.id, spendUsd: Math.round(value * 100) / 100 });
+            await ctx.api.post("/api/apps/limit", { id: g.id, dailyUsd: Math.round(value * 100) / 100 });
             sheet.close();
             redraw();
           } catch (error) {

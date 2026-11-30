@@ -1820,7 +1820,8 @@ internet, so it is off until you open it, and small.
   origin (the `Origin` every browser sends with a post), only from your devices, and only for scopes that device holds
   (`appConsent`); a spend limit above $0 only from one that holds `fleet:admin`. "Deny" sends the app `access_denied`.
 - **A grant**, node-local in `local.db` beside the arm tokens (nothing of it replicates but its ledger lines and
-  notices):
+  notices), for one resource alone (the MCP endpoint; an A2A endpoint registers beside it, and Connected apps lists both,
+  saying which):
   - **scopes** from five: `mind:read` and `chat` at once; `mind:write`, `connect` and `sandbox` never by a consent, but
     waiting for your approval from a device that holds `fleet:admin` and the scope (Settings, Needs you's notice,
     `invincible apps approve`; the consent page offers it as a step of its own to a device that holds them, none
@@ -1853,8 +1854,10 @@ internet, so it is off until you open it, and small.
   computer, a Mac's screen). So:
   - what is outward or destructive waits for you: an app is never among the primary's callers whose approvals are its
     own, and it decides nothing (tested: an outward connector call it makes is filed, not sent);
-  - a task it asks for is a proposal of an agent its grant names, with a budget that fits what is left of its day
-    (everything it asked for in the last 24 hours, those you declined aside), at most 20 a day and 5 waiting; only you
+  - a task it asks for is a proposal of an agent its grant names, with a budget that fits what is left of its day,
+    charged as it is asked against the authorization server's one count for the grant (`charge`: everything it committed
+    or spent in the last 24 hours, at whichever resource, a task you declined before it ran given back), at most 20 a day
+    and 5 waiting; only you
     approve it: the primary's own yes refuses it whatever it would spend. Its trail says the app asked, in the app's
     words, not yours;
   - its sandboxes have no network and no models whatever it asks, and are never kept, so nothing it runs reaches out
@@ -1880,7 +1883,11 @@ internet, so it is off until you open it, and small.
   token, the scopes cut, a wider scope waiting, an outward call asking, a private connector refused, the spend limit, a
   revocation, a refresh token used twice, the notices, an app's sandbox isolated, a consent from another origin
   refused; fourteen mutations, each red), `packages/node/test/app-asks.test.ts` (the primary can't approve an app's
-  ask; what an app committed), `apps-cli.test.ts`, and the web app's `views/apps.test.ts`.
+  ask; what an app committed), `apps-list.test.ts` (an A2A grant listed beside an MCP one, each saying which, and a
+  consent split as its resource says), `apps-cli.test.ts`, and the web app's `views/apps.test.ts`. The authorization
+  server's tests also hold a grant to its resource both ways (an MCP grant's token refused at `/a2a`, an A2A grant's at
+  `/mcp`), what `verify` hands a resource, a resource's own metadata, and one day's money across charges and spends;
+  five more mutations, each red.
 - **Residual risk.**
   - **What it reads goes to the app's company.** `mind:read` is your memory and the ledger, and the ledger can hold
     words of private things already noted there (a mail's first lines). The page says so; "the ledger alone" narrows it.

@@ -32,7 +32,7 @@ export const APP_DAYS = [1, 7, 30, 90] as const;
 
 export const APP_LIMITS = {
   /** What a day's spend limit may be at most, in US dollars. */
-  spendMaxUsd: 100,
+  dailyMaxUsd: 100,
   /** Calls a grant may make: a minute's, and a day's. */
   callsPerMinute: 120,
   callsPerDay: 5_000,

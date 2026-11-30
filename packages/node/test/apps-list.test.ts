@@ -1,0 +1,45 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { APP_RESOURCE, Apps } from "../src/apps.ts";
+import { AuthServer } from "../src/auth-server.ts";
+
+/*
+ * Connected apps lists every app you allowed, whatever resource its grant is for (the MCP endpoint, or an A2A endpoint
+ * registered beside it), each saying which; and a consent is split as its own resource says (A2A leaves nothing waiting).
+ * Over stand-ins: a registered client, no network.
+ */
+
+const ORIGIN = "https://node.example.test";
+const VERIFIER = "v".repeat(48);
+
+function world() {
+  const db = new Database(":memory:");
+  let apps: Apps | null = null;
+  const auth = new AuthServer({ db, origin: () => ORIGIN, on: () => true, resources: [APP_RESOURCE], consentPath: (id) => `/#/apps/allow/${id}`, onEvent: (e) => apps?.event(e) });
+  auth.register({ path: "/a2a", scopes: ["chat"], waiting: [] });
+  apps = new Apps({ db, auth, origin: () => ORIGIN, agents: () => [{ id: "ada", name: "Ada" }], ownTools: [], ledger: () => {}, notice: () => {}, clearNotice: () => {} });
+  apps.setOn({ kind: "admin", device: "n_admin", scopes: ["fleet:admin", "mind:read", "chat", "mind:write", "connect", "sandbox"] }, true);
+  return { auth, apps };
+}
+
+const admin = { kind: "admin" as const, device: "n_admin", scopes: ["fleet:admin", "mind:read", "chat", "mind:write", "connect", "sandbox"] as const };
+
+async function ask(auth: AuthServer, resource: string, scope: string): Promise<string> {
+  const registered = (await (await auth.handle(new Request(`${ORIGIN}/oauth/register`, { method: "POST", body: JSON.stringify({ client_name: `App for ${resource}`, redirect_uris: ["https://app.example.test/cb"] }) }), "/oauth/register", "198.51.100.2"))!.json()) as { client_id: string };
+  const query = new URLSearchParams({ response_type: "code", client_id: registered.client_id, redirect_uri: "https://app.example.test/cb", code_challenge: createHash("sha256").update(VERIFIER).digest("base64url"), code_challenge_method: "S256", resource: `${ORIGIN}${resource}`, scope });
+  const sent = (await auth.handle(new Request(`${ORIGIN}/oauth/authorize?${query}`), "/oauth/authorize", "198.51.100.2"))!;
+  return sent.headers.get("location")!.split("/#/apps/allow/")[1]!;
+}
+
+test("every app is listed, an A2A grant beside an MCP one, each saying which resource it is for", async () => {
+  const { auth, apps } = world();
+  await apps.consent({ ...admin, scopes: [...admin.scopes] }, { request: await ask(auth, "/mcp", "mind:read chat"), allow: true, scopes: ["mind:read", "chat"] }, ORIGIN);
+  const a2aRequest = await ask(auth, "/a2a", "chat sandbox");
+  // The consent page is told what the A2A endpoint offers, and that nothing of it waits.
+  expect(apps.request({ ...admin, scopes: [...admin.scopes] }, a2aRequest)).toMatchObject({ resource: { path: "/a2a", label: "A2A" }, offered: ["chat"], waits: [], asked: ["chat"], unknown: ["sandbox"] });
+  const a2a = await apps.consent({ ...admin, scopes: [...admin.scopes] }, { request: a2aRequest, allow: true, scopes: ["chat"], agents: ["ada"], dailyUsd: 3 }, ORIGIN);
+  expect(a2a.grant).toMatchObject({ resource: { path: "/a2a", label: "A2A" }, scopes: ["chat"], waiting: [], agents: ["ada"], dailyUsd: 3 });
+  const listed = (await apps.list({ ...admin, scopes: [...admin.scopes] })).grants.map((g) => [g.resource.label, g.client.name]);
+  expect(listed.sort()).toEqual([["A2A", "App for /a2a"], ["MCP", "App for /mcp"]]);
+});

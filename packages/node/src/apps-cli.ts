@@ -29,9 +29,9 @@ export function grantLines(g: AppGrantView, now: number): string[] {
   const from = g.client.idHost ?? `registered here (${g.client.id})`;
   const state = g.state === "active" ? `ends ${until(g.expiresAt, now)}` : g.state;
   return [
-    `  ${bold(g.id)}  "${plainLine(g.client.name)}"  ${dim(`${from} · returns to ${g.client.returnsTo}`)}`,
+    `  ${bold(g.id)}  "${plainLine(g.client.name)}"  ${g.resource.label}  ${dim(`${from} · returns to ${g.client.returnsTo}`)}`,
     `      ${g.scopes.join(", ") || "nothing"}${g.waiting.length ? `  · waits for your approval: ${g.waiting.join(", ")}` : ""}${g.reads === "ledger" ? "  · reads the ledger alone" : ""}`,
-    `      ${g.agents.length ? `may ask ${g.agents.join(", ")}` : "may ask no agent"} · $${g.committedUsd.toFixed(2)} of $${g.spendUsd.toFixed(2)} a day · ${g.lastUsedAt ? `used ${ago(g.lastUsedAt, now)}` : "never used"}, ${g.callsToday} calls today · ${state}`,
+    `      ${g.agents.length ? `may ask ${g.agents.join(", ")}` : "may ask no agent"} · $${g.committedUsd.toFixed(2)} of $${g.dailyUsd.toFixed(2)} a day · ${g.lastUsedAt ? `used ${ago(g.lastUsedAt, now)}` : "never used"}, ${g.callsToday} calls today · ${state}`,
   ];
 }
 
@@ -60,8 +60,8 @@ export async function appsCommand(api: Api, sub: string | undefined, rest: strin
   if (sub === "limit") {
     const [id, dollars] = rest;
     const usd = Number(dollars);
-    if (!id || dollars === undefined || !/^\d+(\.\d{1,2})?$/.test(dollars) || usd > APP_LIMITS.spendMaxUsd) throw new Error(`usage: invincible apps limit <id> <dollars a day, 0 to ${APP_LIMITS.spendMaxUsd}>`);
-    const g = await api.call<AppGrantView>("limitApp", { id, spendUsd: usd });
+    if (!id || dollars === undefined || !/^\d+(\.\d{1,2})?$/.test(dollars) || usd > APP_LIMITS.dailyMaxUsd) throw new Error(`usage: invincible apps limit <id> <dollars a day, 0 to ${APP_LIMITS.dailyMaxUsd}>`);
+    const g = await api.call<AppGrantView>("limitApp", { id, dailyUsd: usd });
     console.log(usd === 0 ? `"${plainLine(g.client.name)}" may commit nothing: nothing it asks for that spends runs.` : `"${plainLine(g.client.name)}" may commit $${usd.toFixed(2)} a day ($${g.committedUsd.toFixed(2)} committed in the last day).`);
     return;
   }

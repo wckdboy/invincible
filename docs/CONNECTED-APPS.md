@@ -125,6 +125,22 @@ said only inside the OAuth layer, where it is the specification's word.
 ## For A2A
 
 The authorization server (`packages/node/src/auth-server.ts`, its contract `packages/core/src/oauth.ts`) knows
-nothing of MCP: it serves protected resources registered with it, each a path, the scopes it may grant and which of
-them wait for you. An A2A endpoint registers itself as another resource and asks the server whether a bearer is a
-grant's for it; a token for one resource is refused at the other.
+nothing of MCP. What it gives a resource, the same for every one, so A2A forks nothing:
+
+- **Registration.** `register({ path: "/a2a", scopes: ["chat"], waiting: [] })`. The resource gets its own protected
+  resource metadata (`/.well-known/oauth-protected-resource/a2a`); the authorization server's metadata and endpoints
+  (issuer, authorize, token, register, revoke) are one for all. A consent is split as the resource says: its `waiting`
+  scopes wait for your approval, the rest are granted at once.
+- **One resource a grant.** A grant is for the resource its authorization named (RFC 8707), and its tokens work there
+  alone: an MCP grant's token is refused at `/a2a`, and an A2A grant's at `/mcp`.
+- **The grant itself.** `verify(bearer, "/a2a")` returns it: its `scopes` (and those `waiting`), the `agents` it may ask,
+  `dailyUsd`, `expiresAt`, the app as you consented to it (`client.id`, its client_id; `client.name`, its own name;
+  `client.redirect`), and its `principal` (`app.<grant>`, the name it acts under in the node). The MCP endpoint keeps
+  one term of its own in `terms` (what it reads).
+- **One day's money.** `charge(grant, usd, what, make)` takes a commitment before it is spent, only if it fits what is
+  left (a task's budget as it is asked; `make` runs only then, and the charge is kept under the key it returns, given
+  back if you decline that task); `spent(grant, usd, what)` keeps what was spent after the fact (a turn's model calls);
+  `committed` and `left` read the day. Every resource charges here, so whatever a grant causes counts against one day,
+  and reaching it is an event the apps layer says as a notice.
+- **Your control.** Connected apps lists every grant, whatever its resource, and says which (MCP, A2A); revoking,
+  approving and the limit are the same for all.

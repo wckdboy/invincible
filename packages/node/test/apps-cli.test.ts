@@ -8,11 +8,12 @@ const at = Date.UTC(2026, 10, 30, 12, 0);
 const grant = (over: Partial<AppGrantView> = {}): AppGrantView => ({
   id: "ag_AAAAAAAAAAAAAAAAAAAAAA",
   client: { id: "https://app.example.test/oauth/client.json", kind: "metadata", name: "Example App", idHost: "app.example.test", redirect: "https://app.example.test/cb", returnsTo: "app.example.test", returns: "web" },
+  resource: { path: "/mcp", label: "MCP" },
   scopes: ["mind:read", "chat"],
   waiting: ["sandbox"],
   reads: "memory",
   agents: ["ada"],
-  spendUsd: 5,
+  dailyUsd: 5,
   committedUsd: 1.5,
   createdAt: at - 86_400_000,
   by: "c_device",
@@ -59,11 +60,13 @@ describe("invincible apps", () => {
     expect(out).toContain("$1.50 of $5.00 a day");
     expect(out).toContain("used 2 min ago, 12 calls today");
     expect(out).toContain("1 more ended");
+    // Which resource each is for.
+    expect(out).toContain('"Evil[2JApp"  MCP');
     expect(out).toContain("can't use your mail, Drive, Home Assistant or books");
   });
 
   test("on and off, approve and decline (all, or the scopes named), a limit, a revocation: each exactly as said", async () => {
-    const a = api({ switchApps: { on: true, origin: "https://node.example.test", endpoint: "https://node.example.test/mcp", grants: [] }, approveApp: grant({ waiting: [] }), limitApp: grant({ spendUsd: 2.5 }), revokeApp: grant({ state: "revoked" }) });
+    const a = api({ switchApps: { on: true, origin: "https://node.example.test", endpoint: "https://node.example.test/mcp", grants: [] }, approveApp: grant({ waiting: [] }), limitApp: grant({ dailyUsd: 2.5 }), revokeApp: grant({ state: "revoked" }) });
     await appsCommand(a, "on", []);
     await appsCommand(a, "approve", ["ag_AAAAAAAAAAAAAAAAAAAAAA"]);
     await appsCommand(a, "decline", ["ag_AAAAAAAAAAAAAAAAAAAAAA", "sandbox"]);
@@ -73,7 +76,7 @@ describe("invincible apps", () => {
       { name: "switchApps", input: { on: true } },
       { name: "approveApp", input: { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", approve: true } },
       { name: "approveApp", input: { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", approve: false, scopes: ["sandbox"] } },
-      { name: "limitApp", input: { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", spendUsd: 2.5 } },
+      { name: "limitApp", input: { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", dailyUsd: 2.5 } },
       { name: "revokeApp", input: { id: "ag_AAAAAAAAAAAAAAAAAAAAAA" } },
     ]);
     expect(printed[0]).toContain("add this as a remote MCP server");

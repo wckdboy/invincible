@@ -208,6 +208,7 @@ describe("an app connects", () => {
     const provider = new Provider(CIMD);
     const { client, grant } = await connected(provider, { scopes: ["mind:read", "chat"] });
     expect(grant.client).toMatchObject({ id: CIMD, kind: "metadata", name: "Test App", idHost: "app.example.test", returns: "this-computer", returnsTo: "127.0.0.1:47011" });
+    expect(grant.resource).toEqual({ path: "/mcp", label: "MCP" });
     const tools = await names(client);
     // What mind:read and chat give, and its own; never decide, the primary's own, nor what needs other scopes.
     for (const t of ["recall", "ledger", "notices", "needs_you", "team_asked", "fleet", "loop_draft"]) expect(tools).toContain(t);
@@ -301,14 +302,14 @@ describe("its asks for work, and its money", () => {
     expect((await as("saveAgent", { id: "ada", name: "Ada" })).status).toBe(200);
     const provider = new Provider(CIMD);
     const { client, grant } = await connected(provider, { scopes: ["mind:read", "chat"], agents: ["ada"] });
-    expect(grant.spendUsd).toBe(0);
+    expect(grant.dailyUsd).toBe(0);
     expect(await names(client)).toContain("team_ask");
     const none = await client.callTool({ name: "team_ask", arguments: { agent: "ada", title: "Tidy", goal: "Tidy the README.", budgetUsd: 1 } });
     expect(none.isError).toBe(true);
     expect(text(none)).toContain("spend limit is $0 a day");
     expect(text(none)).toContain("invincible apps limit");
 
-    expect((await as<AppGrantView>("limitApp", { id: grant.id, spendUsd: 2 })).body.spendUsd).toBe(2);
+    expect((await as<AppGrantView>("limitApp", { id: grant.id, dailyUsd: 2 })).body.dailyUsd).toBe(2);
     const over = await client.callTool({ name: "team_ask", arguments: { agent: "ada", title: "Big", goal: "Rewrite it all.", budgetUsd: 3 } });
     expect(text(over)).toContain("more than this app has left");
     const ok = await client.callTool({ name: "team_ask", arguments: { agent: "ada", title: "Tidy", goal: "Tidy the README.", budgetUsd: 1.5 } });
