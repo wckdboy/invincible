@@ -671,7 +671,8 @@ your agents (prompt injection through tool output). What holds:
   A review declined, left as it is prepared,
   replaced or expired (an hour), an install no connector is of any more, the data of a connector removed here or on
   another node or that became another package's, and an image this node pulled are removed, with a container's anonymous
-  volumes; one Docker won't remove yet is tried again, every ten minutes. Tested (`mcp-packages.e2e.test.ts`).
+  volumes; one Docker won't remove yet is tried again, every ten minutes, and at the next look where Docker didn't say what
+  there is. Tested (`mcp-packages.e2e.test.ts`).
 - **No way out but the origins it declared.** It has no network at all (`--network none`) unless it declares origins
   (https, public names, port 443 or one above 1023; never an address, `localhost`, `.local`, `.lan`, `.internal`, a
   tailnet's own names). Then it shares the network of a way-out container of its own, also `--network none`, whose one
@@ -682,7 +683,9 @@ your agents (prompt injection through tool output). What holds:
   or a documentation range, IPv4-mapped and NAT64 included, or is this node's own: any address of its interfaces, any on
   their networks, and for IPv6 the /48 around them, as they are at that moment (the review's M2). It connects to that
   address, not the name again. No plain HTTP, no other host or port, no address literal. What it refused is kept as a
-  method, a host and a port, its long labels cut: never a path, a query, a header or a body (M3). Tested with stand-ins
+  method, a host and a port, its long labels cut: never a path, a query, a header or a body (M3). One refused is let go of
+  in a second whether or not it lets go, at most 64 are open, and nothing is reached for one that went, or after its
+  server ended, as its name was looked up. Tested with stand-ins
   (`mcp-server.test.ts`: an undeclared origin, another port, a plain request, a name that answers 127.0.0.1,
   169.254.169.254, 192.168.x, 100.64.x, this node's own address, a mixed answer, `::ffff:127.0.0.1`, `fe80::`) and on
   real Docker (a declared origin reached, an undeclared one refused, a direct connection with no route). Each stop's
@@ -716,7 +719,10 @@ your agents (prompt injection through tool output). What holds:
   (`tar-walk.ts`), never held whole: at most 1 GB on the wire, 3 GB unpacked (by the disk's blocks, a layer twice twice) and
   500,000 things on a disk, the folders made for what is in them counted with those it names, and none deeper than 100.
   Nothing is placed through a link, of its layer or of one under it: containerd makes the folders where such a link leads
-  (40 of three entries, seen on Docker 29.5.2). A hard link is to what its own layer has.
+  (40 of three entries, seen on Docker 29.5.2). A hard link is to what its own layer has; what AUFS keeps of its own
+  (`.wh..wh.`, but a folder's being opaque) is refused, as a hard link to it is a copy to a Docker that applies a layer
+  itself (200 links of 1 MB were 209 MB of a layer measured at 1.87 MB). A layer an image has again after links is
+  refused: its first count isn't its second.
   Its entries, their sizes and the folders made for them are held to Go's archive/tar, which is how Docker reads one: 72
   made-up tars to what Go makes of each, and 195,000 at random (30 November 2026), of which 18,700 were read and none came
   to more in Go; and whatever two readers could read two ways (an old kind of file, a size in two places, a record of a
@@ -730,7 +736,8 @@ your agents (prompt injection through tool output). What holds:
   proxy, an updater) reads one of its (N6).
 - **New code never slips in.** The manifest is written only by your yes to a review, and your yes names that review's
   digest (`reviewDigest`: the pin, its command, arguments, env, reach, caps, and each tool's pin and class), so you
-  approve exactly what you saw: the digest is of all the review shows, each tool's whole definition is shown, all its server
+  approve exactly what you saw: the digest is of all the review shows, what an image runs (its Entrypoint and its Cmd
+  whole, the variables it sets with their values short) among it, each tool's whole definition is shown, all its server
   says of it (its schemas, its title, its hints), which is exactly what its pin is of, and every character in it that isn't
   drawn as itself is shown in its place (⟨U+202E⟩): each control, format, unassigned, private and ignorable one, the
   variation selectors among them (N5). Arguments are shown whole, each apart, and one with a character that can't be seen
@@ -744,7 +751,8 @@ your agents (prompt injection through tool output). What holds:
   it again, and says so in a notice. At each start its tools are listed and held to their pins: one whose definition isn't
   the one reviewed is neither called nor described (409) until you review it again, and neither is a name it lists twice: a
   description is read from its server's list at that moment and held to its pin there, whatever it listed before (L3). One
-  that fails to list its tools again, once it said they changed, is stopped. A server runs under the pins that
+  that fails to list its tools again, once it said they changed, is stopped; a call made as they are listed again waits for
+  that. A server runs under the pins that
   are approved now: one running or starting under others is stopped (L4, L5). A standing order and a waiting action are
   for the code it was, how it was started and where it could reach: the node that filed an action keeps what its tool was,
   and sends it as that or not at all, whenever an update was approved and wherever (L6). Tested
@@ -759,7 +767,9 @@ your agents (prompt injection through tool output). What holds:
   line; not to its install, its way-out container, any agent's sandbox, nor any review. Tested with a stand-in (another package's call refused, its spawn given nothing) and on real Docker (another
   package's sandbox and its `docker inspect` hold none of it).
 - **It is spoken to as an untrusted server.** The node initializes it once and offers it no capability: no sampling,
-  roots or elicitation; a ping is answered, any other request of its refused. What it writes is read a line at a time,
+  roots or elicitation; a ping is answered, any other request of its refused, 500 of them between two answers of its, each
+  by an id of at most 256 characters (a longer one ends it); and it is ended where it leaves over 1 MB of what it is sent
+  unread. What answers a job is what read its request: its id is made up. What it writes is read a line at a time,
   each at most 512 KB (as an HTTP server's whole answer is), a line that isn't MCP ends it, and so do over 2,000 lines,
   blank ones too, or 8 MB, that answer nothing (none of which is read past its method). However much there is to read,
   each server's output has this thread for 4 ms at a time (or one frame, of 512 KB at most, or one text of it), and the event loop has its turn
@@ -767,7 +777,8 @@ your agents (prompt injection through tool output). What holds:
   re-review's N1: blank lines stopped the node's timers for as long as they came). Its list, all pages together, has two minutes. Every string it says (a tool's
   list, an answer, an error) is redacted of its own secrets' values, as they are and in base64, and of anything
   secret-shaped, before anything reads it: of a call's answer 64 KB at most, cut there and saying so; of
-  an error's 2 KB; of any other answer 256 KB, and of a list 1 MB over all its pages, past which it is refused whole.
+  an error's 2 KB; of any other answer 256 KB, and of a list 1 MB over all its pages (2 MB as they are written, whatever
+  they are made of), past which it is refused whole.
   Nothing past that is passed on (N3). Its own secrets go before anything is cut, and a cut is made where a word begins; a
   call's answer is then checked again as the one text it is read as, so a key in two of its parts is one; and a picture, a
   sound or a file in it is said by its kind and size, its bytes going no further. Its answers are a connector's:
@@ -788,8 +799,11 @@ your agents (prompt injection through tool output). What holds:
   allow (`connector disallow <id> '*'`, or on its card), which an update keeps.
 - **Started on demand, stopped when idle.** Its sandbox starts at its first call and stops after its idle minutes (10
   unless it says 1 to 120) or after six hours, once idle; each call has the client's own deadline. A crash's containers
-  are removed when the node starts, before any is started; one stopped as it starts never runs, and is removed again once
-  its docker client has ended. Removing the connector stops it and removes its volumes on the node it is removed at;
+  are removed when the node starts, before any is started: where Docker doesn't say what there is, it is asked again before
+  each start, and none is made until it has said. One left at any step of its start is never spawned; its secrets are read,
+  and that it is approved as it stands is checked, as it is spawned and not before. There is one server at a time on what a
+  connector keeps: the next is started once the last's container is gone, however it ended. As the node stops, each review
+  being prepared and each server starting, running or stopping has ended before it has. Removing the connector stops it and removes its volumes on the node it is removed at;
   removed or approved at another version on another node, its sandbox here stops at the next look (30 s), and what it
   left goes with the next tidying (ten minutes).
 - **Yours to add, and to leave.** A review left ends at the step it is at: as its registry is asked, its image measured or
