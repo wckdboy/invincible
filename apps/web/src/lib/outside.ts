@@ -63,6 +63,10 @@ export function outsideGivenRow(task: OutsideTaskView): GivenRow {
   return { ...base, line: task.title, end: IN_HAND[task.state] ?? outsideStateWords(task.state), tone: task.state === "working" || task.state === "sending" || task.state === "submitted" ? "work" : "waiting", verdict: null };
 }
 
+/** The outside agents whose card changed what they do, read again: each waits for your word (allow it again, or keep
+ * asking). */
+export const outsideChanged = (agents: readonly OutsideAgentView[]): OutsideAgentView[] => agents.filter((agent) => agent.changes?.length);
+
 /** What waits on you of the tasks given to outside agents, the oldest first. */
 export const outsideAsks = (tasks: readonly OutsideTaskView[]): OutsideTaskView[] => tasks.filter((task) => outsideNeedsYou(task.state)).sort((a, b) => a.updatedAt - b.updatedAt);
 

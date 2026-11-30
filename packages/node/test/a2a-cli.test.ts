@@ -22,6 +22,7 @@ const agent: OutsideAgentView = {
   signature: { state: "unsigned" },
   digest: "d".repeat(43),
   allowed: false,
+  changes: null,
   network: false,
   key: null,
   addedAt: 0,

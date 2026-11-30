@@ -27,8 +27,8 @@ import { findingRow } from "./loops.ts";
 import { reachNote } from "./notifications.ts";
 import { controlTeam } from "./team-forms.ts";
 import { secretRequestCard } from "./vault.ts";
-import { outsideAsks, outsideAskWords } from "../lib/outside.ts";
-import { outsideAskBody } from "./outside.ts";
+import { outsideAsks, outsideAskWords, outsideChanged } from "../lib/outside.ts";
+import { openOutsideAgent, outsideAskBody } from "./outside.ts";
 import { rowsVersion, workNow, workSources } from "./work-rows.ts";
 
 /*
@@ -204,6 +204,19 @@ function decisions(ctx: Ctx, work: Attended): Need[] {
     const words = outsideAskWords(t);
     out.push(sheetNeed(`outside:${t.id}`, "outside", leadIcon("globe"), `${t.agentName} · outside, ${t.host}`, t.state === "asks" ? `Send “${t.title}”?` : `“${(t.state === "input-required" ? t.question : t.signIn?.what) ?? t.title}”`, admin ? (t.state === "asks" ? "Review…" : "Answer…") : null, words.title, () => outsideAskBody(ctx, t) ?? h("p", {}, "It no longer waits on you.")));
   }
+  // An outside agent whose card changed what it does: it asks you again until your word on it.
+  for (const a of outsideChanged(l.outside.value?.agents ?? [])) {
+    const word = (allow: boolean) => (trigger: HTMLButtonElement) =>
+      void busy(trigger, async () => {
+        try {
+          await ctx.api.post("/api/a2a/agents/set", { id: a.id, allow });
+          await ctx.live.refreshTeam();
+        } catch (error) {
+          toast("Not changed", { tone: "error", description: errorMessage(error) });
+        }
+      });
+    out.push({ key: `outside-card:${a.id}`, kind: "outside", lead: leadIcon("globe"), who: `${a.name} · outside, ${a.host}`, what: `Its card changed ${a.changes!.join(", ")}: it asks you before each task again`, answer: admin ? { label: "Allow again", run: word(true) } : null, rest: admin ? [{ label: "Keep asking", icon: "x", run: word(false) }] : [], open: () => openOutsideAgent(ctx, a.id) });
+  }
   return out;
 }
 
@@ -273,6 +286,7 @@ export function needsVersion(ctx: Ctx): string {
     l.connectorRequests.value.map((c) => c.id),
     l.aboutYou.value.map((m) => m.id),
     (l.outside.value?.tasks ?? []).map((t) => [t.id, t.state]),
+    (l.outside.value?.agents ?? []).map((a) => [a.id, a.changes]),
     // (An ask's words change as its connector's own name is read.)
     [...knownLabels.value],
   ]);
@@ -295,7 +309,8 @@ export function needsCount(ctx: Ctx, work: Attended): number {
     l.screenSessions.value.filter((x) => x.state === "waiting" || x.state === "allowed").length +
     l.loopDrafts.value.length +
     l.connectorRequests.value.length +
-    outsideAsks(l.outside.value?.tasks ?? []).length
+    outsideAsks(l.outside.value?.tasks ?? []).length +
+    outsideChanged(l.outside.value?.agents ?? []).length
   );
 }
 

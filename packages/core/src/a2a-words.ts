@@ -66,6 +66,9 @@ export interface OutsideAgentView {
   digest: string;
   /** It may be sent tasks without asking you. */
   allowed: boolean;
+  /** What its card changed, read again, beyond its words of itself (its service, its skills…): it asks you again, and
+   * this waits in Needs you until your word on it (allow it again, or keep asking). Null: nothing. */
+  changes: string[] | null;
   /** On a network of yours, as you said when you added it. */
   network: boolean;
   key: { secret: string; header: string; ready: boolean; why: string | null } | null;

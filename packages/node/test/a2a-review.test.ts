@@ -181,3 +181,24 @@ describe("R6: an outside agent's name", () => {
     }
   });
 });
+
+describe("R7: a card read again", () => {
+  test("that changed what it does is no longer allowed, says what changed, and writes it in the ledger; a cosmetic change is written and changes nothing else", async () => {
+    const w = world();
+    const { outside, ledger } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
+    // (Cosmetic: only its words of itself.)
+    w.options.description = "Plans trips, quietly.";
+    const cosmetic = await outside.refresh("trip-planner");
+    expect(cosmetic).toMatchObject({ allowed: true, changes: null });
+    expect(ledger.filter((l) => l.resource === "a2a.agent" && l.reason?.includes("card changed"))).toHaveLength(1);
+    // (Its service moved, at its own origin: not cosmetic.)
+    w.options.binding = "HTTP+JSON";
+    const moved = await outside.refresh("trip-planner");
+    expect(moved).toMatchObject({ allowed: false, changes: expect.arrayContaining(["its service"]) });
+    expect(ledger.filter((l) => l.resource === "a2a.agent" && l.reason?.includes("card changed"))).toHaveLength(2);
+    // (Your word again clears it.)
+    expect(outside.set({ id: "trip-planner", allow: true })).toMatchObject({ allowed: true, changes: null });
+  });
+});

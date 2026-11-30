@@ -106,7 +106,8 @@ export function startLive(api: Api, can: (scope: AnyScope) => boolean, events: L
         questions.value.filter((q) => q.expires > Date.now()).length +
         loopDrafts.value.length +
         connectorRequests.value.length +
-        (outside.value?.tasks.filter((task) => outsideNeedsYou(task.state)).length ?? 0),
+        (outside.value?.tasks.filter((task) => outsideNeedsYou(task.state)).length ?? 0) +
+        (outside.value?.agents.filter((agent) => agent.changes?.length).length ?? 0),
     );
   // A read that failed after the stream said its topic changed is asked again a little later (while the stream is
   // up; while it's down the slow poll has it): a hiccup on the way never leaves a place showing what was. One the node

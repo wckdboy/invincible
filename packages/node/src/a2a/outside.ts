@@ -105,6 +105,7 @@ interface AgentRow {
   allowed: number;
   key_secret: string | null;
   key_header: string | null;
+  changes: string | null;
   added_at: number;
   refreshed_at: number;
   added_by: string;
@@ -178,7 +179,7 @@ export class OutsideAgents {
     this.db.exec(`CREATE TABLE IF NOT EXISTS agents (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, origin TEXT NOT NULL, card_url TEXT NOT NULL, card TEXT NOT NULL,
         digest TEXT NOT NULL, signature TEXT NOT NULL, endpoint TEXT NOT NULL, binding TEXT NOT NULL, tenant TEXT,
-        network INTEGER NOT NULL, allowed INTEGER NOT NULL, key_secret TEXT, key_header TEXT,
+        network INTEGER NOT NULL, allowed INTEGER NOT NULL, key_secret TEXT, key_header TEXT, changes TEXT,
         added_at INTEGER NOT NULL, refreshed_at INTEGER NOT NULL, added_by TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY, agent TEXT NOT NULL, agent_name TEXT NOT NULL, host TEXT NOT NULL, title TEXT NOT NULL,
@@ -270,6 +271,7 @@ export class OutsideAgents {
       signature: JSON.parse(row.signature) as OutsideSignature,
       digest: row.digest,
       allowed: row.allowed === 1,
+      changes: row.changes ? (JSON.parse(row.changes) as string[]) : null,
       network: row.network === 1,
       key: this.keyOf(row),
       addedAt: row.added_at,
@@ -329,13 +331,25 @@ export class OutsideAgents {
     if (before.state === "verified" && (read.signature.state !== "verified" || read.signature.thumbprint !== before.thumbprint)) {
       throw new OutsideError(409, `${outsideHost(row.origin)}: its card is no longer signed by the key pinned when you added it: remove it and add it again to trust it as it is now`);
     }
-    this.db.query("UPDATE agents SET card = ?, digest = ?, signature = ?, endpoint = ?, binding = ?, tenant = ?, refreshed_at = ? WHERE id = ?").run(JSON.stringify(read.card), read.digest, JSON.stringify(read.signature), read.endpoint, read.binding, read.tenant, this.now(), id);
+    // What changed, beyond its words of itself (its description, version, links, a skill's words): any of it means it is
+    // no longer the agent you allowed, so it asks again, and Needs you says what changed.
+    const changes = cardChanges({ card: JSON.parse(row.card) as A2AAgentCard, signature: before, endpoint: row.endpoint, binding: row.binding, tenant: row.tenant }, read);
+    const allowed = changes.length ? 0 : row.allowed;
+    const kept = changes.length ? [...new Set([...(row.changes ? (JSON.parse(row.changes) as string[]) : []), ...changes])] : null;
+    this.db
+      .query("UPDATE agents SET card = ?, digest = ?, signature = ?, endpoint = ?, binding = ?, tenant = ?, refreshed_at = ?, allowed = ?, changes = COALESCE(?, changes) WHERE id = ?")
+      .run(JSON.stringify(read.card), read.digest, JSON.stringify(read.signature), read.endpoint, read.binding, read.tenant, this.now(), allowed, kept ? JSON.stringify(kept) : null, id);
+    if (read.digest !== row.digest) {
+      this.deps.ledger?.({ class: "modify", resource: "a2a.agent", target: outsideHost(row.origin), verdict: changes.length ? "ask" : "allow", reason: `its card changed: ${changes.length ? changes.join(", ") : "only its words of itself"}${changes.length && row.allowed ? "; it is no longer sent tasks without asking" : ""}`, detail: `${id} · card ${row.digest} → ${read.digest}` });
+    }
     this.changed();
     return this.agent(id);
   }
 
   set(input: OutsideSetInput): OutsideAgentView {
     const row = this.row(input.id);
+    // (Your word on it, either way, is your answer to what its card changed.)
+    if (input.allow !== undefined && row.changes) this.db.query("UPDATE agents SET changes = NULL WHERE id = ?").run(row.id);
     if (input.allow !== undefined && (input.allow ? 1 : 0) !== row.allowed) {
       this.db.query("UPDATE agents SET allowed = ? WHERE id = ?").run(input.allow ? 1 : 0, row.id);
       this.deps.ledger?.({ class: "modify", resource: "a2a.agent", target: outsideHost(row.origin), verdict: "allow", reason: input.allow ? "you allowed it to be sent tasks without asking" : "sending to it asks you again", detail: row.id });
@@ -750,6 +764,19 @@ export class OutsideAgents {
     const after = this.taskRow(id);
     this.deps.ledger?.({ class: "read", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "allow", reason: `an outside agent's task ended: ${state}`, detail: `${id} · got ${after.got_digest ?? (state === "completed" ? "an answer that couldn't be digested" : "nothing")}${after.cost_usd !== null ? ` · it says $${after.cost_usd}` : ""}` });
   }
+}
+
+/** What a card read again changed of what the agent does, in words; its words of itself are left out (cosmetic). */
+function cardChanges(before: { card: A2AAgentCard; signature: OutsideSignature; endpoint: string; binding: string; tenant: string | null }, after: { card: A2AAgentCard; signature: OutsideSignature; endpoint: string; binding: string; tenant: string | null }): string[] {
+  const same = (a: unknown, b: unknown) => canonical(a ?? null) === canonical(b ?? null);
+  const out: string[] = [];
+  if (before.card.name !== after.card.name) out.push("its name");
+  if (before.endpoint !== after.endpoint || before.binding !== after.binding || before.tenant !== after.tenant) out.push("its service");
+  if (!same(before.card.skills.map((s) => [s.id, s.name]), after.card.skills.map((s) => [s.id, s.name]))) out.push("its skills");
+  if (!same([before.card.securitySchemes, before.card.securityRequirements], [after.card.securitySchemes, after.card.securityRequirements])) out.push("how it is called");
+  if (Boolean(before.card.capabilities.streaming) !== Boolean(after.card.capabilities.streaming) || Boolean(before.card.capabilities.pushNotifications) !== Boolean(after.card.capabilities.pushNotifications) || !same(before.card.capabilities.extensions, after.card.capabilities.extensions)) out.push("what it can do");
+  if (before.signature.state !== after.signature.state || (before.signature.state === "verified" && after.signature.state === "verified" && before.signature.thumbprint !== after.signature.thumbprint)) out.push("its signature");
+  return out;
 }
 
 /** A security scheme in words, as an agent's page shows it. */
