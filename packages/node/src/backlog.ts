@@ -263,7 +263,7 @@ export class BacklogRunner {
     }
     const room = this.o.store.direct(agent.id);
     // What it may spend is always said: work with no budget is money nobody capped.
-    const task = this.o.service().proposeTask({ room: room.id, assignee: agent.id, title: found.title, goal: found.goal, gates: found.gates, budgetUsd: found.budgetUsd ?? BACKLOG.taskUsd });
+    const task = this.o.service().proposeTask({ room: room.id, assignee: agent.id, title: found.title, goal: found.goal, gates: found.gates, budgetUsd: found.budgetUsd ?? BACKLOG.taskUsd }, { words: { of: "primary", after: null } });
     if (waiting) this.withdraw(waiting, `"${found.title}" comes first now`);
     if (this.approveIfHis(task, agent)) return this.o.store.task(task.id);
     // Behind a word of yours (a pause, a goal you stopped or declined: TeamService.whyYours), or past what it may commit on

@@ -29,7 +29,7 @@ function world() {
   const runner = new OutcomeRunner({ store, service: () => service, mind, identity, brain: () => ({ store: mind, vault: undefined as never }), prices: () => ({}), log: () => {} });
   fixtures.push({ store, service, runner });
   const shipped = (budgetUsd?: number) => {
-    const task = store.createTask({ room: store.direct("noa").id, assignee: "noa", title: "Parse SI units", goal: "Parse them.", gates: ["bun test"], ...(budgetUsd !== undefined ? { budgetUsd } : {}) });
+    const task = store.createTask({ room: store.direct("noa").id, assignee: "noa", title: "Parse SI units", goal: "Parse them.", gates: ["bun test"], ...(budgetUsd !== undefined ? { budgetUsd } : {}) }, { words: { of: "you", after: null } });
     store.finish(task.id, "done", null, { verified: true, output: "Done.", changes: { artifact: ART, files: 2, base: "0".repeat(40) } });
     return store.task(task.id)!;
   };

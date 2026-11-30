@@ -212,7 +212,7 @@ describe("private team persistence", () => {
     const dir = mkdtempSync(join(tmpdir(), "invincible-team-")); dirs.push(dir); const path = join(dir, "team.db");
     let clock = 1_000;
     const store = make(path, () => clock++); setup(store);
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it" });
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it" }, { words: { of: "you", after: null } });
     // Nothing is kept of a task that is not running.
     store.progress(task.id, "too early");
     expect(store.trail(task.id)).toEqual({ entries: [], more: false });
@@ -240,7 +240,7 @@ describe("private team persistence", () => {
   });
   test("a trail is bounded and holds no secret: long lines are cut, a page is at most two hundred, and the oldest go once a task has more than it may keep", () => {
     const store = make(); setup(store);
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Loud", goal: "Print a lot" }); store.claim(task.id);
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Loud", goal: "Print a lot" }, { words: { of: "you", after: null } }); store.claim(task.id);
     store.progress(task.id, `Exit 0 · ${"x".repeat(9_000)}`);
     store.progress(task.id, `Exit 0 · KEY=sk-ant-api03-${"FAKE".repeat(8)}`);
     const [long, leaked] = store.trail(task.id).entries;
@@ -258,7 +258,7 @@ describe("private team persistence", () => {
   });
   test("a command's line keeps the length of all the run showed the model beside it, as data: its words are cut, the length isn't, and no other line has one", () => {
     const store = make(); setup(store);
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Loud", goal: "Print a lot" }); store.claim(task.id);
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Loud", goal: "Print a lot" }, { words: { of: "you", after: null } }); store.claim(task.id);
     const seen = `exit 0 · 12 ms\n${"x".repeat(7_985)}`;
     store.progress(task.id, "Running · cat big.log");
     store.progress(task.id, `Exit 0 · ${seen}`, { outputChars: seen.length });
@@ -294,17 +294,17 @@ describe("team boundaries", () => {
   test("avatar telemetry keeps old live work and recent outcomes, grouped without private text", () => {
     let now = 100_000;
     const store = make(":memory:", () => now); setup(store);
-    const old = store.createTask({ room: "workshop", assignee: "ada", title: "private old title", goal: "private old goal" });
+    const old = store.createTask({ room: "workshop", assignee: "ada", title: "private old title", goal: "private old goal" }, { words: { of: "you", after: null } });
     store.finish(old.id, "done", null, { verified: true, output: "private old output" });
-    const running = store.createTask({ room: "workshop", assignee: "ada", title: "private active title", goal: "private active goal" }); store.claim(running.id);
-    for (let n = 0; n < 3; n++) store.createTask({ room: "workshop", assignee: "ada", title: `private queued ${n}`, goal: "private goal" });
+    const running = store.createTask({ room: "workshop", assignee: "ada", title: "private active title", goal: "private active goal" }, { words: { of: "you", after: null } }); store.claim(running.id);
+    for (let n = 0; n < 3; n++) store.createTask({ room: "workshop", assignee: "ada", title: `private queued ${n}`, goal: "private goal" }, { words: { of: "you", after: null } });
     store.post({ room: "workshop", text: "@ada @lin: private conversation" });
     const delivery = store.queued().find((job) => job.kind === "delivery" && job.agent === "lin")!; store.claim(delivery.id);
     now += 120_000;
-    const failed = store.createTask({ room: "workshop", assignee: "lin", title: "private failure", goal: "private goal" });
+    const failed = store.createTask({ room: "workshop", assignee: "lin", title: "private failure", goal: "private goal" }, { words: { of: "you", after: null } });
     store.finish(failed.id, "done", null, { verified: false, output: "private unverified claim" });
     for (let n = 0; n < 3; n++) {
-      const done = store.createTask({ room: "workshop", assignee: "lin", title: "private completion", goal: "private goal" });
+      const done = store.createTask({ room: "workshop", assignee: "lin", title: "private completion", goal: "private goal" }, { words: { of: "you", after: null } });
       store.finish(done.id, "done", null, { verified: true, output: "private evidence ".repeat(2000) }); now++;
     }
     const activity = store.avatarActivity();
@@ -328,7 +328,7 @@ describe("team boundaries", () => {
     expect(() => store.post({ room: "workshop", text: fake })).toThrow(TeamError);
     expect(() => store.remember("ada", fake)).toThrow(TeamError);
     expect(() => store.saveAgent({ id: "ada", name: "Ada", instructions: fake })).toThrow(TeamError);
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Check", goal: "Check" });
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Check", goal: "Check" }, { words: { of: "you", after: null } });
     store.claim(task.id); store.progress(task.id, fake); store.finish(task.id, "failed", fake, { verified: false, output: fake });
     expect(JSON.stringify(store.snapshot())).not.toContain(fake);
     expect(store.messages("workshop")).toHaveLength(0);
@@ -336,7 +336,7 @@ describe("team boundaries", () => {
   test("a finished task keeps what its run came to, as the runner counted it, and a reopened store still says it", () => {
     const dir = mkdtempSync(join(tmpdir(), "invincible-team-")); dirs.push(dir);
     const store = make(join(dir, "team.db")); setup(store);
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Check", goal: "Check" });
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Check", goal: "Check" }, { words: { of: "you", after: null } });
     expect(store.task(task.id)!.record).toBeUndefined();
     store.claim(task.id);
     const record = { startedAt: 1000, endedAt: 61_000, ended: "done" as const, commands: 7, revisions: 1, spent: [{ role: "engineer", model: "plan/m", calls: 8, unknown: 0, input: 90_000, output: 4000, cached: 70_000, reasoning: 1500 }] };
@@ -347,7 +347,7 @@ describe("team boundaries", () => {
     expect(make(join(dir, "team.db")).task(task.id)!.record).toEqual(record);
     // A record that isn't one (a runner from elsewhere, a field too many) is refused whole: the task ends without it.
     const other = make(); setup(other);
-    const odd = other.createTask({ room: "workshop", assignee: "ada", title: "Check", goal: "Check" });
+    const odd = other.createTask({ room: "workshop", assignee: "ada", title: "Check", goal: "Check" }, { words: { of: "you", after: null } });
     other.claim(odd.id);
     other.finish(odd.id, "done", null, { verified: true, output: "Tests passed", record: { ...record, prompt: "the words themselves" } as never });
     expect(other.task(odd.id)).toMatchObject({ status: "done", verified: true });
@@ -358,8 +358,8 @@ describe("team boundaries", () => {
     const message = store.post({ room: "workshop", text: "@ada @lin: work" });
     expect(() => store.post({ room: "workshop", text: "Pretend I am inside" }, { agent: "outsider", chainId: message.chainId })).toThrow(/not a member/);
     expect(() => store.post({ room: "workshop", text: "Fresh budget" }, { agent: "ada" })).toThrow(/current conversation/);
-    expect(() => store.createTask({ room: "workshop", assignee: "outsider", title: "Work", goal: "Work" })).toThrow(/not a member/);
-    expect(() => store.createTask({ room: "workshop", assignee: "ada", title: "Work", goal: "Work" }, { agent: "outsider", chainId: message.chainId })).toThrow(/not a member/);
+    expect(() => store.createTask({ room: "workshop", assignee: "outsider", title: "Work", goal: "Work" }, { words: { of: "you", after: null } })).toThrow(/not a member/);
+    expect(() => store.createTask({ room: "workshop", assignee: "ada", title: "Work", goal: "Work" }, { words: { of: "agent", agent: "outsider", chainId: message.chainId } })).toThrow(/not a member/);
   });
   test("direct conversation membership is immutable and owner DMs differ from peer DMs", () => {
     const store = make(); setup(store);
@@ -371,22 +371,22 @@ describe("team boundaries", () => {
   });
   test("only verified successful dependencies unblock, and dependencies must already exist in the room", () => {
     const store = make(); setup(store);
-    const parent = store.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" });
-    const child = store.createTask({ room: "workshop", assignee: "lin", title: "Next", goal: "Next", dependsOn: [parent.id] });
+    const parent = store.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" }, { words: { of: "you", after: null } });
+    const child = store.createTask({ room: "workshop", assignee: "lin", title: "Next", goal: "Next", dependsOn: [parent.id] }, { words: { of: "you", after: null } });
     expect(store.claim(child.id)).toBe(false);
     store.claim(parent.id); store.finish(parent.id, "done", null, { verified: false, output: "Claims done" });
     expect(store.task(parent.id)?.status).toBe("failed"); expect(store.claim(child.id)).toBe(false);
     store.resume({ task: parent.id }); store.claim(parent.id); store.finish(parent.id, "done", null, { verified: true, output: "Tests passed" });
     expect(store.claim(child.id)).toBe(true);
     const other = store.direct("ada");
-    expect(() => store.createTask({ room: other.id, assignee: "ada", title: "Bad", goal: "Bad", dependsOn: [parent.id] })).toThrow(/this room/);
+    expect(() => store.createTask({ room: other.id, assignee: "ada", title: "Bad", goal: "Bad", dependsOn: [parent.id] }, { words: { of: "you", after: null } })).toThrow(/this room/);
   });
   test("turn budgets are reserved before execution and daily allowance does not reset across rooms", () => {
     let now = Date.UTC(2026, 10, 12, 12);
     const store = make(":memory:", () => now); setup(store); store.saveAgent({ id: "ada", name: "Ada", dailyTurns: 1 });
-    const first = store.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" });
+    const first = store.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" }, { words: { of: "you", after: null } });
     const room = store.direct("ada");
-    const second = store.createTask({ room: room.id, assignee: "ada", title: "Next", goal: "Next" });
+    const second = store.createTask({ room: room.id, assignee: "ada", title: "Next", goal: "Next" }, { words: { of: "you", after: null } });
     expect(store.claim(first.id)).toBe(true); expect(store.claim(second.id)).toBe(false);
     store.finish(first.id, "failed", "Failure still costs a turn");
     expect(store.claim(second.id)).toBe(false); expect(store.agent("ada")?.turnsToday).toBe(1);
@@ -403,9 +403,9 @@ describe("team boundaries", () => {
   });
   test("old running and queued work stays visible after more than 512 newer finished jobs", () => {
     const store = make(); setup(store);
-    const running = store.createTask({ room: "workshop", assignee: "ada", title: "Long work", goal: "Long work" });
+    const running = store.createTask({ room: "workshop", assignee: "ada", title: "Long work", goal: "Long work" }, { words: { of: "you", after: null } });
     store.claim(running.id);
-    const queued = store.createTask({ room: "workshop", assignee: "ada", title: "Waiting", goal: "Waiting" });
+    const queued = store.createTask({ room: "workshop", assignee: "ada", title: "Waiting", goal: "Waiting" }, { words: { of: "you", after: null } });
     store.saveRoom({ id: "messages", name: "Messages", members: ["lin"] });
     store.post({ room: "messages", text: "@lin: a long conversation" });
     const liveDelivery = store.queued().find((job) => job.room === "messages")!;
@@ -413,7 +413,7 @@ describe("team boundaries", () => {
     store.post({ room: "messages", text: "@lin: waiting on that conversation" });
     const queuedDelivery = store.queued().find((job) => job.room === "messages")!;
     for (let n = 0; n < 520; n++) {
-      const task = store.createTask({ room: "workshop", assignee: "lin", title: `Finished ${n}`, goal: "Finished" });
+      const task = store.createTask({ room: "workshop", assignee: "lin", title: `Finished ${n}`, goal: "Finished" }, { words: { of: "you", after: null } });
       store.finish(task.id, "done", null, { verified: true, output: "Verified" });
       const message = store.post({ room: "messages", text: `@lin: finished conversation ${n}` });
       const delivery = store.queued().find((job) => job.room === "messages" && job.chainId === message.chainId)!;
@@ -602,7 +602,7 @@ describe("the agents your agent makes for itself", () => {
     store.enable("lin", false);
     store.post({ room: "workshop", text: "@ada @lin: the newest question." });
     store.claim(store.queued().find((queued) => queued.agent === "ada")!.id);
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Fix the parser", goal: "private goal text" });
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Fix the parser", goal: "private goal text" }, { words: { of: "you", after: null } });
     const view = store.overview();
     expect(view.workers.map((w) => [w.id, w.state, w.madeBy])).toEqual([["ada", "working", "owner"], ["lin", "paused", "owner"], ["scout", "ready", "primary"]]);
     expect(view.workers[0]).toMatchObject({ name: "Ada", role: "engineer", harness: "native", repository: "https://github.com/example/fixture", workspace: false, turnsToday: 1, dailyTurns: 40 });
@@ -647,7 +647,7 @@ describe("removing an agent", () => {
     store.post({ room: "workshop", text: "@ada @lin: start." });
     reply(store, "ada", "workshop", "On it.");
     store.post({ room: dm.id, text: "Only you." });
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Fix it", goal: "Fix the parser." });
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Fix it", goal: "Fix the parser." }, { words: { of: "you", after: null } });
     now += 5_000;
     expect(store.remove("ada")).toMatchObject({ id: "ada", name: "Ada", enabled: false, removedAt: now });
 
@@ -716,8 +716,8 @@ describe("removing an agent", () => {
   test("what it left unfinished can't be started again, and never stalls the others", () => {
     const dir = mkdtempSync(join(tmpdir(), "invincible-team-remove-")); dirs.push(dir); const path = join(dir, "team.db");
     const store = make(path); setup(store);
-    const hers = store.createTask({ room: "workshop", assignee: "ada", title: "Hers", goal: "Do it." });
-    const his = store.createTask({ room: "workshop", assignee: "lin", title: "Its", goal: "Do it." });
+    const hers = store.createTask({ room: "workshop", assignee: "ada", title: "Hers", goal: "Do it." }, { words: { of: "you", after: null } });
+    const his = store.createTask({ room: "workshop", assignee: "lin", title: "Its", goal: "Do it." }, { words: { of: "you", after: null } });
     expect(store.claim(hers.id)).toBe(true);
     store.finish(hers.id, "interrupted", "Paused by you.");
     store.remove("ada");
@@ -775,7 +775,7 @@ describe("removing an agent", () => {
     // Nothing new is taken there, from you or from the worker that is still here.
     expect(() => store.post({ room: peers.id, text: "Still there?" })).toThrow(/was removed/);
     expect(() => store.post({ room: peers.id, text: "Hello?" }, { agent: "lin", chainId: opened.chainId })).toThrow(/was removed/);
-    expect(() => store.createTask({ room: peers.id, assignee: "lin", title: "Alone", goal: "Do it." })).toThrow(/was removed/);
+    expect(() => store.createTask({ room: peers.id, assignee: "lin", title: "Alone", goal: "Do it." }, { words: { of: "you", after: null } })).toThrow(/was removed/);
     expect(store.snapshot().tasks.filter((t) => t.room === peers.id)).toEqual([]);
     // What was said there stays, and Lin's own work elsewhere goes on.
     expect(store.roomView(peers.id).messages.map((m) => m.text)).toEqual(["Between us."]);
@@ -882,7 +882,7 @@ test("what was said is searched in the rooms asked, every word of the question, 
 describe("each time you step in on a task (#28)", () => {
   test("is counted on it by how, with a line on its trail; a desktop taken over counts once", () => {
     const store = make(); setup(store);
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Fix the importer", goal: "Fix it" }); store.claim(task.id);
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Fix the importer", goal: "Fix it" }, { words: { of: "you", after: null } }); store.claim(task.id);
     expect(store.intervene(task.id, "approval", "approved github.create_pr")).toBe(true);
     expect(store.intervene(task.id, "message", "a message while it worked")).toBe(true);
     expect(store.intervene(task.id, "message", "a message while it worked")).toBe(true);
@@ -899,9 +899,9 @@ describe("each time you step in on a task (#28)", () => {
 
   test("the tasks in a state are found by an agent, a room or their id", () => {
     const store = make(); setup(store);
-    const ada = store.createTask({ room: "workshop", assignee: "ada", title: "One", goal: "One" }); store.claim(ada.id);
-    const lin = store.createTask({ room: "workshop", assignee: "lin", title: "Two", goal: "Two" }); store.claim(lin.id);
-    const queued = store.createTask({ room: "workshop", assignee: "ada", title: "Three", goal: "Three" });
+    const ada = store.createTask({ room: "workshop", assignee: "ada", title: "One", goal: "One" }, { words: { of: "you", after: null } }); store.claim(ada.id);
+    const lin = store.createTask({ room: "workshop", assignee: "lin", title: "Two", goal: "Two" }, { words: { of: "you", after: null } }); store.claim(lin.id);
+    const queued = store.createTask({ room: "workshop", assignee: "ada", title: "Three", goal: "Three" }, { words: { of: "you", after: null } });
     expect(store.tasksIn({ agent: "ada" }, ["running"]).map((t) => t.id)).toEqual([ada.id]);
     expect(store.tasksIn({ room: "workshop" }, ["running"]).map((t) => t.id)).toEqual([ada.id, lin.id]);
     expect(store.tasksIn({ task: queued.id }, ["running"])).toEqual([]);
@@ -912,7 +912,7 @@ describe("each time you step in on a task (#28)", () => {
   test("the north star: every intervention on the tasks that ended since, per one done and verified", () => {
     let now = 1_000;
     const store = make(":memory:", () => now); setup(store);
-    const give = (title: string) => { const t = store.createTask({ room: "workshop", assignee: "ada", title, goal: title }); store.claim(t.id); return t.id; };
+    const give = (title: string) => { const t = store.createTask({ room: "workshop", assignee: "ada", title, goal: title }, { words: { of: "you", after: null } }); store.claim(t.id); return t.id; };
     const old = give("Old"); store.intervene(old, "message", "a message"); store.finish(old, "done", null, { verified: true, output: "ok" });
     now = 10_000;
     const done = give("Done"); store.intervene(done, "approval", "approved"); store.finish(done, "done", null, { verified: true, output: "ok" });
@@ -998,14 +998,14 @@ describe("sensitive mode", () => {
     const store = make(); setup(store);
     store.saveAgent({ id: "ada", name: "Ada", models: ["nearai/Qwen/Qwen3.8-27B-abliterated", "heabsy/heabsy/cyberheabsy"], sensitive: true });
     const message = store.post({ room: "workshop", text: "@ada: plan it" });
-    const given = store.createTask({ room: "workshop", assignee: "lin", title: "Work", goal: "Work it out." }, { agent: "ada", chainId: message.chainId });
+    const given = store.createTask({ room: "workshop", assignee: "lin", title: "Work", goal: "Work it out." }, { words: { of: "agent", agent: "ada", chainId: message.chainId } });
     expect(given.models).toEqual(["nearai/Qwen/Qwen3.8-27B-abliterated", "heabsy/heabsy/cyberheabsy"]);
     // Yours, for it: held to some of its models, or to none of your naming; never to another.
-    expect(store.createTask({ room: "workshop", assignee: "ada", title: "One", goal: "Work it out.", models: ["heabsy/heabsy/cyberheabsy"] }).models).toEqual(["heabsy/heabsy/cyberheabsy"]);
-    expect(store.createTask({ room: "workshop", assignee: "ada", title: "Two", goal: "Work it out." }).models).toBeUndefined();
-    expect(() => store.createTask({ room: "workshop", assignee: "ada", title: "Three", goal: "Work it out.", models: ["anthropic/claude-opus-5-5"] })).toThrow("Ada is in sensitive mode, held to its own models (nearai/Qwen/Qwen3.8-27B-abliterated, heabsy/heabsy/cyberheabsy): a task held to anthropic/claude-opus-5-5 is never its");
+    expect(store.createTask({ room: "workshop", assignee: "ada", title: "One", goal: "Work it out.", models: ["heabsy/heabsy/cyberheabsy"] }, { words: { of: "you", after: null } }).models).toEqual(["heabsy/heabsy/cyberheabsy"]);
+    expect(store.createTask({ room: "workshop", assignee: "ada", title: "Two", goal: "Work it out." }, { words: { of: "you", after: null } }).models).toBeUndefined();
+    expect(() => store.createTask({ room: "workshop", assignee: "ada", title: "Three", goal: "Work it out.", models: ["anthropic/claude-opus-5-5"] }, { words: { of: "you", after: null } })).toThrow("Ada is in sensitive mode, held to its own models (nearai/Qwen/Qwen3.8-27B-abliterated, heabsy/heabsy/cyberheabsy): a task held to anthropic/claude-opus-5-5 is never its");
     // A task you hold to a model, for an agent not in sensitive mode: kept with it.
-    expect(store.task(store.createTask({ room: "workshop", assignee: "lin", title: "Four", goal: "Work it out.", models: ["nearai/Qwen/Qwen3.8-27B-abliterated"] }).id)!.models).toEqual(["nearai/Qwen/Qwen3.8-27B-abliterated"]);
+    expect(store.task(store.createTask({ room: "workshop", assignee: "lin", title: "Four", goal: "Work it out.", models: ["nearai/Qwen/Qwen3.8-27B-abliterated"] }, { words: { of: "you", after: null } }).id)!.models).toEqual(["nearai/Qwen/Qwen3.8-27B-abliterated"]);
     const made = store.recruit({ id: "scout", name: "Scout", instructions: "Read what the others find." }, "ada", "workshop");
     expect(made).toMatchObject({ models: ["nearai/Qwen/Qwen3.8-27B-abliterated", "heabsy/heabsy/cyberheabsy"], sensitive: true });
     expect(store.recruit({ id: "herald", name: "Herald", instructions: "Say what is new." }, "primary").sensitive).toBeUndefined();
@@ -1017,7 +1017,7 @@ describe("sensitive mode", () => {
     expect(store.saveAgent({ id: "ada", name: "Ada", harness: "acp", acp: "goose acp" })).toMatchObject({ harness: "acp", acp: "goose acp" });
     expect(store.saveAgent({ id: "ada", name: "Ada Lovelace" }).acp).toBe("goose acp");
     expect(() => store.saveAgent({ id: "ada", name: "Ada", models: ["nearai/Qwen/Qwen3.8-27B-abliterated"], sensitive: true })).toThrow("an ACP agent of yours calls the models you set it up with");
-    expect(() => store.createTask({ room: "workshop", assignee: "ada", title: "Held", goal: "Work it out.", models: ["nearai/Qwen/Qwen3.8-27B-abliterated"] })).toThrow("a task in sensitive mode goes to an agent on your agent's own harness");
+    expect(() => store.createTask({ room: "workshop", assignee: "ada", title: "Held", goal: "Work it out.", models: ["nearai/Qwen/Qwen3.8-27B-abliterated"] }, { words: { of: "you", after: null } })).toThrow("a task in sensitive mode goes to an agent on your agent's own harness");
     // (A token-shaped fake, made at run time: a key named on its command line would be kept in the clear.)
     const fake = ["sk", "ant", "api03", "x".repeat(90)].join("-");
     expect(() => store.saveAgent({ id: "ada", name: "Ada", acp: `goose acp --key=${fake}` })).toThrow("looks like a credential");
@@ -1041,7 +1041,7 @@ describe("a task's steps, and another given from one (PLAN #15)", () => {
   const commit = "3".repeat(40);
   test("each step is kept once, the first first; what isn't one is passed over", () => {
     const store = make(); setup(store);
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it." });
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it." }, { words: { of: "you", after: null } });
     store.keepCheckpoint(task.id, { step: 2, commit, command: "npm test", at: 2 });
     store.keepCheckpoint(task.id, { step: 1, commit, command: "npm run build", at: 1 });
     // (Told again, the first word stands.)
@@ -1055,13 +1055,13 @@ describe("a task's steps, and another given from one (PLAN #15)", () => {
 
   test("a task given from a step is the same agent's, from a step that was kept; it says which, with that step's commit and command", () => {
     const store = make(); setup(store);
-    const first = store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it." });
+    const first = store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it." }, { words: { of: "you", after: null } });
     store.keepCheckpoint(first.id, { step: 4, commit, command: "npm run build", at: 1 });
-    const again = store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it, the other way.", from: { task: first.id, step: 4 } });
+    const again = store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it, the other way.", from: { task: first.id, step: 4 } }, { words: { of: "you", after: null } });
     expect(store.task(again.id)!.from).toEqual({ task: first.id, step: 4, commit, command: "npm run build" });
-    expect(() => store.createTask({ room: "workshop", assignee: "lin", title: "Build", goal: "Build it.", from: { task: first.id, step: 4 } })).toThrow("A task starts from a step of its own agent's work");
-    expect(() => store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it.", from: { task: first.id, step: 5 } })).toThrow(`Task ${first.id} has no step 5 kept to start from.`);
-    expect(() => store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it.", from: { task: "task-nosuchtask00", step: 1 } })).toThrow("No such task to start from.");
+    expect(() => store.createTask({ room: "workshop", assignee: "lin", title: "Build", goal: "Build it.", from: { task: first.id, step: 4 } }, { words: { of: "you", after: null } })).toThrow("A task starts from a step of its own agent's work");
+    expect(() => store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it.", from: { task: first.id, step: 5 } }, { words: { of: "you", after: null } })).toThrow(`Task ${first.id} has no step 5 kept to start from.`);
+    expect(() => store.createTask({ room: "workshop", assignee: "ada", title: "Build", goal: "Build it.", from: { task: "task-nosuchtask00", step: 1 } }, { words: { of: "you", after: null } })).toThrow("No such task to start from.");
   });
 });
 
@@ -1111,7 +1111,7 @@ describe("an agent brought whole (the import of the system Invincible succeeds)"
 describe("a steer of a running task", () => {
   const running = (store: TeamStore) => {
     setup(store);
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Schema", goal: "Write the parser" });
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Schema", goal: "Write the parser" }, { words: { of: "you", after: null } });
     expect(store.claim(task.id)).toBe(true);
     return task;
   };
@@ -1176,14 +1176,14 @@ describe("a steer of a running task", () => {
       }
       return [0, "taken"];
     };
-    const queued = store.createTask({ room: "workshop", assignee: "ada", title: "Q", goal: "g" });
+    const queued = store.createTask({ room: "workshop", assignee: "ada", title: "Q", goal: "g" }, { words: { of: "you", after: null } });
     expect(refused(queued.id)).toEqual([409, "It hasn't started yet: steer it once it runs, or stop it and give it again with what you want."]);
-    const proposed = store.createTask({ room: "workshop", assignee: "lin", title: "P", goal: "g", budgetUsd: 1 }, { givenBy: "primary", propose: true });
+    const proposed = store.createTask({ room: "workshop", assignee: "lin", title: "P", goal: "g", budgetUsd: 1 }, { words: { of: "primary", after: null }, propose: true });
     expect(refused(proposed.id)).toEqual([409, "It hasn't started: it waits for your approval. Approve it and steer it once it runs, or decline it and give it again with what you want."]);
     store.claim(queued.id);
     store.finish(queued.id, "done", null, { verified: true, output: "ok" });
     expect(refused(queued.id)).toEqual([409, "It has ended: give it again from a step instead."]);
-    const cut = store.createTask({ room: "workshop", assignee: "ada", title: "C", goal: "g" });
+    const cut = store.createTask({ room: "workshop", assignee: "ada", title: "C", goal: "g" }, { words: { of: "you", after: null } });
     store.claim(cut.id);
     store.finish(cut.id, "interrupted", "The node stopped during this work.");
     expect(refused(cut.id)).toEqual([409, "It isn't running: it was interrupted. Resume it, then steer it."]);
@@ -1251,7 +1251,7 @@ describe("a steer of a running task", () => {
 describe("work that rests for its plan's window", () => {
   const running = (store: TeamStore) => {
     setup(store);
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Schema", goal: "Write the parser" });
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Schema", goal: "Write the parser" }, { words: { of: "you", after: null } });
     expect(store.claim(task.id)).toBe(true);
     return task;
   };
@@ -1309,7 +1309,7 @@ describe("work that rests for its plan's window", () => {
     clock = NOW + 2 * 3_600_000;
     expect(store.resumeRestarted()).toBe(0);
     expect(store.task(paused.id)).toMatchObject({ status: "interrupted", error: "Paused by you." });
-    const early = store.createTask({ room: "workshop", assignee: "ada", title: "Early", goal: "Write the reader" });
+    const early = store.createTask({ room: "workshop", assignee: "ada", title: "Early", goal: "Write the reader" }, { words: { of: "you", after: null } });
     expect(store.claim(early.id)).toBe(true);
     store.rest(early.id, clock + 3_600_000, WHY);
     store.resume({ task: early.id });
@@ -1327,7 +1327,7 @@ describe("the account a task's work began on (I15 step 9)", () => {
     let clock = Date.UTC(2026, 10, 27, 9, 0);
     const store = make(":memory:", () => clock);
     setup(store);
-    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Parser", goal: "Write the parser" });
+    const task = store.createTask({ room: "workshop", assignee: "ada", title: "Parser", goal: "Write the parser" }, { words: { of: "you", after: null } });
     expect(store.account(task.id)).toBeNull();
     // (Not while it waits its turn: only a run's work begins on an account.)
     store.keepAccount(task.id, { seat: SEAT, kind: "claude-subscription" });

@@ -158,10 +158,10 @@ describe("an outcome it owns", () => {
     w.store.saveAgent({ id: "ada", name: "Ada", repository: "https://github.com/acme/app" });
     // Ada's verified work elsewhere: its gates ran in her VM. Lin's that wasn't verified shows nothing of what Lin's runs.
     const workshop = w.store.saveRoom({ name: "Workshop", members: ["ada", "lin"] });
-    w.service.createTask({ room: workshop.id, assignee: "ada", title: "Older", goal: "Older work", gates: ["bun test packages/core"] }, "owner");
+    w.service.createTask({ room: workshop.id, assignee: "ada", title: "Older", goal: "Older work", gates: ["bun test packages/core"] }, { words: { of: "you", after: null }, said: true });
     await until(() => w.store.tasks(workshop.id).every((t) => t.status === "done"));
     w.clock.set(w.clock.get() + 60_000);
-    w.service.createTask({ room: workshop.id, assignee: "ada", title: "Newer", goal: "Newer work", gates: ["bun install --frozen-lockfile && bun test packages/node/test/ci-back.test.ts"] }, "owner");
+    w.service.createTask({ room: workshop.id, assignee: "ada", title: "Newer", goal: "Newer work", gates: ["bun install --frozen-lockfile && bun test packages/node/test/ci-back.test.ts"] }, { words: { of: "you", after: null }, said: true });
     await until(() => w.store.tasks(workshop.id).filter((t) => t.status === "done").length === 2);
     w.runner.create({ title: "Android app", goal: "Port the iPhone app to Android.", agents: ["ada", "lin"], budgetUsd: 5 });
     await until(() => w.prompts.length === 1);

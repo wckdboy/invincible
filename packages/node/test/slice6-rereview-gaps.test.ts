@@ -39,7 +39,7 @@ function world() {
   /** A pull request of Noa's work ($1), shipped from its own branch. */
   const shipped = (n: number): ShippedPull => {
     const artifact = `art_${String(n).repeat(22)}`;
-    const work = store.createTask({ room: store.direct("noa").id, assignee: "noa", title: `Work ${n}`, goal: "Do it.", budgetUsd: 1 });
+    const work = store.createTask({ room: store.direct("noa").id, assignee: "noa", title: `Work ${n}`, goal: "Do it.", budgetUsd: 1 }, { words: { of: "you", after: null } });
     store.finish(work.id, "done", null, { verified: true, output: "Done.", changes: { artifact, files: 1, base: BASE } });
     return { action: `a_ship${n}`, connector: "github", owner: "amiriteorg", repo: "shipyard", branch: `invincible/w${n}`, artifact, pr: 10 + n, at: clock.now };
   };
@@ -124,7 +124,7 @@ describe("the goal rule is a day's", () => {
   test("G-F23: a goal you stopped is yours for a day, not an hour: two hours later its team_give is still refused; a day later it may", () => {
     const w = world();
     const room = w.store.direct("noa").id;
-    const give = () => w.service.giveOwn({ room, assignee: "noa", title: "Drop the old tables", goal: "Drop the old tables from the production database.", budgetUsd: 1 });
+    const give = () => w.service.giveOwn({ room, assignee: "noa", title: "Drop the old tables", goal: "Drop the old tables from the production database.", budgetUsd: 1 }, { words: { of: "primary", after: null } });
     const stopped = give();
     w.service.control({ action: "stop", task: stopped.id });
     w.clock.now += 2 * 3_600_000;

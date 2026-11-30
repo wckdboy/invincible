@@ -43,7 +43,7 @@ function world(clock = { now: Date.UTC(2026, 10, 18, 9, 0) }) {
   const deps = { store, service: () => service, outcomes: () => runner, declined: () => false };
   /** An agent's task that ended verified, its work kept as ART: what was shipped. */
   const shipped = (room = store.direct("noa").id, extra: object = {}) => {
-    const task = store.createTask({ room, assignee: "noa", title: "Parse SI units", goal: "Parse them.", gates: ["bun test"], budgetUsd: 4, ...extra });
+    const task = store.createTask({ room, assignee: "noa", title: "Parse SI units", goal: "Parse them.", gates: ["bun test"], budgetUsd: 4, ...extra }, { words: { of: "you", after: null } });
     store.finish(task.id, "done", null, { verified: true, output: "Done.", changes: { artifact: ART, files: 2, base: BASE } });
     return store.task(task.id)!;
   };
@@ -149,7 +149,7 @@ describe("a pull request of an agent's work fails its checks", () => {
     const w = world();
     const work = w.shipped();
     w.store.setCiBack(true);
-    for (let i = 0; i < TEAM_LIMITS.givesPerDay; i++) w.store.createTask({ room: work.room, assignee: "noa", title: `Chore ${i}`, goal: "Tidy." }, { givenBy: TEAM_PRIMARY });
+    for (let i = 0; i < TEAM_LIMITS.givesPerDay; i++) w.store.createTask({ room: work.room, assignee: "noa", title: `Chore ${i}`, goal: "Tidy." }, { words: { of: "primary", after: null } });
     expect(giveBack(w.deps, pull, failure())?.said).toStartWith(`Not given back to @noa: Your agent has given agents ${TEAM_LIMITS.givesPerDay} tasks in the last day`);
     expect(w.fixes()).toEqual([]);
   });
@@ -169,7 +169,7 @@ describe("a pull request of an agent's work fails its checks", () => {
     // What was said to be yours stays yours for that commit (the review of 27 November, S5); a new one is judged anew.
     expect(giveBack(w.deps, pull, failure(2))?.said).toBe("Not given back to @noa: its outcome is paused.");
     // Too little left: another task of the outcome's holds most of what remains.
-    w.store.createTask({ room: outcome.room, assignee: "noa", title: "Docs", goal: "Write them.", budgetUsd: 5.8, outcome: outcome.id }, { givenBy: TEAM_PRIMARY });
+    w.store.createTask({ room: outcome.room, assignee: "noa", title: "Docs", goal: "Write them.", budgetUsd: 5.8, outcome: outcome.id }, { words: { of: "primary", after: null } });
     expect(giveBack(w.deps, pull, failure(3))?.said).toBe("Not given back to @noa: its outcome has $0.20 of its budget left.");
     expect(w.fixes()).toHaveLength(1);
   });
@@ -238,7 +238,7 @@ describe("who a fix on its own word reaches, and with how much", () => {
   test("S1: what it gives on its own word from your chat waits behind no pause of yours either: refused, as giving work again is", () => {
     const w = world();
     const room = w.store.direct("noa").id;
-    const give = () => w.service.giveOwn({ room, assignee: "noa", title: "Docs", goal: "Write them.", budgetUsd: 1 });
+    const give = () => w.service.giveOwn({ room, assignee: "noa", title: "Docs", goal: "Write them.", budgetUsd: 1 }, { words: { of: "primary", after: null } });
     w.service.control({ action: "pause", agent: "noa" });
     expect(give).toThrow("You paused @noa: giving it work is yours.");
     w.service.control({ action: "resume", agent: "noa" });
@@ -255,12 +255,12 @@ describe("who a fix on its own word reaches, and with how much", () => {
     expect(w.fixes().map((t) => t.budgetUsd)).toEqual([1, 1, 1]);
     // A fourth fix, on another pull request, is past the fixes' 3 a day: yours.
     const other: ShippedPull = { ...pull, action: "a_ship2", branch: "invincible/units-2", artifact: FIX_ART, pr: 13 };
-    const second = w.store.createTask({ room: w.store.direct("noa").id, assignee: "noa", title: "Parse more units", goal: "Parse them.", budgetUsd: 1 });
+    const second = w.store.createTask({ room: w.store.direct("noa").id, assignee: "noa", title: "Parse more units", goal: "Parse them.", budgetUsd: 1 }, { words: { of: "you", after: null } });
     w.store.finish(second.id, "done", null, { verified: true, output: "Done.", changes: { artifact: FIX_ART, files: 1, base: BASE } });
     expect(giveBack(w.deps, other, failure(1))?.said).toBe("Not given back to @noa: your agent has given 3 fixes on its own word in the last day, all it may (3 and $3 a day, so its fixes never take what you ask of it): it's yours.");
     // What you ask of it in chat still has the rest of its day: $7 of its $10, and 9 of its 12 gives.
     expect(w.service.ownLeft()).toEqual({ usd: 7, of: "day" });
-    expect(w.service.giveOwn({ room: w.store.direct("lin").id, assignee: "lin", title: "Changelog", goal: "Write it.", budgetUsd: 3 })).toMatchObject({ status: "queued" });
+    expect(w.service.giveOwn({ room: w.store.direct("lin").id, assignee: "lin", title: "Changelog", goal: "Write it.", budgetUsd: 3 }, { words: { of: "primary", after: null } })).toMatchObject({ status: "queued" });
   });
 
   test("one fix of $3 takes its fixes' day: the next is yours, said with what is left", () => {
@@ -353,7 +353,7 @@ describe("who a fix on its own word reaches, and with how much", () => {
     const w = world();
     w.shipped();
     const lin = w.store.direct("lin").id;
-    for (let i = 0; i < 3; i++) w.service.giveOwn({ room: lin, assignee: "lin", title: `Chore ${i}`, goal: "Tidy.", budgetUsd: 3 });
+    for (let i = 0; i < 3; i++) w.service.giveOwn({ room: lin, assignee: "lin", title: `Chore ${i}`, goal: "Tidy.", budgetUsd: 3 }, { words: { of: "primary", after: null } });
     const said = giveBack(w.deps, pull, failure(1))!.said;
     expect(said).toStartWith("Not given back to @noa: That's past what your agent may commit on its own");
     w.clock.now += 24 * 3600 * 1000 + 60_000;

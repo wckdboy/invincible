@@ -77,7 +77,7 @@ function runner(agents = 1, clock: { now?: () => number; handCallMs?: number } =
       const agent = args.agent ?? "ada";
       const room = service.direct(agent);
       const input = { room: room.id, assignee: agent, title: args.title, goal: args.goal, gates: args.gates, ...("budgetUsd" in how ? { budgetUsd: how.budgetUsd } : {}) };
-      const task = "propose" in how ? service.proposeTask(input, how.by) : service.createTask(input, how.by);
+      const task = "propose" in how ? service.proposeTask(input, { words: { of: "node", node: how.by, after: null } }) : service.createTask(input, { words: { of: "node", node: how.by, after: null } });
       return { task, agent: { id: agent, name: agent } };
     },
     task: (id) => service.task(id),
@@ -184,8 +184,8 @@ describe("a broad resume", () => {
     const store = new TeamStore(":memory:");
     store.saveAgent({ id: "ada", name: "Ada" });
     store.saveRoom({ id: "workshop", name: "Workshop", members: ["ada"], turnBudget: 8 });
-    const handed = store.createTask({ room: "workshop", assignee: "ada", title: "Handed by alpha", goal: "Handed by alpha", budgetUsd: 1 }, { givenBy: handedBy("n_" + "A".repeat(43)) });
-    const yours = store.createTask({ room: "workshop", assignee: "ada", title: "Yours", goal: "Yours" });
+    const handed = store.createTask({ room: "workshop", assignee: "ada", title: "Handed by alpha", goal: "Handed by alpha", budgetUsd: 1 }, { words: { of: "node", node: handedBy("n_" + "A".repeat(43)), after: null } });
+    const yours = store.createTask({ room: "workshop", assignee: "ada", title: "Yours", goal: "Yours" }, { words: { of: "you", after: null } });
     store.finish(handed.id, "interrupted", "Paused by you.");
     store.finish(yours.id, "interrupted", "Paused by you.");
     for (const select of [{ agent: "ada" }, { room: "workshop" }, {}]) {
@@ -203,8 +203,8 @@ describe("a revocation, for what no call follows", () => {
    * your grant, one beyond it that you approved. */
   async function unfollowed(r: ReturnType<typeof runner>) {
     const by = handedBy(r.alpha.id);
-    const underGrant = r.service.createTask({ room: r.service.direct("ada").id, assignee: "ada", title: "Under your grant", goal: "Under your grant", budgetUsd: 1 }, by);
-    const approved = r.service.proposeTask({ room: r.service.direct("ada1").id, assignee: "ada1", title: "Approved by you", goal: "Approved by you", budgetUsd: 1 }, by);
+    const underGrant = r.service.createTask({ room: r.service.direct("ada").id, assignee: "ada", title: "Under your grant", goal: "Under your grant", budgetUsd: 1 }, { words: { of: "node", node: by, after: null } });
+    const approved = r.service.proposeTask({ room: r.service.direct("ada1").id, assignee: "ada1", title: "Approved by you", goal: "Approved by you", budgetUsd: 1 }, { words: { of: "node", node: by, after: null } });
     r.service.control({ task: approved.id, action: "approve" });
     await until(() => r.store.task(underGrant.id)?.status === "running" && r.store.task(approved.id)?.status === "running", 5_000, "both running");
     expect(r.h.running()).toHaveLength(0);

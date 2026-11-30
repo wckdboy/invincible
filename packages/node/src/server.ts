@@ -239,7 +239,7 @@ import type { DoctorOptions, DoctorRun } from "./doctor-facts.ts";
 import { NotifyError, type NotifyService } from "./notify.ts";
 import { TeamService, TeamError } from "./team.ts";
 import { stoppedThenLeased } from "./team-lease.ts";
-import type { TeamAsker, TeamStore } from "./team-store.ts";
+import type { TaskWords, TeamAsker, TeamStore } from "./team-store.ts";
 import { FOLLOW_SECONDS, followArgv, type FollowedRun, primaryInRoom, harnessReadiness, newestFiles, quote, TEAM_COMMAND_SECONDS, teamRuntime, withGateway } from "@invincible/agents";
 import { APPLE_PUSH, APPLE_PUSH_SECRET, appleProviderToken, storedApplePushKey } from "./apns-send.ts";
 import { inputRefused, type MacScreen, ScreenError, screenDid } from "./mac-screen.ts";
@@ -3095,8 +3095,8 @@ export function createApp(ctx: AppContext) {
   /* A task given to the agents (by you, or by the primary from your conversation): the agent best suited to it
    * takes it, in that agent's own conversation with you (agents.ts says who and why). Each agent's VM is asked
    * of its host, once a host; one whose host can't say has no desktop known. */
-  /** `opts`: the agents it may go to (your grant's, for a hand-off), and whether it is proposed rather than given. */
-  async function giveTask(input: TeamGiveInput, by: string, signal: AbortSignal, opts: { agents?: readonly string[]; propose?: boolean } = {}) {
+  /** `words`: whose it is (TaskWords). `opts`: the agents it may go to (your grant's, for a hand-off), and whether it is proposed rather than given. */
+  async function giveTask(input: TeamGiveInput, { words }: { words: TaskWords }, signal: AbortSignal, opts: { agents?: readonly string[]; propose?: boolean } = {}) {
     const all = teamOf().snapshot();
     const state = opts.agents ? { ...all, agents: all.agents.filter((m) => opts.agents!.includes(m.id)) } : all;
     const hosts = new Map<string, Promise<SandboxView[] | null>>();
@@ -3123,7 +3123,7 @@ export function createApp(ctx: AppContext) {
     const fields = { room: room.id, assignee: choice.id, title: input.title ?? input.goal.slice(0, 200), goal: input.goal, gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}) };
     // On its own word it is held to what it may commit on its own, judged again as it is written (TeamService.giveOwn).
     // Another node's beyond your grant waits for you as a proposal (fabric/handoff.ts).
-    const task = opts.propose ? teamOf().proposeTask(fields, by) : by === TEAM_PRIMARY ? teamOf().giveOwn(fields) : teamOf().createTask(fields, by);
+    const task = opts.propose ? teamOf().proposeTask(fields, { words }) : words.of === "primary" ? teamOf().giveOwn(fields, { words }) : teamOf().createTask(fields, { words, said: true });
     return { task, choice, considered };
   }
   /** Whether a ship's arguments are of this task's work: its kept work, on the branch its ships take (its id's last eight
@@ -3628,10 +3628,11 @@ export function createApp(ctx: AppContext) {
           if (allowed && !allowed.includes(agent.id)) throw new HttpError(403, `your grant names ${allowed.join(", ")}, not ${agent.id}`);
           const room = teamOf().direct(agent.id);
           const input = { room: room.id, assignee: agent.id, title: args.title, goal: args.goal, gates: args.gates, ...budget };
-          const task = propose ? teamOf().proposeTask(input, how.by) : teamOf().createTask(input, how.by);
+          const words = { of: "node", node: how.by, after: null } as const;
+          const task = propose ? teamOf().proposeTask(input, { words }) : teamOf().createTask(input, { words });
           return { task, agent: { id: agent.id, name: agent.name } };
         }
-        const { task, choice } = await giveTask({ goal: args.goal, title: args.title, gates: args.gates, ...budget }, how.by, signal, { propose, ...(allowed ? { agents: allowed } : {}) });
+        const { task, choice } = await giveTask({ goal: args.goal, title: args.title, gates: args.gates, ...budget }, { words: { of: "node", node: how.by, after: null } }, signal, { propose, ...(allowed ? { agents: allowed } : {}) });
         return { task, agent: { id: choice.id, name: choice.name } };
       },
       handed: (by, since) => teamOf().store.handed(by, since),
@@ -3713,7 +3714,7 @@ export function createApp(ctx: AppContext) {
       const why = known.ask(grant, input.agent, input.budgetUsd, () => {
         teamMember(input.agent);
         const room = teamOf().direct(input.agent);
-        const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, appGiver(grant.id), { id: grant.id, name: grant.client.name });
+        const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, { words: { of: "app", app: { id: grant.id, name: grant.client.name } } });
         team.store.noteTask(made.id, `Asked by the app "${grant.client.name}" you connected (${grant.id}), within its spend limit of $${grant.dailyUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.`.slice(0, 500));
         task = made;
         return made.id;
@@ -3926,7 +3927,7 @@ export function createApp(ctx: AppContext) {
       const team = teamOf();
       const before = again ? team.task(again) : null;
       if (again && !before) throw new HttpError(404, "No such team task to give again.");
-      const created = team.createTask(task);
+      const created = team.createTask(task, { words: { of: "you", after: before?.id ?? null } });
       // Given again after it failed or fell short: stepping in, counted on the new one (#28). Giving it with a
       // goal or gates that differ from the task it replaces is a rewrite of it, its own kind, never both.
       const sameGoal = task.goal === before?.goal;
@@ -3934,14 +3935,14 @@ export function createApp(ctx: AppContext) {
       if (before) steppedIn({ task: created.id }, sameGoal && sameGates ? "again" : "rewritten", sameGoal && sameGates ? `given again after “${before.title}”` : `rewrote “${before.title}”`);
       return { task: team.task(created.id) ?? created };
     },
-    giveTeamTask: (input, p, req) => { ownerOnly(p); return giveTask(input, TEAM_OWNER, req.signal); },
+    giveTeamTask: (input, p, req) => { ownerOnly(p); return giveTask(input, { words: { of: "you", after: null } }, req.signal); },
     giveToTeam: (input, p, req) => {
       if (!leadsTeam(p)) throw new HttpError(403, "only your agent itself gives the agents work this way; you give one among the agents");
       // On its own word its money is its budget: $3 unless it names less, within what it may commit on its own
       // (TeamService.mayGiveOwn), said before any host is asked which agent may take it.
       const budgetUsd = input.budgetUsd ?? TEAM_LIMITS.ownTaskUsd;
       teamOf().mayGiveOwn(budgetUsd);
-      return giveTask({ ...input, budgetUsd }, TEAM_PRIMARY, req.signal);
+      return giveTask({ ...input, budgetUsd }, { words: { of: "primary", after: null } }, req.signal);
     },
     controlTeam: (input, p) => {
       ownerOnly(p);

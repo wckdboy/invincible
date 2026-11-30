@@ -434,7 +434,7 @@ export class OutcomeRunner {
         const after = Array.isArray(input.after) ? input.after.filter((a): a is string => typeof a === "string") : [];
         const task = this.o.service().createTask(
           { room: outcome.room, assignee: agent, title: text("title", 200), goal, ...(gates.length ? { gates } : {}), budgetUsd: round(budget), ...(after.length ? { dependsOn: after } : {}), outcome: id },
-          "primary",
+          { words: { of: "primary", after: null } },
         );
         return `Given: ${task.id} to @${agent}, "${task.title}", budget ${usdLabel(budget)}. It runs when @${agent} is free${after.length ? " and what it waits on is done and verified" : ""}.`;
       }

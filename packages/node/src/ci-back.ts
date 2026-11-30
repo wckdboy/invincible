@@ -152,7 +152,7 @@ function give(deps: CiBackDeps, pull: ShippedPull, work: TeamTask, may: { budget
     const fixed = { connector: pull.connector, owner: pull.owner, repo: pull.repo, branch: pull.branch, pr: pull.pr, ...fix };
     // On your agent's own word (outside an outcome): within its money, as any task it gives, and said on the fix's trail.
     const why = said.replace(/^(CI|Review) · /, "").replace(/ \([^)]*\)$/, "");
-    const task = may.own ? service.giveOwn(input, `Given back by your agent on its own word: ${why}`, fixed) : service.createTask(input, TEAM_PRIMARY, fixed);
+    const task = may.own ? service.giveOwn(input, { words: { of: "primary", after: work.id }, said: `Given back by your agent on its own word: ${why}`, fix: fixed }) : service.createTask(input, { words: { of: "primary", after: work.id }, fix: fixed });
     service.noteTask(work.id, `${said}: given back to @${work.assignee} as task ${task.id}`);
     return given(task);
   } catch (error) {

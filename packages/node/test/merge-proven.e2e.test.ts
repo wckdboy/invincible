@@ -142,7 +142,7 @@ function ended(title: string, artifact: string, verified: boolean, app?: { id: s
   const team = new TeamStore(join(home.dir, "team.db"));
   try {
     team.saveAgent({ id: "noa", name: "Noa", repository: REMOTE });
-    const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title, goal: `${title}.` }, app ? { app } : {});
+    const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title, goal: `${title}.` }, { words: app ? { of: "app", app } : { of: "you", after: null } });
     team.finish(work.id, verified ? "done" : "failed", verified ? null : "Its gates failed.", { verified, output: `${title}: ${verified ? "done" : "half done"}.\n\nReview: ${verified ? "PASS" : "FAIL"}`, changes: { artifact, files: 1, base: MAIN } });
     return work.id;
   } finally {
@@ -229,9 +229,9 @@ test("N4: what you declined or stopped, it may neither take up again nor give ag
   const team = new TeamStore(join(home.dir, "team.db"));
   let declined: string, stopped: string;
   try {
-    declined = team.createTask({ room, assignee: "ada", title: "Drop the old tables", goal: "Drop them.", budgetUsd: 2 }, { agent: "ada", chainId: message.chainId }).id;
+    declined = team.createTask({ room, assignee: "ada", title: "Drop the old tables", goal: "Drop them.", budgetUsd: 2 }, { words: { of: "agent", agent: "ada", chainId: message.chainId } }).id;
     // Work you gave and stopped while it waited: written as your stop writes it (TeamStore.stop: "Stopped by you.").
-    stopped = team.createTask({ room, assignee: "ada", title: "Rewrite history", goal: "Force-push a cleaned history.", budgetUsd: 2 }).id;
+    stopped = team.createTask({ room, assignee: "ada", title: "Rewrite history", goal: "Force-push a cleaned history.", budgetUsd: 2 }, { words: { of: "you", after: null } }).id;
     team.finish(stopped, "stopped", "Stopped by you.");
   } finally {
     team.close();
@@ -264,7 +264,7 @@ test("N8: after a verified fix (ci-back's path), its own merge lands the pull re
   const fixed = await keep("round-fix", pr.head, { "src/round.ts": "export const r = 2;\n" });
   const team = new TeamStore(join(home.dir, "team.db"));
   try {
-    const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title: "Fix the failing checks", goal: "Make them pass." }, { fix: { connector: "github", owner: "amiriteorg", repo: "shipyard", branch: pr.branch, pr: pr.pr, head: pr.head } });
+    const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title: "Fix the failing checks", goal: "Make them pass." }, { words: { of: "primary", after: null }, fix: { connector: "github", owner: "amiriteorg", repo: "shipyard", branch: pr.branch, pr: pr.pr, head: pr.head } });
     team.finish(work.id, "done", null, { verified: true, output: "They pass.\n\nReview: PASS", changes: { artifact: fixed, files: 1, base: pr.head } });
   } finally {
     team.close();

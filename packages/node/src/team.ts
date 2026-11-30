@@ -5,7 +5,7 @@ import {
   type TeamMessage, type TeamTask, type TeamTaskChanges, type TeamTaskInput, type TeamTaskRecord, type TeamTrailEntry, type TeamSnapshot, type TeamRoomView, type TeamOverview, type TeamSeenInput,
   type InterventionKind, type TeamWorkStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamMergeInput,
 } from "../../core/src/team.ts";
-import { CUT_OFF, TeamStore, TeamError, teamInput, teamOutput, teamText, WITHDRAWN, YOURS_STOPPED, type TeamAnswer, type TeamAsker, type TeamJob, type TeamSelection } from "./team-store.ts";
+import { CUT_OFF, TeamStore, TeamError, teamInput, teamOutput, teamText, WITHDRAWN, YOURS_STOPPED, type TaskBy, type TaskWords, type TeamAnswer, type TeamAsker, type TeamJob, type TeamSelection } from "./team-store.ts";
 
 export { TeamError } from "./team-store.ts";
 import type { TeamRunContext } from "@invincible/agents";
@@ -164,7 +164,7 @@ export class TeamService {
    * Work proposed to an agent, waiting for a yes: the primary's from your backlog (backlog.ts), which it may approve
    * itself; or a task another node handed over beyond your grant (`node:<id>`, fabric/handoff.ts), which only you approve.
    */
-  proposeTask(input: TeamTaskInput, by: string = TEAM_PRIMARY, app?: TeamTaskApp): TeamTask { this.accepting(); const task = this.store.createTask(input, { givenBy: by, propose: true, ...(app ? { app } : {}) }); this.changed(); return task; }
+  proposeTask(input: TeamTaskInput, by: { words: TaskWords }): TeamTask { this.accepting(); const task = this.store.createTask(input, { words: by.words, propose: true }); this.changed(); return task; }
   /** What the primary may commit on its own word in a day while you set no usage budget: yours to set, never its. */
   ownDaily(): number { return this.store.ownDaily(); }
   setOwnDaily(usd: number): number { this.accepting(); const set = this.store.setOwnDaily(usd); this.changed(); return set; }
@@ -244,13 +244,13 @@ export class TeamService {
    * again as it is written (nothing between the two awaits) so two at once can't both take what one fits. It waits its
    * turn like any task, and its trail says whose word it was (`said`) and what it was within.
    */
-  giveOwn(input: TeamTaskInput, said = "Given by your agent on its own word", fix?: TeamTaskFix, app?: TeamTaskApp): TeamTask {
+  giveOwn(input: TeamTaskInput, by: { words: TaskWords; said?: string; fix?: TeamTaskFix }): TeamTask {
     this.accepting();
     const yours = this.whyYours(input, "give");
     if (yours) throw new TeamError(409, yours);
     const bound = this.mayGiveOwn(input.budgetUsd);
-    const task = this.store.createTask(input, { givenBy: TEAM_PRIMARY, own: true, ...(fix ? { fix } : {}), ...(app ? { app } : {}) });
-    this.store.noteTask(task.id, `${said}, within its budget of $${input.budgetUsd}, ${this.within(bound)}`.slice(0, 500));
+    const task = this.store.createTask(input, { words: by.words, own: true, ...(by.fix ? { fix: by.fix } : {}) });
+    this.store.noteTask(task.id, `${by.said ?? "Given by your agent on its own word"}, within its budget of $${input.budgetUsd}, ${this.within(bound)}`.slice(0, 500));
     this.changed();
     this.kick();
     return task;
@@ -423,7 +423,7 @@ export class TeamService {
       ...(give.from ? { from: { task: before.id, step: give.from } } : {}),
       ...(before.models?.length ? { models: before.models } : {}),
     };
-    return this.giveOwn(input, `Given again by your agent after “${before.title}” (${before.id})${give.from ? `, from its step ${give.from}` : ""}: ${give.why}`, undefined, before.app);
+    return this.giveOwn(input, { words: { of: "primary", after: before.id }, said: `Given again by your agent after “${before.title}” (${before.id})${give.from ? `, from its step ${give.from}` : ""}: ${give.why}` });
   }
   /** One it proposed, taken back before you answered it (backlog.ts: its step done, or another first): it never ran. */
   withdrawProposal(task: string, why: string): void {
@@ -472,7 +472,7 @@ export class TeamService {
     this.changed(); this.kick();
     return message;
   }
-  createTask(input: TeamTaskInput, givenBy?: string, fix?: TeamTaskFix): TeamTask { this.accepting(); const task = this.store.createTask(input, { ...(givenBy ? { givenBy } : {}), ...(fix ? { fix } : {}) }); this.changed(); this.kick(); return task; }
+  createTask(input: TeamTaskInput, by: Pick<TaskBy, "words" | "fix" | "said">): TeamTask { this.accepting(); const task = this.store.createTask(input, { words: by.words, ...(by.fix ? { fix: by.fix } : {}), ...(by.said ? { said: true } : {}) }); this.changed(); this.kick(); return task; }
   /**
    * Your words, or your agent's, to a running task (core's TeamSteerInput): by its id, or as the task an agent is running
    * now. Kept on it (TeamStore.steer) until its run takes them at its next safe point; refused in words when it isn't
@@ -777,7 +777,7 @@ export class TeamService {
       remember: (text) => { budget(); const saved = this.store.remember(job.agent, text); this.changed(); return saved; },
       delegate: (task) => {
         budget();
-        const saved = this.store.createTask({ ...task, room: job.room }, { agent: job.agent, chainId: job.chainId });
+        const saved = this.store.createTask({ ...task, room: job.room }, { words: { of: "agent", agent: job.agent, chainId: job.chainId } });
         // An agent's proposal within a budget it names is its to approve (approveOwn); any other waits for you.
         const given = saved.status === "proposed" ? this.approveOwn(saved.id, `proposed by @${job.agent} in ${this.store.room(job.room)?.name ?? job.room}`) : null;
         this.changed(); this.kick(); return given ?? saved;

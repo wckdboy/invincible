@@ -81,8 +81,8 @@ describe("a task another node handed over, when this node restarts", () => {
   test("a planned restart ends it, and it isn't taken up again; work you gave is, after the wait", async () => {
     const { clock, store, runs } = setup();
     const before = node(store, runs);
-    const handed = before.createTask({ room: "workshop", assignee: "ada", title: "Handed by alpha", goal: "Handed by alpha", budgetUsd: 3 }, handedBy(alpha));
-    const yours = before.createTask({ room: "studio", assignee: "noa", title: "Yours", goal: "Yours" });
+    const handed = before.createTask({ room: "workshop", assignee: "ada", title: "Handed by alpha", goal: "Handed by alpha", budgetUsd: 3 }, { words: { of: "node", node: handedBy(alpha), after: null } });
+    const yours = before.createTask({ room: "studio", assignee: "noa", title: "Yours", goal: "Yours" }, { words: { of: "you", after: null } });
     before.start();
     await until(() => store.task(handed.id)?.status === "running" && store.task(yours.id)?.status === "running", 5_000, "both running");
     await before.stop();
@@ -104,7 +104,7 @@ describe("a task another node handed over, when this node restarts", () => {
   test("a crash leaves it interrupted, and it ends as the node comes back rather than wait to be resumed", async () => {
     const { store, runs } = setup();
     const before = node(store, runs);
-    const handed = before.createTask({ room: "workshop", assignee: "ada", title: "Handed by alpha", goal: "Handed by alpha" }, handedBy(alpha));
+    const handed = before.createTask({ room: "workshop", assignee: "ada", title: "Handed by alpha", goal: "Handed by alpha" }, { words: { of: "node", node: handedBy(alpha), after: null } });
     before.start();
     await until(() => store.task(handed.id)?.status === "running", 5_000, "running");
     // A crash: no shutdown. The next start finds it running and marks it interrupted, waiting for you.

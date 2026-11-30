@@ -182,7 +182,7 @@ describe("work for idle agents, from your backlog", () => {
   test("it is told the gates its verified tasks passed in its VM, so the gates it proposes run there", async () => {
     // Its first live proposal (19 November 2026) gated on `npm test` in a VM that has bun and no npm.
     const w = world([PROPOSAL]);
-    const done = w.store.createTask({ room: w.store.direct("ada").id, assignee: "ada", title: "Earlier", goal: "An earlier piece of work, done.", gates: ["/opt/bun/bin/bun test packages/node"] });
+    const done = w.store.createTask({ room: w.store.direct("ada").id, assignee: "ada", title: "Earlier", goal: "An earlier piece of work, done.", gates: ["/opt/bun/bin/bun test packages/node"] }, { words: { of: "you", after: null } });
     w.store.finish(done.id, "done", null, { verified: true, output: "Done." });
     w.clock.add(BACKLOG.settleMs + 1);
     expect(await w.runner.tick()).not.toBeNull();
@@ -252,7 +252,7 @@ describe("work for idle agents, from your backlog", () => {
     // A proposal an agent made, or one an outcome's, is never its to withdraw: only its own from the backlog are looked at.
     const dm = w.store.direct("ada");
     const asked = w.store.post({ room: dm.id, text: "Anything you would change?" });
-    const theirs = w.store.createTask({ room: dm.id, assignee: "ada", title: "Ada's own idea", goal: "A step Ada proposed to you on its own." }, { agent: "ada", chainId: asked.chainId });
+    const theirs = w.store.createTask({ room: dm.id, assignee: "ada", title: "Ada's own idea", goal: "A step Ada proposed to you on its own." }, { words: { of: "agent", agent: "ada", chainId: asked.chainId } });
     w.clock.add(2 * BACKLOG.perAgentMs);
     expect(w.store.task(theirs.id)!.status).toBe("proposed");
     expect(w.runner.idle()).toEqual([]);

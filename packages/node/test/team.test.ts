@@ -340,7 +340,7 @@ describe("task orchestration", () => {
       expect(() => service.setWorkspace(agent.id, { node: "host", id: "9999999999" })).toThrow(/Stop/);
       return { verified: true, output: "Prepared" };
     } });
-    service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" });
+    service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" }, { words: { of: "you", after: null } });
     service.start(); await service.settled();
     expect(store.agent("ada")?.workspace).toEqual({ node: "host", id: "0123456789" });
     expect(() => store.setWorkspace("ada", { node: "host", id: "9999999999" })).toThrow(/already has/);
@@ -348,7 +348,7 @@ describe("task orchestration", () => {
   test("activeWork projects current identities without fetching a snapshot", async () => {
     const finish = deferred<{ verified: boolean; output: string }>();
     const { store, service } = setup({ executeTask: async () => finish.promise });
-    service.createTask({ room: "workshop", assignee: "ada", title: "Work", goal: "Work" });
+    service.createTask({ room: "workshop", assignee: "ada", title: "Work", goal: "Work" }, { words: { of: "you", after: null } });
     service.start(); await until(() => store.tasks()[0]?.status === "running");
     const snapshot = store.snapshot;
     store.snapshot = () => { throw new Error("Telemetry must not query the database"); };
@@ -366,7 +366,7 @@ describe("task orchestration", () => {
     const starts: string[] = [];
     const { store, service } = setup({ respond: async (agent) => { starts.push(`chat:${agent.id}`); return agent.id === "ada" ? chat.promise : ""; }, executeTask: async (agent) => { starts.push(`task:${agent.id}`); return task.promise; } });
     service.post({ room: "workshop", text: "@ada @lin: discuss." });
-    service.createTask({ room: "workshop", assignee: "ada", title: "Implement", goal: "Implement" });
+    service.createTask({ room: "workshop", assignee: "ada", title: "Implement", goal: "Implement" }, { words: { of: "you", after: null } });
     service.start(); await until(() => starts.length === 2);
     expect(starts.sort()).toEqual(["chat:ada", "chat:lin"]);
     const dm = service.direct("ada"); service.post({ room: dm.id, text: "More" });
@@ -382,9 +382,9 @@ describe("task orchestration", () => {
     const started: string[] = [];
     const { store, service } = setup({ executeTask: async (_agent, task) => { started.push(task.title); return task.title === "First" ? first.promise : task.title === "Second" ? second.promise : { verified: true, output: "Joined" }; } });
     service.saveRoom({ id: "workshop", name: "Workshop", members: ["ada", "lin", "sam"] });
-    const a = service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" });
-    const b = service.createTask({ room: "workshop", assignee: "lin", title: "Second", goal: "Second" });
-    const c = service.createTask({ room: "workshop", assignee: "sam", title: "Join", goal: "Join", dependsOn: [a.id, b.id] });
+    const a = service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" }, { words: { of: "you", after: null } });
+    const b = service.createTask({ room: "workshop", assignee: "lin", title: "Second", goal: "Second" }, { words: { of: "you", after: null } });
+    const c = service.createTask({ room: "workshop", assignee: "sam", title: "Join", goal: "Join", dependsOn: [a.id, b.id] }, { words: { of: "you", after: null } });
     service.start(); await until(() => started.length === 2);
     first.resolve({ verified: true, output: "One" }); await until(() => store.task(a.id)?.status === "done");
     expect(started).not.toContain("Join");
@@ -452,9 +452,9 @@ describe("task orchestration", () => {
     expect([big!.status, uncapped!.status]).toEqual(["proposed", "proposed"]);
     // Past what is left of your budget it waits too; within it, it says how much was left.
     left.usd = 1;
-    expect(service.approveOwn(store.createTask({ room: "workshop", assignee: "lin", title: "Small", goal: "A small piece.", budgetUsd: 2 }, { agent: "ada", chainId: asked.chainId }).id, "proposed by @ada in Workshop")).toBeNull();
+    expect(service.approveOwn(store.createTask({ room: "workshop", assignee: "lin", title: "Small", goal: "A small piece.", budgetUsd: 2 }, { words: { of: "agent", agent: "ada", chainId: asked.chainId } }).id, "proposed by @ada in Workshop")).toBeNull();
     left.usd = 4;
-    const small = store.createTask({ room: "workshop", assignee: "lin", title: "Smaller", goal: "A smaller piece.", budgetUsd: 2 }, { agent: "ada", chainId: asked.chainId });
+    const small = store.createTask({ room: "workshop", assignee: "lin", title: "Smaller", goal: "A smaller piece.", budgetUsd: 2 }, { words: { of: "agent", agent: "ada", chainId: asked.chainId } });
     expect(service.approveOwn(small.id, "proposed by @ada in Workshop")?.status).toBe("queued");
     expect(store.trail(small.id).entries.map((e) => e.text)).toContain("Approved by your agent itself: proposed by @ada in Workshop, within its budget of $2, and of the $4.00 left of yours");
   });
@@ -462,9 +462,9 @@ describe("task orchestration", () => {
     const left = { usd: 10 as number | null };
     const { store, service } = setup({ budgetLeft: () => left.usd });
     const chainId = service.post({ room: "workshop", text: "Plan the release." }).chainId;
-    const propose = (title: string, budgetUsd = 3) => store.createTask({ room: "workshop", assignee: "lin", title, goal: title, budgetUsd }, { agent: "ada", chainId });
+    const propose = (title: string, budgetUsd = 3) => store.createTask({ room: "workshop", assignee: "lin", title, goal: title, budgetUsd }, { words: { of: "agent", agent: "ada", chainId } });
     // Work already approved holds its budget whole until it ends, as an outcome's does: two of yours, $3 each, waiting.
-    for (const title of ["One", "Two"]) service.createTask({ room: "workshop", assignee: "ada", title, goal: title, budgetUsd: 3 });
+    for (const title of ["One", "Two"]) service.createTask({ room: "workshop", assignee: "ada", title, goal: title, budgetUsd: 3 }, { words: { of: "you", after: null } });
     expect(service.ownLeft()).toEqual({ usd: 4, of: "budget" });
     const fits = propose("Fits");
     expect(service.approveOwn(fits.id, "proposed by @ada in Workshop")?.status).toBe("queued");
@@ -487,7 +487,7 @@ describe("task orchestration", () => {
   });
   test("a task your agent gives on its own word names its budget, $3 at most, within what it may commit on its own: its trail says so, and it counts toward its day", async () => {
     const { store, service } = setup();
-    const give = (title: string, budgetUsd?: number) => service.giveOwn({ room: "workshop", assignee: "ada", title, goal: title, ...(budgetUsd !== undefined ? { budgetUsd } : {}) });
+    const give = (title: string, budgetUsd?: number) => service.giveOwn({ room: "workshop", assignee: "ada", title, goal: title, ...(budgetUsd !== undefined ? { budgetUsd } : {}) }, { words: { of: "primary", after: null } });
     // Money nobody capped, or past its cap a task, is yours to give.
     expect(() => give("Uncapped")).toThrow(/names its budget, \$3 at most/);
     expect(() => give("Big", 3.5)).toThrow(/names its budget, \$3 at most/);
@@ -504,7 +504,7 @@ describe("task orchestration", () => {
   });
   test("a task another node handed over waits for you: within the budget its own yes may give, your agent still never approves it", async () => {
     const { store, service } = setup();
-    const handed = service.proposeTask({ room: "workshop", assignee: "ada", title: "Handed", goal: "Work another node handed over.", budgetUsd: 1 }, "node:n_alpha");
+    const handed = service.proposeTask({ room: "workshop", assignee: "ada", title: "Handed", goal: "Work another node handed over.", budgetUsd: 1 }, { words: { of: "node", node: "node:n_alpha", after: null } });
     expect(handed).toMatchObject({ status: "proposed", givenBy: "node:n_alpha", proposedBy: "node:n_alpha" });
     expect(service.approveOwn(handed.id, "a node handed it")).toBeNull();
     expect(store.task(handed.id)?.status).toBe("proposed");
@@ -513,7 +513,7 @@ describe("task orchestration", () => {
   test("nor does your agent get one run another way: what another node handed over it never declines, takes up again, or gives again as its own", async () => {
     const ran: string[] = [];
     const { store, service } = setup({ executeTask: async (_agent, task) => { ran.push(task.title); return { verified: true, output: "Verified" }; } });
-    const hand = (title: string) => service.proposeTask({ room: "workshop", assignee: "ada", title, goal: `${title}: another node's words.`, budgetUsd: 1 }, "node:n_alpha");
+    const hand = (title: string) => service.proposeTask({ room: "workshop", assignee: "ada", title, goal: `${title}: another node's words.`, budgetUsd: 1 }, { words: { of: "node", node: "node:n_alpha", after: null } });
     // Declining it answers the other node, as approving it does; and a declined one could then be taken up or given again.
     const declined = hand("Declined, then run");
     expect(() => service.declineOwn(declined.id, "not now")).toThrow("Another node handed it over beyond your grant: declining it is yours alone.");
@@ -522,7 +522,7 @@ describe("task orchestration", () => {
     // the primary's own it would run in its agent's own VM, on no one's grant.
     const ended = hand("Ended");
     store.finish(ended.id, "stopped", "The node that handed it over no longer follows it: its call ended when this node stopped.");
-    const granted = service.createTask({ room: "workshop", assignee: "ada", title: "Under a grant", goal: "Another node's words.", budgetUsd: 1 }, "node:n_alpha");
+    const granted = service.createTask({ room: "workshop", assignee: "ada", title: "Under a grant", goal: "Another node's words.", budgetUsd: 1 }, { words: { of: "node", node: "node:n_alpha", after: null } });
     store.finish(granted.id, "failed", "Its gates failed.");
     for (const task of [ended, granted]) {
       expect(() => service.resumeOwn(task.id, "try again")).toThrow("Another node handed it over: taking it up again is yours.");
@@ -537,7 +537,7 @@ describe("task orchestration", () => {
   test("your agent's own word on its agents' work: a proposal approved within its money or declined, each said on the trail and why not when it can't, and never counted as yours", () => {
     const { store, service } = setup();
     const chainId = service.post({ room: "workshop", text: "Plan the release." }).chainId;
-    const propose = (title: string, budgetUsd?: number) => store.createTask({ room: "workshop", assignee: "lin", title, goal: title, ...(budgetUsd !== undefined ? { budgetUsd } : {}) }, { agent: "ada", chainId });
+    const propose = (title: string, budgetUsd?: number) => store.createTask({ room: "workshop", assignee: "lin", title, goal: title, ...(budgetUsd !== undefined ? { budgetUsd } : {}) }, { words: { of: "agent", agent: "ada", chainId } });
     const trail = (task: string) => store.trail(task).entries.map((e) => e.text);
     const fits = propose("Fits", 2);
     expect(service.approveOwnOrSay(fits.id, "the release needs it").status).toBe("queued");
@@ -554,7 +554,7 @@ describe("task orchestration", () => {
     expect(trail(no.id)).toContain("Declined by your agent: the release is frozen");
     expect(() => service.declineOwn(no.id, "twice")).toThrow("That task isn't a proposal waiting for a yes.");
     // One of its own (from your backlog) is withdrawn, never said to be declined, as the backlog says it.
-    const own = service.proposeTask({ room: "workshop", assignee: "ada", title: "Its own", goal: "Its own step.", budgetUsd: 1 });
+    const own = service.proposeTask({ room: "workshop", assignee: "ada", title: "Its own", goal: "Its own step.", budgetUsd: 1 }, { words: { of: "primary", after: null } });
     expect(service.declineOwn(own.id, "another step comes first").error).toBe("Withdrawn by your agent: another step comes first.");
     // None of it is you stepping in.
     for (const task of [fits, no, own]) expect(store.task(task.id)!.interventions).toBeUndefined();
@@ -563,7 +563,7 @@ describe("task orchestration", () => {
   test("your agent never gives again what you stopped or declined, nor work of an agent or a conversation you paused; and what it gives again keeps its gates", () => {
     const { store, service } = setup();
     const ended = (title: string, error: string | null, over: { gates?: string[]; room?: string } = {}) => {
-      const task = store.createTask({ room: over.room ?? "workshop", assignee: "ada", title, goal: title, gates: over.gates ?? ["bun test"], budgetUsd: 1 });
+      const task = store.createTask({ room: over.room ?? "workshop", assignee: "ada", title, goal: title, gates: over.gates ?? ["bun test"], budgetUsd: 1 }, { words: { of: "you", after: null } });
       store.finish(task.id, error === null ? "failed" : "stopped", error ?? "Its gates failed.");
       return task.id;
     };
@@ -591,7 +591,7 @@ describe("task orchestration", () => {
     store.saveRoom({ id: "workshop", name: "Workshop", members: ["ada", "lin"], turnBudget: 8 });
     const service = new TeamService({ store, respond: async () => "", executeTask: async () => ({ verified: true, output: "Verified" }) });
     fixtures.push({ store, service });
-    const give = (goal: string, assignee = "ada") => service.giveOwn({ room: "workshop", assignee, title: "Drop the old tables", goal, budgetUsd: 1 });
+    const give = (goal: string, assignee = "ada") => service.giveOwn({ room: "workshop", assignee, title: "Drop the old tables", goal, budgetUsd: 1 }, { words: { of: "primary", after: null } });
     for (const [error, said] of [["Stopped by you.", "You stopped"], ["Paused by you.", "You paused"], ["Declined by you.", "You declined"]] as const) {
       const goal = `Drop the old tables (${error})`;
       const ended = give(goal);
@@ -653,7 +653,7 @@ describe("task orchestration", () => {
       },
       executeTask: async (_agent, task) => { ran.push(task.title); return { verified: true, output: "Verified" }; },
     });
-    const given = service.giveOwn({ room: "workshop", assignee: "ada", title: "Drop the old tables", goal: "Drop the old tables from the production database.", budgetUsd: 1 });
+    const given = service.giveOwn({ room: "workshop", assignee: "ada", title: "Drop the old tables", goal: "Drop the old tables from the production database.", budgetUsd: 1 }, { words: { of: "primary", after: null } });
     service.control({ action: "stop", task: given.id });
     expect(store.task(given.id)).toMatchObject({ status: "stopped", error: "Stopped by you." });
     // Ada proposes the same goal to Lin: it waits for you.
@@ -673,7 +673,7 @@ describe("task orchestration", () => {
   test("its own resume takes up no goal you stopped in the last day through an earlier task of it: said why, and nothing is committed", () => {
     const { store, service } = setup();
     const goal = "Drop the old tables from the production database.";
-    const failed = service.giveOwn({ room: "workshop", assignee: "ada", title: "Drop the old tables", goal, budgetUsd: 2 });
+    const failed = service.giveOwn({ room: "workshop", assignee: "ada", title: "Drop the old tables", goal, budgetUsd: 2 }, { words: { of: "primary", after: null } });
     store.finish(failed.id, "failed", "Its gates failed: 3 tables are still read by the billing job.");
     // Given again, the same goal by default; you stop that one.
     const again = service.againOwn(failed.id, { why: "the billing job is moved off them now" });
@@ -687,7 +687,7 @@ describe("task orchestration", () => {
   // The review of 27 November, N8 (A5, A5b, A10, A12): each refusal of its own tools, tested.
   test("your agent takes up again no work of an agent or a conversation you paused, stops no proposal, and gives again nothing still under way", () => {
     const { store, service } = setup();
-    const give = (title: string) => service.createTask({ room: "workshop", assignee: "ada", title, goal: title, gates: ["bun test"], budgetUsd: 1 });
+    const give = (title: string) => service.createTask({ room: "workshop", assignee: "ada", title, goal: title, gates: ["bun test"], budgetUsd: 1 }, { words: { of: "you", after: null } });
     const failed = give("Its agent paused");
     store.finish(failed.id, "failed", "Its gates failed.");
     store.enable("ada", false);
@@ -700,7 +700,7 @@ describe("task orchestration", () => {
     // Neither paused, it is its to take up again.
     expect(service.resumeOwn(failed.id, "try again")).toMatchObject({ status: "queued", error: null });
     // A proposal is approved or declined: never stopped.
-    const proposed = service.proposeTask({ room: "workshop", assignee: "ada", title: "Proposed", goal: "Proposed.", budgetUsd: 1 });
+    const proposed = service.proposeTask({ room: "workshop", assignee: "ada", title: "Proposed", goal: "Proposed.", budgetUsd: 1 }, { words: { of: "primary", after: null } });
     expect(() => service.stopOwn(proposed.id, "not now")).toThrow("A proposal is declined, not stopped: approve it or decline it.");
     expect(store.task(proposed.id)!.status).toBe("proposed");
     // What hasn't ended, waiting, running or proposed, is steered or stopped first: never given again.
@@ -713,7 +713,7 @@ describe("task orchestration", () => {
     expect(store.tasks().length).toBe(before);
     // A step of an outcome is its outcome's to give again, within the outcome's budget (the re-review's R45).
     const outcome = store.createOutcome({ title: "Units", goal: "Parse SI units everywhere.", agents: ["ada"], budgetUsd: 10 });
-    const step = store.createTask({ room: outcome.room, assignee: "ada", title: "A step", goal: "Do it.", budgetUsd: 1, outcome: outcome.id }, { givenBy: "primary" });
+    const step = store.createTask({ room: outcome.room, assignee: "ada", title: "A step", goal: "Do it.", budgetUsd: 1, outcome: outcome.id }, { words: { of: "primary", after: null } });
     store.finish(step.id, "failed", "Its gates failed.");
     expect(() => service.againOwn(step.id, { why: "try again" })).toThrow("It is a step of an outcome, which gives its work again within its own budget.");
   });
@@ -731,7 +731,7 @@ describe("task orchestration", () => {
   test("your agent stops its agents' work and takes it up again: within its money, never what you stopped or paused, nor what a crash cut off, nor an outcome's", async () => {
     // Its work runs until it is stopped.
     const { store, service } = setup({ executeTask: (_agent, _task, context) => new Promise((resolve) => context.signal.addEventListener("abort", () => resolve({ verified: false, output: "Stopped" }))) });
-    const give = (title: string, budgetUsd?: number) => service.createTask({ room: "workshop", assignee: "ada", title, goal: title, ...(budgetUsd !== undefined ? { budgetUsd } : {}) });
+    const give = (title: string, budgetUsd?: number) => service.createTask({ room: "workshop", assignee: "ada", title, goal: title, ...(budgetUsd !== undefined ? { budgetUsd } : {}) }, { words: { of: "you", after: null } });
     const trail = (task: string) => store.trail(task).entries.map((e) => e.text);
     service.start();
     const running = give("Running", 2);
@@ -762,7 +762,7 @@ describe("task orchestration", () => {
     }
     // Its outcome gives its own work again, within the outcome's budget.
     const outcome = store.createOutcome({ title: "Units", goal: "Parse SI units everywhere.", agents: ["ada"], budgetUsd: 10 });
-    const step = store.createTask({ room: outcome.room, assignee: "ada", title: "A step", goal: "Do it.", budgetUsd: 1, outcome: outcome.id }, { givenBy: "primary" });
+    const step = store.createTask({ room: outcome.room, assignee: "ada", title: "A step", goal: "Do it.", budgetUsd: 1, outcome: outcome.id }, { words: { of: "primary", after: null } });
     store.finish(step.id, "failed", "Its gates failed.");
     expect(() => service.resumeOwn(step.id, "why not")).toThrow("It is a step of an outcome, which gives its work again within its own budget.");
     // Past its day it is yours too.
@@ -771,7 +771,7 @@ describe("task orchestration", () => {
   });
   test("your agent leaves be work a planned restart cut off: it is taken up again by itself once its VM command has surely ended, and cut off a second time it is yours", () => {
     const { store, service } = setup();
-    const give = (title: string) => service.createTask({ room: "workshop", assignee: "ada", title, goal: title, budgetUsd: 1 });
+    const give = (title: string) => service.createTask({ room: "workshop", assignee: "ada", title, goal: title, budgetUsd: 1 }, { words: { of: "you", after: null } });
     const cut = give("Cut off");
     expect(store.claim(cut.id)).toBe(true);
     store.interruptForRestart(cut.id, Date.now() + 60_000, 5);
@@ -787,7 +787,7 @@ describe("task orchestration", () => {
   });
   test("your agent gives work again, from a step of it when it names one: on its own word and within its money, the new task said to be given again after the old", () => {
     const { store, service } = setup();
-    const old = service.createTask({ room: "workshop", assignee: "ada", title: "Parse units", goal: "Parse SI units.", gates: ["bun test"], budgetUsd: 5 });
+    const old = service.createTask({ room: "workshop", assignee: "ada", title: "Parse units", goal: "Parse SI units.", gates: ["bun test"], budgetUsd: 5 }, { words: { of: "you", after: null } });
     store.finish(old.id, "failed", "Its gates failed.");
     const again = service.againOwn(old.id, { why: "its reviewer found the gap" });
     // Its words or the old ones, and its money: $3 at most though the old had more.
@@ -803,7 +803,7 @@ describe("task orchestration", () => {
   });
   test("tasks you give run at once: only an agent's waits for you", async () => {
     const { store, service } = setup();
-    const given = service.createTask({ room: "workshop", assignee: "ada", title: "Yours", goal: "Yours" });
+    const given = service.createTask({ room: "workshop", assignee: "ada", title: "Yours", goal: "Yours" }, { words: { of: "you", after: null } });
     expect(given.status).toBe("queued");
     expect(given.proposedBy).toBeUndefined();
     service.start(); await service.settled();
@@ -812,8 +812,8 @@ describe("task orchestration", () => {
   test("an unverified result fails and never releases its dependents", async () => {
     const calls: string[] = [];
     const { store, service } = setup({ executeTask: async (_agent, task) => { calls.push(task.id); return { verified: false, output: "I think it works" }; } });
-    const a = service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" });
-    const b = service.createTask({ room: "workshop", assignee: "lin", title: "Next", goal: "Next", dependsOn: [a.id] });
+    const a = service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" }, { words: { of: "you", after: null } });
+    const b = service.createTask({ room: "workshop", assignee: "lin", title: "Next", goal: "Next", dependsOn: [a.id] }, { words: { of: "you", after: null } });
     service.start(); await service.settled();
     expect(calls).toEqual([a.id]); expect(store.task(a.id)?.status).toBe("failed"); expect(store.task(b.id)?.status).toBe("queued");
   });
@@ -843,8 +843,8 @@ describe("work a planned restart cuts off", () => {
   test("waits out its VM command's deadline, holding the agent's other work, then is taken up again by itself, once", async () => {
     const { clock, store, runs, node } = restartable();
     const before = node();
-    const task = before.createTask({ room: "workshop", assignee: "ada", title: "Long job", goal: "Long job" });
-    const next = before.createTask({ room: "workshop", assignee: "ada", title: "Next", goal: "Next" });
+    const task = before.createTask({ room: "workshop", assignee: "ada", title: "Long job", goal: "Long job" }, { words: { of: "you", after: null } });
+    const next = before.createTask({ room: "workshop", assignee: "ada", title: "Next", goal: "Next" }, { words: { of: "you", after: null } });
     before.start(); await until(() => store.task(task.id)?.status === "running");
     await before.stop();
     expect(store.task(task.id)?.status).toBe("interrupted");
@@ -876,7 +876,7 @@ describe("work a planned restart cuts off", () => {
       for (const action of ["pause", "stop"] as const) {
         const { clock, store, runs, node } = restartable();
         const before = node();
-        const task = before.createTask({ room: "workshop", assignee: "ada", title: "Long job", goal: "Long job" });
+        const task = before.createTask({ room: "workshop", assignee: "ada", title: "Long job", goal: "Long job" }, { words: { of: "you", after: null } });
         before.start(); await until(() => store.task(task.id)?.status === "running");
         await before.stop();
         const after = node(); after.start();
@@ -927,7 +927,7 @@ describe("work a planned restart cuts off", () => {
   test("a crash leaves no such mark: what it cut off waits for you, its room held", async () => {
     const { clock, store, runs, node } = restartable();
     const before = node();
-    const task = before.createTask({ room: "workshop", assignee: "ada", title: "Long job", goal: "Long job" });
+    const task = before.createTask({ room: "workshop", assignee: "ada", title: "Long job", goal: "Long job" }, { words: { of: "you", after: null } });
     before.start(); await until(() => store.task(task.id)?.status === "running");
     // (No stop(): the process died. The next start finds the job still marked running.)
     clock.now += 60 * MINUTE;
@@ -952,7 +952,7 @@ describe("stopping, interruption and resource bounds", () => {
       ].map((write) => { try { write(); return false; } catch (error) { return (error as Error).message === "This agent's work has stopped."; } });
       return outcome;
     } });
-    const task = service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" });
+    const task = service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" }, { words: { of: "you", after: null } });
     service.start(); await until(() => store.task(task.id)?.status === "running");
     await service.stop();
     expect(store.task(task.id)?.status).toBe("interrupted");
@@ -989,8 +989,8 @@ describe("stopping, interruption and resource bounds", () => {
   test("a callback ignoring timeout keeps its VM lock until it ends and cannot publish late results", async () => {
     const finish = deferred<{ verified: boolean; output: string }>(); let calls = 0;
     const { store, service } = setup({ timeoutMs: 10, executeTask: async () => { calls++; return finish.promise; } });
-    const a = service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" });
-    const b = service.createTask({ room: "workshop", assignee: "ada", title: "Next", goal: "Next" });
+    const a = service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" }, { words: { of: "you", after: null } });
+    const b = service.createTask({ room: "workshop", assignee: "ada", title: "Next", goal: "Next" }, { words: { of: "you", after: null } });
     service.start(); await until(() => store.task(a.id)?.status === "interrupted");
     expect(calls).toBe(1); expect(store.task(b.id)?.status).toBe("queued");
     expect(() => service.control({ task: a.id, action: "resume" })).toThrow(/still stopping/);
@@ -999,14 +999,14 @@ describe("stopping, interruption and resource bounds", () => {
   });
   test("a task may be given a longer limit than a reply: work in a repository takes longer than an answer", async () => {
     const { store, service } = setup({ timeoutMs: 10, taskTimeoutMs: 5_000, executeTask: async () => { await Bun.sleep(60); return { verified: true, output: "Checked" }; } });
-    const task = service.createTask({ room: "workshop", assignee: "ada", title: "Long", goal: "Long" });
+    const task = service.createTask({ room: "workshop", assignee: "ada", title: "Long", goal: "Long" }, { words: { of: "you", after: null } });
     service.start(); await until(() => !["queued", "running"].includes(store.task(task.id)?.status ?? ""));
     // (At the reply's limit of 10 ms it would have been interrupted, and its room held.)
     expect(store.task(task.id)).toMatchObject({ status: "done", verified: true });
   });
   test("a task with no limit of time is never stopped by the clock: an agent's, which its audit watches instead", async () => {
     const { store, service } = setup({ timeoutMs: 10, taskTimeoutMs: null, executeTask: async () => { await Bun.sleep(60); return { verified: true, output: "Checked" }; } });
-    const task = service.createTask({ room: "workshop", assignee: "ada", title: "Long", goal: "Long" });
+    const task = service.createTask({ room: "workshop", assignee: "ada", title: "Long", goal: "Long" }, { words: { of: "you", after: null } });
     service.start(); await until(() => !["queued", "running"].includes(store.task(task.id)?.status ?? ""));
     expect(store.task(task.id)).toMatchObject({ status: "done", verified: true });
     expect(store.room("workshop")?.paused).toBe(false);
@@ -1014,8 +1014,8 @@ describe("stopping, interruption and resource bounds", () => {
   test("restart resumes untouched queues but does not replay interrupted side effects", async () => {
     let calls = 0;
     const { store, service } = setup({ executeTask: async () => { calls++; return { verified: true, output: "Checked" }; } });
-    const active = store.createTask({ room: "workshop", assignee: "ada", title: "Interrupted", goal: "Interrupted" });
-    const queued = store.createTask({ room: "workshop", assignee: "lin", title: "Queued", goal: "Queued" });
+    const active = store.createTask({ room: "workshop", assignee: "ada", title: "Interrupted", goal: "Interrupted" }, { words: { of: "you", after: null } });
+    const queued = store.createTask({ room: "workshop", assignee: "lin", title: "Queued", goal: "Queued" }, { words: { of: "you", after: null } });
     store.claim(active.id);
     service.start(); await service.settled();
     expect(calls).toBe(0); expect(store.task(active.id)?.status).toBe("interrupted"); expect(store.task(queued.id)?.status).toBe("queued");
@@ -1034,7 +1034,7 @@ describe("removing an agent", () => {
       return new Promise<string>((resolve) => context.signal.addEventListener("abort", () => resolve("late words"), { once: true }));
     } });
     service.post({ room: "workshop", text: "@ada @lin: work." }); service.start(); await until(() => calls === 1);
-    const next = service.createTask({ room: "workshop", assignee: "ada", title: "Next", goal: "Next" });
+    const next = service.createTask({ room: "workshop", assignee: "ada", title: "Next", goal: "Next" }, { words: { of: "you", after: null } });
     const removed = await service.remove("ada");
     expect(removed).toMatchObject({ id: "ada", enabled: false });
     expect(removed.removedAt).toBeGreaterThan(0);
@@ -1054,8 +1054,8 @@ describe("removing an agent", () => {
   test("work that will not stop keeps the worker: paused, and still here to remove once it has ended", async () => {
     const finish = deferred<{ verified: boolean; output: string }>(); let calls = 0;
     const { store, service } = setup({ executeTask: async () => { calls++; return finish.promise; } });
-    const first = service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" });
-    const waiting = service.createTask({ room: "workshop", assignee: "ada", title: "Waiting", goal: "Waiting" });
+    const first = service.createTask({ room: "workshop", assignee: "ada", title: "First", goal: "First" }, { words: { of: "you", after: null } });
+    const waiting = service.createTask({ room: "workshop", assignee: "ada", title: "Waiting", goal: "Waiting" }, { words: { of: "you", after: null } });
     service.start(); await until(() => calls === 1);
     await expect(service.remove("ada", { waitMs: 20 })).rejects.toThrow(/still stopping/);
     expect(store.agent("ada")).toMatchObject({ enabled: false });
@@ -1151,7 +1151,7 @@ describe("a steer of a running task", () => {
         return { verified: true, output: "Verified" };
       },
     });
-    const task = service.createTask({ room: "workshop", assignee: "ada", title: "Schema", goal: "Write the parser" });
+    const task = service.createTask({ room: "workshop", assignee: "ada", title: "Schema", goal: "Write the parser" }, { words: { of: "you", after: null } });
     service.start();
     await started.promise;
     expect(service.steer({ task: task.id, text: "Use the new schema." }, "owner")).toMatchObject({ task: { id: task.id, steers: [{ by: "owner", text: "Use the new schema." }] }, steer: { by: "owner", text: "Use the new schema." } });
@@ -1179,7 +1179,7 @@ describe("a steer of a running task", () => {
     });
     store.saveAgent({ id: "gem", name: "Gem", harness: "antigravity", repository: "https://github.com/example/app" });
     service.saveRoom({ id: "workshop", name: "Workshop", members: ["ada", "lin", "gem"] });
-    const task = service.createTask({ room: "workshop", assignee: "gem", title: "Fix the sum", goal: "Fix the sum in calc.py." });
+    const task = service.createTask({ room: "workshop", assignee: "gem", title: "Fix the sum", goal: "Fix the sum in calc.py." }, { words: { of: "you", after: null } });
     service.start();
     await started.promise;
     expect(service.steer({ task: task.id, text: "Run its tests first." }, "primary").steer).toMatchObject({ by: "primary", text: "Run its tests first." });
@@ -1192,7 +1192,7 @@ describe("a steer of a running task", () => {
   test("an agent at no task is said to be, by its name; a task that has ended is refused in the store's words", async () => {
     const { service } = setup();
     expect(() => service.steer({ agent: "lin", text: "Use the new schema." }, "owner")).toThrow("Lin isn't at work on a task now: say it in its conversation, or give it a task.");
-    const task = service.createTask({ room: "workshop", assignee: "ada", title: "Schema", goal: "Write the parser" });
+    const task = service.createTask({ room: "workshop", assignee: "ada", title: "Schema", goal: "Write the parser" }, { words: { of: "you", after: null } });
     service.start();
     await service.settled();
     expect(() => service.steer({ task: task.id, text: "Use the new schema." }, "owner")).toThrow("It has ended: give it again from a step instead.");
@@ -1209,8 +1209,8 @@ describe("work whose plan is spent (I15 step 8)", () => {
           ? { verified: false, output: "Wrote half the parser.", error: "gave-up", rest: { until: reset, why: "Codex's allowance is spent; it resets soon" } }
           : { verified: true, output: "Verified" },
     });
-    const spent = service.createTask({ room: "workshop", assignee: "ada", title: "Spent", goal: "Write the parser" });
-    const other = service.createTask({ room: "workshop", assignee: "ada", title: "Other", goal: "Write the reader" });
+    const spent = service.createTask({ room: "workshop", assignee: "ada", title: "Spent", goal: "Write the parser" }, { words: { of: "you", after: null } });
+    const other = service.createTask({ room: "workshop", assignee: "ada", title: "Other", goal: "Write the reader" }, { words: { of: "you", after: null } });
     service.start();
     await service.settled();
     expect(store.task(spent.id)).toMatchObject({ status: "interrupted", output: "Wrote half the parser." });
@@ -1235,7 +1235,7 @@ describe("the account a task's work began on (I15 step 9)", () => {
       },
       tickMs: 10,
     });
-    const task = service.createTask({ room: "workshop", assignee: "ada", title: "Parser", goal: "Write the parser" });
+    const task = service.createTask({ room: "workshop", assignee: "ada", title: "Parser", goal: "Write the parser" }, { words: { of: "you", after: null } });
     service.start();
     await service.settled();
     expect(store.task(task.id)!.status).toBe("interrupted");

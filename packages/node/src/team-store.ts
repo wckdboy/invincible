@@ -10,7 +10,7 @@ import {
   type Agent, type TeamRoom, type TeamMessage, type TeamTask, type TeamDelivery, type TeamSnapshot, type TeamRoomView, type TeamWorkStatus, type TeamOverview,
   mergingOf, TeamMergeInput, TeamOutcomeInput, TeamOwnDailyInput, type TeamOutcomeStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamCheckpoint, type TeamSteer, heldModels, SENSITIVE_WORK,
 } from "../../core/src/team.ts";
-import { APP_GIVER } from "../../core/src/apps-words.ts";
+import { appGiver } from "../../core/src/apps.ts";
 import { type InterventionKind, type NorthStar, northStar } from "../../core/src/interventions.ts";
 import { TaskAccount } from "../../core/src/seats.ts";
 
@@ -75,6 +75,26 @@ interface JobRow { id: string; kind: "delivery" | "task"; room: string; agent: s
 interface AnswerRow { id: string; room: string; chain_id: string; trigger: string; asker: string; status: TeamWorkStatus; error: string | null; reply: string | null; created_at: number; updated_at: number }
 export interface TeamJob { id: string; kind: "delivery" | "task"; room: string; agent: string; chainId: string; status: TeamWorkStatus; createdAt: number }
 export interface TeamSelection { room?: string; agent?: string; task?: string }
+/**
+ * Whose words a task is made of. Every maker says (TeamStore.createTask takes none without it, and test/task-makers.test.ts
+ * lists them all), because it decides whether the task is a connected app's (TeamTask.app): its fence, its keys, its VM and
+ * whose yes it waits for hang on that mark. `after`: the task this one gives again, fixes or goes on from, whose app it
+ * keeps; null: none, said. An agent's are its conversation's, whoever's words began it.
+ */
+export type TaskWords =
+  | { of: "you" | "primary"; after: string | null }
+  | { of: "node"; node: string; after: null }
+  | { of: "agent"; agent: string; chainId: string }
+  | { of: "app"; app: Pick<TeamTaskApp, "id" | "name"> };
+/**
+ * How a task is made, beside its input: whose words, and the pull request it fixes. `propose`: it waits for a yes (an
+ * agent's and an app's always do). `own`: the primary gives it on its own word (TeamService.giveOwn), so its budget is kept
+ * as what it committed (team_own). `said`: you gave it by name (TEAM_OWNER), as the agents' routes do.
+ */
+export interface TaskBy { words: TaskWords; fix?: TeamTaskFix; propose?: boolean; own?: boolean; said?: boolean }
+/** Who gave it, as its record says: your agent, another node, an app; you, only where the route says so. */
+const giverOf = ({ words, said }: TaskBy): string | undefined =>
+  words.of === "primary" ? TEAM_PRIMARY : words.of === "node" ? words.node : words.of === "app" ? appGiver(words.app.id) : words.of === "you" && said ? TEAM_OWNER : undefined;
 /** Who asked the primary to answer in a room: you, from the device you wrote on (as it stands when it answers), or an agent,
  * whose words give it no hands. */
 export type TeamAsker = { kind: "admin" } | { kind: "client"; device: string } | { kind: "agent"; agent: string };
@@ -775,28 +795,49 @@ export class TeamStore {
     this.db.query("INSERT INTO team_jobs(id,kind,room,agent,chain_id,status,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)").run(key, kind, room, agent, chain, status, JSON.stringify(data), at, at);
     return key;
   }
-  /** `own`: the primary gives it on its own word (TeamService.giveOwn), so its budget is kept as what it committed (team_own). */
-  createTask(raw: TeamTaskInput, by: { agent?: string; chainId?: string; givenBy?: string; fix?: TeamTaskFix; propose?: boolean; own?: boolean; app?: TeamTaskApp } = {}): TeamTask {
+  /**
+   * The connected app whose words a task is made of (TeamTask.app), or none: its own ask; what gives its work again, fixes
+   * it or goes on from it (`after`, a step of it, what comes after it); and what follows in a conversation its words began.
+   * Whoever makes the task, the app follows it. Approved, as its work was, or by your giving it; a proposal never yet.
+   */
+  private appOf(words: TaskWords, input: TeamTaskInput, proposed: boolean): TeamTaskApp | undefined {
+    if (words.of === "app") return { id: words.app.id, name: words.app.name };
+    const after = words.of === "agent" || words.after === null ? null : this.task(words.after);
+    if (words.of !== "agent" && words.after !== null && !after) throw new TeamError(404, "No such team task to give again.");
+    const app =
+      after?.app ??
+      (words.of === "agent" ? this.appOfChain(words.chainId) : null) ??
+      (input.from ? this.task(input.from.task)?.app : undefined) ??
+      (input.dependsOn ?? []).map((before) => this.task(before)?.app).find(Boolean);
+    if (!app) return undefined;
+    const approved = proposed ? undefined : words.of === "you" ? this.now() : app.approved;
+    return { id: app.id, name: app.name, ...(approved !== undefined ? { approved } : {}) };
+  }
+  /** The one door a task is made by (TaskWords). */
+  createTask(raw: TeamTaskInput, by: TaskBy): TeamTask {
     const input = teamInput(TeamTaskInput, raw);
     teamText([input.title, input.goal, ...(input.gates ?? [])].join("\n"));
+    const { words } = by;
+    const agent = words.of === "agent" ? words.agent : null;
+    const givenBy = giverOf(by);
+    const propose = agent !== null || words.of === "app" || by.propose === true;
     return this.db.transaction(() => {
       const room = this.requireRoom(input.room);
       if (this.closed(room)) throw new TeamError(410, CLOSED);
       this.roomMember(room, input.assignee);
-      if (by.agent) this.roomMember(room, by.agent);
-      if (by.agent && !by.chainId) throw new TeamError(403, "A delegated task must belong to the current conversation.");
+      if (agent) this.roomMember(room, agent);
       for (const dependency of input.dependsOn ?? []) {
         const task = this.task(dependency);
         if (!task || task.room !== room.id) throw new TeamError(400, "Every dependency must already exist in this room.");
       }
       if (this.pending() >= TEAM_LIMITS.pending) throw new TeamError(429, "The team queue is full. Let some work finish first.");
       // The primary's own giving is within its allowance for the day; yours is not counted, nor an outcome's (its own allowance and budget: outcomes.ts).
-      if (by.givenBy === TEAM_PRIMARY && !input.outcome && !by.propose && this.db.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM team_jobs WHERE kind = 'task' AND json_extract(data, '$.givenBy') = ? AND json_extract(data, '$.outcome') IS NULL AND created_at > ?").get(TEAM_PRIMARY, this.now() - 86_400_000)!.n >= TEAM_LIMITS.givesPerDay) {
+      if (words.of === "primary" && !input.outcome && !propose && this.db.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM team_jobs WHERE kind = 'task' AND json_extract(data, '$.givenBy') = ? AND json_extract(data, '$.outcome') IS NULL AND created_at > ?").get(TEAM_PRIMARY, this.now() - 86_400_000)!.n >= TEAM_LIMITS.givesPerDay) {
         throw new TeamError(429, `Your agent has given agents ${TEAM_LIMITS.givesPerDay} tasks in the last day, which is its allowance. More can be given on the Agents page.`);
       }
       // Sensitive mode (heldModels): the models you named for it; work an agent in sensitive mode gives is held to its
       // models, whoever does it; and one in it is given none held to others.
-      const models = input.models ?? (by.agent ? heldModels(this.requireAgent(by.agent)) ?? undefined : undefined);
+      const models = input.models ?? (agent ? heldModels(this.requireAgent(agent)) ?? undefined : undefined);
       const assignee = this.requireAgent(input.assignee);
       try {
         heldModels(assignee, { models });
@@ -814,15 +855,12 @@ export class TeamStore {
         if (!point) throw new TeamError(400, `Task ${source.id} has no step ${input.from.step} kept to start from.`);
         from = { task: source.id, step: point.step, commit: point.commit, command: point.command };
       }
-      const chain = by.chainId ?? this.chain(room);
-      // A connected app's words: its own ask, or what follows from one (the conversation it was proposed in, the task it
-      // is started from, one it comes after). Whoever asks, the app follows it.
-      const asking = by.givenBy?.startsWith(APP_GIVER) ? { id: by.givenBy.slice(APP_GIVER.length), name: by.app?.name ?? "an app" } : by.app;
-      const app = asking ?? this.appOfChain(chain) ?? (input.from ? this.task(input.from.task)?.app : undefined) ?? (input.dependsOn ?? []).map((before) => this.task(before)?.app).find(Boolean);
+      const chain = words.of === "agent" ? words.chainId : this.chain(room);
+      const app = this.appOf(words, input, propose);
       // An agent's task is proposed to you: it is written down where it was asked for, and waits for your approval. So
       // is the work the primary offers an idle agent from your backlog (backlog.ts): a proposal isn't a give.
-      const proposed = by.agent ? { proposedBy: by.agent } : by.propose ? { proposedBy: by.givenBy ?? TEAM_PRIMARY } : {};
-      const key = this.insertJob("task", room.id, input.assignee, chain, { title: input.title, goal: input.goal, dependsOn: input.dependsOn ?? [], gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}), verified: false, progress: "", output: "", ...(by.givenBy ? { givenBy: by.givenBy } : {}), ...(input.outcome ? { outcome: input.outcome } : {}), ...(models ? { models: [...models] } : {}), ...(from ? { from } : {}), ...(by.fix ? { fix: by.fix } : {}), ...(app ? { app } : {}), ...proposed }, by.agent || by.propose ? "proposed" : "queued");
+      const proposed = propose ? { proposedBy: agent ?? givenBy ?? TEAM_PRIMARY } : {};
+      const key = this.insertJob("task", room.id, input.assignee, chain, { title: input.title, goal: input.goal, dependsOn: input.dependsOn ?? [], gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}), verified: false, progress: "", output: "", ...(givenBy ? { givenBy } : {}), ...(input.outcome ? { outcome: input.outcome } : {}), ...(models ? { models: [...models] } : {}), ...(from ? { from } : {}), ...(by.fix ? { fix: by.fix } : {}), ...(app ? { app } : {}), ...proposed }, propose ? "proposed" : "queued");
       if (by.own) this.db.query("INSERT INTO team_own(task,usd,at) VALUES(?,?,?)").run(key, input.budgetUsd ?? 0, this.now());
       return this.task(key)!;
     })();

@@ -116,9 +116,9 @@ test("as the node comes back, what runs of handed tasks cut off left on an agent
   // sent, every other task listed there has been swept or passed over.
   const team = new TeamStore(join(home.dir, "team.db"));
   team.saveRoom({ id: "noa-work", name: "Noa's work", members: ["noa"] });
-  const ended = team.createTask({ room: "noa-work", assignee: "noa", title: "Handed over", goal: "Handed over" }, { givenBy: handedBy(`n_${"B".repeat(43)}`) }).id;
+  const ended = team.createTask({ room: "noa-work", assignee: "noa", title: "Handed over", goal: "Handed over" }, { words: { of: "node", node: handedBy(`n_${"B".repeat(43)}`), after: null } }).id;
   team.finish(ended, "failed", "Its time ran out.");
-  const open = team.createTask({ room: "noa-work", assignee: "noa", title: "Yours", goal: "Yours" }, { propose: true }).id;
+  const open = team.createTask({ room: "noa-work", assignee: "noa", title: "Yours", goal: "Yours" }, { words: { of: "primary", after: null }, propose: true }).id;
   team.close();
   const unknown = `task-${"z".repeat(13)}`;
 

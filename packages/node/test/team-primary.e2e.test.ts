@@ -522,8 +522,8 @@ test("it decides its agents' proposals within its money, takes their work up aga
   const team = new TeamStore(join(home.dir, "team.db"));
   let small: string, big: string;
   try {
-    small = team.createTask({ room, assignee: "ada", title: "Check migrations", goal: "Run every migration.", budgetUsd: 2 }, { agent: "ada", chainId: message.chainId }).id;
-    big = team.createTask({ room, assignee: "ada", title: "Rewrite the migrator", goal: "Rewrite it.", budgetUsd: 5 }, { agent: "ada", chainId: message.chainId }).id;
+    small = team.createTask({ room, assignee: "ada", title: "Check migrations", goal: "Run every migration.", budgetUsd: 2 }, { words: { of: "agent", agent: "ada", chainId: message.chainId } }).id;
+    big = team.createTask({ room, assignee: "ada", title: "Rewrite the migrator", goal: "Rewrite it.", budgetUsd: 5 }, { words: { of: "agent", agent: "ada", chainId: message.chainId } }).id;
   } finally {
     team.close();
   }
@@ -584,10 +584,10 @@ test("it ships its agents' proven work itself where its rule allows: filed as th
   try {
     team.saveAgent({ id: "noa", name: "Noa", repository: "https://github.com/amiriteorg/shipyard" });
     const room = team.direct("noa").id;
-    const work = team.createTask({ room, assignee: "noa", title: "Parse SI units", goal: "Parse them." });
+    const work = team.createTask({ room, assignee: "noa", title: "Parse SI units", goal: "Parse them." }, { words: { of: "you", after: null } });
     team.finish(work.id, "done", null, { verified: true, output: "Units parse, kilo to giga.\n\nReview: PASS", changes: { artifact, files: 1, base: BASE } });
     proven = work.id;
-    const half = team.createTask({ room, assignee: "noa", title: "Half done", goal: "Do it." });
+    const half = team.createTask({ room, assignee: "noa", title: "Half done", goal: "Do it." }, { words: { of: "you", after: null } });
     team.finish(half.id, "failed", "Its gates failed.");
     unproven = half.id;
   } finally {
@@ -633,7 +633,7 @@ test("it merges its agents' proven work itself where it may: once GitHub says it
     const team = new TeamStore(join(home.dir, "team.db"));
     try {
       team.saveAgent({ id: "noa", name: "Noa", repository: "https://github.com/amiriteorg/shipyard" });
-      const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title, goal: `${title}, as SI.` });
+      const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title, goal: `${title}, as SI.` }, { words: { of: "you", after: null } });
       team.finish(work.id, "done", null, { verified: true, output: `${title}: done.\n\nReview: PASS`, changes: { artifact, files: 1, base: BASE } });
       return work.id;
     } finally {

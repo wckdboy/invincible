@@ -469,7 +469,7 @@ describe("the gate, end to end", () => {
     let id: string;
     try {
       team.saveAgent({ id: "noa", name: "Noa", repository: "https://github.com/amiriteorg/shipyard" });
-      const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title: "Parse SI units", goal: "Parse them." });
+      const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title: "Parse SI units", goal: "Parse them." }, { words: { of: "you", after: null } });
       team.finish(work.id, "done", null, { verified: true, output: "Units parse, kilo to giga.\n\nReview: PASS", changes: { artifact, files: 3, base: BASE } });
       id = work.id;
     } finally {
@@ -503,7 +503,7 @@ describe("the gate, end to end", () => {
     const team = new TeamStore(join(home.dir, "team.db"));
     try {
       team.saveAgent({ id: "noa", name: "Noa", repository: "https://github.com/amiriteorg/shipyard" });
-      const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title, goal: `${title}.` });
+      const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title, goal: `${title}.` }, { words: { of: "you", after: null } });
       team.finish(work.id, "done", null, { verified: true, output: `${title}: done.\n\nReview: PASS`, changes: { artifact: art, files: 1, base: BASE } });
       return work.id;
     } finally {
@@ -701,7 +701,7 @@ describe("the gate, end to end", () => {
       const team = new TeamStore(join(home.dir, "team.db"));
       let id: string;
       try {
-        const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title: "Parse SI prefixes", goal: "Parse them." });
+        const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title: "Parse SI prefixes", goal: "Parse them." }, { words: { of: "you", after: null } });
         team.finish(work.id, "done", null, { verified: true, output: "Prefixes parse, milli to tera.\n\nReview: PASS", changes: { artifact, files: 3, base: BASE } });
         id = work.id;
       } finally {
@@ -774,7 +774,7 @@ describe("the gate, end to end", () => {
     const fixed = await keep("fix", [{ path: "src/units.ts" }], "c".repeat(40));
     const fixing = new TeamStore(join(home.dir, "team.db"));
     try {
-      const work = fixing.createTask({ room: fixing.direct("liv").id, assignee: "liv", title: "Fix the failing checks", goal: "Make them pass." }, { fix: { connector: "github", owner: "amiriteorg", repo: "shipyard", branch: "invincible/fixing", pr: 7, head: "c".repeat(40) } });
+      const work = fixing.createTask({ room: fixing.direct("liv").id, assignee: "liv", title: "Fix the failing checks", goal: "Make them pass." }, { words: { of: "primary", after: null }, fix: { connector: "github", owner: "amiriteorg", repo: "shipyard", branch: "invincible/fixing", pr: 7, head: "c".repeat(40) } });
       fixing.finish(work.id, "done", null, { verified: true, output: "They pass.\n\nReview: PASS", changes: { artifact: fixed, files: 1, base: "c".repeat(40) } });
     } finally {
       fixing.close();
