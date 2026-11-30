@@ -85,6 +85,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { freePort } from "../../../packages/node/test/ports.ts";
+import { keepGaveUp, type PageSaid } from "./gave-up.ts";
 import { NoScreenshot, SCREENSHOT_MS, screenshot } from "./screenshot.ts";
 import { primaryActionsShown } from "./accents.ts";
 
@@ -1240,7 +1241,16 @@ try {
     }
   });
   await browser.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "service_worker" }] });
-  for (const domain of ["Page", "Runtime", "Network", "Performance"]) await browser.send(`${domain}.enable`, {}, page);
+  for (const domain of ["Page", "Runtime", "Network", "Performance", "Log"]) await browser.send(`${domain}.enable`, {}, page);
+  // What the page prints and throws, since it was last opened: kept if a wait on it gives up (gave-up.ts).
+  const pageSaid: PageSaid[] = [];
+  browser.on(({ method, params, sessionId }) => {
+    if (sessionId !== page) return;
+    const one = (kind: string, text: string) => void (pageSaid.length < 200 && pageSaid.push({ at: Date.now(), kind, text: text.slice(0, 600) }));
+    if (method === "Runtime.exceptionThrown") one("exception", params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+    else if (method === "Runtime.consoleAPICalled") one(params.type === "error" || params.type === "warning" ? params.type : "log", params.args.map((arg: { value?: unknown; description?: string }) => String(arg.value ?? arg.description ?? "")).join(" "));
+    else if (method === "Log.entryAdded") one(params.entry.level === "error" ? "error" : "log", `${params.entry.source}: ${params.entry.text}`);
+  });
   if (HOLD) await browser.send("Fetch.enable", { patterns: [{ urlPattern: `*${HOLD.path}*` }] }, page);
   await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${watchPage.toString()})()` }, page);
   const evaluate = async <T = any>(expression: string): Promise<T> => {
@@ -1329,14 +1339,25 @@ try {
     ]);
     clearTimeout(timer);
     const now = Date.now();
-    const page =
+    const seenAs =
       typeof seen === "string"
         ? `the page ${seen}`
         : `the page showed ${[seen.shell ? "the app's shell" : "no shell", seen.heading ? `its heading "${seen.heading}"` : "no heading", `${seen.placeholders} loading placeholder${seen.placeholders === 1 ? "" : "s"}`, seen.painted ? "painted" : "nothing painted", seen.drawing ? "frames drawn" : "no frame drawn in 1 s"].join(", ")}${seen.words ? `, saying "${seen.words}"` : ""}`;
     const unanswered = [...wire].filter(([, w]) => !w.done && !w.stream).map(([key, w]) => `${w.path} (${w.by}, ${((now - (askedAt.get(key) ?? now)) / 1000).toFixed(1)} s)`);
     const paused = [...starting.values()].map((at) => `a service worker not yet let run, ${((now - at) / 1000).toFixed(1)} s`);
     const said = browser.saidSince(since);
-    return [page, unanswered.length ? `unanswered: ${unanswered.join(", ")}` : "every request it made answered", ...paused, `Chrome said ${said ? `"${said}"` : "nothing"} meanwhile`, `the machine's load ${loadavg()[0]!.toFixed(0)}`].join("; ");
+    // (Kept whole, beside the words: what it is, what it printed and threw, Chrome's next seconds, its picture.)
+    const kept = await keepGaveUp({
+      dir: mkdtempSync(join(tmpdir(), "invincible-web-gave-up-")),
+      evaluate,
+      send: (method, params, session) => browser.send(method, params, session),
+      on: browser.on.bind(browser),
+      off: browser.off.bind(browser),
+      page,
+      said: pageSaid,
+      wire: [...wire.entries()],
+    }).catch((error: Error) => ({ dir: `nowhere: ${error.message}`, said: null }));
+    return [seenAs, `the page said ${kept.said ? `"${kept.said}"` : "nothing"}`, `kept in ${kept.dir}`, unanswered.length ? `unanswered: ${unanswered.join(", ")}` : "every request it made answered", ...paused, `Chrome said ${said ? `"${said}"` : "nothing"} meanwhile`, `the machine's load ${loadavg()[0]!.toFixed(0)}`].join("; ");
   };
   const usable = (hash: string) => {
     const since = browser.mark();
@@ -1346,6 +1367,7 @@ try {
     await navigate("about:blank");
     await sleep(100);
     wire.clear();
+    pageSaid.length = 0;
     await navigate(`${origin}/${hash}`);
     await usable(hash);
     const marks = await evaluate<Omit<Load, "wire">>(`({ ...window.__measure, paint: performance.getEntriesByName("first-contentful-paint")[0].startTime, nodes: document.querySelectorAll("*").length })`);
