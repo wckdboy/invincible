@@ -232,6 +232,7 @@ export class A2AServer {
         id TEXT PRIMARY KEY, grant TEXT NOT NULL, message TEXT NOT NULL, context TEXT NOT NULL, agent TEXT NOT NULL,
         team_task TEXT, rejected TEXT, created_at INTEGER NOT NULL, UNIQUE (grant, message));
       CREATE INDEX IF NOT EXISTS served_by_grant ON served (grant, created_at);
+      CREATE INDEX IF NOT EXISTS served_by_task ON served (team_task);
       CREATE TABLE IF NOT EXISTS served_push (
         id TEXT NOT NULL, task TEXT NOT NULL, grant TEXT NOT NULL, url TEXT NOT NULL, token TEXT, scheme TEXT,
         credentials TEXT, last TEXT, failures INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL DEFAULT 0, ver TEXT NOT NULL, PRIMARY KEY (task, id));`);
@@ -302,6 +303,18 @@ export class A2AServer {
       const agent = team?.agent(e.agent);
       return agent && !agent.keys && !agent.sensitive ? [{ agent, description: e.description }] : [];
     });
+  }
+
+  /** Whether an agent is one it offers now. */
+  private offers(agent: string): boolean {
+    return this.offered().some((o) => o.agent.id === agent);
+  }
+
+  /** Why a task an app asked for isn't started now, or null where it may be, or is none of theirs: its agent came to hold a
+   * key of yours, or to work on your private data, or was taken back, since it was asked. */
+  mayStart(task: string): string | null {
+    const row = this.db.query<{ agent: string }, [string]>("SELECT agent FROM served WHERE team_task = ?").get(task);
+    return !row || this.offers(row.agent) ? null : "A connected app asked for this of an agent that is no longer offered to connected apps, so it isn't started: give the work in your own words.";
   }
 
   /** Why nothing is served, as far as this node knows without looking for where it is; null where that is all that is left. */
@@ -644,7 +657,9 @@ export class A2AServer {
     return {
       ...base,
       status: status(state, task.status === "done" && !task.verified ? "Ended, not proven." : STATUS[task.status]),
-      ...(artifacts
+      // (And that only while its agent is one you may offer: what one that came to hold a key of yours, or to work on your
+      // private data, says goes to nobody.)
+      ...(artifacts && this.offers(row.agent)
         ? {
             artifacts: [
               ...(words ? [{ artifactId: "result", name: "What it said", parts: [{ text: words }] }] : []),

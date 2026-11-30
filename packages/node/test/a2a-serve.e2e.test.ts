@@ -73,7 +73,8 @@ describe("the node's A2A server", () => {
   });
 
   test("with both attached, a caller's message is a proposal to your agent, in its conversation with you, as the app that asked; canceled, it is stopped", async () => {
-    const grant: A2AGrant = { id: "g1", client: { id: "https://acme.example.test/c.json", name: "Acme" }, scopes: ["chat"], agents: ["ada"], principal: "app.g1", expiresAt: Date.now() + 3600_000 };
+    const app = `ag_${"A".repeat(22)}`;
+    const grant: A2AGrant = { id: app, client: { id: "https://acme.example.test/c.json", name: "Acme" }, scopes: ["chat"], agents: ["ada"], principal: `app.${app}`, expiresAt: Date.now() + 3600_000 };
     const authority: A2AAuthority = {
       verify: (bearer, resource) => (bearer === "tok-good-1234" && resource === "/a2a" ? { ok: true, grant } : { ok: false, why: "the token is unknown" }),
       grant: (id) => (id === grant.id ? grant : null),
@@ -86,7 +87,7 @@ describe("the node's A2A server", () => {
     const apps: A2AApps = {
       on: () => true,
       count: () => null,
-      ask: (by, { agent, ...task }) => ({ ok: true, task: store.createTask({ room: room.id, assignee: agent, ...task }, { givenBy: by.principal, propose: true }) }),
+      ask: (by, { agent, ...task }) => ({ ok: true, task: store.createTask({ room: room.id, assignee: agent, ...task }, { words: { of: "app", app: { id: by.id, name: by.client.name } } }) }),
     };
     daemon.a2aServer.attach({ authority: () => authority, apps: () => apps });
     expect(((await owner("a2aServing")).body as A2AServeStatus)).toMatchObject({ served: true, why: null, origin });
@@ -102,12 +103,12 @@ describe("the node's A2A server", () => {
     const sent = (await (await rpc("tok-good-1234", "SendMessage", { message: { messageId: "m1", role: "ROLE_USER", parts: [{ text: "Fix the ISO date import" }] } })).json()) as any;
     expect(sent.result.task.status.state).toBe("TASK_STATE_SUBMITTED");
     const team = (await owner("team")).body as TeamSnapshot;
-    const asked = team.tasks.find((t) => t.givenBy === "app.g1")!;
+    const asked = team.tasks.find((t) => t.givenBy === `app:${app}`)!;
     expect(asked).toMatchObject({ assignee: "ada", budgetUsd: 1, status: "proposed" });
     expect(team.rooms.find((r) => r.id === asked.room)).toMatchObject({ direct: true, members: ["ada"] });
     expect(asked.goal).toContain("Fix the ISO date import");
     const entries = (await owner("ledger")).body.entries as { resource: string; target: string; verdict: string }[];
-    expect(entries.find((e) => e.resource === "app")).toMatchObject({ target: "app.g1 ada", verdict: "ask" });
+    expect(entries.find((e) => e.resource === "app")).toMatchObject({ target: `app.${app} ada`, verdict: "ask" });
     expect(((await (await rpc("tok-good-1234", "CancelTask", { id: sent.result.task.id })).json()) as any).result.status.state).toBe("TASK_STATE_CANCELED");
     expect(((await owner("team")).body as TeamSnapshot).tasks.find((t) => t.id === asked.id)!.status).toBe("stopped");
     store.close();

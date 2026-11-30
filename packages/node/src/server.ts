@@ -3670,6 +3670,8 @@ export function createApp(ctx: AppContext) {
       mayResumeHanded: (task) => (ctx.handoffs ? ctx.handoffs.resumable(task) : "This node's fabric is off: a task another node handed over isn't taken up again here."),
       resumedHanded: (task) => ctx.handoffs?.resumed(task),
       appStands: (grant) => !appEnded(grant),
+      // What a connected app asked of an agent over A2A isn't started once you offer that agent no longer.
+      mayStart: (task) => ctx.a2aServer?.mayStart(task) ?? null,
       onTaskEnded: (task) => {
       if (task.outcome) outcomes.nudge();
       // A fix to a pull request that ended verified is offered to you as a push onto its branch, as its agent's (ci-back.ts).

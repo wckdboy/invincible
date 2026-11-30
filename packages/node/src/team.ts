@@ -43,6 +43,12 @@ export interface TeamServiceOptions {
    * null when it may (fabric/handoff.ts resumable). Absent: it may.
    */
   mayResumeHanded?(task: TeamTask): string | null;
+  /**
+   * Why a task may not be started now, though it had its yes, or null when it may: asked as its turn comes, so it ends
+   * there, saying so (a2a/serve.ts mayStart: what an app asked of an agent you offer no longer). One nothing can say of
+   * isn't started, and waits. Absent: any may.
+   */
+  mayStart?(task: string): string | null;
   /** A task another node handed over, taken up again by its id: the hand-offs follow it from now (handoff.ts resumed). */
   resumedHanded?(task: TeamTask): void;
   /** Whether a connected app's access still stands (its grant): nothing of its is started once it has ended. Absent: it does. */
@@ -741,7 +747,7 @@ export class TeamService {
     const waiting = this.store.restartWaits();
     for (const job of this.store.queued()) {
       if (this.active.size >= this.concurrency) break;
-      if (this.active.has(job.agent) || waiting.has(job.agent) || !this.store.claim(job.id)) continue;
+      if (this.active.has(job.agent) || waiting.has(job.agent) || !this.mayStart(job) || !this.store.claim(job.id)) continue;
       this.launch(job);
     }
     if (!this.options.answer) return;
@@ -749,6 +755,20 @@ export class TeamService {
       if (this.answering.size >= ANSWERS.atOnce) break;
       if (this.store.claimAnswer(answer.id)) this.answerIn(this.store.answer(answer.id)!);
     }
+  }
+  /** Whether a job may start as its turn comes (options.mayStart): a task that may not ends here. */
+  private mayStart(job: TeamJob): boolean {
+    if (job.kind !== "task" || !this.options.mayStart) return true;
+    let why: string | null;
+    try {
+      why = this.options.mayStart(job.id);
+    } catch {
+      return false;
+    }
+    if (why === null) return true;
+    this.store.finish(job.id, "stopped", why);
+    this.changed();
+    return false;
   }
   private cancel(select: TeamSelection, status: "interrupted" | "stopped", error: string): void {
     for (const active of this.active.values()) {

@@ -403,6 +403,43 @@ describe("what a caller's message becomes", () => {
     expect((await w.call("good", "SubscribeToTask", { id: task.id })).error.code).toBe(-32004);
   });
 
+  test("what its agent said is given only while that agent is one you may offer: taken back, given a key, or in sensitive mode, no artifact of it goes, read, listed, streamed or told (M2)", async () => {
+    for (const end of ["taken back", "keys", "sensitive", "gone"] as const) {
+      const w = world({ fetch: (async (_: string, init: RequestInit) => (told.push(String(init.body)), new Response(null, { status: 204 }))) as unknown as typeof fetch });
+      const told: string[] = [];
+      const task = await w.send("good", "Fix it", { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook" } } });
+      const stream = await w.rpc("good", "SubscribeToTask", { id: task.id });
+      const all = stream.text();
+      if (end === "taken back") w.server.expose({ agent: "ada", on: false });
+      else if (end === "gone") delete w.agents.ada;
+      else w.agents.ada![end] = true;
+      w.move(w.last(), done);
+      const got = (await w.call("good", "GetTask", { id: task.id })).result;
+      // (It ended, and how: that much it may know.)
+      expect([end, got.status.state, got.artifacts]).toEqual([end, "TASK_STATE_COMPLETED", undefined]);
+      const listed = (await w.call("good", "ListTasks", { includeArtifacts: true })).result.tasks[0];
+      expect([end, listed.id, listed.artifacts]).toEqual([end, task.id, undefined]);
+      const rest = (await (await fetch(`${w.origin}/a2a/tasks/${task.id}`, { headers: w.headers("good") })).json()) as any;
+      expect([end, rest.artifacts]).toEqual([end, undefined]);
+      await w.server.push();
+      const said = `${await all}${told.join("")}`;
+      expect([end, said.includes("TASK_STATE_COMPLETED"), said.includes("ISO dates")]).toEqual([end, true, false]);
+    }
+  }, 30_000);
+
+  test("isn't started for an agent you no longer offer: why not is said, and nothing of any other task's (M2)", async () => {
+    for (const end of ["taken back", "keys", "sensitive", "gone"] as const) {
+      const w = world();
+      await w.send("good", "Fix it");
+      const task = w.last();
+      expect([w.server.mayStart(task), w.server.mayStart("task-of-nobodys")]).toEqual([null, null]);
+      if (end === "taken back") w.server.expose({ agent: "ada", on: false });
+      else if (end === "gone") delete w.agents.ada;
+      else w.agents.ada![end] = true;
+      expect([end, w.server.mayStart(task), w.server.mayStart("task-of-nobodys")]).toEqual([end, expect.stringContaining("no longer offered"), null]);
+    }
+  });
+
   test("a caller cancels its own task: the proposal, or your agent's work on it, is stopped", async () => {
     const w = world();
     for (const status of ["proposed", "running"] as const) {

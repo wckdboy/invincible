@@ -819,6 +819,35 @@ describe("task orchestration", () => {
   });
 });
 
+describe("a task something else says may not start", () => {
+  test("ends where it would have, saying why, whoever's yes it had, and holds up no other; one nothing can say of waits", async () => {
+    const ran: string[] = [];
+    const app = { id: `ag_${"A".repeat(22)}`, name: "Acme" };
+    let why: string | null | Error = "Its agent is no longer offered to connected apps.";
+    const { store, service } = setup({ mayStart: (task) => {
+      if (task === theirs.id && why instanceof Error) throw why;
+      return task === theirs.id ? (why as string | null) : null;
+    }, executeTask: async (_agent, task) => (ran.push(task.id), { verified: true, output: "Verified" }) });
+    let theirs = store.createTask({ room: "workshop", assignee: "ada", title: "Theirs", goal: "Fix it.", dependsOn: [], gates: [], budgetUsd: 1 }, { words: { of: "app", app } });
+    const yours = service.createTask({ room: "workshop", assignee: "ada", title: "Yours", goal: "Fix that.", dependsOn: [], gates: [] }, { words: { of: "you", after: null } });
+    service.start();
+    service.control({ action: "approve", task: theirs.id, app: app.id });
+    await service.settled();
+    expect(store.task(theirs.id)).toMatchObject({ status: "stopped", error: "Its agent is no longer offered to connected apps." });
+    expect(store.task(yours.id)!.status).toBe("done");
+    // (Nothing can say whether it may: it isn't started, and waits; then it may.)
+    theirs = store.createTask({ room: "workshop", assignee: "lin", title: "Theirs", goal: "Fix it all.", dependsOn: [], gates: [], budgetUsd: 1 }, { words: { of: "app", app } });
+    why = new Error("its database is closed");
+    service.control({ action: "approve", task: theirs.id, app: app.id });
+    await service.settled();
+    expect([store.task(theirs.id)!.status, ran]).toEqual(["queued", [yours.id]]);
+    why = null;
+    service.post({ room: "workshop", text: "hello" });
+    await until(() => store.task(theirs.id)!.status === "done");
+    expect(ran).toEqual([yours.id, theirs.id]);
+  });
+});
+
 describe("work a planned restart cuts off", () => {
   const MINUTE = 60_000;
   /** A store on a clock of the test's own, with Ada in the workshop, and a runner that ends only when it is cut off. */
