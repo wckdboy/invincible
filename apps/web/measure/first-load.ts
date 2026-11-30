@@ -274,13 +274,16 @@ const DESKTOP_PAGE = `<!doctype html><html><body style="margin:0;font:15px/1.5 -
 
 // ---------- what is measured ----------
 // (The first visit to the first one is the one whose requests and files are listed. A wide screen opens on Chat,
-// with the roster beside it; a phone on the roster itself, which is the agents' address. A room is a timeline.)
+// with the roster beside it; a phone, since 30 November 2026, on its list (#/list, a place: shot and watched as every
+// place is). A room is a timeline.)
 // (A kept chat, at its own address, is the same page on any checkout; it is added once the node holds one.)
 const PAGES: { name: string; hash: string }[] = [
   { name: "Chat", hash: "#/chat" },
   { name: "Agents", hash: "#/team" },
   { name: "Room", hash: "#/team?room=forge" },
   { name: "Overview", hash: "#/overview" },
+  // (What a phone opens on; on the laptop profile #/list opens the chat, the list its sidebar.)
+  { name: "List", hash: "#/list" },
 ];
 /** Two files given to the message box through its own file input, as a person's choice gives them, and words to go with them. */
 const ATTACHING = `(async () => {
@@ -353,6 +356,8 @@ function watchPage(): void {
     // (A new chat holds a place for your recent chats until the node has said which they are.)
     // (A kept chat, once its answer is drawn.)
     if (location.hash.startsWith("#/chat")) return Boolean(main.querySelector(".chat .composer")) && (!location.hash.includes("c=") || Boolean(main.querySelector(".turn.assistant")));
+    // (A phone's list, its home since 30 November 2026: once its rows have come, whole, with Everything else under them.)
+    if (location.hash.startsWith("#/list")) return Boolean(main.querySelector(".list-page .roster-more:not(:empty)"));
     if (!location.hash.startsWith("#/team")) return Boolean(main.querySelector(".page-head h1"));
     // (An agent's Workspace: the panel, or on an older app its tab.)
     if (location.hash.includes("tab=workspace")) return Boolean(main.querySelector(".team-panel"));
@@ -1426,14 +1431,14 @@ try {
 
   // ---------- where a list's search and + sit ----------
   // (The owner's word of 28 November 2026: a phone's and a tablet's list has its search and + at the bottom right, within a
-  // thumb's reach. On each screen that shows that list, a phone's drawer opened as a person opens it and a tablet's sidebar,
-  // where the top of each is, as a share of the screen's height: how many of the two sit above the bottom quarter, or
-  // aren't there, is the screen's number. 0: both within.)
+  // thumb's reach. On each screen that shows that list, a phone's (its home, #/list, since 30 November 2026; a drawer
+  // before) and a tablet's sidebar (#/list opens the chat beside it there), where the top of each is, as a share of the
+  // screen's height: how many of the two sit above the bottom quarter, or aren't there, is the screen's number. 0: both
+  // within.)
   const reach: Partial<Record<Profile, { out: number; top: { search: number | null; plus: number | null } }>> = {};
   for (const name of SHIFTS ? (["phone", "tablet", "notched"] as const) : []) {
     await setProfile(name);
-    await open("#/chat", false);
-    await evaluate(`(() => { const drawer = [...document.querySelectorAll('[aria-label="Your agents"]')].find((one) => one.getClientRects().length); drawer?.click(); })()`);
+    await open("#/list", false);
     const shown = `[...document.querySelectorAll(".list-search, .list-plus")].filter((el) => el.getClientRects().length).length === 2`;
     await until(`the list's search and + on the ${name} profile`, () => evaluate(shown), 10_000).catch(() => {});
     const top = await evaluate<{ search: number | null; plus: number | null }>(
@@ -1577,19 +1582,18 @@ try {
     ];
     const sheets: { name: string; hash: string; open: string[]; wait?: string }[] = [
       { name: "sheet-palette", hash: "#/overview", open: [key("k", true)], wait: "dialog.palette[open]" },
-      // The roster as a phone's drawer (since 27 November 2026; it was "…", everything else): the arrow at your agent's
-      // chat opens it. (On a wide screen the roster is the sidebar, in every other picture.)
-      { name: "sheet-roster", hash: "#/chat", open: [press("Your agents")], wait: "dialog.sheet.drawer[open] .roster-row" },
-      // A list's search, from its pill at the bottom (a phone's in its drawer): the palette at the bottom, its field there.
-      { name: "sheet-search", hash: "#/chat", open: [`(() => { const drawer = [...document.querySelectorAll('[aria-label="Your agents"]')].find((one) => one.getClientRects().length); drawer?.click(); })()`, press("Search")], wait: "dialog.palette.at-bottom[open]" },
-      // A list's +, from its bottom (a phone's in its drawer): its menu, New chat, New agent and New room.
-      { name: "sheet-list-new", hash: "#/chat", open: [`(() => { const drawer = [...document.querySelectorAll('[aria-label="Your agents"]')].find((one) => one.getClientRects().length); drawer?.click(); })()`, `[...document.querySelectorAll(".list-plus")].find((one) => one.getClientRects().length)?.click()`], wait: "dialog.selector-pop[open], dialog.selector-sheet[open]" },
+      // (A phone's list is a place since 30 November 2026, its home: shot as every place is, "list". It was a drawer, the
+      // roster's, "sheet-roster", from 27 November.)
+      // A list's search, from its pill at the bottom (a phone's on its list; a tablet's in its sidebar): the palette at the
+      // bottom, its field there.
+      { name: "sheet-search", hash: "#/list", open: [press("Search")], wait: "dialog.palette.at-bottom[open]" },
+      // A list's +, from its bottom: its menu, New chat, New agent and New room.
+      { name: "sheet-list-new", hash: "#/list", open: [`[...document.querySelectorAll(".list-plus")].find((one) => one.getClientRects().length)?.click()`], wait: "dialog.selector-pop[open], dialog.selector-sheet[open]" },
       // (And a word typed in its search: what it finds, the agents, the rooms, the chats and the pages that hold it.)
       {
         name: "sheet-search-typed",
-        hash: "#/chat",
+        hash: "#/list",
         open: [
-          `(() => { const drawer = [...document.querySelectorAll('[aria-label="Your agents"]')].find((one) => one.getClientRects().length); drawer?.click(); })()`,
           press("Search"),
           `(() => { const field = document.querySelector("dialog.palette[open] input"); field.value = "sync"; field.dispatchEvent(new Event("input", { bubbles: true })); })()`,
         ],
