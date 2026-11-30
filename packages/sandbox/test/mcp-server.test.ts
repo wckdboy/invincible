@@ -4,6 +4,7 @@ import { connect as tcp, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ConnectorPackage } from "@invincible/core";
+import { spawned } from "../../../bench/spawned.ts";
 import { egressProxy, INSTALL_CHECK_PY, installArgs, mcpDataVolume, mcpPackageVolume, publicAddress, serverArgs, wayArgs } from "../src/index.ts";
 
 /*
@@ -182,9 +183,10 @@ describe("the egress proxy", () => {
 
 describe("the install's check", () => {
   const python = Bun.which("python3");
-  const check = (args: string[]) => {
-    const run = Bun.spawnSync([python!, "-I", "-c", INSTALL_CHECK_PY, ...args], { stdout: "pipe", stderr: "pipe" });
-    return { code: run.exitCode, out: run.stdout.toString().trim(), err: run.stderr.toString().trim() };
+  // (An async spawn with its limit, as every test's: bench/spawned.ts.)
+  const check = async (args: string[]) => {
+    const run = await spawned([python!, "-I", "-c", INSTALL_CHECK_PY, ...args]);
+    return { code: run.exitCode, out: new TextDecoder().decode(run.stdout).trim(), err: new TextDecoder().decode(run.stderr).trim() };
   };
   const integrity = (c: string) => `sha512-${c.repeat(86)}==`;
 
@@ -204,50 +206,50 @@ describe("the install's check", () => {
     "node_modules/zod": { version: "4.1.0", resolved: "https://registry.npmjs.org/zod/-/zod-4.1.0.tgz", integrity: integrity("B") },
   };
 
-  test.if(!!python)("npm: what it installed is the version and digest reviewed, every dependency the registry's with its digest: its lock and command", () => {
-    const run = check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("A"), ""]);
+  test.if(!!python)("npm: what it installed is the version and digest reviewed, every dependency the registry's with its digest: its lock and command", async () => {
+    const run = await check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("A"), ""]);
     expect(run.code).toBe(0);
     const found = JSON.parse(run.out.split("\n").at(-1)!);
     expect(found.command).toBe("mcp-server-everything");
     expect(found.lock.packages).toBe(2);
     expect(found.lock.digest).toMatch(/^[A-Za-z0-9_-]{43}$/);
     // The same tree is the same lock; a dependency of another digest is another.
-    expect(JSON.parse(check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("A"), ""]).out).lock.digest).toBe(found.lock.digest);
+    expect(JSON.parse((await check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("A"), ""])).out).lock.digest).toBe(found.lock.digest);
     const moved = { ...good, "node_modules/zod": { ...good["node_modules/zod"], integrity: integrity("C") } };
-    expect(JSON.parse(check(["npm", npmTree(moved), pkg.name, "2.4.0", integrity("A"), ""]).out).lock.digest).not.toBe(found.lock.digest);
+    expect(JSON.parse((await check(["npm", npmTree(moved), pkg.name, "2.4.0", integrity("A"), ""])).out).lock.digest).not.toBe(found.lock.digest);
   });
 
-  test.if(!!python)("npm: a digest mismatch is refused (exit 3), and so is another version", () => {
-    const run = check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("Z"), ""]);
+  test.if(!!python)("npm: a digest mismatch is refused (exit 3), and so is another version", async () => {
+    const run = await check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("Z"), ""]);
     expect([run.code, run.err]).toEqual([3, expect.stringContaining("digest mismatch")]);
-    expect(check(["npm", npmTree(good), pkg.name, "2.4.1", integrity("A"), ""]).code).toBe(3);
+    expect((await check(["npm", npmTree(good), pkg.name, "2.4.1", integrity("A"), ""])).code).toBe(3);
   });
 
-  test.if(!!python)("npm: a dependency from anywhere but the registry, or without a sha512 digest, is refused", () => {
+  test.if(!!python)("npm: a dependency from anywhere but the registry, or without a sha512 digest, is refused", async () => {
     const git = { ...good, "node_modules/zod": { version: "4.1.0", resolved: "git+ssh://git@github.com/colinhacks/zod.git#abc", integrity: integrity("B") } };
-    expect(check(["npm", npmTree(git), pkg.name, "2.4.0", integrity("A"), ""]).code).toBe(1);
+    expect((await check(["npm", npmTree(git), pkg.name, "2.4.0", integrity("A"), ""])).code).toBe(1);
     const sha1 = { ...good, "node_modules/zod": { ...good["node_modules/zod"], integrity: "sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA=" } };
-    expect(check(["npm", npmTree(sha1), pkg.name, "2.4.0", integrity("A"), ""]).code).toBe(1);
+    expect((await check(["npm", npmTree(sha1), pkg.name, "2.4.0", integrity("A"), ""])).code).toBe(1);
     const linked = { ...good, "node_modules/zod": { link: true, resolved: "../zod" } };
-    expect(check(["npm", npmTree(linked), pkg.name, "2.4.0", integrity("A"), ""]).code).toBe(1);
+    expect((await check(["npm", npmTree(linked), pkg.name, "2.4.0", integrity("A"), ""])).code).toBe(1);
   });
 
-  test.if(!!python)("npm: its command is one of its bins, named when it has several", () => {
+  test.if(!!python)("npm: its command is one of its bins, named when it has several", async () => {
     const several = { a: "a.js", b: "b.js" };
-    expect(check(["npm", npmTree(good, several), pkg.name, "2.4.0", integrity("A"), ""]).err).toContain("name the one to start");
-    expect(check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("A"), "other"]).err).toContain("has no command other");
-    expect(check(["npm", npmTree(good, null), pkg.name, "2.4.0", integrity("A"), ""]).err).toContain("no command to start");
+    expect((await check(["npm", npmTree(good, several), pkg.name, "2.4.0", integrity("A"), ""])).err).toContain("name the one to start");
+    expect((await check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("A"), "other"])).err).toContain("has no command other");
+    expect((await check(["npm", npmTree(good, null), pkg.name, "2.4.0", integrity("A"), ""])).err).toContain("no command to start");
   });
 
-  test.if(!!python)("PyPI: the wheel fetched is the one reviewed, by its sha256; then pip's report holds every dependency to PyPI's files", () => {
+  test.if(!!python)("PyPI: the wheel fetched is the one reviewed, by its sha256; then pip's report holds every dependency to PyPI's files", async () => {
     const dl = scratch();
     const file = "mcp_server_fetch-2026.11.27-py3-none-any.whl";
     writeFileSync(join(dl, file), "wheel bytes");
     const sha = new Bun.CryptoHasher("sha256").update("wheel bytes").digest("hex");
-    expect(check(["wheel", dl, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, file]).code).toBe(0);
-    const mismatch = check(["wheel", dl, "mcp-server-fetch", "2026.11.27", `sha256:${"0".repeat(64)}`, file]);
+    expect((await check(["wheel", dl, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, file])).code).toBe(0);
+    const mismatch = await check(["wheel", dl, "mcp-server-fetch", "2026.11.27", `sha256:${"0".repeat(64)}`, file]);
     expect([mismatch.code, mismatch.err]).toEqual([3, expect.stringContaining("digest mismatch")]);
-    expect(check(["wheel", dl, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "other-1.0-py3-none-any.whl"]).code).toBe(3);
+    expect((await check(["wheel", dl, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "other-1.0-py3-none-any.whl"])).code).toBe(3);
 
     const root = scratch();
     const info = join(root, "venv", "lib", "python3.13", "site-packages", "mcp_server_fetch-2026.11.27.dist-info");
@@ -262,12 +264,12 @@ describe("the install's check", () => {
     };
     const top = { metadata: { name: "mcp-server-fetch", version: "2026.11.27" }, download_info: { url: `file:///tmp/dl/${file}`, archive_info: {} } };
     const dep = { metadata: { name: "httpx", version: "0.28.1" }, download_info: { url: "https://files.pythonhosted.org/packages/x/httpx-0.28.1-py3-none-any.whl", archive_info: { hashes: { sha256: "c".repeat(64) } } } };
-    const ok = check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, dep])]);
+    const ok = await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, dep])]);
     expect([ok.code, ok.err]).toEqual([0, ""]);
     expect(JSON.parse(ok.out)).toEqual({ lock: { digest: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), packages: 2 }, command: "mcp-server-fetch" });
     const elsewhere = { ...dep, download_info: { url: "https://pypi.example.test/httpx.whl", archive_info: { hashes: { sha256: "c".repeat(64) } } } };
-    expect(check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, elsewhere])]).code).toBe(1);
+    expect((await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, elsewhere])])).code).toBe(1);
     const unhashed = { ...dep, download_info: { url: dep.download_info.url, archive_info: {} } };
-    expect(check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, unhashed])]).code).toBe(1);
+    expect((await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, unhashed])])).code).toBe(1);
   });
 });
