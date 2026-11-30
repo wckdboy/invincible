@@ -170,6 +170,13 @@ docker.onExec = async (_container: string, command: string[]) => {
     const ran = await spawned(["python3", "-c", command[2]!, ...command.slice(3).map(atWork)], { stdout: "pipe", stderr: "pipe" });
     return { code: ran.exitCode ?? 137, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() };
   }
+  // What a task changed (the node's own script, which reads only a real VM's /work): the stand-in worktree's, by git here.
+  if (command[0] === "python3" && command.includes(CHANGES_SCRIPT)) {
+    const look = async (...args: string[]) => (await spawned(["git", "-C", join(work, "tasks", "task"), ...args], { stdout: "pipe", stderr: "ignore" })).stdout.toString();
+    await look("add", "--intent-to-add", ".");
+    const answer = { base: startedAt, head: startedAt, numstat: await look("diff", "--numstat", "--no-renames", "HEAD"), names: await look("diff", "--name-status", "--no-renames", "HEAD"), untracked: [], diff: await look("diff", "--no-color", "--no-renames", "HEAD"), cut: false };
+    return { code: 0, stdout: JSON.stringify(answer) };
+  }
   const text = command.join("\n");
   if (command[0] === "desktop" && command[1] === "open") screen = 1;
   if (text.includes("base64 -w0")) return { code: 0, stdout: SCREENS[screen]! };
