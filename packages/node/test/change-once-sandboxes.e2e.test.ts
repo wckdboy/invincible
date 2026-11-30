@@ -16,13 +16,16 @@ import { freePort } from "./ports.ts";
  * command run in one. Over real HTTP; Docker is a stand-in, so what it was asked is counted.
  */
 
+// (A node of its own over real HTTP: what a busy machine takes is no failure.)
+setDefaultTimeout(60_000);
 const root = mkdtempSync(join(tmpdir(), "invincible-once-sandboxes-"));
 const home = new Home(join(root, "node"));
 const port = freePort();
 const caps: Capabilities = { os: "linux", arch: "x64", hostname: "once-sandboxes", cores: 8, cpu: "test", memoryGb: 16, hasBattery: false, gpu: [], docker: true, vm: { kvm: false, tools: [] }, tools: ["docker"], localModels: [], tailscale: null, sandbox: { image: true, networks: true } };
 const docker = fakeDocker();
-/** How many sandboxes Docker was asked for. */
+/** How many sandboxes Docker was asked for, and what holds the one being made. */
 let runs = 0;
+let making: Promise<void> | null = null;
 let daemon: Daemon;
 
 function ask(name: RouteName, input: unknown, signal?: AbortSignal): Promise<Response> {
@@ -34,7 +37,8 @@ async function ok<T = any>(name: RouteName, input: unknown): Promise<T> {
   if (!response.ok || body.error) throw new Error(`${name}: ${response.status} ${JSON.stringify(body)}`);
   return body as T;
 }
-async function until(check: () => boolean, ms = 8_000): Promise<void> {
+/** Waits for what a test is about, however slow the machine is (the test's own limit ends one that never comes). */
+async function until(check: () => boolean, ms = 55_000): Promise<void> {
   const end = Date.now() + ms;
   while (!check()) {
     if (Date.now() > end) throw new Error("not in time");
@@ -66,8 +70,11 @@ beforeAll(async () => {
     capabilities: caps,
     proxyPort: freePort(),
     log: () => {},
-    docker: (args, ...rest) => {
-      if (args[0] === "run" && !args.includes("--rm")) runs++;
+    docker: async (args, ...rest) => {
+      if (args[0] === "run" && !args.includes("--rm")) {
+        runs++;
+        await making;
+      }
       return docker.runner(args, ...rest);
     },
     measure: async (reason, body, limit) => {
@@ -80,21 +87,24 @@ beforeAll(async () => {
   });
   // Its sandbox slots follow from what it measured of itself.
   await until(() => daemon.store.lww(`calibration:${daemon.identity.id}`) !== null);
-}, 30_000);
+}, 60_000);
 afterAll(async () => {
   await daemon?.stop();
   rmSync(root, { recursive: true, force: true });
 });
 
 describe("what is asked of a sandbox, sent again with its key", () => {
-  setDefaultTimeout(20_000);
-
   test("a sandbox is made once: it goes on when its caller went away, and the repeat is answered with it as it stands", async () => {
-    docker.startMs = 300;
+    let made: () => void = () => {};
+    making = new Promise((resolve) => (made = resolve));
     const make = { network: "isolated", run: "once", key: newChangeKey() };
     await lost("createSandbox", make, () => runs > 0);
-    const again = await ok<{ sandbox: SandboxView }>("createSandbox", make);
-    docker.startMs = 0;
+    // (Its answer begins while the first is still being made, so the node has it and waits.)
+    const asked = await ask("createSandbox", make);
+    expect([runs, docker.running()]).toEqual([1, 0]);
+    made();
+    making = null;
+    const again = (await asked.json()) as { sandbox: SandboxView };
     expect([runs, docker.running()]).toEqual([1, 1]);
     // Once it is made: the same one, said to be a repeat.
     const repeat = await ok<{ sandbox: SandboxView; repeated: { at: number } }>("createSandbox", make);
@@ -120,11 +130,10 @@ describe("what is asked of a sandbox, sent again with its key", () => {
     const run = { id: sandbox.id, cmd: ["publish", "--once"], timeoutSec: 60, key: newChangeKey() };
     await lost("execSandbox", run, () => ran() === 1);
     // Sent again while it runs: the same run, all of what it printed.
-    const again = ok<ExecResult>("execSandbox", run);
-    await Bun.sleep(150);
+    const again = await ask("execSandbox", run);
     expect(ran()).toBe(1);
     let_go();
-    expect(await again).toMatchObject({ exitCode: 3, stdout: PRINTED, stderr: "and why" });
+    expect(await again.json()).toMatchObject({ exitCode: 3, stdout: PRINTED, stderr: "and why" });
     // And once it ended: how it ended, and how much it printed. What it printed is kept nowhere.
     expect(await ok<ExecResult>("execSandbox", run)).toEqual({ exitCode: 3, stdout: "", stderr: "", durationMs: expect.any(Number), truncated: false, withheld: PRINTED.length + "and why".length, repeated: { at: expect.any(Number) } } as never);
     expect(ran()).toBe(1);

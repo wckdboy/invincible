@@ -13,13 +13,16 @@ import { fakeDocker } from "./fake-docker.ts";
 import { freePort } from "./ports.ts";
 
 // The real node over HTTP; Docker is a stand-in, and the terminal's process a local shell where `docker exec` would run.
+// (A real node and real shells: what a busy machine takes is no failure.)
+setDefaultTimeout(60_000);
 const root = mkdtempSync(join(tmpdir(), "invincible-terminals-"));
 const home = new Home(join(root, "node"));
 const port = freePort();
 const caps: Capabilities = { os: "linux", arch: "x64", hostname: "terminals-test", cores: 8, cpu: "test", memoryGb: 16, hasBattery: false, gpu: [], docker: true, vm: { kvm: false, tools: [] }, tools: ["docker"], localModels: [], tailscale: null, sandbox: { image: true, networks: true } };
 const docker = fakeDocker();
-/** What each terminal's process was started as. */
+/** What each terminal's process was started as, and what is written to them, as it is. */
 const started: string[][] = [];
+const typed: string[] = [];
 let daemon: Daemon;
 let arm: string;
 /** The one sandbox the terminals here are opened in (a node's slots are few). */
@@ -73,7 +76,7 @@ function watching(response: Response) {
  * 2026) the first one ended at its 5 s without saying what came, where it takes 1.1 s at 2 % of a core, its shell starved
  * too, so it can't be told from here whether the shell answered late, otherwise, or not at all.
  */
-async function until(what: () => boolean, ms = 5000, shown?: () => string): Promise<void> {
+async function until(what: () => boolean, shown?: () => string, ms = 55_000): Promise<void> {
   const end = Date.now() + ms;
   while (!what()) {
     if (Date.now() > end) throw new Error(shown ? `timed out; the screen showed ${JSON.stringify(shown().slice(-600))}` : "timed out");
@@ -94,7 +97,8 @@ beforeAll(async () => {
     docker: docker.runner,
     spawnTerminal: (argv, size, onData) => {
       started.push(argv);
-      return spawnTerminal(["sh"], size, onData);
+      const shell = spawnTerminal(["sh"], size, onData);
+      return { ...shell, write: (data) => (typed.push(data), shell.write(data)) };
     },
     measure: async (reason, body, limit) => {
       const threads = ceilingThreads(body, limit);
@@ -108,7 +112,7 @@ beforeAll(async () => {
   await until(() => daemon.store.lww(`calibration:${daemon.identity.id}`) !== null);
   arm = (await api<{ token: string }>("mintArm", { label: "outside-agent", scopes: ["sandbox"] })).token;
   sandbox = (await api<{ sandbox: SandboxView }>("createSandbox", { network: "isolated" })).sandbox;
-}, 30_000);
+}, 60_000);
 
 afterAll(async () => {
   await daemon?.stop();
@@ -116,8 +120,6 @@ afterAll(async () => {
 });
 
 describe("a terminal in a sandbox, over the node's routes", () => {
-  setDefaultTimeout(20_000);
-
   test("you open one, watch it and type into it; it is `docker exec --tty` into that sandbox; closing it ends the watching", async () => {
     const { terminal } = await api<{ terminal: TerminalView }>("openTerminal", { sandbox: sandbox.id, size: { cols: 90, rows: 25 } });
     expect(terminal).toMatchObject({ sandbox: sandbox.id, name: sandbox.name, cols: 90, rows: 25, exitCode: null });
@@ -128,9 +130,9 @@ describe("a terminal in a sandbox, over the node's routes", () => {
     expect(response.headers.get("content-type")).toBe("text/event-stream");
     const screen = watching(response);
     await api("terminalInput", { terminal: terminal.id, data: "echo $((6 * 7)); stty size\n" });
-    await until(() => /42\r?\n25 90/.test(screen.shown()), 5000, screen.shown);
+    await until(() => /42\r?\n25 90/.test(screen.shown()), screen.shown);
     await api("terminalInput", { terminal: terminal.id, size: { cols: 100, rows: 30 }, data: "stty size\n" });
-    await until(() => /30 100/.test(screen.shown()), 5000, screen.shown);
+    await until(() => /30 100/.test(screen.shown()), screen.shown);
     expect((await api<{ terminals: TerminalView[] }>("terminals")).terminals).toEqual([expect.objectContaining({ id: terminal.id, cols: 100, rows: 30, watchers: 1 })]);
 
     expect(await api("closeTerminal", { terminal: terminal.id })).toEqual({ closed: true });
@@ -155,11 +157,11 @@ describe("a terminal in a sandbox, over the node's routes", () => {
     const first = new AbortController();
     const away = watching(await fetch(`http://127.0.0.1:${port}${routes.watchTerminal.path}`, { method: "POST", headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, body: JSON.stringify({ terminal: terminal.id }), signal: first.signal }));
     await api("terminalInput", { terminal: terminal.id, data: "echo the code is WXYZ-$((1000 + 234))\n" });
-    await until(() => away.shown().includes("WXYZ-1234"), 5000, away.shown);
+    await until(() => away.shown().includes("WXYZ-1234"), away.shown);
     first.abort();
     await away.done;
     const back = watching(await call("watchTerminal", { terminal: terminal.id }));
-    await until(() => back.shown().includes("WXYZ-1234"), 5000, back.shown);
+    await until(() => back.shown().includes("WXYZ-1234"), back.shown);
     await api("terminalInput", { terminal: terminal.id, data: "exit 7\n" });
     await back.done;
     expect(back.events.at(-1)).toEqual({ type: "exit", code: 7 });
@@ -190,8 +192,8 @@ describe("a terminal in a sandbox, over the node's routes", () => {
 
   test("keys sent again after their answer was lost are typed once, in their order, and nothing of them is kept", async () => {
     const { terminal } = await api<{ terminal: TerminalView }>("openTerminal", { sandbox: sandbox.id, size: { cols: 80, rows: 24 } });
-    const screen = watching(await call("watchTerminal", { terminal: terminal.id }));
     const by = newChangeKey();
+    typed.length = 0;
     const type = (nth: number, data: string) => ({ terminal: terminal.id, data, sent: { by, nth } });
     // The first is sent and its answer lost: the page's link died under it. It is sent again, and arrives again late too.
     const gone = new AbortController();
@@ -203,10 +205,8 @@ describe("a terminal in a sandbox, over the node's routes", () => {
     await api("terminalInput", type(1, "n=$((n + 1)); "));
     await api("terminalInput", type(2, "echo typed-$((n + 40))\n"));
     await api("terminalInput", type(3, "echo over-$((n + 1))\n"));
-    await until(() => screen.shown().includes("over-2"), 5000, screen.shown);
-    // (Echoed as typed too, with no 41 in it.)
-    expect(screen.shown().match(/typed-41/g)).toHaveLength(1);
-    expect(screen.shown()).not.toContain("typed-42");
+    // (What reaches the shell, as it is written to it: an answer says it was.)
+    expect(typed).toEqual(["n=$((n + 1)); ", "echo typed-$((n + 40))\n", "echo over-$((n + 1))\n"]);
     // One whose ones before never came is refused, and not typed; another device's same number is its own.
     const hole = await call("terminalInput", type(5, "echo never\n"));
     expect([hole.status, ((await hole.json()) as { error: string }).error]).toEqual([409, expect.stringContaining("before this")]);
@@ -216,9 +216,8 @@ describe("a terminal in a sandbox, over the node's routes", () => {
     const rows = local.query("SELECT * FROM change_keys").all();
     local.close();
     expect(JSON.stringify(rows)).not.toContain(by);
+    expect(typed).toHaveLength(3);
     await api("closeTerminal", { terminal: terminal.id });
-    await screen.done;
-    expect(screen.shown()).not.toContain("never");
   });
 
   test("a terminal is yours alone: an agent that may use sandboxes opens none and sees none", async () => {

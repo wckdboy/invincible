@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,8 @@ import { freePort } from "./ports.ts";
  */
 
 const caps: Capabilities = { os: "linux", arch: "x64", hostname: "once-test", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: false, vm: { kvm: false, tools: [] }, tools: [], localModels: [], tailscale: null };
+// (A node of its own over real HTTP: what a busy machine takes is no failure.)
+setDefaultTimeout(60_000);
 const root = mkdtempSync(join(tmpdir(), "invincible-once-"));
 const home = new Home(join(root, "node"));
 const port = freePort();
@@ -49,7 +51,8 @@ async function ok<T = any>(name: RouteName, input: unknown): Promise<T> {
   if (status !== 200) throw new Error(`${name}: ${status} ${JSON.stringify(body)}`);
   return body;
 }
-async function until(check: () => boolean, ms = 8_000): Promise<void> {
+/** Waits for what a test is about, however slow the machine is (the test's own limit ends one that never comes). */
+async function until(check: () => boolean, ms = 55_000): Promise<void> {
   const end = Date.now() + ms;
   while (!check()) {
     if (Date.now() > end) throw new Error("not in time");
@@ -81,7 +84,7 @@ beforeAll(async () => {
   });
   await ok("saveAgent", { id: "ada", name: "Ada", enabled: true });
   await ok("saveTeamRoom", { id: "forge", name: "Forge", members: ["ada"], turnBudget: 1 });
-});
+}, 60_000);
 afterAll(async () => {
   await daemon?.stop();
   service.stop(true);
@@ -91,6 +94,7 @@ afterAll(async () => {
 describe("a change sent again with its key, after its answer was lost", () => {
   test("a connector's tool runs once: joined while the first still runs, then answered with what came of it", async () => {
     sent = [];
+    const began = Date.now();
     hold = new Promise((resolve) => (let_go = resolve));
     const call = { connector: "forge", tool: "post", args: { text: "once" }, key: newChangeKey() };
     // Its answer is lost: the page's deadline called the request off while the service still worked.
@@ -100,18 +104,19 @@ describe("a change sent again with its key, after its answer was lost", () => {
     lost.abort();
     expect(await first).toBe("AbortError");
     // Sent again: the same tool, the same words, the same key.
-    const again = said("callConnector", call);
-    await Bun.sleep(150);
+    // (Its answer begins while the first still runs, so the node has it and waits: never a moment slept instead.)
+    const again = await ask("callConnector", call);
     expect(sent).toHaveLength(1);
     let_go();
     hold = null;
-    const answered = await again;
+    const answered = { status: again.status, body: await again.json() };
     expect(answered.status).toBe(200);
     expect(JSON.stringify(answered.body)).toContain('\\"nth\\":1');
     // And once more, long after: still the first one's answer, and said to be it (when it was done).
     const repeat = await said<{ repeated: { at: number } }>("callConnector", call);
     expect(repeat.status).toBe(200);
-    expect(Math.abs(repeat.body.repeated.at - Date.now())).toBeLessThan(60_000);
+    expect(repeat.body.repeated.at).toBeGreaterThan(began - 1);
+    expect(repeat.body.repeated.at).toBeLessThanOrEqual(Date.now());
     expect({ ...repeat.body, repeated: undefined }).toEqual({ ...(answered.body as object), repeated: undefined } as never);
     expect(sent).toHaveLength(1);
   });

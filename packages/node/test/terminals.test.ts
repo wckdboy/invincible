@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { TerminalEvent } from "@invincible/core";
 import { type LedgerEntryInput, spawnTerminal, type TerminalProcess } from "@invincible/sandbox";
 import { Terminals, type TerminalsOptions } from "../src/terminals.ts";
@@ -11,7 +11,11 @@ import { Terminals, type TerminalsOptions } from "../src/terminals.ts";
 const text = (events: TerminalEvent[]): string =>
   events.map((e) => (e.type === "output" ? Buffer.from(e.data, "base64").toString("utf8") : `[exit ${e.code}]`)).join("");
 
-async function until(what: () => boolean, ms = 5000): Promise<void> {
+// (Real shells: what a busy machine takes is no failure.)
+setDefaultTimeout(60_000);
+
+/** Waits for what a test is about, however slow the machine is (the test's own limit ends one that never comes). */
+async function until(what: () => boolean, ms = 55_000): Promise<void> {
   const end = Date.now() + ms;
   while (!what()) {
     if (Date.now() > end) throw new Error("timed out");
@@ -76,8 +80,9 @@ describe("a terminal", () => {
     service.input(opened.id, { data: "echo ready\n" });
     await until(() => text(seen).includes("ready"));
     service.close(opened.id);
-    // Well before the two seconds after which it would be killed outright.
-    await until(() => seen.at(-1)?.type === "exit", 1500);
+    // By its terminal being hung up (129), never killed outright two seconds on (137).
+    await until(() => seen.at(-1)?.type === "exit");
+    expect(seen.at(-1)).toEqual({ type: "exit", code: 129 });
     expect(ledger.at(-1)?.detail).toMatch(/: you closed it$/);
   });
 
