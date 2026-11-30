@@ -1077,3 +1077,83 @@ describe("a start, and what is held to what you approved", () => {
     await remove("mine");
   });
 });
+
+describe("the node stopping", () => {
+  /** One like the node's own, over the same stand-in Docker, that a test may stop. */
+  const another = () => {
+    const local = new Database(":memory:");
+    const host = new McpServerHost({ node: "n-stopping", root: mcpRoot, bin: "/usr/bin/docker", runner: docker, spawn, pause: async () => {} });
+    const vault = { info: () => null, requests: () => [], unlocked: () => true, reveal: () => "", request: () => {} };
+    const packages = new McpPackages({ host, vault: vault as never, store: daemon.store, identity: daemon.identity, node: "box", local, ledger: () => {}, log: () => {}, fetch: standInFetch });
+    return { packages, local };
+  };
+  const input = { id: "stopping", ref: "npm:@example/other-mcp@2.0.0" } as const;
+
+  test("M5: a review being prepared ends with it, at whatever step it is, before it has stopped; and nothing begins after", async () => {
+    const steps: Record<string, [hold: (p: Promise<unknown>) => void, begun: () => boolean]> = {
+      "its package is asked for": [(p) => (npmAnswers = p), () => true],
+      "it is installed": [(p) => (installing = p), () => asked.at(-1)?.includes("/bin/bash") === true],
+      "its server is listed": [() => (fixtureMode = "silent"), () => spawned.at(-1)!.argv.some((a) => a.includes("invincible-mcp-stopping-server-"))],
+    };
+    for (const [step, [hold, begun]] of Object.entries(steps)) {
+      const { packages, local } = another();
+      let answer!: () => void;
+      hold(new Promise<void>((resolve) => (answer = resolve)));
+      let ended = false;
+      const review = packages.prepare(input).then(() => "prepared", (error: Error) => error.message).finally(() => (ended = true));
+      await until(`${step}`, begun);
+      await Bun.sleep(30);
+      const up = spawned.at(-1);
+      const closing = packages.close();
+      expect([step, await Promise.race([closing.then(() => "stopped"), Bun.sleep(5_000).then(() => "goes on")])]).toEqual([step, "stopped"]);
+      expect([step, ended, await review]).toEqual([step, true, "the node is stopping"]);
+      if (fixtureMode === "silent") expect([step, await Promise.race([up!.exited.then(() => "ended"), Bun.sleep(1_000).then(() => "runs on")])]).toEqual([step, "ended"]);
+      answer();
+      npmAnswers = installing = Promise.resolve();
+      fixtureMode = "";
+      const then = asked.length;
+      expect([step, await packages.prepare(input).catch((error: Error) => error.message)]).toEqual([step, "the node is stopping"]);
+      await packages.tidy();
+      await packages.sweep();
+      await Bun.sleep(30);
+      expect([step, asked.length - then, packages.reviews().length]).toEqual([step, 0, 0]);
+      local.close();
+    }
+  });
+
+  test("M5: a server on its way up ends with it, and none is started after", async () => {
+    const manifest = await approved("stopping", { classes: { "*": "read" } });
+    const { packages, local } = another();
+    let go!: () => void;
+    giving = new Promise<void>((resolve) => (go = resolve));
+    const before = spawned.length;
+    const given = asked.filter((a) => a.includes("/bin/chown")).length;
+    const started = packages.transport(manifest).then(() => "started", (error: Error) => error.message);
+    await until("its volume to be given to it", () => asked.filter((a) => a.includes("/bin/chown")).length > given);
+    expect(await Promise.race([packages.close().then(() => "stopped"), Bun.sleep(5_000).then(() => "goes on")])).toBe("stopped");
+    expect(await Promise.race([started, Bun.sleep(1_000).then(() => "goes on")])).toContain("the node stopped");
+    go();
+    giving = Promise.resolve();
+    expect(await packages.transport(manifest).then(() => "started", (error: Error) => error.message)).toContain("stopping");
+    expect(spawned.length).toBe(before);
+    local.close();
+    await remove("stopping");
+  });
+
+  test("M5: one that runs, and one being listed again, end before it has stopped", async () => {
+    const manifest = await approved("stopping", { classes: { "*": "read" } });
+    const { packages, local } = another();
+    await packages.transport(manifest);
+    const up = spawned.at(-1)!;
+    let go!: () => void;
+    removing = new Promise<void>((resolve) => (go = resolve));
+    const closing = packages.close().then(() => "stopped");
+    expect(await Promise.race([closing, Bun.sleep(50).then(() => "not yet")])).toBe("not yet");
+    go();
+    removing = Promise.resolve();
+    expect(await closing).toBe("stopped");
+    expect(await up.exited).not.toBe(0);
+    local.close();
+    await remove("stopping");
+  });
+});

@@ -183,8 +183,10 @@ export class McpPackages {
   private readonly pending = new Map<string, Review>();
   /** The ids a review is being prepared for now, each with what ends it: one at a time each. */
   private readonly preparing = new Map<string, AbortController>();
-  /** Each server being stopped: until its container is gone. */
+  /** All that is being prepared or started, and each server being stopped: what this node waits for as it stops. */
+  private readonly work = new Set<Promise<unknown>>();
   private readonly stopping = new Map<string, Promise<void>>();
+  private closed = false;
   private readonly searches = new Map<string, { at: number; view: Omit<RegistrySearchView, "stale" | "pending">; asking: Promise<void> | null }>();
 
   constructor(private readonly o: McpPackagesOptions) {
@@ -264,6 +266,7 @@ export class McpPackages {
    * `kind`: an update of the connector installed, whose classes it keeps for the tools it still has.
    */
   async prepare(input: PackageReviewInput, kind: "new" | "update" = "new"): Promise<PackageReviewView> {
+    if (this.closed) throw new PackageError(503, "the node is stopping");
     if (this.preparing.has(input.id)) throw new PackageError(409, `a review of ${input.id} is being prepared already`);
     const leaving = new AbortController();
     this.preparing.set(input.id, leaving);
@@ -282,10 +285,15 @@ export class McpPackages {
   /** Work that a connector's volumes or image stand under: tidy leaves them be while it goes on, and is done before it begins. */
   private async working<T>(id: string, work: () => Promise<T>): Promise<T> {
     this.busy.set(id, (this.busy.get(id) ?? 0) + 1);
-    try {
+    const done = (async () => {
       await this.tidying;
       return await work();
+    })();
+    this.work.add(done);
+    try {
+      return await done;
     } finally {
+      this.work.delete(done);
       const left = this.busy.get(id)! - 1;
       if (left) this.busy.set(id, left);
       else this.busy.delete(id);
@@ -372,10 +380,10 @@ export class McpPackages {
     const shaped = ConnectorPackage.safeParse({ ...draft, ...(draft.registry !== "oci" ? { lock: { digest: "x".repeat(43), packages: 1 } } : {}), install, reviewed: { at: 0, by: "review" } });
     if (!shaped.success) throw new PackageError(400, shaped.error.issues.map((i) => `${i.path.join(".") || "package"}: ${i.message}`).join("; "));
 
-    await this.o.ready;
-    const unavailable = await host.unavailable(draft);
-    if (unavailable) throw new PackageError(424, unavailable);
     signal.throwIfAborted();
+    const unavailable = await host.unavailable(draft);
+    signal.throwIfAborted();
+    if (unavailable) throw new PackageError(424, unavailable);
     let pkg: ConnectorPackage;
     let volume: string | null = null;
     let image: PulledImage | null = null;
@@ -415,7 +423,7 @@ export class McpPackages {
     let process: McpServerProcess | null = null;
     signal.throwIfAborted();
     try {
-      process = await host.probe(input.id, { ...pkg, reach: [] }, { volume, image, env: standIns });
+      process = await host.probe(input.id, { ...pkg, reach: [] }, { volume, image, env: standIns, signal });
       // (A stand-in it says back reads as its secret's would where it runs: its definitions are the same either way.)
       const channel = new StdioMcpServer(process, [REVIEW_STAND_IN], this.now);
       const left = () => channel.fail("you left its review");
@@ -624,11 +632,12 @@ export class McpPackages {
    * again. One at a time; asked again while one is waiting to run, it is that one.
    */
   tidy(): Promise<void> {
-    if (this.tidyQueued) return this.tidying;
+    if (this.tidyQueued || this.closed) return this.tidying;
     this.tidyQueued = true;
     this.tidying = this.tidying.then(async () => {
       await this.o.ready;
       this.tidyQueued = false;
+      if (this.closed) return;
       try {
         await this.tidyNow();
       } catch (error) {
@@ -902,6 +911,7 @@ export class McpPackages {
 
   /** Its server, running and held to its pins (started, installed, on demand). */
   private async ensure(manifest: ConnectorManifest): Promise<Running> {
+    if (this.closed) throw new ConnectorError(`${manifest.label} isn't started: the node is stopping`);
     const key = runKey(manifest);
     const live = this.running.get(manifest.id);
     if (live && live.key === key && !live.channel.ended && (this.now() - live.startedAt < PACKAGE_LIFE_MS || live.channel.inFlight > 0)) {
@@ -919,8 +929,9 @@ export class McpPackages {
       return live;
     }
     if (live) await this.stopRun(live, live.key !== key ? "you approved another version" : "it ran its time: started anew");
-    // (One being stopped is gone first; what is started meanwhile is seen after.)
+    // (One being stopped is gone first; what is started, or stopped for the node's stopping, meanwhile is seen after.)
     await this.stopping.get(manifest.id);
+    if (this.closed) throw new ConnectorError(`${manifest.label} isn't started: the node is stopping`);
     const already = this.starting.get(manifest.id);
     if (already && already.key === key && !already.cancelled) return already.promise;
     if (already) this.cancel(manifest.id, already, "you approved another version");
@@ -994,6 +1005,7 @@ export class McpPackages {
   /** Each one removed or changed since it started, idle past its idle minutes (nothing in flight), or past its life once idle: stopped. `at`: the time it judges by (now). */
   async sweep(at = this.now()): Promise<string[]> {
     const stopped: string[] = [];
+    if (this.closed) return stopped;
     let over = at - this.tidiedAt >= TIDY_MS;
     for (const [id, review] of [...this.pending]) if (review.expires <= at) over = this.pending.delete(id);
     for (const [id, start] of [...this.starting]) {
@@ -1020,9 +1032,13 @@ export class McpPackages {
     return stopped;
   }
 
+  /** The node stopping: nothing begins from here, and what is being prepared, started, run or stopped has ended once it has. */
   async close(): Promise<void> {
-    for (const id of [...this.starting.keys()]) await this.stop(id, "the node stopped");
-    for (const id of [...this.running.keys()]) await this.stop(id, "the node stopped");
+    this.closed = true;
+    for (const leaving of this.preparing.values()) leaving.abort(new PackageError(503, "the node is stopping"));
+    for (const [id, start] of [...this.starting]) this.cancel(id, start, "the node stopped");
+    await Promise.allSettled([...[...this.running.keys()].map((id) => this.stop(id, "the node stopped")), ...this.work, ...this.stopping.values()]);
+    await this.tidying;
   }
 
   sandbox(id: string): PackageSandboxView {
