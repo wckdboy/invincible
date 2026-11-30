@@ -116,9 +116,11 @@ const images = new Set<string>();
 /** Volumes it says are in use, as Docker does of one a container has. */
 const inUse = new Set<string>();
 const asked: string[][] = [];
-/** Held until it resolves: an install under way, and a pull; and the containers it won't remove, by a part of their name. */
+/** Held until it resolves: an install under way, a pull, a volume given to its user, and a container's removal; and the containers it won't remove, by a part of their name. */
 let installing: Promise<unknown> = Promise.resolve();
 let pulling: Promise<unknown> = Promise.resolve();
+let giving: Promise<unknown> = Promise.resolve();
+let removing: Promise<unknown> = Promise.resolve();
 let stays = "";
 /** Whether its client was ended before `held` was over, as Docker's is where a job is left. */
 const ended = (held: Promise<unknown>, signal?: AbortSignal) => Promise.race([held.then(() => false), new Promise<boolean>((resolve) => signal?.addEventListener("abort", () => resolve(true)))]);
@@ -134,6 +136,8 @@ const docker = async (args: string[], _timeout?: number, signal?: AbortSignal) =
   if (args[0] === "image" && args[1] === "rm") return images.delete(args.at(-1)!) ? ok() : { code: 1, stdout: "", stderr: "no such image" };
   if (args[0] === "image") return !args.at(-1)!.includes("@") || images.has(args.at(-1)!) ? ok("sha256:x\n") : { code: 1, stdout: "", stderr: "no such image" };
   if (args[0] === "pull") return (await ended(pulling, signal)) ? { code: 137, stdout: "", stderr: "" } : (images.add(args.at(-1)!), ok());
+  if (args[0] === "run" && args.includes("/bin/chown") && (await ended(giving, signal))) return { code: 137, stdout: "", stderr: "" };
+  if (args[0] === "rm") await removing;
   if (stays && args[0] === "rm" && args.at(-1)!.includes(stays)) return { code: 1, stdout: "", stderr: "could not kill container" };
   if (stays && args[0] === "ps" && args.some((a) => a.startsWith("name=") && a.includes(stays))) return ok(args.find((a) => a.startsWith("name="))!.slice("name=^".length, -1));
   if (args[0] === "volume") {
@@ -740,6 +744,59 @@ describe("a start, and what is held to what you approved", () => {
     expect([refused.status, refused.body.error]).toEqual([424, expect.stringContaining("was stopped as it started")]);
     expect(spawned.length).toBe(before);
     await remove("slowup");
+  });
+
+  test("M3: one removed, or changed, or whose secret went, as Docker readies it is never spawned with its secret", async () => {
+    const ways: Record<string, () => unknown> = {
+      "you removed it": () => admin("removeConnector", { id: "readying" }),
+      "another node removed it, and this one hasn't looked": () => daemon.store.emit(daemon.identity, "connector.removed", { id: "readying" }),
+      "another node approved another of it": () => {
+        const now = installedConnector(daemon.store, "readying")!;
+        daemon.store.emit(daemon.identity, "connector.set", { id: "readying", manifest: { ...now, package: { ...now.package!, reach: ["https://api.example.com"] } } as unknown as Record<string, unknown> });
+      },
+      "its secret was taken out of the vault": () => admin("deleteSecret", { name: "readying.FIXTURE_KEY" }),
+    };
+    for (const [why, away] of Object.entries(ways)) {
+      await approved("readying", { classes: { "*": "read" }, input: { env: { FIXTURE_KEY: { secret: "readying.FIXTURE_KEY" } } } });
+      expect((await admin("setSecret", { name: "readying.FIXTURE_KEY", value: KEY, connector: "readying" })).status).toBe(200);
+      let go!: () => void;
+      giving = new Promise<void>((resolve) => (go = resolve));
+      const before = spawned.length;
+      const given = asked.filter((a) => a.includes("/bin/chown")).length;
+      const calling = arm("callConnector", { connector: "readying", tool: "echo", args: { text: "a" } });
+      await until("its volume to be given to it", () => asked.filter((a) => a.includes("/bin/chown")).length > given);
+      const going = away();
+      await Bun.sleep(20);
+      go();
+      giving = Promise.resolve();
+      await going;
+      const refused = await calling;
+      expect([why, refused.status, spawned.length - before]).toEqual([why, 424, 0]);
+      expect([why, JSON.stringify(refused.body).includes(KEY)]).toEqual([why, false]);
+      if (installedConnector(daemon.store, "readying")) await remove("readying");
+      await daemon.packages.tidy();
+      await until("its volumes to go", () => !volumesOf("readying", "data").length);
+    }
+  });
+
+  test("M2: one called as its server is being stopped waits for it to be gone: there is never a second on what it keeps", async () => {
+    await approved("turning", { classes: { "*": "read" } });
+    const call = () => arm("callConnector", { connector: "turning", tool: "echo", args: { text: "a" } });
+    expect((await call()).status).toBe(200);
+    let go!: () => void;
+    removing = new Promise<void>((resolve) => (go = resolve));
+    const before = spawned.length;
+    const stopping = admin("stopPackage", { id: "turning" });
+    await Bun.sleep(30);
+    const calls = [call(), call()];
+    await Bun.sleep(50);
+    expect(spawned.length).toBe(before);
+    go();
+    removing = Promise.resolve();
+    expect((await stopping).status).toBe(200);
+    for (const answer of await Promise.all(calls)) expect(answer.status).toBe(200);
+    expect(spawned.length).toBe(before + 1);
+    await remove("turning");
   });
 
   test("L4: one stopped once its container is up, and before it answers, ends then, whoever stopped it", async () => {

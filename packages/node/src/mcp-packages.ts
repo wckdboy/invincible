@@ -183,6 +183,8 @@ export class McpPackages {
   private readonly pending = new Map<string, Review>();
   /** The ids a review is being prepared for now, each with what ends it: one at a time each. */
   private readonly preparing = new Map<string, AbortController>();
+  /** Each server being stopped: until its container is gone. */
+  private readonly stopping = new Map<string, Promise<void>>();
   private readonly searches = new Map<string, { at: number; view: Omit<RegistrySearchView, "stale" | "pending">; asking: Promise<void> | null }>();
 
   constructor(private readonly o: McpPackagesOptions) {
@@ -831,8 +833,8 @@ export class McpPackages {
     const host = this.o.host;
     if (!host) throw new ConnectorError(`${manifest.label} runs from a package in a sandbox, and this node has no Docker for one`);
     const pkg = manifest.package!;
-    await this.o.ready;
     const unavailable = await host.unavailable(pkg);
+    still();
     if (unavailable) throw new ConnectorError(`${manifest.label} can't run here: ${said(unavailable)}`);
     // (Asked for now, before a long install; read again at the moment they are given.)
     this.secretsFor(manifest.id, manifest.origin, pkg.env);
@@ -845,12 +847,24 @@ export class McpPackages {
       throw error;
     }
     still();
-    // Read at this moment, given to its sandbox alone.
-    const secrets = this.secretsFor(manifest.id, manifest.origin, pkg.env);
+    // (As it is approved at this moment: removed or changed as it started, by any node of yours, it doesn't run.)
+    const asApproved = () => {
+      const now = installedConnector(this.o.store, manifest.id);
+      if (!now?.package || runKey(now) !== own.key) throw new ConnectorError(`${manifest.label} changed as it started: ask again`);
+    };
+    // Its secrets, read as it is spawned and not before, given to its sandbox alone.
+    let secrets: Record<string, string> = {};
+    const atSpawn = () => {
+      still();
+      asApproved();
+      return (secrets = this.secretsFor(manifest.id, manifest.origin, pkg.env));
+    };
     let process: McpServerProcess;
     try {
-      process = own.process = await host.start(manifest.id, pkg, { ...place, secrets });
+      process = own.process = await host.start(manifest.id, pkg, { ...place, secrets: atSpawn, signal: own.ending.signal });
     } catch (error) {
+      still();
+      if (error instanceof ConnectorError) throw error;
       if (error instanceof SandboxStuck) throw new ConnectorError(`${manifest.label} isn't running: ${error.message}; this node tries again`);
       throw this.unstarted(manifest, "its sandbox couldn't be started", error);
     }
@@ -863,9 +877,7 @@ export class McpPackages {
       await channel.open(60_000);
       await this.hold(run);
       still();
-      // (As it is approved at this moment: removed or changed as it started, by any node of yours, it doesn't run.)
-      const now = installedConnector(this.o.store, manifest.id);
-      if (!now?.package || runKey(now) !== own.key) throw new ConnectorError(`${manifest.label} changed as it started: ask again`);
+      asApproved();
     } catch (error) {
       await channel.close();
       await process.stop();
@@ -873,8 +885,7 @@ export class McpPackages {
       throw error instanceof ConnectorError ? error : this.unstarted(manifest, "its server didn't start in its sandbox", error);
     }
     channel.onEnd = (why) => {
-      if (this.running.get(manifest.id) === run) this.running.delete(manifest.id);
-      void process.stop().then((counts) => this.ended(manifest.id, why instanceof StdioBroken ? why.message : "its channel broke", counts, false));
+      if (this.running.get(manifest.id) === run) void this.stopRun(run, why instanceof StdioBroken ? why.message : "its channel broke");
     };
     this.running.set(manifest.id, run);
     this.last.delete(manifest.id);
@@ -908,6 +919,8 @@ export class McpPackages {
       return live;
     }
     if (live) await this.stopRun(live, live.key !== key ? "you approved another version" : "it ran its time: started anew");
+    // (One being stopped is gone first; what is started meanwhile is seen after.)
+    await this.stopping.get(manifest.id);
     const already = this.starting.get(manifest.id);
     if (already && already.key === key && !already.cancelled) return already.promise;
     if (already) this.cancel(manifest.id, already, "you approved another version");
@@ -948,21 +961,34 @@ export class McpPackages {
     const start = this.starting.get(id);
     if (start) {
       this.cancel(id, start, why);
-      await start.process?.stop();
+      await start.promise.catch(() => {});
       this.ended(id, why, null, false);
     }
     const run = this.running.get(id);
-    if (!run) return start !== undefined;
-    await this.stopRun(run, why);
-    return true;
+    if (run) await this.stopRun(run, why);
+    // (One that is being stopped already is stopped once it is.)
+    else await this.stopping.get(id);
+    return run !== undefined || start !== undefined;
   }
 
+  /** One stopped: no job is begun on it from here, and it is being stopped until its container is gone. */
   private async stopRun(run: Running, why: string): Promise<void> {
-    if (this.running.get(run.manifest.id) === run) this.running.delete(run.manifest.id);
+    const id = run.manifest.id;
+    if (this.running.get(id) === run) this.running.delete(id);
     run.channel.onEnd = undefined;
-    const counts = await run.process.stop();
-    await run.channel.close();
-    this.ended(run.manifest.id, why, counts, false);
+    const before = this.stopping.get(id);
+    const done = (async () => {
+      const counts = await run.process.stop();
+      await run.channel.close();
+      this.ended(id, why, counts, false);
+      await before;
+    })();
+    this.stopping.set(id, done);
+    try {
+      await done;
+    } finally {
+      if (this.stopping.get(id) === done) this.stopping.delete(id);
+    }
   }
 
   /** Each one removed or changed since it started, idle past its idle minutes (nothing in flight), or past its life once idle: stopped. `at`: the time it judges by (now). */
