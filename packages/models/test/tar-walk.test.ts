@@ -11,13 +11,14 @@ import { TARS } from "./fixtures/tars.ts";
 const go = GO as Record<string, { bytes: number; files: number; error?: string }>;
 
 /** The walk over a tar, in pieces of `step` bytes: why it was refused (null: it wasn't), its entries and their bytes. */
-function walked(tar: Uint8Array, step = tar.length): { why: string | null; files: number; bytes: number; disk: number } {
+function walked(tar: Uint8Array, step = tar.length): { why: string | null; files: number; made: number; bytes: number; disk: number } {
   let files = 0;
-  const walk = new TarWalk(() => files++);
+  let named = 0;
+  const walk = new TarWalk((n) => ((files += n), named++));
   let why: string | null = null;
   for (let at = 0; at < tar.length && why === null; at += step) why = walk.take(tar.subarray(at, at + step));
   if (why === null && !walk.ended) why = "it was cut short";
-  return { why, files, bytes: walk.bytes, disk: walk.disk };
+  return { why, files: named, made: files - named, bytes: walk.bytes, disk: walk.disk };
 }
 
 /** What tools really write is read, not refused. */

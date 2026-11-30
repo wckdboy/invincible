@@ -301,27 +301,34 @@ async function withToken(fetcher: typeof fetch, host: string, repo: string, ask:
   return { response: await ask(token), token };
 }
 
+/** What a layer's bytes begin with, by what its manifest calls it; and what a plain tar's never do, whoever tells by them. */
+const BEGINS: Record<"gzip" | "zstd", RegExp> = { gzip: /^1f8b08/, zstd: /^28b52ffd/ };
+const COMPRESSED = /^(?:1f8b|1f9d|1fa0|28b52ffd|5[0-9a-f]2a4d18|425a68|fd377a|04224d18|4c5a4950|894c5a4f|504b)/;
+
 /**
- * A layer's tar out of what it comes as, told by its first bytes as Docker tells it: gzip, zstd, or the tar itself. All of it
- * is that one stream (`took`: how much of it was read into it): bytes after it, which another reader may go on to, are refused.
+ * A layer's tar out of what it comes as: what its manifest calls it, and what its bytes are, which must be the same. Docker
+ * goes by one of them and containerd by the other (and by a zstd skippable frame, which a tar's first name can be), so a
+ * layer that is two things is refused, and one that begins as any compression does is no plain tar. All of it is that one
+ * stream: bytes after it, which another reader may go on to, are refused.
  */
-async function* inflated(source: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
+async function* inflated(source: AsyncIterable<Buffer>, mediaType: string): AsyncGenerator<Buffer> {
   const from = source[Symbol.asyncIterator]();
   let head = Buffer.alloc(0);
   let done = false;
-  while (head.length < 6 && !done) {
+  while (head.length < 8 && !done) {
     const next = await from.next();
     done = Boolean(next.done);
     if (!next.done) head = Buffer.concat([head, next.value]);
   }
-  const starts = (hex: string) => head.subarray(0, hex.length / 2).toString("hex") === hex;
-  if (starts("425a68") || starts("fd377a585a00")) throw new Error("it is compressed another way than gzip or zstd");
+  const begins = head.subarray(0, 8).toString("hex");
+  const called = /[.+]gzip$/.test(mediaType) ? "gzip" : /\+zstd$/.test(mediaType) ? "zstd" : "tar";
+  if (called === "tar" ? COMPRESSED.test(begins) : !BEGINS[called].test(begins)) throw new Error("it isn't what its manifest calls it");
   let came = 0;
   const rest = async function* () {
     if (head.length) yield ((came += head.length), head);
     for (let next = done ? null : await from.next(); next && !next.done; next = await from.next()) yield ((came += next.value.length), next.value);
   };
-  const zip = starts("1f8b") ? createGunzip() : starts("28b52ffd") ? createZstdDecompress() : null;
+  const zip = called === "gzip" ? createGunzip() : called === "zstd" ? createZstdDecompress() : null;
   if (!zip) return yield* rest();
   const read = Readable.from(rest());
   read.on("error", (error) => zip.destroy(error));
@@ -380,9 +387,9 @@ export interface MeasuredImage {
  * Docker to choose from. Its documents are read only where every reader reads them alike (a key twice, or in another case,
  * is refused: Docker's JSON takes a key in any case). Its config is read for what its image would ask of a node: one that
  * keeps a volume (real disk, outside every cap) or sets one of this node's own labels is refused. Each layer is read as it
- * comes (never decoded whole, never kept), its bytes counted and held to its own digest and size, so that what is measured
- * is what Docker pulls, and what it unpacks to counted as it streams by: read by what its bytes are, as Docker reads it,
- * whatever its manifest calls it, and walked as a tar (tar-walk.ts), by what it takes on a disk. Past IMAGE_MAX_BYTES on
+ * comes (never decoded whole, never kept), its bytes counted and held to its own digest and size, and what it unpacks to
+ * counted as it streams by: what its manifest calls it and what its bytes are must be the same (inflated), and it is walked
+ * as a tar (tar-walk.ts), by what it takes on a disk, the folders its files are in with them. Past IMAGE_MAX_BYTES on
  * the wire, IMAGE_MAX_UNPACKED unpacked or IMAGE_MAX_FILES it is refused, where it stands. A layer is read where its
  * registry keeps it: one redirect, to an https name `allow` says is the internet's, with no token.
  */
@@ -475,7 +482,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     }
     const response = await blob(layer.digest, "a layer");
     const hash = new Bun.CryptoHasher("sha256");
-    const walk = new TarWalk(() => void files++);
+    const walk = new TarWalk((n) => void (files += n));
     const before = { unpacked, files, wire };
     let tar = 0;
     const count = new Writable({
@@ -491,7 +498,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     const met = new Transform({ transform: (chunk: Uint8Array, _enc, done) => ((wire += chunk.length), hash.update(chunk), done(past(), chunk)) });
     const body = Readable.fromWeb(response.body as unknown as Parameters<typeof Readable.fromWeb>[0]);
     try {
-      await pipeline(body, met, inflated, count);
+      await pipeline(body, met, (source) => inflated(source as AsyncIterable<Buffer>, layer.mediaType), count);
     } catch (error) {
       throw error instanceof RegistryError ? error : new RegistryError(`a layer of ${repo} can't be read: ${plainLine(String((error as Error).message)).slice(0, 120)}`);
     }

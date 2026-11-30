@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { measureImage } from "../src/index.ts";
 import { join } from "node:path";
-import { createBrotliCompress, createGzip } from "node:zlib";
+import { createBrotliCompress, createGzip, zstdCompressSync } from "node:zlib";
 import { spawned } from "../../../bench/spawned.ts";
 
 /*
@@ -94,7 +94,7 @@ describe("an image's layers", () => {
     for (const e of entries) {
       const body = typeof e.body === "number" ? Buffer.alloc(e.body, "a") : Buffer.from(e.body ?? "");
       const head = Buffer.alloc(512);
-      head.write(e.name ?? "a", 0);
+      head.write(e.name ?? "a", 0, 100, "latin1");
       head.write("0000644\0", 100);
       if (typeof e.size === "object") e.size.copy(head, 124);
       else head.write(`${(e.size ?? body.length).toString(8).padStart(11, "0")}\0`, 124);
@@ -133,14 +133,6 @@ describe("an image's layers", () => {
     expect(await measureImage(fine.fetcher, "ghcr.io/example/notes", sha("nothing here"), { arch: "amd64", allow: async () => true }).catch((e: Error) => e.message)).toContain("another manifest");
   });
 
-  test("what Docker makes of a layer is what is counted: by what its bytes are, whatever its manifest calls it", async () => {
-    // (Docker looks at a layer's first bytes: a gzip called a plain tar is inflated all the same.)
-    const a = gz(tar({ body: 50_000 }));
-    expect(await ask(image([{ body: a, mediaType: "application/vnd.oci.image.layer.v1.tar" }]), { max: { wire: 1 << 20, unpacked: 49_999 } })).toContain("unpacks to over");
-    expect(await ask(image([{ body: tar({ body: 700 }) }]))).toMatchObject({ wire: 512 + 1024 + 1024 + CONFIG.length, unpacked: 4096 });
-    for (const [magic, name] of [["BZh91AY", "bzip2"], ["\u00fd7zXZ\0", "xz"]] as const) expect([name, await ask(image([{ body: new Uint8Array(Buffer.from(magic + "x".repeat(600), "latin1")), mediaType: "application/vnd.oci.image.layer.v1.tar" }]))]).toEqual([name, expect.stringContaining("can't be read")]);
-  });
-
   test("one whose files are larger on a disk than in it (sparse), that says another size than it holds, or of too many files is refused", async () => {
     const said = (...entries: Parameters<typeof tar>) => ask(image([{ body: gz(tar(...entries)) }]));
     expect(await said({ type: "S", body: 512 })).toContain("sparse");
@@ -162,6 +154,55 @@ describe("an image's layers", () => {
     expect(await ask(image([{ body: small }]), { max: { wire: 1 << 20, unpacked: 40_959 } })).toContain("unpacks to over");
     // Cut short: the file it was in never ended.
     expect(await ask(image([{ body: gz(tar({ body: 5_000 }).slice(0, 1_000)) }]))).toContain("can't be read");
+  });
+
+  test("a layer's bytes are what its manifest calls them, and no other reading of them is another's: no polyglot of a tar and a compression", async () => {
+    const T = "application/vnd.oci.image.layer.v1.tar";
+    const D = "application/vnd.docker.image.rootfs.diff.tar";
+    const raw = tar({ body: 700 });
+    const [gzipped, zstd] = [gz(raw), new Uint8Array(zstdCompressSync(raw))];
+    const said = async (mediaType: string, body: Uint8Array<ArrayBuffer>) => ((r) => (typeof r === "string" ? r : "read"))(await ask(image([{ body, mediaType }])));
+    // Each as it is, and as nothing else.
+    for (const [mediaType, body] of [[T, raw], [D, raw], [`${T}+gzip`, gzipped], [`${D}.gzip`, gzipped], [`${T}+zstd`, zstd]] as const) expect([mediaType, await said(mediaType, body as Uint8Array<ArrayBuffer>)]).toEqual([mediaType, "read"]);
+    for (const [mediaType, body] of [[T, gzipped], [T, zstd], [D, gzipped], [`${T}+gzip`, raw], [`${T}+gzip`, zstd], [`${T}+zstd`, raw], [`${T}+zstd`, gzipped]] as const) expect([mediaType, await said(mediaType, body as Uint8Array<ArrayBuffer>)]).toEqual([mediaType, expect.stringContaining("can't be read")]);
+    // A plain tar whose first file's name begins as a zstd skippable frame does (Docker and containerd inflate what follows
+    // it), or as any other compression does.
+    for (let low = 0x50; low <= 0x5f; low++) {
+      const name = `${String.fromCharCode(low)}\x2a\x4d\x18\x00\x04\x00\x00`;
+      expect([low, await said(T, tar({ name, body: 700 }))]).toEqual([low, expect.stringContaining("can't be read")]);
+    }
+    for (const magic of ["\x1f\x8b\x08", "\x1f\x9d", "\x28\u00b5\x2f\u00fd", "BZh9", "\u00fd7zXZ", "\x04\x22\x4d\x18", "LZIP", "\u0089LZO", "PK\x03\x04"]) expect([magic, await said(T, tar({ name: magic, body: 700 }))]).toEqual([magic, expect.stringContaining("can't be read")]);
+    // The skippable frame the other way: a zstd layer that begins with one.
+    const skip = Buffer.from([0x50, 0x2a, 0x4d, 0x18, 4, 0, 0, 0, 1, 2, 3, 4]);
+    expect(await said(`${T}+zstd`, new Uint8Array(Buffer.concat([skip, zstd])))).toContain("can't be read");
+  });
+
+  test("the folders its files are in are counted, named in it or not, and no file is deeper than any is", async () => {
+    const deep = (n: number, depth: number) => gz(tar(...Array.from({ length: n }, (_, i) => ({ name: `${Array.from({ length: depth }, (_, d) => `${i}-${d}`.slice(0, 1)).join("/")}/${i}`, body: "" }))));
+    const asked = (body: Uint8Array<ArrayBuffer>, files: number) => ask(image([{ body }]), { max: { wire: 1 << 22, unpacked: 1 << 30, files } });
+    // One file, forty folders deep: 41 of them. Named, they are counted once.
+    expect(await asked(deep(1, 40), 41)).toMatchObject({ unpacked: 40 * 4096 });
+    expect(await asked(deep(1, 40), 40)).toContain("files");
+    const named = gz(tar({ name: "a", type: "5" }, { name: "./a/b/", type: "5" }, { name: "a/b/c", body: "x" }, { name: "/a/b/d", body: "x" }));
+    expect(await asked(named, 4)).toMatchObject({ unpacked: 4 * 4096 });
+    // Many, each in folders of its own.
+    const apart = gz(tar(...Array.from({ length: 30 }, (_, i) => ({ name: `${i}/x/y/z/f`, body: "" }))));
+    expect(await asked(apart, 150)).toMatchObject({ unpacked: 120 * 4096 });
+    expect(await asked(apart, 149)).toContain("files");
+    // Past any real depth, a name too long, and one that climbs out, are refused.
+    expect(await asked(gz(tar({ name: "a/../../b", body: "" })), 10)).toContain("can't be read");
+    const pax = (path: string) => {
+      const rest = ` path=${path}\n`;
+      let n = rest.length + 1;
+      while (`${n}`.length + rest.length !== n) n = `${n}`.length + rest.length;
+      return `${n}${rest}`;
+    };
+    expect(await asked(gz(tar({ type: "x", body: pax(`${"d/".repeat(90)}f`) }, { body: "" })), 91)).toMatchObject({ unpacked: 90 * 4096 });
+    expect(await asked(gz(tar({ type: "x", body: pax(`${"d/".repeat(99)}f`) }, { body: "" })), 100)).toMatchObject({ unpacked: 99 * 4096 });
+    for (const depth of [100, 1_990]) expect([depth, await asked(gz(tar({ type: "x", body: pax(`${"d/".repeat(depth)}f`) }, { body: "" })), 10_000)]).toEqual([depth, expect.stringContaining("can't be read")]);
+    expect(await asked(gz(tar({ type: "x", body: pax("n".repeat(300)) }, { body: "" })), 10)).toContain("can't be read");
+    // (A layer's folders are its own: another layer's are made again in its place.)
+    expect(await ask(image([{ body: apart }, { body: gz(tar({ name: "0/x/y/z/g", body: "" })) }]), { max: { wire: 1 << 22, unpacked: 1 << 30, files: 154 } })).toContain("files");
   });
 
   test("nothing of a layer is past what was counted: no bytes after it, and no second one another reader would go on to", async () => {

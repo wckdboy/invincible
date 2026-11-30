@@ -2,8 +2,9 @@
  * A tar read as it streams by, for what it would take on a disk (an image's layer, before this node's Docker unpacks it:
  * mcp-registry.ts). It is read as Go's archive/tar reads it, which is how Docker does, and only where no reader could read
  * it another way: a tar that says one thing to one reader and another to the next (a size in two places, an entry whose
- * kind depends on its name, a record of a record) is refused, so that what is counted here is what is unpacked there.
- * Nothing of it is kept but a pax record's bytes.
+ * kind depends on its name, a record of a record) is refused, so that what is counted here is what is unpacked there. What
+ * is unpacked is more than is named: the folders a file is in are made for it, so they are counted too.
+ * Nothing of it is kept but a pax record's bytes, and which folders it has named (by a hash no one can make collide).
  */
 
 /** The most of a pax record, or of a long name, read; a real one is a few hundred bytes. */
@@ -12,6 +13,12 @@ const MAX_RECORD = 64 * 1024;
 const MAX_FILE = 8 * 1024 * 1024 * 1024;
 /** What a disk keeps a file by. */
 const BLOCK = 4096;
+/** The deepest a file is, and the longest a name of it, as Linux has them (a name in a path is 255 bytes at most). */
+const MAX_DEPTH = 100;
+const MAX_PATH = 4096;
+const MAX_NAME = 255;
+/** What its folders' names are hashed with: this process's own. */
+const SEED = crypto.getRandomValues(new BigUint64Array(1))[0]!;
 
 /** What an entry is, by its type: a file, one with no content (a link, a device, a folder, a pipe), or what describes the next. */
 const FILE = "0";
@@ -26,14 +33,18 @@ export class TarWalk {
   private filled = 0;
   /** What is left of the entry it is in, its padding with it. */
   private left = 0;
-  /** The pax record it is in (`x` or `g`), with how much of it is its own. */
-  private record: { global: boolean; body: Buffer; size: number; filled: number } | null = null;
-  /** What has been said of the next entry, by which kind of entry, and its size where a record said one. */
+  /** The pax record it is in (`x` or `g`), or the long name (`L`), with how much of it is its own. */
+  private record: { type: string; body: Buffer; size: number; filled: number } | null = null;
+  /** What has been said of the next entry, by which kind of entry: its size and its name, where one was said. */
   private about = "";
   private nextSize: number | null = null;
+  private nextName: string | null = null;
   private zeros = 0;
+  /** The folders it has, named in it or made for what is in them. */
+  private readonly folders = new Set<bigint>();
 
-  constructor(private readonly entry: () => void) {}
+  /** `entry`: how many more things of it are on a disk. */
+  constructor(private readonly entry: (n: number) => void) {}
 
   /** Whether it stands between two entries: all it began, it ended. */
   get ended(): boolean {
@@ -56,7 +67,7 @@ export class TarWalk {
         at += n;
         if (this.left > 0 || !record) continue;
         this.record = null;
-        const why = this.read(record.body, record.global);
+        const why = record.type === "L" ? this.named(record.body) : this.read(record.body, record.type === "g");
         if (why) return why;
         continue;
       }
@@ -96,17 +107,19 @@ export class TarWalk {
       if (!goes) return "it says of one file what two records do";
       if (own > MAX_RECORD) return "a record of it is too long";
       if (type !== "g") this.about += type;
-      if (type === "x" || type === "g") {
+      if (type !== "K") {
         if (own === 0) return "a record of it is empty";
-        this.record = { global: type === "g", body: Buffer.alloc(own), size: own, filled: 0 };
+        this.record = { type, body: Buffer.alloc(own), size: own, filled: 0 };
       }
       this.left = Math.ceil(own / 512) * 512;
       return null;
     }
     const size = this.nextSize ?? own;
+    const name = this.nextName ?? this.name(magic);
     this.about = "";
-    this.nextSize = null;
-    this.entry();
+    this.nextSize = this.nextName = null;
+    const why = this.placed(name, type === "5");
+    if (why) return why;
     if (type !== FILE) {
       // (Go reads no content of these whatever their size says, and others do.)
       if (size !== 0 || own !== 0) return "an entry with no content has a size";
@@ -118,6 +131,45 @@ export class TarWalk {
     this.disk += Math.ceil(size / BLOCK) * BLOCK;
     this.left = Math.ceil(size / 512) * 512;
     return null;
+  }
+
+  /** Its name as its header has it: with its prefix, where its kind of tar has one. */
+  private name(magic: string): string {
+    const field = (from: number, to: number) => {
+      const text = this.head.toString("latin1", from, to);
+      const end = text.indexOf("\0");
+      return end < 0 ? text : text.slice(0, end);
+    };
+    const prefix = magic === "ustar\x0000" ? field(345, 500) : "";
+    return prefix ? `${prefix}/${field(0, 100)}` : field(0, 100);
+  }
+
+  /** A long name, gnu's: up to its end, which is a nul, or all of it. */
+  private named(body: Buffer): string | null {
+    const end = body.indexOf(0);
+    this.nextName = body.toString("latin1", 0, end < 0 ? body.length : end);
+    return this.nextName ? null : "a name of it can't be read";
+  }
+
+  /** One more entry, where it is named: itself, and each folder it is in that isn't there yet, which is made for it. */
+  private placed(name: string, folder: boolean): string | null {
+    const parts = name.length > MAX_PATH ? null : name.split("/").filter((part) => part !== "" && part !== ".");
+    if (!parts || parts.length > MAX_DEPTH || parts.some((part) => part === ".." || part.length > MAX_NAME)) return "a name of it can't be read";
+    let made = 0;
+    if (folder) this.folders.add(this.folder(parts));
+    for (let depth = parts.length - 1; depth > 0; depth--) {
+      const at = this.folder(parts.slice(0, depth));
+      if (this.folders.has(at)) break;
+      this.folders.add(at);
+      made++;
+    }
+    this.disk += made * BLOCK;
+    this.entry(1 + made);
+    return null;
+  }
+
+  private folder(parts: string[]): bigint {
+    return BigInt(Bun.hash(parts.join("/"), SEED));
   }
 
   /** A pax record: its lines, each as long as it says it is. A size is the next entry's (a global one's is no entry's); a sparse file's are refused. */
@@ -134,6 +186,11 @@ export class TarWalk {
       if (!key || key.includes("\0") || seen.has(key)) return "a record of it can't be read";
       seen.add(key);
       if (key.startsWith("GNU.sparse")) return "it has a sparse file";
+      if (key === "path" && !global) {
+        const value = line.slice(equals + 1);
+        if (!value || value.includes("\0")) return "a name of it can't be read";
+        this.nextName = Buffer.from(value, "utf8").toString("latin1");
+      }
       if (key === "size" && !global) {
         const value = line.slice(equals + 1);
         if (!/^(?:0|[1-9]\d{0,14})$/.test(value) || Number(value) > MAX_FILE) return "a file's size can't be read";
