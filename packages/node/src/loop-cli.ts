@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { type ActionView, type ArgValue, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type PackageReviewView, type RegistrySearchView, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, type OrderView, type RouteName, type SelfActionView, zonedParts } from "@invincible/core";
+import { type ActionView, type ArgValue, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type PackageReviewView, type RegistrySearchView, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, type OrderView, plainLine, plainText, type RouteName, type SelfActionView, zonedParts } from "@invincible/core";
 import { CATALOG } from "@invincible/models";
 
 /*
@@ -20,6 +20,18 @@ const str = (flags: Flags, key: string) => (typeof flags[key] === "string" ? (fl
 const list = (flags: Flags, key: string): string[] => {
   const value = flags[key];
   return (Array.isArray(value) ? value : value === undefined ? [] : [value]).filter((v): v is string => typeof v === "string");
+};
+/** Every string of an answer plain, its keys too: what a service, a package's server or a registry says steers no terminal. */
+function plain<T>(value: T): T {
+  if (typeof value === "string") return plainText(value) as T;
+  if (Array.isArray(value)) return value.map(plain) as T;
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [plainLine(key), plain(item)])) as T;
+  return value;
+}
+/** The same, as one line: nothing in it passes for a line of this program's own. */
+const line = (text: string, max = 2_000): string => {
+  const one = plainLine(text);
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 };
 const when = (ms: number | null) => (ms === null ? "never" : new Date(ms).toLocaleString());
 const MARK: Record<string, string> = { ok: "✓", attention: "△", failed: "✗", interrupted: "■", info: "·", warn: "△", alert: "✗" };
@@ -354,12 +366,13 @@ export function printReview(r: PackageReviewView): void {
   const p = r.package;
   const sep = p.registry === "pypi" ? "==" : p.registry === "oci" ? ":" : "@";
   const ns = r.publisher.namespace;
-  console.log(`${bold(`Review of ${r.id}`)} (${r.kind === "update" ? "an update" : "new"}): ${r.label}${r.description ? dim(` — ${r.description}`) : ""}`);
+  const args = (said: readonly string[]) => line(said.join(" ") || "(none)", 1_000);
+  console.log(`${bold(`Review of ${r.id}`)} (${r.kind === "update" ? "an update" : "new"}): ${line(r.label, 64)}${r.description ? dim(` — ${line(r.description, 500)}`) : ""}`);
   console.log(`  package    ${p.registry}:${p.name}${sep}${p.version}`);
-  console.log(`  publisher  ${[r.publisher.registry, r.publisher.maintainers.length ? `maintainers ${r.publisher.maintainers.join(", ")}` : null, ns ? `registry name ${ns.namespace} (${ns.verified === "github" ? `checked by GitHub: ${ns.who}` : `checked by its domain: ${ns.who}`})` : null].filter(Boolean).join(" · ")}`);
+  console.log(`  publisher  ${[r.publisher.registry, r.publisher.maintainers.length ? `maintainers ${line(r.publisher.maintainers.join(", "), 400)}` : null, ns ? `registry name ${line(ns.namespace, 200)} (${ns.verified === "github" ? `checked by GitHub: ${line(ns.who, 200)}` : `checked by its domain: ${line(ns.who, 200)}`})` : null].filter(Boolean).join(" · ")}`);
   console.log(`  digest     ${p.digest}${p.file ? ` (${p.file})` : ""}`);
   if (p.lock) console.log(`  lock       ${p.lock.digest} · ${p.lock.packages} package${p.lock.packages === 1 ? "" : "s"} with their digests`);
-  console.log(`  command    ${[p.command ?? "(its image's own)", ...p.args].join(" ")}`);
+  console.log(`  command    ${p.command ?? "(its image's own)"}${p.args.length ? ` ${args(p.args)}` : ""}`);
   const env = Object.entries(p.env);
   console.log(`  env        ${env.length ? env.map(([name, ref]) => `${name} ← vault ${ref.secret}${ref.optional ? " (optional)" : ""}`).join(", ") : "none"}`);
   console.log(`  reach      ${p.reach.length ? `${p.reach.join(", ")}, through the node's proxy alone` : "none: no network at all"}`);
@@ -367,17 +380,37 @@ export function printReview(r: PackageReviewView): void {
   console.log(`  caps       ${limits.cpus} CPU · ${limits.memoryMb} MB · stopped after ${limits.idleMinutes} idle minutes`);
   if (r.changes) {
     const c = r.changes;
-    const said = [c.version ? `version ${c.version[0]} → ${c.version[1]}` : null, c.digest ? "a new digest" : null, c.lock ? "new dependencies (lock)" : null, c.reach.added.length ? `reaches ${c.reach.added.join(", ")} too` : null, c.reach.removed.length ? `no longer ${c.reach.removed.join(", ")}` : null, c.env.added.length ? `env ${c.env.added.join(", ")} added` : null, c.removed.length ? `tools gone: ${c.removed.join(", ")}` : null].filter(Boolean);
-    console.log(`  ${bold("changed")}    ${said.join(" · ") || "nothing but its tools below"}`);
+    const names = (said: readonly string[]) => line(said.join(", "), 4_000);
+    const said = [
+      c.version ? `version ${c.version[0]} → ${c.version[1]}` : null,
+      c.digest ? "a new digest: other code" : null,
+      c.lock ? "new dependencies (lock)" : null,
+      c.command ? `command ${c.command[0] ?? "its own"} → ${c.command[1] ?? "its own"}` : null,
+      c.args ? `arguments ${args(c.args[0])} → ${args(c.args[1])}` : null,
+      c.limits ? "its caps" : null,
+      c.reach.added.length ? `reaches ${names(c.reach.added)} too` : null,
+      c.reach.removed.length ? `no longer ${names(c.reach.removed)}` : null,
+      c.env.added.length ? `env ${names(c.env.added)} added` : null,
+      c.env.removed.length ? `env ${names(c.env.removed)} gone` : null,
+      c.env.changed.length ? `env ${names(c.env.changed)} from another secret, or no longer optional as it was` : null,
+      c.added.length ? `new tools: ${names(c.added)}` : null,
+      c.changed.length ? `tools that aren't what you reviewed: ${names(c.changed)}` : null,
+      c.removed.length ? `tools gone: ${names(c.removed)}` : null,
+    ].filter((what) => what !== null);
+    console.log(`  ${bold("changed")}    ${said.length ? said[0] : "nothing: it is what you reviewed"}`);
+    for (const what of said.slice(1)) console.log(`             ${what}`);
   }
-  if (r.problem) console.log(`  ${bold("problem")}    ${r.problem}`);
-  console.log(`\n  ${r.tools.length} tool${r.tools.length === 1 ? "" : "s"}, as it listed them in its sandbox (${r.server ?? "it didn't say what it is"}); their words are its own:`);
+  for (const offer of r.offers) console.log(`  ${bold("suggested")}  ${line(offer, 400)} (by its registry's entry; yours stays as it is)`);
+  for (const out of r.leftOut) console.log(`  not kept: ${line(out.name, 64)} (${line(out.why, 200)})`);
+  if (r.problem) console.log(`  ${bold("problem")}    ${line(r.problem)}`);
+  console.log(`\n  ${r.tools.length} tool${r.tools.length === 1 ? "" : "s"}, as it listed them in its sandbox (${r.server ? line(r.server, 128) : "it didn't say what it is"}); their words are its own:`);
   for (const t of r.tools) {
     const asks = t.class === "outward" || t.class === "delete";
-    console.log(`    ${bold(t.name.padEnd(22))} ${t.class.padEnd(8)} ${asks ? "asks you  " : "runs freely"}${t.change ? bold(` (${t.change})`) : ""}  ${dim(t.description.slice(0, 100))}`);
+    console.log(`    ${bold(line(t.name, 48).padEnd(22))} ${t.class.padEnd(8)} ${asks ? "asks you  " : "runs freely"}${t.change ? bold(` (${t.change})`) : ""}${t.claims === t.class ? "" : dim(` (it claims ${t.claims})`)}  ${dim(line(t.description))}`);
   }
-  console.log(`\n  Approve exactly this: invincible connector review ${r.id} --approve ${r.review} [--class <tool>=read|create|modify|outward|delete …]`);
-  console.log(dim(`  Or leave it: invincible connector review ${r.id} --dismiss`));
+  console.log(`\n  A tool's whole definition, as it is pinned: invincible connector review ${r.id} --tool <name>`);
+  console.log(`  Approve exactly this: invincible connector review ${r.id} --approve ${r.review} [--claims] [--class <tool>=read|create|modify|outward|delete …]`);
+  console.log(dim(`  (--claims takes its claim for each new tool; each asks you otherwise.) Or leave it: invincible connector review ${r.id} --dismiss`));
 }
 
 /** `--env NAME=secret` (a ? after the name: optional), `--reach`, `--arg`, the caps: a package's review as you name it. */
@@ -404,17 +437,20 @@ function packageFlags(flags: Flags): Record<string, unknown> {
 
 /** A registry's server in a few lines: what it is, who publishes it, and how it is added. */
 function printServer(s: RegistrySearchView["servers"][number]): void {
-  const who = s.publisher.verified === "github" ? `GitHub ${s.publisher.who}` : s.publisher.who;
+  const who = s.publisher.verified === "github" ? `GitHub ${line(s.publisher.who, 200)}` : line(s.publisher.who, 200);
+  const name = line(s.name, 200);
   const ways = [...(s.remotes.length ? ["hosted"] : []), ...s.packages.map((p) => p.registry)];
-  console.log(`  ${bold(s.name)} ${dim(s.version)}${s.featured ? bold("  ★ featured") : ""}${s.status === "deprecated" ? bold("  deprecated") : ""}`);
-  console.log(`      ${s.title}: ${s.description}`);
-  console.log(dim(`      by ${who} (checked by the registry) · ${ways.join(", ") || "nothing that runs here"}${s.others.length ? ` · also ${s.others.join(", ")}` : ""}`));
-  const id = (s.name.split("/")[1] ?? s.name).toLowerCase().replace(/^server-|-mcp$|^mcp-|-server$/g, "").replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 40) || "server";
-  if (s.packages.some((p) => p.pinned)) console.log(dim(`      in a sandbox of its own: invincible connector add ${id} --registry ${s.name}`));
-  if (s.remotes[0]) console.log(dim(`      hosted: invincible connector add ${id} --mcp ${s.remotes[0].url}`));
+  console.log(`  ${bold(name)} ${dim(line(s.version, 64))}${s.featured ? bold("  ★ featured") : ""}${s.status === "deprecated" ? bold("  deprecated") : ""}`);
+  console.log(`      ${line(s.title, 128)}: ${line(s.description, 500)}`);
+  console.log(dim(`      by ${who} (checked by the registry) · ${ways.join(", ") || "nothing that runs here"}${s.others.length ? ` · also ${line(s.others.join(", "), 200)}` : ""}`));
+  const id = (name.split("/")[1] ?? name).toLowerCase().replace(/^server-|-mcp$|^mcp-|-server$/g, "").replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 40) || "server";
+  if (s.packages.some((p) => p.pinned)) console.log(dim(`      in a sandbox of its own: invincible connector add ${id} --registry ${name}`));
+  if (s.remotes[0]) console.log(dim(`      hosted: invincible connector add ${id} --mcp ${line(s.remotes[0].url, 300)}`));
 }
 
-export async function connectorCommand(api: Api, sub: string | undefined, rest: string[], flags: Flags, readHidden?: (prompt: string) => Promise<string>, sleep: (ms: number) => Promise<void> = Bun.sleep): Promise<void> {
+export async function connectorCommand(node: Api, sub: string | undefined, rest: string[], flags: Flags, readHidden?: (prompt: string) => Promise<string>, sleep: (ms: number) => Promise<void> = Bun.sleep): Promise<void> {
+  // (A call's answer going to a file or a pipe is its service's own bytes; at a terminal it is plain, as all the rest is.)
+  const api: Api = { call: async <T = any>(name: RouteName, input?: unknown) => ((answer) => (name === "callConnector" && !process.stdout.isTTY ? answer : plain(answer)))(await node.call<T>(name, input)) };
   switch (sub) {
     case undefined:
     case "ls": {
@@ -519,13 +555,13 @@ export async function connectorCommand(api: Api, sub: string | undefined, rest: 
         await sleep(1500);
         found = await api.call<RegistrySearchView>("connectorRegistry", { query, ...(str(flags, "cursor") ? { cursor: str(flags, "cursor") } : {}) });
       }
-      if (found.problem) console.log(bold(found.problem));
+      if (found.problem) console.log(bold(line(found.problem, 400)));
       if (found.pending) console.log("The registry hasn't answered yet: ask again in a moment.");
       else if (!found.servers.length && !found.problem) console.log(`Nothing in the MCP Registry is named like "${query}".`);
       const featured = [...found.servers].sort((a, b) => Number(!!b.featured) - Number(!!a.featured));
       for (const server of featured) printServer(server);
       if (found.stale) console.log(dim("  (from the node's cache; a fresh answer is on its way)"));
-      if (found.next) console.log(dim(`  More: invincible connector search ${query} --cursor ${found.next}`));
+      if (found.next) console.log(dim(`  More: invincible connector search ${query} --cursor ${line(found.next, 300)}`));
       return;
     }
     case "review": {
@@ -544,7 +580,10 @@ export async function connectorCommand(api: Api, sub: string | undefined, rest: 
       const approving = str(flags, "approve");
       if (flags.approve === true) throw new Error(`--approve takes the review's digest, as the review shows it: invincible connector review ${id} says it`);
       if (approving) {
-        const { connector } = await api.call<{ connector: ConnectorView }>("approvePackage", { id, review: approving, ...(classFlags(flags) ? { classes: classFlags(flags) } : {}) });
+        // (--claims: for each tool you haven't classed, the class its server claims for it. Yours for a tool is yours.)
+        const waiting = flags.claims ? (await api.call<{ reviews: PackageReviewView[] }>("packageReviews")).reviews.find((r) => r.id === id) : undefined;
+        const classes = { ...Object.fromEntries((waiting?.tools ?? []).filter((t) => waiting!.kind === "new" || t.change === "added").map((t) => [t.name, t.claims])), ...classFlags(flags) };
+        const { connector } = await api.call<{ connector: ConnectorView }>("approvePackage", { id, review: approving, ...(Object.keys(classes).length ? { classes } : {}) });
         const asks = connector.tools.filter((t) => t.asks).length;
         console.log(`Installed ${connector.label}: ${connector.package?.registry}:${connector.package?.name} ${connector.package?.version}, ${connector.tools.length} tools (${asks} ask you, ${connector.tools.length - asks} run freely).`);
         const missing = connector.package?.env.filter((e) => e.state !== "set" && !e.optional) ?? [];
@@ -554,13 +593,17 @@ export async function connectorCommand(api: Api, sub: string | undefined, rest: 
       }
       const review = (await api.call<{ reviews: PackageReviewView[] }>("packageReviews")).reviews.find((r) => r.id === id);
       if (!review) throw new Error(`no review of ${id} waits: invincible connector add ${id} --package <ref>, or invincible connector update ${id}`);
-      printReview(review);
+      const named = str(flags, "tool");
+      if (named === undefined) return printReview(review);
+      const tool = review.tools.find((t) => plainLine(t.name) === plainLine(named));
+      if (!tool) throw new Error(`the review of ${id} has no tool ${line(named, 64)}`);
+      console.log(`${bold(line(tool.name, 64))}, as it is pinned (its words are its own):\n${tool.definition}`);
       return;
     }
     case "update": {
-      if (!rest[0]) throw new Error("usage: invincible connector update <id> [--version <exact version>]");
+      if (!rest[0]) throw new Error("usage: invincible connector update <id> [--version <exact version>] [--arg …] [--env …] [--reach …]");
       console.error(dim("Installing it in a sandbox and listing its tools (its registry its only way out; no way out at all as it lists)…"));
-      const { review } = await api.call<{ review: PackageReviewView }>("updatePackage", { id: rest[0], ...(str(flags, "version") ? { version: str(flags, "version") } : {}) });
+      const { review } = await api.call<{ review: PackageReviewView }>("updatePackage", { id: rest[0], ...(str(flags, "version") ? { version: str(flags, "version") } : {}), ...packageFlags(flags) });
       printReview(review);
       return;
     }
@@ -699,13 +742,13 @@ export async function connectorCommand(api: Api, sub: string | undefined, rest: 
       if (c.url) console.log(dim(`  MCP server ${c.url}: tool descriptions come from the server (untrusted text)`));
       if (c.package) {
         const p = c.package;
-        console.log(dim(`  ${p.registry}:${p.name} ${p.version} in a sandbox of its own on ${p.sandbox.node ?? "the node that calls it"} (${p.sandbox.state}${p.sandbox.why ? `: ${p.sandbox.why}` : ""}) · reach: ${p.reach.join(", ") || "none"} · tool descriptions are the server's (untrusted text)`));
+        console.log(dim(`  ${p.registry}:${p.name} ${p.version} in a sandbox of its own on ${p.sandbox.node ?? "the node that calls it"} (${p.sandbox.state}${p.sandbox.why ? `: ${line(p.sandbox.why, 400)}` : ""}) · reach: ${p.reach.join(", ") || "none"} · tool descriptions are the server's (untrusted text)`));
         for (const e of p.env) if (e.state !== "set") console.log(`  ${e.optional ? "Optional" : bold("Needs")} ${e.name}: invincible secret set ${e.secret} --connector ${c.id}${e.state === "wrong-origin" ? " (the one in the vault was entered for something else)" : ""}`);
         if (p.sandbox.changed.length) console.log(bold(`  Not called until you review it again (they changed): ${p.sandbox.changed.join(", ")}`));
       }
       for (const t of c.tools) {
         const params = Object.entries(t.params).map(([k, p]) => `${p.required ? k : `[${k}]`}${p.type !== "string" ? `:${p.type}` : ""}`).join(" ");
-        console.log(`  ${bold(`${c.id}.${t.name}`)} ${params}  ${t.asks ? bold(`(${t.class}: asks you)`) : dim(`(${t.class})`)}\n      ${t.description}`);
+        console.log(`  ${bold(`${c.id}.${t.name}`)} ${params}  ${t.asks ? bold(`(${t.class}: asks you)`) : dim(`(${t.class})`)}\n      ${line(t.description)}`);
       }
       if (c.newTools?.length) console.log(`\nNew in the catalog, yours to add (nothing adds one by itself): ${c.newTools.join(", ")}. Add one: invincible connector tools ${c.id} --add ${c.newTools[0]}`);
       return;

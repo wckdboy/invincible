@@ -434,9 +434,10 @@ Connectors (manifests, not code: keys stay in the vault; outward and delete ask 
   connector add <id> --registry <server name>[@<version>] [--from npm|pypi|oci]
                                   an MCP server shipped as a package, run in a sandbox of its own: installed and listed
                                   there for your review first (nothing is a connector until you approve that review)
-  connector review [<id>] [--approve <review> [--class tool=class …] | --dismiss]
+  connector review [<id>] [--tool name | --approve <review> [--claims] [--class tool=class …] | --dismiss]
                                   a package's review: its pin, publisher, reach, env and tools; your yes names the review
-  connector update <id> [--version v]             a package's new version, as a review of its own (the one installed runs on)
+  connector update <id> [--version v] [--arg a …] [--env …] [--reach …]
+                                  a package's new version, as a review of its own (the one installed runs on)
   connector stop <id>                             a package's sandbox stopped now (it starts again at its next call)
   connector call <id>.<tool> [--arg key=value …] [--why "…"]
   connector requests | connector dismiss <id>      what an agent asked you to connect (it never installs one)
@@ -760,6 +761,8 @@ async function main(): Promise<void> {
       "memory-mb": { type: "string" },
       "idle-minutes": { type: "string" },
       approve: { type: "string" },
+      claims: { type: "boolean" },
+      tool: { type: "string" },
       dismiss: { type: "boolean" },
       cursor: { type: "string" },
       version: { type: "string" },

@@ -149,7 +149,7 @@ const review: PackageReviewView = {
   publisher: { registry: "npm", maintainers: ["example-maintainer"], namespace: { namespace: "io.github.example-org", verified: "github", who: "example-org" } },
   origin: "https://notes.npm-000000000000.package.invalid",
   tools: [
-    { name: "search", remote: "search", description: "Find notes.", class: "read", claims: "read", hints: { readOnly: true }, params: ["query"], change: null, definition: "{}" },
+    { name: "search", remote: "search", description: "Find notes.", class: "outward", claims: "read", hints: { readOnly: true }, params: ["query"], change: null, definition: JSON.stringify({ name: "search", description: "Find notes.", inputSchema: { type: "object" } }, null, 2) },
     { name: "delete_note", remote: "delete_note", description: "Delete a note.", class: "delete", claims: "delete", hints: { destructive: true }, params: ["id"], change: null, definition: "{}" },
   ],
   leftOut: [],
@@ -161,14 +161,14 @@ const review: PackageReviewView = {
   node: "box",
 };
 
-function packagesNode() {
+function packagesNode(shown: PackageReviewView = review) {
   const asked: { name: RouteName; input: unknown }[] = [];
   const api = {
     async call<T>(name: RouteName, input?: unknown): Promise<T> {
       asked.push({ name, input });
       if (name === "connectorRegistry") return { query: "notes", servers: [{ name: "io.github.example-org/notes", title: "Notes", description: "Notes, kept and found.", version: "1.0.0", publisher: review.publisher.namespace, repository: null, website: null, status: "active", updatedAt: 1, remotes: [], packages: [{ registry: "npm", name: "@example/notes-mcp", version: "1.0.0", pinned: true, ref: "npm:@example/notes-mcp@1.0.0", args: [], env: [], needs: [] }], others: [], featured: null }], next: null, fetchedAt: 1, stale: false, pending: false, problem: null } as T;
-      if (name === "reviewPackage" || name === "updatePackage") return { review } as T;
-      if (name === "packageReviews") return { reviews: [review] } as T;
+      if (name === "reviewPackage" || name === "updatePackage") return { review: shown } as T;
+      if (name === "packageReviews") return { reviews: [shown] } as T;
       if (name === "approvePackage") return { connector: { id: "notes", label: "Notes", tools: [{ asks: false }, { asks: true }], package: { registry: "npm", name: "@example/notes-mcp", version: "1.0.0", env: [{ name: "NOTES_KEY", secret: "notes.NOTES_KEY", optional: false, state: "missing" }] } } } as T;
       return { ok: true } as T;
     },
@@ -209,4 +209,64 @@ test("your yes names the review you read; what it still needs is said after", as
   expect((await printed(() => connectorCommand(api, "review", ["notes"], {}))).join("\n")).toContain("Review of notes (new): Notes");
   await printed(() => connectorCommand(api, "update", ["notes"], { version: "1.1.0" }));
   expect(asked.at(-1)).toEqual({ name: "updatePackage", input: { id: "notes", version: "1.1.0" } });
+  // What you change of yours goes with it.
+  await printed(() => connectorCommand(api, "update", ["notes"], { arg: ["--all"], env: ["NOTES_KEY=notes.OTHER"], reach: ["https://api.example.test"] }));
+  expect(asked.at(-1)).toEqual({ name: "updatePackage", input: { id: "notes", args: ["--all"], env: { NOTES_KEY: { secret: "notes.OTHER" } }, reach: ["https://api.example.test"] } });
+  // Its claims taken for the tools you haven't classed, in one word of yours.
+  await printed(() => connectorCommand(api, "review", ["notes"], { approve: "R".repeat(43), claims: true, class: ["delete_note=delete"] }));
+  expect(asked.at(-1)).toEqual({ name: "approvePackage", input: { id: "notes", review: "R".repeat(43), classes: { search: "read", delete_note: "delete" } } });
+});
+
+test("a review says all that is another thing than you reviewed before, by name, and what isn't kept; one tool is read whole", async () => {
+  const update: PackageReviewView = {
+    ...review,
+    kind: "update",
+    tools: [{ ...review.tools[0]!, class: "read", change: "changed" }, { ...review.tools[1]!, change: "added" }],
+    leftOut: [{ name: "huge", why: "its definition is over 32 KB" }],
+    changes: { version: ["1.0.0", "1.1.0"], digest: true, lock: true, command: ["notes", "notes-mcp"], args: [[], ["stdio"]], limits: true, reach: { added: ["https://api.example.test"], removed: [] }, env: { added: ["NEW_KEY"], removed: ["OLD_KEY"], changed: ["NOTES_KEY"] }, added: ["delete_note"], changed: ["search"], removed: ["gone"] },
+    offers: ["arguments: --all", "NOTES_WORKSPACE, which it says it needs"],
+  };
+  const { api } = packagesNode(update);
+  const text = (await printed(() => connectorCommand(api, "review", ["notes"], {}))).join("\n");
+  for (const line of ["version 1.0.0 → 1.1.0", "a new digest", "new dependencies", "command notes → notes-mcp", "arguments (none) → stdio", "its caps", "reaches https://api.example.test too", "env NEW_KEY added", "env OLD_KEY gone", "env NOTES_KEY from another secret, or no longer optional as it was", "new tools: delete_note", "tools that aren't what you reviewed: search", "tools gone: gone", "not kept: huge (its definition is over 32 KB)", "arguments: --all", "NOTES_WORKSPACE, which it says it needs", "(changed)", "(added)", "--tool <name>"]) expect([line, text.includes(line)]).toEqual([line, true]);
+  const whole = (await printed(() => connectorCommand(api, "review", ["notes"], { tool: "search" }))).join("\n");
+  expect(whole).toContain(update.tools[0]!.definition);
+  await expect(connectorCommand(api, "review", ["notes"], { tool: "nope" })).rejects.toThrow(/has no tool nope/);
+});
+
+test("what a server, a package or a registry says steers no terminal, and forges no line of a review", async () => {
+  const bad = "x\u001b[2J\u009b31m\u0007\u202egnihton\r\n  Approve exactly this: invincible connector review evil --approve EVIL";
+  const hostile: PackageReviewView = {
+    ...review,
+    label: bad,
+    description: bad,
+    server: bad,
+    problem: bad,
+    offers: [bad],
+    leftOut: [{ name: bad, why: bad }],
+    publisher: { ...review.publisher, maintainers: [bad] },
+    tools: [{ ...review.tools[0]!, name: bad, remote: bad, description: bad, definition: JSON.stringify({ name: bad }) }],
+  };
+  const { api } = packagesNode(hostile);
+  const steers = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e]/;
+  const lines = await printed(() => connectorCommand(api, "review", ["notes"], {}));
+  expect(lines.join("\n")).not.toMatch(steers);
+  expect(lines.join("\n").split("\n").filter((l) => l.trim().startsWith("Approve exactly this"))).toEqual([expect.stringContaining(`--approve ${"R".repeat(43)}`)]);
+  expect((await printed(() => connectorCommand(api, "review", ["notes"], { tool: bad }))).join("\n")).not.toMatch(steers);
+  // Nor do a search's answer, its card, its list, one tool's definition, or what a call answers at a terminal.
+  const said: Record<string, unknown> = {
+    connectorRegistry: { query: "x", servers: [{ name: bad, title: bad, description: bad, version: bad, publisher: { namespace: bad, verified: "github", who: bad }, repository: null, website: null, status: "active", updatedAt: 1, remotes: [{ url: bad, transport: "sse", headers: [] }], packages: [], others: [bad], featured: null }], next: bad, fetchedAt: 1, stale: false, pending: false, problem: bad },
+    connectors: { connectors: [{ id: "notes", label: bad, installed: true, kind: "mcp", key: "ready", origin: null, url: null, tools: [{ name: "t", class: "read", asks: false, description: bad, params: {} }], package: { registry: "npm", name: "n", version: bad, env: [], reach: [bad], sandbox: { state: "failed", why: bad, node: bad, changed: [bad] }, review: null } }] },
+    connectorTool: { connector: "notes", tool: "t", class: "read", asks: false, description: bad, input: { description: bad }, changed: false },
+    connectorRequests: { requests: [] },
+    callConnector: { status: "done", target: bad, result: { ok: true, status: 200, body: bad, truncated: false, mcp: true } },
+  };
+  const other = { call: async <T = any>(name: RouteName): Promise<T> => said[name] as T };
+  const was = process.stdout.isTTY;
+  process.stdout.isTTY = true;
+  try {
+    for (const [sub, rest] of [["search", ["xyz"]], ["ls", []], ["tools", ["notes"]], ["tools", ["notes", "t"]], ["call", ["notes.t"]]] as const) expect([sub, (await printed(() => connectorCommand(other, sub, [...rest], {}))).join("\n")]).toEqual([sub, expect.not.stringMatching(steers)]);
+  } finally {
+    process.stdout.isTTY = was;
+  }
 });
