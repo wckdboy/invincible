@@ -1,5 +1,5 @@
 import type { ActionView, TeamTask } from "@invincible/core";
-import { connectedApp } from "@invincible/core/app-ask";
+import { appName, CONNECTED_APP, connectedApp } from "@invincible/core/app-ask";
 
 export { actionAppAsk, taskAppAsk } from "@invincible/core/app-ask";
 
@@ -12,6 +12,16 @@ type Snapshot = { agents: readonly { id: string; name: string }[] };
 
 /** What your yes to a task says back: its app, where it is one's. */
 export const taskEcho = (task: Pick<TeamTask, "app">): { app?: string } => (task.app ? { app: task.app.id } : {});
+
+/** Whether a yes to a task opens the whole of what it asks first: a connected app's you never approved, whose row shows its title alone. */
+export const wholeFirst = (task: Pick<TeamTask, "app"> | undefined, yes: "approve" | "resume"): boolean => Boolean(task?.app && (yes === "approve" || task.app.approved === undefined));
+
+/** A yes as its button says it: "Review…" where the whole of it opens first. */
+export const yesLabel = (task: Pick<TeamTask, "app"> | undefined, yes: "approve" | "resume"): string => (wholeFirst(task, yes) ? "Review…" : yes === "approve" ? "Approve" : "Resume");
+
+/** What is said where an app's work is given again, or null (no app's). */
+export const againWords = (task: Pick<TeamTask, "app"> | undefined): string | null =>
+  task?.app ? `${CONNECTED_APP} ${appName(task.app.name)} asked for this${task.app.approved === undefined ? ", and you haven't approved it: giving it again approves it" : ""}. It stays the app's work.` : null;
 
 /** What your yes to an approval says back: its app, where it is one's. */
 export const actionEcho = (action: Pick<ActionView, "app">): { app?: string } => (action.app ? { app: action.app.id } : {});

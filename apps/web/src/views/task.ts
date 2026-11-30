@@ -1,4 +1,4 @@
-import { askedByApp, namesIn, taskAppAsk, taskEcho } from "../lib/app-asks.ts";
+import { askedByApp, namesIn, taskAppAsk, taskEcho, yesLabel } from "../lib/app-asks.ts";
 import type { TeamChangesView } from "@invincible/core";
 import { handedFrom } from "@invincible/core/handoff-words";
 import { findSecrets } from "@invincible/core/secret-scan";
@@ -40,7 +40,7 @@ import { markStateOfAgent } from "../ui/mark.ts";
 import { agentFace, orb } from "../ui/orb.ts";
 import { toast } from "../ui/toast.ts";
 import { askItem } from "./needs.ts";
-import { controlTeam, giveTask, shipTask } from "./team-forms.ts";
+import { answerTask, controlTeam, giveTask, shipTask } from "./team-forms.ts";
 import { openTerminal, runTerminal, type TerminalRun } from "./terminal.ts";
 import { onViewKey } from "./view-keys.ts";
 import { runTimelineView } from "./run-timeline.ts";
@@ -598,7 +598,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
                 : action === "again"
                   ? button("Give again…", { variant: verified ? "default" : "primary", size: "sm", icon: "retry", onClick: () => room && giveTask(ctx, room, giveAgain(task)) })
                   : action === "resume"
-                    ? button("Resume", { size: "sm", icon: "play", onClick: () => void controlTeam(ctx, { task: task.id, action: "resume", ...taskEcho(task) }) })
+                    ? button(yesLabel(task, "resume"), { size: "sm", icon: "play", onClick: () => void answerTask(ctx, task, "resume") })
                     : null,
             ),
             // Verified work with nothing to ship (no repository, or shipped already) can still be given again, revised.
@@ -680,9 +680,9 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
         : s.next === "again"
           ? button("Give again…", { variant: "primary", icon: "retry", onClick: then(() => room && giveTask(ctx, room, giveAgain(task))) })
           : s.next === "resume"
-            ? button("Resume", { variant: "primary", icon: "play", onClick: then(() => void controlTeam(ctx, { task: task.id, action: "resume", ...taskEcho(task) })) })
+            ? button(yesLabel(task, "resume"), { variant: "primary", icon: "play", onClick: then(() => void answerTask(ctx, task, "resume")) })
             : s.next === "approve"
-              ? button("Approve", { variant: "primary", onClick: then(() => void controlTeam(ctx, { task: task.id, action: "approve", ...taskEcho(task) })) })
+              ? button(yesLabel(task, "approve"), { variant: "primary", onClick: then(() => void answerTask(ctx, task, "approve")) })
               : s.next === "shipped" && s.shipped
                 ? h("a", { class: "btn primary", href: s.shipped.url, target: "_blank", rel: "noopener noreferrer" }, icon("external", { size: 16 }), h("span", {}, s.shipped.text))
                 : null
@@ -805,10 +805,10 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
           ? h("div", { class: "thread-ask" }, callout(task.app ? "warn" : "accent", askWords(task, n.name, by), { ...(task.app ? { title: taskAppAsk(task, namesIn(n.snapshot))!.line } : {}), actions: [button("Approve", { variant: "primary", size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "approve", ...taskEcho(task) }) }), button("Decline", { size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "stop" }) })] }))
           : null,
         task.status === "interrupted" && canAct
-          ? h("div", { class: "thread-ask" }, callout("warn", "The node was cut off while this ran. Look at what it did, then resume it, or give it again.", { actions: [button("Resume", { variant: "primary", size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "resume", ...taskEcho(task) }) })] }))
+          ? h("div", { class: "thread-ask" }, callout("warn", "The node was cut off while this ran. Look at what it did, then resume it, or give it again.", { actions: [button(yesLabel(task, "resume"), { variant: "primary", size: "sm", onClick: () => void answerTask(ctx, task, "resume") })] }))
           : null,
         task.status === "stopped"
-          ? h("div", { class: "thread-ask" }, callout("quiet", "Stopped before it was done.", { actions: canAct ? [button("Resume", { size: "sm", icon: "play", onClick: () => void controlTeam(ctx, { task: task.id, action: "resume", ...taskEcho(task) }) }), button("Give again…", { size: "sm", icon: "retry", onClick: () => { const where = n.snapshot.rooms.find((one) => one.id === task.room); if (where) giveTask(ctx, where, giveAgain(task)); } })] : undefined }))
+          ? h("div", { class: "thread-ask" }, callout("quiet", "Stopped before it was done.", { actions: canAct ? [button(yesLabel(task, "resume"), { size: "sm", icon: "play", onClick: () => void answerTask(ctx, task, "resume") }), button("Give again…", { size: "sm", icon: "retry", onClick: () => { const where = n.snapshot.rooms.find((one) => one.id === task.room); if (where) giveTask(ctx, where, giveAgain(task)); } })] : undefined }))
           : null,
         task.status === "queued" && canAct
           ? h("div", { class: "thread-ask" }, button("Stop it", { variant: "ghost", size: "sm", icon: "stop", onClick: () => void controlTeam(ctx, { task: task.id, action: "stop" }) }))

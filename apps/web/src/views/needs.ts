@@ -1,4 +1,4 @@
-import { actionAppAsk, namesIn, taskAppAsk, taskEcho } from "../lib/app-asks.ts";
+import { actionAppAsk, namesIn, taskAppAsk, yesLabel } from "../lib/app-asks.ts";
 import type { ActionView, ConnectorView, MemoryView, NoticeView } from "@invincible/core";
 import { handedFrom } from "@invincible/core/handoff-words";
 import { isNotifyActionId } from "@invincible/core/notify-payload";
@@ -29,7 +29,7 @@ import { openInvite, pairingCard } from "./fleet.ts";
 import { actionCard, answerAction, approveAction, decidedRow, loopDraftCard, questionCard, screenSessionCard } from "./inbox.ts";
 import { findingRow } from "./loops.ts";
 import { reachNote } from "./notifications.ts";
-import { controlTeam } from "./team-forms.ts";
+import { answerTask, controlTeam } from "./team-forms.ts";
 import { secretRequestCard } from "./vault.ts";
 import { outsideAsks, outsideAskWords, outsideCalled, outsideChanged } from "../lib/outside.ts";
 import { openOutsideAgent, outsideAskBody } from "./outside.ts";
@@ -133,7 +133,8 @@ function approvalNeed(ctx: Ctx, action: ActionView, row: WorkRow | null): Need {
     // (In plain words, "Post to Forge: “…”" (lib/asks.ts askPlain); the call itself, its class, connector, tool and target,
     // is in its whole card, a tap away.)
     what: askPlain(action, labelFor(ctx, action.connector)),
-    answer: admin ? { label: destructive ? "Review…" : "Allow once", run: (trigger, problem) => (destructive ? whole() : void approveAction(ctx, action, trigger, problem)) } : null,
+    // (An app's is allowed in its whole card, where everything it would send is read.)
+    answer: admin ? { label: destructive || app ? "Review…" : "Allow once", run: (trigger, problem) => (destructive || app ? whole() : void approveAction(ctx, action, trigger, problem)) } : null,
     rest: admin
       ? [
           { label: "Deny", icon: "x", run: (trigger, problem) => void answerAction(ctx, action, false, trigger, problem) },
@@ -164,8 +165,16 @@ function taskNeed(ctx: Ctx, row: WorkRow): Need {
   const task = ctx.live.team.value?.tasks.find((one) => one.id === row.id);
   const waits = row.word === "Approve?" ? task : undefined;
   const base = { key: `task:${row.id}`, lead: waits?.app ? leadIcon("plug") : handedFrom(waits?.proposedBy) !== null ? leadIcon("server") : face(row), what: row.title, open: hashOf("task", { task: row.id }) };
-  if (row.word === "Approve?") return { ...base, kind: "proposal", ...(task?.app ? { app: true } : {}), who: task ? askerWords(task, row.agent.name, handedNode(task, ctx.live.fleet.value?.devices), namesIn(ctx.live.team.value)) : `${row.agent.name} proposes`, answer: canAct ? { label: "Approve", run: control({ task: row.id, action: "approve", ...(task ? taskEcho(task) : {}) }) } : null, rest: canAct ? [{ label: "Decline", icon: "x", run: control({ task: row.id, action: "stop" }) }] : [] };
-  if (row.word === "Interrupted") return { ...base, kind: "interrupted", who: `${row.agent.name} · interrupted`, answer: canAct ? { label: "Resume", run: control({ task: row.id, action: "resume", ...(task ? taskEcho(task) : {}) }) } : null, rest: [] };
+  const yes = (action: "approve" | "resume") => ({
+    label: yesLabel(task, action),
+    run: (trigger: HTMLButtonElement) => {
+      trigger.disabled = true;
+      void (task ? answerTask(ctx, task, action) : controlTeam(ctx, { task: row.id, action })).finally(() => (trigger.disabled = false));
+    },
+  });
+  const who = task ? askerWords(task, row.agent.name, handedNode(task, ctx.live.fleet.value?.devices), namesIn(ctx.live.team.value)) : `${row.agent.name} proposes`;
+  if (row.word === "Approve?") return { ...base, kind: "proposal", ...(task?.app ? { app: true } : {}), who, answer: canAct ? yes("approve") : null, rest: canAct ? [{ label: "Decline", icon: "x", run: control({ task: row.id, action: "stop" }) }] : [] };
+  if (row.word === "Interrupted") return { ...base, kind: "interrupted", who: `${row.agent.name} · interrupted`, answer: canAct ? yes("resume") : null, rest: [] };
   if (row.word === "Agent paused") return { ...base, kind: "paused", who: `${row.agent.name} is paused`, answer: canAct ? { label: "Resume", run: control({ agent: row.agent.id, action: "resume" }) } : null, rest: [] };
   return { ...base, kind: "task", who: row.agent.name, answer: null, rest: [] };
 }

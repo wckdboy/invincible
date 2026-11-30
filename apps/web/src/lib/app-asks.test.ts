@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ActionView, TeamTask } from "@invincible/core";
-import { actionAppAsk, actionEcho, askedByApp, taskAppAsk, taskEcho } from "./app-asks.ts";
+import { actionAppAsk, actionEcho, askedByApp, againWords, taskAppAsk, taskEcho, wholeFirst, yesLabel } from "./app-asks.ts";
 import { proposedLine, givenLine } from "./task-card.ts";
 
 /* A connected app's asks, on every surface of the web's that lists them: the app first, never as your agent's or an agent's of yours. */
@@ -31,6 +31,21 @@ describe("a task an app asked for", () => {
     const again = its({ status: "running", givenBy: "primary", proposedBy: undefined });
     expect([proposedLine(again, null), givenLine(again)]).toEqual(["Asked by connected app “Claude”", null]);
   });
+});
+
+// The re-review's N5: a row shows its title alone, and what it asks can be 8,000 characters.
+test("a yes to what an app asked opens the whole of it first, until you have approved it; anyone else's is a tap", () => {
+  const approved = its({ status: "interrupted", app: { ...APP, approved: 1 } });
+  const { app: _app, ...yours } = its({ proposedBy: "ada", givenBy: undefined });
+  expect([wholeFirst(its(), "approve"), wholeFirst(its({ status: "stopped" }), "resume"), wholeFirst(its({ app: { ...APP, approved: 1 } }), "approve")]).toEqual([true, true, true]);
+  expect([wholeFirst(approved, "resume"), wholeFirst(yours as TeamTask, "approve"), wholeFirst(yours as TeamTask, "resume"), wholeFirst(undefined, "approve")]).toEqual([false, false, false, false]);
+  expect([yesLabel(its(), "approve"), yesLabel(its({ status: "stopped" }), "resume"), yesLabel(yours as TeamTask, "approve"), yesLabel(approved, "resume")]).toEqual(["Review…", "Review…", "Approve", "Resume"]);
+});
+
+test("given again, it says whose work it is, and that giving it is your yes where you gave none", () => {
+  expect(againWords(its())).toBe("Connected app “Claude” asked for this, and you haven't approved it: giving it again approves it. It stays the app's work.");
+  expect(againWords(its({ app: { ...APP, approved: 1 } }))).toBe("Connected app “Claude” asked for this. It stays the app's work.");
+  expect(againWords({ app: undefined })).toBeNull();
 });
 
 test("an approval an app asked for is said as the app's, and your yes says it back; another's isn't", () => {

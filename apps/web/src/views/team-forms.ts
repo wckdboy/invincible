@@ -7,6 +7,7 @@ import type { Repeated } from "@invincible/core/change-key";
 import { isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import { hasDesktop, hasHardware } from "../lib/desktop.ts";
+import { againWords, namesIn, taskAppAsk, taskEcho, wholeFirst } from "../lib/app-asks.ts";
 import { budgetFrom, gatesFrom, type Given, giveInput, givenTo } from "../lib/give.ts";
 import { Once } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
@@ -266,6 +267,31 @@ export async function controlTeam(ctx: Ctx, change: TeamControlInput): Promise<b
   } catch (error) { if (!isAbort(error)) toast("Couldn't change the work", { tone: "error", description: errorMessage(error) }); return false; }
 }
 
+/**
+ * Your yes to a task: approved, or taken up again. A connected app's that you never approved is opened whole first, its
+ * answer under it: a row shows its title alone, and what it asks can be long (lib/app-asks.ts wholeFirst).
+ */
+export async function answerTask(ctx: Ctx, task: TeamTask, yes: "approve" | "resume"): Promise<boolean> {
+  if (wholeFirst(task, yes)) {
+    const ask = taskAppAsk(task, namesIn(ctx.live.team.value))!;
+    const ok = await confirmAction({
+      title: ask.line,
+      body: [
+        h("p", {}, ask.note, yes === "resume" ? " Resuming it approves it." : null),
+        h("p", { class: "strong ask-whole" }, task.title),
+        h("p", { class: "pre-wrap ask-whole" }, task.goal),
+        task.gates.length ? h("p", {}, "Done when these pass:") : null,
+        task.gates.length ? h("p", { class: "mono pre-wrap ask-whole" }, task.gates.join("\n")) : null,
+        task.budgetUsd !== undefined ? h("p", {}, `It may spend $${task.budgetUsd} at your prices.`) : null,
+      ],
+      confirmLabel: yes === "approve" ? "Approve" : "Approve and resume",
+      tone: "primary",
+    });
+    if (!ok) return false;
+  }
+  return controlTeam(ctx, { task: task.id, action: yes, ...taskEcho(task) });
+}
+
 export function editNotes(ctx: Ctx, person: Agent): void {
   const text = h("textarea", { class: "input", rows: 14, maxlength: TEAM_LIMITS.memory }, person.memory);
   editor(ctx, `${person.name}'s working notes`, "Local working context for this agent. Knowledge the agents share belongs in Memory.", [field("Working notes", text, { hint: "Keep task context here. No credentials." })], "Save notes", async () => {
@@ -370,7 +396,10 @@ export function giveTask(ctx: Ctx, room: TeamRoom, copy?: TeamTaskInput): void {
   sayHeld();
   // Given again from a step of it (PLAN #15): its workspace as it stood after that step.
   const fromStep = copy?.from ? callout("info", `It starts from step ${copy.from.step} of the task it gives again: its workspace as it stood after that step. What came after is set aside, and stays that task's.`) : null;
+  // A connected app's work, given again: whose it is, before anything else of it.
+  const whose = againWords(copy?.again ? snapshot?.tasks.find((task) => task.id === copy.again) : undefined);
   editor(ctx, copy ? (copy.from ? `Give this task again from step ${copy.from.step}` : "Give this task again") : agent ? `Give ${agent} a task` : "Give a task", "Its goal, and the commands that prove it is done. An agent works in its own workspace; the commands and an independent reviewer decide whether the work is verified.", [
+    whose ? callout("warn", whose) : null,
     fromStep,
     field("Title", title), members.length > 1 && !copy?.from ? field("Assigned to", assignee) : null, field("Goal", goal),
     candidates.length ? h("fieldset", { class: "team-fieldset" }, h("legend", {}, "Wait for these tasks"), choices) : null,
@@ -384,7 +413,7 @@ export function giveTask(ctx: Ctx, room: TeamRoom, copy?: TeamTaskInput): void {
     const money = budgetFrom(budget.value);
     if ("error" in money) throw new Error(money.error);
     const models = held.checked && !held.disabled ? heldModelsOf() : null;
-    await ctx.api.once(giving, "/api/team/tasks", { room: room.id, assignee: assignee.value, title: title.value.trim(), goal: goal.value.trim(), dependsOn: [...dependencies], gates: checks.gates, ...(money.usd ? { budgetUsd: money.usd } : {}), ...(models ? { models: [...models] } : {}), ...(copy?.from ? { from: copy.from } : {}), ...(copy?.again ? { again: copy.again } : {}) });
+    await ctx.api.once(giving, "/api/team/tasks", { room: room.id, assignee: assignee.value, title: title.value.trim(), goal: goal.value.trim(), dependsOn: [...dependencies], gates: checks.gates, ...(money.usd ? { budgetUsd: money.usd } : {}), ...(models ? { models: [...models] } : {}), ...(copy?.from ? { from: copy.from } : {}), ...(copy?.again ? { again: copy.again, ...(copy.app ? { app: copy.app } : {}) } : {}) });
   });
 }
 

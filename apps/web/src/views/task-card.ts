@@ -1,3 +1,4 @@
+import { yesLabel } from "../lib/app-asks.ts";
 import { resultOf } from "../lib/result.ts";
 import type { TeamCheckpoint, TeamTask } from "@invincible/core/team";
 import { type Api, isAbort } from "../api.ts";
@@ -52,6 +53,8 @@ const ANSWER: Record<TaskAction, { label: string; icon: IconName }> = {
   again: { label: "Give again…", icon: "retry" },
   ship: { label: "Ship it…", icon: "external" },
 };
+/** A yes to a connected app's opens the whole of it first, and says so (lib/app-asks.ts). */
+const answerLabel = (task: TeamTask, action: TaskAction): string => (action === "approve" || action === "resume" ? yesLabel(task, action) : ANSWER[action].label);
 
 /**
  * Its steps, to give it again from one (PLAN #15), asked of the node as the sheet opens (POST /api/team/steps): each
@@ -80,7 +83,7 @@ function openSteps(api: Api, task: TeamTask, again: (step: number) => void): voi
  * again would leave each menu it had in the view's.) */
 function moreOf(ctx: Ctx, task: TeamTask, rest: TaskAction[], again: boolean, o: CardOptions): HTMLElement | null {
   const options: SelectorOption[] = [
-    ...rest.map((action) => ({ value: action, label: ANSWER[action].label, icon: ANSWER[action].icon })),
+    ...rest.map((action) => ({ value: action, label: answerLabel(task, action), icon: ANSWER[action].icon })),
     ...(o.steer && task.status === "running" ? [{ value: "steer", label: "Steer…", icon: "arrow-up" as const, meta: STEER_WORDS.steerTitle }] : []),
     ...(o.againFrom && again ? [{ value: "from-step", label: "From a step…", icon: "layers" as const }] : []),
   ];
@@ -117,7 +120,7 @@ export function taskCard(ctx: Ctx, task: TeamTask, o: CardOptions): HTMLElement 
   const answers = o.canAct ? taskAnswers(task) : { prominent: null, rest: [] };
   // (Ship it is offered once on this device: never while one is under way, nor again once answered, lib/ship.ts.)
   const prominent = answers.prominent === "ship" && !shipOffered(task.id) ? null : answers.prominent;
-  const answer = prominent ? button(ANSWER[prominent].label, { size: "sm", onClick: () => o.act(prominent) }) : null;
+  const answer = prominent ? button(answerLabel(task, prominent), { size: "sm", onClick: () => o.act(prominent) }) : null;
   answer?.classList.add("answer");
   const again = prominent === "again" || answers.rest.includes("again");
   return h(

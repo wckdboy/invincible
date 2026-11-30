@@ -1,4 +1,4 @@
-import { taskAppAsk, taskEcho } from "../lib/app-asks.ts";
+import { taskAppAsk, yesLabel } from "../lib/app-asks.ts";
 import type { SandboxView } from "@invincible/core";
 import { outcomeBar, isOutcomeRoom } from "./outcome-bar.ts";
 import { findSecrets } from "@invincible/core/secret-scan";
@@ -36,7 +36,7 @@ import { noteSaid, seatFace, tableOf } from "./roster.ts";
 import { openConsole } from "./sandboxes.ts";
 import { desktopViewer, type DesktopViewer } from "./desktop.ts";
 import { showLatest, taskCard } from "./task-card.ts";
-import { controlTeam, editAgent, editNotes, editRoom, exportAgent, giveTask, growVm, provisionVm, remakeVm, removeAgent, setCiBack, setEngram, setWritesFirst, shipTask, steerTask } from "./team-forms.ts";
+import { answerTask, controlTeam, editAgent, editNotes, editRoom, exportAgent, giveTask, growVm, provisionVm, remakeVm, removeAgent, setCiBack, setEngram, setWritesFirst, shipTask, steerTask } from "./team-forms.ts";
 import { openTerminal } from "./terminal.ts";
 import { onViewKey } from "./view-keys.ts";
 import { openWorkspace } from "./workspace.ts";
@@ -297,7 +297,8 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
       const where = snapshot?.rooms.find((candidate) => candidate.id === task.room) ?? room;
       if (where) giveTask(ctx, where, giveAgain(task));
     } else if (action === "ship") void shipTask(ctx, task);
-    else void control({ task: task.id, action: action === "decline" ? "stop" : action, ...taskEcho(task) });
+    else if (action === "approve" || action === "resume") void answerTask(ctx, task, action);
+    else void control({ task: task.id, action: action === "decline" ? "stop" : action });
   }
 
   function taskEl(task: TeamTask): HTMLElement {
@@ -347,7 +348,7 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
         "div",
         { class: "team-message-body" },
         h("a", { class: "md team-ask-words", href: `#/task/${task.id}` }, ask.by ? h("p", { class: "small subtle" }, ask.by) : null, h("p", {}, ask.words), ask.app ? h("p", { class: "small" }, ask.app.note) : null, goal && goal !== task.title ? h("p", { class: "small subtle" }, goal) : null),
-        canChat ? h("div", { class: "row team-ask-answers" }, button("Approve", { size: "sm", onClick: () => act(task, "approve") }), button("Decline", { size: "sm", variant: "ghost", onClick: () => act(task, "decline") })) : null,
+        canChat ? h("div", { class: "row team-ask-answers" }, button(yesLabel(task, "approve"), { size: "sm", onClick: () => act(task, "approve") }), button("Decline", { size: "sm", variant: "ghost", onClick: () => act(task, "decline") })) : null,
       ),
     );
   }

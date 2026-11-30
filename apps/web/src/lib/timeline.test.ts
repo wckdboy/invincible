@@ -51,6 +51,8 @@ describe("giving the same task again", () => {
   test("is the same goal, gates and agent in the same room, as a new task, with what came of it last time", () => {
     const failed = task("task-failed", 5, { status: "failed", verified: false, error: "gave-up", title: " Fix the importer ", goal: "Fix it", gates: ["bun test"], dependsOn: ["task-first"], output: "old", progress: "old" });
     expect(giveAgain(failed)).toEqual({ room: "dm-ada", assignee: "ada", title: "Fix the importer", goal: "Fix it\n\nLast time (task-failed), it ended without verified work: It gave up.\nWhat it said of its work: old", gates: ["bun test"], dependsOn: ["task-first"], again: failed.id });
+    // A connected app's: named back, and within its budget (the node keeps it, too).
+    expect(giveAgain({ ...failed, budgetUsd: 2, app: { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" } })).toMatchObject({ again: failed.id, app: "ag_AAAAAAAAAAAAAAAAAAAAAA", budgetUsd: 2 });
   });
 
   test("the next try starts from the last: why, what the agent said, what the review said; only the latest try's, and nothing for work stopped or verified", () => {
