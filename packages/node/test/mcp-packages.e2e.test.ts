@@ -564,20 +564,35 @@ const remove = async (id: string) => {
 const dataOf = (id: string) => spawned.filter((s) => s.argv.some((a) => a.includes(`invincible-mcp-${id}-server-`))).flatMap((s) => s.argv.flatMap((a) => a.match(/src=([^,]+),dst=\/data/)?.[1] ?? []));
 
 describe("what a review leaves on this node", () => {
-  test("where Docker doesn't say what there is, nothing is taken for gone: it is asked again at the next look", async () => {
+  test("where Docker doesn't say what there is, nothing is taken for gone: it is asked again within minutes", async () => {
     expect((await admin("reviewPackage", { id: "troubled", ref: "npm:@example/other-mcp@2.0.0" })).status).toBe(200);
     trouble = true;
     expect((await admin("dismissPackageReview", { id: "troubled" })).status).toBe(200);
     await daemon.packages.tidy();
     expect(volumesOf("troubled", "package").length).toBe(1);
     trouble = false;
-    // (Not in ten minutes: at the next look, which is now.)
-    await daemon.packages.sweep();
+    // (Not in ten minutes: in two, at most, as it wasn't done twice.)
+    await daemon.packages.sweep(Date.now() + 2 * 60_000);
     await until("its volume to go", () => !volumesOf("troubled", "package").length);
     const lists = () => asked.filter((a) => a[0] === "volume" && a[1] === "ls").length;
     const before = lists();
     await daemon.packages.sweep();
     expect(lists()).toBe(before);
+  });
+
+  test("what it installed as it is tidied is what its server starts from: it isn't installed again", async () => {
+    const installs = () => asked.filter((args) => args[0] === "run" && args.includes("/bin/bash")).length;
+    fixtureMode = "slow-list";
+    const before = [installs(), spawned.length] as const;
+    const prepared = admin<{ review: PackageReviewView }>("reviewPackage", { id: "tidied", ref: "npm:@example/other-mcp@2.0.0" });
+    await until("its tools to be listed", () => spawned.length > before[1]);
+    await daemon.packages.tidy();
+    const { review } = (await prepared).body;
+    expect((await admin("approvePackage", { id: "tidied", review: review.review, classes: { echo: "read" } })).status).toBe(200);
+    expect((await arm("callConnector", { connector: "tidied", tool: "echo", args: { text: "a" } })).body).toMatchObject({ result: { body: "echo: a" } });
+    expect(installs()).toBe(before[0] + 1);
+    fixtureMode = "";
+    await remove("tidied");
   });
 
   test("declined, or left until it expires, its volume goes; one in use is tried again", async () => {

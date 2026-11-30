@@ -67,6 +67,8 @@ export const PACKAGE_LIFE_MS = 6 * 60 * 60_000;
 export const REVIEW_TTL_MS = 60 * 60_000;
 /** How often what nothing stands on any more is looked for (and at each start, and whenever a review or a connector goes). */
 const TIDY_MS = 10 * 60_000;
+/** And how soon again where Docker didn't let it be done: the first time after one that was, the second, and from then on. */
+const TIDY_AGAIN_MS = [30_000, 2 * 60_000, TIDY_MS] as const;
 /** How long a server has for each page of its tools. */
 const PAGE_MS = 60_000;
 /** What a review's server is given for each variable it takes: plainly none of yours. */
@@ -184,7 +186,11 @@ export class McpPackages {
   private readonly busy = new Map<string, number>();
   private tidying: Promise<void> = Promise.resolve();
   private tidyQueued = false;
-  private tidiedAt = 0;
+  /** What is removed by it, now: what begins waits for that alone, not for what Docker takes to say what there is. */
+  private removing: Promise<void> = Promise.resolve();
+  private tidyDue = 0;
+  /** How often in a row it wasn't done, and why, as last said. */
+  private untidied = { times: 0, why: "" };
   /** How each one's sandbox last ended, or why it couldn't start. */
   private readonly last = new Map<string, { at: number; why: string; failed: boolean; reached: Record<string, number>; refused: number }>();
   private readonly pending = new Map<string, Review>();
@@ -292,11 +298,11 @@ export class McpPackages {
     }
   }
 
-  /** Work that a connector's volumes or image stand under: tidy leaves them be while it goes on, and is done before it begins. */
+  /** Work that a connector's volumes or image stand under: tidy leaves them be while it goes on, and has removed what it does before it begins. */
   private async working<T>(id: string, work: () => Promise<T>): Promise<T> {
     this.busy.set(id, (this.busy.get(id) ?? 0) + 1);
     const done = (async () => {
-      await this.tidying;
+      await this.removing.catch(() => {});
       return await work();
     })();
     this.work.add(done);
@@ -640,7 +646,8 @@ export class McpPackages {
    * What nothing stands on any more, gone from this node: each install no connector and no review waiting is of, its lock
    * with it; the data of a connector removed, or of another package than the one its id is now; and an image this node
    * pulled that none of them runs. What is being prepared or started is left be, and one Docker won't remove yet is tried
-   * again. One at a time; asked again while one is waiting to run, it is that one.
+   * again. Where Docker doesn't let it be done, it is tried ever later, and said once. One at a time; asked again while one
+   * is waiting to run, it is that one.
    */
   tidy(): Promise<void> {
     if (this.tidyQueued) return this.tidying;
@@ -651,11 +658,13 @@ export class McpPackages {
       if (this.closed) return;
       try {
         await this.tidyNow(this.closing.signal);
+        this.untidied = { times: 0, why: "" };
       } catch (error) {
         if (this.closed) return;
-        // (Not done: it is tried again at the next look.)
-        this.tidiedAt = 0;
-        this.o.log(`mcp tidy: ${said(error)}`);
+        this.tidyDue = this.now() + TIDY_AGAIN_MS[Math.min(this.untidied.times, TIDY_AGAIN_MS.length - 1)]!;
+        const why = said(error);
+        if (why !== this.untidied.why) this.o.log(`mcp tidy: ${why}`);
+        this.untidied = { times: this.untidied.times + 1, why };
       }
     });
     return this.tidying;
@@ -664,12 +673,16 @@ export class McpPackages {
   private async tidyNow(signal: AbortSignal): Promise<void> {
     const host = this.o.host;
     if (!host) return;
-    this.tidiedAt = this.now();
+    this.tidyDue = this.now() + TIDY_MS;
     await host.retry(signal);
     if (this.closed) return;
     for (const [id, review] of this.pending) if (review.expires <= this.now()) this.pending.delete(id);
     const volumes = await host.volumes(signal);
     if (this.closed) return;
+    await (this.removing = this.removeNow(host, volumes, signal));
+  }
+
+  private async removeNow(host: McpServerHost, volumes: McpVolume[], signal: AbortSignal): Promise<void> {
     // From here to the removals nothing is awaited: what stands is judged as it is now.
     const kept = new Set<string>();
     const locks = new Set<string>();
@@ -1039,7 +1052,7 @@ export class McpPackages {
   async sweep(at = this.now()): Promise<string[]> {
     const stopped: string[] = [];
     if (this.closed) return stopped;
-    let over = at - this.tidiedAt >= TIDY_MS;
+    let over = at >= this.tidyDue;
     for (const [id, review] of [...this.pending]) if (review.expires <= at) over = this.pending.delete(id);
     for (const [id, start] of [...this.starting]) {
       const now = installedConnector(this.o.store, id);

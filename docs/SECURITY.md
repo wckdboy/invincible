@@ -693,8 +693,9 @@ your agents (prompt injection through tool output). What holds:
   A review declined, left as it is prepared,
   replaced or expired (an hour), an install no connector is of any more, the data of a connector removed here or on
   another node or that became another package's, and an image this node pulled are removed, with a container's anonymous
-  volumes; one Docker won't remove yet is tried again, every ten minutes, and at the next look where Docker didn't say what
-  there is. Tested (`mcp-packages.e2e.test.ts`).
+  volumes; one Docker won't remove yet is tried again, every ten minutes, and where Docker didn't say what there is after
+  30 seconds, two minutes and then every ten, said once. Nothing waits for that but what is being removed itself: a server
+  starts, and the node stops, with Docker still to answer. Tested (`mcp-packages.e2e.test.ts`, `mcp-packages-tidy.test.ts`).
 - **No way out but the origins it declared.** It has no network at all (`--network none`) unless it declares origins
   (https, public names, port 443 or one above 1023; never an address, `localhost`, `.local`, `.lan`, `.internal`, a
   tailnet's own names). Then it shares the network of a way-out container of its own, also `--network none`, whose one

@@ -135,3 +135,100 @@ describe("the node stopping as it is tidied", () => {
     expect([w.asked.filter((a) => a === "rm --force").length, w.asked.includes("volume ls")]).toEqual([before + 1, false]);
   });
 });
+
+describe("a tidy that Docker doesn't let be done", () => {
+  test("N2: is tried again ever later, 30 seconds, two minutes and then ten, and said once until it is another", async () => {
+    let said: { code: number; stderr?: string } = { code: 1, stderr: "Cannot connect to the Docker daemon" };
+    const w = world((args) => (args[1] === "ls" ? said : undefined));
+    const tries = () => w.asked.filter((a) => a === "volume ls").length;
+    /** An hour, looked at every half a minute, as the node does: when it was tried. */
+    const hour = async () => {
+      const at: number[] = [];
+      for (let s = 0; s <= 3600; s += 30) {
+        const before = tries();
+        await w.packages.sweep();
+        await Bun.sleep(1);
+        if (tries() > before) at.push(s);
+        w.pass(30_000);
+      }
+      return at;
+    };
+    expect(await hour()).toEqual([0, 30, 150, 750, 1350, 1950, 2550, 3150]);
+    expect(w.logged).toEqual([expect.stringContaining("Cannot connect to the Docker daemon")]);
+    said = { code: 1, stderr: "permission denied" };
+    await w.packages.tidy();
+    await w.packages.tidy();
+    expect(w.logged.length).toBe(2);
+    expect(w.logged[1]).toContain("permission denied");
+    // Done again, it is every ten minutes; and its next trouble is said, and begins from the first.
+    said = { code: 0 };
+    await w.packages.tidy();
+    w.pass(600_000);
+    expect(await hour()).toEqual([0, 600, 1200, 1800, 2400, 3000, 3600]);
+    said = { code: 1, stderr: "permission denied" };
+    w.pass(600_000);
+    expect((await hour()).slice(0, 4)).toEqual([0, 30, 150, 750]);
+    expect(w.logged.length).toBe(3);
+  });
+
+  test("N2: holds up no server's start, nor a review", async () => {
+    const w = world((args) => (args[1] === "ls" ? never() : undefined));
+    void w.packages.tidy();
+    await until("it to be waiting", () => w.asked.includes("volume ls"));
+    expect(await within(w.start())).not.toBe("still going");
+    expect(await within(w.packages.prepare({ id: "other", ref: "npm:@example/notes-mcp@1.0.0" }).catch((error: Error) => error.message))).not.toBe("still going");
+    // What is to be removed is judged after, with what began meanwhile left be.
+    await within(w.packages.close());
+  });
+
+  test("N2: one that is removing is waited for, and what began before it does is left be", async () => {
+    const on = () => {
+      let go!: () => void;
+      return { promise: new Promise<void>((resolve) => (go = resolve)), go: () => go() };
+    };
+    const [list, remove, make] = [on(), on(), on()];
+    const rows: string[][] = [];
+    const w = world((args) => {
+      rows.push(args);
+      if (args[1] === "ls") return list.promise.then(() => ({ code: 0, stdout: [left(1), "invincible-mcp-notes-1\tnotes\tpackage", left(2)].join("\n") }));
+      if (args[1] === "create") return make.promise.then(() => ({ code: 1, stderr: "no room" }));
+      return args[1] === "rm" ? remove.promise : undefined;
+    });
+    const removed = () => rows.filter((args) => args[1] === "rm").map((args) => args.at(-1)!);
+    const begun = () => w.asked.filter((a) => a === "info --format").length;
+    void w.packages.tidy();
+    await until("it to be listed", () => w.asked.includes("volume ls"));
+    // (Its start is under way before anything is judged: what it has isn't taken for nobody's.)
+    const starting = w.start("notes");
+    await until("its start to be under way", () => w.asked.includes("volume create"));
+    list.go();
+    await until("the first to be removed", () => removed().length === 1);
+    const meanwhile = w.start("later");
+    await Bun.sleep(30);
+    expect([begun(), removed()]).toEqual([1, ["invincible-mcp-left-1"]]);
+    remove.go();
+    await until("it to go on", () => begun() === 2);
+    make.go();
+    expect([await within(meanwhile), await within(starting)]).not.toContain("still going");
+    expect(removed().filter((name) => name.includes("-left-"))).toEqual(["invincible-mcp-left-1", "invincible-mcp-left-2"]);
+    expect(removed()).not.toContain("invincible-mcp-notes-1");
+    await within(w.packages.close());
+  });
+
+  test("N2: a removal that goes wrong is no trouble of what begins after it", async () => {
+    const w = world((args) => (args[1] === "ls" ? { code: 0, stdout: left(1) } : args[1] === "create" ? { code: 1, stderr: "no room" } : undefined));
+    let fail!: () => void;
+    const failing = new Promise<never>((_, reject) => (fail = () => reject(new Error("REMOVAL"))));
+    w.host.removeVolume = () => failing;
+    void w.packages.tidy();
+    await until("it to remove", () => w.asked.includes("volume ls"));
+    await Bun.sleep(10);
+    const starting = w.start("notes");
+    await Bun.sleep(10);
+    w.host.removeVolume = async () => true;
+    fail();
+    expect(await within(starting)).not.toContain("REMOVAL");
+    expect(w.logged.filter((line) => line.startsWith("mcp tidy:"))).toEqual(["mcp tidy: REMOVAL"]);
+    await within(w.packages.close());
+  });
+});
