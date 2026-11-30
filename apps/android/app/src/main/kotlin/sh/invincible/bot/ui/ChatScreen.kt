@@ -238,7 +238,8 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
                     ChatItem.Welcome, ChatItem.Suggestions, ChatItem.Recent -> "chat.welcome"
                     else -> "chat.other"
                 }
-                Box(Modifier.fillMaxWidth().testTag(tag)) {
+                // (A column: a message has its time above it and the card of the tasks it gave under it, never one over another.)
+                Column(Modifier.fillMaxWidth().testTag(tag)) {
                 when (item) {
                 // (Its latest kept chat being read: said so, in place of the welcome, which would only be replaced.)
                 ChatItem.Reading -> Text("Reading your latest chat…", style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.s2))
