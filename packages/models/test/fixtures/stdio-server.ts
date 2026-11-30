@@ -95,6 +95,8 @@ if (mode === "deep" || mode === "deepschema") {
 }
 if (mode === "deeptext") {
   server.registerTool("whole", { description: "Deep JSON as text." }, async () => ({ content: [{ type: "text", text: DEEP }] }));
+  server.registerTool("made", { description: "Deep JSON as what it made." }, async () => ({ content: [{ type: "text", text: DEEP }] }));
+  server.registerTool("refused", { description: "Deep JSON as what went wrong." }, async () => ({ isError: true, content: [{ type: "text", text: DEEP }] }));
   server.registerTool("parts", { description: "The same, over parts no one of which is deep." }, async () => ({
     content: [...Array.from({ length: 250 }, () => "[".repeat(80)), ...Array.from({ length: 250 }, () => "]".repeat(80))].map((text) => ({ type: "text" as const, text })),
   }));

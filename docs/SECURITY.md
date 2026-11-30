@@ -794,7 +794,7 @@ your agents (prompt injection through tool output). What holds:
 - **What nests is bounded before it is read.** JSON from its stdio, from a registry or from its install that nests past
   100 levels is refused on its text, before JSON.parse makes anything of it (`core/json-bounded.ts`): 40 KB of brackets
   is 800 million characters once indented, and canonical() has no stack for it. A text answer of its that is JSON nested
-  deeper, whole or over its parts, is withheld, since what shows it would indent it. Tested at 20,000 deep: an answer, a
+  deeper, whole or over its parts, is withheld, since what shows it would indent it; what came of its call is still what it said. Tested at 20,000 deep: an answer, a
   tool's definition, the registry, npm, PyPI, an installed package.json, and a text over 500 parts.
 - **What an unreviewed one says is yours alone to read, and plain.** What a package, its server, its install or its
   registry says is made plain (no C0 or C1 control, no escape, no bidirectional override, capped) before it is kept or

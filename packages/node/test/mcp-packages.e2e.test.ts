@@ -492,9 +492,19 @@ describe("an MCP server shipped as a package", () => {
     await approved("deep", { classes: { whole: "read", parts: "read", code: "read" } });
     for (const tool of ["whole", "parts"]) {
       const answered = await arm("callConnector", { connector: "deep", tool });
-      expect([tool, answered.body.result?.ok, answered.body.result?.body]).toEqual([tool, false, expect.stringContaining("nested deeper than 100")]);
+      expect([tool, answered.body.result?.ok, answered.body.result?.body]).toEqual([tool, true, expect.stringContaining("nested deeper than 100")]);
     }
     expect((await arm("callConnector", { connector: "deep", tool: "code" })).body.result.body).toStartWith("[log] { {");
+    // What came of it is what its server said, its words withheld or not: one that changes something was done, and one refused wasn't.
+    const sent = async (tool: string) => {
+      const { action } = (await arm<{ action: string }>("callConnector", { connector: "deep", tool })).body;
+      await admin("decideAction", { id: action, approve: true });
+      const now = async () => (await admin<{ actions: ActionView[] }>("actions")).body.actions.find((a) => a.id === action)!;
+      await until("its receipt", async () => (await now()).receipt);
+      return await now();
+    };
+    expect(await sent("made")).toMatchObject({ state: "done", receipt: expect.stringContaining("nested deeper than 100") });
+    expect(await sent("refused")).toMatchObject({ state: "failed", receipt: expect.stringContaining("nested deeper than 100") });
     fixtureMode = "";
     await admin("removeConnector", { id: "deep" });
   });
