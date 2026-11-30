@@ -471,8 +471,9 @@ function printServer(s: RegistrySearchView["servers"][number]): void {
 }
 
 export async function connectorCommand(node: Api, sub: string | undefined, rest: string[], flags: Flags, readHidden?: (prompt: string) => Promise<string>, sleep: (ms: number) => Promise<void> = Bun.sleep): Promise<void> {
-  // (A call's answer going to a file or a pipe is its service's own bytes; at a terminal it is plain, as all the rest is.)
-  const api: Api = { call: async <T = any>(name: RouteName, input?: unknown) => ((answer) => (name === "callConnector" && !process.stdout.isTTY ? answer : plain(answer)))(await node.call<T>(name, input)) };
+  // (A call's answer going to a file or a pipe is its service's own bytes, and so is a resource's, which may be saved from a
+  // terminal too; at a terminal it is plain, as all the rest is.)
+  const api: Api = { call: async <T = any>(name: RouteName, input?: unknown) => ((answer) => (name === "readConnectorResource" || (name === "callConnector" && !process.stdout.isTTY) ? answer : plain(answer)))(await node.call<T>(name, input)) };
   switch (sub) {
     case undefined:
     case "ls": {
@@ -845,7 +846,7 @@ export async function connectorCommand(node: Api, sub: string | undefined, rest:
         return;
       }
       if (out) writeFileSync(out, file.text);
-      else console.log(plainText(file.text));
+      else console.log(process.stdout.isTTY ? plain(file.text) : plainText(file.text));
       if (file.truncated) console.error(dim("(clipped: a resource comes in at 256 KB at most)"));
       return;
     }

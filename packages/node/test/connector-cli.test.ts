@@ -1,4 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ConnectorRequestView, ConnectorView, PackageReviewView, RouteName } from "@invincible/core";
 import { printReview, connectorCommand } from "../src/loop-cli.ts";
 
@@ -402,5 +405,30 @@ test("a call's answer nested 20,000 deep is printed as it came, at once, never e
     expect(performance.now() - started).toBeLessThan(500);
   } finally {
     quiet.mockRestore();
+  }
+});
+
+test("a resource saved to a file, or piped, is what its server gave: its tabs and its spacing too", async () => {
+  const text = "name\tcount\n\tone\u00a0two  \t3\n";
+  const { api } = node();
+  const read = { ...api, call: async <T,>() => ({ connector: "srv", uri: "x:y", file: { name: "n", type: "text/plain", text, truncated: false } }) as T };
+  const dir = mkdtempSync(join(tmpdir(), "inv-read-"));
+  try {
+    const out = join(dir, "table.tsv");
+    await connectorCommand(read as never, "read", ["srv", "x:y"], { out });
+    expect(readFileSync(out, "utf8")).toBe(text);
+    expect((await printed(() => connectorCommand(read as never, "read", ["srv", "x:y"], {}))).join("\n")).toBe(text);
+    // (At a terminal it is plain, as all the rest is.)
+    const tty = process.stdout.isTTY;
+    process.stdout.isTTY = true;
+    try {
+      expect((await printed(() => connectorCommand(read as never, "read", ["srv", "x:y"], {}))).join("\n")).toBe("name count\n one two   3\n");
+      await connectorCommand(read as never, "read", ["srv", "x:y"], { out });
+      expect(readFileSync(out, "utf8")).toBe(text);
+    } finally {
+      process.stdout.isTTY = tty;
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
