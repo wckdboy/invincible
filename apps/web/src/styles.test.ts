@@ -395,3 +395,25 @@ test("Work's two lists are one column: their rules the page's width, their words
   for (const row of [".home-needs > .home-needs-head", ".home-needs > .decision", ".home-needs > .home-needs-more"]) expect([row, value(row, "padding-inline")]).toEqual([row, `calc(var(--sp-4) + var(--safe-left)) ${inset}`]);
   expect(value(".home-work-rows > .work-row", "padding")).toBe(`10px ${inset} 11px calc(var(--sp-4) + var(--safe-left))`);
 });
+
+// The lead's word, 30 November 2026: the sidebar cut titles early. Measured: of a 251 px row a title had 160 px, its time 23;
+// the rest was the indent of a thread under its project (26 px, which your agent's own chats had too, under nothing) and the
+// gaps. Seven of eleven titles were cut, three of them to the same words.
+describe("a desk's sidebar's titles", () => {
+  const value = (selector: string, property: string) => all.filter((r) => r.selectors.includes(selector) && r.media.every((query) => holds(query, { width: 1440, touch: false }))).map((r) => r.body.match(new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`))?.[1]?.trim()).filter(Boolean).at(-1);
+
+  test("have the room a wide window has: the sidebar is 268 px on the narrowest desk and 316 from 1,440", () => {
+    expect(value(":root", "--sidebar-w")).toBe("clamp(268px, 22vw, 316px)");
+    expect(Math.min(316, Math.max(268, 0.22 * 1024))).toBe(268);
+    expect(Math.min(316, Math.max(268, 0.22 * 1440))).toBe(316);
+    // (And beside it, at 1440, the pages keep their columns: three of a wide grid, five of the agents' board.)
+    const page = 1440 - 316 - 2 * 32;
+    for (const [grid, columns, gap] of [[".grid.wide", 3, 12], [".board", 5, 16]] as const) expect(columns * Number(/(\d+)px\)?, 1fr/.exec(value(grid, "grid-template-columns")!)![1]) + (columns - 1) * gap).toBeLessThanOrEqual(page);
+  });
+
+  test("and nothing held beside them that isn't there: a time as wide as it is, gaps of six, a thread 22 px in and no further", () => {
+    expect([value(".desk-meta", "flex"), value(".desk-meta", "min-width")]).toEqual(["none", undefined]);
+    expect([value(".desk-row", "gap"), value(".desk-row", "padding")]).toEqual(["6px", "0 6px 0 var(--sp-2)"]);
+    expect(value('.desk-row[data-depth="1"]', "padding-left")).toBe("22px");
+  });
+});

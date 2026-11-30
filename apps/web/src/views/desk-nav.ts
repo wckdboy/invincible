@@ -86,15 +86,15 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     const said = `${thread.branch ? `, on ${thread.branch}` : ""}${thread.pull ? `, pull request #${thread.pull.number} ${thread.pull.state}` : ""}`;
     return rowOf({ key: `${thread.kind}:${thread.id}`, href: thread.href, face, title: thread.title, ...(chip ? { chip } : {}), ...(thread.pull ? { chipTone: `pull-${thread.pull.state}` } : {}), meta: age(thread.at, now), state: thread.state, label: `${thread.title}: ${withState(who, thread.state)}${said}, ${age(thread.at, now)}`, depth });
   };
-  const more = (key: string, hidden: number): HTMLElement =>
-    h("button", { type: "button", class: "desk-more", "data-depth": "1", onclick: () => ((open[key] = "all"), keepOpen(open), draw()) }, `Show ${hidden} more`);
-  const fewer = (key: string): HTMLElement => h("button", { type: "button", class: "desk-more", "data-depth": "1", onclick: () => (delete open[key], keepOpen(open), draw()) }, "Show fewer");
-  const threadsIn = (key: string, threads: Thread[], now: number): HTMLElement[] => {
+  const more = (key: string, hidden: number, depth: number): HTMLElement =>
+    h("button", { type: "button", class: "desk-more", "data-depth": depth ? "1" : null, onclick: () => ((open[key] = "all"), keepOpen(open), draw()) }, `Show ${hidden} more`);
+  const fewer = (key: string, depth: number): HTMLElement => h("button", { type: "button", class: "desk-more", "data-depth": depth ? "1" : null, onclick: () => (delete open[key], keepOpen(open), draw()) }, "Show fewer");
+  const threadsIn = (key: string, threads: Thread[], now: number, depth = 1): HTMLElement[] => {
     if (open[key] === "folded") return [];
     const all = open[key] === "all";
     const shown = shownThreads(threads, { all, current: current() });
     const hidden = threads.length - shown.length;
-    return [...shown.map((thread) => threadRow(thread, now)), ...(all ? (threads.length > THREADS_SHOWN ? [fewer(key)] : []) : hidden ? [more(key, hidden)] : [])];
+    return [...shown.map((thread) => threadRow(thread, now, depth)), ...(all ? (threads.length > THREADS_SHOWN ? [fewer(key, depth)] : []) : hidden ? [more(key, hidden, depth)] : [])];
   };
   /** A forge, quietly: its first letters, its name in full when pointed at. */
   const FORGE_MARKS: Readonly<Record<string, [string, string]>> = { github: ["GH", "GitHub"], forgejo: ["FJ", "Forgejo"], gitlab: ["GL", "GitLab"], git: ["git", "Plain git"] };
@@ -224,7 +224,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     replace(
       ownSlot,
       ...(own.length
-        ? [heading("Chats", "#/chat", ctx.can("chat") ? { label: "New chat", run: () => (startNewChat(), ctx.navigate("chat")) } : undefined), ...threadsIn("own", own, now)]
+        ? [heading("Chats", "#/chat", ctx.can("chat") ? { label: "New chat", run: () => (startNewChat(), ctx.navigate("chat")) } : undefined), ...threadsIn("own", own, now, 0)]
         : []),
     );
 
