@@ -1912,7 +1912,11 @@ internet, so it is off until you open it, and small.
     whom or what it would reach. A yes carries the app's grant (`app`), checked by the node: without it, as every app and
     CLI from before this would send it, a 400 says to update. So at a task's approval and its resume, a call's approval
     and its edit, and an order signed over one or naming an app. An app's call is approved on the node it is connected to
-    (another node's record of a yes sends nothing: an older one's names no app), never from a notification. Apps are turned
+    (another node's record of a yes sends nothing: an older one's names no app; the refusal names that node), never from a
+    notification. **In a fleet where a node is older than this**, that node's web app or CLI can still record a yes to an
+    app's call, or sign a standing order with an app among its callers, saying no name, and both replicate: the yes sends
+    nothing, and the order, shown as active, covers none of that app's calls, since one covers an app's only on the node it
+    was signed on (`connectors.e2e.test.ts`). Apps are turned
     on only from what shows this (`asks`);
   - **the primary gets no task of its run**: it neither approves nor declines one, nor takes up, gives again or re-words
     one you haven't approved, nor ships or merges what came of one on its own word. The app follows its work

@@ -620,8 +620,11 @@ export class ConnectorService {
       const native = defined && !isMcpTool(defined) ? defined.native : undefined;
       // A send of mail goes only where its order names, from now on here (sendCovered), whatever the date the replicas
       // read it by: what this node applies is so on every replica, before SENDS_NAME_RECIPIENTS_FROM and after.
+      // (A connected app's: only an order signed on this node, which had its name said back. A node from before apps signs
+      // one naming it with no name said, and it replicates.)
+      const app = appOfCaller(caller.by) !== null;
       const covering = this.activeOrders().find(
-        (o) => orderCovers(o, { connector: manifest.id, tool: input.tool, class: request.class, args, by: caller.by, digest, ...(native ? { native } : {}) }, this.now()) && (native === undefined || !MAIL_SENDS.has(native) || sendCovered(o, args)),
+        (o) => (!app || this.o.store.lww(`order:${o.id}`)?.device === this.o.identity.id) && orderCovers(o, { connector: manifest.id, tool: input.tool, class: request.class, args, by: caller.by, digest, ...(native ? { native } : {}) }, this.now()) && (native === undefined || !MAIL_SENDS.has(native) || sendCovered(o, args)),
       );
       // (Where one like it may have gone through, neither answers it, for a day: an order, or its own approval, answered the
       // first, and knows nothing of what became of it.)
@@ -1001,7 +1004,7 @@ export class ConnectorService {
       if (app !== undefined) throw new ConnectorCallError(400, "no connected app asked for that, or another one did");
       return;
     }
-    if (action.node !== this.o.identity.id) throw new ConnectorCallError(409, "a connected app asked for this: answer it on the node it is connected to");
+    if (action.node !== this.o.identity.id) throw new ConnectorCallError(409, `a connected app asked for this on ${this.o.store.device(action.node)?.name ?? "another node"}, the node it is connected to: answer it there`);
     if (app !== asked) throw new ConnectorCallError(400, "an app you connected asked for this. Update this app or the CLI to approve it: yours doesn't say so yet.");
   }
 

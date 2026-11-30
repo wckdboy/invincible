@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ActionView, APPROVAL_TTL_MS, b64u, type ConnectorView, decodeHlc, HlcClock, type LoopRunView, type LoopView, newNodeIdentity, type NoticeView, type OrderView, type RouteName, routes, MCP_LIBRARY } from "@invincible/core";
+import { type ActionView, APPROVAL_TTL_MS, b64u, type ConnectorView, decodeHlc, HlcClock, type LoopRunView, type LoopView, newNodeIdentity, type NoticeView, type OrderView, type RouteName, routes, MCP_LIBRARY, toolDigest } from "@invincible/core";
 import { enrollDevice, foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { ConnectorService } from "../src/connectors.ts";
@@ -483,7 +483,7 @@ describe("an approval has a send deadline", () => {
       }
     };
     const first = await ask("one");
-    expect(said(() => w.answerer.decide(first, true, null, undefined, undefined, grant))).toBe("409 a connected app asked for this: answer it on the node it is connected to");
+    expect(said(() => w.answerer.decide(first, true, null, undefined, undefined, grant))).toBe("409 a connected app asked for this on filer, the node it is connected to: answer it there");
     for (const app of [undefined, `ag_${"B".repeat(22)}`]) expect(said(() => w.filer.decide(first, true, null, undefined, undefined, app))).toBe("400 an app you connected asked for this. Update this app or the CLI to approve it: yours doesn't say so yet.");
     // (Nor by an edit of its words, nor by an order signed over it.)
     expect(said(() => w.filer.decide(first, true, null, undefined, { text: "mine" }))).toContain("400 an app you connected asked for this");
@@ -511,6 +511,28 @@ describe("an approval has a send deadline", () => {
     const yours = ((await w.filer.call({ connector: "forge", tool: "post", args: { text: "five" } }, { kind: "agent", by: "loop:x" })) as { action: string }).action;
     expect(said(() => w.filer.decide(yours, true, null, undefined, undefined, grant))).toBe("400 no connected app asked for that, or another one did");
     expect(said(() => w.filer.decide(yours, true, null))).toBe("done");
+  });
+
+  // The re-review's N10: a node from before apps signs an order with an app among its callers, saying back no name, and it replicates.
+  test("an order naming a connected app answers its calls only where it was signed: one that replicated from another node covers none", async () => {
+    const w = twoNodes();
+    const grant = `ag_${"A".repeat(22)}`;
+    const call = (by: string, text: string) => w.filer.call({ connector: "forge", tool: "post", args: { text } }, { kind: "agent", by, run: by.replace(/^arm:/, "arm.") });
+    const digest = toolDigest(manifest() as never, "post")!;
+    const signed = (on: LedgerStore, by: typeof w.g, id: string, callers: string[]) => on.emit(by, "order.set", { id, connector: "forge", tool: "post", class: "outward", args: {}, callers, until: w.clocks.f + 86_400_000, digest, label: "Posts" }, { trust: "owner" });
+    signed(w.storeG, w.g, `o_${"1".repeat(22)}`, [`app.${grant}`]);
+    signed(w.storeG, w.g, `o_${"2".repeat(22)}`, ["scribe"]);
+    w.sync(w.storeG, w.storeF);
+    expect(w.filer.orders().map((order) => order.state)).toEqual(["active", "active"]);
+    expect(await call(`arm:app.${grant}`, "one")).toMatchObject({ status: "asked" });
+    expect(w.sent()).toBe(0);
+    // Anyone else's calls are covered wherever it was signed, as before.
+    expect(await call("arm:scribe", "two")).toMatchObject({ status: "done" });
+    expect(w.sent()).toBe(1);
+    // Signed here, naming it, it covers them.
+    w.filer.sign({ connector: "forge", tool: "post", args: {}, callers: [`app.${grant}`], label: "Posts", app: grant }, null);
+    expect(await call(`arm:app.${grant}`, "three")).toMatchObject({ status: "done" });
+    expect(w.sent()).toBe(2);
   });
 
   async function approvedWhileAway(hoursAway: number) {
