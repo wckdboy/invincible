@@ -31,9 +31,9 @@ struct GivenCard: View {
                 .padding(.top, Space.s3)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("given.head")
-            ForEach(Array(ids.enumerated()), id: \.offset) { index, id in
+            ForEach(ids.indices, id: \.self) { index in
                 if index > 0 { Divider().padding(.leading, 24 + Space.s3) }
-                if let row = rows[index] { line(row) } else { waiting(id) }
+                if let row = rows[index] { line(row) } else { waiting }
             }
             Divider()
             fold(team: team, faces: faces)
@@ -46,62 +46,24 @@ struct GivenCard: View {
         .accessibilityIdentifier("chat.given")
     }
 
-    /// A task it gave: its agent's face, still; its name and what it did in a line (its verdict first, in red, where it
-    /// didn't pass); and how long its run took, or how it stands, with where its work went once shipped.
+    /// A task it gave: its row, which opens its thread.
     private func line(_ row: TasksGiven.Row) -> some View {
-        let end = [row.shipped, row.end.isEmpty ? nil : row.end].compactMap(\.self).joined(separator: " · ")
-        let words = Text("\(row.verdict.map { Text("\($0) · ").foregroundStyle(Color.danger) } ?? Text(""))\(row.line)")
-        return Button { openPlace?(.task(row.id)) } label: {
-            Group {
-                if typeSize.isAccessibilitySize {
-                    // At the accessibility sizes nothing is cut: its name beside its face, then its line and its length.
-                    VStack(alignment: .leading, spacing: Space.s1) {
-                        HStack(spacing: Space.s2) {
-                            AgentFace(id: row.assignee, profile: row.avatar, size: 24, dot: false)
-                            Text(row.name).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
-                        }
-                        words.font(.footnote).foregroundStyle(.secondary).lineLimit(3)
-                        if !end.isEmpty { Text(end).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, Space.s2)
-                } else {
-                    HStack(spacing: Space.s3) {
-                        AgentFace(id: row.assignee, profile: row.avatar, size: 24, dot: false)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(row.name).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
-                            words.font(.footnote).foregroundStyle(.secondary)
-                        }
-                        .lineLimit(1)
-                        Spacer(minLength: Space.s2)
-                        if !end.isEmpty {
-                            Text(end).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
-                        }
-                    }
-                }
-            }
-            .frame(minHeight: Self.rowHeight)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(openPlace == nil)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.name): \(row.verdict.map { "\($0). " } ?? "")\(row.line)\(end.isEmpty ? "" : ". \(end)")")
-        .accessibilityHint("Opens its thread")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("given.\(row.id)")
+        let end = row.ends
+        return Button { openPlace?(.task(row.id)) } label: { GivenRow(row: row).contentShape(.rect) }
+            .buttonStyle(.plain)
+            .disabled(openPlace == nil)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(row.name): \(row.verdict.map { "\($0). " } ?? "")\(row.line)\(end.isEmpty ? "" : ". \(end)")")
+            .accessibilityHint("Opens its thread")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("given.\(row.id)")
     }
 
-    /// A task the team doesn't hold yet (or before the team is read): a row in waiting, the height of any other.
-    private func waiting(_ id: String) -> some View {
-        HStack(spacing: Space.s3) {
-            Circle().fill(.quaternary).frame(width: 24, height: 24)
-            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.quaternary).frame(width: 140, height: 10)
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: Self.rowHeight)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("A task it gave, being read")
+    /// A task the team doesn't hold yet (or before the team is read): a row in waiting, as tall as any other.
+    private var waiting: some View {
+        GivenRow(row: nil)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("A task it gave, being read")
     }
 
     /// Run timeline and the run's length, folded; the timeline drawn once opened, as the team stands as it is drawn.
@@ -132,6 +94,74 @@ struct GivenCard: View {
         if timelineOpen {
             RunTimelineView(timeline: timeline, headed: false).padding(.bottom, Space.s3)
         }
+    }
+}
+
+/// A task it gave as the card's row (its agent's still face, its name with how long it took or how it stands at the end of
+/// the name's line, and what it did in a line, its verdict first in red where it didn't pass), or a task the team doesn't
+/// hold yet (nil), in waiting. One layout for both, every line one line of text whether or not it has words yet, so a row
+/// in waiting is exactly as tall as the row it becomes at every text size (GivenRowTests). At the accessibility sizes its
+/// parts are a line each, and what it did has two.
+struct GivenRow: View {
+    let row: TasksGiven.Row?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: Space.s1) {
+                    HStack(spacing: Space.s2) {
+                        face
+                        whole(name, .footnote.weight(.semibold))
+                    }
+                    words.lineLimit(2, reservesSpace: true)
+                    whole(end, .caption)
+                }
+                .padding(.vertical, Space.s2)
+            } else {
+                HStack(spacing: Space.s3) {
+                    face
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
+                            name
+                            Spacer(minLength: 0)
+                            end.layoutPriority(1)
+                        }
+                        words.lineLimit(1)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: GivenCard.rowHeight, alignment: .leading)
+    }
+
+    /// A line whole on one line: shrunk to fit where it must be, in a line's full height whatever its size, so nothing moves.
+    private func whole(_ text: some View, _ font: Font) -> some View {
+        Text(" ").font(font).frame(maxWidth: .infinity, alignment: .leading).overlay(alignment: .leading) { text.minimumScaleFactor(0.5) }
+    }
+
+    private var face: some View {
+        Group {
+            if let row { AgentFace(id: row.assignee, profile: row.avatar, size: 24, dot: false) } else { Circle().fill(.quaternary) }
+        }
+        .frame(width: 24, height: 24)
+    }
+
+    private var name: some View {
+        Text(row?.name ?? " ").font(.footnote.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+    }
+
+    private var end: some View {
+        Text(row.flatMap { $0.ends.isEmpty ? nil : $0.ends } ?? " ").font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+    }
+
+    private var words: some View {
+        Text("\(row?.verdict.map { Text("\($0) · ").foregroundStyle(Color.danger) } ?? Text(""))\(row?.line ?? " ")")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .overlay(alignment: .leading) {
+                if row == nil { RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.quaternary).frame(width: 140, height: 10) }
+            }
     }
 }
 

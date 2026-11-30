@@ -53,6 +53,8 @@ enum TasksGiven {
         let tone: Tone
         /// Its verdict where it didn't pass ("Failed · gate 2", "Gave up", "Stopped"); nil where it passed or is in hand.
         let verdict: String?
+        /// What its row ends with: where its work went once shipped, then how long its run took or how it stands.
+        var ends: String { [shipped, end].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ") }
     }
 
     /// Which answer gave each task: the latest answer whose own time holds the moment it was given, else the latest one
