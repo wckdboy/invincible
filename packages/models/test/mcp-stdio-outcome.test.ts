@@ -122,7 +122,9 @@ describe("a call to a package's server whose answer never came", () => {
     const first = call(slow, "outward", "x".repeat(600 * 1024));
     const second = await call(slow, "outward", "y".repeat(600 * 1024));
     expect([(second as { threw?: string }).threw, second.unknown]).toEqual(["StdioUnsent", undefined]);
-    // (What it was sent before is another matter.)
+    // (What it was sent before is another matter: it may yet be answered.)
+    expect([slow.ended, slow.inFlight]).toEqual([false, 1]);
+    await slow.close();
     expect((await first).unknown).toContain("before an answer came");
     expect(full.called.length).toBe(1);
   });

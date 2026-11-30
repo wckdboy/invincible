@@ -207,6 +207,30 @@ describe("what it makes this node write to it", () => {
     return String(why);
   };
   const ping = (id: unknown) => JSON.stringify({ jsonrpc: "2.0", id, method: "ping" });
+  const ask = (id: unknown) => JSON.stringify({ jsonrpc: "2.0", id, method: "roots/list" });
+  /** One that reads what it is sent when `reading` says, and answers it then. */
+  function slow(reading: () => Promise<void>) {
+    const said = { called: 0, answered: [] as string[] };
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    let end: (code: number) => void = () => {};
+    const push = (line: string) => controller.enqueue(new Uint8Array(Buffer.from(`${line}\n`)));
+    const server: StdioServer = {
+      write: (line) => {
+        const asked = JSON.parse(line) as { id?: unknown; method?: string };
+        if (asked.method === "initialize") return push(JSON.stringify({ jsonrpc: "2.0", id: asked.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } } }));
+        if (asked.method === "notifications/initialized") return undefined;
+        return reading().then(() => {
+          if (asked.method !== "tools/call") return void said.answered.push(line);
+          said.called++;
+          push(JSON.stringify({ jsonrpc: "2.0", id: asked.id, result: { content: [{ type: "text", text: "ok" }] } }));
+        });
+      },
+      stdout: new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) }),
+      exited: new Promise((resolve) => (end = resolve)),
+      stop: async () => end(137),
+    };
+    return Object.assign(said, { server, push });
+  }
 
   test("a request of its own by an id over 256 characters, or by what is no id, ends it: no more of it is said back", async () => {
     for (const id of ["x".repeat(257), "x".repeat(400_000), null, true, [1], { a: 1 }, 1.5, 1e300]) {
@@ -229,17 +253,45 @@ describe("what it makes this node write to it", () => {
     await channel.close();
   });
 
-  test("one that reads nothing of what it is sent is ended, with a little unread: its own requests, and this node's jobs", async () => {
+  test("one that reads nothing of what it is answered is ended, with a little unread", async () => {
     const asks = deaf(async (push) => {
-      for (let i = 0; i < 1_900; i++) push(ping(`${i}`.padEnd(256, "x")));
+      for (let i = 0; i < 500; i++) push(ask(`${i}`.padEnd(256, "x")));
     });
     const channel = new StdioMcpServer(asks.server, []);
     const end = ended(channel);
     await channel.open(5_000);
-    const jobs = Array.from({ length: 12 }, () => callMcpTool({ vault, redact: (text) => channel.redact(text), transport: () => channel.transport() }, manifest, { ...CALL, args: { text: "a ".repeat(100_000) } }).then((r) => r.body, (e: Error) => e.message));
     expect(await end).toContain("reads nothing");
-    expect(asks.written()).toBeLessThan(1_500_000);
-    expect((await Promise.all(jobs)).every((said) => said.includes("reads nothing") || said.length > 0)).toBe(true);
+    expect(asks.written()).toBeLessThan(200_000);
+  }, 30_000);
+
+  test("N3: a job whose request doesn't fit beside what it hasn't read yet isn't sent, and it is nobody else's trouble: those in flight, and what it asks itself, are answered as it reads", async () => {
+    // (It reads nothing for a while, then all of it, as a slow one does; it asks for something of its own meanwhile.)
+    let read!: () => void;
+    let reading = new Promise<void>((resolve) => (read = resolve));
+    const s = slow(() => reading);
+    const channel = new StdioMcpServer(s.server, []);
+    await channel.open(5_000);
+    const call = (text: string) => callMcpTool({ vault, redact: (said) => channel.redact(said), transport: () => channel.transport() }, manifest, { ...CALL, args: { text } }).then((r) => r.body, (e: Error) => `${e.constructor.name}: ${e.message}`);
+    const big = "a ".repeat(100_000);
+    const first = Array.from({ length: 5 }, () => call(big));
+    await Bun.sleep(20);
+    const past = await Promise.all([call(big), call(big)]);
+    for (const said of past) expect(said).toMatch(/^StdioUnsent: it hasn't read what it was sent before/);
+    // (A small one still fits.)
+    const small = call("b");
+    for (let i = 0; i < 100; i++) s.push(ask(i));
+    s.push(ping("p"));
+    await Bun.sleep(20);
+    expect([channel.ended, channel.inFlight]).toEqual([false, 6]);
+    read();
+    reading = Promise.resolve();
+    expect((await Promise.all([...first, small])).join(" ")).toBe("ok ok ok ok ok ok");
+    for (const until = Date.now() + 5_000; s.answered.length < 101 && Date.now() < until; ) await Bun.sleep(5);
+    expect(s.answered.length).toBe(101);
+    // And once it has read it all, the next is sent.
+    expect(await call(big)).toBe("ok");
+    expect(s.called).toBe(7);
+    await channel.close();
   }, 30_000);
 
   test("what answers a job is what read its request: an answer made up by its number is one nobody asked for", async () => {
@@ -265,7 +317,7 @@ describe("what it makes this node write to it", () => {
 
   test("its own requests are answered so many times between two answers of its, and no more", async () => {
     const s = deaf(async (push) => {
-      for (let i = 0; i < 1_500; i++) push(ping(i));
+      for (let i = 0; i < 1_500; i++) push(ask(i));
     }, { reads: true });
     const channel = new StdioMcpServer(s.server, []);
     await channel.open(5_000);
@@ -277,7 +329,7 @@ describe("what it makes this node write to it", () => {
     let more: (line: string) => void = () => {};
     const answers = deaf((push) => {
       more = push;
-      for (let i = 0; i < 500; i++) push(ping(i));
+      for (let i = 0; i < 500; i++) push(ask(i));
     }, { reads: true });
     const other = new StdioMcpServer(answers.server, []);
     await other.open(5_000);
@@ -286,9 +338,9 @@ describe("what it makes this node write to it", () => {
     for (const until = Date.now() + 5_000; answers.lines.length < 503 && Date.now() < until; ) await Bun.sleep(5);
     more(JSON.stringify({ jsonrpc: "2.0", id: JSON.parse(answers.lines.at(-1)!).id, result: { tools: [] } }));
     await job;
-    more(ping("again"));
+    more(ask("again"));
     for (const until = Date.now() + 5_000; answers.lines.length < 504 && Date.now() < until; ) await Bun.sleep(5);
-    expect(JSON.parse(answers.lines.at(-1)!)).toMatchObject({ id: "again", result: {} });
+    expect(JSON.parse(answers.lines.at(-1)!)).toMatchObject({ id: "again", error: { code: -32601 } });
     await other.close();
   }, 30_000);
 

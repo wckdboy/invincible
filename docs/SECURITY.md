@@ -791,8 +791,9 @@ your agents (prompt injection through tool output). What holds:
   package's sandbox and its `docker inspect` hold none of it).
 - **It is spoken to as an untrusted server.** The node initializes it once and offers it no capability: no sampling,
   roots or elicitation; a ping is answered, any other request of its refused, 500 of them between two answers of its, each
-  by an id of at most 256 characters (a longer one ends it); and it is ended where it leaves over 1 MB of what it is sent
-  unread. What answers a job is what read its request: its id is made up. What it writes is read a line at a time,
+  by an id of at most 256 characters (a longer one ends it). A call that doesn't fit beside 1 MB it hasn't read yet isn't
+  sent, and no other one is the worse for it; it is ended where it leaves 128 KB of what it is answered itself unread. What
+  answers a job is what read its request: its id is made up. What it writes is read a line at a time,
   each at most 512 KB (as an HTTP server's whole answer is), a line that isn't MCP ends it, and so do over 2,000 lines,
   blank ones too, or 8 MB, that answer nothing (none of which is read past its method). However much there is to read,
   each server's output has this thread for 4 ms at a time (or one frame, of 512 KB at most, or one text of it), and the event loop has its turn

@@ -17,9 +17,10 @@ import { MAX_RESPONSE_BYTES } from "./connectors.ts";
  *   cut there, and ANSWER_TEXT for anything else, which is refused past it; nor of all the answers of one job (a list's
  *   pages) than JOB_TEXT (N3).
  * - It is initialized once, by this, declaring no capability of the client's (no sampling, no roots, no elicitation): so
- *   it can only answer. A request of its own is answered here: a ping, and anything else refused; ASKED_MAX of them between
- *   two answers of its own, each by an id of at most ID_MAX characters. What it is sent and doesn't read is UNREAD_BYTES at
- *   most: past it, it is ended.
+ *   it can only answer. A request of its own is answered here: a ping, and anything else refused;
+ *   ASKED_MAX of them between two answers of its own, each by an id of at most ID_MAX characters. What a job would send it
+ *   past the UNREAD_BYTES it hasn't read yet isn't sent, and that is that job's trouble alone; what it is answered and
+ *   doesn't read is UNREAD_ANSWERS at most: past it, it is ended.
  * - Each job (mcp-connectors.ts withMcp: list the tools, describe one, call one) is a Transport of its own over it: its
  *   initialize answered from the one the server gave, its requests sent with ids of the channel's own (each made up, so
  *   what answers one has read it), and only its own answers back to it. So the remote MCP client's code, and every fence it holds, runs unchanged over a sandbox's stdio.
@@ -63,8 +64,9 @@ export const UNASKED_BYTES = 8 * 1024 * 1024;
 const ASKED_MAX = 500;
 /** The longest an id of its is, said back to it: longer, the channel ends. */
 const ID_MAX = 256;
-/** The most that is sent to it and not read by it. */
+/** The most that its jobs send it and it hasn't read, and the most that it was answered and hasn't. */
 const UNREAD_BYTES = 1024 * 1024;
+const UNREAD_ANSWERS = 128 * 1024;
 /** How long what it wrote is still read once it ended, where its output doesn't end with it; and how long its end is waited for once its output did. */
 const READ_AFTER_MS = 500;
 const END_AFTER_MS = 50;
@@ -124,8 +126,8 @@ export class StdioMcpServer {
   private unaskedBytes = 0;
   /** How many requests of its own came since its last answer (ASKED_MAX). */
   private asked = 0;
-  /** What it was sent that it hasn't read (UNREAD_BYTES). */
-  private unread = 0;
+  /** What its jobs sent it, and what it was answered, that it hasn't read. */
+  private readonly unread = { jobs: 0, answers: 0 };
   /** When it last had nothing in flight (ms), or null while it has. */
   private quietSince: number | null;
   /** Told when the server says its tools changed (it is held to its pins again: the node's mcp-packages.ts). */
@@ -167,15 +169,20 @@ export class StdioMcpServer {
     return info && typeof info.name === "string" ? { name: info.name.slice(0, 64), version: String(info.version ?? "").slice(0, 64) } : null;
   }
 
-  private send(message: JSONRPCMessage): void {
+  private send(message: JSONRPCMessage, as: "jobs" | "answers" = "jobs"): void {
     const line = `${JSON.stringify(message)}\n`;
-    if (!this.broken && this.unread + line.length > UNREAD_BYTES) this.end(new StdioBroken(`it reads nothing of what it is sent (${Math.round(this.unread / 1024)} KB of it)`));
     if (this.broken || this.over) throw new StdioUnsent(this.broken?.message ?? "the server ended");
+    const past = this.unread[as] + line.length > (as === "jobs" ? UNREAD_BYTES : UNREAD_ANSWERS);
+    if (past && as === "jobs") throw new StdioUnsent(`it hasn't read what it was sent before (${Math.round(this.unread.jobs / 1024)} KB of it), and this doesn't fit beside it`);
+    if (past) {
+      this.end(new StdioBroken(`it reads nothing of what it is answered (${Math.round(this.unread.answers / 1024)} KB of it)`));
+      return;
+    }
     const held = this.server.write(line);
     if (!(held instanceof Promise)) return;
-    this.unread += line.length;
+    this.unread[as] += line.length;
     held.then(
-      () => void (this.unread -= line.length),
+      () => void (this.unread[as] -= line.length),
       () => this.end(new StdioBroken("it closed its input")),
     );
   }
@@ -259,7 +266,7 @@ export class StdioMcpServer {
       if (++this.asked > ASKED_MAX) return;
       const answer: JSONRPCMessage = message.method === "ping" ? { jsonrpc: "2.0", id: message.id, result: {} } : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "this client offers nothing to ask" } };
       try {
-        this.send(answer);
+        this.send(answer, "answers");
       } catch {
         // (Ended meanwhile.)
       }
