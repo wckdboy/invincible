@@ -3,14 +3,15 @@ import type { Ctx } from "../context.ts";
 import { isWaiting } from "../live.ts";
 import { PRIMARY, seating } from "../lib/arrange.ts";
 import { primaryState, type AgentState } from "../lib/agent-state.ts";
-import { primaryNow, type Now } from "../lib/now.ts";
+import { nowUncounted, type Now } from "../lib/now.ts";
 import { primaryName } from "../lib/primary.ts";
-import { homeRows, primaryNeeds, rosterRows, type RosterRow, type Said } from "../lib/roster.ts";
+import { homeRows, rosterRows, type RosterRow, type Said } from "../lib/roster.ts";
 import { teamHash } from "../lib/team.ts";
 import { seat } from "../ui/avatar.ts";
 import type { Signal } from "../ui/signal.ts";
 import { answerStep, chatActivity, primaryWork, nodeTurns, runsInHand, unreadChats } from "./chat.ts";
 import { openDirect } from "./team-forms.ts";
+import { primaryWaits } from "./needs.ts";
 
 /*
  * The agents' seats: the primary first, then every agent, then each room; each with one line of latest activity and its state in a word
@@ -72,7 +73,7 @@ export function tableOf(ctx: Ctx): Table {
   const asks = ctx.live.actions.value.filter((action) => isWaiting(action, now));
   const rows = snapshot ? rosterRows({ snapshot, said, asks, nodes: nodesOf(ctx), now }) : [];
   const agents = rows.filter((row) => row.kind === "agent");
-  const primary = primaryNow({ ...primaryWork(), needs: ctx.live.inboxLoaded.value ? primaryNeeds(ctx.live.inboxCount.value, asks, snapshot?.agents.map((person) => person.id) ?? []) : null });
+  const primary = nowUncounted({ ...primaryWork(), needs: primaryWaits(ctx) });
   const seats = seating(agents.map((row) => row.id)).map((id): Seat => {
     if (id === PRIMARY) return { id, name: primaryName(), line: primary.text, state: primaryState(primary), needs: primary.tone === "warn", href: "#/chat", room: null, row: null, now: primary };
     const row = agents.find((agent) => agent.id === id)!;

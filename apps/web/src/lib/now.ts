@@ -55,6 +55,18 @@ export function primaryNow(input: NowInput): Now {
 }
 
 /**
+ * Its line beside the one place that counts what needs you (Needs you, on a desk's sidebar and a phone's list): that it
+ * waits for you, after what it is doing, never how much again (the lead's word, 30 November 2026: one screen said "Needs
+ * you 9", "8 things need you" and "4 need you", three counts of three things). The same tone and face as primaryNow.
+ */
+export function nowUncounted(input: NowInput): Now {
+  const now = primaryNow(input);
+  if (!input.needs) return now;
+  const { doing } = lineParts(input);
+  return { ...now, text: doing ? `${doing} · waits for your answer` : "Waits for your answer" };
+}
+
+/**
  * Its line as the PWA shows it (26 November 2026): when something needs you, that first, then what it is doing. The line
  * is amber then, and a phone cuts its end: "Working on: Make syn…" in amber said one thing in words and another in
  * colour, its "· 2 things need you" cut off (there is no Inbox badge beside it on a phone since its tab bar went). The

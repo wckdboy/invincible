@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TeamDelivery, TeamRoom, TeamTask, Agent } from "@invincible/core/team";
-import { homePrimaryLine, homeRows, primaryNeeds, rosterRows, agentOfCaller, type RosterInput } from "./roster.ts";
+import { homePrimaryLine, homeRows, primaryNeeds, rosterRows, agentOfCaller, seatsLine, type RosterInput } from "./roster.ts";
 
 const NOW = 1_000_000;
 const person = (id: string, more: Partial<Agent> = {}): Agent => ({ id, name: id[0]!.toUpperCase() + id.slice(1), instructions: `Does ${id}'s job.\nIn detail.`, role: "engineer", harness: "native", enabled: true, dailyTurns: 40, turnsToday: 1, memory: "", repository: null, workspaceNode: null, workspace: null, createdAt: 1, updatedAt: 1, ...more });
@@ -371,4 +371,21 @@ describe("a row's plain line, as a phone's list says it (phone-gaps: what was la
     expect(forge({ tasks: [task("ada", "proposed", { room: "forge", proposedBy: "lin", title: "Check it" })] }).plain).toBe("Lin suggests “Check it”");
     expect(forge({}, { said: new Map([["forge", { speaker: "lin", speakerName: "Lin", text: "I take the app.", createdAt: 50 }]]) }).plain).toBe("Lin: I take the app.");
   });
+});
+
+// (The board said "4 need you" of two agents that did and two whose work had failed, beside Needs you's nine.)
+test("the agents in a line: how many, at work and failed; how much needs you is Needs you's alone to count", () => {
+  expect(seatsLine(10, ["needs", "working", "failed", "unread", "resting", "needs", "working", "paused", "failed"])).toBe("10 · 2 working · 2 failed");
+  expect(seatsLine(3, ["needs", "resting", "unread"])).toBe("3");
+});
+
+test("one count of what needs you: every place that says one asks needsTotal, and none counts the Inbox alone", async () => {
+  const src = new URL("..", import.meta.url).pathname;
+  const counting: string[] = [];
+  for await (const file of new Bun.Glob("**/*.ts").scan(src)) {
+    if (file.endsWith(".test.ts") || ["live.ts", "views/needs.ts"].includes(file)) continue;
+    const text = await Bun.file(`${src}${file}`).text();
+    if (/inboxCount\.(value|watch)|needsCount\(/.test(text)) counting.push(file);
+  }
+  expect(counting).toEqual([]);
 });

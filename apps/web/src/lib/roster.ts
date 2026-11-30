@@ -65,6 +65,13 @@ export const agentOfCaller = (by: string): string | null => /^arm:team\.[a-f0-9]
 export const primaryNeeds = (inbox: number, asks: readonly Pick<Ask, "by">[], agents: readonly string[]): number =>
   Math.max(0, inbox - asks.filter((ask) => agents.includes(agentOfCaller(ask.by) ?? "")).length);
 
+/** The agents in a line over them: how many, how many at work and how many whose work failed. Never how many need you:
+ * that is counted in one place (Needs you), of decisions, not agents. */
+export function seatsLine(agents: number, states: readonly AgentState[]): string {
+  const of = (state: AgentState) => states.filter((one) => one === state).length;
+  return [String(agents), of("working") ? `${of("working")} working` : "", of("failed") ? `${of("failed")} failed` : ""].filter(Boolean).join(" · ");
+}
+
 type Job = (TeamTask & { task: true }) | (TeamDelivery & { task?: undefined });
 const firstLine = (text: string | null | undefined): string => (text ?? "").trim().split("\n")[0]?.trim() ?? "";
 const titled = (task: Pick<TeamTask, "title">): string => `“${task.title}”`;

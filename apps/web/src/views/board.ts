@@ -14,6 +14,7 @@ import { icon } from "../ui/icons.ts";
 import { openSeat, type Seat, seatFace, type Table, tableOf, tableSources } from "./roster.ts";
 import { editAgent, editRoom, giveToAgents } from "./team-forms.ts";
 import { outsideSection } from "./outside.ts";
+import { seatsLine } from "../lib/roster.ts";
 
 /*
  * The agents' own page (#/team with no conversation open): everyone at the table, the primary first, as a board of cards (each agent's portrait in its seat, its name and job, its state in a word, what it is doing
@@ -122,9 +123,7 @@ export function agentsHome(ctx: Ctx, root: HTMLElement, scope: Scope): void {
     if (!page.isConnected) replace(root, page);
     give.hidden = !agents;
     body.dataset.view = view;
-    const working = now.seats.filter((seated) => seated.state === "working").length;
-    const waiting = now.seats.filter((seated) => seated.state === "needs" || seated.state === "failed").length;
-    const count = [String(agents), working ? `${working} working` : "", waiting ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : ""].filter(Boolean).join(" · ");
+    const count = seatsLine(agents, now.seats.map((seated) => seated.state));
     const seatNew = canEdit;
     keepPlace(body, () =>
       replace(

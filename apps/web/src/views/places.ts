@@ -2,6 +2,7 @@ import type { Ctx } from "../context.ts";
 import { type Place, placesFor, placesIndex } from "../lib/nav.ts";
 import { list, listRow, section } from "../ui/controls.ts";
 import { h } from "../ui/dom.ts";
+import { needsTotal } from "./needs.ts";
 
 /*
  * Every place, as More (#/more) lists them: the whole index as a page, with a line saying what is in each. The agents,
@@ -23,6 +24,6 @@ export function placeRow(place: Place, waiting = 0): HTMLElement {
 
 /** More's index as sections: the agents on its own, then More's headings. */
 export function placesSections(ctx: Ctx): HTMLElement[] {
-  const waiting = ctx.live.inboxCount.value;
+  const waiting = needsTotal(ctx);
   return placesIndex(placesFor(ctx.can)).map((group) => (group.heading ? section(group.heading, {}, list(group.places.map((place) => placeRow(place, waiting)), { nav: group.heading })) : list(group.places.map((place) => placeRow(place, waiting)), { nav: "The agents" })));
 }

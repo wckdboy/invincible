@@ -4,11 +4,9 @@ import { findSecrets } from "@invincible/core/secret-scan";
 import type { QueuedMessage, QueueHold, TurnView } from "@invincible/core/turns";
 import { type Api, ApiError, isAbort, mayHaveDone } from "../api.ts";
 import { errorMessage, type Live, type View } from "../context.ts";
-import { isWaiting } from "../live.ts";
 import { type ChatAction, chatActions, CHATS_MENU, filterConversations, groupConversations, mainPull, mostRecent, titleRepeats, worktreeDetails } from "../lib/chats.ts";
-import { primaryNow, type NowInput } from "../lib/now.ts";
+import { nowUncounted, type NowInput } from "../lib/now.ts";
 import { runInHand } from "../lib/runs.ts";
-import { primaryNeeds } from "../lib/roster.ts";
 import { plural } from "../lib/text.ts";
 import { duration, relativeTime } from "../lib/time.ts";
 import { lookedWords } from "../lib/underway.ts";
@@ -36,7 +34,7 @@ import { attachedView, attachTray, type Waiting } from "./attach-tray.ts";
 import { openAside } from "./chat-aside.ts";
 import { openChatPulls } from "./chat-pulls.ts";
 import { openComputer } from "./computer.ts";
-import { openWaiting } from "./needs.ts";
+import { needsTotal, openWaiting, primaryWaits } from "./needs.ts";
 import { underway } from "./underway.ts";
 import { controlTeam } from "./team-forms.ts";
 import { taskActions } from "../lib/task-card.ts";
@@ -817,9 +815,8 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   let away: AwayView | null = null;
   let awayCounted = false;
   function renderNow(): void {
-    const waiting = ctx.live.actions.value.filter((action) => isWaiting(action));
-    const needs = ctx.live.inboxLoaded.value ? primaryNeeds(ctx.live.inboxCount.value, waiting, ctx.live.team.value?.agents.map((person) => person.id) ?? []) : null;
-    const now = primaryNow({ ...primaryWork(), needs });
+    const now = nowUncounted({ ...primaryWork(), needs: primaryWaits(ctx) });
+    const needs = needsTotal(ctx);
     if (nowLine.textContent !== now.text) {
       nowLine.textContent = now.text;
       nowLine.dataset.tone = now.tone;
@@ -827,7 +824,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       who.setAttribute("aria-label", `${primaryName()}: ${now.text}. See what it has in hand.`);
     }
     inboxCount.hidden = !needs;
-    inboxCount.textContent = String(needs ?? "");
+    inboxCount.textContent = String(needs);
     inbox.setAttribute("aria-label", needs ? `Needs you: ${needs} waiting` : "Needs you");
     // Its orbs in the colour and the mood of where it stands: at work while it answers or works, waiting while
     // something needs you, done while an answer of its is new to you, idle otherwise. (Both are its one orb: drawn

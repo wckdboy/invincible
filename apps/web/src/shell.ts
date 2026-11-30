@@ -41,7 +41,7 @@ import { syncPush, takeDownWithdrawn } from "./views/notifications.ts";
 import { connectorsView } from "./views/connectors.ts";
 import { findingsView } from "./views/findings.ts";
 import { fleetView, openInvite } from "./views/fleet.ts";
-import { needsCount, needsView, openWaiting } from "./views/needs.ts";
+import { needsTotal, needsView, openWaiting } from "./views/needs.ts";
 import { workNow, workSources } from "./views/work-rows.ts";
 import { loopsView, openLoopSheet } from "./views/loops.ts";
 import { memoryView, openRemember } from "./views/memory.ts";
@@ -341,12 +341,9 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
 
   // ---------- live chrome ----------
   // One count of what needs you, everywhere (the iPhone's): the page's title and the app's icon say the count Home's
-  // header, its Needs you and the list say (views/needs.ts needsCount: each thing waiting, and each task that needs
+  // header, its Needs you and the list say (views/needs.ts needsTotal: each thing waiting, and each task that needs
   // you), never the Inbox's alone beside it.
-  const needsNow = (): number => {
-    const work = hasWork ? workNow(ctx) : null;
-    return work ? needsCount(ctx, work) : live.inboxCount.value;
-  };
+  const needsNow = (): number => needsTotal(ctx);
   let titleLabel = "Invincible";
   const retitle = (): void => {
     const n = needsNow();

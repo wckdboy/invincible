@@ -16,7 +16,7 @@ import { agentMark, markStateOfAgent } from "../ui/mark.ts";
 import { appMark } from "../ui/orb.ts";
 import { openChatId } from "../prefs.ts";
 import { nodeTurns, onChatsChanged, startNewChat, unreadChats } from "./chat.ts";
-import { needsCount } from "./needs.ts";
+import { needsTotal } from "./needs.ts";
 import { tableOf, tableSources } from "./roster.ts";
 import type { Sidebar } from "./sidebar.ts";
 import { askProjects, projectNames, projectsAnswered, refreshProjects, workNow, workSources } from "./work-rows.ts";
@@ -131,8 +131,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     );
 
   const drawNeeds = (): void => {
-    const work = ctx.live.inboxLoaded.value ? workNow(ctx) : null;
-    const n = work ? needsCount(ctx, work) : ctx.live.inboxCount.value;
+    const n = needsTotal(ctx);
     needsCountEl.textContent = n ? String(n) : "";
     needs.dataset.count = n ? "some" : "none";
     needs.setAttribute("aria-label", n ? `Needs you: ${n}` : "Needs you: nothing");

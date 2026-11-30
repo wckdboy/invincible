@@ -8,7 +8,7 @@ import { guardianMark } from "../ui/glass.ts";
 import { icon, type IconName } from "../ui/icons.ts";
 import { agentMark, markStateOfAgent } from "../ui/mark.ts";
 import { appMark } from "../ui/orb.ts";
-import { needsCount } from "./needs.ts";
+import { needsTotal } from "./needs.ts";
 import { homeTimes, tableOf, tableSources } from "./roster.ts";
 import { askProjects, projectNames, workNow, workSources } from "./work-rows.ts";
 import { editAgent, editRoom, openDirect } from "./team-forms.ts";
@@ -119,8 +119,7 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
   const needsCountEl = h("span", { class: "roster-count tnum" });
   const needs = h("a", { class: "roster-needs", href: "#/inbox", onclick: () => picked() }, icon("inbox", { size: 16 }), h("span", { class: "roster-text" }, h("span", { class: "roster-name" }, "Needs you")), needsCountEl);
   const drawNeeds = (): void => {
-    const work = ctx.live.inboxLoaded.value ? workNow(ctx) : null;
-    const n = work ? needsCount(ctx, work) : ctx.live.inboxCount.value;
+    const n = needsTotal(ctx);
     needsCountEl.textContent = n ? String(n) : "";
     needs.dataset.count = n ? "some" : "none";
     needs.setAttribute("aria-label", n ? `Needs you: ${n}` : "Needs you: nothing");

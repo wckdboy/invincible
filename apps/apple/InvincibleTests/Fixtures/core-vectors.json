@@ -5350,7 +5350,8 @@
         "expression": "idle",
         "tone": "neutral",
         "state": "resting",
-        "needsFirst": "Idle"
+        "needsFirst": "Idle",
+        "uncounted": "Idle"
       },
       {
         "input": {
@@ -5362,7 +5363,8 @@
         "expression": "idle",
         "tone": "neutral",
         "state": "resting",
-        "needsFirst": "Idle · nothing needs you"
+        "needsFirst": "Idle · nothing needs you",
+        "uncounted": "Idle · nothing needs you"
       },
       {
         "input": {
@@ -5374,7 +5376,8 @@
         "expression": "asking",
         "tone": "warn",
         "state": "needs",
-        "needsFirst": "1 thing needs you"
+        "needsFirst": "1 thing needs you",
+        "uncounted": "Waits for your answer"
       },
       {
         "input": {
@@ -5386,7 +5389,8 @@
         "expression": "asking",
         "tone": "warn",
         "state": "needs",
-        "needsFirst": "3 things need you"
+        "needsFirst": "3 things need you",
+        "uncounted": "Waits for your answer"
       },
       {
         "input": {
@@ -5399,7 +5403,8 @@
         "expression": "thinking",
         "tone": "warn",
         "state": "needs",
-        "needsFirst": "2 things need you · Starting"
+        "needsFirst": "2 things need you · Starting",
+        "uncounted": "Starting · waits for your answer"
       },
       {
         "input": {
@@ -5412,7 +5417,8 @@
         "expression": "thinking",
         "tone": "accent",
         "state": "working",
-        "needsFirst": "Reading packages/link/src/sync.ts"
+        "needsFirst": "Reading packages/link/src/sync.ts",
+        "uncounted": "Reading packages/link/src/sync.ts"
       },
       {
         "input": {
@@ -5428,7 +5434,8 @@
         "expression": "working",
         "tone": "warn",
         "state": "needs",
-        "needsFirst": "1 thing needs you · Working in “The release plan”"
+        "needsFirst": "1 thing needs you · Working in “The release plan”",
+        "uncounted": "Working in “The release plan” · waits for your answer"
       },
       {
         "input": {
@@ -5444,7 +5451,8 @@
         "expression": "working",
         "tone": "accent",
         "state": "working",
-        "needsFirst": "Working in a temporary chat"
+        "needsFirst": "Working in a temporary chat",
+        "uncounted": "Working in a temporary chat"
       },
       {
         "input": {
@@ -5460,7 +5468,8 @@
         "expression": "working",
         "tone": "accent",
         "state": "working",
-        "needsFirst": "Working on: Make sync resume"
+        "needsFirst": "Working on: Make sync resume",
+        "uncounted": "Working on: Make sync resume"
       },
       {
         "input": {
@@ -5480,7 +5489,8 @@
         "expression": "working",
         "tone": "warn",
         "state": "needs",
-        "needsFirst": "4 things need you · Working on 2 things"
+        "needsFirst": "4 things need you · Working on 2 things",
+        "uncounted": "Working on 2 things · waits for your answer"
       },
       {
         "input": {
@@ -5497,7 +5507,8 @@
         "expression": "idle",
         "tone": "ok",
         "state": "unread",
-        "needsFirst": "New answer in “The release plan”"
+        "needsFirst": "New answer in “The release plan”",
+        "uncounted": "New answer in “The release plan”"
       },
       {
         "input": {
@@ -5517,7 +5528,8 @@
         "expression": "idle",
         "tone": "ok",
         "state": "unread",
-        "needsFirst": "2 new answers"
+        "needsFirst": "2 new answers",
+        "uncounted": "2 new answers"
       },
       {
         "input": {
@@ -5534,7 +5546,8 @@
         "expression": "asking",
         "tone": "warn",
         "state": "needs",
-        "needsFirst": "1 thing needs you"
+        "needsFirst": "1 thing needs you",
+        "uncounted": "Waits for your answer"
       },
       {
         "input": {
@@ -5555,7 +5568,8 @@
         "expression": "working",
         "tone": "accent",
         "state": "working",
-        "needsFirst": "Working in “A”"
+        "needsFirst": "Working in “A”",
+        "uncounted": "Working in “A”"
       }
     ],
     "needs": [

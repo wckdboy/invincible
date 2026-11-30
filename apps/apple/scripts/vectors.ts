@@ -20,7 +20,7 @@ import { ruleSentence, ruleTitle } from "../../web/src/lib/rules.ts";
 import { budgetWords, meterLine, moneyWords, SETTINGS_WORDS, spentWords } from "../../web/src/lib/usage.ts";
 import { askPlain, connectorLabels } from "../../web/src/lib/asks.ts";
 import { handoffTerms, handoffTitle } from "../../web/src/lib/grants.ts";
-import { primaryNow, needsFirst, type NowInput } from "../../web/src/lib/now.ts";
+import { nowUncounted, primaryNow, needsFirst, type NowInput } from "../../web/src/lib/now.ts";
 import { groupConversations, timeMarks } from "../../web/src/lib/chats.ts";
 import { highlight } from "../../web/src/lib/highlight.ts";
 import { parseMarkdown } from "../../web/src/lib/markdown.ts";
@@ -443,7 +443,7 @@ const agents = {
   besides,
   // (the primary's state from its line; the app adds its own answer being written here, which a node's line doesn't know.
   // needsFirst: its line as every app shows it, what needs you first when there is any, its tone and state the same.)
-  primary: nows.map((input) => ({ input, ...primaryNow(input), state: primaryState(primaryNow(input)), needsFirst: needsFirst(input).text })),
+  primary: nows.map((input) => ({ input, ...primaryNow(input), state: primaryState(primaryNow(input)), needsFirst: needsFirst(input).text, uncounted: nowUncounted(input).text })),
   needs: [
     { inbox: 5, agents: snapshot.agents.map((t) => t.id), needs: primaryNeeds(5, asks, snapshot.agents.map((t) => t.id)) },
     { inbox: 1, agents: ["max"], needs: primaryNeeds(1, asks, ["max"]) },

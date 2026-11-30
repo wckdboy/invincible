@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { primaryNow, needsFirst, needsYou } from "./now.ts";
+import { nowUncounted, primaryNow, needsFirst, needsYou } from "./now.ts";
 
 const run = (goal: string) => ({ goal });
 const turn = (title: string | null = null) => ({ title });
@@ -34,6 +34,16 @@ describe("what your agent is doing now, in a line", () => {
     expect(needsFirst({ step: "Answering", turns: [], runs: [], needs: 1 })).toEqual({ text: "1 thing needs you · Answering", expression: "thinking", tone: "warn" });
     // Otherwise as primaryNow says it, word for word.
     for (const input of [{ turns: [], runs: [], needs: 3 }, { turns: [turn("Release plan")], runs: [], needs: 0 }, { turns: [], runs: [], needs: null }, { turns: [], runs: [], needs: 0, unread: [{ title: "Release plan" }] }]) expect(needsFirst(input)).toEqual(primaryNow(input));
+  });
+
+  // (The lead's word, 30 November 2026: one screen said "Needs you 9", "8 things need you" and "4 need you".)
+  test("beside the one place that counts what needs you, it says that it waits, never how much again", () => {
+    expect(nowUncounted({ turns: [], runs: [], needs: 8 })).toEqual({ text: "Waits for your answer", expression: "asking", tone: "warn" });
+    expect(nowUncounted({ turns: [], runs: [run("Ship it")], needs: 2 })).toEqual({ text: "Working on: Ship it · waits for your answer", expression: "working", tone: "warn" });
+    expect(nowUncounted({ step: "Answering", turns: [], runs: [], needs: 1 }).text).toBe("Answering · waits for your answer");
+    // Nothing waiting, word for word as it was; and no number of what needs you in any of it.
+    for (const input of [{ turns: [], runs: [], needs: 0 }, { turns: [turn("Release plan")], runs: [], needs: null }, { turns: [], runs: [], needs: 0, unread: [{ title: "A" }, { title: "B" }] }]) expect(nowUncounted(input)).toEqual(primaryNow(input));
+    for (const needs of [1, 8, 120]) expect(nowUncounted({ turns: [], runs: [run("Ship it")], needs }).text).not.toMatch(/\d/);
   });
 
   test("what needs you is said after the work (a narrow screen cuts the line's end; the Inbox's badge still counts it), and marks the line", () => {

@@ -13,6 +13,8 @@ import { doctorSection } from "./doctor-card.ts";
 import { startNewChat } from "./chat.ts";
 import { isOnline, openInvite } from "./fleet.ts";
 import { openAddKey, vaultChanged } from "./vault.ts";
+import { needsTotal } from "./needs.ts";
+import { workSources } from "./work-rows.ts";
 
 /*
  * Is everything well, does anything need me, what has the primary been doing: the figures, what it has in hand, what it did
@@ -50,7 +52,7 @@ export const overviewView: View = (root, ctx, { scope }) => {
         }),
       );
     }
-    const inbox = ctx.live.inboxCount.value;
+    const inbox = needsTotal(ctx);
     tiles.push(statTile({ label: "Needs you", icon: "inbox", value: String(inbox), note: inbox ? [dot("accent"), "waiting for you"] : "nothing needs you", href: "#/inbox" }));
     if (ctx.can("vault:read")) {
       tiles.push(
@@ -209,7 +211,7 @@ export const overviewView: View = (root, ctx, { scope }) => {
   scope.add(
     ctx.live.fleet.watch((fleet) => keepPlace(root, () => renderStats(fleet))),
   );
-  scope.add(ctx.live.inboxCount.subscribe(() => renderStats(ctx.live.fleet.value)));
+  for (const source of [...workSources(ctx), ctx.live.inboxCount, ctx.live.inboxLoaded] as { subscribe(listener: () => void): () => void }[]) scope.add(source.subscribe(() => renderStats(ctx.live.fleet.value)));
   scope.add(ctx.live.team.subscribe(() => keepPlace(root, () => renderStats(ctx.live.fleet.value))));
   // (Its tile waits for the agents, which a phone doesn't watch from here: asked once, and a failure takes the tile.)
   scope.add(ctx.live.teamProblem.subscribe(() => keepPlace(root, () => renderStats(ctx.live.fleet.value))));

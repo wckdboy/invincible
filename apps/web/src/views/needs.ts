@@ -11,7 +11,7 @@ import { signal } from "../ui/signal.ts";
 import { hashOf } from "../lib/nav.ts";
 import { noticeFrom } from "../lib/notices.ts";
 import { primaryName } from "../lib/primary.ts";
-import { agentOfCaller } from "../lib/roster.ts";
+import { agentOfCaller, primaryNeeds } from "../lib/roster.ts";
 import { askerWords, handedNode } from "../lib/task-card.ts";
 import { relativeTime } from "../lib/time.ts";
 import type { Attended, WorkRow } from "../lib/work.ts";
@@ -34,7 +34,7 @@ import { answerTask, controlTeam } from "./team-forms.ts";
 import { secretRequestCard } from "./vault.ts";
 import { outsideApp, outsideAsks, outsideAskWords, outsideCalled, outsideChanged, outsideWho } from "../lib/outside.ts";
 import { openOutsideAgent, outsideAskBody } from "./outside.ts";
-import { NO_WORK, rowsVersion, workKnown, workSources } from "./work-rows.ts";
+import { NO_WORK, rowsVersion, workKnown, workNow, workSources } from "./work-rows.ts";
 
 /*
  * What needs you (the iPhone's Needs you, I10), built one way for Home (three at most) and for its own page (every one):
@@ -293,6 +293,22 @@ function news(ctx: Ctx): Need[] {
   return [...notices, ...facts];
 }
 
+/**
+ * How much needs you: the one count, wherever one is said (Needs you's row on a desk and a phone, the page's title and the
+ * app's icon, Work, the Overview, More): each decision, as Needs you lists them. Until the work is known, the Inbox's.
+ */
+export function needsTotal(ctx: Ctx): number {
+  const work = ctx.live.inboxLoaded.value ? workNow(ctx) : null;
+  return work ? needsCount(ctx, work) : ctx.live.inboxCount.value;
+}
+
+/** Whether something waits on you that is your agent's own, none of its agents' (null: not asked yet): its line says that
+ * it waits, its dot and face show it. */
+export function primaryWaits(ctx: Ctx): number | null {
+  if (!ctx.live.inboxLoaded.value) return null;
+  return primaryNeeds(ctx.live.inboxCount.value, ctx.live.actions.value.filter((action) => isWaiting(action)), ctx.live.team.value?.agents.map((person) => person.id) ?? []);
+}
+
 /** Home's rows of what needs you: every decision, each with its answer in place (Home shows three, the rest a tap away). */
 export const needsItems = (ctx: Ctx, work: Attended): HTMLElement[] => decisions(ctx, work).map(decisionEl);
 
@@ -321,7 +337,7 @@ export function needsVersion(ctx: Ctx): string {
  * waiting approval once (under its task's row or alone), each other task row that needs you, and each other thing that
  * waits for your answer. News (a notice, a fact it noticed about you) is counted nowhere.
  */
-export function needsCount(ctx: Ctx, work: Attended): number {
+function needsCount(ctx: Ctx, work: Attended): number {
   const now = Date.now();
   const l = ctx.live;
   return (
