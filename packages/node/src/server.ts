@@ -257,7 +257,7 @@ import { dirname as dirOf, resolve as resolvePath } from "node:path";
 import { fileURLToPath as pathOfUrl } from "node:url";
 import { APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appGiver, fitLedger, grantOfArm, type TeamTask as AskedTask } from "@invincible/core";
 import { AuthServer } from "./auth-server.ts";
-import { APP_RESOURCE, AppError, Apps } from "./apps.ts";
+import { APP_RESOURCE, AppError, Apps, servesApps } from "./apps.ts";
 import { appTools } from "./app-tools.ts";
 import { serveMcp } from "./mcp-remote.ts";
 import { sourceOf } from "./sso.ts";
@@ -1708,8 +1708,7 @@ export function createApp(ctx: AppContext) {
     if (!authServer || !apps) return null;
     const isMcp = path === APP_RESOURCE.path;
     if (!isMcp && !path.startsWith("/.well-known/oauth-") && !(path.startsWith("/oauth/") && path !== "/oauth/callback")) return null;
-    // What reaches the node's public origin comes through its HTTPS front (tailscale serve, a tunnel) to these listeners.
-    if (listener !== "proxied" && listener !== "loopback") throw new HttpError(404, "not found");
+    if (!servesApps(listener)) throw new HttpError(404, "not found");
     if (!isMcp) return authServer.handle(req, path, sourceOf(req, peer, new Set(ctx.trustedProxies ?? [])));
     const known = apps;
     return serveMcp(req, {

@@ -9,6 +9,7 @@ import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } fr
 import { type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, REFERENCE_SINGLE, type RouteName, routes, type SandboxView } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
+import { servesApps } from "../src/apps.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import type { Measure } from "../src/compute/service.ts";
 import { Home } from "../src/home.ts";
@@ -175,7 +176,14 @@ describe("off until you turn it on", () => {
     expect((await fetch(`${origin}/.well-known/oauth-authorization-server`)).status).toBe(200);
   });
 
-  test("never on the tailnet listener's way: an arm can't reach the routes, nor mint an app's name", async () => {
+  test("an app's doors answer on the proxied listener alone: on loopback, where the admin token is taken, each is a 404", async () => {
+    for (const path of ["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp", "/oauth/authorize?client_id=x"]) expect([path, (await fetch(`http://127.0.0.1:${port}${path}`)).status]).toEqual([path, 404]);
+    for (const path of ["/oauth/token", "/oauth/register", "/oauth/revoke", "/mcp"]) expect([path, (await fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", body: "{}" })).status]).toEqual([path, 404]);
+    expect((await fetch(`${origin}/.well-known/oauth-authorization-server`)).status).toBe(200);
+    expect(["loopback", "proxied", "tailnet", "sandbox", "fabric"].filter(servesApps)).toEqual(["proxied"]);
+  });
+
+  test("an arm can't reach your routes, nor be minted under an app's name", async () => {
     const minted = await as<{ token: string }>("mintArm", { label: "watcher", scopes: ["mind:read"] });
     const arm = await fetch(`http://127.0.0.1:${port}${routes.apps.path}`, { headers: { authorization: `Bearer ${minted.body.token}` } });
     expect(arm.status).toBe(403);

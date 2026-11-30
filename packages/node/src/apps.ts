@@ -37,6 +37,13 @@ import { type PrimaryTool, toolScopes, toolsFor } from "./tools.ts";
 /** The MCP endpoint, as the authorization server knows it: a protected resource whose wider scopes wait for you. */
 export const APP_RESOURCE: ProtectedResource = { path: "/mcp", scopes: [...APP_SCOPES], waiting: [...APP_APPROVAL_SCOPES], name: "Invincible", label: "MCP" };
 
+/**
+ * Whether an app's doors (the metadata, OAuth's endpoints, the MCP endpoint) answer on this listener: the proxied one
+ * alone, which is what the node's public origin reaches (tailscale serve, a tunnel). Never loopback, which takes the
+ * admin token and an arm's, nor the tailnet's, a sandbox's or the fabric's.
+ */
+export const servesApps = (listener: string): boolean => listener === "proxied";
+
 /** Who asks, as the routes know it (server.ts's Principal). */
 export interface Asker {
   kind: "admin" | "node" | "client" | "arm";

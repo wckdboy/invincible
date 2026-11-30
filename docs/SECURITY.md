@@ -1779,8 +1779,9 @@ yours ([CONNECTED-APPS.md](CONNECTED-APPS.md) is the design; `packages/node/src/
 internet, so it is off until you open it, and small.
 
 - **Off until you turn it on** (`invincible apps on`, or the switch in Settings → Permissions → Connected apps;
-  `fleet:admin`). Off, or with no public origin, every route below answers 404. On, they answer only on the listeners
-  the node's HTTPS front reaches (the proxied one, and loopback), never on the tailnet's, a sandbox's or the fabric's.
+  `fleet:admin`). Off, or with no public origin, every route below answers 404. On, they answer only on the proxied
+  listener, which the node's HTTPS front reaches, never on loopback (where the admin token and an arm's are taken), the
+  tailnet's, a sandbox's or the fabric's (loopback and proxied tested over HTTP; the rest by the rule, `servesApps`).
   Every address the node names (the issuer, its endpoints, the MCP endpoint, the resource its tokens are bound to) is
   its public origin, Easy Connect's, never a request's Host.
 - **The routes, each with what lets it in:**
