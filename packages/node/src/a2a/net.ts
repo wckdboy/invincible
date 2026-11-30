@@ -130,8 +130,12 @@ export async function* events(response: Response, opts: { eventCap: number; tota
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  /** How far the buffer has been looked through for a line's end: a line that comes a byte at a time is read once. */
+  let looked = 0;
   let total = 0;
   let data: string[] = [];
+  let size = 0;
+  const tooLarge = () => new A2ANetError("an event of its stream was larger than one may be");
   try {
     for (;;) {
       let idle: ReturnType<typeof setTimeout> | undefined;
@@ -147,26 +151,28 @@ export async function* events(response: Response, opts: { eventCap: number; tota
       total += next.value.byteLength;
       if (total > opts.totalCap) throw new A2ANetError("its stream went past what one task's stream may hold");
       buffer += decoder.decode(next.value, { stream: true });
-      if (buffer.length > opts.eventCap * 2) throw new A2ANetError("an event of its stream was larger than one may be");
-      let cut: number;
-      while ((cut = buffer.search(/\r?\n/)) >= 0) {
-        const line = buffer.slice(0, cut);
-        buffer = buffer.slice(cut + (buffer[cut] === "\r" ? 2 : 1));
+      let from = 0;
+      for (let cut = buffer.indexOf("\n", looked); cut >= 0; cut = buffer.indexOf("\n", from)) {
+        const line = buffer.slice(from, buffer[cut - 1] === "\r" && cut > from ? cut - 1 : cut);
+        from = cut + 1;
         if (line === "") {
-          if (data.length) {
-            const event = data.join("\n");
-            data = [];
-            if (event.length > opts.eventCap) throw new A2ANetError("an event of its stream was larger than one may be");
-            yield event;
-          }
+          if (data.length) yield data.join("\n");
+          data = [];
+          size = 0;
           continue;
         }
         if (line.startsWith(":")) continue;
         const colon = line.indexOf(":");
         const field = colon < 0 ? line : line.slice(0, colon);
         const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
-        if (field === "data") data.push(value);
+        if (field !== "data") continue;
+        size += value.length + 1;
+        if (size > opts.eventCap) throw tooLarge();
+        data.push(value);
       }
+      buffer = buffer.slice(from);
+      looked = buffer.length;
+      if (buffer.length > opts.eventCap) throw tooLarge();
     }
     if (data.length) yield data.join("\n");
   } finally {
