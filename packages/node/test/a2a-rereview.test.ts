@@ -951,6 +951,20 @@ describe("F1: what is written as a task is followed", () => {
   });
 });
 
+describe("F4: looking up a host's address", () => {
+  test("has the call's own time, and ends when the call is told to", async () => {
+    const never = () => new Promise<string[]>(() => {});
+    const began = performance.now();
+    const late = await open("https://agent.example.test/", {}, { fetch, resolve: never, yours: false, timeoutMs: 150 }).then(() => "", (e: Error) => e.message);
+    expect(late).toContain("didn't answer within");
+    const stop = new AbortController();
+    const stopped = open("https://agent.example.test/", {}, { fetch, resolve: never, yours: false, timeoutMs: 60_000, signal: stop.signal }).then(() => "", (e: Error) => e.message);
+    setTimeout(() => stop.abort(), 50);
+    expect(await stopped).toContain("couldn't be reached");
+    expect(performance.now() - began).toBeLessThan(3000);
+  }, 20_000);
+});
+
 describe("F3: a key an agent says back", () => {
   test("in the words JSON has for its characters is taken out too, as a value or a name", async () => {
     const key = "fake/echoed+key==0123";

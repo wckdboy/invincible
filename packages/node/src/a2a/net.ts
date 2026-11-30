@@ -35,7 +35,7 @@ export class A2ANetError extends Error {
  * yours (its addresses may be private); `httpsOnly`: plain http isn't taken even on this machine (a push notification's
  * address).
  */
-export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve; httpsOnly?: boolean }): Promise<string[]> {
+export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve; httpsOnly?: boolean; signal?: AbortSignal }): Promise<string[]> {
   if (url.username || url.password) throw new A2ANetError("an address with a name or password in it is never called", 400);
   if (url.protocol !== "https:") {
     if (opts.httpsOnly || url.protocol !== "http:" || !loopbackHost(url.hostname)) throw new A2ANetError(`${url.origin} isn't https: refused`, 400);
@@ -45,8 +45,10 @@ export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve
   if (!literal && localName(host) && !opts.yours) throw new A2ANetError(`${host} is a name of this machine or a network of yours: refused (an agent there is added as on your network)`, 400);
   let addresses: string[];
   try {
-    addresses = literal ? [host] : await opts.resolve(host);
+    addresses = literal ? [host] : await within(opts.resolve(host), opts.signal);
   } catch {
+    // (Its time was up, or it was told to end: what the call says of that is said there.)
+    opts.signal?.throwIfAborted();
     throw new A2ANetError(`${host} couldn't be resolved`);
   }
   if (!addresses.length) throw new A2ANetError(`${host} resolves to no address`);
@@ -58,6 +60,17 @@ export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve
     throw new A2ANetError(`${host} resolves to ${address}, ${why}${opts.yours || kind === "link-local" ? "" : ": an agent on a network of yours is added as on your network"}`, 400);
   }
   return addresses;
+}
+
+/** Work that ends with the signal, where it has no end of its own (a name's lookup can't be told to stop). */
+function within<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason as Error);
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
 }
 
 /**
@@ -132,9 +145,16 @@ const inTurn = (addresses: readonly string[]): string[] => [...addresses.filter(
  */
 export async function open(url: string, init: RequestInit, opts: Omit<CallOptions, "cap">): Promise<Response> {
   const target = new URL(url);
-  const addresses = inTurn(await mayCall(target, opts));
   const timeout = AbortSignal.timeout(opts.timeoutMs);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+  const late = () => new A2ANetError(`${target.host} didn't answer within ${Math.round(opts.timeoutMs / 1000)} s`);
+  let addresses: string[];
+  try {
+    addresses = inTurn(await mayCall(target, { ...opts, signal }));
+  } catch (error) {
+    if (timeout.aborted) throw late();
+    throw signal.aborted ? new A2ANetError(`${target.host} couldn't be reached`) : error;
+  }
   const made = async (nth: number): Promise<Response> => {
     try {
       // (Bun opens a coded answer as it comes, before anything here could count it, unless it is told not to.)
@@ -143,7 +163,7 @@ export async function open(url: string, init: RequestInit, opts: Omit<CallOption
       const at = atAddress(target, addresses[nth]!, { ...init, headers, decompress: false, signal } as RequestInit);
       return await opts.fetch(at.url, at.init);
     } catch (error) {
-      if (timeout.aborted) throw new A2ANetError(`${target.host} didn't answer within ${Math.round(opts.timeoutMs / 1000)} s`);
+      if (timeout.aborted) throw late();
       if (error instanceof A2ANetError) throw error;
       // (No connection was made, so nothing of the call went: it may go to the next of its addresses. Any other failure
       // may have come after it went, and is never tried again.)
