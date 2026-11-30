@@ -52,7 +52,7 @@ export interface McpContext {
    * sandbox's stdio (mcp-stdio.ts). Everything else here holds as it does for HTTP.
    */
   transport?: () => Transport;
-  /** How a call's answer is checked for keys, in place of this client's own way: a package's, a bounded piece at a time (mcp-stdio.ts). */
+  /** How a call's answer is checked for keys, in place of this client's own way: a package's, its own secret among them (mcp-stdio.ts). */
   redact?: (text: string) => Promise<string>;
 }
 

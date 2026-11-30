@@ -297,6 +297,17 @@ describe("text made to be slow to check for keys", () => {
     }
   }, 60_000);
 
+  test("a key of several words that goes on over a cut is found whole, where an answer is cut and an error is", async () => {
+    const phrase = ["plain", "horse", "fixture", "staple"].join(" ");
+    const before = `db_password="`;
+    for (let off = -(before.length + phrase.length); off <= 0; off += 4) {
+      const tail = `${before}${phrase}" and ${"more words ".repeat(3_000)}`;
+      const { body } = await answered({ content: [{ type: "text", text: `${"plain words ".repeat(10_000).slice(0, 64 * 1024 + off)}${tail}` }] });
+      const short = redactShort(`${"plain words ".repeat(400).slice(0, 2_048 + off)}${tail}`);
+      expect([off, ...["horse", "fixture", "staple"].filter((word) => body.includes(word) || short.includes(word))]).toEqual([off]);
+    }
+  });
+
   test("no more of a value is checked than is said: cut there, or refused whole; its kinds and names are as they are", async () => {
     const cut = await redactValue({ content: [{ type: "text", text: "a word ".repeat(30_000) }, { type: "text", text: "more ".repeat(100) }] }, [], { most: 64 * 1024, cut: true });
     expect(cut.checked).toBe(64 * 1024);

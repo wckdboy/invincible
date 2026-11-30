@@ -640,7 +640,7 @@ sandbox of its own, and never on the host. This is the whole boundary, and every
 | `packages/core/src/mcp-packages.ts` | The pin: an exact version (never a tag or a range) and the registry's digest, the dependencies' digest (`lock`), the env (vault secrets by name), the origins it may reach, its caps. A manifest holds a package only as you reviewed it. |
 | `packages/sandbox/src/mcp-server.ts` | Every flag of its containers, its install script and the install's check, and the egress proxy. |
 | `packages/sandbox/src/mcp-host.ts` | How they are run on the node's Docker: install, review, start, stop, reap, and its volumes. |
-| `packages/models/src/mcp-stdio.ts`, `bounded-redact.ts` | Its stdio, read as the remote MCP client reads an HTTP server: bounded, redacted a piece at a time, one client's jobs each on a transport of its own, and the event loop given its turn. |
+| `packages/models/src/mcp-stdio.ts`, `bounded-redact.ts` | Its stdio, read as the remote MCP client reads an HTTP server: bounded, redacted, one client's jobs each on a transport of its own, and the event loop given its turn. |
 | `packages/models/src/mcp-registry.ts`, `tar-walk.ts` | What the MCP Registry, npm, PyPI and an image's registry say, read as data; an image measured before it is pulled. |
 | `packages/node/src/mcp-packages.ts` | Review, approval, update; start on demand with its secrets, its lock and its tools' pins held; idle stop; and what goes from this node once nothing stands on it. |
 
@@ -762,11 +762,11 @@ your agents (prompt injection through tool output). What holds:
   roots or elicitation; a ping is answered, any other request of its refused. What it writes is read a line at a time,
   each at most 512 KB (as an HTTP server's whole answer is), a line that isn't MCP ends it, and so do over 2,000 lines,
   blank ones too, or 8 MB, that answer nothing (none of which is read past its method). However much there is to read,
-  each server's output has this thread for 4 ms at a time (or one frame, of 512 KB at most), and the event loop has its turn
+  each server's output has this thread for 4 ms at a time (or one frame, of 512 KB at most, or one text of it), and the event loop has its turn
   after each: a dozen that flood at once hold it no longer than one, and an honest one waits for a share of each (the
   re-review's N1: blank lines stopped the node's timers for as long as they came). Its list, all pages together, has two minutes. Every string it says (a tool's
   list, an answer, an error) is redacted of its own secrets' values, as they are and in base64, and of anything
-  secret-shaped, before anything reads it, 2 KB at a time: of a call's answer 64 KB at most, cut there and saying so; of
+  secret-shaped, before anything reads it: of a call's answer 64 KB at most, cut there and saying so; of
   an error's 2 KB; of any other answer 256 KB, and of a list 1 MB over all its pages, past which it is refused whole.
   Nothing past that is passed on (N3). Its own secrets go before anything is cut, and a cut is made where a word begins; a
   call's answer is then checked again as the one text it is read as, so a key in two of its parts is one; and a picture, a
@@ -831,7 +831,7 @@ your agents (prompt injection through tool output). What holds:
   digest. An image whose tar is unlike what tools write (its kind, its numbers, its records) is refused, though Docker
   might read it.
 - **A container Docker won't remove** runs on, with its secrets, until Docker does: its connector doesn't start, and says so.
-- **Text cut and refused.** A key longer than 2,048 characters that has a space in it may be found only in part. A list of tools over 256 KB in one page, or 1 MB in all, can't be reviewed.
+- **Text cut and refused.** A key of several words that goes on more than 8 KB past where an answer is cut may be found only in part. A list of tools over 256 KB in one page, or 1 MB in all, can't be reviewed.
 - **Its secrets in what it says.** Its own secrets are redacted as they are and in base64: a malicious server can say
   one encoded otherwise, which then reaches the agent that called it and its model.
 - **Its secrets on the host.** Its docker client's environment, and the container's configuration that `docker

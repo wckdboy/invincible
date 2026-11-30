@@ -82,12 +82,6 @@ export const PACKAGE_RULES: Record<PackageRegistry, { name: { test(name: string)
 /** A bin's or a console script's name (never a path), as the package names it. */
 const CommandName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "a command's name, as the package names it (no path)");
 
-/**
- * A text as the scan for keys takes it, its length as it was: a run that its rule for placeholders ("your-key-here") would
- * try every way of dividing is broken, so it is found to be no placeholder at once. (More is found for it, never less.)
- */
-export const scannable = (text: string): string => text.replace(/(your[a-z_-]{12})[a-z_-]{13,}/gi, (run, start: string) => start + "\u00b7".repeat(run.length - start.length));
-
 /** A variable a package's server is given. */
 export const EnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/, "an environment variable's name");
 /**
@@ -151,7 +145,7 @@ export const ConnectorPackage = z
     args: z
       .array(z.string().min(1).max(400).refine(isDrawn, "one line of text, every character of it one that can be seen"))
       .max(32)
-      .refine((args) => !args.some((arg) => findSecrets(scannable(arg)).length), "keys go in the vault (env), never in its arguments"),
+      .refine((args) => !args.some((arg) => findSecrets(arg).length), "keys go in the vault (env), never in its arguments"),
     env: z
       .record(EnvName, SecretRef)
       .refine((env) => Object.keys(env).length <= 16, "at most 16 variables")

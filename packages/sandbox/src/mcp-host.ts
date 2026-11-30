@@ -1,4 +1,4 @@
-import { type ConnectorPackage, OUTSIDE_JSON_DEPTH, packageOrigin, parseBoundedJson, plainText, redact, scannable } from "@invincible/core";
+import { type ConnectorPackage, OUTSIDE_JSON_DEPTH, packageOrigin, parseBoundedJson, plainText, redact } from "@invincible/core";
 import type { Socket } from "node:net";
 import type { DockerRunner } from "./host.ts";
 import {
@@ -450,10 +450,8 @@ export class McpServerHost {
 
 /** What a docker command, or what ran under it, said last: plain, with no key in it, and no more of it read than its end. */
 function plainly(text: string, max = 300): string {
-  const end = plainText(text.slice(-2 * max - 400)).trim();
-  // (Where a word begins, so a cut leaves no part of a key.)
-  const whole = text.length > 2 * max + 400 ? end.replace(/^\S{0,200}\s?/, "") : end;
-  return redact(scannable(whole)).slice(-max);
+  // (Redacted before it is cut, so a cut leaves no part of a key.)
+  return redact(plainText(text.slice(-STDERR_READ)).trim()).slice(-max);
 }
 
 /** A docker command's output, at most `max` bytes of it (the rest drained, never kept). */
