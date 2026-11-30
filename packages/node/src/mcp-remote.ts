@@ -4,9 +4,8 @@ import { APP_EVERYDAY_SCOPES, parseBoundedJson, sameOrigin } from "@invincible/c
 import { z } from "zod";
 import { APP_RESOURCE, type Apps } from "./apps.ts";
 import type { AuthServer, Grant } from "./auth-server.ts";
-import { readBoundedText } from "./jwks.ts";
+import { encoded, readBoundedText } from "./jwks.ts";
 import { type PrimaryTool, schemaOf, type ToolApi } from "./tools.ts";
-import { encoded } from "./wire.ts";
 
 /*
  * Your node as a remote MCP server for the apps you allowed (docs/CONNECTED-APPS.md): Streamable HTTP at the public

@@ -25,8 +25,8 @@ import {
   sha256B64u,
   type TokenError,
 } from "@invincible/core";
-import { readBoundedText } from "./jwks.ts";
-import { AS_SENT, encoded, IDENTITY } from "./wire.ts";
+import { plainly } from "@invincible/models";
+import { encoded, readBoundedText } from "./jwks.ts";
 
 /*
  * The node's OAuth 2.1 authorization server (docs/CONNECTED-APPS.md; its contract is core's oauth.ts). It knows nothing
@@ -198,6 +198,8 @@ export function privateAddress(address: string): boolean {
 
 /** How deep a client's metadata may nest (a registration's body, a metadata document): its fields are flat. */
 const METADATA_DEPTH = 16;
+/** What is said of a metadata document whose host packs it, asked not to (plain-answers.ts). */
+const COMPRESSED = "its metadata document came compressed, which this node never unpacks";
 
 const defaultLookup = async (host: string): Promise<string[]> => (await dnsLookup(host, { all: true, verbatim: true })).map((a) => a.address);
 
@@ -451,18 +453,14 @@ export class AuthServer {
       const addresses = isIP(host) ? [host] : await Promise.race([this.lookup(host), Bun.sleep(OAUTH_LIMITS.metadataTimeoutMs).then(() => [] as string[])]).catch(() => [] as string[]);
       if (!addresses.length) throw new Error(`its metadata document's host (${host}) doesn't resolve`);
       if (addresses.some(privateAddress)) throw new Error(`its metadata document's host (${host}) is a private or local address, which this node never fetches`);
-      response = await this.fetchAt(url, host, addresses[0]!).catch(() => {
-        throw new Error("its metadata document couldn't be fetched");
+      response = await this.fetchAt(url, host, addresses[0]!).catch((error: Error) => {
+        throw new Error(error.message === COMPRESSED ? COMPRESSED : "its metadata document couldn't be fetched");
       });
     } finally {
       this.fetching--;
     }
     if (response.status >= 300 && response.status < 400) throw new Error("its metadata document's address redirects, which this node never follows");
     if (!response.ok) throw new Error(`its metadata document's address answered ${response.status}`);
-    if (encoded(response.headers)) {
-      await response.body?.cancel().catch(() => {});
-      throw new Error("its metadata document came compressed, which this node never unpacks");
-    }
     let meta: ClientMetadata;
     try {
       meta = ClientMetadata.parse(parseBoundedJson(await readBoundedText(response, OAUTH_LIMITS.metadataMaxBytes), METADATA_DEPTH));
@@ -495,14 +493,13 @@ export class AuthServer {
     const at = new URL(url);
     const named = at.host;
     at.hostname = isIP(address) === 6 ? `[${address}]` : address;
-    const init: RequestInit & { tls?: { serverName: string }; decompress: boolean } = {
-      ...AS_SENT,
+    const init: RequestInit & { tls?: { serverName: string } } = {
       redirect: "manual",
       signal: AbortSignal.timeout(OAUTH_LIMITS.metadataTimeoutMs),
-      headers: { accept: "application/json", ...IDENTITY, host: named },
+      headers: { accept: "application/json", host: named },
       ...(isIP(host) ? {} : { tls: { serverName: host } }),
     };
-    return this.fetch(at.toString(), init);
+    return plainly(this.fetch, () => new Error(COMPRESSED))(at.toString(), init);
   }
 
   /** Within a source's share of a minute, and then within what all sources may ask in it. */

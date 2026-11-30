@@ -1827,16 +1827,15 @@ internet, so it is off until you open it, and small.
   A failure before you are asked is a page of the node's, never a redirect, but for a client you allowed already, at that
   very redirect (RFC 9700 §4.11.2); every answer to a client carries its `state` and `iss` (RFC 9207). Each parameter is
   taken once: a repeated one is refused.
-- **Bytes as they were sent** (the A2A re-review, 30 November 2026; `packages/node/src/wire.ts`). Bun's fetch decodes gzip
-  and brotli before any byte cap counts: 317 bytes of brotli grew the process 784 MB past a 16 KB cap, measured on the
-  metadata document's fetch before this. A metadata document, and a sign-in provider's keys (Easy Connect's `jwks.ts`),
-  are asked for unencoded, taken as they were sent, and refused if they say they are encoded; a request whose body is
-  encoded is a 415 at `/mcp`, `/oauth/token`, `/oauth/register` and `/oauth/revoke` (Bun.serve decodes none, measured on
+- **Bytes as they were sent** (the A2A re-review, 30 November 2026; `packages/models/src/plain-answers.ts`). Bun's fetch
+  decodes gzip and brotli before any byte cap counts: 317 bytes of brotli grew the process 784 MB past a 16 KB cap, measured
+  on the metadata document's fetch before this. A metadata document, and everything Easy Connect asks of a sign-in provider
+  (its keys, tokens and user), are asked for plain, taken as they were sent, and refused unread if they come packed; a
+  request whose body is encoded is a 415 at `/mcp`, `/oauth/token`, `/oauth/register` and `/oauth/revoke` (Bun.serve decodes none, measured on
   1.4.2, so that is a lock on what is so). Tested with bodies that unpack to 200 MB, the memory a child process's own, and
   with a megabyte of the worst text for each reader of a stranger's strings, each read in time that grows with its length
-  (`wire-bombs.test.ts`). Google's and Cloudflare's key hosts, and VS Code's metadata document, answer unencoded (checked
-  once). **Not changed:** Easy Connect's other fetches (Google's and GitHub's tokens and user) still decode; their hosts are
-  fixed.
+  (`wire-bombs.test.ts`, `sso.test.ts`). Google's and Cloudflare's key hosts, VS Code's metadata document, and Google's
+  and GitHub's token and user addresses (asked with no sign-in) answer plain when asked to (checked once, 30 November 2026).
 - **What strangers can cost.** Each source's share of a minute (above), and over all sources 120 authorizations, 40
   registrations and 40 metadata documents fetched, 8 at once. Past a source's waiting requests, or all of them, the oldest
   of that source, or of the source holding the most, makes room; one a device of yours has opened is never pushed out.

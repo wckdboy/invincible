@@ -1,6 +1,6 @@
-import { AS_SENT, encoded, IDENTITY } from "./wire.ts";
 import { createPublicKey, createVerify, type KeyObject } from "node:crypto";
 import { SSO_JWT_SKEW_SEC } from "@invincible/core";
+import { plainly } from "@invincible/models";
 
 /*
  * Hardened RS256 JWKS cache & JWT verifier built solely on node:crypto.
@@ -53,6 +53,12 @@ interface CachedJwks {
 export interface JwksCacheOptions {
   fetch?: typeof fetch;
   now?: () => number;
+}
+
+/** Whether a request's body says it is encoded (gzip, br, anything but identity). Bun.serve decodes none (measured, 1.4.2): refused, so it stays so. */
+export function encoded(headers: Headers): boolean {
+  const said = headers.get("content-encoding")?.trim().toLowerCase();
+  return Boolean(said) && said !== "identity";
 }
 
 /** Read a fetch Response body up to `maxBytes` strictly, rejecting larger bodies without buffering them. */
@@ -169,7 +175,7 @@ export class JwksCache {
   private readonly now: () => number;
 
   constructor(opts: JwksCacheOptions = {}) {
-    this.doFetch = opts.fetch ?? fetch;
+    this.doFetch = plainly(opts.fetch ?? fetch);
     this.now = opts.now ?? Date.now;
   }
 
@@ -194,21 +200,16 @@ export class JwksCache {
       let response: Response;
       try {
         response = await this.doFetch(jwksUrl, {
-          ...AS_SENT,
           method: "GET",
-          headers: { accept: "application/json", ...IDENTITY },
+          headers: { accept: "application/json" },
           redirect: "error",
           signal: AbortSignal.timeout(JWKS_TIMEOUT_MS),
-        } as RequestInit);
+        });
       } catch {
         throw new JwtVerifyError("jwks_unavailable", "failed to fetch JWKS");
       }
       if (!response.ok) {
         throw new JwtVerifyError("jwks_unavailable", `JWKS endpoint returned ${response.status}`);
-      }
-      if (encoded(response.headers)) {
-        await response.body?.cancel().catch(() => {});
-        throw new JwtVerifyError("jwks_unavailable", "JWKS response came compressed, which is never unpacked");
       }
       let text: string;
       try {
