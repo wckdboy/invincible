@@ -485,7 +485,7 @@ back is a stranger's words, and everything sent to it leaves your machines. Test
 `packages/node/test/a2a-outside.test.ts` (against an in-process reference agent built from the spec's text,
 `packages/node/test/a2a-world.ts`), `a2a-review.test.ts`, `a2a-review-own.test.ts` and `a2a-rereview.test.ts` (an
 independent review's findings on 30 November 2026, what attacking their fixes found, and its re-review's),
-`a2a-net.test.ts`, `a2a-routes.e2e.test.ts` and `a2a-cli.test.ts`. A rule marked tested has a test; 136 of them were
+`a2a-net.test.ts`, `a2a-routes.e2e.test.ts` and `a2a-cli.test.ts`. A rule marked tested has a test; 152 of them were
 taken out one at a time on 30 November, and each one's test went red.
 
 - **Only you add, allow, answer and cancel.** Adding one, reading its card again and removing it need `brain:write`;
@@ -511,7 +511,8 @@ taken out one at a time on 30 November, and each one's test went red.
   shown as its words and nothing acts on it.
 - **SSRF through a card.** Its address is https (plain http only on this machine); a card at a private, shared
   (tailnet), loopback or link-local address is refused unless you said it is on a network of yours, and a link-local
-  one never (tested with 169.254.169.254). Every call is judged again by what its host resolves to just before it
+  one never (tested with 169.254.169.254); so is an address on a network this computer is on, its own among them, whatever
+  its kind (a LAN's hosts have global addresses in IPv6; tested, S10). Every call is judged again by what its host resolves to just before it
   goes: every address it resolves to must be one that may be called, or nothing goes (one private among public ones
   refuses it, tested). The call is made to one of those very addresses, never to the name, so a name whose answer changes
   in between (DNS rebinding) changes nothing, and an address that can't be put there as it is written (one with a zone)
@@ -540,7 +541,8 @@ taken out one at a time on 30 November, and each one's test went red.
   agent was removed and another added under its handle once sent the new one's key to the old one). One a header can't
   carry sends nothing, and a call's failure is said in the node's own words, never in what was thrown, which can quote
   the key (tested; N10). An agent that says its key back has it taken out of whatever is kept of its answer, as a value or
-  a name, however its JSON writes the key's characters (tested; F3); one that says it back in pieces or in another
+  a name, however its JSON writes the key's characters (tested; F3), and where characters that are cleaned away, or that an
+  address is written out without, come between them, on the card it serves after too (tested; C1); one that says it back in pieces or in another
   encoding isn't caught (it holds the key anyway). It is never a model's to see, and no agent's scripts can be given it (the key gateway refuses a secret entered for a purpose).
 - **Cost runaway.** It may bill a key of yours per task: four tasks in hand with one agent and fifty sent its address in
   24 hours (tested), a week of following one at most, whatever its agent answers or a look at it is doing (tested; N3),
