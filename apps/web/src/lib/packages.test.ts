@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { changeWords, idFor, packageRef, publisherWords, reachWords, remoteAuth, shortDigest } from "./packages.ts";
+import { changeWords, chosenClasses, idFor, packageRef, publisherWords, reachWords, remoteAuth, shortDigest } from "./packages.ts";
 
 /* A package's MCP server in words (lib/packages.ts): what Add a connector, a review and a package's card say. */
 
@@ -22,14 +22,45 @@ test("who publishes it is said as the registry checked it, and what it may reach
 });
 
 test("what an update changes, each in a few words", () => {
-  expect(changeWords({ version: ["1.0.0", "1.1.0"], digest: true, lock: true, command: null, args: null, limits: false, reach: { added: ["https://api.example.test"], removed: [] }, env: { added: ["TOKEN"], removed: [], changed: [] }, added: [], changed: [], removed: ["old_tool"] })).toEqual([
+  const same = { version: null, digest: false, lock: false, command: null, args: null, limits: false, reach: { added: [], removed: [] }, env: { added: [], removed: [], changed: [] }, added: [], changed: [], removed: [] };
+  expect(changeWords(same)).toEqual([]);
+  expect(changeWords({ version: ["1.0.0", "1.1.0"], digest: true, lock: true, command: ["notes", null], args: [[], ["--all", "x"]], limits: true, reach: { added: ["https://api.example.test"], removed: ["https://old.example.test"] }, env: { added: ["TOKEN"], removed: ["OLD"], changed: ["KEY"] }, added: ["new_tool"], changed: ["read_note", "write_note"], removed: ["old_tool"] })).toEqual([
     "Version 1.0.0 → 1.1.0",
     "A new digest: other code",
     "Other dependencies",
+    "Started by its own command, not notes",
+    "Its arguments: --all x (were none)",
+    "Other caps",
     "Reaches api.example.test too",
+    "No longer reaches old.example.test",
     "Takes TOKEN too",
+    "No longer takes OLD",
+    "KEY is another secret, or optional where it wasn't",
+    "new_tool is new",
+    "read_note isn't what you reviewed",
+    "write_note isn't what you reviewed",
     "old_tool is gone",
   ]);
+});
+
+test("an id is made of any name in time that grows as it does", () => {
+  const took = (n: number) => {
+    const name = `x/${"a-".repeat(n)}${"-".repeat(n)}b${"-".repeat(n)}`;
+    const at = performance.now();
+    idFor(name);
+    return performance.now() - at;
+  };
+  took(1_000);
+  expect(took(200_000) < 500 ? "in under 500 ms" : "long").toBe("in under 500 ms");
+  expect(idFor("x/notes---")).toBe("notes");
+  expect(idFor(`x/${"a".repeat(39)}-b`)).toBe("a".repeat(39));
+});
+
+test("the classes your yes sends: each you chose, where it isn't the one shown", () => {
+  const tools = [{ name: "read_note", class: "outward" as const, claims: "read" as const }, { name: "wipe", class: "delete" as const, claims: "delete" as const }, { name: "mine", class: "read" as const, claims: "modify" as const }];
+  expect(chosenClasses(tools, {}, {})).toEqual({});
+  expect(chosenClasses(tools, { read_note: "read", wipe: "delete", mine: "read" }, {})).toEqual({ read_note: "read" });
+  expect(chosenClasses(tools, { read_note: "read" }, { read_note: "outward", wipe: "read" })).toEqual({ wipe: "read" });
 });
 
 test("a hosted server's key, as the registry says of its headers", () => {

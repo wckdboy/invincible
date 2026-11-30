@@ -65,8 +65,8 @@ export function serverWords(text: string): HTMLElement {
   return h("div", { class: "quote small", title: "The server's description: its words, treated as data" }, text);
 }
 
-/** The class picker for a list of tools, remembering what you changed. */
-export function classChooser(tools: ConnectorToolView[], onChange: () => void): { el: HTMLElement; changes(): Record<string, ToolClass> } {
+/** The class picker for a list of tools, remembering what you changed. `more`: what a tool shows below its words. */
+export function classChooser<T extends ConnectorToolView>(tools: T[], onChange: () => void, more?: (tool: T) => HTMLElement | null): { el: HTMLElement; changes(): Record<string, ToolClass> } {
   const picked = new Map<string, ToolClass>();
   const rows = tools.map((tool) => {
     const avatar = h("span", { class: "avatar" });
@@ -99,6 +99,7 @@ export function classChooser(tools: ConnectorToolView[], onChange: () => void): 
         ),
         tool.description ? serverWords(tool.description) : null,
         params ? h("div", { class: "meta mono" }, params) : null,
+        more?.(tool) ?? null,
       ),
     );
   });

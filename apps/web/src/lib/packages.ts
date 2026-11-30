@@ -1,4 +1,4 @@
-import type { PackageConnectorView, PackageReviewView, PackageSandboxView, RegistryServerView } from "@invincible/core";
+import type { PackageConnectorView, PackageReviewView, PackageSandboxView, PackageToolClass, RegistryServerView } from "@invincible/core";
 import type { IconName } from "../ui/icons.ts";
 
 /*
@@ -34,7 +34,11 @@ export function waysOf(server: RegistryServerView): { label: string; icon: IconN
 export function idFor(name: string): string {
   const last = (name.split("/")[1] ?? name).toLowerCase();
   const trimmed = last.replace(/^(mcp-server-|server-|mcp-)/, "").replace(/(-mcp-server|-mcp|-server)$/, "");
-  return (trimmed.replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "").replace(/-+$/, "").slice(0, 40) || "server").replace(/-+$/, "");
+  const id = trimmed.replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 40);
+  // (Its end's hyphens, counted from the end: a regex that looks for them at every one before is quadratic.)
+  let end = id.length;
+  while (end > 0 && id[end - 1] === "-") end--;
+  return id.slice(0, end) || "server";
 }
 
 /** What it may reach, in words: nothing at all, or these origins through the node's proxy. */
@@ -63,11 +67,31 @@ export function changeWords(changes: NonNullable<PackageReviewView["changes"]>):
     changes.version ? `Version ${changes.version[0]} → ${changes.version[1]}` : null,
     changes.digest ? "A new digest: other code" : null,
     changes.lock ? "Other dependencies" : null,
+    changes.command ? `Started by ${changes.command[1] ?? "its own command"}, not ${changes.command[0] ?? "its own command"}` : null,
+    changes.args ? `Its arguments: ${changes.args[1].join(" ") || "none"} (were ${changes.args[0].join(" ") || "none"})` : null,
+    changes.limits ? "Other caps" : null,
     ...changes.reach.added.map((o) => `Reaches ${o.replace(/^https:\/\//, "")} too`),
     ...changes.reach.removed.map((o) => `No longer reaches ${o.replace(/^https:\/\//, "")}`),
     ...changes.env.added.map((e) => `Takes ${e} too`),
+    ...changes.env.removed.map((e) => `No longer takes ${e}`),
+    ...changes.env.changed.map((e) => `${e} is another secret, or optional where it wasn't`),
+    ...changes.added.map((t) => `${t} is new`),
+    ...changes.changed.map((t) => `${t} isn't what you reviewed`),
     ...changes.removed.map((t) => `${t} is gone`),
   ].filter((w): w is string => w !== null);
+}
+
+/**
+ * The classes a yes to a review sends: `from`, what the chooser began from (the classes shown, or the claims taken), with
+ * what you picked there since over it; each only where it isn't the class the review shows.
+ */
+export function chosenClasses(tools: Pick<PackageReviewView["tools"][number], "name" | "class" | "claims">[], from: Record<string, PackageToolClass>, picked: Record<string, PackageToolClass>): Record<string, PackageToolClass> {
+  return Object.fromEntries(
+    tools.flatMap((t) => {
+      const chosen = picked[t.name] ?? from[t.name] ?? t.class;
+      return chosen === t.class ? [] : [[t.name, chosen]];
+    }),
+  );
 }
 
 /**

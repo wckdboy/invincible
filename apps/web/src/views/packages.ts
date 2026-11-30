@@ -3,7 +3,7 @@ import { findSecrets } from "@invincible/core/secret-scan";
 import { type Ctx, errorMessage } from "../context.ts";
 import { CONNECTOR_ID, stopsAsking, type ToolClass } from "../lib/connectors.ts";
 import { list } from "../lib/orders.ts";
-import { capsWords, changeWords, idFor, packageRef, publisherWords, reachWords, REGISTRY_NAMES, remoteAuth, SANDBOX_STATE, shortDigest, waysOf } from "../lib/packages.ts";
+import { capsWords, changeWords, chosenClasses, idFor, packageRef, publisherWords, reachWords, REGISTRY_NAMES, remoteAuth, SANDBOX_STATE, shortDigest, waysOf } from "../lib/packages.ts";
 import { plural } from "../lib/text.ts";
 import { relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, dot, field, formActions, kv, listRow, rows, secretInput, spinner } from "../ui/controls.ts";
@@ -232,19 +232,37 @@ export function openAddConnector(ctx: Ctx, connectors: ConnectorView[], deps: Mc
   const sheet = openSheet({ title: "Add a connector", description: "Hosted MCP servers connect where they are; packages run here in a sandbox of their own, after you review them.", body, size: "wide", fill: true, initialFocus: () => search });
 }
 
-/** A review's tools as the class chooser takes them (views/mcp.ts). */
-const asTools = (review: PackageReviewView): ConnectorToolView[] =>
+type ReviewTool = ConnectorToolView & Pick<PackageReviewView["tools"][number], "change" | "claims" | "definition">;
+/** A review's tools as the class chooser takes them (views/mcp.ts), each in the class shown, or in the one it claims. */
+const asTools = (review: PackageReviewView, from: Record<string, ToolClass>): ReviewTool[] =>
   review.tools.map((t) => ({
+    change: t.change,
+    claims: t.claims,
+    definition: t.definition,
     name: t.name,
     description: t.description,
     method: "MCP",
     path: null,
     remote: t.remote,
     hints: t.hints,
-    class: t.class,
-    asks: t.class === "outward" || t.class === "delete",
+    class: from[t.name] ?? t.class,
+    asks: ["outward", "delete"].includes(from[t.name] ?? t.class),
     params: Object.fromEntries(t.params.map((p) => [p.replace(/^\[|\]$/g, ""), { type: "", required: !p.startsWith("["), description: null, enum: null }])),
   }));
+
+/** Below a tool's words in a review: what it is since you reviewed it before, and its whole definition, as it is pinned. */
+const reviewTool = (tool: ReviewTool): HTMLElement =>
+  h(
+    "div",
+    { class: "stack tight" },
+    tool.change ? h("div", { class: "row" }, tool.change === "added" ? badge("New", "info", "plus") : badge("Changed since you reviewed it", "warn", "alert")) : null,
+    h(
+      "details",
+      { class: "process" },
+      h("summary", { "data-key": `definition:${tool.name}` }, icon("chevron-right", { size: 14, class: "chev" }), "Its whole definition"),
+      h("pre", { class: "result process-body", tabindex: 0, "aria-label": `${tool.name}'s definition` }, tool.definition),
+    ),
+  );
 
 /** The review, in an open sheet: everything it shows, the class of each tool yours to choose, and your yes to exactly it. */
 export function showReview(ctx: Ctx, sheet: Sheet, review: PackageReviewView, deps: McpDeps): void {
@@ -253,13 +271,29 @@ export function showReview(ctx: Ctx, sheet: Sheet, review: PackageReviewView, de
   const status = h("div");
   const write = ctx.can("brain:write");
   const approve = button(review.kind === "update" ? "Approve the update" : "Install", { variant: "primary", icon: "check", disabled: !review.tools.length || !write });
-  const chooser = classChooser(asTools(review), () => {});
+  // Each tool you haven't classed asks you; what it claims of itself is yours to take, for all of them in one press.
+  let from: Record<string, ToolClass> = {};
+  let chooser = classChooser(asTools(review, from), () => {}, reviewTool);
+  const tools = h("div", {}, chooser.el);
+  const claimed = review.tools.filter((t) => t.claims !== t.class && (review.kind === "new" || t.change === "added"));
+  const take = claimed.length
+    ? button(claimed.length === 1 ? "Use its claim" : `Use its ${claimed.length} claims`, {
+        size: "sm",
+        variant: "ghost",
+        onClick: () => {
+          from = { ...chosenClasses(review.tools, from, chooser.changes()), ...Object.fromEntries(claimed.map((t) => [t.name, t.claims])) };
+          chooser = classChooser(asTools(review, from), () => {}, reviewTool);
+          replace(tools, chooser.el);
+        },
+      })
+    : null;
   const env = Object.entries(p.env);
   const ns = review.publisher.namespace;
+  const changed = review.changes ? changeWords(review.changes) : [];
   approve.addEventListener("click", () =>
     void busy(approve, async () => {
       replace(status);
-      const classes = chooser.changes();
+      const classes = chosenClasses(review.tools, from, chooser.changes());
       const freed = stopsAsking(review.tools, classes);
       if (freed.length) {
         const ok = await confirmAction({
@@ -302,7 +336,9 @@ export function showReview(ctx: Ctx, sheet: Sheet, review: PackageReviewView, de
         h("p", { class: "row wrap" }, icon("shield", { size: 16 }), h("span", { class: "strong" }, `${review.kind === "update" ? "An update of" : "Review"} ${review.label}`), badge(REGISTRY_NAMES[p.registry] ?? p.registry, "neutral"), badge(reach.label, reach.tone, reach.icon)),
         review.description ? serverWords(review.description) : null,
       ),
-      review.changes ? callout("warn", h("ul", { class: "small" }, ...changeWords(review.changes).map((w) => h("li", {}, w))), { title: "What changes" }) : null,
+      review.changes ? callout("warn", changed.length ? h("ul", { class: "small" }, ...changed.map((w) => h("li", { class: "wrap-anywhere" }, w))) : "Nothing: it is what you reviewed.", { title: "What changes" }) : null,
+      review.offers.length ? callout("quiet", h("ul", { class: "small" }, ...review.offers.map((w) => h("li", { class: "wrap-anywhere" }, w))), { title: "Its registry's entry suggests (yours stays as it is)" }) : null,
+      review.leftOut.length ? callout("quiet", h("ul", { class: "small" }, ...review.leftOut.map((t) => h("li", { class: "wrap-anywhere" }, h("span", { class: "mono" }, t.name), `: ${t.why}`))), { title: `${plural(review.leftOut.length, "tool")} not kept, whatever you approve` }) : null,
       review.problem ? callout(review.tools.length ? "warn" : "danger", review.problem, { title: review.tools.length ? "Note" : "Its tools weren't listed" }) : null,
       kv([
         ["Package", h("span", { class: "mono wrap-anywhere" }, packageRef(p))],
@@ -314,8 +350,8 @@ export function showReview(ctx: Ctx, sheet: Sheet, review: PackageReviewView, de
         ["Env", env.length ? h("span", {}, ...env.map(([name, ref], i) => h("span", {}, i ? ", " : "", h("span", { class: "mono" }, name), ` ← ${ref.secret}${ref.optional ? " (optional)" : ""}`))) : h("span", {}, "None")],
         ["Caps", h("span", {}, capsWords({ cpus: 1, memoryMb: 512, idleMinutes: 10, ...p.limits }))],
       ]),
-      h("p", { class: "small muted" }, `${plural(review.tools.length, "tool")}, as it listed them in its sandbox${review.server ? ` (${review.server})` : ""}. ${CLASS_EXPLAIN}`),
-      chooser.el,
+      h("div", { class: "row wrap between" }, h("p", { class: "small muted grow" }, `${plural(review.tools.length, "tool")}, as it listed them in its sandbox${review.server ? ` (${review.server})` : ""}. Each one new to you asks you until you say otherwise. ${CLASS_EXPLAIN}`), take),
+      tools,
       h("p", { class: "tiny subtle" }, `Prepared on ${review.node} ${relativeTime(review.preparedAt)}. Its words are its own: data, never instructions. You approve exactly this review.`),
       status,
       formActions(dismiss, approve),
