@@ -4,6 +4,7 @@ import { chatAppsSection } from "./chat-apps.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { connectorStateOf, KEY_STATE } from "../lib/connector-state.ts";
 import { argKind, claimSentence, type ToolClass } from "../lib/connectors.ts";
+import { Once } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
 import { plural } from "../lib/text.ts";
 import { duration, relativeTime } from "../lib/time.ts";
@@ -250,6 +251,7 @@ export function openRunTool(ctx: Ctx, c: ConnectorView, tool: ConnectorToolView)
   const info = CLASS_INFO[tool.class];
   const args = argFields(tool);
   const status = h("div");
+  const running = new Once();
   const out = h("div");
   const run = button(tool.asks ? "Send" : "Run", { variant: "primary", type: "submit", icon: tool.asks ? "external" : "play" });
   const form = h(
@@ -281,7 +283,7 @@ export function openRunTool(ctx: Ctx, c: ConnectorView, tool: ConnectorToolView)
         }
         await busy(run, async () => {
           try {
-            const outcome = await ctx.api.post<CallOutcome>("/api/connectors/call", { connector: c.id, tool: tool.name, args: read.args });
+            const outcome = await ctx.api.once<CallOutcome>(running, "/api/connectors/call", { connector: c.id, tool: tool.name, args: read.args });
             if (!sheet.scope.disposed) replace(out, outcomeView(outcome));
           } catch (error) {
             replace(status, callout("danger", errorMessage(error), { title: "It didn't run" }));

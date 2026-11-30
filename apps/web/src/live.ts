@@ -396,5 +396,5 @@ export function startLive(api: Api, can: (scope: AnyScope) => boolean, events: L
     unfollowTeam?.();
     listeners.abort();
   };
-  return { fleet, pairings, secretRequests, actions, screenSessions, refreshScreenSessions, questions, refreshQuestions, notices, loopDrafts, connectorRequests, aboutYou, refreshAboutYou, online, inboxLoaded, inboxCount, team, teamProblem, outside, refreshTeam, watchTeam, refreshFleet, refreshActions, refreshNotices, refreshLoopDrafts, refreshConnectorRequests, refreshInbox, streaming, follow, stop: dispose };
+  return { fleet, pairings, secretRequests, actions, screenSessions, refreshScreenSessions, questions, refreshQuestions, notices, loopDrafts, connectorRequests, aboutYou, refreshAboutYou, online, inboxLoaded, inboxCount, team, teamProblem, outside, refreshTeam, watchTeam, refreshFleet, refreshActions, refreshNotices, refreshLoopDrafts, refreshConnectorRequests, refreshInbox, streaming, follow, again: () => followers.again(), stop: dispose };
 }

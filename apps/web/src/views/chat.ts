@@ -47,6 +47,7 @@ import { primaryAsks } from "./primary-asks.ts";
 import { rosterBack } from "./sidebar.ts";
 import { awayShown } from "../lib/away.ts";
 import { macApp, macVoiceOver, nodeHost } from "../lib/mac-app.ts";
+import { onceAt } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
 import { restWhenIdle } from "../ui/rest.ts";
 
@@ -603,7 +604,7 @@ export async function sendMessage(api: Api, raw: string, opts: { modifier?: bool
   if (files.length) return { problem: FILES_WAIT };
   try {
     if (action === "queue") {
-      const view = await api.post<{ queue: QueuedMessage[]; held: QueueHold | null; started: TurnView | null }>("/api/conversations/queue", { conversation: current!.id, text, role });
+      const view = await api.once<{ queue: QueuedMessage[]; held: QueueHold | null; started: TurnView | null }>(onceAt(`queue ${current!.id}`), "/api/conversations/queue", { conversation: current!.id, text, role });
       queue = view.queue;
       held = view.held;
       emit(null);
@@ -613,7 +614,7 @@ export async function sendMessage(api: Api, raw: string, opts: { modifier?: bool
     }
     const w = live;
     if (!w?.id) return { problem: JUST_STARTING };
-    await api.post("/api/turns/steer", { turn: w.id, text });
+    await api.once(onceAt(`steer ${w.id}`), "/api/turns/steer", { turn: w.id, text });
     steering.push(text);
     emit(null);
     return "steered";

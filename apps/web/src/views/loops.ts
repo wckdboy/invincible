@@ -4,6 +4,7 @@ import { type Ctx, errorMessage, type View } from "../context.ts";
 import { gatesFromText } from "../lib/runs.ts";
 import { describeSchedule, onceSoon, scheduleProblem } from "../lib/schedule.ts";
 import { describeTask } from "../lib/loops.ts";
+import { onceAt } from "../lib/once.ts";
 import { describeWake, describeWakes } from "../lib/wakes.ts";
 import { shortId } from "../lib/text.ts";
 import { absoluteTime, duration, relativeTime } from "../lib/time.ts";
@@ -563,7 +564,7 @@ export const loopsView: View = (root, ctx, { scope, opts }) => {
   async function runNow(loop: LoopView, trigger: HTMLButtonElement): Promise<void> {
     await busy(trigger, async () => {
       try {
-        const { run, node } = await ctx.api.post<{ run: string; node: string }>("/api/loops/run", { name: loop.name });
+        const { run, node } = await ctx.api.once<{ run: string; node: string }>(onceAt(`run ${loop.name}`), "/api/loops/run", { name: loop.name });
         pending.set(loop.name, { run, since: Date.now() });
         toast(`${loop.name} started on ${node}`, { description: "Its result shows here when it's done." });
         void refresh();

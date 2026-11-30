@@ -8,6 +8,7 @@ import { type Ctx, errorMessage, type View } from "../context.ts";
 import { isWaiting } from "../live.ts";
 import { keyWords } from "../lib/keys.ts";
 import { hashOf } from "../lib/nav.ts";
+import { onceAt } from "../lib/once.ts";
 import { orbMoodOfState } from "../lib/orb-motion.ts";
 import { primaryName } from "../lib/primary.ts";
 import { agentOfCaller } from "../lib/roster.ts";
@@ -1086,12 +1087,12 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     syncComposer();
     try {
       if (action === "steer") {
-        await ctx.api.post("/api/team/steer", { task: n.task.id, text }, scope.signal);
+        await ctx.api.once(onceAt(`steer ${n.task.id}`), "/api/team/steer", { task: n.task.id, text });
         if (input.value.trim() === text) input.value = "";
         // (The task now holds it, on its way: the team says so.)
         await ctx.live.refreshTeam();
       } else {
-        await ctx.api.post("/api/team/messages", { room: n.task.room, text }, scope.signal);
+        await ctx.api.once(onceAt(`message ${n.task.room} from ${n.task.id}`), "/api/team/messages", { room: n.task.room, text });
         if (input.value.trim() === text) input.value = "";
         await readRoom(n.task);
         scroller.scrollTop = scroller.scrollHeight;

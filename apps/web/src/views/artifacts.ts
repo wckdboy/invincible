@@ -18,6 +18,7 @@ import {
   shownAs,
   tarArchive,
 } from "../lib/artifacts.ts";
+import { Once } from "../lib/once.ts";
 import { plural } from "../lib/text.ts";
 import { absoluteTime, relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, empty, errorState, field, formActions, pageHead, skeletonRows, spinner } from "../ui/controls.ts";
@@ -288,6 +289,7 @@ export function openKeepWork(ctx: Ctx, sandbox: SandboxView, on: string | null):
   const folder = h("input", { class: "input mono", type: "text", value: "/work/out", autocomplete: "off", autocorrect: "off", spellcheck: "false", autocapitalize: "off", maxlength: 256 });
   const label = h("input", { class: "input", type: "text", autocomplete: "off", maxlength: 200, placeholder: sandbox.run || sandbox.name });
   const status = h("div");
+  const keeping = new Once();
   const keep = button("Keep it", { variant: "primary", type: "submit", icon: "archive" });
   const body = h(
     "form",
@@ -306,7 +308,7 @@ export function openKeepWork(ctx: Ctx, sandbox: SandboxView, on: string | null):
         void busy(keep, async () => {
           replace(status, h("p", { class: "small muted row" }, spinner("sm"), "Copying its files out… a large folder takes a while."));
           try {
-            const { artifact } = await ctx.api.post<{ artifact: ArtifactView | null }>("/api/artifacts/save", {
+            const { artifact } = await ctx.api.once<{ artifact: ArtifactView | null }>(keeping, "/api/artifacts/save", {
               sandbox: sandbox.id,
               ...(path !== "/work/out" ? { path } : {}),
               ...(label.value.trim() ? { label: label.value.trim() } : {}),

@@ -10,6 +10,7 @@ import { PRIMARY } from "../lib/arrange.ts";
 import { hasDesktop, hasHardware } from "../lib/desktop.ts";
 import { besideChip } from "../lib/agent-state.ts";
 import { keyWords } from "../lib/keys.ts";
+import { onceAt } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
 import { rosterRows } from "../lib/roster.ts";
 import { beginLines } from "../lib/routing.ts";
@@ -86,6 +87,9 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
   phoneWidth.addEventListener("change", turned);
   scope.add(() => phoneWidth.removeEventListener("change", turned));
   const notice = h("div", { class: "team-notice", role: "status", hidden: true });
+  // (Not while the app's own banner says the same of everything: once, at the top.)
+  let updatesPaused = false;
+  const showNotice = (): void => void (notice.hidden = !updatesPaused || !ctx.live.online.value);
   const thread = h("div", { class: "team-thread", "aria-label": "Timeline" });
   const content = h("div", { class: "team-content", tabindex: 0 });
   const status = h("div", { class: "team-live", "aria-live": "polite" });
@@ -687,16 +691,16 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
     if (send.disabled || !room) return;
     const text = input.value.trim();
     const files = tray.carried();
+    const to = room.id;
     sending = true;
     syncComposer();
     try {
-      await ctx.api.post("/api/team/messages", { room: room.id, text, ...(files.length ? { attachments: files } : {}) }, scope.signal);
+      // (Sent whether or not the page is left meanwhile: called off on its way it may have gone all the same.)
+      await ctx.api.once(onceAt(`message ${to}`), "/api/team/messages", { room: to, text, ...(files.length ? { attachments: files } : {}) });
       if (files.length) tray.sent();
+      if (drafts.get(to)?.trim() === text) drafts.delete(to);
       if (scope.disposed) return;
-      if (input.value.trim() === text) {
-        input.value = "";
-        drafts.delete(room.id);
-      }
+      if (input.value.trim() === text) input.value = "";
       await load(true);
       content.scrollTop = content.scrollHeight;
     } catch (error) {
@@ -714,7 +718,8 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
     if (!roomId) return renderHome();
     if (!room) return;
     const next = snapshot;
-    notice.hidden = true;
+    updatesPaused = false;
+    showNotice();
     // A face that was pleased for a moment changes back by itself, and "2 min ago" moves on: both are drawn again.
     const signature = JSON.stringify([next, room, workspace, next.agents.map((person) => avatarExpression(person, next, Date.now())), Math.floor(Date.now() / 60_000)]);
     if (signature === drawn && !force) return;
@@ -748,7 +753,8 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
     if (scope.disposed || isAbort(error)) return;
     if (!snapshot || (roomId && !room)) replace(content, isUnavailable(error) ? empty({ icon: "agents", title: "The agents isn't available here", body: "This node doesn't seat agents yet.", actions: button("Try again", { onClick: () => void load(true) }) }) : errorState("Couldn't reach the agents", error, () => void load(true)));
     else {
-      notice.hidden = false;
+      updatesPaused = true;
+      showNotice();
       replace(notice, h("div", { class: "banner-pill", "data-tone": "warn" }, icon("offline", { size: 16 }), h("span", { class: "banner-text" }, "Updates paused. What you see may be out of date."), button("Retry", { size: "sm", variant: "ghost", onClick: () => void load(true) })));
     }
   }
@@ -789,6 +795,7 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
   // busy), and every two seconds while that stream is down.
   scope.add(ctx.live.follow(["team"], () => load(), 2000, 2000));
   scope.add(ctx.live.team.subscribe(() => draw()));
+  scope.add(ctx.live.online.subscribe(showNotice));
   // (Who leads, as you just chose it, before the node has said so.)
   scope.add(ctx.live.teamProblem.subscribe((error) => error && failed(error)));
   // The room as it was last read this session, at once (api.peek); the fresh one is drawn only if it differs.

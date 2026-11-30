@@ -244,11 +244,13 @@ const merged = (a: Wanted, b: Wanted): Wanted => (a === "all" || b === "all" ? "
  * the last (`last`: when it last ran before this, if it did). A run that failed (its promise rejected), or was called
  * off before it ran (`shelve`), is owed: run with the next, never by itself.
  */
-export function paced(run: FollowerRun, gapMs: number, after: After, now: () => number, last = -Infinity): { want(topics: readonly LiveTopic[] | null): void; owe(topics: readonly LiveTopic[]): void; shelve(): void; cancel(): void; readonly owed: boolean } {
+export function paced(run: FollowerRun, gapMs: number, after: After, now: () => number, last = -Infinity): { want(topics: readonly LiveTopic[] | null, ended?: (ok: boolean) => void): void; owe(topics: readonly LiveTopic[]): void; shelve(): void; cancel(): void; readonly owed: boolean } {
   let running = false;
   let wanted: Wanted = null;
   let owed: Wanted = null;
   let waiting: (() => void) | null = null;
+  /** Who is told how the next run ended. */
+  let told: ((ok: boolean) => void)[] = [];
   const go = (): void => {
     if (running || wanted === null || waiting) return;
     const wait = last + gapMs - now();
@@ -265,18 +267,31 @@ export function paced(run: FollowerRun, gapMs: number, after: After, now: () => 
     owed = null;
     running = true;
     last = now();
+    const tell = told;
+    told = [];
     void Promise.resolve()
       .then(() => run(changed))
-      .catch(() => {
-        owed = merged(owed, taking);
-      })
-      .finally(() => {
+      .then(
+        () => true,
+        () => {
+          owed = merged(owed, taking);
+          return false;
+        },
+      )
+      .then((ok) => {
         running = false;
+        for (const ended of tell) ended(ok);
         go();
       });
   };
+  const drop = (): void => {
+    const tell = told;
+    told = [];
+    for (const ended of tell) ended(false);
+  };
   return {
-    want(topics) {
+    want(topics, ended) {
+      if (ended) told.push(ended);
       wanted = merged(wanted, topics === null ? "all" : new Set(topics));
       go();
     },
@@ -288,12 +303,14 @@ export function paced(run: FollowerRun, gapMs: number, after: After, now: () => 
       wanted = null;
       waiting?.();
       waiting = null;
+      drop();
     },
     cancel() {
       wanted = null;
       owed = null;
       waiting?.();
       waiting = null;
+      drop();
     },
     get owed() {
       return owed !== null;
@@ -401,6 +418,13 @@ export class Followers {
       if (this.mode === "up") follower.pace.want(mine);
       else follower.pace.owe(mine);
     }
+  }
+
+  /** Everything read again now (a change of yours that may have gone through): whether every run ended without failing. Not while the app is hidden. */
+  async again(): Promise<boolean> {
+    if (this.mode === "off") return false;
+    const ends = await Promise.all([...this.all].map((follower) => new Promise<boolean>((ended) => follower.pace.want(null, ended))));
+    return ends.every(Boolean);
   }
 
   /** The stream is down: each runs now, then every so often. */

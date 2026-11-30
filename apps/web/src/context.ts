@@ -89,6 +89,8 @@ export interface Live {
    * than `gapMs` (half a second unless said). Returns how to stop.
    */
   follow(topics: readonly LiveTopic[], run: (changed: readonly LiveTopic[] | null) => unknown, everyMs: number | null, gapMs?: number): () => void;
+  /** Reads again everything that's followed (a change of yours that may have gone through): whether every read ended without failing. */
+  again(): Promise<boolean>;
   /** Stops polling and listening (when the app shell is torn down). */
   stop(): void;
 }

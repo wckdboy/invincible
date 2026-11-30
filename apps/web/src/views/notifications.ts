@@ -3,6 +3,7 @@ import { type Api, isUnavailable } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import { activitiesLine, clockProblem, digestLine, isIos, keyBytes, lostLine, perDayProblem, PUSH_STATE_TEXT, type PushEnv, type PushState, pushState, pushSync, quietLine, reachCard, reachDismissed, sameKey, todayLine, toTakeDown, WHAT_IS_SENT } from "../lib/push.ts";
 import { relativeTime } from "../lib/time.ts";
+import { because } from "../lib/unknown.ts";
 import { putReachAway, reachPutAway } from "../prefs.ts";
 import { busy, button, callout, list, listRow, note as noteLine, section, skeletonRows, switchControl } from "../ui/controls.ts";
 import { h, replace, type Scope } from "../ui/dom.ts";
@@ -209,7 +210,7 @@ export function reachNote(ctx: Ctx, scope: Scope, changed: () => void = () => {}
       } else note = outcome === "blocked" ? null : { text: "Your browser didn't give its leave, so nothing changed. Tap again when you'd like to be asked.", wrong: false };
     } catch (error) {
       if (scope.disposed) return;
-      note = { text: `Couldn't turn them on: ${errorMessage(error)}`, wrong: true };
+      note = { text: because("Couldn't turn them on", errorMessage(error)), wrong: true };
     }
     if (scope.disposed) return;
     if (on) draw();
@@ -417,7 +418,7 @@ export function notificationsSection(ctx: Ctx, scope: Scope): HTMLElement | null
       }
     } catch (error) {
       if (scope.disposed) return;
-      say(`Couldn't turn notifications ${on ? "on" : "off"}: ${errorMessage(error)}`, true);
+      say(because(`Couldn't turn notifications ${on ? "on" : "off"}`, errorMessage(error)), true);
     }
     if (!scope.disposed) await refresh();
   }
@@ -441,7 +442,7 @@ export function notificationsSection(ctx: Ctx, scope: Scope): HTMLElement | null
       if (view) view = { ...view, prefs, today: { ...view.today, limit: prefs.perDay } };
     } catch (error) {
       if (scope.disposed) return;
-      say(`Couldn't save that: ${errorMessage(error)}`, true);
+      say(because("Couldn't save that", errorMessage(error)), true);
     }
     if (!scope.disposed) render();
   }

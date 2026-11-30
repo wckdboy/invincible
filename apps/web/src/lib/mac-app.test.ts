@@ -215,7 +215,7 @@ describe("the page, in the Mac app", () => {
     // (Saving it writes nothing: there is no store in a test, and it would throw if it were tried.)
     await saveIdentity(identity!);
     expect(await apiFor(identity!).get("/api/team")).toEqual({ members: [] });
-    expect(b.sent.map(({ kind, method, path, stream }) => ({ kind, method, path, stream }))).toEqual([{ kind: "request", method: "GET", path: "/api/team", stream: true }]);
+    expect(b.sent.map(({ kind, method, path, stream }) => ({ kind, method, path, stream }))).toEqual([{ kind: "request", method: "GET", path: "/api/team?late=1", stream: true }]);
   });
 });
 

@@ -1,4 +1,5 @@
 import { stackPlaces } from "../lib/alerts.ts";
+import { titled } from "../lib/unknown.ts";
 import { h } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 
@@ -191,6 +192,12 @@ export function toastCard(title: string, options: ToastOptions = {}, done: () =>
 }
 
 export function toast(title: string, options: ToastOptions = {}): () => void {
+  // (A change nobody knows the outcome of is never said to have failed: lib/unknown.ts.)
+  const as = titled(title, options.description);
+  if (as.unknown) {
+    title = as.title!;
+    options = { ...options, description: as.said as string, tone: "warn", duration: options.duration ?? 8000 };
+  }
   // A modal dialog makes the rest of the page inert and covers it, so a toast raised
   // now would be hidden and unannounced. Show it once the dialog has closed instead;
   // feedback that belongs inside a dialog is shown inline there.

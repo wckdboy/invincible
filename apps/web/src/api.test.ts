@@ -4,8 +4,9 @@ import { b64u } from "@invincible/core/bytes";
 import { desktopBeat } from "@invincible/core/desktop-frames";
 import { clientIdFromKey, nodeIdentity } from "@invincible/core/identity";
 import { nodeProofInput, REQUESTS_NAME_THEIR_NODE_FROM, verifyRequestSignature } from "@invincible/core/request-auth";
-import { ApiError, apiFor, connectGet, connectPost, isAccessExpired, provenWhoami, READING_POSTS, READS_UNDER_OTHER_SCOPES, refusalOf, setAccessExpiredHandler, setNetworkHandler, setUnauthorizedHandler } from "./api.ts";
+import { ApiError, apiFor, connectGet, connectPost, isAccessExpired, LIMITS, mayHaveDone, provenWhoami, READING_POSTS, READS_UNDER_OTHER_SCOPES, refusalOf, setAccessExpiredHandler, setNetworkHandler, setUnauthorizedHandler, setUnknownHandler } from "./api.ts";
 import type { BrowserIdentity } from "./identity.ts";
+import { Once } from "./lib/once.ts";
 
 /*
  * The PWA reaches its node through `tailscale serve`. While the node restarts, the proxy
@@ -50,6 +51,267 @@ describe("a node that is away", () => {
     const error = await apiFor(identity).post("/api/connectors/call", {}).catch((e: unknown) => e);
     expect((error as ApiError).message).toBe("Forge unreachable: connection refused");
     expect(seen).toEqual([true]);
+  });
+});
+
+/*
+ * A link that dies under an open app (a half-open connection: a phone between networks, a tailnet that dropped) answers
+ * nothing and refuses nothing: every request waited for ever, and the app said nothing while its pages sat on their
+ * skeletons (the dev node's black hole, 30 November 2026). The node begins every JSON answer within a second, whatever
+ * its work takes (its early heads), so one that hasn't begun within LIMITS.begin is nobody there; and it sends a space
+ * every ten seconds until its answer is whole, so one that stands still for LIMITS.still has gone.
+ */
+describe("a link that answers nothing", () => {
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const asked: string[] = [];
+  /** What the node does, by its path: never answers; a head at once, then (with a space now and then) its answer long
+   * after the deadline; a head and then nothing; its answer, slowly begun. */
+  const node = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    idleTimeout: 60,
+    fetch: async (request) => {
+      const url = new URL(request.url);
+      asked.push(`${url.pathname}${url.search}`);
+      if (url.pathname.startsWith("/api/hang")) return new Promise<Response>(() => {});
+      if (url.pathname.startsWith("/api/slow") || url.pathname.startsWith("/api/fails")) {
+        const says = url.pathname.startsWith("/api/fails") ? '{"error":"the room is closed","status":409}' : '{"slow":true}';
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            async start(controller) {
+              for (let n = 0; n < 10; n++) {
+                controller.enqueue(encode(" "));
+                await Bun.sleep(150);
+              }
+              controller.enqueue(encode(says));
+              controller.close();
+            },
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.pathname.startsWith("/api/stops")) {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            async start(controller) {
+              controller.enqueue(encode(" "));
+              await Bun.sleep(10_000);
+            },
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      if (request.method === "POST") await request.arrayBuffer();
+      if (url.pathname.startsWith("/api/quick")) return Response.json({ ok: true });
+      await Bun.sleep(1_000);
+      if (["/api/live", "/api/chat", "/api/terminals/attach"].includes(url.pathname)) return new Response('data: {"n":1}\n\n', { headers: { "content-type": "text/event-stream" } });
+      if (url.pathname === "/api/artifacts/file") return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "application/octet-stream" } });
+      return Response.json({ ok: true });
+    },
+  });
+  afterAll(() => {
+    node.stop(true);
+    setUnknownHandler(async () => false);
+  });
+  /** The limits in a moment (long enough that a loaded machine's own pauses aren't taken for the node's). */
+  const short = { begin: 700, still: 1_400, uplink: LIMITS.uplink };
+  const within = <T,>(promise: Promise<T>, ms = 8_000): Promise<unknown> => Promise.race([promise.catch((e: unknown) => e), Bun.sleep(ms).then(() => "still waiting")]);
+  const host = () => `127.0.0.1:${node.port}`;
+
+  test("the limits: twenty seconds to begin, thirty for what has begun to stand still, three of the node's spaces", () => {
+    expect(LIMITS).toEqual({ begin: 20_000, still: 30_000, uplink: 32 });
+  });
+
+  test("a read it never answers fails as the node being away, so the app asks again and says it can't reach it", async () => {
+    const seen: boolean[] = [];
+    setNetworkHandler((ok) => seen.push(ok));
+    at(node.port!);
+    const error = await within(apiFor(identity, short).get("/api/hang/fleet"));
+    expect(error).toBeInstanceOf(ApiError);
+    expect([(error as ApiError).status, (error as ApiError).message, mayHaveDone(error)]).toEqual([0, `No answer from ${host()} within 0.7 s`, false]);
+    expect(seen).toEqual([false]);
+  });
+
+  test("a change it never answers may have gone through: said once what's shown has been read again, never before", async () => {
+    at(node.port!);
+    const order: string[] = [];
+    let reread: (ok: boolean) => void = () => {};
+    setUnknownHandler(async () => {
+      order.push("reading");
+      await apiFor(identity, short).get("/api/quick/team");
+      return new Promise((resolve) => (reread = resolve));
+    });
+    const change = apiFor(identity, short).post("/api/hang/team/remove", { id: "ada" }).catch((e: unknown) => (order.push("said"), e));
+    while (!order.length) await Bun.sleep(20);
+    await Bun.sleep(100);
+    expect(order).toEqual(["reading"]);
+    reread(true);
+    const error = (await within(change)) as ApiError;
+    expect(order).toEqual(["reading", "said"]);
+    expect([error.status, mayHaveDone(error)]).toEqual([0, true]);
+    expect(error.message).toBe(`No answer from ${host()}, so it may have gone through. What's shown has been read again since: look before you do it again.`);
+    // (What couldn't be read again isn't said to have been: not in time, or by reads that failed and said so to nobody.)
+    const remove = () => within(apiFor(identity, short).post("/api/hang/team/remove", { id: "ada" })) as Promise<ApiError>;
+    const blind = `No answer from ${host()}, so it may have gone through. Look once it answers, before you do it again.`;
+    setUnknownHandler(async () => false);
+    expect((await remove()).message).toBe(blind);
+    setUnknownHandler(async () => {
+      await Promise.all([apiFor(identity, short).get("/api/quick/team"), apiFor(identity, short).get("/api/hang/fleet").catch(() => {})]);
+      return true;
+    });
+    expect((await remove()).message).toBe(blind);
+    setUnknownHandler(async () => true);
+    expect((await remove()).message).toBe(blind);
+  }, 15_000);
+
+  test("what failed before it was sent hasn't gone through: its own failure is said", async () => {
+    at(node.port!);
+    const unsigned = { ...identity, privateKey: identity.publicKey } as BrowserIdentity;
+    const error = await within(apiFor(unsigned, short).post("/api/quick/team/give", {}));
+    expect([mayHaveDone(error), error instanceof ApiError]).toEqual([false, false]);
+  });
+
+  test("slow, healthy work never trips it, a read or a change, however long past the deadline it ends", async () => {
+    at(node.port!);
+    const api = apiFor(identity, short);
+    expect(await Promise.all([api.get("/api/slow/doctor"), api.post("/api/slow/connectors/call", {}), api.post("/api/slow/sandboxes/list", {})])).toEqual([{ slow: true }, { slow: true }, { slow: true }]);
+  });
+
+  test("a failure after the answer began is the node's own, a read's as well as a change's, and says it reads them", async () => {
+    at(node.port!);
+    const api = apiFor(identity, short);
+    asked.length = 0;
+    for (const ask of [api.get("/api/fails/fleet"), api.get("/api/fails/place?for=x"), api.post("/api/fails/team/messages", {})]) {
+      const error = (await within(ask)) as ApiError;
+      expect([error.status, error.message, mayHaveDone(error)]).toEqual([409, "the room is closed", false]);
+    }
+    expect(asked.sort()).toEqual(["/api/fails/fleet?late=1", "/api/fails/place?for=x&late=1", "/api/fails/team/messages"]);
+  });
+
+  test("an answer that stands still once it has begun has gone: a read says so, and a change that it may have gone through", async () => {
+    const seen: boolean[] = [];
+    setNetworkHandler((ok) => seen.push(ok));
+    setUnknownHandler(async () => true);
+    at(node.port!);
+    const read = (await within(apiFor(identity, short).get("/api/stops/fleet"))) as ApiError;
+    expect([read.status, read.message, mayHaveDone(read)]).toEqual([0, `${host()} stopped answering`, false]);
+    const change = (await within(apiFor(identity, short).post("/api/stops/loops/run", {}))) as ApiError;
+    expect([change.status, mayHaveDone(change)]).toEqual([0, true]);
+    expect(change.message).toStartWith(`${host()} stopped answering, so it may have gone through.`);
+    expect(seen).toEqual([true, false, true, false]);
+  });
+
+  test("what is sent has the time it takes to send, so a large file never trips it", async () => {
+    at(node.port!);
+    expect(await apiFor(identity, { ...short, uplink: 50 }).post("/api/uploads", { data: "A".repeat(250_000) })).toEqual({ ok: true });
+    // (Counted as sent at once, the same file would.)
+    expect(mayHaveDone(await within(apiFor(identity, { ...short, uplink: Infinity }).post("/api/uploads", { data: "A".repeat(250_000) })))).toBe(true);
+  });
+
+  test("what answers as it answers (events, bytes) waits as long as it takes to begin", async () => {
+    at(node.port!);
+    const api = apiFor(identity, short);
+    const first = async <T,>(stream: AsyncGenerator<T>) => (await stream.next()).value;
+    const signal = new AbortController().signal;
+    expect(
+      await Promise.all([api.bytes("/api/artifacts/file", { id: "a" }).then((answer) => [...answer.data]), first(api.chat({ messages: [] }, signal)), first(api.stream("/api/terminals/attach", {}, signal)), first(api.listen("/api/live", signal))]),
+    ).toEqual([[1, 2, 3], { n: 1 }, { n: 1 }, { n: 1 }]);
+  });
+
+  test("a request its asker calls off is called off, never said to be the node away nor to have gone through", async () => {
+    const seen: boolean[] = [];
+    setNetworkHandler((ok) => seen.push(ok));
+    at(node.port!);
+    for (const ask of [(signal: AbortSignal) => apiFor(identity, short).get("/api/hang/fleet", signal), (signal: AbortSignal) => apiFor(identity, short).post("/api/hang/team/messages", {}, signal)]) {
+      const stop = new AbortController();
+      const asking = ask(stop.signal).catch((e: unknown) => e);
+      stop.abort();
+      const error = await within(asking);
+      expect([error instanceof DOMException, (error as DOMException).name, mayHaveDone(error)]).toEqual([true, "AbortError", false]);
+    }
+    expect(seen).toEqual([]);
+  });
+
+  test("a change nothing took, or that the proxy answered for a node that's away, may have gone through; one the node refused hasn't", async () => {
+    setUnknownHandler(async () => true);
+    const gone = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+    const port = gone.port!;
+    gone.stop(true);
+    at(port);
+    expect(mayHaveDone(await within(apiFor(identity, short).post("/api/team/give", {})))).toBe(true);
+    at(proxyDown.port!);
+    const proxied = (await within(apiFor(identity, short).post("/api/team/give", {}))) as ApiError;
+    expect([mayHaveDone(proxied), proxied.message.startsWith("Your agent's node isn't answering (502), so it may have gone through.")]).toEqual([true, true]);
+    at(nodeSays502.port!);
+    expect(mayHaveDone(await within(apiFor(identity, short).post("/api/team/give", {})))).toBe(false);
+  });
+});
+
+describe("a change that happens once", () => {
+  const bodies: { text?: string; key?: string }[] = [];
+  let how: "answer" | "refuse" | "hang" = "answer";
+  const node = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (request) => {
+      bodies.push((await request.json()) as { key?: string });
+      if (how === "hang") return new Promise<Response>(() => {});
+      return how === "answer" ? Response.json({ ok: true }) : Response.json({ error: "the room is closed" }, { status: 409 });
+    },
+  });
+  afterAll(() => {
+    node.stop(true);
+    setUnknownHandler(async () => false);
+  });
+  const short = { begin: 700, still: 1_400, uplink: LIMITS.uplink };
+  const send = (change: Once, text: string) => apiFor(identity, short).once(change, "/api/team/messages", { room: "forge", text }).catch((e: unknown) => e);
+  const keys = () => bodies.splice(0).map((body) => body.key);
+
+  test("goes with a key of its own, and sent again after its answer was lost, with the same one", async () => {
+    at(node.port!);
+    setUnknownHandler(async () => true);
+    const change = new Once();
+    how = "hang";
+    const lost = (await send(change, "hello")) as ApiError;
+    expect(mayHaveDone(lost)).toBe(true);
+    expect(lost.message).toContain("so it may have gone through. Sending it again won't do it twice.");
+    await send(change, "hello");
+    how = "answer";
+    expect(await send(change, "hello")).toEqual({ ok: true });
+    const [a, b, c] = keys();
+    expect(a).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect([b, c]).toEqual([a, a]);
+    // What came of it is known now: the same words again are another change.
+    await send(change, "hello");
+    expect(keys()[0]).not.toBe(a);
+  });
+
+  test("refused, its outcome is known: the next press is another change; so are other words", async () => {
+    at(node.port!);
+    const change = new Once();
+    how = "refuse";
+    await send(change, "hello");
+    await send(change, "hello");
+    how = "hang";
+    await send(change, "hello");
+    await send(change, "hello, all");
+    const all = keys();
+    expect(new Set(all).size).toBe(4);
+  });
+
+  test("called off on its way (its page left), it is still the same change when it is sent again", async () => {
+    at(node.port!);
+    const change = new Once();
+    how = "hang";
+    const stop = new AbortController();
+    const first = apiFor(identity, short).once(change, "/api/team/messages", { room: "forge", text: "hello" }, stop.signal).catch((e: unknown) => e);
+    await Bun.sleep(30);
+    stop.abort();
+    await first;
+    how = "answer";
+    await send(change, "hello");
+    const [a, b] = keys();
+    expect(b).toBe(a);
   });
 });
 

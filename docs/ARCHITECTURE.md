@@ -593,15 +593,17 @@ The models layer, carried (§10):
     failure after the head is `{ error, status }` at 200, which every client reads of a POST; of a GET only from an asker
     that says so (`?late=1`, core's `readsLate`: the web app's), as an app from before reads a GET's status alone. A route
     that answers as it answers (events, bytes) says `raw` in its contract, and one that does without saying so is refused.
-    So "no answer begun" means nobody is there. In the Mac app the page is told of the head before the body, and a cancel of
-    the page's cancels the app's own request, so the same holds there.
+    So "no answer begun" means nobody is there: the web app gives it 20 s, and an answer that has begun 30 s to go on
+    (three missed spaces; `api.ts` `LIMITS`). In the Mac app the page is told of the head before the body, and a cancel of
+    the page's cancels the app's own request, so the same limits hold there.
   - **A change that isn't safe to repeat happens once** (core's change-key.ts): posting to a room, giving and making a task,
     steering, queueing, running a loop, calling a connector's tool and keeping an artifact take an optional key, made by
     the client for that one change. The node remembers (who asked, key) → what came of the first for 24 hours, in local.db
     (change-keys.ts): a repeat waits for it or is answered with it, and a change under way as the node stopped is said to
     have maybe gone through, never done again. A key used for another change is refused (409). Work asked for with a key
-    goes on when its caller goes away. The apps' vectors hold the rules (`changeKeys`); a forwarded request carries no key
-    on to the next node.
+    goes on when its caller goes away. The web app sends one with each, keeps it while nobody knows what came of the
+    change, and says of any change whose answer was lost that it may have gone through, once what is shown has been read
+    again. The apps' vectors hold the rules (`changeKeys`); a forwarded request carries no key on to the next node.
   - The Mac app tells you what the node tells your other devices while it runs, its window or the agents in the menu
     bar: it collects them from the node as the Android app does, when the live stream says `notify` changed, and shows
     them as its own notifications with the iPhone's buttons. Nothing goes through Apple's push service for a Mac.

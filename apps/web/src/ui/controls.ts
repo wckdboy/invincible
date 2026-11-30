@@ -1,3 +1,4 @@
+import { titled } from "../lib/unknown.ts";
 import { countRoll, countText } from "../lib/alerts.ts";
 import { type Child, cx, h, nextId, prefersReducedMotion, replace } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
@@ -192,16 +193,19 @@ export async function busy<T>(el: HTMLButtonElement, work: () => Promise<T>): Pr
 }
 
 export function callout(tone: Tone | "quiet", body: Child, options: { title?: string; icon?: IconName; actions?: Child } = {}): HTMLElement {
+  // (A change nobody knows the outcome of is never said to have failed: lib/unknown.ts.)
+  const { title, said, unknown } = titled(options.title, body);
+  const shown = unknown && tone === "danger" ? "warn" : tone;
   const iconName: IconName = options.icon ?? (tone === "danger" ? "alert" : tone === "warn" ? "alert" : tone === "ok" ? "check-circle" : "info");
   return h(
     "div",
-    { class: cx("callout", tone === "quiet" && "quiet"), "data-tone": tone === "quiet" ? null : tone, role: tone === "danger" ? "alert" : null },
+    { class: cx("callout", tone === "quiet" && "quiet"), "data-tone": shown === "quiet" ? null : shown, role: tone === "danger" ? "alert" : null },
     icon(iconName, { size: 16 }),
     h(
       "div",
       { class: "callout-body" },
-      options.title ? h("div", { class: "callout-title" }, options.title) : null,
-      h("div", {}, body),
+      title ? h("div", { class: "callout-title" }, title) : null,
+      h("div", {}, said as Child),
       options.actions ? h("div", { class: "row wrap" }, options.actions) : null,
     ),
   );

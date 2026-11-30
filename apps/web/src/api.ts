@@ -1,10 +1,13 @@
 import type { ChatStreamEvent } from "@invincible/core";
 import { utf8 } from "@invincible/core/bytes";
 import { type DesktopFrame, DesktopFrames } from "@invincible/core/desktop-frames";
-import { judgeNodeProof, nodeChallenge, type NodeProven, signRequest, ZONE_HEADER } from "@invincible/core/request-auth";
+import { outcomeKnown } from "@invincible/core/change-key";
+import { judgeNodeProof, nodeChallenge, type NodeProven, readsLate, signRequest, ZONE_HEADER } from "@invincible/core/request-auth";
 import type { DeviceId } from "@invincible/core/identity";
 import { type BrowserIdentity, saveIdentity, signerFor } from "./identity.ts";
 import { macApp, macRequest, nodeHost } from "./lib/mac-app.ts";
+import type { Once } from "./lib/once.ts";
+import { MAY_HAVE } from "./lib/unknown.ts";
 import type { WhoAmI } from "./types.ts";
 
 /*
@@ -25,11 +28,22 @@ export class ApiError extends Error {
     readonly issues: readonly Issue[] = [],
     /** True when an edge proxy such as Cloudflare Access intercepted the request because its browser session expired. */
     readonly accessExpired: boolean = false,
+    /** Nothing here is the node's own word: no answer came, or a proxy answered for a node that's away (its status, if it gave one). */
+    readonly away: boolean = status === 0,
+    /** A change that may have gone through: it was sent, and nobody knows what came of it (mayHaveDone). */
+    readonly unknown: boolean = false,
   ) {
     super(message);
     this.name = "ApiError";
   }
 }
+
+/**
+ * Whether a change that failed may have gone through all the same: its answer was lost (the node went away, its deadline
+ * passed, the answer was cut off), so nobody knows what came of it. One the node refused, or one called off here, hasn't
+ * been said to.
+ */
+export const mayHaveDone = (error: unknown): boolean => error instanceof ApiError && error.unknown;
 
 /** One thing a refused input was refused for: where in it (its path, as "remotes.0.url") and why, in the node's words. */
 export interface Issue {
@@ -58,6 +72,12 @@ type Handler = (error: ApiError) => void;
 let onUnauthorized: Handler = () => {};
 let onAccessExpired: () => void = () => {};
 let onNetwork: (ok: boolean) => void = () => {};
+/** How many requests the node has answered, and how many found nobody there. */
+const heard = { answered: 0, nobody: 0 };
+const network = (ok: boolean): void => {
+  heard[ok ? "answered" : "nobody"] += 1;
+  onNetwork(ok);
+};
 export const setUnauthorizedHandler = (handler: Handler): void => {
   onUnauthorized = handler;
 };
@@ -69,6 +89,25 @@ export const setAccessExpiredHandler = (handler: () => void): void => {
 export const setNetworkHandler = (handler: (ok: boolean) => void): void => {
   onNetwork = handler;
 };
+
+let onUnknown: () => Promise<boolean> = async () => false;
+/** Called when a change's answer was lost, before its failure is said (and so before its button is let go): it reads
+ * again what's shown, and says whether that ended in time. Whether it could be read is what its requests came to. */
+export const setUnknownHandler = (handler: () => Promise<boolean>): void => {
+  onUnknown = handler;
+};
+
+/**
+ * How long the node has, in ms. `begin`: for its answer to begin. A link that died under an open app (a half-open
+ * connection, a phone between networks) answers nothing and refuses nothing; the node begins every JSON answer within a
+ * second, whatever its work takes (its early heads: server.ts, HEAD_WITHIN_MS), so one that hasn't begun in twenty has
+ * nobody behind it, and every page stood on its skeletons for ever. `still`: for an answer that has begun to go on; the
+ * node sends a space every ten seconds until it is whole, so three missed. `uplink`: the slowest way up that counts as
+ * one, in bytes a ms (32 KB a second), for what is sent first. What answers as it answers (events, a file's bytes, a
+ * stream) has none to begin: the live stream tells a dead link by its beats (lib/live-link.ts).
+ */
+export const LIMITS = { begin: 20_000, still: 30_000, uplink: 32 } as const;
+export type Limits = { readonly [limit in keyof typeof LIMITS]: number };
 
 /** A gateway error that isn't the node's own (the node always answers in JSON): the proxy in front of it. */
 const fromProxy = (response: Response): boolean =>
@@ -103,14 +142,20 @@ function zoneHeader(): Record<string, string> {
   }
 }
 
-/** `named`: signed for the node this browser pinned (when it pinned one); false, as before, for none (whoami's proof). */
-async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, named = true): Promise<Response> {
+/** `named`: signed for the node this browser pinned (when it pinned one); false, as before, for none (whoami's proof).
+ * `limits`: how long its answer has to begin (LIMITS; null, as long as it takes), past which it fails as the node being
+ * away. */
+async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, named = true, limits: Limits | null = null): Promise<Response> {
   const bytes = body === undefined ? new Uint8Array() : utf8(JSON.stringify(body));
+  const late = limits ? new AbortController() : null;
+  const timer = late ? setTimeout(() => late.abort(), limits!.begin + bytes.length / limits!.uplink) : null;
+  // (AbortSignal.any is in every browser the page runs in: its stylesheet's light-dark() came to Safari and Chrome after it.)
+  const asked = late ? (signal ? AbortSignal.any([signal, late.signal]) : late.signal) : signal;
   let response: Response;
   try {
     if (identity.mac) {
       // The app makes it, signed there for the node it pinned (the page holds no key and asks the network for nothing).
-      response = await macRequest(method, path, method === "GET" ? undefined : bytes, signal);
+      response = await macRequest(method, path, method === "GET" ? undefined : bytes, asked);
     } else {
       const headers = await signRequest(identity.device, signerFor(identity), method, path, bytes, Date.now(), named ? (identity.node as DeviceId | undefined) : undefined);
       response = await fetch(`${location.origin}${path}`, {
@@ -118,20 +163,26 @@ async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", pa
         // This device's time zone, for the time it says it is in an answer to you (beside the signature: only a hint).
         headers: { ...headers, ...zoneHeader(), ...(body === undefined ? {} : { "content-type": "application/json" }) },
         body: method === "GET" ? undefined : bytes,
-        signal,
+        signal: asked,
         cache: "no-store",
         redirect: "manual",
       });
     }
   } catch (error) {
-    if (!isAbort(error)) onNetwork(false);
+    if (late?.signal.aborted && !signal?.aborted) {
+      network(false);
+      throw new ApiError(0, `No answer from ${nodeHost()} within ${Math.round((limits!.begin + bytes.length / limits!.uplink) / 100) / 10} s`);
+    }
+    if (!isAbort(error)) network(false);
     throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   if (fromProxy(response)) {
     // `tailscale serve` answering for a node that's restarting or down: the node is away, not refusing.
-    onNetwork(false);
+    network(false);
     await response.body?.cancel().catch(() => {});
-    throw new ApiError(response.status, `Your agent's node isn't answering (${response.status}). It may be restarting.`);
+    throw new ApiError(response.status, `Your agent's node isn't answering (${response.status}). It may be restarting.`, null, [], false, true);
   }
   if (isAccessExpired(response)) {
     // An expired Cloudflare Access cookie is an edge session expiry, never a revoked device key.
@@ -139,7 +190,7 @@ async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", pa
     onAccessExpired();
     throw new ApiError(response.status || 401, "Cloudflare Access session expired. Reload to sign in again.", null, [], true);
   }
-  onNetwork(true);
+  network(true);
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as { error?: string; issues?: unknown };
     const date = Date.parse(response.headers.get("date") ?? "");
@@ -149,6 +200,48 @@ async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", pa
     throw error;
   }
   return response;
+}
+
+/** A JSON answer, read to its end: one that stands still for `still` ms, its spaces too, has gone (LIMITS). */
+async function jsonOf(response: Response, still: number): Promise<unknown> {
+  if (!response.body) return response.json();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    for (;;) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stood = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), still)));
+      const part = await Promise.race([reader.read(), stood]).finally(() => clearTimeout(timer));
+      if (!part) {
+        void reader.cancel().catch(() => {});
+        throw new ApiError(0, `${nodeHost()} stopped answering`);
+      }
+      if (part.done) break;
+      text += decoder.decode(part.value, { stream: true });
+    }
+  } catch (error) {
+    if (!isAbort(error)) network(false);
+    throw error;
+  }
+  return JSON.parse(text + decoder.decode());
+}
+
+/**
+ * A change that failed, as its place is told it. Where nobody knows what came of it, that it may have gone through: said
+ * once what's shown has been read again (onUnknown), so that whoever let go of its button can see. `once`: it was sent
+ * with a key, and sending it again does nothing twice.
+ */
+async function failedChange(error: unknown, once: boolean): Promise<unknown> {
+  const status = error instanceof ApiError ? error.status : 0;
+  // (Only what the network does is nobody's word: a key that couldn't sign, say, failed before anything was sent.)
+  const lost = error instanceof ApiError ? !error.accessExpired && !outcomeKnown(status, !error.away) : error instanceof TypeError || error instanceof SyntaxError || (error instanceof DOMException && error.name === "NetworkError");
+  if (!lost) return error;
+  const before = { ...heard };
+  const read = (await onUnknown().catch(() => false)) && heard.answered > before.answered && heard.nobody === before.nobody;
+  const why = error instanceof ApiError ? error.message.split(/ within |\. /)[0]! : `No answer from ${nodeHost()}`;
+  const then = once ? "Sending it again won't do it twice." : read ? "What's shown has been read again since: look before you do it again." : "Look once it answers, before you do it again.";
+  return new ApiError(status, `${why}, ${MAY_HAVE}. ${then}`, null, [], false, true, true);
 }
 
 /** A file the node sent as bytes, with how it said to treat them. */
@@ -203,7 +296,10 @@ export interface Api {
    * anything you change through a POST forgets it all.
    */
   peek<T>(path: string, body?: unknown): T | undefined;
+  /** One that changes something and whose answer was lost fails as one that may have gone through (mayHaveDone), once what's shown has been read again. */
   post<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T>;
+  /** A change that isn't safe to repeat, sent with a key so that it happens once however often it is sent (lib/once.ts): `one` is its place's. */
+  once<T>(one: Once, path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
   /** A POST whose answer is bytes (an artifact's file), not JSON. */
   bytes(path: string, body: unknown, signal?: AbortSignal): Promise<Bytes>;
   chat(body: unknown, signal: AbortSignal): AsyncGenerator<ChatStreamEvent>;
@@ -251,7 +347,7 @@ export async function provenWhoami(identity: BrowserIdentity, signal?: AbortSign
   return { whoami, proven };
 }
 
-export function apiFor(identity: BrowserIdentity): Api {
+export function apiFor(identity: BrowserIdentity, limits: Limits = LIMITS): Api {
   async function* stream<T>(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<T> {
     const response = await signedFetch(identity, "POST", path, body, signal);
     if (!response.body) return;
@@ -320,27 +416,49 @@ export function apiFor(identity: BrowserIdentity): Api {
       }
     }
   }
+  /** A JSON route's answer; a failure that came after it began, thrown as the refusal it is. */
+  const answer = async (method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> => {
+    const payload = await jsonOf(await signedFetch(identity, method, method === "GET" ? readsLate(path) : path, body, signal, true, limits), limits.still);
+    const late = lateError(payload);
+    if (late) throw late;
+    return payload;
+  };
+  const change = async (path: string, body: unknown, signal: AbortSignal | undefined, once: boolean): Promise<unknown> => {
+    changing(path);
+    try {
+      return await answer("POST", path, body, signal);
+    } catch (error) {
+      throw await failedChange(error, once);
+    }
+  };
   return {
     get<T>(path: string, signal?: AbortSignal) {
       const key = keyOf(path);
       return share(key, signal, async () => {
-        const answer = (await (await signedFetch(identity, "GET", path, undefined, signal)).json()) as T;
-        keep(key, answer);
-        return answer;
+        const said = (await answer("GET", path, undefined, signal)) as T;
+        keep(key, said);
+        return said;
       });
     },
     peek: <T>(path: string, body?: unknown) => kept.get(keyOf(path, body)) as T | undefined,
     post<T>(path: string, body: unknown = {}, signal?: AbortSignal) {
-      const send = async () => {
-        const payload = await (await signedFetch(identity, "POST", path, body, signal)).json();
-        const late = lateError(payload);
-        if (late) throw late;
-        if (reading(path)) keep(keyOf(path, body), payload);
-        return payload as T;
-      };
-      if (reading(path)) return share(keyOf(path, body), signal, send);
-      changing(path);
-      return send();
+      if (!reading(path)) return change(path, body, signal, false) as Promise<T>;
+      return share(keyOf(path, body), signal, async () => {
+        const said = (await answer("POST", path, body, signal)) as T;
+        keep(keyOf(path, body), said);
+        return said;
+      });
+    },
+    async once<T>(one: Once, path: string, body: Record<string, unknown>, signal?: AbortSignal) {
+      try {
+        const said = (await change(path, { ...body, key: one.keyFor(path, body) }, signal, true)) as T;
+        one.settled();
+        return said;
+      } catch (error) {
+        // (Called off on its way, it may have gone through too: it stays the same change.)
+        if (!mayHaveDone(error) && !isAbort(error)) one.settled();
+        throw error;
+      }
     },
     async bytes(path: string, body: unknown, signal?: AbortSignal) {
       changing(path);

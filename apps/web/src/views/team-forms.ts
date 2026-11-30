@@ -7,6 +7,7 @@ import { isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import { hasDesktop, hasHardware } from "../lib/desktop.ts";
 import { budgetFrom, gatesFrom, type Given, giveInput, givenTo } from "../lib/give.ts";
+import { Once } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
 import { growWords } from "../lib/sandbox.ts";
 import { shipAnswered, shipOffered, shipOutcome, shipRefused, shipUnderWay, type ShipAnswer } from "../lib/ship.ts";
@@ -303,10 +304,11 @@ export function shipTask(ctx: Ctx, task: TeamTask): void {
  */
 export function steerTask(ctx: Ctx, task: TeamTask, name: string): void {
   const words = h("textarea", { class: "input", required: true, rows: 4, maxlength: TEAM_LIMITS.steer, placeholder: "Use the new schema." });
+  const steering = new Once();
   editor(ctx, `Steer “${task.title}”`, `${name} takes your words at the task's next safe point: a command it's running finishes first. The task's reviewer judges the work against them.`, [field("What it should take up", words)], STEER_WORDS.steer, async () => {
     const text = words.value.trim();
     if (findSecrets(text).length) throw new Error("That looks like a secret. Remove it before sending; keys belong in the vault.");
-    await ctx.api.post("/api/team/steer", { task: task.id, text });
+    await ctx.api.once(steering, "/api/team/steer", { task: task.id, text });
     toast(`Steered: ${name} takes it at its next safe point`, { tone: "info" });
   });
 }
@@ -331,6 +333,7 @@ export async function removeAgent(ctx: Ctx, person: Agent): Promise<void> {
  * before (lib/timeline.ts' giveAgain), to give again as it was or revised.
  */
 export function giveTask(ctx: Ctx, room: TeamRoom, copy?: TeamTaskInput): void {
+  const giving = new Once();
   const snapshot = ctx.live.team.value;
   const members = room.members.flatMap((id) => snapshot?.agents.find((person) => person.id === id) ?? []);
   const title = h("input", { class: "input", required: true, maxlength: 200, value: copy?.title ?? "", placeholder: "A concrete result" });
@@ -378,7 +381,7 @@ export function giveTask(ctx: Ctx, room: TeamRoom, copy?: TeamTaskInput): void {
     const money = budgetFrom(budget.value);
     if ("error" in money) throw new Error(money.error);
     const models = held.checked && !held.disabled ? heldModelsOf() : null;
-    await ctx.api.post("/api/team/tasks", { room: room.id, assignee: assignee.value, title: title.value.trim(), goal: goal.value.trim(), dependsOn: [...dependencies], gates: checks.gates, ...(money.usd ? { budgetUsd: money.usd } : {}), ...(models ? { models: [...models] } : {}), ...(copy?.from ? { from: copy.from } : {}), ...(copy?.again ? { again: copy.again } : {}) });
+    await ctx.api.once(giving, "/api/team/tasks", { room: room.id, assignee: assignee.value, title: title.value.trim(), goal: goal.value.trim(), dependsOn: [...dependencies], gates: checks.gates, ...(money.usd ? { budgetUsd: money.usd } : {}), ...(models ? { models: [...models] } : {}), ...(copy?.from ? { from: copy.from } : {}), ...(copy?.again ? { again: copy.again } : {}) });
   });
 }
 
@@ -390,6 +393,7 @@ export function giveTask(ctx: Ctx, room: TeamRoom, copy?: TeamTaskInput): void {
 export function giveToAgents(ctx: Ctx): void {
   const agents = ctx.live.team.value?.agents ?? [];
   if (!agents.length) return void editAgent(ctx);
+  const giving = new Once();
   const goal = h("textarea", { class: "input", name: "goal", required: true, rows: 5, maxlength: 8000, placeholder: "What should be done, and what shows it is done?" });
   const title = h("input", { class: "input", name: "title", maxlength: 200, placeholder: "A short name for it", autocomplete: "off" });
   const gates = h("textarea", { class: "input mono", name: "gates", rows: 3, placeholder: "bun test\ntest -s export.csv" });
@@ -447,13 +451,13 @@ export function giveToAgents(ctx: Ctx): void {
         if (who.value) {
           // By name: in that agent's own conversation with you.
           const { room } = await ctx.api.post<{ room: TeamRoom }>("/api/team/direct", { id: who.value });
-          await ctx.api.post("/api/team/tasks", { room: room.id, assignee: who.value, title: title.value.trim() || goal.value.trim().slice(0, 200), goal: goal.value.trim(), gates: checks.gates, ...(money.usd ? { budgetUsd: money.usd } : {}) });
+          await ctx.api.once(giving, "/api/team/tasks", { room: room.id, assignee: who.value, title: title.value.trim() || goal.value.trim().slice(0, 200), goal: goal.value.trim(), gates: checks.gates, ...(money.usd ? { budgetUsd: money.usd } : {}) });
           sheet.close();
           void ctx.live.refreshTeam();
           ctx.navigate("team", { room: room.id });
           return;
         }
-        const answer = await ctx.api.post<Given>("/api/team/give", giveInput({ goal: goal.value, title: title.value, gates: checks.gates, desktop: desktop.checked, repository: repository.value, budgetUsd: money.usd }));
+        const answer = await ctx.api.once<Given>(giving, "/api/team/give", giveInput({ goal: goal.value, title: title.value, gates: checks.gates, desktop: desktop.checked, repository: repository.value, budgetUsd: money.usd }));
         void ctx.live.refreshTeam();
         answered(answer);
       } catch (failure) {

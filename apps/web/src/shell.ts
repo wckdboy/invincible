@@ -1,5 +1,5 @@
 import type { ActionView, PairingView } from "@invincible/core";
-import { type Api, nodeReachable, setAccessExpiredHandler, setNetworkHandler } from "./api.ts";
+import { type Api, nodeReachable, setAccessExpiredHandler, setNetworkHandler, setUnknownHandler } from "./api.ts";
 import type { Ctx, NavigateOptions, Route, View } from "./context.ts";
 import type { BrowserIdentity } from "./identity.ts";
 import { startLive } from "./live.ts";
@@ -63,6 +63,9 @@ import { teamLocation } from "./lib/team.ts";
 import { openAddKey, vaultView } from "./views/vault.ts";
 import { seatsView } from "./views/seats.ts";
 import { listView } from "./views/list.ts";
+
+/** How long what's shown has to be read again after a change whose answer was lost, before that is said either way. */
+const REREAD_MS = 8_000;
 
 /** Each place's page (the places themselves, and where each is reached from, are lib/nav.ts). */
 const VIEWS: Record<Route, View> = {
@@ -144,6 +147,8 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
       });
     },
   }, { link: base.link });
+  // A change whose answer was lost: everything shown is read again before that is said, and its button let go only then.
+  setUnknownHandler(() => Promise.race([live.again(), new Promise<boolean>((done) => setTimeout(() => done(false), REREAD_MS))]));
   // One failed request is doubted, and the node asked once more, before the banner says it can't be reached (lib/reach.ts).
   setNetworkHandler(
     reachability({
@@ -377,7 +382,10 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   setAccessExpiredHandler(() => {
     if (!lifetime.signal.aborted) showAccessExpired();
   });
-  lifetime.signal.addEventListener("abort", () => setAccessExpiredHandler(() => {}));
+  lifetime.signal.addEventListener("abort", () => {
+    setAccessExpiredHandler(() => {});
+    setUnknownHandler(async () => false);
+  });
   live.online.subscribe((ok) => {
     reach(ok);
     // Whatever failed while the node was away is asked again, so the page heals by itself.

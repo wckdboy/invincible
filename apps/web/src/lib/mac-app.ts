@@ -128,7 +128,7 @@ const aborted = () => new DOMException("The request was aborted.", "AbortError")
 /**
  * The request the page would have made of its node, made by the app (Mac/WebShell.swift's request, NodeClient.relay):
  * answered as `fetch` answers, a Response with the node's status and the headers the page reads as soon as the app has
- * its head, and its body as it comes. So what begins within a second there begins within one here. A
+ * its head, and its body as it comes. So what begins within a second there begins within one here (api.ts' LIMITS). A
  * request nothing answered fails as `fetch` fails (a TypeError); one called off by `signal`, as `fetch` does (an
  * AbortError), at once, whatever the app has come to: it is asked to stop the request it makes.
  */

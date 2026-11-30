@@ -556,7 +556,7 @@ struct WebGo: Equatable {
 
     /// The page's request, made by the app (NodeClient.relay): its answer's status and the headers it reads, as soon as its
     /// head comes, its body following in parts (window.__invincibleMacStream), the last saying it ended, or why: the page
-    /// measures how long an answer took to begin, as it does in a browser. Asked whole, as a page from
+    /// measures how long an answer took to begin, as it does in a browser (api.ts' LIMITS). Asked whole, as a page from
     /// before asks, the answer is its body too (base64url), once it has all come.
     private func request(_ body: [String: Any]) async -> (Any?, String?) {
         guard let id = body["id"] as? String, (1...64).contains(id.utf8.count), let method = body["method"] as? String, let path = body["path"] as? String,

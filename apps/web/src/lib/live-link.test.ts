@@ -435,6 +435,38 @@ describe("what the app reads", () => {
     expect(runs.sort()).toEqual(["fleet", "room"]);
   });
 
+  test("asked to read everything again, each does, and it is said whether all of it could be; hidden, nothing is read", async () => {
+    const { c, f, runs, follow } = followers();
+    const answers: (boolean | string)[] = [];
+    const ask = () => void f.again().then((ok) => answers.push(ok));
+    ask();
+    await c.flush();
+    expect([runs, answers]).toEqual([[], [false]]);
+    follow("fleet", ["fleet"], null, "later");
+    let fail = true;
+    f.follow(["team"], () => (runs.push("team"), fail ? Promise.reject(new Error("no answer")) : undefined), null, GAP_MS, "later");
+    f.up(0);
+    await c.advance(GAP_MS);
+    runs.length = 0;
+    answers.length = 0;
+    ask();
+    await c.advance(GAP_MS);
+    expect([runs.sort(), answers]).toEqual([["fleet", "team"], [false]]);
+    fail = false;
+    runs.length = 0;
+    ask();
+    ask();
+    await c.advance(2 * GAP_MS);
+    expect([[...new Set(runs)].sort(), answers]).toEqual([["fleet", "team"], [false, true, true]]);
+    // One that stops following, or is hidden, before it ran is waited for by nobody.
+    const leave = follow("slow", ["fleet"], null);
+    ask();
+    leave();
+    f.off();
+    await c.advance(GAP_MS);
+    expect(answers).toEqual([false, true, true, false]);
+  });
+
   test("changes while one runs are merged into one more run after it, no closer than its gap", async () => {
     const c = clock();
     const f = new Followers(c.after, c.now);
