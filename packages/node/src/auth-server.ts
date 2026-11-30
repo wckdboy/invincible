@@ -61,6 +61,9 @@ export interface ProtectedResource {
   /** Its name in its protected resource metadata (RFC 9728 resource_name). Default: Invincible. */
   name?: string;
   label?: string;
+  /** Whether it is served now (absent: while this server is): not, it isn't in the metadata, and none may be authorized or
+   * allowed for it. (What was granted for it stands; what serves it answers no one meanwhile.) */
+  on?: () => boolean;
 }
 
 /** How a page names a resource: its label, or its path in capitals. */
@@ -347,6 +350,15 @@ export class AuthServer {
     this.resources.push({ ...resource, scopes: [...resource.scopes], waiting: [...resource.waiting] });
   }
 
+  /** Whether a registered resource is served now. */
+  serves(path: string): boolean {
+    return this.served().some((r) => r.path === path);
+  }
+
+  private served(): ProtectedResource[] {
+    return this.resources.filter((r) => r.on?.() ?? true);
+  }
+
   /** A registered resource, by its path; or null. */
   resourceOf(path: string): ProtectedResource | null {
     return this.resources.find((r) => r.path === path) ?? null;
@@ -381,7 +393,7 @@ export class AuthServer {
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
       revocation_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: [...new Set(this.resources.flatMap((r) => r.scopes))],
+      scopes_supported: [...new Set(this.served().flatMap((r) => r.scopes))],
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
     };
@@ -411,7 +423,7 @@ export class AuthServer {
     if (req.method === "GET" && path.startsWith("/.well-known/oauth-protected-resource")) {
       const rest = path.slice("/.well-known/oauth-protected-resource".length);
       // The path inserted (RFC 9728 §3.1), or the root: the first resource, where nothing else names one.
-      const resource = rest === "" ? this.resources[0] : this.resources.find((r) => r.path === rest);
+      const resource = rest === "" ? this.served()[0] : this.served().find((r) => r.path === rest);
       if (!resource) return json({ error: "not_found" }, 404);
       return json(
         { resource: this.resourceUrl(origin, resource.path), authorization_servers: [origin], scopes_supported: resource.scopes, bearer_methods_supported: ["header"], resource_name: resource.name ?? "Invincible" },
@@ -600,7 +612,7 @@ export class AuthServer {
     const asked = one("resource");
     if (!asked) return back("invalid_target", "name this node's resource (RFC 8707)");
     const canonical = canonicalResource(asked);
-    const resource = this.resources.find((r) => canonical !== null && this.resourceUrl(origin, r.path) === canonical);
+    const resource = this.served().find((r) => canonical !== null && this.resourceUrl(origin, r.path) === canonical);
     if (!resource) return back("invalid_target", "that resource isn't this node's");
     const scope = one("scope");
     if (scope === undefined) return back("invalid_scope", "scope, once");
@@ -662,6 +674,7 @@ export class AuthServer {
   consent(id: string, answer: { allow: false } | { allow: true; scopes: string[]; waiting: string[]; agents: string[]; dailyUsd: number; terms: Record<string, unknown>; expiresAt: number; by: string }, origin: string): { redirect: string; grant: Grant | null } {
     const p = this.pending.get(id);
     if (!p || p.expiresAt <= this.now()) throw new Error("that request to connect has ended: start again from the app");
+    if (answer.allow && !this.serves(p.resource)) throw new Error("what it asks to reach isn't served by this node now");
     this.pending.delete(id);
     // Where your browser goes next: the one redirect this authorization asked for, held to the rule once more.
     if (returnProblem(p.redirect)) throw new Error("where it asked to return can't be opened");

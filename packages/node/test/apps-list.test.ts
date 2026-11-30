@@ -47,6 +47,18 @@ test("every app is listed, an A2A grant beside an MCP one, each saying which res
   expect(listed.sort()).toEqual([["A2A", "App for /a2a"], ["MCP", "App for /mcp"]]);
 });
 
+test("an app's request to reach what isn't served any more isn't allowed, and nothing is granted", async () => {
+  const { auth, apps } = world();
+  let served = true;
+  auth.register({ path: "/later", scopes: ["chat"], waiting: [], on: () => served });
+  const request = await ask(auth, "/later", "chat");
+  served = false;
+  await expect(apps.consent({ ...admin, scopes: [...admin.scopes] }, { request, allow: true, scopes: ["chat"] }, ORIGIN)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("isn't served") });
+  expect((await apps.list({ ...admin, scopes: [...admin.scopes] })).grants).toEqual([]);
+  served = true;
+  expect((await apps.consent({ ...admin, scopes: [...admin.scopes] }, { request, allow: true, scopes: ["chat"] }, ORIGIN)).grant).toMatchObject({ resource: { path: "/later" } });
+});
+
 test("an app's task runs only where it has a VM of its own: on a node that makes one, beside an agent's VM there", () => {
   expect(appTaskUnrun({ makes: true, agent: "Ada", elsewhere: null })).toBeNull();
   expect(appTaskUnrun({ makes: false, agent: "Ada", elsewhere: null })).toStartWith("an app's task needs a Linux node with Docker, to run in a VM of its own, and this node isn't one");

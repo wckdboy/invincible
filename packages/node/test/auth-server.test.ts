@@ -132,6 +132,39 @@ describe("where it serves", () => {
     expect((await get(w, "/.well-known/oauth-protected-resource/nowhere"))!.status).toBe(404);
   });
 
+  test("a resource that isn't served now isn't there: not in the metadata, not to authorize, not to allow; what was granted for it stands", async () => {
+    const w = world();
+    let served = true;
+    w.auth.register({ path: "/later", scopes: ["chat"], waiting: [], on: () => served });
+    const later = `${ORIGIN}/later`;
+    const held = await connected(w, ["chat"], later);
+    expect(w.auth.verify(held.access, "/later").ok).toBe(true);
+    const opened = await asked(w, { resource: later, scope: "chat" });
+    served = false;
+    expect((await get(w, "/.well-known/oauth-protected-resource/later"))!.status).toBe(404);
+    expect((await get(w, "/.well-known/oauth-protected-resource"))!.status).toBe(200);
+    expect(errorOf((await get(w, authorizeUrl({ resource: later })))!).get("error")).toBe("invalid_target");
+    // One you have open is refused as you answer it, and nothing is granted.
+    const before = w.auth.grants().length;
+    expect(() => w.auth.consent(opened, { allow: true, scopes: ["chat"], waiting: [], agents: [], dailyUsd: 0, terms: {}, expiresAt: w.clock.now + 86_400_000, by: "n_device" }, ORIGIN)).toThrow("isn't served");
+    expect(w.auth.grants().length).toBe(before);
+    // Served again, it is there again: its grant stood.
+    served = true;
+    expect(w.auth.verify(held.access, "/later").ok).toBe(true);
+    const meta = (await (await get(w, "/.well-known/oauth-protected-resource/later"))!.json()) as Record<string, unknown>;
+    expect(meta).toMatchObject({ resource: later, scopes_supported: ["chat"] });
+  });
+
+  test("what a resource that isn't served would grant isn't among the scopes this server names", async () => {
+    const w = world();
+    let served = false;
+    w.auth.register({ path: "/later", scopes: ["later:all"], waiting: [], on: () => served });
+    const scopes = async () => ((await (await get(w, "/.well-known/oauth-authorization-server"))!.json()) as { scopes_supported: string[] }).scopes_supported;
+    expect(await scopes()).not.toContain("later:all");
+    served = true;
+    expect(await scopes()).toContain("later:all");
+  });
+
   test("a resource registers once, at a plain path, with what waits among its scopes", () => {
     const w = world();
     expect(() => w.auth.register({ path: "/a2a", scopes: ["chat"], waiting: [] })).toThrow("registered already");

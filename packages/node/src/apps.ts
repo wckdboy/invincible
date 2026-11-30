@@ -216,6 +216,7 @@ export class Apps {
     if (!input.allow) return { redirect: this.opts.auth.consent(input.request, { allow: false }, origin).redirect, grant: null };
     const pending = this.opts.auth.request(input.request);
     if (!pending) throw new AppError(404, "that request to connect has ended: start again from the app");
+    if (!this.opts.auth.serves(pending.resource)) throw new AppError(409, "what it asks to reach isn't served by this node now: turn it on, then allow it");
     // What its resource may grant: the rest of it waits for your approval, as that resource says (the MCP endpoint's
     // wider scopes; an A2A endpoint may leave none waiting).
     const resource = this.opts.auth.resourceOf(pending.resource)!;
