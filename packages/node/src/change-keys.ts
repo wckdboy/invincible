@@ -52,6 +52,8 @@ type Row = { what: string; state: "begun" | "done" | "failed"; result: string | 
 
 /** How often what is a day old goes, with no change asked meanwhile. */
 const SWEEP_MS = 10 * 60_000;
+/** How many of one device's are remembered, the latest: far more than it may be holding to send again. */
+export const CHANGES_KEPT = 200;
 
 export class ChangeKeys {
   private readonly running = new Map<string, Promise<ChangeOutcome>>();
@@ -108,6 +110,7 @@ export class ChangeKeys {
       return Promise.reject(new ChangeKeyError(kept.status, kept.error, kept.unknown === true));
     }
     if (row) return Promise.resolve({ value: row.result === null ? undefined : JSON.parse(row.result), at: row.ended });
+    this.db.query("DELETE FROM change_keys WHERE who = ?1 AND state != 'begun' AND key NOT IN (SELECT key FROM change_keys WHERE who = ?1 ORDER BY at DESC LIMIT ?2)").run(who, CHANGES_KEPT);
     // (Written before anything is done: what can't be remembered isn't begun.)
     this.db.query("INSERT INTO change_keys (who, key, at, what, state) VALUES (?, ?, ?, ?, 'begun')").run(who, key, this.now(), what);
     const doing = this.doing(change, work, said, keep).finally(() => this.running.delete(at));

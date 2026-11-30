@@ -195,7 +195,8 @@ The review also confirmed what held up:
   its answer was lost, from happening twice. A key is the asker's own (by kind and device): another device's same key is
   another change, and a key used for something else is refused. What came of a keyed change stays in local.db for a day
   and then goes by itself, beside your chats, never in the log: the names of what was made, read again as it stands for a
-  repeat, and of a private connector's answer how it went and how many bytes, as its ledger line; of what was asked, only a
+  repeat, and of a private connector's answer how it went and how many bytes, as its ledger line (of one filed for your
+  yes, its connector and tool, never its path); the latest two hundred of each device's; of what was asked, only a
   digest. Checked by
   `packages/node/test/change-keys.test.ts` and `change-once.e2e.test.ts`.
 - **The node it is for.** What a request signs names the node it is for, last: `invincible-req/v2`, the node's id.

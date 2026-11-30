@@ -5976,7 +5976,7 @@ export function createApp(ctx: AppContext) {
    * words; of a private connector's answer how it went and how much it was (connectors.ts: it is kept nowhere). One with
    * none here is kept as it was answered (a loop's run, an artifact's label, a public connector's answer).
    */
-  const KEPT: Partial<Record<RouteName, { keep(value: any): unknown; again(kept: any, input: any, p: Principal): unknown }>> = {
+  const KEPT: Partial<Record<RouteName, { keep(value: any, input: any): unknown; again(kept: any, input: any, p: Principal): unknown }>> = {
     postTeamMessage: {
       keep: ({ message }: { message: TeamMessage }) => ({ id: message.id, room: message.room }),
       again: ({ id, room }: { id: string; room: string }) => ({ message: teamOf().snapshot().rooms.some((r) => r.id === room) ? (teamOf().room(room).messages.find((m) => m.id === id) ?? { id, room }) : { id, room } }),
@@ -6011,11 +6011,14 @@ export function createApp(ctx: AppContext) {
       },
     },
     callConnector: {
-      keep: (outcome: CallOutcome) =>
+      // (Its target is a path, which may name whom it was to: its connector and its tool are what is kept of it.)
+      keep: (outcome: CallOutcome, input) =>
         outcome.status === "done" && outcome.private
           ? { status: "done", class: outcome.class, private: true, withheld: utf8(outcome.result.body).length, result: { ...outcome.result, body: "" } }
-          : outcome,
-      again: (kept, input) => (kept.private ? { ...kept, target: `${input.connector}.${input.tool}` } : kept),
+          : outcome.status === "asked" && ctx.connectors.isPrivate(input.connector)
+            ? { status: "asked", action: outcome.action, class: outcome.class, expires: outcome.expires }
+            : outcome,
+      again: (kept, input) => (kept.target === undefined ? { ...kept, target: `${input.connector}.${input.tool}` } : kept),
     },
   };
 
@@ -6037,7 +6040,7 @@ export function createApp(ctx: AppContext) {
           const { status, body } = refusal(error, req, false);
           return { status, error: secret ? "It failed. What it said isn't kept." : body.error, ...(body.unknown ? { unknown: true as const } : {}) };
         },
-        kept ? (value) => kept.keep(value) : undefined,
+        kept ? (value) => kept.keep(value, rest) : undefined,
       )
       .then(({ value, at }) => (at === null ? value : { ...((kept ? kept.again(value, rest, p) : value) as object | undefined), repeated: { at } }));
   }

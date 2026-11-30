@@ -210,6 +210,15 @@ describe("a change sent again with its key, after its answer was lost", () => {
       const kept = new Database(home.localPath, { readonly: true });
       expect(JSON.stringify(kept.query("SELECT * FROM change_keys").all())).not.toContain("private line");
       kept.close();
+      // Nor where it was asked for: an ask filed for your yes names its connector and its tool, never its path.
+      await ok("setConnector", { id: "box", manifest: { id: "box", label: "Box", origin: `http://127.0.0.1:${service2.port}`, private: true, tools: { send: { description: "Send.", method: "POST", path: "/to/{who}", params: { who: { type: "string", required: true } }, class: "outward" } } } });
+      const ask = { connector: "box", tool: "send", args: { who: "someone-private" }, ask: {}, key: newChangeKey() };
+      const filed = await ok<any>("callConnector", ask);
+      expect(filed).toMatchObject({ status: "asked", target: expect.stringContaining("someone-private") });
+      expect(await ok<any>("callConnector", ask)).toMatchObject({ status: "asked", action: filed.action, target: "box.send", repeated: { at: expect.any(Number) } });
+      const asks = new Database(home.localPath, { readonly: true });
+      expect(JSON.stringify(asks.query("SELECT * FROM change_keys").all())).not.toContain("someone-private");
+      asks.close();
     } finally {
       service2.stop(true);
     }

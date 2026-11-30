@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { CHANGE_KEPT_MS, newChangeKey } from "@invincible/core";
-import { ChangeKeyError, ChangeKeys } from "../src/change-keys.ts";
+import { ChangeKeyError, ChangeKeys, CHANGES_KEPT } from "../src/change-keys.ts";
 
 /* What a node remembers of the changes it was asked for with a key (change-keys.ts). */
 
@@ -116,6 +116,24 @@ describe("the node's memory of keyed changes", () => {
     expect(first.value).toEqual({ body: "a private line", status: 200 });
     expect((await outcome("client:d1", key, "call", {}, async () => "never")).value).toEqual({ status: 200 });
     expect(JSON.stringify(db.query("SELECT * FROM change_keys").all())).not.toContain("private line");
+  });
+
+  test("one device's are so many at most, the oldest going first; one under way stays, and another's are its own", async () => {
+    const { keys, db, pass } = fixture();
+    const rows = (who: string) => (db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM change_keys WHERE who = ?").get(who) as { n: number }).n;
+    const first = newChangeKey();
+    const held = newChangeKey();
+    void keys.once("client:d1", held, "call", {}, () => new Promise(() => {}));
+    let done = 0;
+    await keys.once("client:d1", first, "call", {}, async () => ++done);
+    await keys.once("client:d2", newChangeKey(), "call", {}, async () => 0);
+    for (let n = 0; n < CHANGES_KEPT + 5; n++) {
+      pass(1);
+      await keys.once("client:d1", newChangeKey(), "call", {}, async () => n);
+    }
+    expect([rows("client:d1") <= CHANGES_KEPT + 2, rows("client:d2")]).toEqual([true, 1]);
+    expect(db.query<{ state: string }, [string]>("SELECT state FROM change_keys WHERE key = ?").get(held)?.state).toBe("begun");
+    expect(db.query("SELECT 1 FROM change_keys WHERE key = ?").get(first)).toBeNull();
   });
 
   test("a day later it is gone by itself, with no other change asked: as the node starts, and as it goes on", async () => {
