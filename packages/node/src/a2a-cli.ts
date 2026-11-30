@@ -27,6 +27,7 @@ checked; sending one a task is outward, and waits for your yes unless you allowe
   a2a answer <task> "<words>"       your answer to its question (input-required)
   a2a signed-in <task>              you signed in where it asked (auth-required): it is looked at again now
   a2a cancel <task>                 never sent, or the agent is asked to cancel it
+  a2a forget <task>                 forget one that ended (its ledger lines stay)
   a2a allow <agent> on|off          send it tasks without asking you, or ask again
   a2a key <agent> [--header x-api-key]   a key for it, typed into a hidden prompt: sealed in the vault, pinned to its
                                     origin and entered for it alone; --clear takes it off
@@ -62,7 +63,7 @@ function showTask(t: OutsideTaskView, print: (s: string) => void): void {
   }
   if (t.error) print(`  ${plainLine(t.error)}`);
   const r = t.receipt;
-  print(`  receipt: sent ${r.sent.slice(0, 16)}… · ${r.got ? `got ${r.got.slice(0, 16)}…` : "nothing back yet"} · its card ${r.card.slice(0, 16)}… · ${r.costUsd !== null ? `$${r.costUsd.toFixed(2)}, as it says` : "its cost not said"}${r.proof ? ` · ${r.proof.verified ? "proven" : "not proven"}, as it says: ${plainLine(r.proof.line)}` : ""}`);
+  print(`  receipt: ${r.sent ? `sent ${r.sent.slice(0, 16)}…` : "nothing sent"} · ${r.got ? `got ${r.got.slice(0, 16)}…` : r.note ? plainLine(r.note) : "nothing back yet"} · its card ${r.card.slice(0, 16)}… · ${r.costUsd !== null ? `$${r.costUsd.toFixed(2)}, as it says` : "its cost not said"}${r.proof ? ` · ${r.proof.verified ? "proven" : "not proven"}, as it says: ${plainLine(r.proof.line)}` : ""}`);
   if (t.state === "asks") print(`  waits for your yes: invincible a2a approve ${t.id} (or decline)`);
 }
 
@@ -136,6 +137,12 @@ export async function a2aCommand(api: Api, sub: string | undefined, args: string
   }
   if (sub === "cancel") {
     print(taskLine((await api.call<{ task: OutsideTaskView }>("cancelOutside", { task: need(args[0], "a2a cancel <task>") })).task));
+    return;
+  }
+  if (sub === "forget") {
+    const task = need(args[0], "a2a forget <task>");
+    await api.call("forgetOutside", { task });
+    print(`Forgot ${task}.`);
     return;
   }
   if (sub === "allow") {

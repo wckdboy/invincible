@@ -84,3 +84,33 @@ describe("R1: a data part nested deep", () => {
     expect(renders).toBe(1);
   });
 });
+
+describe("R2: a receipt's digest", () => {
+  test("is taken once, kept, and never worked out again as the list is read: a row that can't be digested still lists", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "invincible-a2a-review-"));
+    dirs.push(dir);
+    const path = join(dir, "a2a.db");
+    const w = world();
+    const { outside } = node({ path });
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+    const done = await settle(outside, given.id);
+    expect(done.receipt.got).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // (What came back, made undigestable behind its back: 20,000 deep, past what canonical() recurses through.)
+    const deep = `[{"artifactId":"x","parts":[{"data":${"[".repeat(20_000)}${"]".repeat(20_000)}}]}]`;
+    new Database(path).query("UPDATE tasks SET raw_artifacts = ? WHERE id = ?").run(deep, given.id);
+    expect(outside.tasks().map((t) => [t.id, t.receipt.got])).toEqual([[given.id, done.receipt.got]]);
+  });
+
+  test("a finished task can be forgotten; one under way can't", async () => {
+    const w = world();
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    const asks = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+    expect(() => outside.forget({ task: asks.id }, "owner")).toThrow(/hasn't ended/);
+    outside.decide({ task: asks.id, approve: false }, "owner");
+    outside.forget({ task: asks.id }, "owner");
+    expect(outside.tasks()).toEqual([]);
+  });
+});

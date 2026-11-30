@@ -1609,6 +1609,8 @@ export const routes = {
   signedInOutside: { method: "POST", path: "/api/a2a/signed-in", scope: "fleet:admin", input: OutsideTaskIdInput },
   /** Cancel one: unsent, it is never sent; under way, the agent is asked to cancel it. Yours alone. */
   cancelOutside: { method: "POST", path: "/api/a2a/cancel", scope: "fleet:admin", input: OutsideTaskIdInput },
+  /** Forget one that ended: gone from the node's list (its ledger lines stay). Yours alone. */
+  forgetOutside: { method: "POST", path: "/api/a2a/forget", scope: "fleet:admin", input: OutsideTaskIdInput },
 
   // ---- The archive (node-local: what this node keeps, for good) -----------------
   /** Entries, chunks embedded, the backlog, the embedder, the last integrity check, disk used. */

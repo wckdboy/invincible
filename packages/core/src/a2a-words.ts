@@ -112,9 +112,12 @@ export interface OutsideArtifactView {
 
 /** What a task given to an outside agent proved and cost, as far as it is known. */
 export interface OutsideReceipt {
-  /** SHA-256 of what was sent (the goal and every answer, in order), and of what came back (its artifacts, canonical). */
-  sent: string;
+  /** SHA-256 of what was sent (the goal and every answer, in order; null: nothing yet), and of what came back (its
+   * artifacts, canonical), each taken once, as it happened, and kept. */
+  sent: string | null;
   got: string | null;
+  /** Why a digest is missing where one would be (what came back couldn't be digested), or null. */
+  note: string | null;
   /** Its card's digest when it was sent: what the agent said it was. */
   card: string;
   /** What it says its work cost, in US dollars, where it says (an Invincible node does, in its receipt extension). */

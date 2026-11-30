@@ -5554,6 +5554,13 @@ export function createApp(ctx: AppContext) {
       yoursAlone(p, "only you say you signed in for an outside agent");
       return outsideErrors(() => ({ task: outsideOf().signedIn(input, p.device) }));
     },
+    forgetOutside: (input, p) => {
+      yoursAlone(p, "only you forget a task given to an outside agent");
+      return outsideErrors(() => {
+        outsideOf().forget(input, p.device);
+        return { ok: true };
+      });
+    },
     cancelOutside: (input, p) => {
       yoursAlone(p, "only you cancel a task given to an outside agent");
       return outsideErrors(async () => ({ task: await outsideOf().cancel(input, p.device) }));

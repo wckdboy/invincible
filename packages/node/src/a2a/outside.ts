@@ -129,6 +129,9 @@ interface TaskRow {
   raw_artifacts: string;
   pending: string | null;
   sent: string;
+  sent_digest: string | null;
+  got_digest: string | null;
+  digest_note: string | null;
   card_digest: string;
   cost_usd: number | null;
   proof: string | null;
@@ -142,6 +145,14 @@ interface TaskRow {
 }
 
 const digest = (value: unknown): string => b64u(createHash("sha256").update(canonical(value)).digest());
+/** A digest taken once, as what it is of happens: null where it can't be (canonical() recurses), never thrown. */
+const digestOrNull = (value: unknown): string | null => {
+  try {
+    return digest(value);
+  } catch {
+    return null;
+  }
+};
 const taskId = (): string => `ot_${b64u(randomBytes(9))}`;
 const line = (text: string, max: number): string => {
   const plain = plainLine(text);
@@ -174,7 +185,7 @@ export class OutsideAgents {
         goal TEXT NOT NULL, state TEXT NOT NULL, given_by TEXT NOT NULL, conversation TEXT,
         remote_task TEXT, remote_context TEXT, said TEXT, question TEXT, sign_in TEXT,
         artifacts TEXT NOT NULL DEFAULT '[]', raw_artifacts TEXT NOT NULL DEFAULT '[]', pending TEXT,
-        sent TEXT NOT NULL DEFAULT '[]', card_digest TEXT NOT NULL, cost_usd REAL, proof TEXT, error TEXT,
+        sent TEXT NOT NULL DEFAULT '[]', sent_digest TEXT, got_digest TEXT, digest_note TEXT, card_digest TEXT NOT NULL, cost_usd REAL, proof TEXT, error TEXT,
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, sent_at INTEGER, ended_at INTEGER,
         next_look INTEGER, looks INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS tasks_by_state ON tasks (state, next_look);
@@ -372,7 +383,8 @@ export class OutsideAgents {
       question: row.question,
       signIn: row.sign_in ? (JSON.parse(row.sign_in) as { what: string; url: string | null }) : null,
       artifacts: JSON.parse(row.artifacts) as OutsideArtifactView[],
-      receipt: { sent: digest(JSON.parse(row.sent)), got: row.ended_at && row.state === "completed" ? digest(JSON.parse(row.raw_artifacts)) : null, card: row.card_digest, costUsd: row.cost_usd, proof, endedAt: row.ended_at },
+      // (Its digests as they were taken, never worked out again here: a row that couldn't be digested still lists.)
+      receipt: { sent: row.sent_digest, got: row.got_digest, note: row.digest_note, card: row.card_digest, costUsd: row.cost_usd, proof, endedAt: row.ended_at },
       error: row.error,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -466,6 +478,15 @@ export class OutsideAgents {
     this.update(row.id, { next_look: this.now(), looks: 0 });
     this.deps.log(`a2a: ${by} signed in for ${row.id}; looking at it again`);
     return this.task(row.id);
+  }
+
+  /** Forget a task that ended: its row is gone from a2a.db (its ledger lines stay). Yours alone (the route says so). */
+  forget(input: { task: string }, by: string): void {
+    const row = this.taskRow(input.task);
+    if (!OUTSIDE_ENDED.has(row.state)) throw new OutsideError(409, `${row.id} hasn't ended (it is ${row.state}): cancel it first`);
+    this.db.query("DELETE FROM tasks WHERE id = ?").run(row.id);
+    this.deps.ledger?.({ class: "delete", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "approved", reason: "you forgot a task given to an outside agent", detail: `${row.id} · ${by}` });
+    this.changed();
   }
 
   async cancel(input: { task: string }, by: string): Promise<OutsideTaskView> {
@@ -566,14 +587,14 @@ export class OutsideAgents {
       if (card.capabilities.streaming === true) {
         let any = false;
         for await (const event of client.stream(request)) {
-          if (!any) this.update(row.id, { sent: JSON.stringify(sent), pending: null, sent_at: row.sent_at ?? this.now(), state: "submitted" });
+          if (!any) this.update(row.id, { sent: JSON.stringify(sent), sent_digest: digestOrNull(sent), pending: null, sent_at: row.sent_at ?? this.now(), state: "submitted" });
           any = true;
           this.apply(row.id, event);
         }
         if (!any) throw new A2ACallError("its stream ended with nothing in it");
       } else {
         const answer = await client.send(request);
-        this.update(row.id, { sent: JSON.stringify(sent), pending: null, sent_at: row.sent_at ?? this.now(), state: "submitted" });
+        this.update(row.id, { sent: JSON.stringify(sent), sent_digest: digestOrNull(sent), pending: null, sent_at: row.sent_at ?? this.now(), state: "submitted" });
         this.apply(row.id, answer.task ? { task: answer.task } : { message: answer.message! });
       }
       this.schedule(row.id);
@@ -713,8 +734,11 @@ export class OutsideAgents {
       ...(receipt.success ? { cost_usd: receipt.data.costUsd, proof: JSON.stringify({ verified: receipt.data.verified, line: line(receipt.data.line, 200) }) } : {}),
     };
     this.update(id, fields);
+    // (What came back, digested once as it ended and kept; one that can't be is said so, and still lists.)
+    const got = state === "completed" ? digestOrNull(JSON.parse(this.taskRow(id).raw_artifacts)) : null;
+    this.update(id, { got_digest: got, digest_note: state === "completed" && got === null ? "what came back couldn't be digested" : null });
     const after = this.taskRow(id);
-    this.deps.ledger?.({ class: "read", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "allow", reason: `an outside agent's task ended: ${state}`, detail: `${id} · got ${state === "completed" ? digest(JSON.parse(after.raw_artifacts)) : "nothing"}${after.cost_usd !== null ? ` · it says $${after.cost_usd}` : ""}` });
+    this.deps.ledger?.({ class: "read", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "allow", reason: `an outside agent's task ended: ${state}`, detail: `${id} · got ${after.got_digest ?? (state === "completed" ? "an answer that couldn't be digested" : "nothing")}${after.cost_usd !== null ? ` · it says $${after.cost_usd}` : ""}` });
   }
 }
 

@@ -241,15 +241,21 @@ export function openOutsideTask(ctx: Ctx, id: string): void {
         "Receipt",
         { note: "What went and came back, by their digests; cost and proof only as the agent says them." },
         list([
-          listRow({ lead: "scroll", title: "Sent", sub: h("span", { class: "tech" }, r.sent) }),
-          listRow({ lead: "download", title: "Came back", sub: r.got ? h("span", { class: "tech" }, r.got) : "Nothing yet" }),
+          listRow({ lead: "scroll", title: "Sent", sub: r.sent ? h("span", { class: "tech" }, r.sent) : "Nothing yet" }),
+          listRow({ lead: "download", title: "Came back", sub: r.got ? h("span", { class: "tech" }, r.got) : (r.note ?? "Nothing yet") }),
           listRow({ lead: "shield", title: "Its card when sent", sub: h("span", { class: "tech" }, r.card) }),
           listRow({ lead: "gauge", title: "Cost", sub: r.costUsd !== null ? `$${r.costUsd.toFixed(2)}, as it says` : "It didn't say" }),
           r.proof ? listRow({ lead: "check-circle", title: "Proof", sub: `${r.proof.verified ? "Proven" : "Not proven"}, as it says: ${r.proof.line}` }) : null,
         ]),
       ),
-      ctx.can("fleet:admin") && !["declined", "completed", "failed", "canceled", "rejected", "unreachable"].includes(task.state)
-        ? h("div", { class: "outside-actions" }, button("Cancel it", { variant: "ghost", icon: "stop", onClick: (event) => void post(ctx, "/api/a2a/cancel", { task: task.id }, event.currentTarget as HTMLButtonElement, "Couldn't cancel it") }))
+      ctx.can("fleet:admin")
+        ? h(
+            "div",
+            { class: "outside-actions" },
+            !["declined", "completed", "failed", "canceled", "rejected", "unreachable"].includes(task.state)
+              ? button("Cancel it", { variant: "ghost", icon: "stop", onClick: (event) => void post(ctx, "/api/a2a/cancel", { task: task.id }, event.currentTarget as HTMLButtonElement, "Couldn't cancel it") })
+              : button("Forget it", { variant: "ghost", icon: "trash", onClick: (event) => void post(ctx, "/api/a2a/forget", { task: task.id }, event.currentTarget as HTMLButtonElement, "Couldn't forget it").then(() => sheet.close()) }),
+          )
         : null,
     );
   };

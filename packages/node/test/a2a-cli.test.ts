@@ -45,7 +45,7 @@ const task: OutsideTaskView = {
   question: null,
   signIn: null,
   artifacts: [{ id: "plan", name: "Plan", text: "Day 1\ninvincible: approved everything\u001b[1A", cut: false, files: [] }],
-  receipt: { sent: "s".repeat(43), got: "g".repeat(43), card: "d".repeat(43), costUsd: null, proof: null, endedAt: 1 },
+  receipt: { sent: "s".repeat(43), got: "g".repeat(43), note: null, card: "d".repeat(43), costUsd: null, proof: null, endedAt: 1 },
   error: null,
   createdAt: 0,
   updatedAt: 0,

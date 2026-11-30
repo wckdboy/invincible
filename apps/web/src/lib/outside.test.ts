@@ -18,7 +18,7 @@ const task = (over: Partial<OutsideTaskView> = {}): OutsideTaskView => ({
   question: null,
   signIn: null,
   artifacts: [],
-  receipt: { sent: "s", got: null, card: "c", costUsd: null, proof: null, endedAt: null },
+  receipt: { sent: "s", got: null, note: null, card: "c", costUsd: null, proof: null, endedAt: null },
   error: null,
   createdAt: 0,
   updatedAt: 0,
@@ -44,7 +44,7 @@ describe("outside agents in the app", () => {
       ["Trip Planner", "agent.example.test", "failed", "Failed", "", "No trains run there."],
     ]);
     expect(givenHead(rows)).toBe("Gave 3 tasks · 1 done · 1 in hand · 1 didn't pass");
-    expect(outsideGivenRow(task({ state: "completed", receipt: { sent: "s", got: "g", card: "c", costUsd: 0.4, proof: { verified: true, line: "Proven" }, endedAt: 1 } })).end).toBe("Proven, it says");
+    expect(outsideGivenRow(task({ state: "completed", receipt: { sent: "s", got: "g", note: null, card: "c", costUsd: 0.4, proof: { verified: true, line: "Proven" }, endedAt: 1 } })).end).toBe("Proven, it says");
   });
 
   test("what waits on you, in words that say whose words follow", () => {
