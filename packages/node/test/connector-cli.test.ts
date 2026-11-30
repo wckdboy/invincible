@@ -330,3 +330,21 @@ test("an MCP server's resources and prompts at a terminal: listed, one read, one
   expect(asked.at(-1)).toEqual({ name: "getConnectorPrompt", input: { connector: "tracker", name: "triage", args: { team: "web" } } });
   await expect(connectorCommand(api, "read", ["tracker"], {})).rejects.toThrow(/usage: invincible connector read/);
 });
+
+test("a call's answer nested 20,000 deep is printed as it came, at once, never expanded", async () => {
+  const deep = `${"[".repeat(20_000)}${"]".repeat(20_000)}`;
+  const api = {
+    async call<T>(name: RouteName): Promise<T> {
+      if (name === "connectors") return { connectors: [] } as T;
+      return { status: "done", target: "mcp deep {}", result: { ok: true, status: 200, body: deep, truncated: false, mcp: true } } as T;
+    },
+  };
+  const quiet = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const started = performance.now();
+    expect((await printed(() => connectorCommand(api, "call", ["tracker.deep"], {}))).join("\n")).toBe(deep);
+    expect(performance.now() - started).toBeLessThan(500);
+  } finally {
+    quiet.mockRestore();
+  }
+});

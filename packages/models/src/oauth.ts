@@ -1,5 +1,6 @@
 import type { ConnectorManifest } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
+import { boundedFetch } from "./bounded.ts";
 import { plainly } from "./plain-answers.ts";
 
 /*
@@ -152,7 +153,8 @@ export async function accessToken(ctx: OAuthContext, manifest: ConnectorManifest
   if (provider === "mcp" && !keep.token) throw new OAuthError(`${manifest.label}'s sign-in has no address to be renewed at: sign in again from its card in Connectors`);
   // (Its secret in the body, or, where the server took it so when the primary registered, in the header: RFC 6749 2.3.1.)
   const basic = keep.secret && keep.basic ? { authorization: `Basic ${Buffer.from(`${encodeURIComponent(keep.client)}:${encodeURIComponent(keep.secret)}`).toString("base64")}` } : null;
-  const answer = await tokenRequest(ctx, provider === "mcp" ? keep.token! : endpointsOf(provider, ctx.endpoints).token, {
+  // (An MCP server's authorization server is whoever it names: its answer is bounded as it comes.)
+  const answer = await tokenRequest(provider === "mcp" ? { ...ctx, fetch: boundedFetch(ctx.fetch ?? fetch, 256 * 1024) } : ctx, provider === "mcp" ? keep.token! : endpointsOf(provider, ctx.endpoints).token, {
     grant_type: "refresh_token",
     refresh_token: keep.refresh,
     client_id: keep.client,

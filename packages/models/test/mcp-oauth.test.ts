@@ -140,6 +140,24 @@ describe("signing in as MCP 2025-11-25 and 2026-07-28 say", () => {
   });
 });
 
+describe("what a sign-in's addresses answer, bounded as it comes", () => {
+  const deep = `${"[".repeat(20_000)}${"]".repeat(20_000)}`;
+  const answering = (where: string, body: string) => {
+    const h = hosted();
+    return (async (input: RequestInfo | URL, init?: RequestInit) => (String(input).includes(where) ? new Response(body, { status: where === "/register" ? 201 : 200, headers: { "content-type": "application/json" } }) : h.fetch(input, init))) as typeof globalThis.fetch;
+  };
+  const start = (fetch: typeof globalThis.fetch) => startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch });
+
+  test("metadata, a registration or tokens nested 20,000 deep, or endless: refused, nothing of it kept", async () => {
+    const meta = `{"issuer":"${AUTH}","authorization_endpoint":"${AUTH}/authorize","token_endpoint":"${AUTH}/token","registration_endpoint":"${AUTH}/register","response_types_supported":["code"],"x":`;
+    await expect(start(answering("oauth-authorization-server", `${meta}${deep}}`))).rejects.toThrow("nests deeper than 100");
+    await expect(start(answering("oauth-authorization-server", `${meta}"${"x".repeat(300_000)}"}`))).rejects.toThrow("over 256 KB");
+    await expect(start(answering("/register", `{"client_id":"c","redirect_uris":["${BACK}"],"x":${deep}}`))).rejects.toThrow("nests deeper than 100");
+    const pending = { server: SERVER, authServer: AUTH, metadata, client: { client_id: "c", redirect_uris: [BACK] }, issuer: AUTH, how: "registered" as const };
+    await expect(finishMcpSignIn(pending, { code: "c", verifier: "v".repeat(43), redirect: BACK, fetch: answering("/token", `{"access_token":"a","token_type":"Bearer","x":${deep}}`) })).rejects.toThrow("nests deeper than 100");
+  });
+});
+
 const vault = () => {
   const identity = newNodeIdentity();
   const store = new LedgerStore(":memory:");

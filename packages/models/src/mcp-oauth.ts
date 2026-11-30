@@ -9,6 +9,7 @@ import {
   startAuthorization,
   validateAuthorizationResponseIssuer,
 } from "@modelcontextprotocol/client";
+import { boundedFetch } from "./bounded.ts";
 import { OAuthError, type OAuthKeep } from "./oauth.ts";
 import { plainly } from "./plain-answers.ts";
 
@@ -23,6 +24,9 @@ import { plainly } from "./plain-answers.ts";
  * comes back is kept as any sign-in is (oauth.ts): the lasting sign-in, where it is renewed (pinned now, and never
  * anywhere else), the server its tokens are for (each asked for that server alone, RFC 8707) and its issuer.
  */
+
+/** What a sign-in's answers (metadata, a registration, tokens) may be at most: far past any real one. */
+const MAX_SIGN_IN_BYTES = 256 * 1024;
 
 /** How the primary was known to the authorization server: its own document, a registration kept from before, or a new one. */
 export type McpClientHow = "document" | "kept" | "registered";
@@ -65,8 +69,11 @@ export function clientAuthMethod(supported: readonly string[] | undefined): "non
   return supported.includes("client_secret_post") || !supported.includes("client_secret_basic") ? "client_secret_post" : "client_secret_basic";
 }
 
-/** What a sign-in is asked with: its servers' answers taken plain (plain-answers.ts). */
-const signingIn = (base?: typeof fetch) => plainly(base, (why) => new OAuthError(why));
+/**
+ * What a sign-in is asked with: every answer taken plain (plain-answers.ts), and bounded as it comes, in size and in how
+ * deep it nests, as the server's own are.
+ */
+const signingIn = (base?: typeof fetch) => boundedFetch(plainly(base, (why) => new OAuthError(why)), MAX_SIGN_IN_BYTES);
 
 /** A browser on another machine comes back to a web app; one on this machine, to a native one (DCR's application_type). */
 const applicationType = (redirect: string): "web" | "native" => (["localhost", "127.0.0.1", "[::1]"].includes(new URL(redirect).hostname) ? "native" : "web");

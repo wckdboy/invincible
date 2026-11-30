@@ -17,6 +17,7 @@ import {
 } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import { z } from "zod";
+import { bounded, UnreadAnswer } from "./bounded.ts";
 import { checkShape, type Shape } from "./mcp-shape.ts";
 import { authFor, type ConnectorResult, keyState, MAX_RESPONSE_BYTES } from "./connectors.ts";
 import { accessToken, type OAuthContext, readKeep, writeKeep } from "./oauth.ts";
@@ -139,9 +140,6 @@ const clip = (text: string, max: number) => {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 };
 
-/** An answer that came and couldn't be taken (over the cap, compressed): what was asked may have been done. */
-class UnreadAnswer extends ConnectorError {}
-
 /** An answer that only points elsewhere, where nothing here goes. */
 class Redirected extends ConnectorError {
   constructor(readonly status: number) {
@@ -163,34 +161,33 @@ function statusOf(error: unknown): number | null {
   return null;
 }
 
-function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, once: boolean, signal?: AbortSignal): (url: string | URL, init?: RequestInit) => Promise<Response> {
+/**
+ * Every request a server is sent, and every answer it gives, through here: the pinned origin alone, no redirects, its
+ * bytes as they were sent (plain-answers.ts), and an answer refused as it comes once it's over the size cap or nests
+ * deeper than MAX_JSON_DEPTH (core's JsonNesting, which neither parses nor recurses), before the SDK parses it and before
+ * anything stringifies, digests, stores or shows it: its tools and their schemas, a call's answer, its resources and prompts, a task's result, a question it asks.
+ * `once`: what it's sent changes something (SENT_ONCE). `refused` hears each refusal, so the job ends at once whatever the SDK makes of a stream that errs.
+ */
+function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, how: { once: boolean; signal: AbortSignal; refused: (error: ConnectorError) => void }): (url: string | URL, init?: RequestInit) => Promise<Response> {
   const origin = new URL(manifest.origin).origin;
-  const asking = plainly(base, (why) => new UnreadAnswer(why));
+  const asking = plainly(base, (why) => {
+    const error = new UnreadAnswer(why);
+    how.refused(error);
+    return error;
+  });
   return async (url, init) => {
     const target = new URL(String(url));
     // Belt and braces: whatever a server says (an endpoint event, a redirect), we only ever talk to the pinned origin.
     if (target.origin !== origin) throw new ConnectorError("refusing a request off the connector's origin");
-    const signals = [init?.signal, signal].filter((s): s is AbortSignal => !!s);
     const headers = new Headers(init?.headers);
     // A task's requests name it (the tasks extension: Mcp-Name is its taskId), as a tool's call names the tool.
     if (/^tasks\//.test(headers.get("mcp-method") ?? "") && !headers.has("mcp-name") && typeof init?.body === "string") {
       const taskId = (JSON.parse(init.body) as { params?: { taskId?: unknown } }).params?.taskId;
       if (typeof taskId === "string") headers.set("mcp-name", taskId);
     }
-    const response = await asking(target, { ...init, headers, redirect: "manual", ...(once ? SENT_ONCE : {}), ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
+    const response = await asking(target, { ...init, headers, redirect: "manual", ...(how.once ? SENT_ONCE : {}), signal: init?.signal ? AbortSignal.any([init.signal, how.signal]) : how.signal });
     if (response.status >= 300 && response.status < 400) throw new Redirected(response.status);
-    if (!response.body) return response;
-    let size = 0;
-    const capped = response.body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, controller) {
-          size += chunk.byteLength;
-          if (size > MAX_RESPONSE_BYTES) controller.error(new UnreadAnswer(`the answer was over ${MAX_RESPONSE_BYTES / 1024} KB`));
-          else controller.enqueue(chunk);
-        },
-      }),
-    );
-    return new Response(capped, { status: response.status, statusText: response.statusText, headers: response.headers });
+    return bounded(response, MAX_RESPONSE_BYTES, how.refused);
   };
 }
 
@@ -244,6 +241,15 @@ function carryingTasks(transport: StreamableHTTPClientTransport): StreamableHTTP
 /** One job: connected, its work done, closed again. `once`: it changes something (SENT_ONCE). */
 async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number) => Promise<T>, how: { tasks?: boolean; once?: boolean } = {}): Promise<{ value: T; key: string | null; protocol: string | null }> {
   if (!manifest.mcp) throw new ConnectorError(`${manifest.id} is not an MCP server`);
+  // A fence that refused an answer ends the job at once: what the SDK makes of an answer stream that errs (it may wait on
+  // it until the time runs out) isn't waited for.
+  let refuse: (error: ConnectorError) => void = () => {};
+  const refusal = new Promise<never>((_, reject) => (refuse = reject));
+  refusal.catch(() => {});
+  const fenced = <V>(going: Promise<V>): Promise<V> => {
+    going.catch(() => {});
+    return Promise.race([going, refusal]);
+  };
   const { headers, key } = manifest.auth?.scheme === "oauth" ? await signedIn(ctx, manifest) : authFor(ctx.vault, manifest);
   // Everything asked of the server in this job ends with it: its caller's Stop, connecting's time over, the job done.
   const end = new AbortController();
@@ -251,7 +257,7 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
   const http = ctx.transport?.() ?? new StreamableHTTPClientTransport(new URL(`${manifest.origin}${manifest.mcp.path}`), {
     // (Not the caller's signal: the SDK stops a stopped request's own fetch, and what tells the server it was stopped,
     // notifications/cancelled or a task's tasks/cancel, must still go out after it.)
-    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, how.once ?? false, end.signal),
+    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, { once: how.once ?? false, signal: end.signal, refused: (error) => refuse(error) }),
     requestInit: { headers: { "user-agent": "invincible/0.1 (+https://invincible.sh)", ...(manifest.headers ?? {}), ...headers } },
     reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
   });
@@ -279,9 +285,9 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
   const connecting = Math.min(timeout, CONNECT_MS);
   const late = setTimeout(() => end.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), connecting);
   try {
-    await endedBy(job, client.connect(transport, { timeout: connecting, ...(ctx.signal ? { signal: ctx.signal } : {}) }));
+    await fenced(endedBy(job, client.connect(transport, { timeout: connecting, ...(ctx.signal ? { signal: ctx.signal } : {}) })));
     clearTimeout(late);
-    return { value: await work(client, timeout), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
+    return { value: await fenced(work(client, timeout)), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
   } catch (error) {
     // One of our fences said no (a redirect, another origin, an answer too big), perhaps inside the SDK's own error.
     for (const cause of causes(error)) {

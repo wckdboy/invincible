@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { argKind, asksYou, claimSentence, claimWords, discoveredSummary, mcpUrlProblem, signedInAt, stopsAsking, suggestId, wantsMore } from "./connectors.ts";
+import { argKind, asksYou, bodyShown, claimSentence, claimWords, discoveredSummary, mcpUrlProblem, signedInAt, stopsAsking, structuredShown, suggestId, wantsMore } from "./connectors.ts";
 
 describe("connector tools as people type them in", () => {
   test("lists and objects are JSON; a lone number or boolean type gets its control; the rest is text", () => {
@@ -79,5 +79,19 @@ describe("a sign-in that asks for more", () => {
     expect(wantsMore(card({ oauth: { provider: "google", wants: ["x"] } }))).toBeNull();
     expect(signedInAt("https://auth.example.test/tenant")).toBe("Signed in at auth.example.test.");
     expect([signedInAt(null), signedInAt(undefined), signedInAt("not a url")]).toEqual([null, null, null]);
+  });
+});
+
+describe("a call's answer, as its Run shows it", () => {
+  test("JSON pretty-printed where that's bounded; nested 20,000 deep, shown as it came, at once, never expanded", () => {
+    expect(bodyShown('{"issues":3}')).toBe('{\n  "issues": 3\n}');
+    expect(bodyShown("plain words")).toBe("plain words");
+    const deep = `${"[".repeat(20_000)}${"]".repeat(20_000)}`;
+    const started = performance.now();
+    expect(bodyShown(deep)).toBe(deep);
+    expect(performance.now() - started).toBeLessThan(100);
+    expect(structuredShown({ n: 1 })).toBe('{\n  "n": 1\n}');
+    const nested = JSON.parse(`${"[".repeat(150)}${"]".repeat(150)}`) as unknown;
+    expect(structuredShown(nested)).toBe(JSON.stringify(nested));
   });
 });

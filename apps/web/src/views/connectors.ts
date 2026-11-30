@@ -4,7 +4,7 @@ import { compactValue } from "@invincible/core/structured";
 import { chatAppsSection } from "./chat-apps.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { connectorStateOf, KEY_STATE } from "../lib/connector-state.ts";
-import { argKind, claimSentence, type ToolClass } from "../lib/connectors.ts";
+import { argKind, bodyShown, claimSentence, structuredShown, type ToolClass } from "../lib/connectors.ts";
 import { bytesLabel } from "../lib/artifacts.ts";
 import { alreadyDone, Once } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
@@ -235,12 +235,8 @@ const STRUCTURED: Record<"valid" | "invalid" | "unchecked", { label: string; ton
 function outcomeView(outcome: CallOutcome): HTMLElement {
   if (outcome.status === "asked") return callout("info", `Filed for approval: it waits in Needs you as ${outcome.action}.`);
   const r = outcome.result;
-  let body = r.body;
-  try {
-    body = JSON.stringify(JSON.parse(body), null, 2);
-  } catch {
-    /* not JSON: shown as it came */
-  }
+  // JSON pretty-printed where that's bounded; anything else (or past the bound) as it came.
+  const body = bodyShown(r.body);
   // An MCP tool's structured answer: in short, with whether it has the shape its tool declares; the whole of it a fold away.
   const shaped = r.structured;
   const structured = shaped
@@ -249,7 +245,7 @@ function outcomeView(outcome: CallOutcome): HTMLElement {
         { class: "structured" },
         h("div", { class: "row wrap" }, badge(STRUCTURED[shaped.shape].label, STRUCTURED[shaped.shape].tone), h("span", { class: "structured-line mono wrap-anywhere" }, shaped.value === null ? "too big to show here: it's in the body" : compactValue(shaped.value))),
         shaped.problem ? h("p", { class: "tiny subtle wrap-anywhere" }, shaped.problem) : null,
-        shaped.value !== null ? h("details", { class: "process" }, h("summary", {}, icon("chevron-right", { size: 14, class: "chev" }), "Its structured answer, whole"), h("pre", { class: "result" }, JSON.stringify(shaped.value, null, 2))) : null,
+        shaped.value !== null ? h("details", { class: "process" }, h("summary", {}, icon("chevron-right", { size: 14, class: "chev" }), "Its structured answer, whole"), h("pre", { class: "result" }, structuredShown(shaped.value))) : null,
       )
     : null;
   return h(

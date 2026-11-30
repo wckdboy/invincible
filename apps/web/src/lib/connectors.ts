@@ -1,3 +1,5 @@
+import { prettyJson } from "@invincible/core/structured";
+
 /*
  * Connectors as people read them: how a tool's parameter is typed in, what an
  * MCP server claims about its tools, and the checks said before the node says
@@ -111,3 +113,13 @@ export function signedInAt(issuer: string | null | undefined): string | null {
     return null;
   }
 }
+
+/**
+ * A call's body as its Run shows it: JSON pretty-printed where that is bounded (core's prettyJson: no deeper than 100,
+ * no more than 200,000 characters made of it), else as it came. A service's JSON can nest as deep as it likes, and
+ * twenty thousand brackets pretty-printed are 800 million characters: it is sized before it is expanded.
+ */
+export const bodyShown = (body: string): string => prettyJson(body);
+
+/** A structured answer whole, as its fold shows it: the same bound (its value was cut to 32 KB before it came here). */
+export const structuredShown = (value: unknown): string => prettyJson(JSON.stringify(value) ?? "null");

@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { type ActionView, type ArgValue, beforeLine, connectedApp, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, onlyDrawn, type OrderView, type PackageReviewView, plainLine, plainText, type RegistrySearchView, type RouteName, type SelfActionView, whyShown, zonedParts, type ConnectorPromptsView, type ConnectorPromptTaken, type ConnectorResourceRead, type ConnectorResourcesView, compactValue } from "@invincible/core";
+import { type ActionView, type ArgValue, beforeLine, connectedApp, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, onlyDrawn, type OrderView, type PackageReviewView, plainLine, plainText, type RegistrySearchView, type RouteName, type SelfActionView, whyShown, zonedParts, type ConnectorPromptsView, type ConnectorPromptTaken, type ConnectorResourceRead, type ConnectorResourcesView, compactValue, prettyJson } from "@invincible/core";
 import { CATALOG } from "@invincible/models";
 import { appCallLines } from "./app-ask-lines.ts";
 
@@ -761,7 +761,8 @@ export async function connectorCommand(node: Api, sub: string | undefined, rest:
       if (id && named) {
         const t = await api.call<ConnectorToolDefinition>("connectorTool", { connector: id, tool: named });
         console.log(`  ${bold(`${t.connector}.${t.tool}`)}  ${t.asks ? bold(`(${t.class}: asks you)`) : dim(`(${t.class})`)}${t.changed ? `\n  ${bold("It differs on its server now from what you installed:")} invincible connector refresh ${t.connector} shows how.` : ""}`);
-        console.log(`\n${t.description}\n\n${JSON.stringify(t.input, null, 2)}`);
+        // (Pretty-printed only where that is bounded: a server's schema nests as deep as it likes.)
+        console.log(`\n${t.description}\n\n${prettyJson(JSON.stringify(t.input) ?? "{}")}`);
         return;
       }
       const { connectors } = await api.call<{ connectors: ConnectorView[] }>("connectors");
@@ -808,13 +809,8 @@ export async function connectorCommand(node: Api, sub: string | undefined, rest:
       // An MCP tool's structured answer: whether it has the shape its tool declares, and it in short.
       const shaped = result.structured;
       if (shaped) console.error(shaped.shape === "invalid" ? bold(`its structured answer doesn't have the shape its tool declares: ${shaped.problem ?? ""}`) : dim(`structured (${shaped.shape === "valid" ? "its declared shape" : "unchecked"}): ${compactValue(shaped.value)}`));
-      let body = result.body;
-      try {
-        body = JSON.stringify(JSON.parse(body), null, 2);
-      } catch {
-        /* not JSON */
-      }
-      console.log(body);
+      // JSON pretty-printed where that is bounded (core's prettyJson); anything else, or past the bound, as it came.
+      console.log(prettyJson(result.body));
       return;
     }
     case "resources": {
