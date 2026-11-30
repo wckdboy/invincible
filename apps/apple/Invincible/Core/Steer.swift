@@ -30,20 +30,20 @@ enum SteerWords {
     }
 
     /// A steer as a line: whose words (your agent's by its name), then what they said (its first line).
-    private static func line(_ steer: TeamTask.Steer, primary: String) -> String {
-        "\(steer.by == "owner" ? "You" : primary): \(steer.text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")[0])"
+    private static func line(_ steer: TeamTask.Steer, primary: () -> String) -> String {
+        "\(steer.by == "owner" ? "You" : primary()): \(steer.text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")[0])"
     }
 
     /// What is on its way to the work: what you and your agent said that its run hasn't taken yet, in order (nil: nothing,
     /// or it has ended).
-    static func waiting(status: String, steers: [TeamTask.Steer]?, name: String, primary: String = Primary.name) -> (title: String, lines: [String])? {
+    static func waiting(status: String, steers: [TeamTask.Steer]?, name: String, primary: @autoclosure () -> String = Primary.name) -> (title: String, lines: [String])? {
         guard status == "running" else { return nil }
         let waiting = (steers ?? []).filter { $0.taken == nil }
         return waiting.isEmpty ? nil : ("On its way to \(name), at its next safe point", waiting.map { line($0, primary: primary) })
     }
 
     /// What an ended task never took: it ended before those words reached it (nil: nothing of the kind, or it hasn't ended).
-    static func neverReached(status: String, steers: [TeamTask.Steer]?, primary: String = Primary.name) -> (title: String, lines: [String])? {
+    static func neverReached(status: String, steers: [TeamTask.Steer]?, primary: @autoclosure () -> String = Primary.name) -> (title: String, lines: [String])? {
         guard status == "done" || status == "failed" || status == "stopped" else { return nil }
         let never = (steers ?? []).filter { $0.taken == nil }
         return never.isEmpty ? nil : ("It ended before this reached it", never.map { line($0, primary: primary) })

@@ -35,6 +35,8 @@ import { spawned } from "../../../bench/spawned.ts";
  *   GET  /__dev/requests?since=ms  the app's requests since then: { now, requests: [{ at, method, path, status, ms }],
  *                                  waiting: [{ at, method, path }] } (waiting: what a dead link holds at the front now)
  *   POST /__dev/blackhole?on=1|0   a dead link while on: nothing goes through either way, as a half-open connection
+ *   POST /__dev/name?name=<n>      your agent named so from now on in what the app reads (whoami's primaryName), and the
+ *                                  app's streams ended, as the node taking the name ends them: { name }
  *   POST /__dev/poke               something that needs you, at once (a device asking to join): { label, at }
  *   POST /__dev/say?agent=<id>     your words in that agent's own room, written on the node as from another device of
  *                                  yours (the agent answers after): { room, at }
@@ -748,6 +750,9 @@ let blackhole = false;
 /** The app's requests a dead link holds at the front now, each as it came: said by /__dev/requests. */
 const waiting = new Set<{ at: number; method: string; path: string }>();
 let unblocked: (() => void)[] = [];
+/** What whoami says your agent is called, in what the app reads (null: as the node says), and the app's streams open. */
+let primaryName: string | null = null;
+const streams = new Set<AbortController>();
 const through = (): Promise<void> => (blackhole ? new Promise((go) => unblocked.push(go)) : Promise.resolve());
 const nodeOrigin = `http://127.0.0.1:${proxyPort}`;
 let pokes = 0;
@@ -825,6 +830,12 @@ const front = Bun.serve({
       if (control === "requests") {
         const since = Number(url.searchParams.get("since") ?? 0);
         return Response.json({ now: Date.now(), requests: requests.filter((r) => r.at >= since), waiting: [...waiting] });
+      }
+      if (control === "name" && req.method === "POST") {
+        primaryName = url.searchParams.get("name") || null;
+        for (const stream of streams) stream.abort();
+        say(`your agent is called ${primaryName ?? "what its node calls it"}`);
+        return Response.json({ name: primaryName });
       }
       if (control === "blackhole" && req.method === "POST") {
         blackhole = url.searchParams.get("on") === "1";
@@ -948,16 +959,23 @@ const front = Bun.serve({
     if (url.pathname.startsWith("/api/")) requests.push(entry);
     const headers = new Headers(req.headers);
     headers.delete("host");
+    const whoami = url.pathname === "/api/whoami" && primaryName !== null;
+    if (whoami) headers.delete("accept-encoding");
+    const stream = url.pathname === "/api/live" ? new AbortController() : null;
+    if (stream) streams.add(stream);
+    const gone = stream ? AbortSignal.any([req.signal, stream.signal]) : req.signal;
+    gone.addEventListener("abort", () => stream && streams.delete(stream));
     const upstream = await fetch(nodeOrigin + url.pathname + url.search, {
       method: req.method,
       headers,
       body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
-      signal: req.signal,
+      signal: gone,
       redirect: "manual",
       // As it came: compressed bodies pass through compressed.
       decompress: false,
     } as RequestInit);
     entry.status = upstream.status;
+    if (whoami && upstream.ok) return Response.json({ ...((await upstream.json()) as Record<string, unknown>), primaryName }, { headers: { date: upstream.headers.get("date") ?? new Date().toUTCString() } });
     const passed = upstream.body?.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         async transform(chunk, out) {

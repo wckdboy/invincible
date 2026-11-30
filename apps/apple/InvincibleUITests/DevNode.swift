@@ -173,6 +173,13 @@ struct DevNode {
 
     func give() throws -> Gave { try JSONDecoder().decode(Gave.self, from: fetch("give", method: "POST", timeout: 60)) }
 
+    /// Your agent named so in what the app reads (nil: as its node says), and the app's streams ended, as the node taking the
+    /// name ends them.
+    func name(_ name: String?) throws {
+        let named = (name ?? "").addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        _ = try fetch("name?name=\(named)", method: "POST")
+    }
+
     /// --heavy's Designer, whose task the chat gave, with a repository or without: with one, what that task changed is read.
     func repository(_ on: Bool) throws { _ = try fetch("repository?on=\(on ? 1 : 0)", method: "POST") }
 

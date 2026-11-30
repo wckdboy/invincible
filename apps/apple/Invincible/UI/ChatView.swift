@@ -117,7 +117,7 @@ struct ChatView: View {
             Composer(chat: chat, client: session.client, composing: $composing, askAside: { openAside($0) })
         }
         .screen("chat.screen")
-        .navigationTitle(build?.project ?? Primary.name)
+        .modifier(ChatTitle(project: build?.project))
         .inlineTitle()
         // A conversation has the screen to itself, as in Messages.
         .hidingTabBar()
@@ -131,19 +131,7 @@ struct ChatView: View {
             // As Grok Bot's (the owner's word of 28 November 2026): back to the list, your agent's face and name, and its
             // menu (a new chat, your past chats, its computer). A side question is "/btw" in the box.
             ToolbarItem(placement: .principal) {
-                HStack(spacing: Space.s2) {
-                    PrimaryOrb(size: 24, tone: session.primaryTone, mood: session.primaryMood)
-                    Text(Primary.name).font(.headline).lineLimit(1)
-                }
-                .padding(.leading, Space.s1)
-                .padding(.trailing, Space.s3)
-                .frame(minHeight: 36)
-                .glassEffect(.regular, in: .capsule)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Primary.name)
-                .accessibilityValue(chat.title ?? "New chat")
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("chat.title")
+                ChatBarTitle(session: session, title: chat.title)
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .topBarTrailing) {
@@ -300,6 +288,40 @@ struct ChatView: View {
         #endif
     }
 }
+
+/// A chat's title: its project's, or your agent's name. (Asked here, not by the chat: named otherwise, its title is drawn
+/// again, not its messages.)
+private struct ChatTitle: ViewModifier {
+    let project: String?
+
+    func body(content: Content) -> some View {
+        content.navigationTitle(project ?? Primary.name)
+    }
+}
+
+#if os(iOS)
+/// Your agent's face and name in a chat's bar, as they are now.
+private struct ChatBarTitle: View {
+    let session: Session
+    let title: String?
+
+    var body: some View {
+        HStack(spacing: Space.s2) {
+            PrimaryOrb(size: 24, tone: session.primaryTone, mood: session.primaryMood)
+            Text(Primary.name).font(.headline).lineLimit(1)
+        }
+        .padding(.leading, Space.s1)
+        .padding(.trailing, Space.s3)
+        .frame(minHeight: 36)
+        .glassEffect(.regular, in: .capsule)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Primary.name)
+        .accessibilityValue(title ?? "New chat")
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("chat.title")
+    }
+}
+#endif
 
 /// The link's trouble over the chat. A node that proves to be another is said wherever the chat is the session's own, with
 /// Try again and Forget this device (confirmed first). Where no sidebar beside it says the rest (an iPhone's), it is said

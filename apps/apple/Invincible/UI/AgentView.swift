@@ -56,12 +56,12 @@ struct AgentView: View {
                 ForEach(items) { item in
                     switch item {
                     case .message(let message):
-                        TeamBubble(message: message, speaker: Timeline.speaker(message, agents: session.team?.agents ?? []), profile: session.drawn(message.speaker)?.avatar, client: session.client) { text in
+                        TeamBubble(message: message, agents: session.team?.agents ?? [], profile: session.drawn(message.speaker)?.avatar, client: session.client) { text in
                             room.quote(text, by: Timeline.speaker(message, agents: session.team?.agents ?? []))
                             composing = true
                         }
                     case .task(let task):
-                        TaskCardView(task: task, proposer: task.proposedBy.map { $0 == "primary" ? Primary.name : session.agent($0)?.name ?? $0 }, fromStep: { stepping = task }) { action in act(action, on: task) }
+                        TaskCardView(task: task, proposer: { task.proposedBy.map { $0 == "primary" ? Primary.name : session.agent($0)?.name ?? $0 } }, fromStep: { stepping = task }) { action in act(action, on: task) }
                     }
                 }
                 if room.writing {
@@ -87,7 +87,7 @@ struct AgentView: View {
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: Space.s2) {
                 if agent != nil {
-                    RoomComposer(room: room, name: name, client: session.client, composing: $composing, seats: [Mentions.Seat(id: id, name: name), Mentions.Seat(id: "primary", name: Primary.name)], give: room.view == nil ? nil : { giving = true })
+                    RoomComposer(room: room, name: name, client: session.client, composing: $composing, seats: [Mentions.Seat(id: id, name: name)], primary: true, give: room.view == nil ? nil : { giving = true })
                 }
             }
         }
@@ -219,9 +219,6 @@ struct AgentView: View {
         case .ship: shipping = task
         }
     }
-
-    /// An agent's coding harness, as it is named to you (the PWA's HARNESS).
-    static let harness = ["native": Primary.name, "opencode": "OpenCode", "hermes": "Hermes Agent", "claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "acp": "Any ACP agent"]
 }
 
 /// A word in an agent's room: yours on the right in the ink, the agent's and the primary's on the left beside their orbs
@@ -229,7 +226,9 @@ struct AgentView: View {
 /// room of several, every agent's name is said.
 struct TeamBubble: View {
     let message: TeamMessage
-    let speaker: String
+    /// Who may have said it. (Who did is named here, not by its room: your agent named otherwise draws its own words again,
+    /// not the whole room.)
+    let agents: [Agent]
     /// The speaker's saved avatar: the colour you chose for its orb, if you did.
     var profile: JSONValue? = nil
     var named = false
@@ -237,6 +236,8 @@ struct TeamBubble: View {
     var client: NodeClient? = nil
     /// Quoting it in your next message (MessageMenu's Reply), with who said it.
     var reply: ((String) -> Void)? = nil
+
+    private var speaker: String { Timeline.speaker(message, agents: agents) }
 
     var body: some View {
         switch message.speaker {
@@ -287,8 +288,8 @@ struct TeamBubble: View {
 /// Give again, each a tap. A tap on its title opens its thread, where its proof is in full.
 struct TaskCardView: View {
     let task: TeamTask
-    /// The name of the agent that proposed it, when one did.
-    var proposer: String? = nil
+    /// The name of the agent that proposed it, when one did (asked here, not by its room: your agent's as it is now).
+    var proposer: () -> String? = { nil }
     /// Opens its steps, to give it again from one (PLAN #15); nil: not offered here.
     var fromStep: (() -> Void)? = nil
     let act: (TaskCard.Action) -> Void
@@ -324,7 +325,7 @@ struct TaskCardView: View {
                 }
             }
             // Who gave it or proposed it, and how you stepped in: one muted line.
-            let who = [TaskCard.proposed(task, proposer: proposer), TaskCard.given(task), TaskCard.sensitive(task), TaskCard.stepped(task)].compactMap(\.self)
+            let who = [TaskCard.proposed(task, proposer: proposer()), TaskCard.given(task), TaskCard.sensitive(task), TaskCard.stepped(task)].compactMap(\.self)
             if !who.isEmpty {
                 Text(who.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
             }
@@ -520,8 +521,9 @@ struct RoomComposer: View {
     let name: String
     let client: NodeClient
     var composing: FocusState<Bool>.Binding
-    /// Who may be named here with @ (MentionChoices).
+    /// Who may be named here with @ (MentionChoices), and your agent with them.
     var seats: [Mentions.Seat] = []
+    var primary = false
     /// What the empty box says (nil: "Message" and its name).
     var prompt: String? = nil
     /// Gives it a task, from the box's own line (the web's): nil where the box has none.
@@ -529,7 +531,7 @@ struct RoomComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
-            MentionChoices(draft: $room.draft, seats: seats)
+            MentionChoices(draft: $room.draft, seats: primary ? seats + [Mentions.Seat(id: "primary", name: Primary.name)] : seats)
             OutboxLines(outbox: room.outbox)
             field
         }
@@ -684,7 +686,7 @@ private struct AgentAbout: View {
                     Section(head: "Today") {
                         LabeledContent("State", value: agent.enabled ? "At the table" : "Paused")
                         LabeledContent("Turns") { Text("\(agent.turnsToday) of \(agent.dailyTurns)").monospacedDigit() }
-                        LabeledContent("Harness", value: AgentView.harness[agent.harness] ?? agent.harness)
+                        LabeledContent("Harness", value: Agents.harnesses.first { $0.id == agent.harness }?.name ?? agent.harness)
                         LabeledContent("Its VM", value: agent.workspace != nil ? "Yes" : agent.workspaceNode != nil ? "Being made" : "None yet")
                         if let repository = agent.repository { LabeledContent("Repository") { Text(repository).font(.footnote.monospaced()) } }
                     }

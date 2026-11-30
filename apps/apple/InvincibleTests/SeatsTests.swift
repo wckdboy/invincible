@@ -41,31 +41,4 @@ struct SeatsTests {
         #expect(Standing.of(PrimaryNow(PrimaryWork(needs: 0)), answering: true) == .working)
         #expect(Standing.of(PrimaryNow(PrimaryWork(answering: true, needs: 1)), answering: true) == .needs)
     }
-
-    @Test func thePrimaryIsCalledWhatTheNodeNamesItAndInvincibleUntilThen() {
-        defer { Primary.named(nil) }
-        #expect(Primary.name == "Invincible")
-        Primary.named("  Atlas \n")
-        #expect(Primary.name == "Atlas")
-        Primary.named("   ")
-        #expect(Primary.name == "Invincible")
-        Primary.named(String(repeating: "x", count: 80))
-        #expect(Primary.name.count == 40)
-        Primary.named(nil)
-        #expect(Primary.name == "Invincible")
-    }
-
-    /// Forty code points, as the web counts them (`[...name].slice(0, 40)`) and Android: an emoji at the cut is whole or
-    /// not there, and one made of several counts each of them.
-    @Test func itsNameIsCutAtFortyCodePointsAsTheWebCutsIt() {
-        let a = String(repeating: "a", count: 39)
-        #expect(Primary.taken(a + "🦅b") == a + "🦅")
-        #expect(Primary.taken(a + "a🦅") == a + "a")
-        #expect(Primary.taken(String(repeating: "🦅", count: 50)) == String(repeating: "🦅", count: 40))
-        // A flag is two code points: forty of them are twenty flags.
-        #expect(Primary.taken(String(repeating: "🇩🇰", count: 30)) == String(repeating: "🇩🇰", count: 20))
-        // The web's cut inside one made of several: what is left of it is what the web leaves.
-        #expect(Array(Primary.taken(a + "👩‍🚀")!.unicodeScalars).count == 40)
-        #expect(Primary.taken("  Argus \n") == "Argus" && Primary.taken("   ") == nil && Primary.taken(nil) == nil)
-    }
 }

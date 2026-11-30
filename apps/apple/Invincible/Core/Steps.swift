@@ -257,7 +257,7 @@ enum Steps {
     /// The work, folded: steps alike in a row become one group (reads, edits, commands), and the plan, each gate, the
     /// review and each note of the runner's stand alone, in the order they happened. What the agent thought aloud is not
     /// a step. A steer says whose it was: yours, or your agent's by its name.
-    static func groups(_ entries: [TrailEntry], primary: String = Primary.name) -> [Group] {
+    static func groups(_ entries: [TrailEntry], primary: @autoclosure () -> String = Primary.name) -> [Group] {
         var groups: [Group] = []
         var open: (kind: Kind, from: Int, to: Int, at: Double, raw: [Raw])?
         func close() {
@@ -306,7 +306,7 @@ enum Steps {
             case .note(let text, let tone):
                 one(.note, text, tone)
             case .steer(let by, let text):
-                one(.steer, "\(by == "owner" ? "You" : primary): \(firstLine(text))", .neutral, [.init(text: text, exit: nil)], by: by)
+                one(.steer, "\(by == "owner" ? "You" : primary()): \(firstLine(text))", .neutral, [.init(text: text, exit: nil)], by: by)
             default:
                 break
             }

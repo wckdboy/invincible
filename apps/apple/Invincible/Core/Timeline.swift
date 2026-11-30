@@ -74,10 +74,10 @@ enum Timeline {
     }
 
     /// Who said it, as the timeline names them: you, your agent by its name, the agents, or an agent.
-    static func speaker(_ message: TeamMessage, agents: [Agent], primary: String = Primary.name) -> String {
+    static func speaker(_ message: TeamMessage, agents: [Agent], primary: @autoclosure () -> String = Primary.name) -> String {
         switch message.speaker {
         case "owner": return "You"
-        case "primary": return primary
+        case "primary": return primary()
         case "system": return "The agents"
         default:
             if !message.speakerName.isEmpty { return message.speakerName }
