@@ -37,7 +37,8 @@ class NodeError(
     val unproven: Boolean = false,
     /** Refused (401) though the node knows this phone, its whoami holding: how this build signs requests is older than the node takes (NodeSession.refusal). */
     val outdated: Boolean = false,
-    /** A change that may have gone through: it was sent, and nobody knows what came of it (its answer was lost). */
+    /** Of a change: it may have gone through. It was sent, and nobody knows what came of it (its answer was lost). It says
+     * nothing of a read. */
     val unknown: Boolean = false,
     /** And it is the node itself that says so: what it passed on to another node was lost there, and a repeat of it would be
      * answered so too. */
@@ -68,13 +69,17 @@ class NodeError(
             return NodeError(status, json["error"].string ?: "The node answered $status.", serverTime, unknown = unknown, unknownByNode = unknown)
         }
 
-        /** A long-running answer has already sent 200 when its work fails: the failure arrives as exactly `{error, status}`. */
+        private val LATE = setOf("error", "status", "issues", "unknown")
+
+        /** An answer that has begun can't change its status: a failure after that arrives as `{error, status}` at 200, with a
+         * refused input's `issues`, or that nobody knows what came of it (`unknown`), and nothing else. */
         fun late(body: Json): NodeError? {
             val f = body.fields
-            if (f.size != 2) return null
             val error = f["error"].string ?: return null
             val status = f["status"].int ?: return null
-            return NodeError(status, error)
+            if (!LATE.containsAll(f.keys)) return null
+            val unknown = f["unknown"].bool == true
+            return NodeError(status, error, unknown = unknown, unknownByNode = unknown)
         }
 
         private fun httpDate() = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply { timeZone = TimeZone.getTimeZone("GMT") }
@@ -115,7 +120,15 @@ class NodePin(node: String? = null, proofFirst: Boolean = false) {
  * app do. Nothing is cached, and a redirect is never followed: a signed request goes only where it was meant to go.
  * Nothing is retried either: a nonce is spent once, so a request is only ever signed afresh.
  */
-class NodeClient(val origin: String, private val signer: Signer, val pin: NodePin = NodePin(), private val repeated: (String) -> Unit = {}) {
+class NodeClient(
+    val origin: String,
+    private val signer: Signer,
+    val pin: NodePin = NodePin(),
+    private val repeated: (String) -> Unit = {},
+    /** How long the next of an answer is waited for, whatever the whole takes: the node begins one within a second, and says
+     * a space every ten until it is done. */
+    private val waitMs: Int = 60_000,
+) {
     private val host: String = runCatching { URL(origin).host }.getOrNull() ?: "the node"
 
     /**
@@ -183,7 +196,8 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
     private suspend fun send(method: String, path: String, body: Json?, named: Boolean = true, whoami: Boolean = false): Json = withContext(Dispatchers.IO) {
         val bytes = body?.text()?.toByteArray(Charsets.UTF_8)
         val c = try {
-            open(method, path, bytes, 60_000, named, whoami)
+            // (Whoami's proof is asked as it always was, of any node however old.)
+            open(method, if (whoami) path else RequestAuth.readsLate(path), bytes, waitMs, named, whoami)
         } catch (e: IOException) {
             throw unreachable(e)
         }
@@ -197,7 +211,7 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
             } catch (e: JsonError) {
                 throw NodeError(200, "The node's answer wasn't what this app reads (${e.message}).", unknown = true)
             }
-            if (method == "POST") NodeError.late(json)?.let { throw it }
+            NodeError.late(json)?.let { throw it }
             json
         } catch (e: IOException) {
             throw lost(e)

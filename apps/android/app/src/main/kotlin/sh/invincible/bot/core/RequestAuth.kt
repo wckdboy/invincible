@@ -31,6 +31,13 @@ object RequestAuth {
 
     private val random = SecureRandom()
 
+    /**
+     * How a request says that its asker reads a failure that comes after its answer has begun, and all a quick one would say
+     * (core's readsLate, the vectors' changeKeys): the node then begins a GET's answer within a second too. A node from
+     * before reads past it.
+     */
+    fun readsLate(path: String): String = "$path${if ('?' in path) "&" else "?"}late=1"
+
     fun bodyHash(body: ByteArray): String = Base64Url.encode(Hash.sha256(body))
 
     /** What is signed: for [node], as that node proved it (v2), or for none (v1). */
