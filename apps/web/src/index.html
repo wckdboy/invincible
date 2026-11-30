@@ -854,6 +854,8 @@
         box-shadow: var(--shadow-1), inset 0 1px 0 rgb(255 255 255 / 0.14), 0 0 0 1px color-mix(in srgb, var(--accent-fill) 60%, transparent);
       }
       .btn.primary:hover { --btn-bg: var(--accent-fill-hover); }
+      /* One that can't be pressed is quiet, as an empty message box's Send: faded, its ink was white words on a grey slab. */
+      .btn.primary:disabled, .btn.primary[aria-disabled="true"] { background: var(--surface-3); color: var(--text-3); border-color: transparent; box-shadow: none; opacity: 1; }
       .btn.danger { --btn-fg: var(--danger); }
       .btn.danger:hover { --btn-bg: var(--danger-soft); --btn-border: color-mix(in srgb, var(--danger) 35%, transparent); }
       .btn.danger-solid { --btn-bg: var(--danger-fill); --btn-fg: #fff; --btn-border: transparent; }

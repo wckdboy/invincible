@@ -359,3 +359,19 @@ test("a desk's sidebar scrolls what doesn't fit: nothing in it is squeezed to ma
   const body = all.filter((r) => r.selectors.includes(".desk-body > *"));
   expect(body.some((r) => r.media.length === 0 && /(?:^|;)\s*flex\s*:\s*none/.test(r.body))).toBe(true);
 });
+
+// The lead's word, 30 November 2026: an empty box's Steer was white on grey (3.1:1 on a light page), louder than the words
+// beside it. One that can't be pressed is drawn quiet, and its words are still read.
+describe("a primary button that can't be pressed", () => {
+  test("is the quiet grey an empty message box's Send is, its words at 4.5:1 and more on it, light and dark", () => {
+    const body = all.filter((r) => r.media.length === 0 && r.selectors.includes(".btn.primary:disabled")).map((r) => r.body).join(";");
+    expect(body).toMatch(/background:\s*var\(--surface-3\)/);
+    expect(body).toMatch(/color:\s*var\(--text-3\)/);
+    expect(body).toMatch(/opacity:\s*1/);
+    const token = (name: string) => css.match(new RegExp(`--${name}:\\s*light-dark\\((#[0-9a-f]{6}),\\s*(#[0-9a-f]{6})\\)`))!.slice(1, 3);
+    const luminance = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i]!, 0);
+    const ratio = (a: string, b: string) => ((x, y) => (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05))(luminance(a), luminance(b));
+    const [fg, bg] = [token("text-3"), token("surface-3")];
+    for (const theme of [0, 1]) expect(ratio(fg[theme]!, bg[theme]!)).toBeGreaterThanOrEqual(4.5);
+  });
+});
