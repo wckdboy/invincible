@@ -3,7 +3,8 @@ import { measureImage } from "../src/index.ts";
 import { join } from "node:path";
 import { createBrotliCompress, createGzip, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { spawned } from "../../../bench/spawned.ts";
-import { CALLED_GZIP, PLAIN, TWO } from "./fixtures/layers.ts";
+import { CALLED_GZIP, PLAIN, THROUGH, TWO } from "./fixtures/layers.ts";
+import { END, entry } from "./fixtures/tars.ts";
 
 /*
  * What a registry answers is never decoded: a body of a few hundred bytes that expands to 400 MB is refused by its
@@ -176,6 +177,16 @@ describe("an image's layers", () => {
     // The skippable frame the other way: a zstd layer that begins with one.
     const skip = Buffer.from([0x50, 0x2a, 0x4d, 0x18, 4, 0, 0, 0, 1, 2, 3, 4]);
     expect(await said(`${T}+zstd`, new Uint8Array(Buffer.concat([skip, zstd])))).toContain("can't be read");
+  });
+
+  test("nothing is placed through a link, of its own layer or of one before it", async () => {
+    for (const [name, layer] of Object.entries(THROUGH)) expect([name, await ask(image([layer]))]).toEqual([name, expect.stringMatching(/placed through a link|a folder's and a link's/)]);
+    const layer = (...entries: Buffer[]) => ({ body: gz(new Uint8Array(Buffer.concat([...entries, END]))) });
+    const [link, through] = [layer(entry({ name: "s", type: "2", link: "t/a/b/c" })), layer(entry({ name: "s/f" }))];
+    expect(await ask(image([link, through]))).toContain("placed through a link");
+    expect(await ask(image([link, layer(entry({ name: "g" })), link, through]))).toContain("placed through a link");
+    expect(await ask(image([through, link]))).toMatchObject({ unpacked: 2 * 4096 });
+    expect(await ask(image([link, layer(entry({ name: "s", type: "5" }), entry({ name: "s/f" }))]))).toMatchObject({ unpacked: 4096 * 2 });
   });
 
   test("each layer a tool makes is measured as what it unpacks to; each that is two things is refused", async () => {

@@ -714,11 +714,16 @@ your agents (prompt injection through tool output). What holds:
   same (gzip, zstd or a plain tar, and nothing after it; a plain tar that begins as any compression does, a zstd skippable
   frame's among them, is refused): Docker goes by one of them and containerd by the other. It is walked as a tar
   (`tar-walk.ts`), never held whole: at most 1 GB on the wire, 3 GB unpacked (by the disk's blocks, a layer twice twice) and
-  500,000 things on a disk, the folders made for what is in them counted with those it names, and none deeper than 100. Its
-  entries and their sizes are held to Go's archive/tar, which is how Docker reads one: 62 made-up tars to what Go made of
-  each, 100,000 more at random with none read otherwise; and whatever two readers could read two ways (an old kind of file,
-  a size in two places, a record of a record, a sparse file) is refused (the re-review's N2). Tested with real bombs, their memory measured
-  (`mcp-registry-encoding.test.ts`, `tar-walk.test.ts`).
+  500,000 things on a disk, the folders made for what is in them counted with those it names, and none deeper than 100.
+  Nothing is placed through a link, of its layer or of one under it: containerd makes the folders where such a link leads
+  (40 of three entries, seen on Docker 29.5.2). A hard link is to what its own layer has.
+  Its entries, their sizes and the folders made for them are held to Go's archive/tar, which is how Docker reads one: 72
+  made-up tars to what Go makes of each, and 195,000 at random (30 November 2026), of which 18,700 were read and none came
+  to more in Go; and whatever two readers could read two ways (an old kind of file, a size in two places, a record of a
+  record, a sparse file, a prefix where gnu's has its times) is refused (the re-review's N2). Tested with real bombs, their
+  memory measured (`mcp-registry-encoding.test.ts`, `tar-walk.test.ts`), and held to what a real Docker unpacks, as root,
+  under containerd's image store and under overlay2 (`image-docker.integration.test.ts`): what tools write comes to what it
+  is measured as, and what one or the other takes for more is refused. A rootless Docker isn't shown.
 - **An image asks nothing of the node.** One that declares a volume (VOLUME: real disk, outside every cap) is refused
   before it is pulled (N4), and so is one that sets a label beginning `dev.invincible`, by which the node knows its own
   containers; every other label of its is emptied on its container, so nothing on the host that reads Docker's labels (a

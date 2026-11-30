@@ -471,6 +471,8 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
   if (labels.some((label) => folded(label).startsWith("dev.invincible"))) throw new RegistryError(`${repo}'s image sets a label that is this node's own`);
 
   const measured = new Map<string, { unpacked: number; files: number }>();
+  /** The links of every layer so far: a later one's files aren't placed through them. */
+  const links = new Set<bigint>();
   for (const layer of image.layers) {
     if (!LAYER_TYPES.includes(layer.mediaType)) throw new RegistryError(`${repo} has a layer of a kind that isn't read (${plainLine(layer.mediaType).slice(0, 60)})`);
     // (The same one again comes once, and is unpacked again.)
@@ -484,7 +486,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     }
     const response = await blob(layer.digest, "a layer");
     const hash = new Bun.CryptoHasher("sha256");
-    const walk = new TarWalk((n) => void (files += n));
+    const walk = new TarWalk((n) => void (files += n), links);
     const before = { unpacked, files, wire };
     let tar = 0;
     const count = new Writable({
@@ -506,6 +508,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     }
     if (`sha256:${hash.digest("hex")}` !== layer.digest) throw new RegistryError(`${host} gave another layer than ${layer.digest}`);
     if (wire - before.wire !== layer.size) throw new RegistryError(`a layer of ${repo} is another size than it says`);
+    for (const link of walk.links) links.add(link);
     measured.set(layer.digest, { unpacked: unpacked - before.unpacked, files: files - before.files });
   }
   return { wire, unpacked, manifest: one, labels };

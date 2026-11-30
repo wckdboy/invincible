@@ -100,3 +100,11 @@ export const TWO: Record<string, Layer> = (() => {
     "a tar called a gzip": { mediaType: `${TAR}+gzip`, body: bytes(hidden) },
   };
 })();
+
+const FAR = Array.from({ length: 40 }, (_, i) => `${i}`).join("/");
+/** Each makes more folders than it names, by a link to where nothing is: refused, as what is placed through a link is. */
+export const THROUGH: Record<string, Layer> = {
+  "a file through a link": { mediaType: `${TAR}+gzip`, body: bytes(gzipSync(tar(entry({ name: "c", type: "5" }), entry({ name: "c/s", type: "2", link: `t/${FAR}` }), file("c/s/f", 1)))) },
+  "a file through a hard link to a link": { mediaType: `${TAR}+gzip`, body: bytes(gzipSync(tar(entry({ name: "c", type: "5" }), entry({ name: "c/s", type: "2", link: `t/${FAR}` }), entry({ name: "c/h", type: "1", link: "c/s" }), file("c/h/f", 1)))) },
+  "a file through a folder that is a link since": { mediaType: `${TAR}+gzip`, body: bytes(gzipSync(tar(file("c/s/e", 1), entry({ name: "c/s", type: "2", link: `t/${FAR}` }), file("c/s/f", 1)))) },
+};

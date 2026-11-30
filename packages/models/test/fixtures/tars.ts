@@ -1,7 +1,8 @@
 /*
  * Tars as an image's layer may be made, in the ways readers have differed over (tar-walk.test.ts): what a size is a size
  * of, whose record a record is, where an entry ends. `tars-go.json` is what Go's archive/tar makes of each, which is how
- * Docker reads them (Go 1.27.3, 30 November 2026): how many entries and bytes, or why it stopped.
+ * Docker reads them (Go 1.27.3, 30 November 2026): how many entries and bytes, and how many folders are made for them where
+ * their names place them (a global record's too, as containerd makes them), or why it stopped.
  */
 
 export interface Entry {
@@ -56,6 +57,11 @@ export const record = (lines: Record<string, string> | string): string =>
         .join("");
 export const pax = (lines: Record<string, string> | string, type = "x"): Buffer => entry({ name: "PaxHeaders/a", type, body: record(lines) });
 export const long = (name: string, type = "L"): Buffer => entry({ name: "././@LongLink", type, magic: "gnu", body: `${name}\0` });
+/** A pax record of one line with a byte in it that is no text. */
+function untext(before: string, byte: number, after: string): Buffer {
+  const value = Buffer.concat([Buffer.from(before), Buffer.from([byte]), Buffer.from(`${after}\n`)]);
+  return Buffer.concat([Buffer.from(`${value.length + 3} `), value]);
+}
 const tar = (...parts: Buffer[]): Buffer => Buffer.concat([...parts, END]);
 const file = (n: number, more: Entry = {}): Buffer => entry({ body: "x".repeat(n), ...more });
 const base256 = (n: number): Uint8Array => {
@@ -131,6 +137,17 @@ export const TARS: Record<string, Buffer> = {
   "a long name and a pax record": tar(long(`${"n".repeat(150)}/${"n".repeat(149)}`), pax({ size: "700" }), entry({ body: "x".repeat(700), size: sized(0), magic: "gnu" })),
   "a long name, and then a global record": tar(long(`${"n".repeat(150)}/${"n".repeat(149)}`), pax({ comment: "c" }, "g"), file(700)),
   "a record with nothing after it": tar(pax({ size: "700" })),
+  "a name with a prefix": tar(file(700, { prefix: "1/a/b" }), file(10, { prefix: "1/a", name: "c/d" })),
+  "gnu's, with times": tar(file(700, { magic: "gnu", prefix: "14000000000\x0014000000000\0" })),
+  "gnu's, with no times where its times are": tar(file(700, { magic: "gnu", prefix: "1/a/b/c" })),
+  "gnu's, with a time, and no time where the next is": tar(file(700, { magic: "gnu", prefix: "14000000000\0/a/b/c" })),
+  "a global record in folders": tar(entry({ name: "1/a/b/c", type: "g", body: record({ comment: "c" }) }), file(700)),
+  "a global record in folders, by its prefix": tar(entry({ name: "c", prefix: "1/a/b", type: "g", body: record({ comment: "c" }) }), file(700)),
+  "a global record with a path": tar(pax({ path: "1/a/b/c" }, "g"), file(700)),
+  "names that are no text": tar(...[0x80, 0x81, 0x82].flatMap((byte) => [entry({ name: "PaxHeaders/a", type: "x", body: untext("path=", byte, "/a/b/f") }), file(10)])),
+  "a long name that is no text": tar(...[0x80, 0x81].flatMap((byte) => [entry({ name: "././@LongLink", type: "L", magic: "gnu", body: Buffer.concat([Buffer.from([byte]), Buffer.from("/a/b/f\0")]) }), file(10, { magic: "gnu" })])),
+  "names in folders, named and not": tar(entry({ name: "a/b", type: "5" }), file(1, { name: "a/b/c" }), file(1, { name: "./a//d" }), file(1, { name: "/e/f/" + "g/h" }), entry({ name: "e/f/l", type: "2", link: "x" })),
+  "extended attributes": tar(pax({ "SCHILY.xattr.user.a": "b".repeat(300) }), file(0)),
   "a file cut short": file(5_000).subarray(0, 1_000),
   "a header cut short": Buffer.concat([file(700), file(1)]).subarray(0, 1_536 + 100),
 };

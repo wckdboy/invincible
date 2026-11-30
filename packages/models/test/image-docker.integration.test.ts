@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, zstdDecompressSync } from "node:zlib";
 import { measureImage } from "../src/index.ts";
-import { CALLED_GZIP, type Layer, PLAIN, TWO } from "./fixtures/layers.ts";
+import { CALLED_GZIP, type Layer, PLAIN, THROUGH, TWO } from "./fixtures/layers.ts";
 
 /*
  * What an image is measured as, held to what a real Docker unpacks of it: each layer served by a registry on this machine's
@@ -124,6 +124,12 @@ describe.if(enabled)("what an image is measured as, and what Docker unpacks", ()
         expect([name, await measured(digest)]).toEqual([name, expect.stringContaining("can't be read")]);
         console.log(`${name}, ${reading}: ${JSON.stringify(await unpacked(digest))}`);
       }
+    }
+    // (What has its folders made through a link: refused, however few or many Docker makes.)
+    for (const [name, layer] of Object.entries(THROUGH)) {
+      const digest = image(layer, sha(gunzipSync(layer.body)));
+      expect([name, await measured(digest)]).toEqual([name, expect.stringContaining("can't be read")]);
+      console.log(`${name}: ${JSON.stringify(await unpacked(digest))}`);
     }
     // (What is a gzip by its name and its bytes, and a tar as well: Docker's gzip is the gzip measured.)
     const digest = image(CALLED_GZIP, sha(gunzipSync(CALLED_GZIP.body)));
