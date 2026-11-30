@@ -81,10 +81,10 @@ describe("a call", () => {
     // (A LAN's hosts have global addresses in IPv6; a server's neighbours, in IPv4.)
     const links = () => ["2001:db8:1:2:aaaa::1/64", "203.0.113.5/29", "127.0.0.1/8"];
     const call = (addresses: string[], yours = false) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => addresses, yours, links, connects: async () => true, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
-    for (const address of ["2001:db8:1:2::99", "2001:db8:1:2:aaaa::1", "203.0.113.5", "203.0.113.6", "::ffff:203.0.113.6"]) expect([address, await call([address])]).toEqual([address, expect.stringContaining("a network this computer is on")]);
+    for (const address of ["2001:db8:1:2::99", "2001:db8:1:2:aaaa::1", "203.0.113.5", "203.0.113.6", "::ffff:203.0.113.6", "64:ff9b::203.0.113.6", "::203.0.113.6", "::ffff:0:203.0.113.6", "2002:cb00:7106::1"]) expect([address, await call([address])]).toEqual([address, expect.stringContaining("a network this computer is on")]);
     expect(await call(["198.51.100.7", "203.0.113.6"])).toContain("a network this computer is on");
     expect(went).toBe(0);
-    expect([await call(["2001:db8:1:2::99"], true), await call(["203.0.113.6"], true), await call(["203.0.113.9"]), await call(["2001:db8:1:3::99"])]).toEqual(["went", "went", "went", "went"]);
+    expect([await call(["2001:db8:1:2::99"], true), await call(["203.0.113.6"], true), await call(["203.0.113.9"]), await call(["2001:db8:1:3::99"]), await call(["64:ff9b::203.0.113.9"]), await call(["64:ff9b::203.0.113.6"], true)]).toEqual(["went", "went", "went", "went", "went", "went"]);
     // (And what this computer's own interfaces say is read, where a test says nothing.)
     const own = ownLinks();
     expect(own.length).toBeGreaterThan(0);

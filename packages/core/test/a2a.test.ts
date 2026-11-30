@@ -225,6 +225,12 @@ describe("an address that carries another, or is on a network this computer is o
     expect(held("2001:DB8:1:2:0:0:0:99", "2001:db8:1:2::/64")).toBe(true);
     expect(held("2001:db8:1:3::99", "2001:db8:1:2::1/64")).toBe(false);
     expect(held("2001:db8:1:2::99", "2001:db8:1:2::1/128")).toBe(false);
+    // (An IPv4 address carried in an IPv6 one, in each form addressKind knows, is on that address's network; and on its own.)
+    for (const carried of ["64:ff9b::203.0.113.77", "64:ff9b::cb00:714d", "::203.0.113.77", "::ffff:0:203.0.113.77", "2002:cb00:714d::1", "2002:cb00:714d:1:2:3:4:5"]) {
+      expect([carried, held(carried, "203.0.113.5/24"), held(carried, "203.0.114.5/24"), held(carried, "203.0.113.77/32")]).toEqual([carried, true, false, true]);
+    }
+    expect([held("2002:cb00:714d::1", "2002:cb00:714d::9/48"), held("2002:cb00:714d::1", "2002:cb00:714e::9/48"), held("64:ff9b::cb00:714d", "64:ff9b::1/96")]).toEqual([true, false, true]);
+    expect([held("64:ff9b:1::cb00:714d", "203.0.113.5/24"), held("2003:cb00:714d::1", "203.0.113.5/24"), held("2001:db8::cb00:714d", "203.0.113.5/24")]).toEqual([false, false, false]);
     for (const [a, n] of [["203.0.113.77", "2001:db8::/32"], ["32.1.13.184", "2001:db8::/32"], ["2001:db8::1", "32.1.13.184/32"], ["2001:db8::1", "203.0.113.0/24"], ["nothing", "203.0.113.0/24"], ["203.0.113.1", "203.0.113.0"], ["203.0.113.1", "203.0.113.0/33"], ["203.0.113.1", "x/8"], ["203.0.113.1", "203.0.113.0/"], ["203.0.113.1", "203.0.113.0/-1"]] as const) expect([a, n, held(a, n)]).toEqual([a, n, false]);
   });
 });

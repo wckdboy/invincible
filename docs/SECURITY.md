@@ -522,7 +522,8 @@ taken out one at a time on 30 November, and each one's test went red.
 - **SSRF through a card.** Its address is https (plain http only on this machine); a card at a private, shared
   (tailnet), loopback or link-local address is refused unless you said it is on a network of yours, and a link-local
   one never (tested with 169.254.169.254); so is an address on a network this computer is on, its own among them, whatever
-  its kind (a LAN's hosts have global addresses in IPv6; tested, S10). Every call is judged again by what its host resolves to just before it
+  its kind (a LAN's hosts have global addresses in IPv6; tested, S10), and whatever IPv6 address carries it (NAT64, 6to4 and the rest
+  that its kind is judged through; tested, L2 of the fourth review). Every call is judged again by what its host resolves to just before it
   goes: every address it resolves to must be one that may be called, or nothing goes (one private among public ones
   refuses it, tested). The call is made to one of those very addresses, never to the name, so a name whose answer changes
   in between (DNS rebinding) changes nothing, and an address that can't be put there as it is written (one with a zone)

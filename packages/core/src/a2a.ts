@@ -363,6 +363,16 @@ function v6Bytes(text: string): number[] | null {
   return bytes.length === 16 ? bytes : null;
 }
 
+/** The IPv4 address an IPv6 one carries, where it is one that does: IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible
+ * (::a.b.c.d), IPv4-translated (::ffff:0:a.b.c.d, RFC 2765), NAT64's well-known prefix (64:ff9b::/96), and 6to4 (2002::/16,
+ * in the four bytes after it). */
+function carriedV4(b: readonly number[]): number[] | null {
+  const starts = (...bytes: number[]) => bytes.every((x, i) => b[i] === x);
+  const zeros = (n: number): number[] => Array<number>(n).fill(0);
+  if (starts(...zeros(10), 0xff, 0xff) || starts(...zeros(12)) || starts(...zeros(8), 0xff, 0xff, 0, 0) || starts(0x00, 0x64, 0xff, 0x9b, ...zeros(8))) return b.slice(12);
+  return starts(0x20, 0x02) ? b.slice(2, 6) : null;
+}
+
 export function addressKind(address: string): AddressKind {
   const text = address.replace(/^\[|\]$/g, "");
   const v4 = v4Of(text);
@@ -372,16 +382,10 @@ export function addressKind(address: string): AddressKind {
   const zero = (from: number, to: number) => b.slice(from, to).every((x) => x === 0);
   if (zero(0, 16)) return "unspecified";
   if (zero(0, 15) && b[15] === 1) return "loopback";
-  // IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible (::a.b.c.d), NAT64 (64:ff9b::/96): as their IPv4 address.
-  if (zero(0, 10) && b[10] === 0xff && b[11] === 0xff) return v4Kind(b.slice(12));
-  if (zero(0, 12)) return v4Kind(b.slice(12));
-  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zero(4, 12)) return v4Kind(b.slice(12));
-  // IPv4-translated (::ffff:0:a.b.c.d, RFC 2765): as it too. 64:ff9b:1::/48 (RFC 8215) is translation within a network, to
-  // whatever that network says: never called.
-  if (zero(0, 8) && b[8] === 0xff && b[9] === 0xff && zero(10, 12)) return v4Kind(b.slice(12));
+  const carried = carriedV4(b);
+  if (carried) return v4Kind(carried);
+  // 64:ff9b:1::/48 (RFC 8215) is translation within a network, to whatever that network says: never called.
   if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && b[4] === 0x00 && b[5] === 0x01) return "reserved";
-  // 6to4 (2002::/16) carries an IPv4 address in its next four bytes.
-  if (b[0] === 0x20 && b[1] === 0x02) return v4Kind(b.slice(2, 6));
   if (b[0] === 0xff) return "multicast";
   if ((b[0]! & 0xfe) === 0xfc) return "private";
   if (b[0] === 0xfe && (b[1]! & 0xc0) === 0x80) return "link-local";
@@ -390,26 +394,28 @@ export function addressKind(address: string): AddressKind {
   return "public";
 }
 
-/** An address's bytes: four of IPv4 (one mapped into IPv6 too), sixteen of IPv6; null where it is none. */
+/** An address's bytes: four of IPv4, sixteen of IPv6; null where it is none. */
 function addressBytes(address: string): number[] | null {
   const text = address.replace(/^\[|\]$/g, "");
-  const v4 = v4Of(text);
-  if (v4) return v4;
-  const b = v6Bytes(text);
-  return b && b.slice(0, 10).every((x) => x === 0) && b[10] === 0xff && b[11] === 0xff ? b.slice(12) : b;
+  return v4Of(text) ?? v6Bytes(text);
 }
 
-/** Whether an address is in a network, written as an interface's is (`203.0.113.5/24`, `2001:db8::1/64`). */
+/** Whether an address is in a network, written as an interface's is (`203.0.113.5/24`, `2001:db8::1/64`): itself, or the
+ * IPv4 address it carries. */
 export function inNetwork(address: string, network: string): boolean {
   const slash = network.lastIndexOf("/");
   const [a, n] = [addressBytes(address), addressBytes(network.slice(0, slash))];
   const bits = /^\d{1,3}$/.test(network.slice(slash + 1)) ? Number(network.slice(slash + 1)) : -1;
-  if (slash < 0 || !a || !n || a.length !== n.length || bits < 0 || bits > a.length * 8) return false;
-  return a.every((byte, i) => {
-    const kept = Math.max(0, Math.min(8, bits - i * 8));
-    const mask = (0xff << (8 - kept)) & 0xff;
-    return (byte & mask) === (n[i]! & mask);
-  });
+  if (slash < 0 || !a || !n || bits < 0 || bits > n.length * 8) return false;
+  const within = (one: readonly number[]) =>
+    one.length === n.length &&
+    one.every((byte, i) => {
+      const kept = Math.max(0, Math.min(8, bits - i * 8));
+      const mask = (0xff << (8 - kept)) & 0xff;
+      return (byte & mask) === (n[i]! & mask);
+    });
+  const carried = a.length === 16 ? carriedV4(a) : null;
+  return within(a) || (carried !== null && within(carried));
 }
 
 /** Names that are this machine or a network of yours whatever they resolve to (a tailnet's resolve to its shared addresses,
