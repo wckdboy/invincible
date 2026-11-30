@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConnectorPackage } from "@invincible/core";
-import { InstallRefused, McpServerHost, type ServerProcess } from "../src/index.ts";
+import { InstallRefused, McpServerHost, type ServerProcess, type SpawnServer, spawnServer } from "../src/index.ts";
 
 /*
  * A package's servers on a node's Docker (mcp-host.ts), with a stand-in for Docker: what is run in which order, where a
@@ -30,7 +30,7 @@ const pkg: ConnectorPackage = {
 const SECRET = "tok_fake_0000000000000000000000";
 
 /** A stand-in Docker: it answers each command as `answer` says, and keeps what it was asked. */
-function standIn(answer: (args: string[]) => { code: number; stdout?: string; stderr?: string } = () => ({ code: 0 }), node = "n1") {
+function standIn(answer: (args: string[]) => { code: number; stdout?: string; stderr?: string } = () => ({ code: 0 }), node = "n1", spawn?: SpawnServer) {
   const asked: string[][] = [];
   const spawned: { argv: string[]; env: Record<string, string> }[] = [];
   let exit: (code: number) => void = () => {};
@@ -46,6 +46,7 @@ function standIn(answer: (args: string[]) => { code: number; stdout?: string; st
     },
     spawn: (argv, env): ServerProcess => {
       spawned.push({ argv, env });
+      if (spawn) return spawn(argv, env);
       return {
         stdin: { write: () => 0, end: () => {} },
         stdout: new ReadableStream({ start: () => {} }),
@@ -317,6 +318,25 @@ describe("a server", () => {
     await (await host.start("everything", pkg, opts)).stop();
     expect(order).toEqual(["kill", "ended", "rm", "rm"]);
   });
+
+  test("what a server doesn't read of what it is sent is held, and said to be; ended, it is nobody's unhandled failure", async () => {
+    const unhandled: unknown[] = [];
+    const caught = (reason: unknown) => void unhandled.push(reason);
+    process.on("unhandledRejection", caught);
+    const deaf = join(root, "deaf");
+    writeFileSync(deaf, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
+    const { host } = standIn(() => ({ code: 0 }), "n1", (argv, env) => spawnServer([deaf], env));
+    const server = await host.start("everything", pkg, opts);
+    expect(server.write("a line\n")).toBeUndefined();
+    const held = server.write("x".repeat(2_000_000));
+    expect(held).toBeInstanceOf(Promise);
+    const said = (held as Promise<unknown>).then(() => "read", () => "never read");
+    await server.stop();
+    expect(await Promise.race([said, Bun.sleep(5_000).then(() => "held still")])).not.toBe("read");
+    await Bun.sleep(20);
+    process.off("unhandledRejection", caught);
+    expect(unhandled).toEqual([]);
+  }, 20_000);
 
   test("M8: a review's that floods its stderr is ended at its cap, its pipe never read past it, and this node's own turns keep coming", async () => {
     let pulled = 0;

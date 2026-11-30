@@ -170,6 +170,135 @@ describe("a flood of its stdout", () => {
   });
 });
 
+describe("what it makes this node write to it", () => {
+  /** A server that reads nothing it is sent (each write is held), says `said` at once, and then each of `next` when its turn comes. */
+  function deaf(said: (push: (line: string) => void) => void | Promise<void>, o: { reads?: boolean } = {}) {
+    let written = 0;
+    const lines: string[] = [];
+    let stopped = false;
+    let end: (code: number) => void = () => {};
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const push = (line: string) => void (stopped || controller.enqueue(new Uint8Array(Buffer.from(`${line}\n`))));
+    const server: StdioServer = {
+      write: (line) => {
+        written += line.length;
+        lines.push(line);
+        const asked = JSON.parse(line) as { id?: unknown; method?: string };
+        if (asked.method === "initialize") return push(JSON.stringify({ jsonrpc: "2.0", id: asked.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } } }));
+        if (asked.method === "notifications/initialized") return void said(push);
+        return o.reads ? undefined : new Promise(() => {});
+      },
+      stdout: new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) }),
+      exited: new Promise((resolve) => (end = resolve)),
+      stop: async () => ((stopped = true), end(137)),
+    };
+    return { server, written: () => written, lines, stopped: () => stopped };
+  }
+  const ended = async (channel: StdioMcpServer): Promise<string> => {
+    let why: Error | null = null;
+    channel.onEnd = (error) => (why = error);
+    for (const until = Date.now() + 20_000; !why && Date.now() < until; ) await Bun.sleep(2);
+    return String(why);
+  };
+  const ping = (id: unknown) => JSON.stringify({ jsonrpc: "2.0", id, method: "ping" });
+
+  test("a request of its own by an id over 256 characters, or by what is no id, ends it: no more of it is said back", async () => {
+    for (const id of ["x".repeat(257), "x".repeat(400_000), null, true, [1], { a: 1 }, 1.5, 1e300]) {
+      for (const line of [ping(id), JSON.stringify({ jsonrpc: "2.0", id, result: {} })]) {
+        const s = deaf((push) => push(line), { reads: true });
+        const channel = new StdioMcpServer(s.server, []);
+        const end = ended(channel);
+        await channel.open(5_000);
+        expect([JSON.stringify(id)?.slice(0, 20), (await end).slice(0, 80)]).toEqual([JSON.stringify(id)?.slice(0, 20), expect.stringMatching(/isn't an MCP message|an id of over 256/)]);
+        expect(s.written()).toBeLessThan(1_000);
+      }
+    }
+    // (As long as any real one is.)
+    const s = deaf((push) => (push(ping("y".repeat(256))), push(ping(7))), { reads: true });
+    const channel = new StdioMcpServer(s.server, []);
+    await channel.open(5_000);
+    await channel.settled();
+    for (const until = Date.now() + 5_000; s.lines.length < 4 && Date.now() < until; ) await Bun.sleep(2);
+    expect(s.lines.slice(2).map((line) => JSON.parse(line).id)).toEqual(["y".repeat(256), 7]);
+    await channel.close();
+  });
+
+  test("one that reads nothing of what it is sent is ended, with a little unread: its own requests, and this node's jobs", async () => {
+    const asks = deaf(async (push) => {
+      for (let i = 0; i < 1_900; i++) push(ping(`${i}`.padEnd(256, "x")));
+    });
+    const channel = new StdioMcpServer(asks.server, []);
+    const end = ended(channel);
+    await channel.open(5_000);
+    const jobs = Array.from({ length: 12 }, () => callMcpTool({ vault, redact: (text) => channel.redact(text), transport: () => channel.transport() }, manifest, { ...CALL, args: { text: "a ".repeat(100_000) } }).then((r) => r.body, (e: Error) => e.message));
+    expect(await end).toContain("reads nothing");
+    expect(asks.written()).toBeLessThan(1_500_000);
+    expect((await Promise.all(jobs)).every((said) => said.includes("reads nothing") || said.length > 0)).toBe(true);
+  }, 30_000);
+
+  test("what answers a job is what read its request: an answer made up by its number is one nobody asked for", async () => {
+    let told = 0;
+    const s = deaf(async (push) => {
+      for (let i = 0; i < 40; i++) {
+        for (const id of [`j${i}`, `j${i + 1}`, `${i}`, i]) push(JSON.stringify({ jsonrpc: "2.0", id, result: { tools: [] } }));
+        for (let n = 0; n < 30; n++) push(JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "x".repeat(16_000) } })), (told += 16_000);
+        await Bun.sleep(0);
+      }
+    }, { reads: true });
+    const channel = new StdioMcpServer(s.server, []);
+    const end = ended(channel);
+    await channel.open(5_000);
+    const jobs = Array.from({ length: 8 }, () => discoverMcpTools({ vault, transport: () => channel.transport() }, manifest).then(() => "listed", (e: Error) => e.message));
+    expect(await end).toContain("8 MB nobody asked for");
+    expect((await Promise.all(jobs)).filter((said) => said === "listed")).toEqual([]);
+    // Its ids are no two alike, and none tells the next.
+    const ids = s.lines.map((line) => JSON.parse(line).id).filter((id) => id !== undefined);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ids) expect(String(id)).toMatch(/[A-Za-z0-9_-]{16,}/);
+  }, 30_000);
+
+  test("its own requests are answered so many times between two answers of its, and no more", async () => {
+    const s = deaf(async (push) => {
+      for (let i = 0; i < 1_500; i++) push(ping(i));
+    }, { reads: true });
+    const channel = new StdioMcpServer(s.server, []);
+    await channel.open(5_000);
+    for (const until = Date.now() + 10_000; s.lines.length < 502 && Date.now() < until; ) await Bun.sleep(5);
+    await Bun.sleep(50);
+    expect([channel.ended, s.lines.length - 2]).toEqual([false, 500]);
+    await channel.close();
+  }, 30_000);
+
+  test("a write that fails ends it, and is nobody's unhandled failure", async () => {
+    const unhandled: unknown[] = [];
+    const caught = (reason: unknown) => void unhandled.push(reason);
+    process.on("unhandledRejection", caught);
+    const s = deaf((push) => push(ping(1)));
+    const write = s.server.write;
+    s.server.write = (line) => (line.includes('"result":{}') ? Promise.reject(new Error("EPIPE: broken pipe, write")) : write(line));
+    const channel = new StdioMcpServer(s.server, []);
+    const end = ended(channel);
+    await channel.open(5_000);
+    expect(await end).toContain("closed its input");
+    await Bun.sleep(20);
+    process.off("unhandledRejection", caught);
+    expect(unhandled).toEqual([]);
+  });
+
+  test("a list's pages are bounded by their size, whatever they are made of", async () => {
+    // (Numbers are no text to check: what they come to counts as it was written.)
+    let pages = 0;
+    const channel = new StdioMcpServer(
+      answering(() => ({ tools: [{ name: `t${pages++}`, inputSchema: { type: "object", default: Array.from({ length: 200_000 }, () => 1) } }], nextCursor: `${pages}` })),
+      [],
+    );
+    await channel.open(5_000);
+    const said = await discoverMcpTools({ vault, transport: () => channel.transport() }, manifest).then(() => "listed", (e: Error) => e.message);
+    expect(said).toContain("too long");
+    expect(pages).toBeLessThanOrEqual(6);
+  });
+});
+
 // ---- text made to be slow to check for keys -----------------------------------------------------------------------------
 
 const pkg: ConnectorPackage = { registry: "npm", name: "fixture", version: "1.0.0", digest: `sha512-${"A".repeat(86)}==`, lock: { digest: "x".repeat(43), packages: 1 }, command: "fixture", args: [], env: {}, reach: [], install: "install-0000000000000", reviewed: { at: 1, by: "n" } };

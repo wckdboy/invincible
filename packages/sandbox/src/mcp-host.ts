@@ -65,8 +65,8 @@ export interface McpServerProcess {
   /** Its container's name, and when it started (ms). */
   name: string;
   startedAt: number;
-  /** One line to its stdin. */
-  write(line: string): void;
+  /** One line to its stdin: a promise while it isn't read. */
+  write(line: string): unknown;
   stdout: ReadableStream<Uint8Array>;
   /** A review's: the last of what it wrote on stderr, plain; "" for a running server's, which is read by no one. */
   stderr(): string;
@@ -389,7 +389,8 @@ export class McpServerHost {
     const stop = (): Promise<EgressCounts | null> =>
       (ended ??= (async () => {
         try {
-          proc.stdin.end();
+          // (What it didn't read goes with it.)
+          void Promise.resolve(proc.stdin.end()).catch(() => {});
         } catch {
           // (Already closed.)
         }
@@ -428,8 +429,8 @@ export class McpServerHost {
       name,
       startedAt: this.now(),
       write: (line) => {
-        proc.stdin.write(line);
-        proc.stdin.flush?.();
+        const held = [proc.stdin.write(line), proc.stdin.flush?.()].filter((one) => one instanceof Promise);
+        return held.length ? Promise.all(held) : undefined;
       },
       stdout: proc.stdout,
       stderr: () => plainly(tail),

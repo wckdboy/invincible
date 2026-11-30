@@ -1,6 +1,6 @@
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isJSONRPCErrorResponse, isJSONRPCNotification, isJSONRPCRequest, isJSONRPCResultResponse, type JSONRPCMessage, JSONRPCMessageSchema, LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
-import { nestsWithin, OUTSIDE_JSON_DEPTH } from "@invincible/core";
+import { nestsWithin, OUTSIDE_JSON_DEPTH, randomId } from "@invincible/core";
 import { ANSWER_TEXT, CALL_TEXT, ERROR_TEXT, redactValue, Share, TooLong } from "./bounded-redact.ts";
 import { MAX_RESPONSE_BYTES } from "./connectors.ts";
 
@@ -17,15 +17,18 @@ import { MAX_RESPONSE_BYTES } from "./connectors.ts";
  *   cut there, and ANSWER_TEXT for anything else, which is refused past it; nor of all the answers of one job (a list's
  *   pages) than JOB_TEXT (N3).
  * - It is initialized once, by this, declaring no capability of the client's (no sampling, no roots, no elicitation): so
- *   it can only answer. A request of its own is answered here: a ping, and anything else refused.
+ *   it can only answer. A request of its own is answered here: a ping, and anything else refused; ASKED_MAX of them between
+ *   two answers of its own, each by an id of at most ID_MAX characters. What it is sent and doesn't read is UNREAD_BYTES at
+ *   most: past it, it is ended.
  * - Each job (mcp-connectors.ts withMcp: list the tools, describe one, call one) is a Transport of its own over it: its
- *   initialize answered from the one the server gave, its requests sent with ids of the channel's own, and only its own
- *   answers back to it. So the remote MCP client's code, and every fence it holds, runs unchanged over a sandbox's stdio.
+ *   initialize answered from the one the server gave, its requests sent with ids of the channel's own (each made up, so
+ *   what answers one has read it), and only its own answers back to it. So the remote MCP client's code, and every fence it holds, runs unchanged over a sandbox's stdio.
  */
 
 /** Where the server's stdio is: lines to it, bytes from it, and how it ends. */
 export interface StdioServer {
-  write(line: string): void;
+  /** A promise while it isn't read: until it is, or never could be. */
+  write(line: string): unknown;
   stdout: ReadableStream<Uint8Array>;
   exited: Promise<number>;
   stop(): Promise<unknown>;
@@ -39,6 +42,14 @@ export class StdioBroken extends Error {}
 export const UNASKED_MAX = 2000;
 /** And how many bytes: each is read whole by this node, so their size is bounded as their count is. */
 export const UNASKED_BYTES = 8 * 1024 * 1024;
+/** How many of its own requests are answered between two answers of its. */
+const ASKED_MAX = 500;
+/** The longest an id of its is, said back to it: longer, the channel ends. */
+const ID_MAX = 256;
+/** The most that is sent to it and not read by it. */
+const UNREAD_BYTES = 1024 * 1024;
+/** And the most that one job's answers come to as they are written (a list's pages), whatever they are made of. */
+const JOB_BYTES = 2 * 1024 * 1024;
 
 /**
  * Whether a text a server answered is JSON nested past the bound. What shows a text answer reads it as JSON where it is
@@ -72,14 +83,13 @@ function worded(said: Record<string, unknown>): Record<string, unknown> {
 /** As much text as is checked of all one job's answers (a list is many: its pages). */
 export const JOB_TEXT = 1024 * 1024;
 
-type Job = { onmessage?: (message: JSONRPCMessage) => void; seen?: (result: unknown) => void; pending: Map<string, string | number>; checked: number };
+type Job = { onmessage?: (message: JSONRPCMessage) => void; seen?: (result: unknown) => void; pending: Map<string, string | number>; checked: number; size: number };
 
 export class StdioMcpServer {
   private readonly jobs = new Set<Job>();
   /** The channel's own id of each request in flight, to the job and the id it asked with. */
   private readonly routes = new Map<string, { job: Job; id: string | number; method: string }>();
   private readonly waiting = new Map<string, (message: JSONRPCMessage) => void>();
-  private next = 0;
   private initialized: Record<string, unknown> | null = null;
   private broken: Error | null = null;
   private readonly known: string[];
@@ -90,6 +100,10 @@ export class StdioMcpServer {
   /** What it wrote since its last answer that answered nothing (UNASKED_MAX). */
   private unasked = 0;
   private unaskedBytes = 0;
+  /** How many requests of its own came since its last answer (ASKED_MAX). */
+  private asked = 0;
+  /** What it was sent that it hasn't read (UNREAD_BYTES). */
+  private unread = 0;
   /** When it last had nothing in flight (ms), or null while it has. */
   private quietSince: number | null;
   /** Told when the server says its tools changed (it is held to its pins again: the node's mcp-packages.ts). */
@@ -128,7 +142,16 @@ export class StdioMcpServer {
 
   private send(message: JSONRPCMessage): void {
     if (this.broken) throw this.broken;
-    this.server.write(`${JSON.stringify(message)}\n`);
+    const line = `${JSON.stringify(message)}\n`;
+    if (this.unread + line.length > UNREAD_BYTES) this.end(new StdioBroken(`it reads nothing of what it is sent (${Math.round(this.unread / 1024)} KB of it)`));
+    if (this.broken) throw this.broken;
+    const held = this.server.write(line);
+    if (!(held instanceof Promise)) return;
+    this.unread += line.length;
+    held.then(
+      () => void (this.unread -= line.length),
+      () => this.end(new StdioBroken("it closed its input")),
+    );
   }
 
   private async read(): Promise<void> {
@@ -194,13 +217,18 @@ export class StdioMcpServer {
       return;
     }
     const said = parsed as JSONRPCMessage;
+    if ("id" in said && typeof said.id === "string" && said.id.length > ID_MAX) {
+      this.end(new StdioBroken(`it wrote a message by an id of over ${ID_MAX} characters`));
+      return;
+    }
     const answers = (isJSONRPCResultResponse(said) || isJSONRPCErrorResponse(said)) && (this.routes.has(String(said.id)) || this.waiting.has(String(said.id)));
-    if (answers) this.unasked = this.unaskedBytes = 0;
+    if (answers) this.unasked = this.unaskedBytes = this.asked = 0;
     else if (over) return asked();
     // (What answers nothing is never read past its method and id: only an answer is redacted, and goes on.)
-    const message = answers ? await this.checked(said) : said;
+    const message = answers ? await this.checked(said, text.length) : said;
     if (isJSONRPCRequest(message)) {
       // Its own requests: a ping is answered; nothing else is (it was offered no capability that would ask one).
+      if (++this.asked > ASKED_MAX) return;
       const answer: JSONRPCMessage = message.method === "ping" ? { jsonrpc: "2.0", id: message.id, result: {} } : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "this client offers nothing to ask" } };
       try {
         this.send(answer);
@@ -242,11 +270,12 @@ export class StdioMcpServer {
   }
 
   /** An answer, every string of it redacted, as much as is checked of one; past it, a call's is cut and any other is an error. */
-  private async checked(said: JSONRPCMessage): Promise<JSONRPCMessage> {
+  private async checked(said: JSONRPCMessage, size: number): Promise<JSONRPCMessage> {
     const id = (said as { id: string | number }).id;
     const route = this.routes.get(String(id));
     const call = route?.method === "tools/call";
     const error = isJSONRPCErrorResponse(said);
+    if (route && (route.job.size += size) > JOB_BYTES && !call) return { jsonrpc: "2.0", id, error: { code: -32001, message: `its answers came to over ${JOB_BYTES / 1024 / 1024} MB, too long to read` } } as JSONRPCMessage;
     const left = error ? ERROR_TEXT : call || !route ? CALL_TEXT : Math.min(ANSWER_TEXT, JOB_TEXT - route.job.checked);
     try {
       const { id: _, jsonrpc: __, ...rest } = said as { id: unknown; jsonrpc: unknown } & Record<string, unknown>;
@@ -272,7 +301,7 @@ export class StdioMcpServer {
   /** Its initialize, once, before any job: the client declares no capability. */
   async open(timeoutMs = 60_000): Promise<void> {
     if (this.initialized) return;
-    const id = `init-${this.next++}`;
+    const id = `init-${randomId(16)}`;
     const answer = await new Promise<JSONRPCMessage>((resolve) => {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
@@ -306,7 +335,7 @@ export class StdioMcpServer {
    */
   transport(seen?: (result: unknown) => void): Transport {
     if (!this.initialized) throw new StdioBroken("it isn't open yet");
-    const job: Job = { pending: new Map(), checked: 0, ...(seen ? { seen } : {}) };
+    const job: Job = { pending: new Map(), checked: 0, size: 0, ...(seen ? { seen } : {}) };
     const server = this;
     const transport: Transport = {
       async start() {
@@ -320,7 +349,8 @@ export class StdioMcpServer {
             queueMicrotask(() => job.onmessage?.({ jsonrpc: "2.0", id: message.id, result } as JSONRPCMessage));
             return;
           }
-          const key = `j${server.next++}`;
+          // (No number in turn: an answer to it is from what read it.)
+          const key = `j${randomId(16)}`;
           server.routes.set(key, { job, id: message.id, method: message.method });
           job.pending.set(key, message.id);
           server.quietSince = null;
