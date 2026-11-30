@@ -1,5 +1,6 @@
 import {
   ABOUT_YOU_TAG,
+  ARCHIVE_KINDS,
   DESKTOP_FRAMES_TYPE,
   handoffHarness,
   handoffOnPlans,
@@ -1318,7 +1319,9 @@ export function createApp(ctx: AppContext) {
    * Archived chats are yours, like the chats themselves: shown to you and to the primary
    * answering you, never to an outside agent or another node.
    */
-  const archiveHidden = (p: Principal): string[] => (isOwner(p) || (p.kind === "arm" && p.label === PRIMARY_ARM) ? [] : ["chat"]);
+  // (From a connected app, all but your ideas and the teachings: what else is there is kept work, or made of it or of your
+  // chats (a model file in it, a lesson drawn from it), and what it may read of those is its own tasks' alone: notItsWork.)
+  const archiveHidden = (p: Principal): string[] => (isOwner(p) || (p.kind === "arm" && p.label === PRIMARY_ARM) ? [] : isApp(p) ? ARCHIVE_KINDS.filter((kind) => kind !== "idea" && kind !== "teaching") : ["chat"]);
   /** What the archive's own context leaves out: its skills too (it is given those through their own fence, by where each stands now). */
   // (And never an eval's record or what an eval kept: a later eval must not be handed an earlier one's answers. evals.ts)
   const contextHidden = (p: Principal): string[] => [...archiveHidden(p), "skill", EVAL_ARCHIVE_KIND];
@@ -1745,6 +1748,14 @@ export function createApp(ctx: AppContext) {
   /** Your mail, Drive, Home Assistant and books (the private connectors) are never a connected app's to use. */
   const notAnAppsPrivate = (p: Principal, connector: string): void => {
     if (isApp(p) && ctx.connectors.isPrivate(connector)) throw new HttpError(403, APP_NOT_PRIVATE);
+  };
+  /**
+   * Whether kept work isn't a connected app's to read: it reads its own tasks', and what followed from them, and what its
+   * own sandboxes kept. (Anyone else's reading is held elsewhere.)
+   */
+  const notItsWork = (p: Principal, artifact: { id: string; run?: string | null }): boolean => {
+    const grant = p.kind === "arm" ? grantOfArm(p.label) : null;
+    return grant !== null && artifact.run !== armRun(p.label!) && ctx.team?.store.taskOfWork(artifact.id)?.app?.id !== grant;
   };
   /** A task an app asked for, as it reads it back: never its trail or its output, which are yours. */
   const askedView = (task: AskedTask): AppAskedView => ({ id: task.id, agent: task.assignee, title: task.title, status: task.status, budgetUsd: task.budgetUsd ?? 0, askedAt: task.createdAt });
@@ -4206,7 +4217,10 @@ export function createApp(ctx: AppContext) {
     remember: (input, p) => {
       guardAgainstSecrets(input.text, ...(input.tags ?? []));
       // Only you write "owner" memories. Agents write "agent" ones; anything from outside is "untrusted".
-      const trust = input.untrusted ? "untrusted" : p.kind === "arm" ? "agent" : "owner";
+      // (A connected app's are "untrusted" whatever it says of them, and never a fact about you: those are your agent's to
+      // propose, and Needs you shows them as its. The review's M5.)
+      if (isApp(p) && input.tags?.includes(ABOUT_YOU_TAG)) throw new HttpError(403, "a fact about the user is proposed by their own agent, never by a connected app");
+      const trust = input.untrusted || isApp(p) ? "untrusted" : p.kind === "arm" ? "agent" : "owner";
       const event = ctx.store.remember(ctx.identity, input.text, {
         tags: input.tags,
         prov: {
@@ -5185,7 +5199,7 @@ export function createApp(ctx: AppContext) {
     artifacts: (_input, p) => {
       if (p.scopes.includes("fleet:admin")) return { artifacts: ctx.artifacts.list() };
       const loops = privateLoops(ctx.store);
-      return { artifacts: ctx.artifacts.list().filter((artifact) => !runOfLoops(artifact.run, loops)) };
+      return { artifacts: ctx.artifacts.list().filter((artifact) => !runOfLoops(artifact.run, loops) && !notItsWork(p, artifact)) };
     },
     saveArtifact: (input, p) => {
       const { on, run: relayed, ...rest } = input;
@@ -5214,6 +5228,7 @@ export function createApp(ctx: AppContext) {
       const artifact = ctx.artifacts.get(input.id);
       // (A node relaying your device's ask was asked as you, and checked it there.)
       if (artifact && p.kind !== "node" && !p.scopes.includes("fleet:admin") && runOfLoops(artifact.run, privateLoops(ctx.store))) throw new HttpError(404, "no such artifact");
+      if (isApp(p) && (!artifact || notItsWork(p, artifact))) throw new HttpError(404, "no such artifact");
       // Any device can fetch any artifact: the files stay where they were kept, so ask that node,
       // signed as this one (it checks the same scope). A forwarded request is never sent on.
       if (artifact && !artifact.here && p.kind !== "node") {

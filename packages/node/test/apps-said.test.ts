@@ -64,8 +64,8 @@ test("a ledger line says how a call ended by its status alone: no word of an err
 test("at $0, nothing it writes is indexed by a paid embedder: refused, saying how to raise its limit; a local one, or a limit of its own, lets it", () => {
   const w = world();
   const none = { ...w.grant, dailyUsd: 0 };
-  for (const tool of ["remember", "note_idea", "sandbox_save", "skill_write"]) expect(w.apps.spendRefusal(none, tool)).toContain("invincible apps limit ag_AAAAAAAAAAAAAAAAAAAAAA");
-  for (const tool of ["ledger", "recall", "archive_search", "connector_call", "sandbox_run", "loop_draft"]) expect([tool, w.apps.spendRefusal(none, tool)]).toEqual([tool, null]);
+  for (const tool of ["remember", "note_idea", "sandbox_save"]) expect(w.apps.spendRefusal(none, tool)).toContain("invincible apps limit ag_AAAAAAAAAAAAAAAAAAAAAA");
+  for (const tool of ["ledger", "recall", "archive_search", "connector_call", "sandbox_run"]) expect([tool, w.apps.spendRefusal(none, tool)]).toEqual([tool, null]);
   expect(w.apps.spendRefusal(w.grant, "remember")).toBeNull();
   w.paid.value = false;
   expect(w.apps.spendRefusal(none, "remember")).toBeNull();

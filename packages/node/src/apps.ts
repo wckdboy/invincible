@@ -66,21 +66,24 @@ export class AppError extends Error {
   }
 }
 
-/** Tools an app is never offered: `decide` spends model money outside any budget (the lead's word, 30 November 2026). */
-export const APP_HELD_BACK: ReadonlySet<string> = new Set(["decide"]);
+/**
+ * Tools an app is never offered: `decide` spends model money outside any budget (the lead's word, 30 November 2026); and
+ * what puts an ask before you that is kept by a name, or beside your agent's own (the review's M3): a key asked for again
+ * replaces yours, a loop drafted again your agent's, a connector asked for again its ask, and a skill waits among its own.
+ */
+export const APP_HELD_BACK: ReadonlySet<string> = new Set(["decide", "request_secret", "loop_draft", "connector_request", "skill_write"]);
 /**
  * The primary's tools an app may be offered, each within its grant's scopes: a list, so a tool added later reaches no
  * outside app until it is put here (a test holds every tool to this list or the one above).
  */
 export const APP_OFFERED: ReadonlySet<string> = new Set([
   ...["recall", "fleet", "compute", "place", "ledger", "connectors", "artifacts", "artifact_read", "loops", "notices", "archive_search", "archive_read", "skills", "skill_read"],
-  "loop_draft",
-  ...["remember", "request_secret", "note_idea", "skill_write"],
-  ...["web_search", "connector_request", "connector_tool", "connector_call"],
+  ...["remember", "note_idea"],
+  ...["web_search", "connector_tool", "connector_call"],
   ...["sandbox_run", "sandbox_create", "sandbox_exec", "sandbox_destroy", "sandbox_save"],
 ]);
 /** What it writes there is indexed by the archive, later, by the embedder: where that is a paid model, writing spends. */
-const INDEXED = new Set(["remember", "note_idea", "sandbox_save", "skill_write"]);
+const INDEXED = new Set(["remember", "note_idea", "sandbox_save"]);
 /** With the ledger alone (`reads: "ledger"`), the only reads of the mind it is offered: the ledger, and what needs you. */
 const LEDGER_READS = new Set(["ledger", "notices", "needs_you"]);
 

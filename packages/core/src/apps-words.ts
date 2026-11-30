@@ -18,8 +18,8 @@ export const APP_APPROVAL_SCOPES: readonly AppScopeName[] = ["mind:write", "conn
 export const APP_SCOPE_WORDS: Record<AppScopeName, string> = {
   "mind:read":
     "Read your agent's memory and its ledger, anything private already noted there included (a mail's first lines can reach the ledger). What it reads goes to the company behind {app}.",
-  chat: "Draft loops for you to add, and ask the agents you name for tasks, which wait for your approval.",
-  "mind:write": "Write into your agent's shared memory, which every agent of yours reads, and ask you for keys.",
+  chat: "Ask the agents you name for tasks, each of which waits for your approval.",
+  "mind:write": "Write into your agent's shared memory and archive, which every agent of yours reads, marked as not to be trusted.",
   connect: "Use your connected services (not mail, Drive, Home Assistant or books): what only reads runs at once; everything else it would do there, creating and changing included, waits for your approval each time, whatever you allow your own agents or a standing order allows any.",
   sandbox: "Run code on your machines, in sandboxes with no network and no models.",
 };

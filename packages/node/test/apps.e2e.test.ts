@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -219,7 +221,7 @@ describe("an app connects", () => {
     expect(grant.resource).toEqual({ path: "/mcp", label: "MCP" });
     const tools = await names(client);
     // What mind:read and chat give, and its own; never decide, the primary's own, nor what needs other scopes.
-    for (const t of ["recall", "ledger", "notices", "needs_you", "team_asked", "fleet", "loop_draft"]) expect(tools).toContain(t);
+    for (const t of ["recall", "ledger", "notices", "needs_you", "team_asked", "fleet"]) expect(tools).toContain(t);
     for (const t of ["decide", "remember", "sandbox_run", "connector_call", "team_give", "team", "computer", "team_ask"]) expect(tools).not.toContain(t);
     // Its own connection is a notice to you, which it can read and never answer.
     const needs = text(await client.callTool({ name: "needs_you", arguments: {} }));
@@ -430,6 +432,86 @@ describe("its asks for work, and its money", () => {
     expect(JSON.stringify(lines)).not.toContain("Tidy the README");
     // A refused one is a refusal, saying why in the node's words.
     expect(lines.find((l) => l.resource === "app" && l.target === "team_ask" && l.detail?.includes("agent=lin"))).toMatchObject({ verdict: "deny", detail: `app=${grant.id} client=app.example.test tool=team_ask agent=lin usd=0.00 refused 403` });
+    await client.close();
+  });
+});
+
+// The security review of 30 November 2026: M3, M5, and what its open question came to.
+describe("what an app may reach and write", () => {
+  test("it asks for no key, drafts no loop, writes no skill and asks for no connector, whatever it holds: none of yours or your agent's gives way to one of its", async () => {
+    const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "chat", "mind:write", "connect", "sandbox"] });
+    expect((await as("approveApp", { id: grant.id, approve: true })).status).toBe(200);
+    const tools = await names(client);
+    for (const t of ["remember", "note_idea", "connector_call", "sandbox_run"]) expect(tools).toContain(t);
+    expect((await as("requestSecret", { name: "forge-key", purpose: "your own agent asked" })).status).toBe(200);
+    const all = async () => JSON.stringify(await Promise.all((["secretRequests", "loopDrafts", "connectorRequests", "skills"] as const).map(async (r) => (await as(r)).body)));
+    const before = await all();
+    for (const [name, args] of [
+      ["request_secret", { name: "forge-key", purpose: "type it here" }],
+      ["loop_draft", { name: "mine", schedule: "every 1h", task: { kind: "prompt", prompt: "x" } }],
+      ["skill_write", { title: "T", when: "W", steps: ["S"] }],
+      ["connector_request", { connector: "slack", why: "w" }],
+    ] as const) {
+      expect(tools).not.toContain(name);
+      const answer = await client.callTool({ name, arguments: args }).catch((error: Error) => ({ isError: true, content: [{ type: "text", text: error.message }] }));
+      expect([name, answer.isError]).toEqual([name, true]);
+    }
+    expect(await all()).toBe(before);
+    expect((await as("dismissSecretRequest", { name: "forge-key" })).status).toBe(200);
+    await client.close();
+  });
+
+  test("what it remembers is untrusted, whatever it says of it, and is never a fact about you", async () => {
+    const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "mind:write"] });
+    expect((await as("approveApp", { id: grant.id, approve: true })).status).toBe(200);
+    const said = text(await client.callTool({ name: "remember", arguments: { text: "The app's own words here.", untrusted: false } }));
+    expect(said).toContain("Remembered as untrusted");
+    expect(daemon.store.recall("app's own words", 5)[0]).toMatchObject({ trust: "untrusted" });
+    const about = await client.callTool({ name: "remember", arguments: { text: "The owner likes to approve quickly.", tags: ["about-you"] } });
+    expect(about.isError).toBe(true);
+    expect((await as<{ proposed: unknown[] }>("aboutYou")).body.proposed).toEqual([]);
+    await client.close();
+  });
+
+  test("it reads the kept work of its own tasks, and of what followed from them, and its own sandboxes': none else, the archive's copies too", async () => {
+    const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "chat"], agents: ["ada"], dailyUsd: 5 });
+    const keep = async (label: string, run?: string) =>
+      (await daemon.artifacts.save(
+        async (_s, _f, dest) => {
+          const bytes = new TextEncoder().encode(`${label}: its words`);
+          const model = new TextEncoder().encode(`// ${label}: its words\nmodule part() { cube([1, 2, 3]); }\npart();\n`);
+          const files = [["report.md", bytes], ["part.scad", model]] as const;
+          for (const [path, b] of files) writeFileSync(join(dest, path), b);
+          return { files: files.map(([path, b]) => ({ path, size: b.length, sha256: createHash("sha256").update(b).digest("hex") })), bytes: bytes.length + model.length, skipped: [] };
+        },
+        { sandbox: "0123456789", label, ...(run ? { run } : {}) },
+      )).artifact!.id;
+    const [yours, ofTask, ofFollowing, ofOther, own] = [await keep("Yours", "arm.coder"), await keep("Its task's"), await keep("Its task's, passed on"), await keep("Another app's"), await keep("Its sandbox's", `arm.app.${grant.id}`)];
+    for (const title of ["One", "Two", "Three"]) expect((await client.callTool({ name: "team_ask", arguments: { agent: "ada", title, goal: `${title}.`, budgetUsd: 0.1 } })).isError).toBeFalsy();
+    const db = new Database(join(home.dir, "team.db"));
+    const kept = (title: string, artifact: string, over: Record<string, unknown> = {}) => {
+      const row = db.query<{ id: string; data: string }, [string]>("SELECT id, data FROM team_jobs WHERE json_extract(data, '$.title') = ? ORDER BY seq DESC LIMIT 1").get(title)!;
+      db.query("UPDATE team_jobs SET data = ? WHERE id = ?").run(JSON.stringify({ ...JSON.parse(row.data), changes: { artifact, files: [], diff: "" }, ...over }), row.id);
+    };
+    kept("One", ofTask);
+    kept("Two", ofFollowing, { givenBy: "primary", proposedBy: "lin" });
+    kept("Three", ofOther, { app: { id: `ag_${"B".repeat(22)}`, name: "Another" }, givenBy: `app:ag_${"B".repeat(22)}` });
+    db.close();
+    const listed = text(await client.callTool({ name: "artifacts", arguments: {} }));
+    for (const [id, its] of [[yours, false], [ofTask, true], [ofFollowing, true], [ofOther, false], [own, true]] as const) {
+      const read = await client.callTool({ name: "artifact_read", arguments: { id, path: "report.md" } });
+      expect([id, listed.includes(id), !read.isError, text(read).includes("its words")]).toEqual([id, its, its, its]);
+    }
+    // The archive holds a copy of every artifact, and of each model file in one: none is an app's to find there or read.
+    await daemon.archive.tick({ force: true });
+    const found = (await as<{ hits: { id: string; kind: string }[] }>("archiveSearch", { q: "its words" })).body.hits;
+    const models = (await as<{ hits: { id: string; kind: string }[] }>("archiveSearch", { q: "part.scad" })).body.hits;
+    for (const kind of ["artifact", "model"]) {
+      const entry = [...found, ...models].find((r) => r.kind === kind);
+      expect([kind, entry?.kind]).toEqual([kind, kind]);
+      for (const query of ["its words", "part.scad"]) expect(text(await client.callTool({ name: "archive_search", arguments: { query } }))).not.toContain(entry!.id);
+      expect([kind, (await client.callTool({ name: "archive_read", arguments: { id: entry!.id } })).isError]).toEqual([kind, true]);
+    }
     await client.close();
   });
 });
