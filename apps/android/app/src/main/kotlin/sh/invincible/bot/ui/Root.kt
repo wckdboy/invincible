@@ -174,7 +174,7 @@ fun Root(app: AppModel) {
                     open = { address -> nav.open(if (address == "chat") Nav.ROOT else address) },
                     settings = { settingsSheet = "" },
                     current = if (nav.top == Nav.ROOT) "chat" else nav.top,
-                    modifier = Modifier.width(Space.sidebar).fillMaxHeight(),
+                    modifier = Modifier.width(sidebarWidth(width, LocalDensity.current.fontScale)).fillMaxHeight(),
                 )
                 VerticalDivider(thickness = Dp.Hairline, color = brand.line)
             }

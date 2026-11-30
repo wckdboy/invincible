@@ -549,9 +549,10 @@ internal fun AnswerPill(label: String, onClick: () -> Unit, enabled: Boolean = t
         onClick = onClick,
         enabled = enabled,
         colors = pillColors(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         modifier = Modifier.heightIn(min = 40.dp),
-    ) { Text(label, style = Type.word.copy(fontSize = 15.sp), maxLines = 1) }
+        // (Two lines where it is narrow and the text is large, never its first word alone: a tablet's sidebar.)
+    ) { Text(label, style = Type.word.copy(fontSize = 15.sp), maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
 }
 
 /** What leads an item: its agent's mark (still), or an icon for what is no task's. */

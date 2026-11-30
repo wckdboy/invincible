@@ -113,6 +113,10 @@ object Space {
     val reading = 760.dp
 }
 
+/** How wide the list is beside a page: wider for larger text, which left a name in it four letters, but two fifths of the window
+ * at most, so a page has its room. */
+internal fun sidebarWidth(window: Dp, fontScale: Float): Dp = maxOf(Space.sidebar, minOf(Space.sidebar * fontScale.coerceIn(1f, 1.4f), window * 0.4f))
+
 /** No wider than words are read well, in the middle of what is wider (a tablet's pane): as wide as a phone. Of a list, each of
  * its items, so it scrolls from anywhere in the pane. */
 internal fun Modifier.reading(most: Dp = Space.reading): Modifier = fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = most).fillMaxWidth()
