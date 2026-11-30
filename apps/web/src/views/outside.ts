@@ -1,6 +1,6 @@
 import { A2A_LIMITS, type OutsideAgentView, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
 import { type Ctx, errorMessage } from "../context.ts";
-import { outsideAskWords, outsideCalled, outsideLine, outsideUnsendable, signatureWords } from "../lib/outside.ts";
+import { outsideAskWords, outsideCalled, outsideEcho, outsideGivenBy, outsideLine, outsideUnsendable, signatureWords } from "../lib/outside.ts";
 import { relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, field, list, listRow, section, switchControl } from "../ui/controls.ts";
 import { confirmAction, openSheet } from "../ui/dialog.ts";
@@ -254,7 +254,7 @@ export function openOutsideTask(ctx: Ctx, id: string): void {
       body,
       h("header", { class: "outside-head" }, outsideFace(40), h("div", { class: "outside-head-text" }, h("h3", {}, task.title), h("p", { class: "meta" }, `${task.agentName} · `, h("span", { class: "tech" }, task.host), ` · ${outsideStateWords(task.state)}`))),
       outsideAskBody(ctx, task),
-      h("div", { class: "stack tight" }, h("p", { class: "eyebrow" }, `Sent, exactly (given by ${task.givenBy === "primary" ? "your agent" : "you"})`), quoted(task.goal)),
+      h("div", { class: "stack tight" }, h("p", { class: "eyebrow" }, `Sent, exactly (${outsideGivenBy(task)})`), quoted(task.goal)),
       task.said && task.state !== "input-required" ? h("div", { class: "stack tight" }, h("p", { class: "eyebrow" }, "It said (its words)"), quoted(task.said)) : null,
       ...task.artifacts.map((artifact) =>
         h(
@@ -316,8 +316,9 @@ export function outsideAskBody(ctx: Ctx, task: OutsideTaskView): HTMLElement | n
         h(
           "div",
           { class: "outside-actions" },
-          button("Send it", { variant: "primary", icon: "check", onClick: (event) => void post(ctx, "/api/a2a/decide", { task: task.id, approve: true }, event.currentTarget as HTMLButtonElement, "It wasn't sent") }),
-          button(`Always for ${task.agentName}`, { onClick: (event) => void post(ctx, "/api/a2a/decide", { task: task.id, approve: true, always: true }, event.currentTarget as HTMLButtonElement, "It wasn't sent") }),
+          button("Send it", { variant: "primary", icon: "check", onClick: (event) => void post(ctx, "/api/a2a/decide", { task: task.id, approve: true, ...outsideEcho(task) }, event.currentTarget as HTMLButtonElement, "It wasn't sent") }),
+          // (An app's are asked each time: there is no always of them.)
+          task.app ? null : button(`Always for ${task.agentName}`, { onClick: (event) => void post(ctx, "/api/a2a/decide", { task: task.id, approve: true, always: true }, event.currentTarget as HTMLButtonElement, "It wasn't sent") }),
           button("Don't send it", { variant: "ghost", icon: "x", onClick: (event) => void post(ctx, "/api/a2a/decide", { task: task.id, approve: false }, event.currentTarget as HTMLButtonElement, "Couldn't decline it") }),
         ),
       );

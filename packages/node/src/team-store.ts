@@ -406,6 +406,10 @@ export class TeamStore {
   appsOpen(): TeamTask[] {
     return this.db.query<JobRow, []>("SELECT * FROM team_jobs WHERE kind='task' AND status='proposed' AND json_extract(data, '$.app') IS NOT NULL ORDER BY seq").all().map((row) => this.taskOf(row));
   }
+  /** Every task a connected app asked for, and what followed from one, whatever became of it, the latest first. */
+  appsTasks(): TeamTask[] {
+    return this.db.query<JobRow, []>("SELECT * FROM team_jobs WHERE kind='task' AND json_extract(data, '$.app') IS NOT NULL ORDER BY seq DESC").all().map((row) => this.taskOf(row));
+  }
   /** The tasks you stopped, paused or declined since `since` (YOURS_STOPPED), newest first: what its own giving keeps off (TeamService.giveOwn). */
   yoursEnded(since: number): TeamTask[] {
     return this.db

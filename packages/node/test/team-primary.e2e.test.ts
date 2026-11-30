@@ -749,10 +749,11 @@ test("it sends an outside agent none of the words a connected app, or another no
     expect((await api<{ tasks: unknown[] }>("outsideTasks")).tasks).toEqual([]);
     expect((await give({ goal: "Three days in Lisbon" })).ok).toBe(true);
     expect(world.taken.map((one) => JSON.stringify(one.body)).filter((body) => /tram|ferry/i.test(body))).toEqual([]);
-    // You give them yourself; and approved by you, the app's are words like any.
+    // You give them yourself; and approved by you, the app's are refused still where its access has ended (that they ask you
+    // where it hasn't: apps.e2e.test.ts).
     expect((await api<{ task: { goal: string } }>("giveOutside", { agent: agent.id, goal: handed.goal })).task.goal).toBe(handed.goal);
     team.markAppApproved(asked.id);
-    expect((await give({ goal: asked.goal })).ok).toBe(true);
+    expect(await give({ goal: asked.goal })).toEqual({ ok: false, told: expect.stringContaining(`“Example App”, the app that asked for that work (“Trams”, ${asked.id}), no longer has access: giving it is yours.`) });
   } finally {
     team.close();
     world.stop();

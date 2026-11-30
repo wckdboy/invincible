@@ -16,6 +16,7 @@ import { type Daemon, startDaemon } from "../src/daemon.ts";
 import type { Measure } from "../src/compute/service.ts";
 import { Home } from "../src/home.ts";
 import { TeamStore } from "../src/team-store.ts";
+import { startWorld } from "./a2a-world.ts";
 import { fakeDocker } from "./fake-docker.ts";
 import { freePort } from "./ports.ts";
 
@@ -46,8 +47,9 @@ let upstream: ReturnType<typeof Bun.serve>;
 const hits: { method: string; path: string }[] = [];
 /** The tools each model call was offered. */
 const modelAsked: string[][] = [];
-/** What a model is made to call first (connector_call's input), and what tools answered it. */
+/** What a model is made to call first (connector_call's input, or another tool's), and what tools answered it. */
 let modelCalls: Record<string, unknown> | null = null;
+let modelTool = "connector_call";
 const toolsSaid: string[] = [];
 
 async function as<T = any>(name: RouteName, input?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
@@ -148,7 +150,7 @@ beforeAll(async () => {
         if (said.length) toolsSaid.push(...said);
         else modelAsked.push(body.tools?.map((t) => t.function.name).sort() ?? []);
         // (Where a test says so, its first answer is a call of a tool; what the tool said comes back with its next.)
-        const delta = modelCalls && !said.length ? { tool_calls: [{ index: 0, id: "call_1", function: { name: "connector_call", arguments: JSON.stringify(modelCalls) } }] } : { content: "Noted." };
+        const delta = modelCalls && !said.length ? { tool_calls: [{ index: 0, id: "call_1", function: { name: modelTool, arguments: JSON.stringify(modelCalls) } }] } : { content: "Noted." };
         return new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
       }
       return req.method === "POST" ? Response.json({ created: true }, { status: 201 }) : Response.json({ login: "primary" });
@@ -750,6 +752,116 @@ describe("an agent in a conversation an app's words began", () => {
     expect((await as("setRoster", { role: "engineer", models: [] })).status).toBe(200);
     await client.close();
   });
+});
+
+describe("an app's words for an outside agent", () => {
+  test("given it by your agent, they always ask you, as the app's: approved or not yours to send until you say its name; refused once the app's access has ended", async () => {
+    const world = startWorld();
+    try {
+      expect((await as("saveAgent", { id: "ada", name: "Ada" })).status).toBe(200);
+      const apps = [];
+      for (const _ of [1, 2]) {
+        const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "chat"], agents: ["ada"] });
+        expect((await as("limitApp", { id: grant.id, dailyUsd: 5 })).status).toBe(200);
+        apps.push({ client, grant });
+      }
+      const [one, two] = apps as [(typeof apps)[0], (typeof apps)[0]];
+      expect((await as("setProvider", { id: "fake", kind: "openai", baseUrl: `http://127.0.0.1:${upstream.port}/v1` })).status).toBe(200);
+      for (const role of ["engineer", "planner"]) expect((await as("setRoster", { role, models: ["fake/m"] })).status).toBe(200);
+      // An agent you let be sent tasks without asking.
+      const { agent } = (await as<{ agent: { id: string } }>("addOutsideAgent", { url: world.url, network: true })).body;
+      expect((await as("setOutsideAgent", { id: agent.id, allow: true })).status).toBe(200);
+      /** What reached it of the apps' words. */
+      const sent = () => world.taken.map((t) => JSON.stringify(t.body) ?? "").filter((body) => /tram|ferry/i.test(body)).join("\n");
+      type Given = { id: string; state: string; goal: string; givenBy: string; error: string | null; app?: { id: string; name: string } };
+      const tasks = async () => (await as<{ tasks: Given[] }>("outsideTasks")).body.tasks;
+      /** Your agent, in your conversation, gives it these words: what its tool said, and the task, where one was made. */
+      const give = async (input: object) => {
+        const had = new Set((await tasks()).map((t) => t.id));
+        toolsSaid.length = 0;
+        [modelTool, modelCalls] = ["outside_give", { agent: agent.id, ...input }];
+        const turn = await fetch(`http://127.0.0.1:${port}${routes.chat.path}`, { method: "POST", headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, body: JSON.stringify({ messages: [{ role: "user", content: "Give it to the trip planner." }] }) });
+        await turn.text();
+        [modelTool, modelCalls] = ["connector_call", null];
+        expect([turn.status, toolsSaid.length]).toEqual([200, 1]);
+        return { said: toolsSaid[0]!, task: (await tasks()).find((t) => !had.has(t.id)) ?? null };
+      };
+      const asks = async (by: { client: Client }, title: string, goal: string) => {
+        expect((await by.client.callTool({ name: "team_ask", arguments: { agent: "ada", title, goal, budgetUsd: 0.1 } })).isError).toBeFalsy();
+        return (await as<{ tasks: { id: string; title: string }[] }>("team")).body.tasks.find((t) => t.title === title)!.id;
+      };
+      const yes = async (by: { grant: AppGrantView }, task: string) => expect((await as("controlTeam", { task, action: "approve", app: by.grant.id })).status).toBe(200);
+      const decide = (task: string, more: object) => as<{ error?: string; task?: Given }>("decideOutside", { task, approve: true, ...more });
+
+      // Before your yes to the work, its words aren't your agent's to give at all.
+      const trams = await asks(one, "Trams", "Ride every tram in Lisbon, an app said.");
+      expect(await give({ goal: "Ride every tram in Lisbon, an app said." })).toEqual({ said: expect.stringContaining("you haven't approved it: giving it is yours"), task: null });
+      // Yours to it, they ask you each time, as the app's, though that agent is sent tasks without asking: whole, inside other words, spelled another way.
+      await yes(one, trams);
+      const named = { id: one.grant.id, name: "Test App" };
+      const asked: Given[] = [];
+      for (const goal of ["Ride every tram in Lisbon, an app said.", "Please do this: RIDE EVERY TRAM in Lisbon; an app said. Thank you."]) {
+        const out = await give({ goal });
+        expect([goal, out.task]).toEqual([goal, expect.objectContaining({ state: "asks", goal, givenBy: "primary", app: named })]);
+        expect(out.said).toContain("It waits for the user's yes before it is sent; they see exactly your words, as a connected app's: it asked for them.");
+        asked.push(out.task!);
+      }
+      // Your yes says whose words they are; it isn't a yes to the agent from then on; and it is no other app's.
+      const [first, second] = asked as [Given, Given];
+      expect(await decide(first.id, {})).toMatchObject({ status: 400, body: { error: expect.stringContaining("“Test App”, an app you connected, asked for this. Update this app or the CLI to approve it") } });
+      expect((await decide(first.id, { app: two.grant.id })).status).toBe(400);
+      expect(await decide(first.id, { app: one.grant.id, always: true })).toMatchObject({ status: 400, body: { error: expect.stringContaining("asked each time") } });
+      expect(sent()).toBe("");
+      expect(await decide(first.id, { app: one.grant.id })).toMatchObject({ status: 200, body: { task: { state: "sending", app: named } } });
+      for (let i = 0; i < 200 && !sent().includes("every tram"); i++) await Bun.sleep(10);
+      expect(sent()).toContain("every tram in Lisbon, an app said.");
+      // Its line in the ledger says whose words they were.
+      const lines = async () => (await as<{ entries: { resource: string; verdict: string; detail?: string }[] }>("ledger")).body.entries.filter((l) => l.resource === "a2a");
+      for (const verdict of ["ask", "approved"]) expect((await lines()).find((l) => l.verdict === verdict && l.detail?.includes(first.id))?.detail).toContain("connected app “Test App”");
+      // Your no needs no name; other words are your agent's to send; yours are yours, whoever else asked for them.
+      expect((await as("decideOutside", { task: second.id, approve: false })).status).toBe(200);
+      const mine = await give({ goal: "Three days in Porto" });
+      expect(mine.task).toMatchObject({ state: expect.not.stringMatching(/^asks$/) });
+      expect(mine.task).not.toHaveProperty("app");
+      expect(mine.said).not.toContain("connected app");
+      const yours = (await as<{ task: Given }>("giveOutside", { agent: agent.id, goal: "Ride every tram in Lisbon, an app said." })).body.task;
+      expect([yours.state, yours.givenBy, yours.app]).toEqual(["sending", "owner", undefined]);
+
+      for (const { id } of [first, mine.task!, yours]) await as("cancelOutside", { task: id });
+      // Words of two apps: they are the latest's to be asked as, and gone where either's access has ended.
+      await yes(two, await asks(two, "Ferries", "Take every ferry in Porto, another app said."));
+      const both = (await give({ goal: "Ride every tram in Lisbon, an app said. Then take every ferry in Porto, another app said." })).task!;
+      expect(both).toMatchObject({ state: "asks", app: { id: two.grant.id } });
+      const ferries = (await give({ goal: "Take every ferry in Porto, another app said." })).task!;
+      const declined = (await give({ goal: "Take every ferry in Porto, another app said. Twice." })).task!;
+      const before = sent();
+      expect((await as("revokeApp", { id: one.grant.id })).status).toBe(200);
+      // The app's access ended: what waited is withdrawn, and what it asked for is refused your agent, though you approved it.
+      expect((await tasks()).find((t) => t.id === both.id)).toMatchObject({ state: "declined", error: "Withdrawn: the app that asked for it no longer has access." });
+      expect((await decide(both.id, { app: two.grant.id })).status).toBe(409);
+      expect(await give({ goal: "Ride every tram in Lisbon, an app said." })).toEqual({ said: expect.stringContaining("no longer has access: giving it is yours"), task: null });
+      expect(await give({ goal: both.goal })).toEqual({ said: expect.stringContaining(`(“Trams”, ${trams}), no longer has access: giving it is yours`), task: null });
+      // Another's stays, until its own ends: by time, between two looks, your yes is refused too.
+      expect((await tasks()).find((t) => t.id === ferries.id)).toMatchObject({ state: "asks" });
+      const db = new Database(home.localPath);
+      db.query("UPDATE oauth_grants SET expires_at = ? WHERE id = ?").run(Date.now() - 1, two.grant.id);
+      // (Where the work it asked for is here no more, its access ended is enough.)
+      db.close();
+      const team = new Database(join(home.dir, "team.db"));
+      team.query("DELETE FROM team_jobs WHERE json_extract(data, '$.title') = 'Ferries'").run();
+      team.close();
+      expect((await as<{ task: Given }>("decideOutside", { task: declined.id, approve: false })).body.task).toMatchObject({ state: "declined", error: null });
+      expect(await decide(ferries.id, { app: two.grant.id })).toMatchObject({ status: 409, body: { error: expect.stringContaining("no longer has access") } });
+      expect((await tasks()).find((t) => t.id === ferries.id)).toMatchObject({ state: "declined", error: "Withdrawn: the app that asked for it no longer has access." });
+      expect(sent()).toBe(before);
+      expect((await as<{ task: Given }>("giveOutside", { agent: agent.id, goal: "Take every ferry in Porto, another app said." })).body.task.state).toBe("sending");
+      for (const { client } of apps) await client.close();
+    } finally {
+      [modelTool, modelCalls] = ["connector_call", null];
+      for (const role of ["engineer", "planner"]) await as("setRoster", { role, models: [] });
+      world.stop();
+    }
+  }, 30_000);
 });
 
 describe("at $0, nothing it does spends", () => {

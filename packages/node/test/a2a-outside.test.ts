@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { newNodeIdentity } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
@@ -21,13 +25,13 @@ afterEach(() => {
   for (const w of worlds.splice(0)) w.stop();
 });
 
-function node(opts: { resolve?: (host: string) => Promise<string[]> } = {}) {
+function node(opts: { resolve?: (host: string) => Promise<string[]>; path?: string } = {}) {
   const identity = newNodeIdentity();
   const store = new LedgerStore(":memory:");
   foundFleet(store, identity, { fleetName: "homelab", nodeName: "ultra" });
   const vault = new Vault(store, identity);
   const ledger: LedgerEntryInput[] = [];
-  const outside = new OutsideAgents({ path: ":memory:", vault, ledger: (entry) => void ledger.push(entry), resolve: opts.resolve ?? (async () => ["203.0.113.9"]), log: () => {} });
+  const outside = new OutsideAgents({ path: opts.path ?? ":memory:", vault, ledger: (entry) => void ledger.push(entry), resolve: opts.resolve ?? (async () => ["203.0.113.9"]), log: () => {} });
   return { outside, vault, ledger };
 }
 
@@ -155,6 +159,72 @@ describe("a task given to an outside agent", () => {
     expect(outside.decide({ task: given.id, approve: false }, "owner").state).toBe("declined");
     await outside.tick({ force: true });
     expect(posts(w)).toEqual([]);
+  });
+
+  test("a connected app's words ask you each time, whatever you allowed, and your yes names the app; withdrawn, they were never sent", async () => {
+    const w = world();
+    const { outside, ledger } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
+    const app = { id: `ag_${"A".repeat(22)}`, name: "Example App" };
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "primary", app);
+    expect(given).toMatchObject({ state: "asks", givenBy: "primary", app });
+    expect(outside.tasks()[0]).toMatchObject({ id: given.id, app });
+    expect(ledger.at(-1)).toMatchObject({ verdict: "ask", detail: `${given.id} · given by your agent, asked for by connected app “Example App”` });
+    for (const said of [undefined, `ag_${"B".repeat(22)}`]) expect(() => outside.decide({ task: given.id, approve: true, ...(said ? { app: said } : {}) }, "owner")).toThrow(/“Example App”, an app you connected, asked for this\. Update this app or the CLI/);
+    expect(() => outside.decide({ task: given.id, approve: true, always: true, app: app.id }, "owner")).toThrow(/asked each time/);
+    await outside.tick({ force: true });
+    expect([outside.task(given.id).state, posts(w)]).toEqual(["asks", []]);
+    expect(outside.decide({ task: given.id, approve: true, app: app.id }, "owner").state).toBe("sending");
+    expect(ledger.at(-1)).toMatchObject({ verdict: "approved", detail: `${given.id} · owner, asked for by connected app “Example App”` });
+    expect(await settle(outside, given.id)).toMatchObject({ state: "completed", app });
+    const sent = posts(w).length;
+    // What waits of an app's, and withdrawn: the ask ends, saying why, and no yes sends it.
+    const next = outside.give({ agent: "trip-planner", goal: "Three days in Porto" }, "primary", app);
+    outside.set({ id: "trip-planner", allow: false });
+    expect(outside.give({ agent: "trip-planner", goal: "Three days in Faro" }, "primary").state).toBe("asks");
+    expect(outside.appsWaiting()).toEqual([{ id: next.id, title: next.title, goal: next.goal, app }]);
+    outside.withdraw(next.id, "Withdrawn: so.");
+    expect(outside.task(next.id)).toMatchObject({ state: "declined", error: "Withdrawn: so." });
+    expect(ledger.at(-1)).toMatchObject({ verdict: "deny", reason: "Withdrawn: so." });
+    expect(() => outside.decide({ task: next.id, approve: true, app: app.id }, "owner")).toThrow(/doesn't wait for your yes/);
+    const withdrawn = ledger.length;
+    outside.withdraw(next.id, "Again.");
+    expect([outside.appsWaiting(), ledger.length, outside.task(next.id).error]).toEqual([[], withdrawn, "Withdrawn: so."]);
+    await settle(outside, next.id);
+    expect(posts(w).map((t) => JSON.stringify(t.body)).slice(sent).join("")).not.toContain("Porto");
+  });
+
+  test("no app's, a yes that names one is refused: it isn't what you were shown", async () => {
+    const w = world();
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "primary");
+    expect(given).not.toHaveProperty("app");
+    expect(() => outside.decide({ task: given.id, approve: true, app: `ag_${"A".repeat(22)}` }, "owner")).toThrow(/no connected app asked for that/);
+    expect(outside.task(given.id).state).toBe("asks");
+  });
+
+  test("a database made before apps asked for any: its tasks are read as they were, and an app's is kept beside them", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "invincible-a2a-"));
+    const path = join(dir, "a2a.db");
+    const w = world();
+    const app = { id: `ag_${"A".repeat(22)}`, name: "Example App" };
+    try {
+      const first = node({ path });
+      await first.outside.add({ url: w.url, network: true }, "owner");
+      const old = first.outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "primary");
+      await first.outside.stop();
+      const db = new Database(path);
+      db.exec("ALTER TABLE tasks DROP COLUMN app");
+      db.close();
+      const { outside } = node({ path });
+      expect(outside.task(old.id)).toEqual(old);
+      expect(outside.give({ agent: "trip-planner", goal: "Three days in Porto" }, "primary", app).app).toEqual(app);
+      await outside.stop();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("an agent you allowed is sent to at once, said so in the ledger as your standing word", async () => {

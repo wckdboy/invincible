@@ -32,7 +32,7 @@ import { findingRow } from "./loops.ts";
 import { reachNote } from "./notifications.ts";
 import { answerTask, controlTeam } from "./team-forms.ts";
 import { secretRequestCard } from "./vault.ts";
-import { outsideAsks, outsideAskWords, outsideCalled, outsideChanged } from "../lib/outside.ts";
+import { outsideApp, outsideAsks, outsideAskWords, outsideCalled, outsideChanged, outsideWho } from "../lib/outside.ts";
 import { openOutsideAgent, outsideAskBody } from "./outside.ts";
 import { NO_WORK, rowsVersion, workKnown, workSources } from "./work-rows.ts";
 
@@ -224,7 +224,9 @@ function decisions(ctx: Ctx, work: Attended): Need[] {
   // An outside agent's (A2A): a task waiting for your yes to go, its question, or a sign-in it needs; each with its host.
   for (const t of outsideAsks(l.outside.value?.tasks ?? [])) {
     const words = outsideAskWords(t);
-    out.push(sheetNeed(`outside:${t.id}`, "outside", leadIcon("globe"), `${outsideCalled(t.agentName)} · ${t.host}`, t.state === "asks" ? `Send “${t.title}”?` : `“${(t.state === "input-required" ? t.question : t.signIn?.what) ?? t.title}”`, admin ? (t.state === "asks" ? "Review…" : "Answer…") : null, words.title, () => outsideAskBody(ctx, t) ?? h("p", {}, "It no longer waits on you.")));
+    // (In a connected app's words, it is the app's ask: first and marked, as its others.)
+    const app = outsideApp(t) !== null;
+    out.push({ ...sheetNeed(`outside:${t.id}`, "outside", leadIcon(app ? "plug" : "globe"), outsideWho(t), t.state === "asks" ? `Send “${t.title}”?` : `“${(t.state === "input-required" ? t.question : t.signIn?.what) ?? t.title}”`, admin ? (t.state === "asks" ? "Review…" : "Answer…") : null, words.title, () => outsideAskBody(ctx, t) ?? h("p", {}, "It no longer waits on you.")), ...(app ? { app } : {}) });
   }
   // An outside agent whose card changed what it does: it asks you again until your word on it.
   for (const a of outsideChanged(l.outside.value?.agents ?? [])) {

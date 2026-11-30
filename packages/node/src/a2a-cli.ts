@@ -1,5 +1,6 @@
 import { plainLine, plainText, shownExactly, type RouteName } from "@invincible/core";
-import { type OutsideAgentView, outsideCalled, outsideKeyProvider, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a";
+import { type OutsideAgentView, outsideCalled, outsideGivenBy, outsideKeyProvider, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a";
+import { outsideAskLines } from "./app-ask-lines.ts";
 
 /*
  * `invincible agents add <url>` and `invincible a2a …`: outside agents, someone else's agents reached over A2A. Every
@@ -48,7 +49,7 @@ export function agentLine(a: OutsideAgentView): string {
 }
 
 export function taskLine(t: OutsideTaskView): string {
-  return `${t.id} · ${outsideStateWords(t.state)} · ${t.agent} at ${t.host} · ${plainLine(t.title)}${t.givenBy === "primary" ? " · given by your agent" : ""}`;
+  return `${t.id} · ${outsideStateWords(t.state)} · ${t.agent} at ${t.host} · ${plainLine(t.title)}${t.givenBy === "primary" ? ` · ${plainLine(outsideGivenBy(t))}` : ""}`;
 }
 
 function showTask(t: OutsideTaskView, print: (s: string) => void): void {
@@ -123,7 +124,11 @@ export async function a2aCommand(api: Api, sub: string | undefined, args: string
     return;
   }
   if (sub === "approve" || sub === "decline") {
-    const { task } = await api.call<{ task: OutsideTaskView }>("decideOutside", { task: need(args[0], `a2a ${sub} <task>`), approve: sub === "approve", ...(flags.always === true ? { always: true } : {}) });
+    const id = need(args[0], `a2a ${sub} <task>`);
+    // (A yes to a connected app's words names the app, shown first with all of what would go.)
+    const asked = sub === "approve" ? (await api.call<{ task: OutsideTaskView }>("outsideTask", { task: id })).task : null;
+    for (const line of (asked && outsideAskLines(asked)) ?? []) print(line);
+    const { task } = await api.call<{ task: OutsideTaskView }>("decideOutside", { task: id, approve: sub === "approve", ...(asked?.app ? { app: asked.app.id } : {}), ...(flags.always === true ? { always: true } : {}) });
     print(taskLine(task));
     return;
   }

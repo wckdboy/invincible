@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { OutsideTaskView } from "@invincible/core/a2a-words";
 import { givenHead, givenRows } from "./given.ts";
-import { outsideAsks, outsideAskWords, outsideCalled, outsideGivenRow, outsideLine, outsideUnsendable, signatureWords } from "./outside.ts";
+import { outsideAsks, outsideAskWords, outsideCalled, outsideEcho, outsideGivenBy, outsideGivenRow, outsideLine, outsideUnsendable, outsideWho, signatureWords } from "./outside.ts";
 
 const task = (over: Partial<OutsideTaskView> = {}): OutsideTaskView => ({
   id: "ot_abcdefghijkl",
@@ -76,5 +76,17 @@ describe("outside agents in the app", () => {
     expect(outsideAskWords(asks[1]!).lede).toContain("Its words, not Invincible's");
     expect(outsideAskWords(asks[1]!).title).toBe("Outside agent “Trip Planner” asks you");
     expect(outsideAskWords(task({ state: "auth-required" })).title).toBe("Sign in for outside agent “Trip Planner”");
+  });
+
+  test("a connected app's words for one are the app's, before your agent's, and your yes says it back", () => {
+    const app = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Cla”ude" };
+    const its = task({ state: "asks", app });
+    expect(outsideAskWords(its)).toEqual({ title: "Send to outside agent “Trip Planner”?", lede: "Connected app “Cla'ude” asks outside agent “Trip Planner” at agent.example.test for a task, passed on by your agent. From an app you connected, not your agent. It reaches outside agent “Trip Planner” only if you approve it. Exactly these words go to it, and nothing else of yours:" });
+    expect([outsideEcho(its), outsideEcho(task({ state: "asks" }))]).toEqual([{ app: app.id }, {}]);
+    expect(outsideWho(its)).toBe("Connected app “Cla'ude” asks outside agent “Trip Planner” for a task, passed on by your agent · agent.example.test");
+    expect(outsideWho(task({ state: "asks" }))).toBe("Outside agent “Trip Planner” · agent.example.test");
+    // Past its sending, what it asks or needs is the outside agent's, as any task's.
+    expect(outsideWho(task({ state: "input-required", app }))).toBe("Outside agent “Trip Planner” · agent.example.test");
+    expect([outsideGivenBy(its), outsideGivenBy(task({ state: "working" })), outsideGivenBy(task({ givenBy: "owner" }))]).toEqual(["given by your agent, asked for by connected app “Cla'ude”", "given by your agent", "given by you"]);
   });
 });

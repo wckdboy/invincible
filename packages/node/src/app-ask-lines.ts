@@ -1,7 +1,8 @@
-import { actionAppAsk, type ActionView, beforeLine, connectedApp, plainLine, taskAppAsk, type TeamSnapshot, type TeamTask, visibleText } from "@invincible/core";
+import { outsideInWords, type OutsideTaskView } from "@invincible/core/a2a";
+import { actionAppAsk, type ActionView, beforeLine, connectedApp, outsideAppAsk, plainLine, shownExactly, taskAppAsk, type TeamSnapshot, type TeamTask, visibleText } from "@invincible/core";
 
 /*
- * What a connected app asks at a terminal, whole, before a yes to it (core's app-ask.ts; invincible agents and action,
+ * What a connected app asks at a terminal, whole, before a yes to it (core's app-ask.ts; invincible agents, a2a and action,
  * inv): the app first and marked, then every line of what it asks, each in from the edge so none can pass for a line of
  * the CLI's own.
  */
@@ -20,6 +21,12 @@ export function appAskLines(task: TeamTask, snapshot: Pick<TeamSnapshot, "agents
     ...(task.gates.length ? ["Done when these pass:", ...task.gates.flatMap(within)] : []),
     ...(task.budgetUsd !== undefined ? [`It may spend $${task.budgetUsd} at your prices.`] : []),
   ];
+}
+
+/** The whole of what would go to an outside agent in an app's words, or null (no app's). */
+export function outsideAskLines(task: OutsideTaskView): string[] | null {
+  const ask = outsideAppAsk(task, outsideInWords(task.agentName));
+  return ask && [`${plainLine(ask.line)}: ${plainLine(task.title)}`, plainLine(ask.note), ...within(shownExactly(task.goal))];
 }
 
 /** The whole of an app's call that waits, or null (no app's): what it would call, and everything it would send. */

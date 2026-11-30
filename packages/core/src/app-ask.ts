@@ -63,5 +63,8 @@ export function taskAppAsk(task: { app?: AskingApp; assignee: string; proposedBy
   return appAsk(task.app, { kind: "task", agent: nameOf(task.assignee), passedOn });
 }
 
+/** A task for an outside agent in a connected app's words, as it asks you, or null (no app's). `agent`: the outside agent, called so in a sentence. */
+export const outsideAppAsk = (task: { app?: AskingApp }, agent: string): AppAsk | null => (task.app ? appAsk(task.app, { kind: "task", agent, passedOn: "your agent" }) : null);
+
 /** An approval a connected app asked for, or null (no app's). `service`: the connector as it is shown. */
 export const actionAppAsk = (action: { app?: AskingApp }, service: string): AppAsk | null => (action.app ? appAsk(action.app, { kind: "call", service }) : null);

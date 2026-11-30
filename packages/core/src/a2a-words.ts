@@ -4,6 +4,7 @@
  * protocol's wire and its checks are a2a.ts's, which re-exports all of this.
  */
 
+import { type AskingApp, connectedApp } from "./app-ask.ts";
 import { codePointLabel, plainText } from "./plain.ts";
 import { inQuotes } from "./quotes.ts";
 import { findSecrets } from "./secret-scan.ts";
@@ -158,6 +159,8 @@ export interface OutsideTaskView {
   state: OutsideTaskState;
   /** Who gave it: you, or your agent on its own word. */
   givenBy: "owner" | "primary";
+  /** The connected app whose words it is in (app-ask.ts): named first where it asks you, and said back by your yes. Absent: no app's. */
+  app?: AskingApp;
   conversation: string | null;
   /** Its id and context at the agent, once it has one. */
   remote: { taskId: string; contextId: string | null } | null;
@@ -179,6 +182,11 @@ export interface OutsideTaskView {
  * connected app is “Connected app …” there: the two never read alike, whatever either calls itself).
  */
 export const outsideCalled = (name: string): string => `Outside agent “${inQuotes(name)}”`;
+/** The same within a sentence. */
+export const outsideInWords = (name: string): string => outsideCalled(name).replace("Outside", "outside");
+
+/** Who gave one its task, within a sentence: your agent in a connected app's words, or you. */
+export const outsideGivenBy = (task: Pick<OutsideTaskView, "givenBy" | "app">): string => `given by ${task.givenBy === "primary" ? "your agent" : "you"}${task.app ? `, asked for by ${connectedApp(task.app.name)}` : ""}`;
 
 /** Whether words hold a secret, or would with what they hide (plain.ts) taken out: a key with something between its
  * characters that nobody sees is the key, to whoever takes it out. */

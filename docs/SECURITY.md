@@ -500,7 +500,8 @@ independent review's findings on 30 November 2026, what attacking their fixes fo
   it (`outside`, `outside_give`, its own tools; never offered over MCP).
 - **Sending is outward, and asks you** (tested: nothing reaches the agent until your yes; declined or unanswered in a
   day, nothing ever does). Your standing word for one agent (its switch) sends without asking; each send is a ledger
-  line that says which (`approved`, or `allow` under your standing word). Your agent's `outside_give` is egress, so it is
+  line that says which (`approved`, or `allow` under your standing word). **Never a connected app's words**: given by your
+  agent they ask you each time, whatever you allowed and though you approved the app's task (Connected apps, below). Your agent's `outside_give` is egress, so it is
   refused once a private connector's data is in its answer (the rule every egress tool is held to; not tested for this
   tool apart).
 - **Data leaving.** Exactly the words of the task (and of your answers) go, as one text part: no file, no memory, no
@@ -588,7 +589,8 @@ independent review's findings on 30 November 2026, what attacking their fixes fo
   in the middle of a send says, started again, that its words may have reached the agent, and never sends them again
   (tested); killed once the agent had the task, it follows it again when it starts (tested; N3). Your agent's turns that
   start on their own carry `outside_give` too: an agent you allowed is sent what they write to it without asking (your
-  word: allowed means without asking, whoever drives), within these bounds and with each receipt.
+  word: allowed means without asking, whoever drives; a connected app's words alone ask still), within these bounds and with
+  each receipt.
 - **What it sends can't exhaust the node** (the review of slice 1). An answer is read only to 1 MB; one that nests
   deeper than 32 levels is refused before it is read, and its task let go of (R1: a part 20,000 deep was 40 KB on the
   wire and 800 M characters once indented); a data part is kept without indentation and cut as it is read; each
@@ -1941,6 +1943,15 @@ internet, so it is off until you open it, and small.
     nothing that isn't seen among them. Work made before they were asked for is the primary's still, as is what you gave in them
     yourself, and what gives either again or fixes it in words it had already. Your own giving is never held, and your Give again of an ask is your yes to
     it. What the primary reads of a room marks an app's work;
+  - **its words for an outside agent always ask you** (A2A; `TeamService.appsWords`). Your yes to a task is a yes to your own
+    agent's doing it, in its VM: it sends its words to nobody. So a task the primary would give an outside agent whose goal
+    holds the whole goal of any task an app ever asked for, or of one that followed from it, or whose goal or title is its
+    goal or title, whatever became of that task, waits for your yes, though you let that agent be sent tasks without asking.
+    The ask is the app's (its mark and its name first, on the web and at the CLI, which print all that would go), your yes
+    names the app back, checked as any of its asks', and is for those words alone (there is no Always). Before your yes to
+    the app's task the words are refused, as above, and once the app's access has ended they are refused your agent, and what
+    waited is withdrawn; words of two apps are asked as the latest's, and gone with either's access. Your own giving isn't
+    held. Tested over a real grant in `apps.e2e.test.ts`. The same thing said in other words can't be told from your agent's;
   - **the app follows its work** (`TeamTask.app`): what an agent proposes while it works for an app or in a conversation
     its words began (kept with the conversation, through a resume and a restart), what is started from or after its task,
     what gives it again, and a fix of what it had shipped (its checks, a review, a conflict). One door makes a task

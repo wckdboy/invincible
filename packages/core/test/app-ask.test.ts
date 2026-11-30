@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appAsk, appName, connectedApp } from "../src/app-ask.ts";
+import { appAsk, appName, connectedApp, outsideAppAsk } from "../src/app-ask.ts";
 
 /* An app's ask, as every surface says it (app-ask.ts): the app first and marked, whom it would reach, and its grant to say back. */
 
@@ -15,6 +15,15 @@ test("the app is named first and marked as outside, with the agent or the servic
   });
   expect(appAsk(CLAUDE, { kind: "task", agent: "Lin", passedOn: "Ada" }).line).toBe("Connected app “Claude” asks Lin for a task, passed on by Ada");
   expect(appAsk(CLAUDE, { kind: "call", service: "GitHub" })).toMatchObject({ line: "Connected app “Claude” asks to use GitHub", note: "From an app you connected, not your agent. It reaches GitHub only if you approve it." });
+});
+
+test("a task for an outside agent in an app's words is the app's ask, passed on by your agent; anyone else's is none", () => {
+  expect(outsideAppAsk({ app: CLAUDE }, "outside agent “Trip Planner”")).toMatchObject({
+    line: "Connected app “Claude” asks outside agent “Trip Planner” for a task, passed on by your agent",
+    note: "From an app you connected, not your agent. It reaches outside agent “Trip Planner” only if you approve it.",
+    echo: CLAUDE.id,
+  });
+  expect(outsideAppAsk({}, "outside agent “Trip Planner”")).toBeNull();
 });
 
 test("the mark comes before the name, so no name, however long or clever, is read without it or past it", () => {

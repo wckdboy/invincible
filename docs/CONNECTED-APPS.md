@@ -84,7 +84,7 @@ the others at its next call once you approve.
 
 Settings → Permissions → Connected apps (any device of yours), `invincible apps revoke <id>`, or the app's own revocation (RFC
 7009). Revoked, expired, or with the device that allowed it removed, its tokens are gone, its next call is refused (401),
-and what it has open is withdrawn: its proposals, its calls waiting for you, its notices. Each app shows its grant, its last
+and what it has open is withdrawn: its proposals, its calls waiting for you, its words waiting to go to an outside agent, its notices. Each app shows its grant, its last
 use, its calls and what it committed today.
 
 ## The remote MCP endpoint
@@ -107,6 +107,8 @@ said only inside the OAuth layer, where it is the specification's word.
 - approve or decline anything: a connector call that isn't a read, a task it asks for, a pairing, or its own wider
   scopes. Those wait for you on a device of yours, shown whole and as the app's, and the primary never answers one for it,
   nor gets one run some other way: in an agent's proposal, its own, work taken up or given again, or a fix of it;
+- have its words sent to an outside agent (A2A) on anyone's word but yours: your agent giving one a task in them asks you
+  each time, as the app's, though you let that agent be sent tasks without asking and approved the app's task;
 - ask you anything in the middle of a call, through a service's own question: it is declined, and the app is told;
 - leave anything in an agent: its task runs in a VM of its own beside its agent's, gone as it ends, and in a conversation
   its words began an agent runs no command, keeps no note and makes no agent;

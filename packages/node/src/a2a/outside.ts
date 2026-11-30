@@ -36,7 +36,7 @@ import {
   signInAddress,
   unseenNamed,
 } from "@invincible/core/a2a";
-import { asShown, b64u, canonical, plainLine, shownExactly } from "@invincible/core";
+import { appName, type AskingApp, asShown, b64u, canonical, connectedApp, plainLine, shownExactly } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
 import { A2ACallError, A2AClient, A2ADepthError, type Hide, readCard, type Target, type Wire, without } from "./client.ts";
@@ -50,7 +50,8 @@ import { A2ANetError, type Resolve, systemResolve } from "./net.ts";
  *  - Added by you alone (the routes say so), its card read over https from its own origin and checked: its service at
  *    that origin or it is refused, its signature verified when it has one (and its key pinned), shown unsigned when not.
  *  - Sending is outward: a task waits for your yes unless you allowed that agent (your standing word, which you take back
- *    with one switch). Exactly its words are sent, and nothing else of yours: no name, no node, no memory.
+ *    with one switch), and always where its words are a connected app's. Exactly its words are sent, and nothing else of
+ *    yours: no name, no node, no memory.
  *  - What it says back is data: kept plain and bounded, never an instruction to your agent (who reads it fenced).
  *    Its question (input-required) waits for your answer in Needs you; its sign-in (auth-required) is yours to do, at
  *    its address, and it goes on once you say you have.
@@ -150,7 +151,12 @@ interface TaskRow {
   ended_at: number | null;
   next_look: number | null;
   looks: number;
+  /** The connected app whose words it is in (an AskingApp, as JSON), or null: no app's. */
+  app: string | null;
 }
+
+/** What waits for your yes in a connected app's words, as withdrawing it reads it. */
+export type AppsWaiting = Pick<OutsideTaskView, "id" | "title" | "goal"> & { app: AskingApp };
 
 const digest = (value: unknown): string => b64u(createHash("sha256").update(canonical(value)).digest());
 /** A digest taken once, as what it is of happens: null where it can't be (canonical() recurses), never thrown. */
@@ -166,6 +172,9 @@ const line = (text: string, max: number): string => {
   const plain = plainLine(text);
   return plain.length > max ? `${plain.slice(0, max - 1)}…` : plain;
 };
+
+/** Beside who gave it, the connected app whose words it is in. */
+const askedBy = (app: AskingApp | undefined): string => (app ? `, asked for by ${connectedApp(app.name)}` : "");
 
 export class OutsideAgents {
   private readonly db: Database;
@@ -195,7 +204,7 @@ export class OutsideAgents {
         pending TEXT,
         sent TEXT NOT NULL DEFAULT '[]', sent_digest TEXT, got_digest TEXT, digest_note TEXT, card_digest TEXT NOT NULL, cost_usd REAL, proof TEXT, error TEXT,
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, sent_at INTEGER, ended_at INTEGER,
-        next_look INTEGER, looks INTEGER NOT NULL DEFAULT 0);
+        next_look INTEGER, looks INTEGER NOT NULL DEFAULT 0, app TEXT);
       -- (What came back of each, as it is shown and as it came, apart from where the task stands: SQLite writes a row whole,
       -- so a status a second beside a megabyte it holds would write the megabyte each time.)
       CREATE TABLE IF NOT EXISTS results (task TEXT PRIMARY KEY, views TEXT NOT NULL, raw TEXT NOT NULL);
@@ -206,6 +215,7 @@ export class OutsideAgents {
       CREATE INDEX IF NOT EXISTS tasks_by_state ON tasks (state, next_look);
       CREATE INDEX IF NOT EXISTS tasks_by_agent ON tasks (agent, created_at);`);
     this.apart();
+    if (!this.db.query("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'app'").get()) this.db.exec("ALTER TABLE tasks ADD COLUMN app TEXT");
     this.now = deps.now ?? Date.now;
     this.wire = { fetch: deps.fetch ?? fetch, resolve: deps.resolve ?? systemResolve, signal: this.stopping.signal };
   }
@@ -429,6 +439,7 @@ export class OutsideAgents {
       goal: shownExactly(row.goal),
       state: row.state,
       givenBy: row.given_by,
+      ...(row.app ? { app: JSON.parse(row.app) as AskingApp } : {}),
       conversation: row.conversation,
       remote: row.remote_task ? { taskId: plainLine(row.remote_task), contextId: row.remote_context === null ? null : plainLine(row.remote_context) } : null,
       said: row.said,
@@ -505,7 +516,11 @@ export class OutsideAgents {
     return text;
   }
 
-  give(input: OutsideGiveInput, by: Giver): OutsideTaskView {
+  /**
+   * A task for one, given by you, or by your agent: `app`, where its words are a connected app's (TeamService.appsWords).
+   * Those wait for your yes whatever you allowed: you allowed your agent's words to go without asking, never an app's.
+   */
+  give(input: OutsideGiveInput, by: Giver, app?: AskingApp): OutsideTaskView {
     const agent = this.row(input.agent);
     const goal = this.words(input.goal);
     const view = this.view(agent);
@@ -513,13 +528,13 @@ export class OutsideAgents {
     this.withinDay(agent);
     const id = taskId();
     const now = this.now();
-    const state: OutsideTaskState = agent.allowed === 1 ? "sending" : "asks";
+    const state: OutsideTaskState = agent.allowed === 1 && !app ? "sending" : "asks";
     const title = line(input.title ?? "", 200) || line(goal.split("\n")[0]!, 80);
     this.db
-      .query("INSERT INTO tasks (id, agent, agent_name, host, title, goal, state, given_by, conversation, pending, card_digest, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, agent.id, agent.name, outsideHost(agent.origin), title, goal, state, by, input.conversation ?? null, goal, agent.digest, now, now);
+      .query("INSERT INTO tasks (id, agent, agent_name, host, title, goal, state, given_by, conversation, pending, card_digest, created_at, updated_at, app) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, agent.id, agent.name, outsideHost(agent.origin), title, goal, state, by, input.conversation ?? null, goal, agent.digest, now, now, app ? JSON.stringify(app) : null);
     const target = `${agent.id} ${outsideHost(agent.origin)}`;
-    if (state === "asks") this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "ask", reason: "sending a task to an outside agent waits for your yes", detail: `${id} · given by ${by === "owner" ? "you" : "your agent"}` });
+    if (state === "asks") this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "ask", reason: "sending a task to an outside agent waits for your yes", detail: `${id} · given by ${by === "owner" ? "you" : "your agent"}${askedBy(app)}` });
     else this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "allow", reason: "you allowed this agent to be sent tasks without asking", detail: `${id} · given by ${by === "owner" ? "you" : "your agent"}` });
     this.changed();
     if (state === "sending") void this.drive(id);
@@ -537,7 +552,10 @@ export class OutsideAgents {
     if (all >= A2A_LIMITS.perNodeDaily) throw new OutsideError(429, `outside agents were sent ${A2A_LIMITS.perNodeDaily} tasks in the last 24 hours, the most a day`);
   }
 
-  /** Your yes or no to sending it; `always`: and allow this agent from now on. Yours alone (the route says so). */
+  /**
+   * Your yes or no to sending it; `always`: and allow this agent from now on. Yours alone (the route says so). A yes to a
+   * connected app's words says whose they are (`app`), as any of its asks' does, and is for these alone.
+   */
   decide(input: OutsideDecideInput, by: string): OutsideTaskView {
     const row = this.taskRow(input.task);
     if (row.state !== "asks") throw new OutsideError(409, `${row.id} doesn't wait for your yes (it is ${row.state})`);
@@ -547,12 +565,32 @@ export class OutsideAgents {
       this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "deny", reason: "you said no: it was never sent", detail: `${row.id} · ${by}` });
       return this.task(row.id);
     }
+    const app = row.app ? (JSON.parse(row.app) as AskingApp) : undefined;
+    if (app && input.app !== app.id) throw new OutsideError(400, `${appName(app.name)}, an app you connected, asked for this. Update this app or the CLI to approve it: yours doesn't say so yet.`);
+    if (!app && input.app !== undefined) throw new OutsideError(400, "no connected app asked for that: your yes names one");
+    if (app && input.always) throw new OutsideError(400, "A connected app's words are asked each time: your yes is for these alone (what you allow an agent to be sent is your agent's).");
     const agent = this.row(row.agent);
     if (input.always) this.set({ id: agent.id, allow: true });
     this.update(row.id, { state: "sending" });
-    this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "approved", reason: "you said yes to sending it", detail: `${row.id} · ${by}` });
+    this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "approved", reason: "you said yes to sending it", detail: `${row.id} · ${by}${askedBy(app)}` });
     void this.drive(row.id);
     return this.task(row.id);
+  }
+
+  /** What waits for your yes in a connected app's words. */
+  appsWaiting(): AppsWaiting[] {
+    return this.db
+      .query<{ id: string; title: string; goal: string; app: string }, []>("SELECT id, title, goal, app FROM tasks WHERE state = 'asks' AND app IS NOT NULL")
+      .all()
+      .map((row) => ({ ...row, app: JSON.parse(row.app) as AskingApp }));
+  }
+
+  /** One that waits for your yes, taken back by no word of yours (its app's access has ended): it is never sent. */
+  withdraw(id: string, why: string): void {
+    const row = this.taskRow(id);
+    if (row.state !== "asks") return;
+    this.end(id, { state: "declined", error: why });
+    this.deps.ledger?.({ class: "outward", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "deny", reason: why, detail: id });
   }
 
   /** Your answer to its question (or to what its sign-in asked): your own words, sent as the task's next message. */

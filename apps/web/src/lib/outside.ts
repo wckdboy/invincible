@@ -1,4 +1,5 @@
-import { holdsSecret, type OutsideAgentView, outsideCalled, outsideNeedsYou, type OutsideSignature, outsideStateWords, type OutsideTaskView, unseenNamed } from "@invincible/core/a2a-words";
+import { holdsSecret, type OutsideAgentView, outsideCalled, outsideGivenBy, outsideInWords as inWords, outsideNeedsYou, type OutsideSignature, outsideStateWords, type OutsideTaskView, unseenNamed } from "@invincible/core/a2a-words";
+import { type AppAsk, outsideAppAsk } from "@invincible/core/app-ask";
 import { asShown } from "@invincible/core/plain";
 import type { GivenRow } from "./given.ts";
 import { firstSentence } from "./result.ts";
@@ -10,9 +11,7 @@ import { firstSentence } from "./result.ts";
  * Everything an outside agent wrote reaches the page as text (the DOM's), never as markup.
  */
 
-export { outsideCalled };
-/** The same within a sentence. */
-const inWords = (name: string): string => outsideCalled(name).replace("Outside", "outside");
+export { outsideCalled, outsideGivenBy };
 
 /**
  * Why words you are writing can't go to an outside agent, as the node would refuse them: a key among them, or what can't be
@@ -85,9 +84,20 @@ export const outsideChanged = (agents: readonly OutsideAgentView[]): OutsideAgen
 /** What waits on you of the tasks given to outside agents, the oldest first. */
 export const outsideAsks = (tasks: readonly OutsideTaskView[]): OutsideTaskView[] => tasks.filter((task) => outsideNeedsYou(task.state)).sort((a, b) => a.updatedAt - b.updatedAt);
 
+/** Its sending as a connected app's ask (core's app-ask.ts), or null: no app's words, or past its sending, where what it asks is the outside agent's. */
+export const outsideApp = (task: OutsideTaskView, at = ""): AppAsk | null => (task.state === "asks" ? outsideAppAsk(task, `${inWords(task.agentName)}${at}`) : null);
+
+/** What your yes to sending it says back: its app, where its words are one's. */
+export const outsideEcho = (task: Pick<OutsideTaskView, "app">): { app?: string } => (task.app ? { app: task.app.id } : {});
+
+/** Whose ask it is, in its row in Needs you: the app's whose words would go, else the outside agent's; and where. */
+export const outsideWho = (task: OutsideTaskView): string => `${outsideApp(task)?.line ?? outsideCalled(task.agentName)} · ${task.host}`;
+
 /** An ask in Needs you, in words: what it asks of you, of which agent, where. */
 export function outsideAskWords(task: OutsideTaskView): { title: string; lede: string } {
   const who = `${task.agentName} at ${task.host}`;
+  const app = outsideApp(task, ` at ${task.host}`);
+  if (app) return { title: `Send to ${inWords(task.agentName)}?`, lede: `${app.line}. ${outsideApp(task)!.note} Exactly these words go to it, and nothing else of yours:` };
   if (task.state === "asks") return { title: `Send to ${inWords(task.agentName)}?`, lede: `${task.givenBy === "primary" ? "Your agent" : "You"} gave ${who}, an outside agent, a task. Exactly these words go to it, and nothing else of yours:` };
   if (task.state === "input-required") return { title: `${outsideCalled(task.agentName)} asks you`, lede: `${who} asks this of “${task.title}”. Its words, not Invincible's: your answer goes to it.` };
   return { title: `Sign in for ${inWords(task.agentName)}`, lede: `${who} needs you to sign in before it goes on with “${task.title}”. Its words, not Invincible's:` };

@@ -282,6 +282,14 @@ export class TeamService {
     return handed ? `Another node handed that work over (“${handed.title}”, ${handed.id}) beyond your grant, and it hasn't run: ${verb} is yours.` : null;
   }
   /**
+   * The connected apps' tasks whose words work is made of (inWords), the latest first, whatever became of them: your yes to
+   * the work, or your no, or its end, leaves its words the app's. What the primary would give an outside agent in them is the
+   * app's to ask, never its own (server.ts giveOutside).
+   */
+  appsWords(work: Words): TeamTask[] {
+    return this.store.appsTasks().filter((asked) => inWords(work, asked));
+  }
+  /**
    * A task the primary gives on its own word (team_give, team_again, from your conversation): within mayGiveOwn, judged
    * again as it is written (nothing between the two awaits) so two at once can't both take what one fits. It waits its
    * turn like any task, and its trail says whose word it was (`said`) and what it was within.

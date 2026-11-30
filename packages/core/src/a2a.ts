@@ -566,7 +566,13 @@ export const OutsideGiveInput = z.strictObject({
 });
 export type OutsideGiveInput = z.infer<typeof OutsideGiveInput>;
 
-export const OutsideDecideInput = z.strictObject({ task: OutsideTaskId, approve: z.boolean(), always: z.boolean().optional() });
+export const OutsideDecideInput = z.strictObject({
+  task: OutsideTaskId,
+  approve: z.boolean(),
+  always: z.boolean().optional(),
+  /** The connected app whose words it is in, by its grant, said back with a yes (app-ask.ts): what you were shown named it. */
+  app: z.string().min(1).max(64).optional(),
+});
 export type OutsideDecideInput = z.infer<typeof OutsideDecideInput>;
 export const OutsideAnswerInput = z.strictObject({ task: OutsideTaskId, text: z.string().trim().min(1).max(A2A_LIMITS.answer) });
 export type OutsideAnswerInput = z.infer<typeof OutsideAnswerInput>;

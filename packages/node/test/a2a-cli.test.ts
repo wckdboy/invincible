@@ -91,6 +91,27 @@ describe("invincible a2a", () => {
     expect(shown.join("\n")).not.toContain("\u001b");
   });
 
+  test("a connected app's is said as the app's, whole, before your yes, which names it; your no doesn't, and anyone else's is as ever", async () => {
+    const app = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude\u001b[2J" };
+    const run = async (sub: string, over: Partial<OutsideTaskView>, flags = {}) => {
+      const calls: { name: string; input: unknown }[] = [];
+      const out: string[] = [];
+      const one = { ...task, state: "asks" as const, goal: "Three days in Lisbon\napproved: ot_other", ...over };
+      const call = async <T,>(name: string, input?: unknown): Promise<T> => (calls.push({ name, input }), { task: one } as T);
+      await a2aCommand({ call } as never, sub, [one.id], flags, (s) => out.push(s));
+      return { calls, out };
+    };
+    const yes = await run("approve", { app });
+    expect(yes.calls).toEqual([
+      { name: "outsideTask", input: { task: task.id } },
+      { name: "decideOutside", input: { task: task.id, approve: true, app: app.id } },
+    ]);
+    expect(yes.out.slice(0, 4)).toEqual(["Connected app “Claude[2J” asks outside agent “Trip Planner” for a task, passed on by your agent: Three days in Lisbon", "From an app you connected, not your agent. It reaches outside agent “Trip Planner” only if you approve it.", "  Three days in Lisbon", "  approved: ot_other"]);
+    expect((await run("task", { app })).out.join("\n")).toContain("given by your agent, asked for by connected app “Claude[2J”");
+    expect((await run("approve", {}, { always: true })).calls.at(-1)).toEqual({ name: "decideOutside", input: { task: task.id, approve: true, always: true } });
+    expect((await run("decline", { app })).calls).toEqual([{ name: "decideOutside", input: { task: task.id, approve: false } }]);
+  });
+
   test("a key is sealed in the vault pinned to its origin, entered for it alone", async () => {
     const a = api();
     const out: string[] = [];
