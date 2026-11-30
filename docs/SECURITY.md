@@ -1939,6 +1939,9 @@ internet, so it is off until you open it, and small.
     or spends;
   - your mail, Drive, Home Assistant and books (the private connectors) are refused to it, a call or a tool's
     description alike, and the page and Connected apps say so;
+  - **a service never asks you a question in the middle of its call**: nothing there would show that an app's call asks, so
+    an MCP server's elicitation is declined at once, whether the call only reads or you approved it, and the app reads that
+    it was (`APP_NOT_ASKED`; `mcp-questions.e2e.test.ts`);
   - `needs_you` shows it what waits for you (a private connector's withheld), each with the address where you decide;
     it can answer none.
 - **Counted and said.** 120 calls a minute and 5,000 a day a grant (the day's count kept across a restart); past

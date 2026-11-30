@@ -45,6 +45,9 @@ export const APP_LIMITS = {
 /** The private connectors (packages/models' PRIVATE_CONNECTORS), as the page says them: refused to apps. */
 export const APP_NOT_PRIVATE = "Apps can't use your mail, Drive, Home Assistant or books.";
 
+/** What an app reads where a service asked a question in the middle of its call (an MCP server's elicitation): it was declined. */
+export const APP_NOT_ASKED = "[The service asked your user a question in the middle of this call. A connected app's calls don't ask one, so it was declined: your user can do this with their own agent.]";
+
 /** What the consent page and a refusal say of a spend limit of $0, and how to raise it. */
 export const APP_SPEND_NONE =
   "Its spend limit is $0 a day, so nothing it asks for that spends money runs: raise it in Settings → Permissions → Connected apps, or with `invincible apps limit <id> <dollars>`, from a device that holds fleet:admin.";

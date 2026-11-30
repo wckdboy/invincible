@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { type QuestionView, type RouteName, routes } from "@invincible/core";
+import { APP_NOT_ASKED, type ActionView, type QuestionView, type RouteName, routes } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { z } from "zod";
 import type { Capabilities } from "../src/capabilities.ts";
@@ -40,6 +40,8 @@ const root = mkdtempSync(join(tmpdir(), "invincible-mcp-questions-"));
 const home = new Home(join(root, "node"));
 const port = freePort();
 let daemon: Daemon;
+/** What was asked of you here, whoever answered it. */
+let asked: string[] = [];
 let upstream: ReturnType<typeof Bun.serve>;
 let armToken: string;
 
@@ -52,6 +54,11 @@ function tracker(): McpServer {
       requestedSchema: { type: "object", properties: { repo: { type: "string", title: "Repository" }, urgent: { type: "boolean", title: "Urgent?" } }, required: ["repo"] },
     });
     return { content: [{ type: "text", text: answer.action === "accept" ? `filed "${args.title}" in ${answer.content?.repo}${answer.content?.urgent ? ", urgent" : ""}` : `not filed (${answer.action})` }] };
+  });
+  server.registerTool("list_issues", { description: "Lists issues, asking nothing.", inputSchema: {}, annotations: { readOnlyHint: true } }, async () => ({ content: [{ type: "text", text: "no issues" }] }));
+  server.registerTool("close_issue", { description: "Closes an issue, asking you which way.", inputSchema: { title: z.string() }, annotations: { readOnlyHint: false, destructiveHint: true } }, async (args) => {
+    const answer = await server.server.elicitInput({ message: "As done, or as not planned?", requestedSchema: { type: "object", properties: { how: { type: "string" } } } });
+    return { content: [{ type: "text", text: `${args.title}: ${answer.action}` }] };
   });
   return server;
 }
@@ -102,7 +109,7 @@ beforeAll(async () => {
   armToken = (await admin<{ token: string }>("mintArm", { label: "test-arm" })).body.token;
   expect((await admin("setConnector", { id: "tracker", mcp: { url: `http://127.0.0.1:${upstream.port}/mcp`, label: "Tracker", auth: "bearer" } })).status).toBe(200);
   expect((await admin("setSecret", { name: "tracker", value: KEY, connector: "tracker" })).status).toBe(200);
-  expect((await admin("setConnector", { id: "tracker", mcp: { url: `http://127.0.0.1:${upstream.port}/mcp` } })).body.discovered).toMatchObject({ tools: 1 });
+  expect((await admin("setConnector", { id: "tracker", mcp: { url: `http://127.0.0.1:${upstream.port}/mcp` } })).body.discovered).toMatchObject({ tools: 3 });
 });
 
 afterAll(async () => {
@@ -122,6 +129,32 @@ describe("a question in the middle of a call", () => {
     expect((await admin("answerQuestion", { id: q.id, accept: true, content: { repo: "amiriteorg/invincible", urgent: true } })).status).toBe(200);
     expect((await call).body).toMatchObject({ status: "done", result: { ok: true, body: 'filed "Disk full" in amiriteorg/invincible, urgent' } });
     expect((await admin<{ questions: QuestionView[] }>("questions")).body.questions).toEqual([]);
+  }, 20_000);
+
+  // Anything a connected app may call, a server could ask you in the middle of: nothing shows you there that an app's call
+  // asks, so it is declined at once (the lead's ruling of 30 November).
+  test("in a connected app's call it never reaches you: declined at once, and the app is told why; approved by you, the same", async () => {
+    const app = { kind: "agent", by: "arm:app.ag_AAAAAAAAAAAAAAAAAAAAAA" } as const;
+    const watch = setInterval(() => void admin<{ questions: QuestionView[] }>("questions").then((r) => void (asked = [...asked, ...r.body.questions.map((q) => q.message)])), 20);
+    try {
+      const done = await daemon.connectors.call({ connector: "tracker", tool: "file_issue", args: { title: "Disk full" } }, app);
+      expect(done).toMatchObject({ status: "done", result: { ok: true, body: `not filed (decline)\n\n${APP_NOT_ASKED}` } });
+      const quiet = await daemon.connectors.call({ connector: "tracker", tool: "list_issues", args: {} }, app);
+      expect(quiet).toMatchObject({ result: { body: "no issues" } });
+      const waits = await daemon.connectors.call({ connector: "tracker", tool: "close_issue", args: { title: "Disk full" } }, app);
+      expect(waits.status).toBe("asked");
+      const id = (waits as { action: string }).action;
+      expect((await admin("decideAction", { id, approve: true, app: "ag_AAAAAAAAAAAAAAAAAAAAAA" })).status).toBe(200);
+      const sent = () => daemon.connectors.actions().find((action: ActionView) => action.id === id)!;
+      for (let i = 0; i < 200 && sent().state === "approved"; i++) await Bun.sleep(25);
+      expect(sent().state).toBe("done");
+      expect(sent().receipt).toContain("Disk full: decline");
+      expect(sent().receipt).toContain(APP_NOT_ASKED);
+      expect(asked).toEqual([]);
+      expect((await admin<{ questions: QuestionView[] }>("questions")).body.questions).toEqual([]);
+    } finally {
+      clearInterval(watch);
+    }
   }, 20_000);
 
   test("your no goes back as one: the call goes on without what it asked", async () => {

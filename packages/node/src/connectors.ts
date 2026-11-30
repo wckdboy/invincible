@@ -6,6 +6,7 @@ import {
   argStrings,
   type ArgValue,
   type BuiltRequest,
+  APP_NOT_ASKED,
   appOfCaller,
   buildCall,
   buildMcpCall,
@@ -282,7 +283,7 @@ export class ConnectorService {
     try {
       // (A file is asked for as itself, GitHub's raw media type: its base64 in JSON would not come back whole.)
       const headers = { ...(manifest.headers ?? {}), ...(raw ? { accept: "application/vnd.github.raw+json" } : {}) };
-      const result = await this.send(manifest, { kind: "http", method: "GET", url: `${GITHUB_API}${path}`, headers, class: "read", target: `GET ${path}` });
+      const result = await this.send(manifest, { kind: "http", method: "GET", url: `${GITHUB_API}${path}`, headers, class: "read", target: `GET ${path}` }, undefined);
       // (A file cut short isn't read: what it doesn't hold can't be told from what it does.)
       value = result.ok && !(raw && result.truncated) ? read(raw ? result.body : JSON.parse(result.body)) : result.status === 404 && missing !== undefined ? missing : null;
     } catch (error) {
@@ -671,7 +672,7 @@ export class ConnectorService {
     const approved = decision.verdict === "ask"; // the owner asked: that is the approval
     // What a private connector answered stays in the answer that read it: its line says only how it went, and its size.
     const secret = this.secretCall(manifest.id, by);
-    const result = await this.send(manifest, request).catch((error: unknown) => {
+    const result = await this.send(manifest, request, by).catch((error: unknown) => {
       if (error instanceof ConnectorCallError && error.lost) {
         this.o.ledger({
           class: request.class,
@@ -830,9 +831,10 @@ export class ConnectorService {
   /**
    * A request sent, and the service's answer. One that changes something and whose answer was lost throws as that (`lost`):
    * an HTTP request's or an MCP call's own, or that of a native's step that changes something, whatever the native makes of
-   * it; or a native that stopped after one of its steps had.
+   * it; or a native that stopped after one of its steps had. `by`: who called, where an agent did: a connected app's call
+   * asks you nothing in the middle of it.
    */
-  private async send(manifest: ConnectorManifest, request: ConnectorRequest, context?: NativeContext): Promise<ConnectorResult> {
+  private async send(manifest: ConnectorManifest, request: ConnectorRequest, by: string | undefined, context?: NativeContext): Promise<ConnectorResult> {
     const steps: { done: boolean; lost: LostOutcome | null } = { done: false, lost: null };
     const answered = (result: ConnectorResult, at: string): ConnectorResult => {
       if (result.unknown) throw this.lostCall(manifest, { why: result.unknown, at, ...(result.mcp ? {} : { status: result.status }), ...(result.body.trim() ? { said: `It said: ${excerpt(result, 400)}` } : {}) });
@@ -870,13 +872,18 @@ export class ConnectorService {
       }
       // An MCP server may ask you a question mid-call: it waits in your Inbox (questions.ts), answered by you alone.
       const ask = this.o.ask;
-      // A package's server is reached over its sandbox's stdio (started on demand, held to the pin of the tool called).
-      const over = request.kind === "mcp" && manifest.package ? await this.packages(manifest, (packages) => packages.transport(manifest, request.remote)) : undefined;
       if (request.kind === "mcp") {
-        const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request);
+        // A package's server is reached over its sandbox's stdio (started on demand, held to the pin of the tool called).
+        const over = manifest.package ? await this.packages(manifest, (packages) => packages.transport(manifest, request.remote)) : undefined;
+        // In a connected app's call a question never reaches you: nothing there shows whose call asks, so it is declined at
+        // once, and the app is told that it was.
+        let declined = false;
+        const elicit: Parameters<typeof callMcpTool>[0]["elicit"] = by !== undefined && appOfCaller(by) !== null ? async () => ((declined = true), { action: "decline" }) : ask ? (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) : undefined;
+        const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(elicit ? { elicit } : {}) }, manifest, request);
         // (A package's text answer that is JSON nested past the bound, whole or over its parts, is withheld: whatever shows it would
         // indent it. What came of the call is what its server said, its words withheld or not.)
-        return answered(manifest.package && deepJson(said.body) ? { ...said, body: `(its answer is JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels: withheld)` } : said, request.target);
+        const result = answered(manifest.package && deepJson(said.body) ? { ...said, body: `(its answer is JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels: withheld)` } : said, request.target);
+        return declined ? { ...result, body: `${result.body}\n\n${APP_NOT_ASKED}`.trim() } : result;
       }
       return answered(await sendConnectorRequest(ctx, manifest, request), request.target);
     } catch (error) {
@@ -1176,7 +1183,7 @@ export class ConnectorService {
       this.asFiled(manifest, action);
       sending = true;
       // A native is told whether the approval was its own, and what it stood on when that was just now.
-      result = await this.send(manifest, request, context ?? { own: action.self });
+      result = await this.send(manifest, request, action.by, context ?? { own: action.self });
       ok = result.ok;
       status = result.status;
       receipt = secret ? sized(result) : excerpt(result, 1500);
