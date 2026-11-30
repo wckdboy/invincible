@@ -877,8 +877,6 @@ export class OutsideAgents {
 
   /** All its artifacts, as a task carries them: rendered only where they changed. */
   private takeArtifacts(held: Held, artifacts: readonly A2AArtifact[]): void {
-    const same = artifacts.length === held.raw.length && artifacts.every((a, i) => JSON.stringify(a) === JSON.stringify(held.raw[i]));
-    if (same) return;
     const before = new Map(held.raw.map((a, i) => [JSON.stringify(a), held.views[i]]));
     held.raw = [...artifacts];
     held.at = new Map(held.raw.map((a, i) => [a.artifactId, i]));
