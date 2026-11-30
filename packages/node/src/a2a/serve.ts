@@ -407,6 +407,17 @@ export class A2AServer {
   /** A call, answered. `lasts`: an answer that goes on (a stream), so whoever listens lets it outlast its idle timer. */
   async handle(req: Request, lasts: (answer: Response) => void = () => {}): Promise<Response> {
     const url = new URL(req.url);
+    const rpc = url.pathname === `${A2A_RESOURCE.path}/rpc`;
+    try {
+      return await this.answer(req, url, rpc, lasts);
+    } catch (error) {
+      // (Whatever failed, and wherever: what was thrown is this node's alone to read.)
+      this.deps.log(`a2a serve: ${why(error)}`);
+      return rpc ? rpcAnswer(null, { error: a2aRpcError("internal") }) : restError("internal");
+    }
+  }
+
+  private async answer(req: Request, url: URL, rpc: boolean, lasts: (answer: Response) => void): Promise<Response> {
     const origin = await this.serving();
     const authority = this.ports.authority?.();
     const apps = this.ports.apps?.();
@@ -432,7 +443,6 @@ export class A2AServer {
     if (!grant.scopes.includes(ASK_SCOPE)) return said(403, a2aRestError("invalidRequest", `this grant doesn't hold ${ASK_SCOPE}, which asking for work here needs`));
     const limited = apps.count(grant);
     if (limited) return said(429, a2aRestError("invalidRequest", limited), { "retry-after": "60" });
-    const rpc = url.pathname === `${A2A_RESOURCE.path}/rpc`;
     const version = (req.headers.get(A2A_VERSION_HEADER) ?? url.searchParams.get(A2A_VERSION_HEADER) ?? "").trim();
     if (version !== A2A_VERSION) {
       const message = `this node speaks A2A ${A2A_VERSION} (an empty or absent ${A2A_VERSION_HEADER} means 0.3)`;
@@ -446,8 +456,7 @@ export class A2AServer {
       if (error instanceof Forbidden) return said(403, a2aRestError("invalidRequest", error.message));
       if (error instanceof Ended) return said(401, a2aRestError("invalidRequest", error.message), { "www-authenticate": `${challenge}, error="invalid_token"` });
       if (error instanceof ProtocolError) return rpc ? rpcAnswer(null, { error: a2aRpcError(error.name_, error.message) }) : restError(error.name_, error.message);
-      this.deps.log(`a2a serve: ${(error as Error).message}`);
-      return rpc ? rpcAnswer(null, { error: a2aRpcError("internal") }) : restError("internal");
+      throw error;
     }
   }
 
@@ -623,16 +632,16 @@ export class A2AServer {
   /** An ask, made as connected apps make it: the task, or which of this node's fixed words say it wasn't. Why is yours
    * to read, in this node's log: it can name a grant, its money, an agent's node or a path. */
   private asking(grant: A2AGrant, ask: () => ReturnType<A2AApps["ask"]>): { ok: true; task: TeamTask } | { ok: false; said: string } {
-    let why: string;
+    let reason: string;
     let said: string;
     try {
       const asked = ask();
       if (asked.ok) return asked;
-      [why, said] = [asked.why, REJECTED.limits];
+      [reason, said] = [why(asked.why), REJECTED.limits];
     } catch (error) {
-      [why, said] = [(error as Error).message, REJECTED.failed];
+      [reason, said] = [why(error), REJECTED.failed];
     }
-    this.deps.log(`a2a serve: ${grant.principal} asked, and wasn't taken: ${plainLine(why).slice(0, 300)}`);
+    this.deps.log(`a2a serve: ${grant.principal} asked, and wasn't taken: ${reason}`);
     return { ok: false, said };
   }
 
@@ -757,7 +766,7 @@ export class A2AServer {
             send({ statusUpdate: { taskId: task.id, contextId: row.context, status: task.status, ...(task.metadata ? { metadata: task.metadata } : {}) } });
           }
         } catch (error) {
-          if (!stopped) this.deps.log(`a2a serve: a stream ended: ${(error as Error).message}`);
+          if (!stopped) this.deps.log(`a2a serve: a stream ended: ${why(error)}`);
         } finally {
           ended();
           try {
@@ -782,7 +791,7 @@ export class A2AServer {
       return url;
     } catch (error) {
       // (One sentence, whatever it is refused for: which names resolve here, and to what, is this node's alone to know.)
-      this.deps.log(`a2a serve: ${grant.principal} asked to be told at an address that is refused: ${plainLine((error as Error).message).slice(0, 200)}`);
+      this.deps.log(`a2a serve: ${grant.principal} asked to be told at an address that is refused: ${why(error)}`);
       throw new ProtocolError("invalidParams", "a push notification goes to an https address on the internet alone");
     }
   }
@@ -889,7 +898,7 @@ export class A2AServer {
       this.deps.ledger?.({ class: "outward", resource: "app", target: `app.${p.grant} ${host}`, verdict: "allow", reason: "a connected app told of its task, where it asked", detail: `${p.task} · ${response.status}` });
       return response.status >= 200 && response.status < 300;
     } catch (error) {
-      this.deps.log(`a2a push to ${host}: ${plainLine((error as Error).message).slice(0, 200)}`);
+      this.deps.log(`a2a push to ${host}: ${why(error)}`);
       return false;
     }
   }
@@ -900,6 +909,9 @@ export class A2AServer {
 /** What a connected app is called: what it is, then its own name, quoted (an outside agent is “Outside agent …”: the two
  * never read alike, whatever either calls itself). */
 const appCalled = (name: string): string => `Connected app “${plainLine(name).slice(0, 80).replace(/[“”„‟«»"]/g, "'")}”`;
+
+/** Why something failed, as this node's log has it: a line, plain, whatever was thrown. */
+const why = (error: unknown): string => plainLine(String((error as Error | null)?.message ?? error)).slice(0, 300);
 
 /** What a caller is told of an ask that wasn't taken: these words and no others. */
 const REJECTED = { limits: "It is past what this node's owner allows this app now.", failed: "It can't be taken now." } as const;

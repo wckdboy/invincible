@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, type SandboxLayoutView, type NodeIdentity, pricesOf, PublicOrigin, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView, type RouteName, readsLate } from "@invincible/core";
+import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, type SandboxLayoutView, type NodeIdentity, plainLine, pricesOf, PublicOrigin, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView, type RouteName, readsLate } from "@invincible/core";
 import { type ModelsContext, CATALOG, GatewayTokens, installedConnectors, type OAuthEndpoints, PLAN_PROVIDERS, pinLegacyKeys, refusedKeysOf, signInWindowsOf, windowsOf } from "@invincible/models";
 // The apps' own words for a task's verdict, cost and what can be done with it (the CLI reads them too).
 import { activityOf } from "../../../apps/web/src/lib/live-activity.ts";
@@ -808,7 +808,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   // until the node has an authorization server to authorize each caller (connected apps). Its push notifications go out
   // every two seconds, for the tasks that moved.
   const a2aServer = new A2AServer({ path: join(home.dir, "a2a.db"), identity, origin: async () => (await getPublicOrigin()).origin, ledger, log, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
-  const a2aPush = setInterval(() => void a2aServer.push().catch((error: unknown) => log(`a2a push: ${(error as Error).message}`)), 2000);
+  const a2aPush = setInterval(() => void a2aServer.push().catch((error: unknown) => log(`a2a push: ${plainLine(String((error as Error | null)?.message ?? error)).slice(0, 300)}`)), 2000);
   // What you attach to your messages: kept while a kept chat or a room's message carries it (or a chat used it this
   // week), then removed.
   const uploads = new Uploads(join(home.dir, "uploads"));

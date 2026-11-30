@@ -68,19 +68,26 @@ function world(opts: Options = {}) {
   let counted = 0;
   let apps = opts.appsOn !== false;
   let origin = "";
+  const failing = new Map<string, Error>();
+  const meets = (at: string) => {
+    const error = failing.get(at);
+    if (error) throw error;
+  };
+  let unhandled = 0;
   const authority: A2AAuthority = {
     verify: (bearer, resource) => {
+      meets("verify");
       if (bearer === "mcp") return resource === "/mcp" ? { ok: true, grant: grantOf("g-mcp") } : { ok: false, why: "the token is for another resource" };
       const grant = grants[bearer];
       return resource === "/a2a" && grant && !revoked.has(grant.id) ? { ok: true, grant } : { ok: false, why: "the token is unknown, or was revoked" };
     },
     grant: (id) => Object.values(grants).find((g) => g.id === id) ?? null,
     alive: (grant) => !revoked.has(grant.id),
-    resourceMetadataUrl: (at, path) => `${at}/.well-known/oauth-protected-resource${path}`,
+    resourceMetadataUrl: (at, path) => (meets("resourceMetadataUrl"), `${at}/.well-known/oauth-protected-resource${path}`),
   };
   const rules: A2AApps = {
     on: () => apps,
-    count: () => (++counted > 1000 ? "this app made its most calls in a minute" : null),
+    count: () => (meets("count"), ++counted > 1000 ? "this app made its most calls in a minute" : null),
     ask: (grant, input) => {
       const thrown = opts.throws?.();
       if (thrown) throw thrown;
@@ -96,7 +103,7 @@ function world(opts: Options = {}) {
     },
   };
   const move = (id: string, over: Partial<TeamTask>) => Object.assign(tasks.get(id)!, { ...over, updatedAt: Date.now() + 1 });
-  const team: A2ATeam = { agent: (id) => agents[id] ?? null, task: (id) => tasks.get(id) ?? null, stop: (id) => void move(id, { status: "stopped" }), costUsd: (task) => (task.status === "done" ? 0.37 : null) };
+  const team: A2ATeam = { agent: (id) => (meets("card"), agents[id] ?? null), task: (id) => tasks.get(id) ?? null, stop: (id) => void move(id, { status: "stopped" }), costUsd: (task) => (meets("costUsd"), task.status === "done" ? 0.37 : null) };
   const ledger: LedgerEntryInput[] = [];
   let signs = 0;
   let origins = 0;
@@ -105,12 +112,13 @@ function world(opts: Options = {}) {
   const counting = { ...identity, sign: (m: Uint8Array) => (signs++, identity.sign(m as never)) } as typeof identity;
   const server = new A2AServer({ path: opts.path ?? ":memory:", identity: counting, origin: async () => {
     origins++;
+    meets("origin");
     if (opts.originMs) await Bun.sleep(opts.originMs);
     return opts.without === "origin" ? null : origin;
   }, ledger: (e) => void ledger.push(e), resolve: opts.resolve ?? (async () => ["203.0.113.10"]), ...(opts.fetch ? { fetch: opts.fetch } : {}), log: (l) => void logged.push(l), ...(opts.bodyMs ? { bodyMs: opts.bodyMs } : {}), ...(opts.fence === null ? {} : { fence: opts.fence ?? "fake-fence-key-of-this-test" }) });
-  server.attach({ team: () => (opts.without === "team" ? null : team), authority: () => (opts.without === "authority" ? null : authority), apps: () => (opts.without === "apps" ? null : rules) });
+  server.attach({ team: () => (meets("team"), opts.without === "team" ? null : team), authority: () => (opts.without === "authority" ? null : authority), apps: () => (opts.without === "apps" ? null : rules) });
   const lasting: boolean[] = [];
-  const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => server.handle(req, () => void lasting.push(true)) });
+  const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => server.handle(req, () => void lasting.push(true)).catch(() => (unhandled++, new Response("unhandled", { status: 500 }))) });
   ends.push(() => void http.stop(true));
   origin = `http://127.0.0.1:${http.port}`;
   if (opts.on !== false) server.setOn(true);
@@ -121,7 +129,7 @@ function world(opts: Options = {}) {
     rpc(token, "SendMessage", { message: { messageId: more.id ?? crypto.randomUUID(), role: "ROLE_USER", parts: [{ text: words }], ...(more.skill ? { metadata: { skill: more.skill } } : {}) }, ...(more.metadata ? { metadata: more.metadata } : {}), ...(more.configuration ? { configuration: more.configuration } : {}) });
   const send = async (token: string, words: string, more: Parameters<typeof say>[2] = {}) => ((await (await say(token, words, more)).json()) as any).result.task;
   const call = async (token: string, method: string, params: unknown) => (await (await rpc(token, method, params)).json()) as any;
-  return { server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
+  return { fail: (at: string, error: Error) => void failing.set(at, error), unhandled: () => unhandled, server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
 }
 const done: Partial<TeamTask> = { status: "done", verified: true, progress: "", output: "Fixed the import of ISO dates; four tests cover it.\n\nReview: PASS", record: { startedAt: 0, endedAt: 42_000, ended: "done", commands: 3, revisions: 0, spent: [], proof: { before: [1], after: [0], review: "pass", sameModel: false } } };
 
@@ -266,6 +274,42 @@ describe("who may call it", () => {
     expect(await raw("not json")).toBe(-32700);
     expect((await w.rpc("good", "SendMessage", { message: { messageId: "m", role: "ROLE_USER", parts: [{ text: "x".repeat(SERVE_LIMITS.goal + 1) }] } }).then((r) => r.json()) as any).error.code).toBe(-32602);
   });
+});
+
+describe("a call whose own checking fails", () => {
+  test("is an error in the protocol's own words, whatever fails of it and wherever: what was thrown is in this node's log alone, plain (L3, L8)", async () => {
+    const secret = "no such row in /var/private/auth.db\u001b[2J\r\n2026 fake line\u202e";
+    for (const at of ["origin", "verify", "resourceMetadataUrl", "count", "team", "card"] as const) {
+      const w = world();
+      w.fail(at, new Error(secret));
+      const card = await fetch(`${w.origin}/.well-known/agent-card.json`);
+      const call = await w.rpc("good", "GetTask", { id: "x" });
+      const rest = await fetch(`${w.origin}/a2a/tasks/x`, { headers: w.headers("good") });
+      const answers = await Promise.all([card, call, rest].map(async (r) => [r.status, await r.text()] as const));
+      // (Each call met it, and each is an answer of this node's, in its own binding's shape: never what was thrown, never left
+      // to whoever listens.)
+      expect([at, JSON.parse(answers[1]![1])]).toEqual([at, { jsonrpc: "2.0", id: null, error: expect.objectContaining({ code: -32603, message: "Internal error" }) }]);
+      expect([at, answers[2]![0], JSON.parse(answers[2]![1])]).toEqual([at, 500, { error: expect.objectContaining({ status: "INTERNAL" }) }]);
+      for (const [status, text] of answers) expect([at, status, text]).toEqual([at, expect.any(Number), expect.not.stringMatching(/private|fake line|auth\.db/)]);
+      expect([at, w.unhandled()]).toEqual([at, 0]);
+      const lines = w.logged.filter((l) => l.includes("no such row"));
+      expect([at, lines.length > 0]).toEqual([at, true]);
+      for (const line of lines) expect([at, line]).toEqual([at, expect.not.stringMatching(/[\u0000-\u001f\u202e]/)]);
+    }
+  });
+
+  test("as a stream's is: said in the log, plain, and the stream ends (L8)", async () => {
+    const w = world();
+    const task = await w.send("good", "Fix it");
+    const stream = await w.rpc("good", "SubscribeToTask", { id: task.id });
+    const reader = stream.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain(task.id);
+    w.fail("costUsd", new Error("the store\u001b[2J\nis closed"));
+    w.move(w.last(), done);
+    for (;;) if ((await reader.read()).done) break;
+    const [line] = w.logged.filter((l) => l.includes("a stream ended"));
+    expect(line).toBe("a2a serve: a stream ended: the store[2J is closed");
+  }, 15_000);
 });
 
 describe("what a caller's message becomes", () => {
