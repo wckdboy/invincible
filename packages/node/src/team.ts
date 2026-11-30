@@ -3,7 +3,7 @@ import {
   TEAM_PRIMARY, TEAM_LIMITS, capLabel, TeamControlInput, TeamRoomId, type TeamSayInput, AgentId, TeamSteerInput, type TeamSteer,
   type Agent, type AgentInput, type TeamRecruitInput, type TeamRoom, type TeamRoomInput, type TeamPostInput, type TeamWorkspace,
   type TeamMessage, type TeamTask, type TeamTaskChanges, type TeamTaskInput, type TeamTaskRecord, type TeamTrailEntry, type TeamSnapshot, type TeamRoomView, type TeamOverview, type TeamSeenInput,
-  type InterventionKind, type TeamWorkStatus, type TeamTaskFix, type TeamTaskShipped, type TeamMergeInput,
+  type InterventionKind, type TeamWorkStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamMergeInput,
 } from "../../core/src/team.ts";
 import { CUT_OFF, TeamStore, TeamError, teamInput, teamOutput, teamText, WITHDRAWN, YOURS_STOPPED, type TeamAnswer, type TeamAsker, type TeamJob, type TeamSelection } from "./team-store.ts";
 
@@ -164,7 +164,7 @@ export class TeamService {
    * Work proposed to an agent, waiting for a yes: the primary's from your backlog (backlog.ts), which it may approve
    * itself; or a task another node handed over beyond your grant (`node:<id>`, fabric/handoff.ts), which only you approve.
    */
-  proposeTask(input: TeamTaskInput, by: string = TEAM_PRIMARY): TeamTask { this.accepting(); const task = this.store.createTask(input, { givenBy: by, propose: true }); this.changed(); return task; }
+  proposeTask(input: TeamTaskInput, by: string = TEAM_PRIMARY, app?: TeamTaskApp): TeamTask { this.accepting(); const task = this.store.createTask(input, { givenBy: by, propose: true, ...(app ? { app } : {}) }); this.changed(); return task; }
   /** What the primary may commit on its own word in a day while you set no usage budget: yours to set, never its. */
   ownDaily(): number { return this.store.ownDaily(); }
   setOwnDaily(usd: number): number { this.accepting(); const set = this.store.setOwnDaily(usd); this.changed(); return set; }
@@ -232,6 +232,8 @@ export class TeamService {
     if (this.store.agent(work.assignee)?.enabled === false) return `You paused @${work.assignee}: ${words.agent} is yours.`;
     if (this.store.room(work.room)?.paused) return `Its conversation is paused: ${words.room} is yours.`;
     const goal = sameGoal(work.goal);
+    const asked = doing === "give" ? this.store.appsUnapproved(this.store.now() - 86_400_000).find((task) => sameGoal(task.goal) === goal) : undefined;
+    if (asked) return `An app you connected asked for that work (“${asked.title}”, ${asked.id}) and you haven't approved it: giving it is yours.`;
     const ended = this.store.yoursEnded(this.store.now() - 86_400_000).find((task) => sameGoal(task.goal) === goal);
     return ended ? `${YOURS_STOPPED.get(ended.error!)!.replace(/ it$/, "")} that work in the last day (“${ended.title}”, ${ended.id}): ${words.goal} is yours.` : null;
   }
@@ -240,12 +242,12 @@ export class TeamService {
    * again as it is written (nothing between the two awaits) so two at once can't both take what one fits. It waits its
    * turn like any task, and its trail says whose word it was (`said`) and what it was within.
    */
-  giveOwn(input: TeamTaskInput, said = "Given by your agent on its own word", fix?: TeamTaskFix): TeamTask {
+  giveOwn(input: TeamTaskInput, said = "Given by your agent on its own word", fix?: TeamTaskFix, app?: TeamTaskApp): TeamTask {
     this.accepting();
     const yours = this.whyYours(input, "give");
     if (yours) throw new TeamError(409, yours);
     const bound = this.mayGiveOwn(input.budgetUsd);
-    const task = this.store.createTask(input, { givenBy: TEAM_PRIMARY, own: true, ...(fix ? { fix } : {}) });
+    const task = this.store.createTask(input, { givenBy: TEAM_PRIMARY, own: true, ...(fix ? { fix } : {}), ...(app ? { app } : {}) });
     this.store.noteTask(task.id, `${said}, within its budget of $${input.budgetUsd}, ${this.within(bound)}`.slice(0, 500));
     this.changed();
     this.kick();
@@ -273,7 +275,7 @@ export class TeamService {
     const proposed = this.proposal(task);
     // A task another node handed over beyond your grant is yours alone to approve, whatever it would spend.
     if (proposed.proposedBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over beyond your grant: approving it is yours alone, whatever it would spend.");
-    if (proposed.proposedBy?.startsWith("app:")) throw new TeamError(403, "A connected app asked for it: approving it is yours alone, whatever it would spend.");
+    if (proposed.app) throw new TeamError(403, proposed.proposedBy?.startsWith("app:") ? "An app you connected asked for it: approving it is yours alone, whatever it would spend." : "An app you connected asked for the work it follows from: approving it is yours alone, whatever it would spend.");
     const yours = this.whyYours(proposed, "approve");
     if (yours) throw new TeamError(409, yours);
     const bound = this.ownMoney(proposed.budgetUsd, "approve", "Approve it yourself, or decline it.");
@@ -302,6 +304,10 @@ export class TeamService {
     this.changed();
     this.kick();
   }
+  /** Why a task a connected app asked for isn't the primary's to run some other way: you never approved it. Null: none's, or you did. */
+  private whyAppsYours(task: TeamTask, doing: string): string | null {
+    return task.app && !task.app.approved ? `An app you connected asked for it and you haven't approved it: ${doing} is yours.` : null;
+  }
   private proposal(task: string): TeamTask {
     const proposed = this.store.task(task);
     if (!proposed) throw new TeamError(404, "No such team task.");
@@ -317,6 +323,7 @@ export class TeamService {
     const proposed = this.proposal(task);
     // Another node's, beyond your grant: the answer to it is yours, a no as a yes is (approveOwnOrSay).
     if (proposed.proposedBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over beyond your grant: declining it is yours alone.");
+    if (proposed.app) throw new TeamError(403, "An app you connected asked for it: declining it is yours alone.");
     const said = (proposed.proposedBy === TEAM_PRIMARY ? `${WITHDRAWN}: ${why}.` : `Declined by your agent: ${why}`).slice(0, 500);
     this.store.finish(task, "stopped", said);
     this.store.noteTask(task, said);
@@ -352,6 +359,8 @@ export class TeamService {
     if (work.status !== "stopped" && work.status !== "failed" && work.status !== "interrupted") throw new TeamError(409, `Only work that stopped, failed or was cut off is taken up again: this one is ${work.status}.`);
     // Another node's work: your resume, by its id, is the one that reaches it (store.resume), held to its node and your grant.
     if (work.givenBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over: taking it up again is yours.");
+    const asked = this.whyAppsYours(work, "taking it up");
+    if (asked) throw new TeamError(403, asked);
     const yoursSaid = work.error === null ? undefined : YOURS_STOPPED.get(work.error);
     if (yoursSaid) throw new TeamError(409, `${yoursSaid}: taking it up again is yours.`);
     if (work.error === CUT_OFF) throw new TeamError(409, "A crash cut it off mid-work: what it had done is yours to review before it runs again.");
@@ -388,6 +397,8 @@ export class TeamService {
     if (!before) throw new TeamError(404, "No such team task to give again.");
     // Another node's work, as its own: its words would run in its agent's own VM, on no grant of yours.
     if (before.givenBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over: giving it again is yours.");
+    const asked = this.whyAppsYours(before, "giving it again");
+    if (asked) throw new TeamError(403, asked);
     if (before.status === "queued" || before.status === "running" || before.status === "proposed") throw new TeamError(409, "It hasn't ended: steer it, or stop it first.");
     if (before.outcome) throw new TeamError(409, "It is a step of an outcome, which gives its work again within its own budget.");
     // What you stopped or declined, or work of an agent or a conversation you paused, is yours to give again, as it is
@@ -410,7 +421,7 @@ export class TeamService {
       ...(give.from ? { from: { task: before.id, step: give.from } } : {}),
       ...(before.models?.length ? { models: before.models } : {}),
     };
-    return this.giveOwn(input, `Given again by your agent after “${before.title}” (${before.id})${give.from ? `, from its step ${give.from}` : ""}: ${give.why}`);
+    return this.giveOwn(input, `Given again by your agent after “${before.title}” (${before.id})${give.from ? `, from its step ${give.from}` : ""}: ${give.why}`, undefined, before.app);
   }
   /** One it proposed, taken back before you answered it (backlog.ts: its step done, or another first): it never ran. */
   withdrawProposal(task: string, why: string): void {
@@ -543,8 +554,15 @@ export class TeamService {
     if (input.room) this.store.requireRoom(input.room);
     if (input.agent) { this.store.requireAgent(input.agent); this.steady(input.agent); }
     if (input.task && !this.store.task(input.task)) throw new TeamError(404, "No such team task.");
+    // A connected app's task: your yes names the app, as what you were shown did (an older app of yours says no name, and
+    // so may have shown it as your own agent's). A resume of one you never approved is that yes.
+    const yours = input.task ? this.store.task(input.task) : null;
+    const yesTo = input.action === "approve" || (input.action === "resume" && !yours?.app?.approved) ? yours?.app : undefined;
+    if (yesTo && input.app !== yesTo.id) throw new TeamError(400, `“${yesTo.name}”, an app you connected, asked for this. Update this app or the CLI to approve it: yours doesn't say so yet.`);
+    if (yours && input.app !== undefined && input.app !== yours.app?.id) throw new TeamError(400, "That isn't an app's task, or it is another app's.");
     if (input.action === "approve") {
       this.store.approve(input.task!);
+      this.store.markAppApproved(input.task!);
       this.changed(); this.kick();
       return this.snapshot();
     }
@@ -562,6 +580,7 @@ export class TeamService {
       if (input.room) this.store.pauseRoom(input.room, false);
       if (input.agent) this.store.enable(input.agent, true);
       this.store.resume(select);
+      if (yours?.app && !yours.app.approved) this.store.markAppApproved(yours.id);
       if (given && this.store.task(given.id)?.status === "queued") this.options.resumedHanded?.(given);
     } else {
       if (input.room) this.store.pauseRoom(input.room, true);
@@ -743,6 +762,7 @@ export class TeamService {
     const context: TeamRunContext = {
       signal,
       chainId: job.chainId,
+      app: this.store.appOfChain(job.chainId),
       acting: () => this.store.acted(job.id),
       send: (raw, text) => {
         budget();

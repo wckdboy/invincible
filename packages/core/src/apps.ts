@@ -1,7 +1,7 @@
 import { z } from "zod";
 export * from "./apps-words.ts";
 import { AuthRequestId } from "./oauth.ts";
-import { APP_LIMITS, APP_READS, APP_SCOPES } from "./apps-words.ts";
+import { APP_GIVER, APP_LIMITS, APP_READS, APP_SCOPES } from "./apps-words.ts";
 import { AgentId, TeamTaskId } from "./team.ts";
 
 /*
@@ -26,7 +26,7 @@ export const appArm = (grant: string): string => `${APP_ARM_PREFIX}${grant}`;
 /** The grant an app's principal is, or null for any other. */
 export const grantOfArm = (label: string | undefined): string | null => (label?.startsWith(APP_ARM_PREFIX) && AppGrantId.safeParse(label.slice(APP_ARM_PREFIX.length)).success ? label.slice(APP_ARM_PREFIX.length) : null);
 /** A task an app asked for is given by `app:<grant>`: only you approve it. */
-export const appGiver = (grant: string): string => `app:${grant}`;
+export const appGiver = (grant: string): string => `${APP_GIVER}${grant}`;
 
 export const AppRequestInput = z.strictObject({ id: AuthRequestId });
 export const AppConsentInput = z.strictObject({

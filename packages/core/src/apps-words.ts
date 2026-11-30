@@ -48,3 +48,6 @@ export const APP_NOT_PRIVATE = "Apps can't use your mail, Drive, Home Assistant 
 /** What the consent page and a refusal say of a spend limit of $0, and how to raise it. */
 export const APP_SPEND_NONE =
   "Its spend limit is $0 a day, so nothing it asks for that spends money runs: raise it in Settings → Permissions → Connected apps, or with `invincible apps limit <id> <dollars>`, from a device that holds fleet:admin.";
+
+/** What a task's giver begins with where a connected app asked for it: `app:<grant>` (core's appGiver). */
+export const APP_GIVER = "app:";

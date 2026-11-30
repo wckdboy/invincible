@@ -1,6 +1,6 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { TeamStore } from "../src/team-store.ts";
-import { TeamError, TeamService } from "../src/team.ts";
+import { TeamError, TeamService, type TeamServiceOptions } from "../src/team.ts";
 
 /*
  * A task a connected app asked for (docs/CONNECTED-APPS.md) is a proposal only you approve: the primary's own yes, which
@@ -16,12 +16,27 @@ afterEach(async () => {
   }
 });
 
-function setup() {
-  const store = new TeamStore(":memory:");
-  store.saveAgent({ id: "ada", name: "Ada" });
-  const service = new TeamService({ store, respond: async () => "", executeTask: async () => ({ verified: true, output: "Verified" }) });
+const APP = "app:ag_AAAAAAAAAAAAAAAAAAAAAA";
+const NAMED = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Example App" };
+
+function setup(options: Partial<Omit<TeamServiceOptions, "store">> = {}) {
+  const clock = { now: Date.UTC(2026, 10, 30, 12) };
+  const store = new TeamStore(":memory:", () => clock.now);
+  for (const [id, name] of [["ada", "Ada"], ["lin", "Lin"]] as const) store.saveAgent({ id, name });
+  store.saveRoom({ id: "workshop", name: "Workshop", members: ["ada", "lin"], turnBudget: 8 });
+  const ran: { title: string; goal: string; givenBy?: string; app?: unknown }[] = [];
+  const service = new TeamService({
+    store,
+    respond: async () => "",
+    executeTask: async (_agent, { title, goal, givenBy, app }) => {
+      ran.push({ title, goal, ...(givenBy ? { givenBy } : {}), ...(app ? { app } : {}) });
+      return { verified: true, output: "Verified" };
+    },
+    ...options,
+  });
   open.push({ store, service });
-  return { store, service };
+  const ask = (title = "Tidy", room = service.direct("ada").id) => service.proposeTask({ room, assignee: "ada", title, goal: `${title}: an app's words.`, budgetUsd: 0.5 }, APP, NAMED);
+  return { store, service, ran, ask, clock };
 }
 
 test("the primary can't approve what an app asked for, however little it would spend", () => {
@@ -45,4 +60,149 @@ test("what an app committed: what it asked for in the day, those you declined as
   service.control({ task: first.id, action: "stop" });
   expect(store.asked(by, 0)).toMatchObject({ usd: 0.5, waiting: 1 });
   expect(store.asked(by, Date.now() + 1000)).toMatchObject({ usd: 0, waiting: 0, tasks: [] });
+});
+
+// The security review of 30 November 2026, H1: run to done by each of these, with no yes of yours.
+describe("the primary gets no task an app asked for run", () => {
+  const YOURS = "An app you connected asked for it";
+  test("it never declines one, and so can't take up or give again what it declined", async () => {
+    const { store, service, ran, ask } = setup();
+    const task = ask();
+    expect(() => service.declineOwn(task.id, "not now")).toThrow(`${YOURS}: declining it is yours alone.`);
+    expect(store.task(task.id)?.status).toBe("proposed");
+    service.start();
+    await service.settled();
+    expect(ran).toEqual([]);
+  });
+
+  test("however one ended before you approved it, taking it up or giving it again is yours", async () => {
+    const { store, service, ran, ask } = setup();
+    for (const [status, error] of [["stopped", "Declined by your agent: an older node's word"], ["stopped", "Its grant ended."], ["failed", "Its gates failed."], ["interrupted", "The node stopped."]] as const) {
+      const task = ask(`Ended ${status} ${error}`);
+      store.finish(task.id, status, error);
+      expect(() => service.resumeOwn(task.id, "try again")).toThrow(`${YOURS} and you haven't approved it: taking it up is yours.`);
+      expect(() => service.againOwn(task.id, { why: "try again" })).toThrow(`${YOURS} and you haven't approved it: giving it again is yours.`);
+      expect(() => service.againOwn(task.id, { why: "in other words", goal: "The same, said another way." })).toThrow("giving it again is yours");
+    }
+    service.start();
+    await service.settled();
+    expect(ran).toEqual([]);
+    expect(store.tasks().filter((t) => t.givenBy === "primary")).toEqual([]);
+  });
+
+  test("nor gives its words as a task of its own, while it waits or in the day after it ended unapproved", () => {
+    const { store, service, ask, clock } = setup();
+    const give = (goal: string) => service.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal, budgetUsd: 1 });
+    const waiting = ask("Waiting");
+    expect(() => give(waiting.goal)).toThrow("An app you connected asked for that work");
+    expect(() => give(`  ${waiting.goal.toUpperCase()}\n`)).toThrow("An app you connected asked for that work");
+    const ended = ask("Ended");
+    store.finish(ended.id, "stopped", "Its grant ended.");
+    expect(() => give(ended.goal)).toThrow("An app you connected asked for that work");
+    expect(give("Other work.").status).toBe("queued");
+    // A day on, one that still waits is still yours; one that ended isn't kept from it for ever.
+    clock.now += 86_400_000 + 1;
+    expect(() => give(waiting.goal)).toThrow("An app you connected asked for that work");
+    expect(give(ended.goal).status).toBe("queued");
+    // Approved by you, it is work like any.
+    service.control({ task: waiting.id, action: "approve", app: NAMED.id });
+    expect(give(waiting.goal).status).toBe("queued");
+  });
+
+  test("what you approved once, it may take up or give again as it may any work: still the app's", async () => {
+    const { store, service, ran, ask } = setup({ executeTask: async (_agent, task) => { ran.push({ title: task.title, goal: task.goal, ...(task.app ? { app: task.app } : {}) }); return { verified: false, output: "no" }; } });
+    const task = ask();
+    service.control({ task: task.id, action: "approve", app: NAMED.id });
+    service.start();
+    await service.settled();
+    expect(store.task(task.id)).toMatchObject({ status: "failed", app: NAMED });
+    expect(service.resumeOwn(task.id, "its gate is fixed").status).toBe("queued");
+    await service.settled();
+    const again = service.againOwn(task.id, { why: "narrower", goal: "Only the README." });
+    expect(again).toMatchObject({ givenBy: "primary", app: NAMED });
+    await service.settled();
+    expect(ran.map((r) => r.app)).toEqual([NAMED, NAMED, NAMED].map((a) => expect.objectContaining(a)));
+  });
+});
+
+describe("the app follows its work", () => {
+  test("every task an agent proposes while it works for an app is the app's, waits for you, and what follows from that one too", async () => {
+    const proposals: string[] = [];
+    const { store, service } = setup({
+      executeTask: async (agent, task, context) => {
+        if (task.title === "Tidy" || task.title === "Second") proposals.push(context.delegate({ assignee: agent.id === "ada" ? "lin" : "ada", title: task.title === "Tidy" ? "Second" : "Third", goal: "Passed on.", budgetUsd: 0.5 }).id);
+        return { verified: true, output: "Verified" };
+      },
+    });
+    const asked = service.proposeTask({ room: "workshop", assignee: "ada", title: "Tidy", goal: "An app's words.", budgetUsd: 0.5 }, APP, NAMED);
+    service.control({ task: asked.id, action: "approve", app: NAMED.id });
+    service.start();
+    await service.settled();
+    // Within its money, and still not the primary's to approve.
+    expect(store.task(proposals[0]!)).toMatchObject({ title: "Second", status: "proposed", proposedBy: "ada", app: NAMED });
+    expect(() => service.approveOwnOrSay(proposals[0]!, "it is small")).toThrow("An app you connected asked for the work it follows from: approving it is yours alone");
+    expect(() => service.declineOwn(proposals[0]!, "no")).toThrow("declining it is yours alone");
+    service.control({ task: proposals[0]!, action: "approve", app: NAMED.id });
+    await service.settled();
+    expect(store.task(proposals[1]!)).toMatchObject({ title: "Third", status: "proposed", proposedBy: "lin", app: NAMED });
+  });
+
+  test("a task that takes a step of it up, or depends on it, is the app's too; another's isn't", () => {
+    const { store, service, ask } = setup();
+    const task = ask("Tidy", "workshop");
+    store.keepCheckpoint(task.id, { step: 1, at: 1, commit: "a".repeat(40), command: "true" });
+    expect(service.createTask({ room: "workshop", assignee: "ada", title: "From it", goal: "Go on.", from: { task: task.id, step: 1 } }, "owner").app).toMatchObject(NAMED);
+    expect(service.createTask({ room: "workshop", assignee: "lin", title: "After it", goal: "Then.", dependsOn: [task.id] }, "owner").app).toMatchObject(NAMED);
+    expect(service.createTask({ room: "workshop", assignee: "lin", title: "Yours", goal: "Yours." }, "owner").app).toBeUndefined();
+  });
+
+  test("a conversation it began is the app's: what an agent is told of it while it answers there says so", async () => {
+    const heard: unknown[] = [];
+    const { service } = setup({
+      executeTask: async (_agent, _task, context) => { context.send({ agent: "lin" }, "@lin: a word."); return { verified: true, output: "ok" }; },
+      respond: async (agent, _room, _history, context) => { heard.push([agent.id, context.app ?? null]); return ""; },
+    });
+    const asked = service.proposeTask({ room: "workshop", assignee: "ada", title: "Tidy", goal: "An app's words.", budgetUsd: 0.5 }, APP, NAMED);
+    service.control({ task: asked.id, action: "approve", app: NAMED.id });
+    service.post({ room: "workshop", text: "@lin: yours." });
+    service.start();
+    await service.settled();
+    expect(heard).toEqual(expect.arrayContaining([["lin", null], ["lin", expect.objectContaining(NAMED)]]));
+    expect(heard).toHaveLength(2);
+  });
+
+  test("a giver that is an app's is the app's, whoever calls it: named or not", () => {
+    const { service } = setup();
+    expect(service.proposeTask({ room: "workshop", assignee: "ada", title: "T", goal: "G.", budgetUsd: 0.5 }, APP).app).toEqual({ id: NAMED.id, name: "an app" });
+  });
+});
+
+// H2, its closed end: what approves an app's task the way it did before apps can't.
+describe("your yes to an app's task names the app", () => {
+  test("approved, or resumed where you never approved it, without naming it or naming another, it is a 400 that says to update, and stays as it was", () => {
+    const { store, service, ask } = setup();
+    const yes = (task: string, action: "approve" | "resume", app?: string): string => {
+      try {
+        service.control({ task, action, ...(app ? { app } : {}) });
+        return "done";
+      } catch (error) {
+        return `${(error as TeamError).status} ${(error as Error).message}`;
+      }
+    };
+    const said = "400 “Example App”, an app you connected, asked for this. Update this app or the CLI to approve it: yours doesn't say so yet.";
+    const waiting = ask("Waiting");
+    for (const app of [undefined, "ag_BBBBBBBBBBBBBBBBBBBBBB"]) expect(yes(waiting.id, "approve", app)).toBe(said);
+    const ended = ask("Ended");
+    store.finish(ended.id, "stopped", "Declined by you.");
+    for (const app of [undefined, "ag_BBBBBBBBBBBBBBBBBBBBBB"]) expect(yes(ended.id, "resume", app)).toBe(said);
+    expect([store.task(waiting.id)?.status, store.task(ended.id)?.status]).toEqual(["proposed", "stopped"]);
+    expect([yes(waiting.id, "approve", NAMED.id), yes(ended.id, "resume", NAMED.id)]).toEqual(["done", "done"]);
+    for (const task of [waiting, ended]) expect(store.task(task.id)).toMatchObject({ status: "queued", app: { ...NAMED, approved: expect.any(Number) } });
+    // Approved once, your resume is a resume like any; and a task that is no app's takes no app's name.
+    store.finish(waiting.id, "failed", "Its gates failed.");
+    expect(yes(waiting.id, "resume")).toBe("done");
+    const yours = service.proposeTask({ room: "workshop", assignee: "ada", title: "Its own", goal: "Its own step.", budgetUsd: 1 });
+    expect(yes(yours.id, "approve", NAMED.id)).toBe("400 That isn't an app's task, or it is another app's.");
+    expect(yes(yours.id, "approve")).toBe("done");
+  });
 });

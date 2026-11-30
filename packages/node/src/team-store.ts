@@ -8,8 +8,9 @@ import { z } from "zod";
 import {
   TEAM_PRIMARY, TEAM_LIMITS, TEAM_OWNER, AgentId, AgentInput, TeamRecruitInput, TeamRoomInput, TeamPostInput, TeamSayInput, TeamTaskChanges, TeamTaskInput, TeamTaskRecord, type TeamTrailEntry, TeamWorkspace,
   type Agent, type TeamRoom, type TeamMessage, type TeamTask, type TeamDelivery, type TeamSnapshot, type TeamRoomView, type TeamWorkStatus, type TeamOverview,
-  mergingOf, TeamMergeInput, TeamOutcomeInput, TeamOwnDailyInput, type TeamOutcomeStatus, type TeamTaskFix, type TeamTaskShipped, type TeamCheckpoint, type TeamSteer, heldModels, SENSITIVE_WORK,
+  mergingOf, TeamMergeInput, TeamOutcomeInput, TeamOwnDailyInput, type TeamOutcomeStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamCheckpoint, type TeamSteer, heldModels, SENSITIVE_WORK,
 } from "../../core/src/team.ts";
+import { APP_GIVER } from "../../core/src/apps-words.ts";
 import { type InterventionKind, type NorthStar, northStar } from "../../core/src/interventions.ts";
 import { TaskAccount } from "../../core/src/seats.ts";
 
@@ -344,6 +345,24 @@ export class TeamStore {
     const on = teamInput(z.boolean(), raw);
     this.db.query("INSERT INTO team_settings(key,value) VALUES('first',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(on ? "on" : "off");
     return on;
+  }
+  /** The connected app whose words a conversation began with, if a task in it is one's (TeamTask.app). */
+  appOfChain(chain: string): TeamTaskApp | null {
+    const row = this.db.query<{ app: string }, [string]>("SELECT json_extract(data, '$.app') AS app FROM team_jobs WHERE chain_id = ? AND json_extract(data, '$.app') IS NOT NULL ORDER BY seq LIMIT 1").get(chain);
+    return row ? (JSON.parse(row.app) as TeamTaskApp) : null;
+  }
+  /** The tasks a connected app asked for that you haven't approved: those that wait, and those that ended since `since`. */
+  appsUnapproved(since: number): TeamTask[] {
+    return this.db
+      .query<JobRow, [number]>("SELECT * FROM team_jobs WHERE kind='task' AND json_extract(data, '$.app') IS NOT NULL AND json_extract(data, '$.app.approved') IS NULL AND (status='proposed' OR updated_at > ?) ORDER BY seq DESC LIMIT 200")
+      .all(since)
+      .map((row) => this.taskOf(row));
+  }
+  /** You approved a connected app's task (your approval, or your resume of it): said on it from then on. */
+  markAppApproved(key: string): void {
+    const row = this.jobRow(key);
+    const data = row ? (JSON.parse(row.data) as { app?: TeamTaskApp }) : null;
+    if (data?.app) this.db.query("UPDATE team_jobs SET data=? WHERE id=?").run(JSON.stringify({ ...data, app: { ...data.app, approved: this.now() } }), key);
   }
   /** The tasks you stopped, paused or declined since `since` (YOURS_STOPPED), newest first: what its own giving keeps off (TeamService.giveOwn). */
   yoursEnded(since: number): TeamTask[] {
@@ -739,7 +758,7 @@ export class TeamStore {
     return key;
   }
   /** `own`: the primary gives it on its own word (TeamService.giveOwn), so its budget is kept as what it committed (team_own). */
-  createTask(raw: TeamTaskInput, by: { agent?: string; chainId?: string; givenBy?: string; fix?: TeamTaskFix; propose?: boolean; own?: boolean } = {}): TeamTask {
+  createTask(raw: TeamTaskInput, by: { agent?: string; chainId?: string; givenBy?: string; fix?: TeamTaskFix; propose?: boolean; own?: boolean; app?: TeamTaskApp } = {}): TeamTask {
     const input = teamInput(TeamTaskInput, raw);
     teamText([input.title, input.goal, ...(input.gates ?? [])].join("\n"));
     return this.db.transaction(() => {
@@ -778,10 +797,14 @@ export class TeamStore {
         from = { task: source.id, step: point.step, commit: point.commit, command: point.command };
       }
       const chain = by.chainId ?? this.chain(room);
+      // A connected app's words: its own ask, or what follows from one (the conversation it was proposed in, the task it
+      // is started from, one it comes after). Whoever asks, the app follows it.
+      const asking = by.givenBy?.startsWith(APP_GIVER) ? { id: by.givenBy.slice(APP_GIVER.length), name: by.app?.name ?? "an app" } : by.app;
+      const app = asking ?? this.appOfChain(chain) ?? (input.from ? this.task(input.from.task)?.app : undefined) ?? (input.dependsOn ?? []).map((before) => this.task(before)?.app).find(Boolean);
       // An agent's task is proposed to you: it is written down where it was asked for, and waits for your approval. So
       // is the work the primary offers an idle agent from your backlog (backlog.ts): a proposal isn't a give.
       const proposed = by.agent ? { proposedBy: by.agent } : by.propose ? { proposedBy: by.givenBy ?? TEAM_PRIMARY } : {};
-      const key = this.insertJob("task", room.id, input.assignee, chain, { title: input.title, goal: input.goal, dependsOn: input.dependsOn ?? [], gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}), verified: false, progress: "", output: "", ...(by.givenBy ? { givenBy: by.givenBy } : {}), ...(input.outcome ? { outcome: input.outcome } : {}), ...(models ? { models: [...models] } : {}), ...(from ? { from } : {}), ...(by.fix ? { fix: by.fix } : {}), ...proposed }, by.agent || by.propose ? "proposed" : "queued");
+      const key = this.insertJob("task", room.id, input.assignee, chain, { title: input.title, goal: input.goal, dependsOn: input.dependsOn ?? [], gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}), verified: false, progress: "", output: "", ...(by.givenBy ? { givenBy: by.givenBy } : {}), ...(input.outcome ? { outcome: input.outcome } : {}), ...(models ? { models: [...models] } : {}), ...(from ? { from } : {}), ...(by.fix ? { fix: by.fix } : {}), ...(app ? { app } : {}), ...proposed }, by.agent || by.propose ? "proposed" : "queued");
       if (by.own) this.db.query("INSERT INTO team_own(task,usd,at) VALUES(?,?,?)").run(key, input.budgetUsd ?? 0, this.now());
       return this.task(key)!;
     })();
@@ -866,7 +889,7 @@ export class TeamStore {
   private jobRow(id: string): JobRow | null { return this.db.query<JobRow, [string]>("SELECT * FROM team_jobs WHERE id = ?").get(id); }
   job(id: string): TeamJob | null { const row = this.jobRow(id); return row ? jobOf(row) : null; }
   private taskOf(row: JobRow): TeamTask {
-    const data = JSON.parse(row.data) as Pick<TeamTask, "title" | "goal" | "dependsOn" | "gates" | "budgetUsd" | "verified" | "progress" | "output" | "record" | "changes" | "givenBy" | "proposedBy" | "interventions" | "outcome" | "models" | "from" | "fix" | "shipped" | "steers">;
+    const data = JSON.parse(row.data) as Pick<TeamTask, "title" | "goal" | "dependsOn" | "gates" | "budgetUsd" | "verified" | "progress" | "output" | "record" | "changes" | "givenBy" | "proposedBy" | "interventions" | "outcome" | "models" | "from" | "fix" | "app" | "shipped" | "steers">;
     return { ...data, id: row.id, room: row.room, assignee: row.agent, chainId: row.chain_id, status: row.status, error: row.error, createdAt: row.created_at, updatedAt: row.updated_at };
   }
   task(id: string): TeamTask | null { const row = this.jobRow(id); return row?.kind === "task" ? this.taskOf(row) : null; }

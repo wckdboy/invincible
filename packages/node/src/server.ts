@@ -3649,7 +3649,7 @@ export function createApp(ctx: AppContext) {
       const why = known.ask(grant, input.agent, input.budgetUsd, () => {
         teamMember(input.agent);
         const room = teamOf().direct(input.agent);
-        const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, appGiver(grant.id));
+        const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, appGiver(grant.id), { id: grant.id, name: grant.client.name });
         team.store.noteTask(made.id, `Asked by the app "${grant.client.name}" you connected (${grant.id}), within its spend limit of $${grant.dailyUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.`.slice(0, 500));
         task = made;
         return made.id;
