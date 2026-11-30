@@ -39,7 +39,8 @@ function standIn(answer: (args: string[]) => { code: number; stdout?: string; st
     root,
     bin: "/usr/bin/docker",
     runner: async (args) => {
-      asked.push(args);
+      // (What was left from before is looked for once, before the first of anything: "one server at a time", below.)
+      if (!(args[0] === "ps" && args.some((a) => a.startsWith("label=")))) asked.push(args);
       if (args[0] === "info") return { code: 0, stdout: "linux\n", stderr: "" };
       const said = answer(args);
       return { code: said.code, stdout: said.stdout ?? "", stderr: said.stderr ?? "" };
@@ -385,5 +386,92 @@ describe("a server", () => {
     expect(await mac.unavailable(pkg)).toContain("Linux");
     const { host } = standIn((args) => (args[0] === "image" ? { code: 1, stderr: "No such image" } : { code: 0 }));
     expect(await host.unavailable(pkg)).toContain("invincible sandbox build");
+  });
+});
+
+/** A promise and what resolves it. */
+function held<T = void>(): { promise: Promise<T>; go: (value: T) => void } {
+  let go!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => (go = resolve));
+  return { promise, go };
+}
+
+/** A stand-in Docker that takes its time: what it is asked waits for `slow(args)`, and a command whose job is left ends then. */
+function slowDocker(slow: (args: string[]) => Promise<unknown> | undefined, answer: (args: string[]) => { code: number; stdout?: string; stderr?: string } = () => ({ code: 0 })) {
+  const asked: string[][] = [];
+  const spawned: { argv: string[]; env: Record<string, string>; exit: (code: number) => void; alive: () => boolean }[] = [];
+  const host = new McpServerHost({
+    node: "n1",
+    root,
+    bin: "/usr/bin/docker",
+    runner: async (args, _timeout, signal) => {
+      asked.push(args);
+      const left = new Promise<"left">((resolve) => signal?.addEventListener("abort", () => resolve("left"), { once: true }));
+      if (signal?.aborted || (await Promise.race([slow(args) ?? Promise.resolve(), left])) === "left") return { code: 137, stdout: "", stderr: "" };
+      const said = answer(args);
+      return { code: said.code, stdout: said.stdout ?? "", stderr: said.stderr ?? "" };
+    },
+    spawn: (argv, env): ServerProcess => {
+      const ended = held<number>();
+      let alive = true;
+      void ended.promise.then(() => (alive = false));
+      spawned.push({ argv, env, exit: ended.go, alive: () => alive });
+      return { stdin: { write: () => 0, end: () => {} }, stdout: new ReadableStream({ start: () => {} }), stderr: new ReadableStream({ start: (c) => c.close() }), exited: ended.promise, kill: () => ended.go(137) };
+    },
+    pause: async () => {},
+  });
+  return { host, asked, spawned };
+}
+
+describe("one server at a time on what a connector keeps", () => {
+  const opts = { volume: "vol", secrets: { API_TOKEN: SECRET } };
+  const isRm = (args: string[]) => args[0] === "rm" && args.at(-1)!.includes("-server-");
+
+  test("M2: while one is being stopped the next waits: its container is gone before another is started", async () => {
+    const gone = held();
+    const { host, spawned, asked } = slowDocker((args) => (isRm(args) ? gone.promise : undefined));
+    const first = await host.start("everything", pkg, opts);
+    const stopping = first.stop();
+    const next = host.start("everything", pkg, opts);
+    await Bun.sleep(30);
+    expect(spawned.length).toBe(1);
+    // (Another connector's isn't held up by it.)
+    await host.start("other", pkg, opts);
+    expect(spawned.length).toBe(2);
+    gone.go();
+    await stopping;
+    await next;
+    expect(spawned.length).toBe(3);
+    const removals = asked.map((args, i) => [i, isRm(args) && args.at(-1) === first.name] as const).filter(([, is]) => is);
+    expect(removals.length).toBeGreaterThan(0);
+  });
+
+  test("M2: however the one before ends (on its own, unasked to stop), and even if nobody stops it, there are never two", async () => {
+    const gone = held();
+    const { host, spawned } = slowDocker((args) => (isRm(args) ? gone.promise : undefined));
+    await host.start("everything", pkg, opts);
+    spawned[0]!.exit(1);
+    const next = host.start("everything", pkg, opts);
+    await Bun.sleep(30);
+    expect(spawned.length).toBe(1);
+    gone.go();
+    await next;
+    // One left running by whoever started it is ended first.
+    await host.start("everything", pkg, opts);
+    expect(spawned.map((s) => s.alive())).toEqual([false, false, true]);
+    // Two asked for at once: one after the other, never both.
+    const both = await Promise.all([host.start("everything", pkg, opts), host.start("everything", pkg, opts)]);
+    expect([both.length, spawned.filter((s) => s.alive() && s.argv.some((a) => a.includes("invincible-mcp-everything-server-"))).length]).toEqual([2, 1]);
+  });
+
+  test("M2: a review's, which keeps nothing, neither waits nor is waited for", async () => {
+    const gone = held();
+    const { host, spawned } = slowDocker((args) => (isRm(args) ? gone.promise : undefined));
+    const review = await host.probe("everything", pkg, { volume: "vol", env: {} });
+    void review.stop();
+    await host.start("everything", pkg, opts);
+    await host.probe("everything", pkg, { volume: "vol", env: {} });
+    expect(spawned.length).toBe(3);
+    gone.go();
   });
 });

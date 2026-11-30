@@ -122,8 +122,16 @@ export class McpServerHost {
   private readonly pause: (ms: number) => Promise<void>;
   /** The data volumes given to their user since this node started: one made just before it stopped may not have been. */
   private readonly owned = new Set<string>();
-  /** Containers of its own Docker wouldn't remove, each its connector's: tried again (retry), and no second server on what one has. */
-  private readonly stuck = new Map<string, { connector: string; server: boolean }>();
+  /**
+   * The containers there are, or may be: each server's from before its docker client is started until Docker says its
+   * container is gone, and any other that Docker wouldn't remove. `keeps`: it is on what its connector's server keeps, so no
+   * second is started beside it; `end`: ends it, however it stands.
+   */
+  private readonly there = new Map<string, { connector: string; keeps: boolean; end: () => Promise<unknown> }>();
+  /** Those of them Docker wouldn't remove: tried again (retry). */
+  private readonly stuck = new Set<string>();
+  /** One start of a connector's server at a time, by connector. */
+  private readonly starts = new Map<string, Promise<unknown>>();
 
   constructor(private readonly o: McpServerHostOptions) {
     this.bin = o.bin ?? Bun.which("docker") ?? "docker";
@@ -146,11 +154,11 @@ export class McpServerHost {
   }
 
   /** Whether something is on this node's Docker, as Docker says it is or isn't: its trouble is neither. */
-  private async there(args: string[], missing: RegExp): Promise<boolean> {
+  private async is(args: string[], missing: RegExp): Promise<boolean> {
     const asked = await this.docker(args, 10_000);
     if (asked.code === 0) return true;
     if (missing.test(asked.stderr)) return false;
-    throw new Error(`this node's Docker isn't answering: ${plainly(asked.stderr) || `it ended with ${asked.code}`}`);
+    throw trouble(asked);
   }
 
   /** A container of its own removed, whether it is there yet or not (one being made as its client ended is there a moment after). */
@@ -164,16 +172,21 @@ export class McpServerHost {
   }
 
   /** The same, kept in mind where Docker won't. */
-  private async clear(name: string, connector: string, server: boolean): Promise<boolean> {
-    if (await this.removed(name)) return this.stuck.delete(name) || true;
-    this.stuck.set(name, { connector, server });
+  private async clear(name: string, connector: string, keeps: boolean): Promise<boolean> {
+    if (await this.removed(name)) {
+      this.stuck.delete(name);
+      this.there.delete(name);
+      return true;
+    }
+    this.stuck.add(name);
+    this.there.set(name, { connector, keeps, end: () => this.clear(name, connector, keeps) });
     return false;
   }
 
   /** Each container Docker wouldn't remove, tried again: those it still won't. */
   async retry(): Promise<string[]> {
-    for (const [name, { connector, server }] of [...this.stuck]) await this.clear(name, connector, server);
-    return [...this.stuck.keys()];
+    for (const name of [...this.stuck]) await this.there.get(name)?.end();
+    return [...this.stuck];
   }
 
   /** The way-out container's user: the node's own, or one of its own where the node is root. */
@@ -305,7 +318,7 @@ export class McpServerHost {
 
   /** Whether an image is on this node's Docker. */
   async hasImage(ref: string): Promise<boolean> {
-    return await this.there(["image", "inspect", "--format", "{{.Id}}", ref], /no such image|not found/i);
+    return await this.is(["image", "inspect", "--format", "{{.Id}}", ref], /no such image|not found/i);
   }
 
   /** An image's one manifest pulled by its digest (Docker checks what it pulls against it), for this node's kind of machine. */
@@ -322,7 +335,7 @@ export class McpServerHost {
 
   /** Whether a volume of this node's is here. */
   async hasVolume(volume: string): Promise<boolean> {
-    return await this.there(["volume", "inspect", "--format", "{{.Name}}", volume], /no such volume/i);
+    return await this.is(["volume", "inspect", "--format", "{{.Name}}", volume], /no such volume/i);
   }
 
   /** This node's volumes of packages' servers, each with what it is. */
@@ -351,12 +364,29 @@ export class McpServerHost {
   /**
    * A server you approved, started: its way out first (when it declares origins), then its container with its stdio held
    * open, its package read-only from `volume` (where its install was recorded; an image has none), its own data, and its
-   * secrets in its docker client's environment alone (`secrets`: name → value).
+   * secrets in its docker client's environment alone (`secrets`: name → value). One at a time of a connector's: one there is,
+   * running or on its way out, is ended and gone first.
    */
   async start(id: string, pkg: ConnectorPackage, o: { volume: string | null; image?: PulledImage | null; secrets: Record<string, string> }): Promise<McpServerProcess> {
-    // (One of its that Docker wouldn't remove may run still, with its secrets, on what this one would.)
-    for (const [name, of] of [...this.stuck]) {
-      if (of.connector === id && of.server && !(await this.clear(name, id, true))) throw new SandboxStuck(`its last sandbox is still there: Docker wouldn't remove it (${name})`);
+    const before = this.starts.get(id);
+    const mine = (async () => {
+      await before?.catch(() => {});
+      return await this.startNow(id, pkg, o);
+    })();
+    this.starts.set(id, mine);
+    try {
+      return await mine;
+    } finally {
+      if (this.starts.get(id) === mine) this.starts.delete(id);
+    }
+  }
+
+  private async startNow(id: string, pkg: ConnectorPackage, o: Parameters<McpServerHost["start"]>[2]): Promise<McpServerProcess> {
+    for (const [name, of] of [...this.there]) {
+      if (of.connector !== id || !of.keeps) continue;
+      await of.end();
+      // (It may run still, with its secrets, on what this one would be on: tried once more, and then no second is started.)
+      if (this.there.has(name) && !(await this.clear(name, id, true))) throw new SandboxStuck(`its last sandbox is still there: Docker wouldn't remove it (${name})`);
     }
     const tag = newTag();
     const data = this.dataOf(id, pkg);
@@ -382,8 +412,9 @@ export class McpServerHost {
     return this.held(id, mcpContainer(id, "server", tag), proc, null, STDERR_READ);
   }
 
-  /** A spawned server as it is held. `read`: how much of its stderr is read (a review's); null: its client's own words alone. */
+  /** A spawned server as it is held. `read`: how much of its stderr is read (a review's, which keeps nothing); null: its client's own words alone. */
   private held(id: string, name: string, proc: ServerProcess, out: { end(): Promise<EgressCounts> } | null, read: number | null): McpServerProcess {
+    const keeps = read === null;
     let tail = "";
     let ended: Promise<EgressCounts | null> | null = null;
     const stop = (): Promise<EgressCounts | null> =>
@@ -398,9 +429,10 @@ export class McpServerHost {
         // it removes that container, and the client is what it was started with, not what keeps it.
         proc.kill("SIGKILL");
         await Promise.race([proc.exited, this.pause(5_000)]);
-        await this.clear(name, id, true);
+        await this.clear(name, id, keeps);
         return out ? await out.end() : null;
       })());
+    this.there.set(name, { connector: id, keeps, end: stop });
     // Read up to its cap, then no further: what is past it stays in the pipe, so its client waits, and it is ended. (A
     // running server's stderr isn't attached: this is docker's own words, a line or two.)
     void (async () => {
@@ -451,6 +483,9 @@ export class McpServerHost {
     return left.map((c) => c.name);
   }
 }
+
+/** Docker's trouble, as a command that ended with it says it. */
+const trouble = (asked: { code: number; stderr: string }): Error => new Error(`this node's Docker isn't answering: ${plainly(asked.stderr) || `it ended with ${asked.code}`}`);
 
 /** What a docker command, or what ran under it, said last: plain, with no key in it, and no more of it read than its end. */
 function plainly(text: string, max = 300): string {
