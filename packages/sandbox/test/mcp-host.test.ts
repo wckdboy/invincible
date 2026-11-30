@@ -423,6 +423,27 @@ function slowDocker(slow: (args: string[]) => Promise<unknown> | undefined, answ
   return { host, asked, spawned };
 }
 
+describe("what is left of a tidy", () => {
+  test("N1: one left as it is asked goes no further: no second try, no next container, and what isn't known to be gone is kept in mind", async () => {
+    const names = ["one", "two"].map((id) => `invincible-mcp-${id}-server-0123456789`);
+    let stays = true;
+    const on = held();
+    const { host, asked } = slowDocker(
+      (args) => (args[0] === "rm" && !stays ? (on.go(), new Promise(() => {})) : undefined),
+      (args) => (args[0] === "ps" && args.some((a) => a.startsWith("label=")) ? { code: 0, stdout: names.map((name) => `${name}\tone`).join("\n") } : args[0] === "ps" ? { code: 0, stdout: names.find((name) => args.some((a) => a.includes(name)))! } : { code: 1 }),
+    );
+    await host.reap();
+    expect(await host.retry()).toEqual(names);
+    stays = false;
+    const leaving = new AbortController();
+    const before = asked.length;
+    const retried = host.retry(leaving.signal);
+    await on.promise;
+    leaving.abort();
+    expect([await Promise.race([retried, Bun.sleep(2_000).then(() => "goes on")]), asked.length - before]).toEqual([names, 1]);
+  });
+});
+
 describe("one server at a time on what a connector keeps", () => {
   const opts = { volume: "vol", secrets: { API_TOKEN: SECRET } };
   const isRm = (args: string[]) => args[0] === "rm" && args.at(-1)!.includes("-server-");

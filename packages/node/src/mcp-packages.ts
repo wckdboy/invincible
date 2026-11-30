@@ -194,6 +194,9 @@ export class McpPackages {
   private readonly work = new Set<Promise<unknown>>();
   private readonly stopping = new Map<string, Promise<void>>();
   private closed = false;
+  /** What is asked of Docker for a tidy ends with it: the node stopping. */
+  private readonly closing = new AbortController();
+  private readonly closes = new Promise<void>((resolve) => this.closing.signal.addEventListener("abort", () => resolve(), { once: true }));
   private readonly searches = new Map<string, { at: number; view: Omit<RegistrySearchView, "stale" | "pending">; asking: Promise<void> | null }>();
 
   constructor(private readonly o: McpPackagesOptions) {
@@ -643,12 +646,13 @@ export class McpPackages {
     if (this.tidyQueued) return this.tidying;
     this.tidyQueued = true;
     this.tidying = this.tidying.then(async () => {
-      await this.o.ready;
+      await Promise.race([this.o.ready, this.closes]);
       this.tidyQueued = false;
       if (this.closed) return;
       try {
-        await this.tidyNow();
+        await this.tidyNow(this.closing.signal);
       } catch (error) {
+        if (this.closed) return;
         // (Not done: it is tried again at the next look.)
         this.tidiedAt = 0;
         this.o.log(`mcp tidy: ${said(error)}`);
@@ -657,13 +661,15 @@ export class McpPackages {
     return this.tidying;
   }
 
-  private async tidyNow(): Promise<void> {
+  private async tidyNow(signal: AbortSignal): Promise<void> {
     const host = this.o.host;
     if (!host) return;
     this.tidiedAt = this.now();
-    await host.retry();
+    await host.retry(signal);
+    if (this.closed) return;
     for (const [id, review] of this.pending) if (review.expires <= this.now()) this.pending.delete(id);
-    const volumes = await host.volumes();
+    const volumes = await host.volumes(signal);
+    if (this.closed) return;
     // From here to the removals nothing is awaited: what stands is judged as it is now.
     const kept = new Set<string>();
     const locks = new Set<string>();
@@ -691,13 +697,16 @@ export class McpPackages {
       // (Asked again for each: a start begun meanwhile waits for this to be done, and then finds its own.)
       if (this.busy.has(volume.connector) || unread.has(volume.connector)) continue;
       if (volume.kind === "package" ? live.has(volume.name) : !this.over(volume)) continue;
-      await host.removeVolume(volume.name);
+      await host.removeVolume(volume.name, signal);
+      if (this.closed) return;
     }
     for (const { name, ref, pulled } of this.o.local.query<{ name: string; ref: string; pulled: number }, []>("SELECT name, ref, pulled FROM mcp_package_images").all()) {
       if (this.busy.size || unread.size) break;
       const runs = [...installedConnectors(this.o.store).flatMap((c) => (c.manifest?.package ? [c.manifest.package] : [])), ...[...this.pending.values()].map((r) => r.view.package)];
       if (runs.some((pkg) => pkg.registry === "oci" && imageName(pkg) === name)) continue;
-      if (!pulled || (await host.removeImage(ref))) this.o.local.query("DELETE FROM mcp_package_images WHERE name = ?").run(name);
+      const gone = !pulled || (await host.removeImage(ref, signal));
+      if (this.closed) return;
+      if (gone) this.o.local.query("DELETE FROM mcp_package_images WHERE name = ?").run(name);
     }
   }
 
@@ -1059,6 +1068,7 @@ export class McpPackages {
   /** The node stopping: nothing begins from here, and what is being prepared, started, run or stopped has ended once it has. */
   async close(): Promise<void> {
     this.closed = true;
+    this.closing.abort(new Error("the node is stopping"));
     for (const leaving of this.preparing.values()) leaving.abort(new PackageError(503, "the node is stopping"));
     for (const [id, start] of [...this.starting]) this.cancel(id, start, "the node stopped");
     await Promise.allSettled([...[...this.running.keys()].map((id) => this.stop(id, "the node stopped")), ...this.work, ...this.stopping.values()]);

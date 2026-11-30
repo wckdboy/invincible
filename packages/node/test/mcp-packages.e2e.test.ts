@@ -1352,6 +1352,19 @@ describe("the node stopping", () => {
     await remove("stopping");
   });
 
+  test("N1: a package's server Docker doesn't let go of holds the node no longer than its requests may", async () => {
+    const own = new Home(join(root, "stuck"));
+    const { identity, keystore } = await own.createIdentity("file");
+    const store = new LedgerStore(own.ledgerPath);
+    const fleet = foundFleet(store, identity, { fleetName: "homelab", nodeName: "stuck" });
+    store.close();
+    own.writeConfig({ v: 1, name: "stuck", fleet, port: freePort(), keystore, advertise: "127.0.0.1" });
+    const node = await startDaemon(own, { capabilities: caps, proxyPort: freePort(), log: () => {}, fetch: standInFetch, shutdownGraceMs: 100, mcpHost: new McpServerHost({ node: identity.id, root: mcpRoot, bin: "/usr/bin/docker", runner: docker, spawn, pause: async () => {} }) });
+    let closed = false;
+    node.packages.close = () => ((closed = true), new Promise(() => {}));
+    expect([await Promise.race([node.stop().then(() => "stopped"), Bun.sleep(8_000).then(() => "goes on")]), closed]).toEqual(["stopped", true]);
+  }, 15_000);
+
   test("M5: one that runs, and one being listed again, end before it has stopped", async () => {
     const manifest = await approved("stopping", { classes: { "*": "read" } });
     const { packages, local } = another();

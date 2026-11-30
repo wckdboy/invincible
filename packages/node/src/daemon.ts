@@ -1398,7 +1398,8 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       governor.close();
       await upkeeping;
       await outsideStopped;
-      await packagesStopped;
+      // (Docker may not let go of a package's server: it is waited for as long as requests are.)
+      await Promise.race([packagesStopped, Bun.sleep(opts.shutdownGraceMs ?? SHUTDOWN_GRACE_MS)]);
       // It tells nobody anything more; a send under way is cut off.
       await notify.stop();
       // The archive starts nothing new, and its round under way (an embedding call) is cut off.

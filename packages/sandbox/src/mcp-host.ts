@@ -165,18 +165,20 @@ export class McpServerHost {
   }
 
   /** A container of its own removed, whether it is there yet or not (one being made as its client ended is there a moment after). */
-  private async removed(name: string): Promise<boolean> {
-    const rm = () => this.docker(["rm", "--force", "--volumes", name], 30_000).catch(() => null);
+  private async removed(name: string, signal?: AbortSignal): Promise<boolean> {
+    const rm = () => this.docker(["rm", "--force", "--volumes", name], 30_000, signal).catch(() => null);
     if ((await rm())?.stdout.includes(name)) return true;
+    if (signal?.aborted) return false;
     await this.pause(500);
     if ((await rm())?.stdout.includes(name)) return true;
-    const listed = await this.docker(["ps", "-a", "--filter", `name=^${name}$`, "--format", "{{.Names}}"], 10_000).catch(() => null);
+    if (signal?.aborted) return false;
+    const listed = await this.docker(["ps", "-a", "--filter", `name=^${name}$`, "--format", "{{.Names}}"], 10_000, signal).catch(() => null);
     return listed !== null && listed.code === 0 && !listed.stdout.split("\n").some((line) => line.trim().split("\t")[0] === name);
   }
 
-  /** The same, kept in mind where Docker won't. */
-  private async clear(name: string, connector: string, keeps: boolean): Promise<boolean> {
-    if (await this.removed(name)) {
+  /** The same, kept in mind where Docker won't, or where it was left (`signal`). */
+  private async clear(name: string, connector: string, keeps: boolean, signal?: AbortSignal): Promise<boolean> {
+    if (await this.removed(name, signal)) {
       this.stuck.delete(name);
       this.there.delete(name);
       return true;
@@ -186,9 +188,13 @@ export class McpServerHost {
     return false;
   }
 
-  /** Each container Docker wouldn't remove, tried again: those it still won't. */
-  async retry(): Promise<string[]> {
-    for (const name of [...this.stuck]) await this.there.get(name)?.end();
+  /** Each container Docker wouldn't remove, tried again: those it still won't. Left (`signal`), it goes no further. */
+  async retry(signal?: AbortSignal): Promise<string[]> {
+    for (const name of [...this.stuck]) {
+      const one = this.there.get(name);
+      if (signal?.aborted) break;
+      if (one) await this.clear(name, one.connector, one.keeps, signal);
+    }
     return [...this.stuck];
   }
 
@@ -334,8 +340,8 @@ export class McpServerHost {
   }
 
   /** An image this node pulled for a package, gone (Docker keeps one a container uses, and this says so). */
-  async removeImage(ref: string): Promise<boolean> {
-    return (await this.docker(["image", "rm", ref], 60_000)).code === 0;
+  async removeImage(ref: string, signal?: AbortSignal): Promise<boolean> {
+    return (await this.docker(["image", "rm", ref], 60_000, signal)).code === 0;
   }
 
   /** Whether a volume of this node's is here. */
@@ -344,9 +350,9 @@ export class McpServerHost {
   }
 
   /** This node's volumes of packages' servers, each with what it is. */
-  async volumes(): Promise<McpVolume[]> {
+  async volumes(signal?: AbortSignal): Promise<McpVolume[]> {
     const label = (key: string) => `{{.Label "${MCP_LABEL}${key}"}}`;
-    const listed = await this.docker(["volume", "ls", "--filter", `label=${MCP_LABEL}.node=${this.o.node}`, "--format", `{{.Name}}\t${label("")}\t${label(".kind")}`], 30_000);
+    const listed = await this.docker(["volume", "ls", "--filter", `label=${MCP_LABEL}.node=${this.o.node}`, "--format", `{{.Name}}\t${label("")}\t${label(".kind")}`], 30_000, signal);
     if (listed.code !== 0) throw trouble(listed);
     return listed.stdout.split("\n").flatMap((line) => {
       const [name, connector, kind] = line.trim().split("\t");
@@ -355,9 +361,9 @@ export class McpServerHost {
   }
 
   /** A volume gone; false where Docker wouldn't (a container uses it), and it is tried again. */
-  async removeVolume(volume: string): Promise<boolean> {
+  async removeVolume(volume: string, signal?: AbortSignal): Promise<boolean> {
     this.owned.delete(volume);
-    return (await this.docker(["volume", "rm", volume], 30_000)).code === 0;
+    return (await this.docker(["volume", "rm", volume], 30_000, signal)).code === 0;
   }
 
   /** The client's own environment: what docker needs to find its daemon, and the server's variables. */
