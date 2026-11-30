@@ -224,9 +224,19 @@ struct ActionView: Decodable, Sendable, Identifiable, Equatable {
     /// Unanswered by then, and it's no.
     let expires: Double
     let state: String
+    /// Once decided: the device you answered it from (by its id), the standing order that answered it, the first lines
+    /// of what came back once sent (its receipt), what you said with your answer, and whether your agent approved it
+    /// itself, as its to approve. Absent from an older node's.
+    var decidedVia: String? = nil
+    struct Order: Decodable, Sendable, Equatable { let id: String; let label: String }
+    var order: Order? = nil
+    var receipt: String? = nil
+    var note: String? = nil
+    var approvedItself: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, connector, tool, args, kind = "class", target, by, why, node, requestedAt, expires, state
+        case id, connector, tool, args, kind = "class", target, by, why, node, requestedAt, expires, state, decidedVia, order, receipt, note
+        case approvedItself = "self"
     }
 
     func waiting(at now: Date = .now) -> Bool { state == "waiting" && expires > now.timeIntervalSince1970 * 1000 }
