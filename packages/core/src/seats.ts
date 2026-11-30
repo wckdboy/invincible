@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withoutHidden } from "./plain.ts";
 import { findSecrets } from "./secret-scan.ts";
 import { HOMED_KINDS, SEAT_HARNESS, type SeatAgent, seatServes, servedBy } from "./seat-agents.ts";
 import { AgentId } from "./team.ts";
@@ -168,8 +169,10 @@ const SeatProvider = z
 /** Anything a seat must never be given: an Anthropic key or token (a setup-token too: D3), a signed three-part token, or any key the scanner knows. */
 const SIGNED = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
 export function tokenShaped(text: string): string | null {
-  if (/sk-ant-/i.test(text)) return "an Anthropic key or token";
-  if (SIGNED.test(text)) return "a signed token";
+  // (As it is written and as it is shown, with nothing in it that is never drawn, as findSecrets reads it.)
+  const readings = [text, withoutHidden(text).text];
+  if (readings.some((read) => /sk-ant-/i.test(read))) return "an Anthropic key or token";
+  if (readings.some((read) => SIGNED.test(read))) return "a signed token";
   return findSecrets(text)[0]?.kind ?? null;
 }
 const NO_TOKEN = "That looks like a token or a key. A seat never takes one: its account is signed in on the vendor's own page.";

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ConnectorManifest, credentialsIn, findSecrets, notifyLine, redact, type SecretFinding, type SkillDoc, skillSecret } from "../src/index.ts";
+import { codeTokenShaped, ConnectorManifest, credentialsIn, findSecrets, notifyLine, redact, SeatLabel, type SecretFinding, type SkillDoc, skillSecret, tokenShaped } from "../src/index.ts";
 import { holdsSecret } from "../src/a2a-words.ts";
 import { marked } from "../src/secret-scan.ts";
 
@@ -111,13 +111,24 @@ describe("a key with what is never drawn between its characters", () => {
 
 describe("at core's doors", () => {
   const key = KEYS[0]![1];
-  test.each(UNDRAWN)("with %s in a key: a notification, a skill, an address, an outside agent's words", (_, hidden) => {
+  test.each(UNDRAWN)("with %s in a key: a notification, a skill, an address, a seat's name and code, an outside agent's words", (_, hidden) => {
     const spelled = apart(key, hidden);
     expect(notifyLine(`use ${spelled}`)).toBeNull();
     const doc: SkillDoc = { title: "Tidy", when: "often", steps: ["read"], proof: [], pitfalls: [] };
     for (const with_ of [{ title: spelled }, { steps: [`say ${spelled}`] }, { body: spelled }, { proof: [{ command: spelled, expect: "ok" }] }]) expect(skillSecret({ ...doc, ...with_ })).toBe("Anthropic API key");
     expect(holdsSecret(spelled)).toBe(true);
     expect(credentialsIn(`https://host.example.test/${spelled}/x`)).toBe(true);
+    for (const shaped of [tokenShaped, codeTokenShaped]) {
+      expect(shaped(spelled)).toBe("an Anthropic key or token");
+      expect(shaped(apart(KEYS[5]![1], hidden))).toBe("GitHub token");
+      expect(shaped(apart(["eyJ0eXAiOiJK", "eyJmYWtlIjox", "FAKEFAKEFAKE"].join("."), hidden))).toBe("a signed token");
+    }
+    expect(SeatLabel.safeParse(`Work ${spelled}`).success).toBe(false);
+  });
+
+  test("a signed token that only what hides parts from the word before it is one, as it is written", () => {
+    const signed = ["eyJ0eXAiOiJK", "eyJmYWtlIjox", "FAKEFAKEFAKE"].join(".");
+    expect([tokenShaped(`Bearer${signed}`), tokenShaped(`Bearer\u200b${signed}`)]).toEqual([null, "a signed token"]);
   });
 
   test("a manifest with one in a header is refused", () => {
