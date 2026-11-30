@@ -83,9 +83,67 @@ their tasks, what was sent and what came back.
 | `POST /api/a2a/give` | you, your agent in your conversation | `mind:write` |
 | `POST /api/a2a/decide`, `/answer`, `/signed-in`, `/cancel`, `/forget` | you | `fleet:admin` |
 
+## Your agents over A2A: the node as an A2A server
+
+The node can offer agents of yours over A2A, to the apps you connect, at its public origin (Easy Connect's). It is
+off until you turn it on, offers no agent until you choose one, and serves nothing unless connected apps are on too.
+
+- **On, and whom it offers** (yours alone: `invincible a2a serve on|off`, `invincible a2a expose <agent> on|off "<what its
+  skill says>"`, or Your agents over A2A on the Agents page; `fleet:admin`). An agent you gave keys to, or one
+  in sensitive mode, is never offered, nor one that came to be. Its skill's words on the card are yours (the card is
+  public), never its job's.
+- **Its card**, at `/.well-known/agent-card.json`: signed by the node's own key (EdDSA, `jku` at `/a2a/jwks.json`), once
+  for what it says (with an ETag), its interfaces JSON-RPC at `/a2a/rpc` and HTTP+JSON under `/a2a`, at version 1.0,
+  streaming and push notifications, and Invincible's receipt extension. Its security scheme is OAuth 2.1 with PKCE at
+  the node's own authorization server. Off, with none offered, or without connected apps, every address of it answers
+  404. It answers on the listener the public origin reaches and nowhere else: never on loopback, which takes the admin
+  token, nor over the tailnet or Q-AMP.
+- **Who may call it**: a connected app (connected apps' own document): the node's authorization server gives its token
+  for this resource alone (`/a2a`, RFC 8707; a token for MCP is refused here, and the other way), after you allowed it,
+  with the agents it may ask and its dollars a day. Each call is authorized before anything of it is read: a missing,
+  expired, revoked or another resource's token is a 401 that names where to learn how to get one (RFC 9728); a grant
+  without `chat`, or a page of another site's, a 403. It is `app.<grant>` in the ledger, and held to every limit an app
+  is: its calls a minute and a day, its asks, its day's money. None of it is counted here.
+- **What a message becomes**: a task asked of the agent it names (its skill's id in the message's metadata, `skill`; with
+  none, the first you offer that its grant names), exactly as an app's tool asks over MCP: **a proposal that waits for
+  you**, which only you approve, its budget ($1 unless it names one, $3 at most) charged against its grant's day. Past a
+  limit ($0 a day unless you gave more) the task is rejected, saying why, and nothing is asked. An agent it may not
+  reach, offered or not, is a 403 in the same words whether that agent exists or not. The same message sent again
+  (`messageId`) is the task it was. Its words reach your agent fenced, as a stranger's, with what it may say back. A
+  message to a task already asked is refused: its agent works from what it was asked, and you alone steer it.
+- **Where it differs from the protocol**: SendMessage answers at once, whatever `returnImmediately` says, for what it
+  asks waits for a person: its caller reads the task, streams it or is pushed to.
+- **What it sees**: its own tasks alone (another grant's is one that doesn't exist, to it: `TaskNotFound`, as for an
+  id that never was), as the protocol's states: proposed, queued or cut off is submitted, at work is working, done and
+  proven is completed, anything else that ended is failed or canceled, each in the node's own fixed words. Once one
+  ended: whether it was proven (how many of its gates passed, and its reviewer's verdict), and of one that was, what its
+  agent said, as artifacts, and the receipt extension's proof and cost at your prices. Never its progress, its errors, its gates'
+  commands, its files, its patch, its trail or its VM. It may cancel its own task.
+- **Streams and pushes**: SendStreamingMessage and SubscribeToTask stream the task as it moves (a comment every five
+  quiet seconds, ten minutes and four at once for an app at most, 32 in all), and end with its grant or as the node
+  stops serving. A push notification, asked for with the message or apart, goes only to an https address that resolves
+  to the internet, judged again at every send and made to the very address judged, with the caller's own credentials
+  and `X-A2A-Notification-Token`, only while its grant stands: three to a task, sixty to an app, eight told at once and two of any one app's, let
+  go of after three failures in a row.
+- **What it needs from connected apps**: they attach themselves (`a2aServer.attach`): the authorization server
+  (`verify`, `grant`, `alive`, `resourceMetadataUrl`, with `A2A_RESOURCE` among its resources) and their rules (`on`,
+  `count`, `ask`). An A2A caller is listed among the connected apps. Until they do, nothing is served.
+
+| Route | Who | Scope |
+|---|---|---|
+| `GET /api/a2a/serving` | you | `mind:read` |
+| `POST /api/a2a/serving` (on or off) | you | `fleet:admin` |
+| `POST /api/a2a/expose` | you | `fleet:admin` |
+| `GET /.well-known/agent-card.json`, `GET /a2a/jwks.json` | anyone, while served | none (public) |
+| `POST /a2a/rpc`, `/a2a/message:send`, `/a2a/message:stream`, `/a2a/tasks…` | a connected app's token for `/a2a`, at the public origin | its grant's `chat` |
+
 ## Not yet
 
-- The iPhone, iPad, Mac and Android apps don't show outside agents yet; their parity vectors don't hold these rows.
+- The iPhone, iPad, Mac and Android apps don't show outside agents, or what you offer, yet; their parity vectors don't
+  hold these rows.
+- Served tasks don't ask their caller anything (`input-required`): your agents' tasks have no question for whoever gave
+  them; what waits is your approval (a proposal), said as submitted.
+- No extended card; a served task takes no second message.
 - Push notifications to this node (a webhook it would serve) aren't asked for: it follows a task by its stream or by
   looking.
 - An outside agent's files are named, never fetched; an extended card isn't asked for.

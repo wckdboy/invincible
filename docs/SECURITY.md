@@ -921,6 +921,55 @@ your agents (prompt injection through tool output). What holds:
   wrote it, as every connector is: a node you have lost is one to revoke.
 - **A change of who may call it voids what waits.** A waiting action of a package's is asked again after any change to its
   connector, an access change included.
+## Your agents over A2A (tested)
+
+The node as an A2A server is a door from the internet into your agents' work ([A2A.md](A2A.md)). Tested in
+`packages/node/test/a2a-serve.test.ts` (against stand-ins of the authorization server and of connected apps, to their
+contracts, and of your agents) and `a2a-serve.e2e.test.ts` (a real node). A rule marked tested has a test; 61 of them
+were taken out one at a time on 30 November 2026, and each one's test went red.
+
+- **Shut until you open it.** Off until you turn it on, no agent until you offer one, and nothing served without the
+  node's authorization server and connected apps, or while they are off: every address answers 404 (tested each). It
+  answers on the listener the public origin reaches alone; on loopback, which takes the admin token, it is a 404, and
+  the admin's token or an agent's is none where it is served (tested). Only you turn it on and choose (`fleet:admin`, a
+  terminal or a device of yours; another agent of yours gets 403, tested). An agent holding your keys, or in sensitive
+  mode, is never offered, nor one that came to be (tested). The card is signed once for what it says, so asking for it
+  costs a read (tested).
+- **Every caller authorized, before anything is read.** A missing or unknown token, one that was revoked, one past its
+  grant's end, or one the authorization server gave for another resource (MCP's), is a 401 (tested each); one whose
+  grant ends while its call comes in is answered nothing (tested). A grant without `chat` is a 403, and so is a page of
+  another site's (tested). Its calls are counted by connected apps (a 429 past their limits, tested).
+- **Held to its grant, and told nothing more.** Its own tasks alone: another grant's task answers exactly as one that
+  never was, to get, list, cancel, stream, push and message (tested). An agent it may not reach (not offered, not its
+  grant's, holding keys, sensitive, or none) is a 403 in the same words (tested). **Every ask is a proposal that waits
+  for you**, made by connected apps' own rule, its budget charged against the one count of its day: past it the task is
+  rejected with nothing asked, at $0, the default, always (tested). The same message, sent again or twice at once, is
+  asked once (tested). A call's body is 256 KB and 32 levels deep at most, counted before anything is made of it
+  (tested); a grant keeps its last twenty rejected tasks (tested).
+- **SSRF through push addresses.** A push notification's address is https, with no name or password in it, and every
+  address its host resolves to is on the internet: never this machine, a private or shared (tailnet) network, a
+  link-local one (a cloud's metadata service) or anything reserved (tested, by name and by address, in IPv4's other
+  spellings, IPv6 and mapped, asked for apart or with the message, which then asks for nothing). It is judged again at
+  every send, and made to the very address judged (tested). No redirect is followed, ten seconds a send, three addresses
+  a task and sixty an app (tested), let go of after three failures (tested); one that never answers holds up no other, nor an app's many another app's
+  (tested). None goes once its grant ended or it is served no longer (tested). Its credentials are never said back
+  (tested).
+- **Streams** end with their grant and as the node stops serving (tested); four at once for an app (tested), 32 in all
+  and ten minutes (neither tested); one there is no room for asks for nothing (tested).
+- **Prompt injection by a caller.** Its words reach your agent fenced under a mark of their own digest, as a
+  stranger's, never the owner's, granting nothing (tested); its task runs, once you approve it, in your agent's VM with
+  that agent's gates and reviewer, as any task does.
+- **Data leaving.** What goes back is whether it was proven (counts and a verdict), its cost, and of work that was proven
+  what its agent said (cut at 20,000 characters). Of any other, at work or ended, the node's own fixed words for its
+  state: never its progress, an error, a gate's command, or what a run that stopped was stopped on (tested).
+- **Its card spoofed.** It is signed with the node's identity key (EdDSA); every other message that key signs is
+  domain-separated (a newline in it), and a JWS signing input never holds one, so no signature of either kind passes
+  for the other (by construction; not tested apart).
+- **Residual risk.** A task you approve does what its caller's words ask, within your agent's job, its VM, its gates and
+  its budget: whatever that agent can read (the shared mind, its repository, the web from an online VM) its caller can
+  ask it to say back, and nothing reviews its answer before it goes. Offer an agent with no repository you'd keep
+  private, or none. A caller's push credentials are kept in this node's `a2a.db` (600) as it gave them. Connected apps
+  and their authorization server have a review of their own.
 
 ## Self-action (tested)
 
