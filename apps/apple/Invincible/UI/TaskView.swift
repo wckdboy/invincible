@@ -1268,29 +1268,38 @@ struct TaskDetails: View {
                 }
             }
             }
-            Divider()
-            section {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("This task")
-                    Spacer(minLength: Space.s2)
-                    let words = session.prices != nil || task.record == nil ? Steps.costWords(budgetUsd: task.budgetUsd, record: task.record, prices: session.prices ?? [:]) : ""
-                    Text(words.isEmpty ? "no budget" : words).monospacedDigit()
-                }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.bottom, Space.s1)
-                ForEach(session.team?.tasks.filter { $0.dependsOn.contains(task.id) } ?? [], id: \.id) { other in
-                    HStack(spacing: Space.s2) {
-                        AgentFace(id: other.assignee, profile: session.drawn(other.assignee)?.avatar, size: 16)
-                        Text("“\(other.title)” waits on it").lineLimit(1)
-                        Spacer(minLength: Space.s2)
-                        Text(other.status).foregroundStyle(.secondary)
+            // Each thing once: beside its summary, its cost and where its work went are the summary's (ProofSummary.detailsSay).
+            let says = ProofSummary.detailsSay(task, summarised: summarised, canAct: session.can("fleet:admin") && session.can("chat"))
+            let dependents = session.team?.tasks.filter { $0.dependsOn.contains(task.id) } ?? []
+            if says.cost || says.ship || !dependents.isEmpty {
+                Divider()
+                section {
+                    if says.cost {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("This task")
+                            Spacer(minLength: Space.s2)
+                            let words = session.prices != nil || task.record == nil ? Steps.costWords(budgetUsd: task.budgetUsd, record: task.record, prices: session.prices ?? [:]) : ""
+                            Text(words.isEmpty ? "no budget" : words).monospacedDigit()
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, Space.s1)
                     }
-                    .font(.footnote)
-                    .frame(minHeight: 28)
-                }
-                row("arrow.up.right.square") { Text(shipWords(agent)) } end: {
-                    if let shipped = task.shipped, let url = URL(string: shipped.url) { Link("Open", destination: url).font(.footnote.weight(.semibold)) }
+                    ForEach(dependents, id: \.id) { other in
+                        HStack(spacing: Space.s2) {
+                            AgentFace(id: other.assignee, profile: session.drawn(other.assignee)?.avatar, size: 16)
+                            Text("“\(other.title)” waits on it").lineLimit(1)
+                            Spacer(minLength: Space.s2)
+                            Text(other.status).foregroundStyle(.secondary)
+                        }
+                        .font(.footnote)
+                        .frame(minHeight: 28)
+                    }
+                    if says.ship {
+                        row("arrow.up.right.square") { Text(shipWords(agent)) } end: {
+                            if let shipped = task.shipped, let url = URL(string: shipped.url) { Link("Open", destination: url).font(.footnote.weight(.semibold)) }
+                        }
+                    }
                 }
             }
         }

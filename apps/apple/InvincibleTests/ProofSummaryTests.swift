@@ -85,6 +85,29 @@ struct ProofSummaryTests {
         }
     }
 
+    /// An iPad's details say each thing once: with the summary in them, its cost and where its work went (or that there is
+    /// work to ship) are the summary's alone; what the summary never says stays the details'.
+    @Test func detailsSayWhatTheirSummaryDoesnt() throws {
+        func task(_ status: String, verified: Bool = false, _ more: [String: JSONValue] = [:]) throws -> TeamTask {
+            try Self.teamTask(.object(more.merging(["status": .string(status), "verified": .bool(verified)]) { $1 }))
+        }
+        let changes: JSONValue = .object(["files": .number(2), "artifact": .string("a")])
+        let shipped: JSONValue = .object(["url": .string("https://github.com/o/r/pull/1"), "pr": .number(1)])
+        let cases: [(String, TeamTask, Bool)] = [
+            ("shipped", try task("done", verified: true, ["changes": changes, "shipped": shipped]), false),
+            ("to ship", try task("done", verified: true, ["changes": changes]), false),
+            ("a fix, onto its own branch", try task("done", verified: true, ["changes": changes, "fix": .object(["branch": .string("fix/dates")])]), true),
+            ("nothing kept", try task("done", verified: true), true),
+            ("failed", try task("failed"), true),
+        ]
+        for (name, one, ship) in cases {
+            #expect(ProofSummary.detailsSay(one, summarised: true) == (cost: false, ship: ship), "\(name)")
+            #expect(ProofSummary.detailsSay(one, summarised: false) == (cost: true, ship: true), "\(name), alone")
+        }
+        // A device that may not ship it is offered nothing there: the details still say it is ready.
+        #expect(ProofSummary.detailsSay(cases[1].1, summarised: true, canAct: false) == (cost: false, ship: true))
+    }
+
     /// Its durations as lib/time.ts says them (the gates' times in its checks): "340 ms", "1.3 s" (a half up, as
     /// JavaScript's toFixed), "10 s", "2 min 5 s", "1 h 3 min".
     @Test func itsDurationsAreTheWebs() {

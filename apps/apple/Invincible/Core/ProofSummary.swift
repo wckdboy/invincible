@@ -81,6 +81,15 @@ struct ProofSummary: Equatable, Sendable {
         return m > 0 ? "\(h) h \(m) min" : "\(h) h"
     }
 
+    /// What a task's details say under its summary, each thing once: its cost is the summary's, and so is where its work
+    /// went, or that it is there to ship; the rest of where its work goes ("Nothing to ship: no repository", "Onto
+    /// fix/dates when verified") is the details' alone. Without the summary, both are the details'.
+    static func detailsSay(_ task: TeamTask, summarised: Bool, canAct: Bool = true) -> (cost: Bool, ship: Bool) {
+        guard summarised else { return (cost: true, ship: true) }
+        let said = task.shipped != nil || (canAct && TaskCard.answers(task).prominent == .ship)
+        return (cost: false, ship: !said)
+    }
+
     /// What the verdict rests on (lib/steps.ts proofSeal).
     static func seal(_ task: TeamTask, facts: Steps.Facts?, why: String) -> (word: String, by: String, passed: Bool)? {
         guard let verdict = Steps.verdict(status: task.status, verified: task.verified, error: task.error, record: task.record, facts: facts) else { return nil }
