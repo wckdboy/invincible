@@ -86,7 +86,7 @@ export type TaskWords =
   | { of: "you" | "primary"; after: string | null }
   | { of: "node"; node: string; after: null }
   | { of: "agent"; agent: string; chainId: string }
-  | { of: "app"; app: Pick<TeamTaskApp, "id" | "name"> };
+  | { of: "app"; app: Pick<TeamTaskApp, "id" | "name" | "answered"> };
 /**
  * How a task is made, beside its input: whose words, and the pull request it fixes. `propose`: it waits for a yes (an
  * agent's and an app's always do). `own`: the primary gives it on its own word (TeamService.giveOwn), so its budget is kept
@@ -814,7 +814,7 @@ export class TeamStore {
    * Whoever makes the task, the app follows it. Approved, as its work was, or by your giving it; a proposal never yet.
    */
   private appOf(words: TaskWords, input: TeamTaskInput, proposed: boolean): TeamTaskApp | undefined {
-    if (words.of === "app") return { id: words.app.id, name: words.app.name };
+    if (words.of === "app") return { id: words.app.id, name: words.app.name, ...(words.app.answered ? { answered: true } : {}) };
     const after = words.of === "agent" || words.after === null ? null : this.task(words.after);
     if (words.of !== "agent" && words.after !== null && !after) throw new TeamError(404, "No such team task to give again.");
     const app: TeamTaskApp | null | undefined =

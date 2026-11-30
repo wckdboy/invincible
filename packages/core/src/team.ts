@@ -738,6 +738,9 @@ export interface TeamTaskApp {
   approved?: number;
   /** When it was first started (absent: never): until then nothing of its budget was spent. */
   began?: number;
+  /** What its agent says at the end goes back to the app, which asked over A2A (absent: the app reads how it ended, and no
+   * more). Of its own ask alone: nothing that follows from it is answered. */
+  answered?: true;
 }
 
 /**

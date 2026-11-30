@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appAsk, appName, connectedApp, outsideAppAsk } from "../src/app-ask.ts";
+import { appAsk, appName, connectedApp, outsideAppAsk, taskAppAsk } from "../src/app-ask.ts";
 
 /* An app's ask, as every surface says it (app-ask.ts): the app first and marked, whom it would reach, and its grant to say back. */
 
@@ -24,6 +24,17 @@ test("a task for an outside agent in an app's words is the app's ask, passed on 
     echo: CLAUDE.id,
   });
   expect(outsideAppAsk({}, "outside agent “Trip Planner”")).toBeNull();
+});
+
+test("where what its agent says goes back to the app, your yes is asked for that too; an ask passed on, or of a service, is never answered", () => {
+  const answered = { ...CLAUDE, answered: true as const };
+  const asks = "From an app you connected, not your agent. It reaches Ada only if you approve it";
+  expect(appAsk(answered, { kind: "task", agent: "Ada" }).note).toBe(`${asks}, and what Ada says at the end goes back to the app.`);
+  expect(appAsk(CLAUDE, { kind: "task", agent: "Ada" }).note).toBe(`${asks}.`);
+  expect(appAsk(answered, { kind: "task", agent: "Ada", passedOn: "Lin" }).note).toBe(`${asks}.`);
+  expect(appAsk(answered, { kind: "call", service: "Ada" }).note).toBe(`${asks}.`);
+  expect(outsideAppAsk({ app: answered }, "Ada")!.note).toBe(`${asks}.`);
+  expect(taskAppAsk({ app: answered, assignee: "ada", proposedBy: `app:${CLAUDE.id}` }, () => "Ada")!.note).toContain("goes back to the app");
 });
 
 test("the mark comes before the name, so no name, however long or clever, is read without it or past it", () => {

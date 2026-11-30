@@ -237,6 +237,21 @@ describe("the app follows its work", () => {
     expect(heard).toHaveLength(2);
   });
 
+  test("that what its agent says goes back to the app is on the app's own ask, and on nothing that follows from it", () => {
+    const { service, store } = setup();
+    const room = service.direct("ada").id;
+    const asked = service.proposeTask({ room, assignee: "ada", title: "T", goal: "An app's own words here.", budgetUsd: 0.5 }, { words: { of: "app", app: { ...NAMED, answered: true } } });
+    expect(asked.app).toEqual({ ...NAMED, answered: true });
+    expect(service.proposeTask({ room, assignee: "ada", title: "T", goal: "Another's words.", budgetUsd: 0.5 }, { words: { of: "app", app: NAMED } }).app).toEqual(NAMED);
+    // Approved, it still is; given again by you, or passed on in its conversation, it isn't.
+    store.markAppApproved(asked.id);
+    expect(store.task(asked.id)!.app).toMatchObject({ answered: true, approved: expect.any(Number) });
+    const again = store.createTask({ room, assignee: "ada", title: "T", goal: "An app's own words here.", budgetUsd: 0.5 }, { words: { of: "you", after: asked.id } });
+    expect(again.app).toEqual({ ...NAMED, approved: expect.any(Number) });
+    const passed = store.createTask({ room, assignee: "ada", title: "P", goal: "Passed on.", budgetUsd: 0.5 }, { words: { of: "agent", agent: "ada", chainId: asked.chainId } });
+    expect(passed.app).toEqual(NAMED);
+  });
+
   test("an app's ask is a proposal, its record saying which app gave it and the name you consented to", () => {
     const { service } = setup();
     expect(service.createTask({ room: "workshop", assignee: "ada", title: "T", goal: "G.", budgetUsd: 0.5 }, { words: { of: "app", app: NAMED } })).toMatchObject({ app: NAMED, givenBy: APP, proposedBy: APP, status: "proposed" });

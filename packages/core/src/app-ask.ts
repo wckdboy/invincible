@@ -11,6 +11,8 @@ import { inQuotes } from "./quotes.ts";
 export interface AskingApp {
   id: string;
   name: string;
+  /** What the agent it asks says at the end goes back to it (TeamTaskApp.answered). */
+  answered?: true;
 }
 
 /** What an app asks: a task of an agent (`passedOn`: an agent passed it on, as it worked for the app), or a call of a connected service. */
@@ -26,7 +28,8 @@ export interface AppAsk {
   mark: string;
   /** Its row's line: "Connected app “Claude” asks Ada for a task". Where it stands beside an answer it is never cut. */
   line: string;
-  /** Beside its answer: "From an app you connected, not your agent. It reaches Ada only if you approve it." */
+  /** Beside its answer: "From an app you connected, not your agent. It reaches Ada only if you approve it", and where what
+   * she says goes back to the app, that too: your yes is asked for both. */
   note: string;
   /** What your yes says back: the app's grant. */
   echo: string;
@@ -45,12 +48,13 @@ export const connectedApp = (name: string): string => `connected app ${appName(n
 export function appAsk(app: AskingApp, of: AppAskOf): AppAsk {
   const name = appName(app.name);
   const reaches = of.kind === "task" ? of.agent : of.service;
+  const answers = app.answered && of.kind === "task" && !of.passedOn ? `, and what ${of.agent} says at the end goes back to the app` : "";
   const asks = of.kind === "task" ? (of.passedOn ? `asks ${of.agent} for a task, passed on by ${of.passedOn}` : `asks ${of.agent} for a task`) : `asks to use ${of.service}`;
   return {
     app: name,
     mark: CONNECTED_APP,
     line: `${CONNECTED_APP} ${name} ${asks}`,
-    note: `From an app you connected, not your agent. It reaches ${reaches} only if you approve it.`,
+    note: `From an app you connected, not your agent. It reaches ${reaches} only if you approve it${answers}.`,
     echo: app.id,
   };
 }
