@@ -43,11 +43,13 @@ import { spawned } from "../../../bench/spawned.ts";
  *   POST /__dev/agents?count=N     agents added, named by their jobs, until the fleet has N (up to twenty), for a form
  *                                  or a list that shows them all (Android's New room with twelve, its list scrolled with
  *                                  twenty): { count, rooms } (rooms: those of more than one agent, each a row of the list)
- *   GET  /__dev/tasks              the fixture's tasks by what they show: { working, failed, proven } (proven: --heavy's)
+ *   GET  /__dev/tasks              the fixture's tasks by what they show: { working, failed, proven, shipped } (proven:
+ *                                  --heavy's; shipped: the one its chat gave, proven and shipped as a pull request)
  *   GET  /__dev/approvals          the approvals held for you (the release bot's outward posts), oldest first: { ids }
  *   GET  /__dev/model              when a stand-in model last sent the last word of an answer: { lastWordAt } (ms)
- *   GET  /__dev/chats              --heavy's kept chats with the primary: { long: [ids], shown } (long: its three of
- *                                  twenty-five exchanges; shown: the one that shows what an answer can hold), for a
+ *   GET  /__dev/chats              --heavy's kept chats with the primary: { long: [ids], shown, given } (long: its three
+ *                                  of twenty-five exchanges; shown: the one that shows what an answer can hold; given:
+ *                                  the one where it gave two tasks, one proven and shipped, the other reviewed), for a
  *                                  runner to open by its link
  *   POST /__dev/demo               a task to step through, for the Live Activity's pictures: held at its start and at its
  *                                  review until /__dev/demo/until lets it go; it ends proven: { task }
@@ -312,7 +314,8 @@ const model = Bun.serve({
         if (goal.includes("TASK_FAIL")) text = "GIVE UP\nThe gate needs a Postgres this VM does not have: `bun test db/` exits 1 before any work, with ECONNREFUSED on 127.0.0.1:5432.";
         // Done once its work has run: a task that proves itself, once its write did (a steer that came before the write
         // started leaves it unrun, and the work is asked again), any other once it has answered at all.
-        else if (proves ? proven.has(proves) : turns.some((message) => message.role === "assistant")) text = "DONE\nVerified.";
+        // (The tasks your agent gives in --heavy's chat end on words of their own: a result with a headline.)
+        else if (proves ? proven.has(proves) : turns.some((message) => message.role === "assistant")) text = goal.includes("TASK_GIVEN_RESTORE") ? `DONE\n${GIVEN_SAYS.restore}` : goal.includes("TASK_GIVEN_CHECK") ? `DONE\n${GIVEN_SAYS.check}` : "DONE\nVerified.";
         // Offered its own tools (an agent on the roster's models: run.ts tools), it calls bash, as a real one does.
         else if (body.tools?.length) return bashCall(`printf done > result.txt # ${write}`);
         else text = `\`\`\`sh\nprintf done > result.txt # ${write}\n\`\`\``;
@@ -338,6 +341,13 @@ const model = Bun.serve({
     const offered = new Set((body.tools ?? []).map((t) => (t as { function?: { name?: string } }).function?.name));
     // A long chat of --heavy's, written at once.
     if (asked.includes("SEED")) return stream(SEEDED, 0);
+    // --heavy's chat where it gives two tasks at once (team_give twice), then says who has them: the card of what it gave.
+    if (asked.includes(GIVE_TWO) && offered.has("team_give")) {
+      if (turns.at(-1)?.role === "tool") return stream("Two of the agents have it: one restores the workspace, the other checks the missing-file case. I'll say when each is proven.", 0);
+      const give = (index: number, title: string, goal: string, gate: string) => ({ index, id: `call_give_${index}`, type: "function", function: { name: "team_give", arguments: JSON.stringify({ title, goal, gates: [gate] }) } });
+      const calls = [give(0, "Restore the last workspace", "TASK_PROVE_given1 TASK_GIVEN_RESTORE: reopen the last workspace at startup, with a regression test.", "bun test workspace # gate-prove-given1"), give(1, "Check the missing-file case", "TASK_KEEP TASK_GIVEN_CHECK: replay the missing-file case and check its fallback.", "test -f result.txt # gate-given")];
+      return new Response([{ choices: [{ delta: { tool_calls: calls } }] }, { choices: [{ delta: {}, finish_reason: "tool_calls" }] }].map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+    }
     if (asked.includes("A look you set yourself")) return stream("I looked again, as I said I would: the importer check is still at its first command. Nothing needs you yet.", 30);
     const plan: [string, unknown][] = [];
     if (/\b(hand|give)\b/i.test(asked) && offered.has("team_give")) plan.push(["team_give", { title: "Check the importer's dates", goal: "TASK_HOLD: check that the importer reads ISO 8601 dates, with a test.", gates: ["bun test importer # gate-hold"] }]);
@@ -356,6 +366,14 @@ servers.push(model);
 // Where the agent's outward call would go, were it approved.
 const upstream = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ ok: true }) });
 servers.push(upstream);
+
+// What --heavy's chat asks your agent, which then gives two tasks at once.
+const GIVE_TWO = "restore the last workspace and check the missing-file case";
+// What the tasks --heavy's chat gives say of their work as they end: a headline, a line of detail, and more.
+const GIVEN_SAYS = {
+  restore: "The workspace now reopens at startup, from the last one you had open. If its folder has moved, it starts empty and says why. A regression test covers both, and it failed before the change.",
+  check: "The missing-file case falls back to an empty canvas, as it should. Replayed with the file moved, renamed and deleted: each opened cleanly.",
+};
 
 // What each agent says to you in a room, in the stand-in's voice.
 const AGENT_SAYS: Record<string, string> = {
@@ -571,6 +589,10 @@ let provenFixture: string | null = null;
 /** --heavy's kept chats with the primary (GET /__dev/chats). */
 const longChats: string[] = [];
 let shownChat: string | null = null;
+/** --heavy's chat where your agent gave two tasks (GET /__dev/chats): one proven and shipped, the other reviewed. */
+let givenChat: string | null = null;
+/** The task that chat gave which was shipped as its pull request (GET /__dev/tasks). */
+let shippedFixture: string | null = null;
 /** How many words /__dev/say has written. */
 let said = 0;
 if (heavy) {
@@ -606,6 +628,40 @@ if (heavy) {
     return given.every((id) => { const t = tasks.find((task) => task.id === id); return !t || t.assignee === "builder" || !["queued", "running"].includes(t.status); });
   }, 600_000);
   provenFixture = given[0] ?? null;
+  // A chat where your agent gives two tasks at once (the card of what it gave under its answer, and their run's timeline),
+  // before the long chats, so the latest stays the one that shows what an answer can hold. Its agent doesn't write first
+  // there as they end (where the node has the switch). One of them, once proven, is shipped as its pull request (as the
+  // node's markShipped writes it, on the task's own record), and one approval of yours is sent with its receipt (as a
+  // connector writes one): their receipts, in its thread and in Needs you's recent decisions.
+  if (routes.teamFirst) await admin("teamFirst", { on: false });
+  // (The day's $1 is spent by now: room for what it gives, then the budget the usage meter shows again.)
+  await admin("setUsageBudget", { usd: 1000, per: "day" });
+  givenChat = await chatOnce({ save: true, messages: [{ role: "user", content: `Have the agents ${GIVE_TWO}.` }] });
+  const gaveTwo = ((await admin("team")).tasks as { id: string; title: string }[]).filter((task) => task.title === "Restore the last workspace" || task.title === "Check the missing-file case");
+  await until("the tasks the chat gave to end", async () => (await Promise.all(gaveTwo.map((task) => ended(task.id)()))).every(Boolean), 120_000).catch((error) => say((error as Error).message));
+  await admin("setUsageBudget", { usd: 1, per: "day" });
+  const restore = gaveTwo.find((task) => task.title === "Restore the last workspace");
+  const check = gaveTwo.find((task) => task.title === "Check the missing-file case");
+  {
+    const { Database } = await import("bun:sqlite");
+    const db = new Database(join(home.dir, "team.db"));
+    // Their runs as long as a real one's, in the moments before they ended (a stand-in's take a second): the restore given,
+    // begun a second later and done in 42 s; the check given a second after it, begun at 3 s and done at 1 min 30 s.
+    const records = ((await admin("team")).tasks as { id: string; record?: { endedAt: number } }[]).filter((task) => task.id === restore?.id || task.id === check?.id);
+    const given = Math.max(Date.now() - 120_000, ...records.map((task) => task.record?.endedAt ?? 0)) - 93_000;
+    const timed = db.query("UPDATE team_jobs SET created_at = ?, data = json_set(json_set(data, '$.record.startedAt', ?), '$.record.endedAt', ?) WHERE id = ? AND json_extract(data, '$.record') IS NOT NULL");
+    if (restore) timed.run(given, given + 1_000, given + 43_000, restore.id);
+    if (check) timed.run(given + 1_000, given + 3_000, given + 93_000, check.id);
+    if (restore) {
+      db.query("UPDATE team_jobs SET data = json_set(data, '$.shipped', json(?)) WHERE id = ?").run(JSON.stringify({ url: "https://github.com/example/workspace/pull/128", pr: 128 }), restore.id);
+      shippedFixture = restore.id;
+    }
+    db.close();
+  }
+  const sent = `a_${"S".repeat(22)}`;
+  daemon!.store.emit(daemon!.identity, "action.requested", { id: sent, connector: "github", tool: "create_pull_request", args: { title: "Restore the last workspace", base: "main" }, class: "outward", target: "example/workspace", by: "loop:release", why: "Open the pull request for the workspace restore.", expires: Date.now() + 3_600_000 });
+  daemon!.store.emit(daemon!.identity, "action.decided", { id: sent, verdict: "approved", note: "Draft only, please." }, { trust: "owner" });
+  daemon!.store.emit(daemon!.identity, "action.done", { id: sent, ok: true, status: 201, receipt: "201 Created\nhttps://github.com/example/workspace/pull/128" });
   // Long chats with the primary: three of twenty-five exchanges each, and one that shows what an answer can hold.
   for (const topic of ["the 0.4 release", "the sync engine", "the nodes' disks"]) {
     let conversation: string | null = null;
@@ -751,10 +807,10 @@ const front = Bun.serve({
         say(`the link is ${blackhole ? "dead (a black hole)" : "back"}`);
         return Response.json({ blackhole, at: Date.now() });
       }
-      if (control === "tasks") return Response.json({ working: syncing.id, failed: failing.id, proven: provenFixture });
+      if (control === "tasks") return Response.json({ working: syncing.id, failed: failing.id, proven: provenFixture, shipped: shippedFixture });
       if (control === "approvals") return Response.json({ ids: heldApprovals });
       if (control === "model") return Response.json({ lastWordAt: modelLastWordAt });
-      if (control === "chats") return Response.json({ long: longChats, shown: shownChat });
+      if (control === "chats") return Response.json({ long: longChats, shown: shownChat, given: givenChat });
       if (control === "say" && req.method === "POST") {
         const room = own[url.searchParams.get("agent") ?? "builder"];
         if (!room) return new Response("no such agent's room", { status: 404 });

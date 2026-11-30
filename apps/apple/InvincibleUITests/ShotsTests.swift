@@ -136,6 +136,63 @@ final class ShotsTests: XCTestCase {
         }
     }
 
+    /// The polish of 29 November 2026 (the owner's mockups as inspiration), in the looks asked: the chat where your agent
+    /// gave two tasks (the card under its answer, then its run's timeline opened), the shipped task's thread (its result's
+    /// headline, its proof line, its receipt), its proof's summary (a sheet on an iPhone, its details beside it on an iPad),
+    /// and Needs you's recent decisions. Alone on a simulator of its own, as the others; against a dev node from before
+    /// the chat that gives (no `given` in its chats), only Needs you.
+    @MainActor
+    func testThePolish() throws {
+        try asked()
+        let node = try DevNode.named()
+        let chats = try node.seeded()
+        let tasks = try node.tasks()
+        let app = XCUIApplication()
+        defer { if !appearanceGiven { XCUIDevice.shared.appearance = .light } }
+        for look in pictured {
+            if let given = chats.given {
+                try home(app, look, node)
+                if open(app, "invincible://chat/\(given)", "chat.screen") {
+                    _ = app.descendants(matching: .any)["chat.given"].waitForExistence(timeout: 10)
+                    settle(2)
+                    shot("20-chat-given", look)
+                    if tapIfThere(middled(app.descendants(matching: .any)["given.timeline"], app), app) {
+                        settle(1)
+                        app.swipeUp()
+                        settle(1.5)
+                        shot("21-run-timeline", look)
+                    }
+                }
+            }
+            if let shipped = tasks.shipped {
+                try home(app, look, node)
+                if open(app, "invincible://task/\(shipped)", "task.screen") {
+                    settle(2.5)
+                    shot("22-task-shipped", look)
+                    _ = middled(app.descendants(matching: .any)["receipt"], app)
+                    settle(1.5)
+                    shot("23-task-receipt", look)
+                    if tapIfThere(middled(app.descendants(matching: .any)["task.verdict"], app), app) {
+                        settle(2)
+                        shot("24-proof-summary", look)
+                        let summary = app.descendants(matching: .any)["proof.summary"]
+                        if summary.exists { summary.swipeUp() }
+                        settle(1.5)
+                        shot("25-proof-summary-foot", look)
+                        if UIDevice.current.userInterfaceIdiom != .pad { dismissSheet(app) }
+                    }
+                }
+            }
+            try home(app, look, node)
+            app.openNeeds()
+            if app.descendants(matching: .any)["needs.screen"].waitForExistence(timeout: 10) {
+                _ = middled(app.descendants(matching: .any)["receipt"], app)
+                settle(1.5)
+                shot("26-needs-receipt", look)
+            }
+        }
+    }
+
     /// The Home Screen, its Lock Screen and the Dynamic Island: the system's own.
     @MainActor private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 
@@ -319,6 +376,19 @@ final class ShotsTests: XCTestCase {
         _ = element.waitForExistence(timeout: 2)
         for _ in 0..<8 where !onScreen(element, app) {
             app.swipeUp()
+            settle(0.5)
+        }
+        return element
+    }
+
+    /// One further down a page, scrolled to the upper part of the screen, clear of the message box over its foot (a few
+    /// swipes at most; at the accessibility sizes a page is long).
+    @MainActor
+    private func middled(_ element: XCUIElement, _ app: XCUIApplication) -> XCUIElement {
+        _ = element.waitForExistence(timeout: 3)
+        let height = app.windows.firstMatch.frame.height
+        for _ in 0..<12 where !element.exists || element.frame.midY > height * 0.6 || element.frame.midY < height * 0.12 {
+            if element.exists, element.frame.midY < height * 0.12 { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
             settle(0.5)
         }
         return element

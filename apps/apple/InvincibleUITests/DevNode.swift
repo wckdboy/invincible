@@ -98,11 +98,13 @@ struct DevNode {
     /// The dev node's clock, ms.
     func now() throws -> Double { try requests(since: 4e15).now }
 
-    /// The kept chats --heavy made as it began (GET /__dev/chats): three long ones of 25 exchanges, and the one whose answer
-    /// shows what an answer can hold (code, a table, a chart, a page, choices).
+    /// The kept chats --heavy made as it began (GET /__dev/chats): three long ones of 25 exchanges, the one whose answer
+    /// shows what an answer can hold (code, a table, a chart, a page, choices), and the one where your agent gave two tasks
+    /// (the card of what it gave under its answer; nil from a dev node before it).
     struct Seeded: Decodable {
         let long: [String]
         let shown: String?
+        var given: String? = nil
     }
 
     func seeded() throws -> Seeded { try JSONDecoder().decode(Seeded.self, from: fetch("chats")) }
@@ -162,6 +164,8 @@ struct DevNode {
         let working: String
         let failed: String
         let proven: String?
+        /// The task --heavy's chat gave that was proven and shipped as a pull request (nil from a dev node before it).
+        var shipped: String? = nil
     }
 
     func tasks() throws -> Tasks { try JSONDecoder().decode(Tasks.self, from: fetch("tasks")) }
