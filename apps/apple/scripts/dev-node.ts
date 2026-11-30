@@ -41,6 +41,8 @@ import { spawned } from "../../../bench/spawned.ts";
  *                                  asked, and the app never hears: { path }
  *   POST /__dev/slow?route=<r>&ms=<n>  the next answer of the node's at that route (core's name for it, one that takes no
  *                                  input) is that long in its work, begun as the node begins any: { route, ms }
+ *   POST /__dev/handed?on=1|0      in what the app reads, the fixture's proposal handed over beyond your grant by a node
+ *                                  of yours called laptop, and the working task under it: { on }
  *   POST /__dev/poke               something that needs you, at once (a device asking to join): { label, at }
  *   POST /__dev/say?agent=<id>     your words in that agent's own room, written on the node as from another device of
  *                                  yours (the agent answers after): { room, at }
@@ -765,6 +767,9 @@ let unblocked: (() => void)[] = [];
 /** What whoami says your agent is called, in what the app reads (null: as the node says), and the app's streams open. */
 let primaryName: string | null = null;
 const streams = new Set<AbortController>();
+/** A node of yours, never here, that handed tasks over in what the app reads (POST /__dev/handed). */
+const LAPTOP = { id: `n_${"h".repeat(43)}`, name: "laptop" };
+let handed = false;
 /** The paths whose next answer is lost on its way back (POST /__dev/lose). */
 const losing = new Set<string>();
 const through = (): Promise<void> => (blackhole ? new Promise((go) => unblocked.push(go)) : Promise.resolve());
@@ -862,6 +867,10 @@ const front = Bun.serve({
         if (!(route in routes)) return new Response("no such route", { status: 404 });
         slow.set(route, ms);
         return Response.json({ route, ms });
+      }
+      if (control === "handed" && req.method === "POST") {
+        handed = url.searchParams.get("on") === "1";
+        return Response.json({ on: handed });
       }
       if (control === "blackhole" && req.method === "POST") {
         blackhole = url.searchParams.get("on") === "1";
@@ -986,7 +995,8 @@ const front = Bun.serve({
     const headers = new Headers(req.headers);
     headers.delete("host");
     const whoami = url.pathname === "/api/whoami" && primaryName !== null;
-    if (whoami) headers.delete("accept-encoding");
+    const told = handed && (url.pathname === "/api/team" || url.pathname === "/api/fleet");
+    if (whoami || told) headers.delete("accept-encoding");
     const stream = url.pathname === "/api/live" ? new AbortController() : null;
     if (stream) streams.add(stream);
     const gone = stream ? AbortSignal.any([req.signal, stream.signal]) : req.signal;
@@ -1008,6 +1018,16 @@ const front = Bun.serve({
       return new Response(new ReadableStream({ pull: (out) => out.error(new Error("the answer was lost")) }), { headers: { "content-type": "application/json" } });
     }
     if (whoami && upstream.ok) return Response.json({ ...((await upstream.json()) as Record<string, unknown>), primaryName }, { headers: { date: upstream.headers.get("date") ?? new Date().toUTCString() } });
+    if (told && upstream.ok) {
+      const said = (await upstream.json()) as { tasks?: { id: string; status: string; givenBy?: string; proposedBy?: string }[]; devices?: object[] };
+      const by = core.handedBy(LAPTOP.id);
+      const proposal = said.tasks?.find((task) => task.status === "proposed");
+      if (proposal) proposal.givenBy = proposal.proposedBy = by;
+      const working = said.tasks?.find((task) => task.id === syncing.id);
+      if (working) working.givenBy = by;
+      if (said.devices) said.devices.push({ ...said.devices[0], ...LAPTOP });
+      return Response.json(said);
+    }
     const passed = upstream.body?.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         async transform(chunk, out) {

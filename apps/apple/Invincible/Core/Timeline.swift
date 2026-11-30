@@ -198,6 +198,35 @@ enum TaskCard {
         }
     }
 
+    /// Who gave it or wrote it, in a line on its card: another node's in core's words (Handed), once; nil: given by name.
+    static func who(_ task: TeamTask, node: String?, proposer: String?) -> String? {
+        if let handed = Handed.line(task, node: node) { return handed }
+        let said = [proposed(task, proposer: proposer), given(task)].compactMap(\.self)
+        return said.isEmpty ? nil : said.joined(separator: " · ")
+    }
+
+    /// Who gave it, and how, at its thread's head (the PWA's dispatchWords): another node (`node`, as your fleet names it), your
+    /// agent or you to the agents, an agent's proposal (`proposer`, by its name), or by name. No full stop: its time follows it.
+    static func dispatch(_ task: TeamTask, agent: String, node: String?, proposer: String?) -> String {
+        if let handed = Handed.dispatch(task, agent: agent, node: node) { return handed }
+        if let by = task.proposedBy { return task.status == "proposed" ? "\(proposer ?? by) proposes it: it starts when you approve it" : "\(proposer ?? by) proposed it, and it was approved" }
+        switch task.givenBy {
+        case "primary": return "\(Primary.name) gave it to the agents, and \(agent) took it as best suited"
+        case "owner": return "You gave it to the agents, and \(agent) took it as best suited"
+        default: return "Given to \(agent) by name"
+        }
+    }
+
+    /// Over a proposal's Approve and Decline in its thread.
+    static func ask(_ task: TeamTask, agent: String, node: String?, proposer: String?) -> String {
+        Handed.state(task) != nil ? Handed.ask(node) : "\(proposer ?? agent) proposes this. Nothing runs until you approve it."
+    }
+
+    /// Who asks for a proposal's approval, over its title, where what waits for you is listed.
+    static func asker(_ task: TeamTask?, agent: String, node: String?) -> String {
+        task.flatMap { Handed.state($0) } != nil ? Handed.proposal(agent: agent, node: node) : "\(agent) proposes"
+    }
+
     /// Who wrote it, when an agent did (nil: you or the primary gave it); `proposer` is that agent's name.
     static func proposed(_ task: TeamTask, proposer: String?) -> String? {
         guard let by = task.proposedBy else { return nil }

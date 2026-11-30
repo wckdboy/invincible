@@ -186,6 +186,10 @@ struct DevNode {
     /// The next answer of the node's at `route` (core's name for it) is that long in its work.
     func slow(_ route: String, ms: Int) throws { _ = try fetch("slow?route=\(route)&ms=\(ms)", method: "POST") }
 
+    /// In what the app reads, the fixture's proposal handed over beyond your grant by a node of yours called laptop, and the
+    /// working task under it.
+    func handed(_ on: Bool) throws { _ = try fetch("handed?on=\(on ? 1 : 0)", method: "POST") }
+
     /// --heavy's Designer, whose task the chat gave, with a repository or without: with one, what that task changed is read.
     func repository(_ on: Bool) throws { _ = try fetch("repository?on=\(on ? 1 : 0)", method: "POST") }
 

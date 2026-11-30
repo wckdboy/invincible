@@ -94,11 +94,13 @@ extension EnvironmentValues {
 
     private func task(_ row: WorkRow, canAct: Bool, session: Session, go: @escaping (Place) -> Void) -> Decision {
         let id = "task:\(row.id)"
-        let lead = Decision.Lead.agent(id: row.agent.id, avatar: row.agent.avatar)
+        // (Another node's, handed over beyond your grant, is asked by its node: a machine's mark, no agent's face.)
+        let task = row.word == "Approve?" ? session.task(row.id) : nil
+        let lead: Decision.Lead = task.flatMap { Handed.state($0) } != nil ? .symbol("server.rack") : .agent(id: row.agent.id, avatar: row.agent.avatar)
         let open = { go(.task(row.id)) }
         switch row.word {
         case "Approve?":
-            return Decision(id: id, lead: lead, who: "\(row.agent.name) proposes", what: row.title,
+            return Decision(id: id, lead: lead, who: TaskCard.asker(task, agent: row.agent.name, node: session.handed(task)), what: row.title,
                             answer: canAct ? ("Approve", { self.run(id) { try await session.control(task: row.id, "approve") } }) : nil,
                             rest: canAct ? [("Decline", true, { self.run(id) { try await session.control(task: row.id, "stop") } })] : [], open: open)
         case "Interrupted":

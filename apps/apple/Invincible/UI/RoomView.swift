@@ -55,7 +55,7 @@ struct RoomView: View {
                             composing = true
                         }
                     case .task(let task):
-                        TaskCardView(task: task, proposer: { task.proposedBy.map { $0 == "primary" ? Primary.name : session.agent($0)?.name ?? $0 } }, fromStep: { stepping = task }) { action in act(action, on: task) }
+                        TaskCardView(task: task, proposer: { task.proposedBy.map { $0 == "primary" ? Primary.name : session.agent($0)?.name ?? $0 } }, node: session.handed(task), fromStep: { stepping = task }) { action in act(action, on: task) }
                     }
                 }
                 if !writing.isEmpty {

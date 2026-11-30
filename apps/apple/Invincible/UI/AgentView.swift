@@ -61,7 +61,7 @@ struct AgentView: View {
                             composing = true
                         }
                     case .task(let task):
-                        TaskCardView(task: task, proposer: { task.proposedBy.map { $0 == "primary" ? Primary.name : session.agent($0)?.name ?? $0 } }, fromStep: { stepping = task }) { action in act(action, on: task) }
+                        TaskCardView(task: task, proposer: { task.proposedBy.map { $0 == "primary" ? Primary.name : session.agent($0)?.name ?? $0 } }, node: session.handed(task), fromStep: { stepping = task }) { action in act(action, on: task) }
                     }
                 }
                 if room.writing {
@@ -288,6 +288,8 @@ struct TaskCardView: View {
     let task: TeamTask
     /// The name of the agent that proposed it, when one did (asked here, not by its room: your agent's as it is now).
     var proposer: () -> String? = { nil }
+    /// The name of the node that handed it over, when one did.
+    var node: String? = nil
     /// Opens its steps, to give it again from one (PLAN #15); nil: not offered here.
     var fromStep: (() -> Void)? = nil
     let act: (TaskCard.Action) -> Void
@@ -323,7 +325,7 @@ struct TaskCardView: View {
                 }
             }
             // Who gave it or proposed it, and how you stepped in: one muted line.
-            let who = [TaskCard.proposed(task, proposer: proposer()), TaskCard.given(task), TaskCard.sensitive(task), TaskCard.stepped(task)].compactMap(\.self)
+            let who = [TaskCard.who(task, node: node, proposer: proposer()), TaskCard.sensitive(task), TaskCard.stepped(task)].compactMap(\.self)
             if !who.isEmpty {
                 Text(who.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
             }

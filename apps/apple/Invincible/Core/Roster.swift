@@ -112,8 +112,9 @@ enum Roster {
     }
 
     /// Every agent, as the node lists them. `now`: what "just now" is, in milliseconds, for a face that has just been pleased or concerned.
-    static func rows(snapshot: TeamSnapshot, asks: [Ask], now: Double = Date.now.timeIntervalSince1970 * 1000) -> [RosterRow] {
-        snapshot.agents.map { row(for: $0, in: snapshot, asks: asks, now: now) }
+    /// `nodes`: your fleet's names, by their ids (which node handed a task over).
+    static func rows(snapshot: TeamSnapshot, asks: [Ask], nodes: [String: String] = [:], now: Double = Date.now.timeIntervalSince1970 * 1000) -> [RosterRow] {
+        snapshot.agents.map { row(for: $0, in: snapshot, asks: asks, nodes: nodes, now: now) }
     }
 
     /// Who sits where among the agents, top to bottom (the PWA's lib/arrange.ts `seating`): the primary first, then the
@@ -121,10 +122,10 @@ enum Roster {
     static func seats(agents: [String]) -> [String] { [Primary.handle] + agents }
 
     /// Every room that isn't an agent's own conversation with you, the latest spoken in first.
-    static func roomRows(snapshot: TeamSnapshot) -> [RoomRow] {
+    static func roomRows(snapshot: TeamSnapshot, nodes: [String: String] = [:]) -> [RoomRow] {
         snapshot.rooms.filter { !$0.direct }.enumerated().sorted { a, b in
             a.element.updatedAt != b.element.updatedAt ? a.element.updatedAt > b.element.updatedAt : a.offset < b.offset
-        }.map { roomRow(for: $0.element, in: snapshot) }
+        }.map { roomRow(for: $0.element, in: snapshot, nodes: nodes) }
     }
 
     /// Who someone is, by their id: an agent by its name; the primary, who proposes work from your backlog, by its (lib/roster.ts' `named`).
@@ -132,7 +133,7 @@ enum Roster {
         id == "primary" ? "Your agent" : snapshot.agents.first { $0.id == id }?.name ?? id
     }
 
-    private static func roomRow(for room: TeamRoom, in snapshot: TeamSnapshot) -> RoomRow {
+    private static func roomRow(for room: TeamRoom, in snapshot: TeamSnapshot, nodes: [String: String]) -> RoomRow {
         let nameOf = { (id: String) in named(id, in: snapshot) }
         let jobs = snapshot.tasks.filter { $0.room == room.id }.map(Job.task) + snapshot.deliveries.filter { $0.room == room.id }.map(Job.delivery)
         let fresh = endedSince(jobs, seen: snapshot.seen?["room:\(room.id)"], keeps: snapshot.seen != nil) != nil
@@ -140,7 +141,7 @@ enum Roster {
             RoomRow(id: room.id, name: room.name, members: room.members, line: line, plain: plain ?? line, needs: needs, unread: fresh)
         }
 
-        if let line = proposing(jobs, by: nameOf) { return say(line, true, proposingPlain(jobs, by: nameOf)) }
+        if let line = proposing(jobs, by: nameOf, nodes: nodes) { return say(line, true, proposingPlain(jobs, by: nameOf, nodes: nodes)) }
 
         let working = jobs.compactMap { $0.status == "running" ? $0.task : nil }
         if let first = working.first {
@@ -175,7 +176,7 @@ enum Roster {
         return ended
     }
 
-    private static func row(for person: Agent, in snapshot: TeamSnapshot, asks: [Ask], now: Double) -> RosterRow {
+    private static func row(for person: Agent, in snapshot: TeamSnapshot, asks: [Ask], nodes: [String: String], now: Double) -> RosterRow {
         let room = snapshot.rooms.first { $0.direct && $0.members == [person.id] }
         let jobs = snapshot.tasks.filter { $0.assignee == person.id }.map(Job.task) + snapshot.deliveries.filter { $0.agent == person.id }.map(Job.delivery)
         let asked = asks.filter { agentOfCaller($0.by) == person.id }
@@ -198,7 +199,7 @@ enum Roster {
             return say("Asks for approval: \(ask.connector ?? "").\(ask.tool ?? "")\(asked.count > 1 ? ", and \(asked.count - 1) more" : "")", true, .needs, "Asks to use \(ask.connector ?? "").\(ask.tool ?? "")")
         }
         let proposer = { (id: String) in id == person.id ? nil : named(id, in: snapshot) }
-        if let line = proposing(jobs, by: proposer) { return say(line, true, .needs, proposingPlain(jobs, by: proposer)) }
+        if let line = proposing(jobs, by: proposer, nodes: nodes) { return say(line, true, .needs, proposingPlain(jobs, by: proposer, nodes: nodes)) }
         if let running = jobs.first(where: { $0.status == "running" && $0.task != nil })?.task {
             let progress = firstLine(running.progress)
             return say(progress.isEmpty ? "Working on \(titled(running))" : "\(running.title) · \(progress)", false, .working, "Working on \(titled(running))")
@@ -259,14 +260,19 @@ enum Roster {
         return job.task.map { "Couldn't finish \(titled($0))" } ?? (who.map { "\($0) couldn't reply" } ?? "Couldn't reply")
     }
 
+    /// A task another node handed over, as its row says it while it waits for you (Handed.row); nil: none did.
+    private static func handing(_ task: TeamTask, _ nodes: [String: String]) -> String? {
+        Handed.from(task.proposedBy).map { Handed.row(titled(task), node: nodes[$0]) }
+    }
+
     /// The same as it would ask it (RosterRow.plain): its own, a question; another's, who suggests it
     /// (lib/roster.ts proposingPlain).
-    private static func proposingPlain(_ jobs: [Job], by: (String) -> String?) -> String? {
+    private static func proposingPlain(_ jobs: [Job], by: (String) -> String?, nodes: [String: String]) -> String? {
         let proposed = jobs.compactMap { $0.status == "proposed" ? $0.task : nil }.enumerated().sorted { a, b in
             a.element.updatedAt != b.element.updatedAt ? a.element.updatedAt > b.element.updatedAt : a.offset < b.offset
         }.map(\.element)
         guard let latest = proposed.first else { return nil }
-        return latest.proposedBy.flatMap(by).map { "\($0) suggests \(titled(latest))" } ?? "Shall I start \(titled(latest))?"
+        return handing(latest, nodes) ?? latest.proposedBy.flatMap(by).map { "\($0) suggests \(titled(latest))" } ?? "Shall I start \(titled(latest))?"
     }
 
     /// The same in plain words (RosterRow.plain): finished, couldn't, stopped, never a verdict's label
@@ -283,13 +289,13 @@ enum Roster {
 
     /// What waits for your approval, in a line: who proposes the latest (`by` names them, nil: the row's own agent), and
     /// how many more there are (lib/roster.ts' `proposing`). Nil: nothing waits.
-    private static func proposing(_ jobs: [Job], by: (String) -> String?) -> String? {
+    private static func proposing(_ jobs: [Job], by: (String) -> String?, nodes: [String: String]) -> String? {
         let proposed = jobs.compactMap { $0.status == "proposed" ? $0.task : nil }.enumerated().sorted { a, b in
             a.element.updatedAt != b.element.updatedAt ? a.element.updatedAt > b.element.updatedAt : a.offset < b.offset
         }.map(\.element)
         guard let latest = proposed.first else { return nil }
         let who = latest.proposedBy.flatMap(by)
-        return "\(who.map { "\($0) proposes" } ?? "Proposes") \(titled(latest))\(proposed.count > 1 ? ", and \(proposed.count - 1) more" : "")"
+        return "\(handing(latest, nodes) ?? "\(who.map { "\($0) proposes" } ?? "Proposes") \(titled(latest))")\(proposed.count > 1 ? ", and \(proposed.count - 1) more" : "")"
     }
 
     /// How a task ended, when that is the latest thing to say: its verdict as its proof allows (Steps.verdict, from its

@@ -20,7 +20,7 @@ enum KeptTable {
     static let fields: [String: Set<String>] = [
         "agents": ["id", "name", "role", "enabled", "dailyTurns", "turnsToday", "createdBy", "avatar", "workspace"],
         "rooms": ["id", "name", "direct", "members", "updatedAt", "paused"],
-        "tasks": ["id", "title", "assignee", "status", "verified", "updatedAt", "progress", "error", "changes", "proposedBy", "room", "dependsOn", "record"],
+        "tasks": ["id", "title", "assignee", "status", "verified", "updatedAt", "progress", "error", "changes", "givenBy", "proposedBy", "room", "dependsOn", "record"],
         "deliveries": ["id", "agent", "status", "updatedAt", "error", "room"],
         "removed": ["id", "name"],
     ]

@@ -132,8 +132,8 @@ import Observation
     var inboxCount: Int { waiting.count + requests.count + pairings.count + facts.count + notices.count + screenSessions.count + questions.count + loopDrafts.count + connectorRequests.count }
     var asks: [Ask] { waiting.map { Ask(by: $0.by, connector: $0.connector, tool: $0.tool) } }
     var rows: [RosterRow] {
-        if let team { return Roster.rows(snapshot: team, asks: asks) }
-        return kept.map { Roster.rows(snapshot: $0.team, asks: $0.asks) } ?? []
+        if let team { return Roster.rows(snapshot: team, asks: asks, nodes: deviceNames) }
+        return kept.map { Roster.rows(snapshot: $0.team, asks: $0.asks, nodes: deviceNames) } ?? []
     }
 
     /// For each agent waiting on you, how much did when its glass last knocked (AgentGlass.nudgeNow); and how many knocks
@@ -146,8 +146,8 @@ import Observation
     private(set) var connectorLabels: [String: String] = [:]
     @ObservationIgnored private var labelsAsked: Set<String> = []
 
-    /// The fleet's devices by name (GET /api/fleet), as a receipt names the one an approval was answered from; read only
-    /// where a receipt on screen names one not known yet, never at rest, and each asked for once.
+    /// The fleet's devices by name (GET /api/fleet), as a receipt names the one an approval was answered from, and a task the
+    /// node that handed it over; read only where one of those names one not known yet, never at rest, and each asked for once.
     private(set) var deviceNames: [String: String] = [:]
     private var devicesAsked: Set<String> = []
 
@@ -157,6 +157,9 @@ import Observation
         devicesAsked.formUnion(unknown)
         if let fleet = try? await client.get("/api/fleet", as: Receipts.Devices.self) { deviceNames = fleet.names } else { devicesAsked.subtract(unknown) }
     }
+
+    /// The node that handed a task over, by its name; nil: none did, or your fleet doesn't name it.
+    func handed(_ task: TeamTask?) -> String? { task.flatMap { Handed.node($0, nodes: deviceNames) } }
 
     /// The connectors these asks name, by their own names, where any isn't known yet (connectorLabels).
     func knowConnectors(_ ids: [String]) async {
@@ -190,8 +193,8 @@ import Observation
     /// The list's agents and rooms (Home.rows, the web's homeRows): the node's word, or until it has answered, the kept one.
     var homeRows: [Home.Row] {
         let now = Date.now.timeIntervalSince1970 * 1000
-        if let team { return Home.rows(snapshot: team, asks: asks, now: now) }
-        return kept.map { Home.rows(snapshot: $0.team, asks: $0.asks, now: now) } ?? []
+        if let team { return Home.rows(snapshot: team, asks: asks, nodes: deviceNames, now: now) }
+        return kept.map { Home.rows(snapshot: $0.team, asks: $0.asks, nodes: deviceNames, now: now) } ?? []
     }
 
     /// What waits on you that is no agent's, your agent's row's count (Roster.primaryNeeds, the web's): the Inbox's count
@@ -333,7 +336,7 @@ import Observation
 
     func agent(_ id: String) -> Agent? { team?.agents.first { $0.id == id } }
     func room(_ id: String) -> TeamRoom? { team?.rooms.first { $0.id == id } }
-    var roomRows: [RoomRow] { drawnTeam.map { Roster.roomRows(snapshot: $0) } ?? [] }
+    var roomRows: [RoomRow] { drawnTeam.map { Roster.roomRows(snapshot: $0, nodes: deviceNames) } ?? [] }
 
     /// A node, by name where this device knows it: its own node's, else the start of its id.
     func nodeName(of id: String) -> String {
@@ -618,6 +621,9 @@ import Observation
             (self.team, teamProblem, kept) = (team.value, nil, nil)
             // What the node said of the agents, as it came: kept for the next time the app opens.
             keep(team.bytes)
+            // (Which nodes handed tasks over, by your fleet's names, where it names one not known yet.)
+            let nodes = Set(team.value.tasks.flatMap { [$0.givenBy, $0.proposedBy].compactMap { Handed.from($0) } })
+            if !nodes.isEmpty { Task { await knowDevices(Array(nodes)) } }
             trouble = trouble?.unreachable == true ? nil : trouble
             return true
         case .failure(let error as NodeError) where [404, 424, 501].contains(error.status):

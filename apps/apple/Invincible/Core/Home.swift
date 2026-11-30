@@ -38,8 +38,8 @@ enum Home {
     /// count (each approval it asks for and each task proposed to it, a room's proposed in it, else one for anything else
     /// only you can move on there), the latest first and two at the same moment by their keys, so every app agrees. Your
     /// agent's own row, pinned above them, is the view's (PrimaryNow, Roster.primaryNeeds).
-    static func rows(snapshot: TeamSnapshot, asks: [Ask], now: Double) -> [Row] {
-        let agents: [Row] = Roster.rows(snapshot: snapshot, asks: asks, now: now).map { row in
+    static func rows(snapshot: TeamSnapshot, asks: [Ask], nodes: [String: String] = [:], now: Double) -> [Row] {
+        let agents: [Row] = Roster.rows(snapshot: snapshot, asks: asks, nodes: nodes, now: now).map { row in
             let jobs = agentJobs(snapshot, row.id)
             let own = row.room.flatMap { id in snapshot.rooms.first { $0.id == id } }
             let made = snapshot.agents.first { $0.id == row.id }?.createdAt ?? 0
@@ -50,7 +50,7 @@ enum Home {
                 count: waits > 0 ? waits : (row.needs ? 1 : 0), standing: row.standing, unread: row.unread
             )
         }
-        let rooms: [Row] = Roster.roomRows(snapshot: snapshot).map { row in
+        let rooms: [Row] = Roster.roomRows(snapshot: snapshot, nodes: nodes).map { row in
             let jobs = roomJobs(snapshot, row.id)
             let waits = proposals(jobs)
             let room = snapshot.rooms.first { $0.id == row.id }

@@ -147,10 +147,13 @@ struct NeedsYou: View {
 
     /// A task only you can move on: its proposal, its work cut short, an agent you paused that it waits behind.
     private func taskItem(_ row: WorkRow) -> Item {
-        let lead = AnyView(AgentFace(id: row.agent.id, profile: row.agent.avatar, size: 20))
+        // (Another node's, handed over beyond your grant, is asked by its node: a machine's mark, no agent's face.)
+        let task = row.word == "Approve?" ? session.task(row.id) : nil
+        let handed = task.flatMap { Handed.state($0) } != nil
+        let lead = handed ? AnyView(Image(systemName: "server.rack").font(.footnote).foregroundStyle(.secondary).frame(width: 20, height: 20)) : AnyView(AgentFace(id: row.agent.id, profile: row.agent.avatar, size: 20))
         switch row.word {
         case "Approve?":
-            return Item(id: "task:\(row.id)", view: AnyView(NeedItem(lead: lead, who: "\(row.agent.name) proposes", what: Text(row.title)) {
+            return Item(id: "task:\(row.id)", view: AnyView(NeedItem(lead: lead, who: TaskCard.asker(task, agent: row.agent.name, node: session.handed(task)), what: Text(row.title)) {
                 if canAct {
                     primary("Approve", busy: busy.contains(row.id)) { run(row.id) { try await session.control(task: row.id, "approve") } }
                     secondary("Decline", busy: busy.contains(row.id)) { run(row.id) { try await session.control(task: row.id, "stop") } }

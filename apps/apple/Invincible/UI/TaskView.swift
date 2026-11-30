@@ -630,20 +630,13 @@ private struct TaskThreadView: View {
         #endif
     }
 
+    /// Who proposed it, by name: an agent, or yours.
+    private var proposer: String? { task.proposedBy.map { by in by == Primary.handle ? Primary.name : session.drawn(by)?.name ?? by } }
+
     /// Who gave it, and how; and when.
     private var dispatch: some View {
-        let proposer = task.proposedBy.map { by in session.drawn(by)?.name ?? (by == "primary" ? Primary.name : by) }
-        let words: String = {
-            if let proposedBy = task.proposedBy {
-                return task.status == "proposed" ? "\(proposer ?? proposedBy) proposes it: it starts when you approve it." : "\(proposer ?? proposedBy) proposed it, and it was approved."
-            }
-            switch task.givenBy {
-            case "primary": return "\(Primary.name) gave it to the agents, and \(name) took it as best suited."
-            case "owner": return "You gave it to the agents, and \(name) took it as best suited."
-            default: return "Given to \(name) by name."
-            }
-        }()
-        return Text("\(words) \(Text(Work.relativeTime(task.createdAt ?? task.updatedAt)).foregroundStyle(.tertiary))")
+        let words = TaskCard.dispatch(task, agent: name, node: session.handed(task), proposer: proposer)
+        return Text("\(words)\(Text(" · ").foregroundStyle(.tertiary))\(Text(Work.relativeTime(task.createdAt ?? task.updatedAt)).foregroundStyle(.tertiary))")
             .font(Typeset.detail)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -710,7 +703,7 @@ private struct TaskThreadView: View {
     @ViewBuilder private var callout: some View {
         let answer = TaskCard.offered(task).prominent
         let words: String? = switch task.status {
-        case "proposed": "\(task.proposedBy.flatMap { session.drawn($0)?.name } ?? name) proposes this. Nothing runs until you approve it."
+        case "proposed": TaskCard.ask(task, agent: name, node: session.handed(task), proposer: proposer)
         case "interrupted": "The node was cut off while this ran. Look at what it did, then resume it, or give it again."
         case "stopped": "Stopped before it was done."
         default: nil
