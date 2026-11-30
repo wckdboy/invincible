@@ -1219,5 +1219,8 @@ function whole(found: Listing): { kept: DiscoveredTool[]; leftOut: PackageReview
     const params = Object.fromEntries(Object.entries(tool.params).flatMap(([name, param]) => (isDrawn(name) ? [[name, { ...param, type: words(param.type), ...(param.description ? { description: words(param.description) } : {}), ...(param.enum ? { enum: param.enum.map(words) } : {}) }]] : [])));
     kept.push({ ...tool, description: words(tool.description).trim() || tool.remote, params, schema: toolPin(as[0]) });
   }
+  // (One the client passed over: no call could name it as it is.)
+  const named = new Set(found.tools.map((tool) => tool.remote));
+  for (const name of found.defined.keys()) if (!named.has(name)) leftOut.push({ name: said(name, 64) || "(no name)", why: "its name can't be shown as it is" });
   return { kept, leftOut, shown };
 }
