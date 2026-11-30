@@ -799,6 +799,14 @@ try {
       // (Only as it answers that ask: when a task it gave ends, it writes first in the same chat, and gives nothing more.)
       const last = turns.at(-1);
       const asked = [...turns].reverse().find((message) => message.role === "user");
+      // (And asked to give outside agents work, it gives them three tasks with outside_give: one ends, one asks you a
+      // question, one waits for your yes to go: the card of what it gave, and Needs you, where the checkout has them.)
+      if (JSON.stringify(asked ?? "").includes("DELEGATE_OUTSIDE") && (last?.role === "user" || last?.role === "tool") && offered("outside_give")) {
+        const said = (data: unknown) => new Response(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+        if (last?.role === "tool") return said({ choices: [{ delta: { content: "Trip Planner has the plan and asks you which dates suit; the table at Booking Desk waits for your yes before it goes." } }] });
+        const give = (index: number, agent: string, title: string, goal: string) => ({ index, id: `call_outside_${index}`, function: { name: "outside_give", arguments: JSON.stringify({ agent, title, goal }) } });
+        return said({ choices: [{ delta: { tool_calls: [give(0, "trip-planner", "Three days in Lisbon", "Three days in Lisbon in May: a plan, day by day, on foot and by tram."), give(1, "trip-planner", "Book the hotel", "ask which dates suit before booking a hotel in Alfama"), give(2, "booking-desk", "A table for four", "A table for four at eight on Friday, somewhere quiet near the river.")] } }] });
+      }
       if (JSON.stringify(asked ?? "").includes("DELEGATE_TWO") && (last?.role === "user" || last?.role === "tool") && offered("team_give")) {
         const said = (data: unknown) => new Response(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
         if (last?.role === "tool") return said({ choices: [{ delta: { content: "Two of the agents have it: one restores the workspace, the other checks the missing-file case. I'll say when each is proven." } }] });
@@ -944,6 +952,27 @@ try {
   const givenChat = /"(cv_[A-Za-z0-9_-]{22})"/.exec(await gaveIn.text())?.[1] ?? null;
   if (!gaveIn.ok || !givenChat) throw new Error(`the chat that gives work wasn't made: ${gaveIn.status}`);
   await until("the chat that gives work to be answered", async () => (await admin("turns")).turns.length === 0);
+  // Outside agents (A2A, where the checkout has them): two of someone else's, reference agents built from the spec
+  // (packages/node/test/a2a-world.ts) on loopback, added as on your network: Trip Planner signed and allowed, Booking Desk
+  // unsigned, asking before each task. A chat where your agent gives them three tasks.
+  let outsideChat: string | null = null;
+  if (routes.addOutsideAgent) {
+    const { startWorld } = await from("packages/node/test/a2a-world.ts");
+    const planner = startWorld({ name: "Trip Planner", signed: true, streaming: true });
+    const desk = startWorld({ name: "Booking Desk" });
+    held.push(() => planner.stop(), () => desk.stop());
+    await admin("addOutsideAgent", { url: planner.url, network: true, allow: true });
+    await admin("addOutsideAgent", { url: desk.url, network: true });
+    const outsideIn = await fetch(`http://127.0.0.1:${port}${routes.chat!.path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" },
+      body: JSON.stringify({ role: "planner", save: true, messages: [{ role: "user", content: "DELEGATE_OUTSIDE: plan three days in Lisbon with Trip Planner, and ask Booking Desk for a table on Friday." }] }),
+    });
+    outsideChat = /"(cv_[A-Za-z0-9_-]{22})"/.exec(await outsideIn.text())?.[1] ?? null;
+    if (!outsideIn.ok || !outsideChat) throw new Error(`the chat that gives outside agents work wasn't made: ${outsideIn.status}`);
+    await until("the chat that gives outside agents work to be answered", async () => (await admin("turns")).turns.length === 0);
+    await until("the outside agents' tasks to rest", async () => ((await admin("outsideTasks")).tasks as { state: string }[]).every((task) => !["sending", "submitted", "working"].includes(task.state)));
+  }
   // One of the tasks it gave, shipped once it ended (as your word on it does: its pull request), and one approval of
   // yours sent, with its receipt (as a connector writes one): their receipts, in its thread, under the card of what it
   // gave and in Needs you's recent decisions (where the checkout draws them).
@@ -1529,6 +1558,14 @@ try {
       { name: "primary-given", hash: `#/chat?c=${givenChat}`, wait: ".turn.assistant .given-row" },
       // Its card's row of a task at work, its ⋯ opened: Stop, which the strip above the message box no longer repeats.
       { name: "primary-given-stop", hash: `#/chat?c=${givenChat}`, steps: [`(async () => { for (let i = 0; i < 100 && !document.querySelector(".given-item .task-more"); i++) await new Promise((done) => setTimeout(done, 100)); document.querySelector(".given-item .task-more")?.click(); })()`], wait: "dialog.selector-pop[open], dialog.selector-sheet[open]" },
+      // Tasks your agent gave outside agents (A2A): the same card, each row marked outside with its host; and the agents'
+      // page with them beside yours.
+      ...(outsideChat
+        ? [
+            { name: "primary-given-outside", hash: `#/chat?c=${outsideChat}`, wait: ".turn.assistant .given-outside" },
+            { name: "agents-outside", hash: "#/team", wait: '[data-key="outside:trip-planner"]', steps: [`document.querySelector('[data-key="outside:trip-planner"]')?.scrollIntoView({ block: "center" })`] },
+          ]
+        : []),
       ...(shippedTask ? [{ name: "task-shipped", hash: `#/task/${shippedTask}`, wait: ".thread-page .proof" }] : []),
       { name: "primary-given-timeline", hash: `#/chat?c=${givenChat}`, steps: [RUN_TIMELINE], wait: ".given-more[open] .rt" },
       { name: "chat-attaching", hash: "#/chat", steps: [ATTACHING], wait: ".composer-file.up ~ .composer-file.up" },
@@ -1581,6 +1618,16 @@ try {
       ...places.filter((place) => !["team", "inbox", "memory", "more"].includes(place.id)).map((place) => ({ name: place.id, hash: `#/${place.id}` })),
     ];
     const sheets: { name: string; hash: string; open: string[]; wait?: string }[] = [
+      // Outside agents (A2A, where the checkout has them): adding one, one's page (its card as checked), a task given one
+      // (opened from the chat's card), and its question in Needs you.
+      ...(outsideChat
+        ? [
+            { name: "sheet-outside-add", hash: "#/team", open: [press("Add an outside agent")], wait: 'dialog[open] input[type="url"]' },
+            { name: "sheet-outside-agent", hash: "#/team", open: [press("Outside agent Trip Planner")], wait: "dialog[open] .outside-head" },
+            { name: "sheet-outside-task", hash: `#/chat?c=${outsideChat}`, open: [`new Promise((done) => { const at = Date.now(); const look = () => { const row = document.querySelector(".given-outside"); if (row) { row.click(); done(true); } else if (Date.now() - at > 15000) done(false); else setTimeout(look, 100); }; look(); })`], wait: "dialog[open] .outside-head" },
+            { name: "sheet-outside-question", hash: `#/chat?c=${outsideChat}`, open: [`new Promise((done) => { const at = Date.now(); const look = () => { const row = [...document.querySelectorAll(".given-outside")].find((one) => one.textContent.includes("Book the hotel")); if (row) { row.click(); done(true); } else if (Date.now() - at > 15000) done(false); else setTimeout(look, 100); }; look(); })`], wait: "dialog[open] .outside-ask textarea" },
+          ]
+        : []),
       { name: "sheet-palette", hash: "#/overview", open: [key("k", true)], wait: "dialog.palette[open]" },
       // (A phone's list is a place since 30 November 2026, its home: shot as every place is, "list". It was a drawer, the
       // roster's, "sheet-roster", from 27 November.)
