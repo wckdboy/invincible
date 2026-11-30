@@ -71,7 +71,8 @@ fun ReachBanner(app: AppModel, modifier: Modifier = Modifier) {
                 .widthIn(max = 560.dp)
                 .background(brand.raised, RoundedCornerShape(50))
                 .border(1.dp, brand.line, RoundedCornerShape(50))
-                .padding(start = 14.dp, end = 4.dp)
+                // (Retry has its own room at its end; words alone are as far from it as from its start.)
+                .padding(start = 14.dp, end = if (said == UNREACHABLE) 4.dp else 16.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),

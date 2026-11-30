@@ -2,6 +2,8 @@
 
 package sh.invincible.bot.ui
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -98,7 +100,8 @@ fun JoinScreen(app: AppModel) {
             verticalArrangement = Arrangement.spacedBy(Space.s4),
         ) {
             Spacer(Modifier.height(Space.s10))
-            AppMark(56.dp)
+            // (Its beam stands 16 dp inside its box: drawn on the words' own edge.)
+            Box(Modifier.offset(x = (-16).dp)) { AppMark(56.dp) }
             Text("Join your node", style = MaterialTheme.typography.headlineLargeEmphasized, modifier = Modifier.semantics { heading() })
             when (stage) {
                 is Stage.Waiting -> Waiting(stage)

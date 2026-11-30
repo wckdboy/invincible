@@ -16,6 +16,12 @@ class ThreadAgoTest {
         assertEquals("just now", threadAgo(now + 3_000, now).toString())
     }
 
+    // Seen on the emulator (30 November 2026): "… and Builder took it 3" on one line, "minutes ago" on the next.
+    @Test fun aTimeIsNeverSplitAcrossLines() {
+        assertEquals("3\u00a0minutes\u00a0ago", unbroken("3 minutes ago"))
+        assertEquals("just\u00a0now", unbroken(threadAgo(now, now)))
+    }
+
     @Test fun theLastMinuteIsJustNow() {
         assertEquals("just now", threadAgo(now, now).toString())
         assertEquals("just now", threadAgo(now - 59_000, now).toString())

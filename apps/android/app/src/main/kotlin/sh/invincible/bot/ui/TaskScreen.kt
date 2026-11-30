@@ -393,16 +393,19 @@ private fun ThreadHead(task: TeamTask, name: String, project: Work.Project, avat
 internal fun threadAgo(at: Long, now: Long = System.currentTimeMillis()): CharSequence =
     if (now - at < 60_000) "just now" else android.text.format.DateUtils.getRelativeTimeSpanString(at, now, android.text.format.DateUtils.MINUTE_IN_MILLIS)
 
+/** A time's words as they stand in a line of others: whole on one line, never "3" at its end and "minutes ago" on the next. */
+internal fun unbroken(words: CharSequence): String = words.toString().replace(' ', '\u00a0')
+
 @Composable
 private fun Dispatch(task: TeamTask, words: String) {
-    val ago = threadAgo(task.createdAt)
+    val ago = unbroken(threadAgo(task.createdAt))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
         if (task.givenBy == "primary" || task.proposedBy == "primary") PrimaryMark(18.dp) else Icon(LayersIcon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
             buildAnnotatedString {
                 append(words)
                 append("  ")
-                withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(ago.toString()) }
+                withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(ago) }
             },
             style = Type.meta,
         )
@@ -685,7 +688,7 @@ private fun conversation(room: Json?, task: TeamTask): List<Json> {
 private fun Message(m: Json, agents: List<sh.invincible.bot.core.Agent>) {
     val owner = m["speaker"].string == "owner"
     val speaker = Speaker.of(m, agents)
-    val ago = threadAgo(m["createdAt"].long ?: 0)
+    val ago = unbroken(threadAgo(m["createdAt"].long ?: 0))
     Column(
         Modifier.fillMaxWidth().then(if (owner) Modifier.clip(MaterialTheme.shapes.large).background(LocalBrand.current.raised).padding(Space.s3) else Modifier),
         verticalArrangement = Arrangement.spacedBy(2.dp),
