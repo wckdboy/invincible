@@ -16,10 +16,10 @@ import { openOutsideTask, outsideFace } from "./outside.ts";
 import { runTimeline } from "../lib/run-timeline.ts";
 import { runTimelineView } from "./run-timeline.ts";
 import { hashOf } from "../lib/nav.ts";
-import { applyEvent, ASIDE_NOTHING_YET, asideOf, beginTurn, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keysAskedIn, NOT_KEPT, shownAgain, stateBadge, type Step, type Thread, type Turn, turnOf, undeliveredWords } from "../lib/turns.ts";
+import { applyEvent, ASIDE_NOTHING_YET, asideOf, beginTurn, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keysAskedIn, NOT_KEPT, progressLine, saysHow, shownAgain, stateBadge, type Step, STOPPABLE_AFTER_MS, stoppable, type Thread, type ToolProgress, type Turn, turnOf, undeliveredWords } from "../lib/turns.ts";
 import { awaySince, chatEnter, lastRole, markAwaySeen, openChatId, rememberOpenChat, rememberRole } from "../prefs.ts";
 import type { RoleSpec } from "../types.ts";
-import { badge, button, callout, copyText, dot, empty, skeletonRows, spinner } from "../ui/controls.ts";
+import { badge, busy, button, callout, copyText, dot, empty, meter, skeletonRows, spinner } from "../ui/controls.ts";
 import { composerBox } from "../ui/composer.ts";
 import { confirmAction, openSheet } from "../ui/dialog.ts";
 import { debounce, h, isMac, LIST_WIDTH, replace } from "../ui/dom.ts";
@@ -857,7 +857,45 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   }
 
   // ---- rendering thread.turns ----
+  /** How a long call is going, on its step: its service's words and how far, with a meter where it says how far. */
+  function progressView(p: ToolProgress): HTMLElement {
+    const { text, fraction } = progressLine(p);
+    return h("div", { class: "step-progress" }, h("span", { class: "step-progress-text" }, text), fraction !== null ? meter(fraction, undefined, text) : null);
+  }
+  /** Stops one call of the answer under way, alone: the answer goes on with the call's own saying you stopped it. */
+  function stopCallButton(call: string): HTMLButtonElement {
+    return button("Stop this call", {
+      size: "sm",
+      icon: "stop",
+      onClick: (event) => {
+        const turnId = live?.id;
+        if (!turnId) return;
+        const trigger = event.currentTarget as HTMLButtonElement;
+        void busy(trigger, async () => {
+          try {
+            const { cancelled } = await ctx.api.post<{ cancelled: boolean }>("/api/turns/tool/cancel", { turn: turnId, call });
+            if (!cancelled) toast("It wasn't stopped", { description: "It has ended, or it's one that finishes once it has begun." });
+          } catch (error) {
+            toast("Couldn't stop it", { tone: "error", description: errorMessage(error) });
+          }
+        });
+      },
+    });
+  }
+  /** A call that can be stopped, drawn before it is long enough to show that, is drawn again once it is (STOPPABLE_AFTER_MS). */
+  let stopRedraw: ReturnType<typeof setTimeout> | null = null;
+  function redrawWhenStoppable(turn: Turn): void {
+    const waiting = turn.steps.find((s) => s.state === "active" && !!s.progress && s.at !== undefined && !stoppable(s, Date.now()));
+    if (!waiting || stopRedraw) return;
+    stopRedraw = setTimeout(() => {
+      stopRedraw = null;
+      if (!scope.disposed) renderNow();
+    }, Math.max(0, waiting.at! + STOPPABLE_AFTER_MS - Date.now()) + 50);
+  }
+  scope.add(() => stopRedraw && clearTimeout(stopRedraw));
+
   function processView(turn: Turn): HTMLElement {
+    if (turn.status === "streaming") redrawWhenStoppable(turn);
     const writing = turn.status === "streaming";
     const current = turn.steps.at(-1);
     // An answer that was stopped, or that a message of yours cut, says so on its one line (not only inside).
@@ -889,7 +927,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
             "li",
             { class: "step", "data-state": s.state },
             h("span", { class: "step-mark" }, s.state === "active" ? spinner("sm") : icon(s.state === "done" ? "check" : stepIcon(s))),
-            h("span", { class: "step-text" }, s.text, s.detail ? h("div", { class: "step-detail" }, s.detail) : null),
+            h("span", { class: "step-text" }, s.text, s.detail ? h("div", { class: "step-detail" }, s.detail) : null, s.state === "active" && s.progress && saysHow(s.progress) ? progressView(s.progress) : null, stoppable(s, Date.now()) ? stopCallButton(s.tool!) : null),
           ),
         ),
       ),

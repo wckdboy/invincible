@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatStreamEvent, StoredMessage } from "@invincible/core";
-import { applyEvent, ASIDE_ANSWERING, ASIDE_FAILED, ASIDE_NOTHING_YET, asideNote, asidePlaceholder, BRING_BACK_FAILED, asideOf, beginTurn, broughtBackWords, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keptDiffers, keysAskedIn, NOT_KEPT, queueHead, shownAgain, stateBadge, steeringLine, type Step, stopsIn, type Thread, type Turn, turnOf, undeliveredWords } from "./turns.ts";
+import { applyEvent, progressLine, stoppable, ASIDE_ANSWERING, ASIDE_FAILED, ASIDE_NOTHING_YET, asideNote, asidePlaceholder, BRING_BACK_FAILED, asideOf, beginTurn, broughtBackWords, busyPlaceholder, composerAction, composerHint, connectorsAskedIn, endTurn, failTurn, FILES_WAIT, JUST_STARTING, keptDiffers, keysAskedIn, NOT_KEPT, queueHead, shownAgain, stateBadge, steeringLine, type Step, stopsIn, type Thread, type Turn, turnOf, undeliveredWords } from "./turns.ts";
 
 const fresh = (): Thread => ({ turns: [], nextId: 1, target: null, base: null });
 const shape = (thread: Thread) => thread.turns.map((t) => [t.role, t.content, t.status]);
@@ -137,6 +137,31 @@ describe("a turn's stream, as the thread on screen", () => {
       ["Recall from the shared mind", "done", '{"query":"x"} → 2 memories', "recall"],
       ["Call a connector tool", "warn", "not run: your new message came first", "connector_call"],
     ]);
+  });
+
+  test("a long call says how it's going on its step while it runs (its latest word alone), and no more once it has ended", () => {
+    const thread = fresh();
+    const answer = beginTurn(thread, "q", "planner", 0);
+    feed(thread, [
+      { type: "model", ref: "a/m" },
+      { type: "tool", id: "c1", name: "connector_call", title: "Call a connector tool", input: "" },
+      { type: "tool_progress", id: "c1", done: 1, total: 4, message: "Compiling part 1" },
+      { type: "tool_progress", id: "c1", done: 3, total: 4, message: "Compiling part 3" },
+    ]);
+    const running = answer.steps.find((s) => s.tool === "c1")!;
+    expect(running.progress).toEqual({ done: 3, total: 4, message: "Compiling part 3" });
+    expect(progressLine(running.progress!)).toEqual({ text: "Compiling part 3 · 3 of 4", fraction: 0.75 });
+    expect(progressLine({ done: null, total: null, message: "Waiting for your answer" })).toEqual({ text: "Waiting for your answer", fraction: null });
+    expect(progressLine({ done: 12, total: null, message: null })).toEqual({ text: "12 so far", fraction: null });
+    feed(thread, [{ type: "tool_result", id: "c1", name: "connector_call", ok: true, summary: "built" }]);
+    expect(running.progress).toBeUndefined();
+    // May be stopped alone only where the node says it can be: at once if it says how it's going, else once it's long.
+    const at = (progress?: { done: number | null; total: number | null; message: string | null }) => ({ icon: "zap", text: "t", state: "active" as const, tool: "c", toolName: "connector_call", at: 0, ...(progress ? { progress } : {}) });
+    const quiet = { done: null, total: null, message: null };
+    expect([stoppable(at(), 60_000), stoppable(at(quiet), 1_999), stoppable(at(quiet), 2_000), stoppable(at({ ...quiet, message: "Linking" }), 0)]).toEqual([false, false, true, true]);
+    // (One that comes for a call that has ended, or isn't known, changes nothing.)
+    expect(applyEvent(thread, { type: "tool_progress", id: "c1", done: 4, total: 4, message: "late" }, 1)).toBe(thread.target);
+    expect(running.progress).toBeUndefined();
   });
 
   test("a steer: the answer so far stands, your message follows, and a new answer begins with the same model", () => {

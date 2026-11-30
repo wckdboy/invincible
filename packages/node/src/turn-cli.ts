@@ -94,6 +94,7 @@ export async function printTurn(events: AsyncGenerator<ChatStreamEvent>, io: Io 
   const plain = plainStream();
   let how: "done" | "error" | "stopped" = "done";
   let error: string | undefined;
+  let saidLast: string | null = null;
   for await (const event of events) {
     if (event.type === "turn") {
       onTurn?.(event);
@@ -103,7 +104,12 @@ export async function printTurn(events: AsyncGenerator<ChatStreamEvent>, io: Io 
     else if (event.type === "model") io.err(dim(`[${event.ref}]\n`));
     else if (event.type === "archive") io.err(dim(`[${event.entries.length && event.entries.every((e) => e.kind === "skill") ? "skills at hand" : "from the archive"}: ${event.entries.map((e) => `${e.id} ${plainLine(e.title)}${e.trust === "untrusted" ? " (untrusted)" : ""}`).join(" · ")}]\n`));
     else if (event.type === "tool") io.err(dim(`→ ${plainLine(event.title)}${event.input ? ` ${plainLine(event.input)}` : ""}\n`));
-    else if (event.type === "tool_result") io.err(dim(`  ${event.ok ? "✓" : "✗"} ${plainLine(event.summary)}\n`));
+    else if (event.type === "tool_progress") {
+      // How a long call is going: a line each time its words change, not each time it says how far.
+      const line = `${event.message ? plainLine(event.message) : "working"}${event.done !== null ? ` (${event.done}${event.total !== null ? ` of ${event.total}` : ""})` : ""}`;
+      if (event.message !== saidLast) io.err(dim(`  … ${line}\n`));
+      saidLast = event.message;
+    } else if (event.type === "tool_result") io.err(dim(`  ${event.ok ? "✓" : "✗"} ${plainLine(event.summary)}\n`));
     else if (event.type === "fallback") io.err(dim(`[skipped ${plainLine(event.from)}: ${plainLine(event.error)}]\n`));
     else if (event.type === "steer") io.err(`\n${dim("↳ your message reached it:")} ${plainText(event.text)}\n`);
     else if (event.type === "stopped") {

@@ -139,6 +139,19 @@ describe("its words at a terminal", () => {
     expect(result).toEqual({ how: "error", error: "it broke" });
   });
 
+  test("a long call says how it's going in a line each time its words change, as plain as the rest", async () => {
+    const { err } = await shown([
+      { type: "tool", id: "t1", name: "connector_call", title: "Call a connector tool", input: "" },
+      { type: "tool_progress", id: "t1", done: 1, total: 4, message: "Compiling\u001b[2J part 1" },
+      { type: "tool_progress", id: "t1", done: 2, total: 4, message: "Compiling\u001b[2J part 1" },
+      { type: "tool_progress", id: "t1", done: 3, total: null, message: "Linking" },
+      { type: "tool_result", id: "t1", name: "connector_call", ok: true, summary: "built" },
+      { type: "done", ref: "a/m" },
+    ]);
+    expect(err).not.toMatch(STEERS);
+    expect(err).toBe("→ Call a connector tool\n  … Compiling[2J part 1 (1 of 4)\n  … Linking (3)\n  ✓ built\n");
+  });
+
   test("a queued message in a line carries nothing hidden", () => {
     expect(queueLines([{ id: "q1", text: "do\u001b[2J this\r\nnext", at: 1, by: null } as never], null)[1]).toBe("  1. do[2J this next");
   });

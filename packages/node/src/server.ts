@@ -235,6 +235,7 @@ import type { LoopDraft, LoopDrafts } from "./loop-drafts.ts";
 import type { ConnectorRequest, ConnectorRequests } from "./connector-requests.ts";
 import { type McpPackages, PackageError } from "./mcp-packages.ts";
 import { SignInError, SignIns } from "./sign-ins.ts";
+import { TurnToolCalls } from "./tool-calls.ts";
 import { type OriginInfo, type SsoEndpoints, SsoError, type SsoLocalStore, SsoService } from "./sso.ts";
 import { type Candidate, Dispatched, fleetCandidates, place, sandboxHost, type SandboxNeeds, sandboxRefusals } from "./placement.ts";
 import type { DoctorOptions, DoctorRun } from "./doctor-facts.ts";
@@ -2263,6 +2264,7 @@ export function createApp(ctx: AppContext) {
     const agent = primaryFor(p);
     const role = request.role ?? "planner";
     const waits: TurnSpec["waits"] = { actions: [], secrets: [] };
+    const calls = new TurnToolCalls();
     return {
       by: byOf(p),
       // Offered the tools to the agents, so what it is told next it may do with them.
@@ -2273,11 +2275,14 @@ export function createApp(ctx: AppContext) {
       ...(asked.attachments ? { attachments: asked.attachments } : {}),
       messages,
       waits,
+      calls,
       run: async function* (steering, signal) {
-        // One set of tools for the whole turn: what the private-data rules refuse stays refused after a steer.
+        // One set of tools for the whole turn: what the private-data rules refuse stays refused after a steer. Each call
+        // runs in its own scope (tool-calls.ts): how it's going comes into this turn, and it may be stopped alone.
         const tools = chatTools(toolsIn(agent, kept), noting(inProcess(agent, signal), waits, { conversation: kept?.id ?? null, by: byOf(p), zone }), explain, {
           ...(project ? { tag: `project:${project.id}` } : {}),
           ...(opts.held ? { held: opts.held } : {}),
+          calls,
         });
         const shown: AnswerRecord = { content: "", model: null, steps: [], error: null };
         let leave: (() => void) | null = null;
@@ -2349,7 +2354,7 @@ export function createApp(ctx: AppContext) {
             }
           }
           // What your messages carry is read now, as the model is given them (uploads.ts).
-          for await (const event of chat(brainFor(p), { ...request, messages: withAttachments(sent, ctx.uploads), tools, context, signal, steering })) {
+          for await (const event of calls.merge(chat(brainFor(p), { ...request, messages: withAttachments(sent, ctx.uploads), tools, context, signal, steering }))) {
             keepStep(shown, event);
             yield event;
           }
@@ -4773,6 +4778,13 @@ export function createApp(ctx: AppContext) {
       const turn = ctx.turns.get(input.turn);
       if (!turn || !knowsTurn(turn, p)) throw new HttpError(404, "no such turn here (one that ended a while ago is in its chat)");
       return { stopped: ctx.turns.stop(turn.id, "you"), state: turn.state };
+    },
+    cancelToolCall: (input, p) => {
+      ownerOnly(p);
+      // As stopping the turn is: yours from any device that knows of it.
+      const turn = ctx.turns.get(input.turn);
+      if (!turn || !knowsTurn(turn, p)) throw new HttpError(404, "no such turn here (one that ended a while ago is in its chat)");
+      return { cancelled: ctx.turns.cancelTool(turn.id, input.call) };
     },
     steerTurn: (input, p) => {
       const turn = steeredTurn(input.turn, p);

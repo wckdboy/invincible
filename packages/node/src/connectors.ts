@@ -90,6 +90,7 @@ import {
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
 import { callerOfLoops, connectorIsPrivate, privateLoops } from "./private-data.ts";
+import { currentToolCall, type ToolCallScope } from "./tool-calls.ts";
 
 /*
  * Connector calls, through approvals:
@@ -698,7 +699,8 @@ export class ConnectorService {
     const approved = decision.verdict === "ask"; // the owner asked: that is the approval
     // What a private connector answered stays in the answer that read it: its line says only how it went, and its size.
     const secret = this.secretCall(manifest.id, by);
-    const result = await this.send(manifest, request, by).catch((error: unknown) => {
+    // (The one send a turn's stop may reach: an approved one, or one under an order, is sent once and left to finish.)
+    const result = await this.send(manifest, request, by, undefined, currentToolCall()).catch((error: unknown) => {
       if (error instanceof ConnectorCallError && error.lost) {
         this.o.ledger({
           class: request.class,
@@ -889,7 +891,7 @@ export class ConnectorService {
    * it; or a native that stopped after one of its steps had. `by`: who called, where an agent did: a connected app's call
    * asks you nothing in the middle of it.
    */
-  private async send(manifest: ConnectorManifest, request: ConnectorRequest, by: string | undefined, context?: NativeContext): Promise<ConnectorResult> {
+  private async send(manifest: ConnectorManifest, request: ConnectorRequest, by: string | undefined, context?: NativeContext, here?: ToolCallScope): Promise<ConnectorResult> {
     const steps: { done: boolean; lost: LostOutcome | null } = { done: false, lost: null };
     const answered = (result: ConnectorResult, at: string): ConnectorResult => {
       if (result.unknown) throw this.lostCall(manifest, { why: result.unknown, at, ...(result.mcp ? {} : { status: result.status }), ...(result.body.trim() ? { said: `It said: ${excerpt(result, 400)}` } : {}) });
@@ -928,13 +930,15 @@ export class ConnectorService {
       // An MCP server may ask you a question mid-call: it waits in your Inbox (questions.ts), answered by you alone.
       const ask = this.o.ask;
       if (request.kind === "mcp") {
+        // A call of a turn's own (tool-calls.ts): how it's going goes into that turn, and you may stop it there.
+        here?.progress({ done: null, total: null, message: null });
         // A package's server is reached over its sandbox's stdio (started on demand, held to the pin of the tool called).
         const over = manifest.package ? await this.packages(manifest, (packages) => packages.transport(manifest, request.remote)) : undefined;
         // In a connected app's call a question never reaches you: nothing there shows whose call asks, so it is declined at
         // once, and the app is told that it was.
         let declined = false;
         const elicit: Parameters<typeof callMcpTool>[0]["elicit"] = by !== undefined && appOfCaller(by) !== null ? async () => ((declined = true), { action: "decline" }) : ask ? (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) : undefined;
-        const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(elicit ? { elicit } : {}) }, manifest, request);
+        const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(elicit ? { elicit } : {}), ...(here ? { signal: here.stop(), progress: here.progress } : {}) }, manifest, request);
         // (A package's text answer that is JSON nested past the bound, whole or over its parts, is withheld: whatever shows it would
         // indent it. What came of the call is what its server said, its words withheld or not.)
         const result = answered(manifest.package && deepJson(said.body) ? { ...said, body: `(its answer is JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels: withheld)` } : said, request.target);

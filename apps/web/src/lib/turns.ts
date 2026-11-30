@@ -127,6 +127,33 @@ export interface Step {
   /** A tool call's id (tool steps only), and the tool's name. */
   tool?: string;
   toolName?: string;
+  /** A call still running that says how it's going (an MCP server's progress, or its task's standing): its latest word. */
+  progress?: ToolProgress;
+  /** When a tool step began (ms), as this page saw it. */
+  at?: number;
+}
+
+/** How long a call runs before it may be stopped alone from its step (a quick one never shows a button that flashes). */
+export const STOPPABLE_AFTER_MS = 2_000;
+
+/** Whether a call has said anything of how it's going (one that only can be stopped has said nothing yet). */
+export const saysHow = (p: ToolProgress): boolean => p.done !== null || p.message !== null;
+
+/** Whether a running step's call may be stopped alone now: one that can be (the node says so), and that is long. */
+export const stoppable = (s: Step, now: number): boolean => s.state === "active" && !!s.tool && !!s.progress && (saysHow(s.progress) || (s.at !== undefined && now - s.at >= STOPPABLE_AFTER_MS));
+
+/** How a running call is going: how far of how much (null where it doesn't say), and its service's words. */
+export interface ToolProgress {
+  done: number | null;
+  total: number | null;
+  message: string | null;
+}
+
+/** A call's progress as a line ("Compiling part 3 · 3 of 4", "40 %") and how far, 0 to 1, where it says (null: it doesn't). */
+export function progressLine(p: ToolProgress): { text: string; fraction: number | null } {
+  const fraction = p.done !== null && p.total !== null && p.total > 0 ? Math.min(1, p.done / p.total) : null;
+  const amount = p.done === null ? null : p.total !== null ? `${p.done} of ${p.total}` : `${p.done} so far`;
+  return { text: [p.message, amount].filter(Boolean).join(" · ") || "Working on it", fraction };
 }
 
 /** One argument of a tool's steps in these turns, each value that fits `shape` once, in the order it asked. */
@@ -312,11 +339,18 @@ export function applyEvent(thread: Thread, event: ChatStreamEvent, now: number):
       step(turn, { icon: "library", ...archiveStep(event.entries), state: "done" });
       return turn;
     case "tool":
-      step(turn, { icon: "zap", text: event.title, ...(event.input ? { detail: event.input } : {}), state: "active", tool: event.id, toolName: event.name });
+      step(turn, { icon: "zap", text: event.title, ...(event.input ? { detail: event.input } : {}), state: "active", tool: event.id, toolName: event.name, at: now });
       return turn;
+    case "tool_progress": {
+      // How a call still running is going: its latest word stands for those before it.
+      const s = turn.steps.find((x) => x.tool === event.id);
+      if (s?.state === "active") s.progress = { done: event.done, total: event.total, message: event.message };
+      return s ? turn : null;
+    }
     case "tool_result": {
       const s = turn.steps.find((x) => x.tool === event.id);
       if (s) {
+        delete s.progress;
         s.state = event.ok ? "done" : "warn";
         s.detail = [s.detail, event.summary].filter(Boolean).join(" → ");
       }

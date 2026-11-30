@@ -16,6 +16,7 @@ import {
   sha256B64u,
 } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
+import { z } from "zod";
 import { authFor, type ConnectorResult, keyState, MAX_RESPONSE_BYTES } from "./connectors.ts";
 import { accessToken, type OAuthContext, readKeep, writeKeep } from "./oauth.ts";
 import { StdioUnsent } from "./mcp-stdio.ts";
@@ -62,7 +63,26 @@ export interface McpContext {
   transport?: () => McpTransport;
   /** How a call's answer is checked for keys, in place of this client's own way: a package's, its own secret among them (mcp-stdio.ts). */
   redact?: (text: string) => Promise<string>;
+  /**
+   * How a long call is going, as its server says it (MCP's progress, or its task's status): a call that says it keeps
+   * its time going. Its words are the server's, clipped.
+   */
+  progress?: (said: McpProgress) => void;
+  /** How long a call is waited for at most, however it goes on saying how it's going (tests: shorter). */
+  maxWaitMs?: number;
 }
+
+/** How a long call is going: how far of how much (each null where it doesn't say), and its words. */
+export interface McpProgress {
+  done: number | null;
+  total: number | null;
+  message: string | null;
+}
+
+/** A call is waited for this long at most, however it goes on saying how it's going; its task goes on at the server after. */
+export const MCP_LONG_CALL_MS = 30 * 60_000;
+/** The tasks extension (MCP 2026-07-28): a long call answered with a task, asked about until it ends. */
+export const MCP_TASKS = "io.modelcontextprotocol/tasks";
 
 /** How long a call that may ask you a question is held at most: the question's wait, and the call's own time beside it. */
 export const MCP_ELICIT_TIMEOUT_MS = 8 * 60_000;
@@ -150,7 +170,13 @@ function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, once: boo
     // Belt and braces: whatever a server says (an endpoint event, a redirect), we only ever talk to the pinned origin.
     if (target.origin !== origin) throw new ConnectorError("refusing a request off the connector's origin");
     const signals = [init?.signal, signal].filter((s): s is AbortSignal => !!s);
-    const response = await asking(target, { ...init, redirect: "manual", ...(once ? SENT_ONCE : {}), ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
+    const headers = new Headers(init?.headers);
+    // A task's requests name it (the tasks extension: Mcp-Name is its taskId), as a tool's call names the tool.
+    if (/^tasks\//.test(headers.get("mcp-method") ?? "") && !headers.has("mcp-name") && typeof init?.body === "string") {
+      const taskId = (JSON.parse(init.body) as { params?: { taskId?: unknown } }).params?.taskId;
+      if (typeof taskId === "string") headers.set("mcp-name", taskId);
+    }
+    const response = await asking(target, { ...init, headers, redirect: "manual", ...(once ? SENT_ONCE : {}), ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
     if (response.status >= 300 && response.status < 400) throw new Redirected(response.status);
     if (!response.body) return response;
     let size = 0;
@@ -187,20 +213,52 @@ async function endedBy<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   }
 }
 
+/** Where a task the server answered a call with is carried to the client (the SDK takes no result but a complete one). */
+const TASK_META = "invincible/task";
+
+/**
+ * The transport as the client sees it, but for one thing: a call answered with a task (resultType "task", the tasks
+ * extension) comes to it as a complete result that carries the task, which callMcpTool then asks about. Everything else
+ * passes as it came.
+ */
+function carryingTasks(transport: StreamableHTTPClientTransport): StreamableHTTPClientTransport {
+  return new Proxy(transport, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+    set(target, prop, value) {
+      if (prop !== "onmessage" || typeof value !== "function") return Reflect.set(target, prop, value, target);
+      const deliver = value as (message: unknown, ...rest: unknown[]) => void;
+      target.onmessage = ((message: unknown, ...rest: unknown[]) => {
+        const result = (message as { result?: Record<string, unknown> }).result;
+        if (result?.resultType !== "task") return deliver(message, ...rest);
+        return deliver({ ...(message as object), result: { resultType: "complete", content: [], _meta: { [TASK_META]: result } } }, ...rest);
+      }) as typeof target.onmessage;
+      return true;
+    },
+  });
+}
+
 /** One job: connected, its work done, closed again. `once`: it changes something (SENT_ONCE). */
-async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number) => Promise<T>, once = false): Promise<{ value: T; key: string | null; protocol: string | null }> {
+async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number) => Promise<T>, how: { tasks?: boolean; once?: boolean } = {}): Promise<{ value: T; key: string | null; protocol: string | null }> {
   if (!manifest.mcp) throw new ConnectorError(`${manifest.id} is not an MCP server`);
   const { headers, key } = manifest.auth?.scheme === "oauth" ? await signedIn(ctx, manifest) : authFor(ctx.vault, manifest);
   // Everything asked of the server in this job ends with it: its caller's Stop, connecting's time over, the job done.
   const end = new AbortController();
   const job = ctx.signal ? AbortSignal.any([ctx.signal, end.signal]) : end.signal;
-  const transport = ctx.transport?.() ?? new StreamableHTTPClientTransport(new URL(`${manifest.origin}${manifest.mcp.path}`), {
-    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, once, job),
+  const http = ctx.transport?.() ?? new StreamableHTTPClientTransport(new URL(`${manifest.origin}${manifest.mcp.path}`), {
+    // (Not the caller's signal: the SDK stops a stopped request's own fetch, and what tells the server it was stopped,
+    // notifications/cancelled or a task's tasks/cancel, must still go out after it.)
+    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, how.once ?? false, end.signal),
     requestInit: { headers: { "user-agent": "invincible/0.1 (+https://invincible.sh)", ...(manifest.headers ?? {}), ...headers } },
     reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
   });
+  const transport = how.tasks && http instanceof StreamableHTTPClientTransport ? carryingTasks(http) : http;
   const elicit = ctx.elicit;
-  const client = new Client({ name: "invincible", version: "0.1.0" }, { capabilities: elicit ? { elicitation: {} } : {}, versionNegotiation: { mode: ctx.transport ? "legacy" : "auto" } });
+  // What it takes: a question in a form, where you can be asked; and, for a call, a task it can ask about until it ends.
+  const capabilities = { ...(elicit ? { elicitation: {} } : {}), ...(how.tasks ? { extensions: { [MCP_TASKS]: {} } } : {}) };
+  const client = new Client({ name: "invincible", version: "0.1.0" }, { capabilities, versionNegotiation: { mode: ctx.transport ? "legacy" : "auto" } });
   // A question mid-call, in a form (its URL mode, which would send you to a page of the server's, is declined). A 2025
   // server sends it as a request of its own; a 2026 one returns it with its answer (input_required), asked the same way.
   if (elicit) client.setRequestHandler("elicitation/create", async (request, ctx) => (request.params.mode === "url" ? { action: "decline" as const } : await elicit(request.params, ctx.mcpReq.signal)));
@@ -244,7 +302,6 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
       clearTimeout(gone);
     }
     await client.close().catch(() => {});
-    end.abort(new Error("the job is over"));
   }
 }
 
@@ -356,7 +413,100 @@ function lostCall(error: unknown): string | null {
   return lostWords(error);
 }
 
-/** One tools/call. A tool that reports an error comes back as a result that isn't ok, not as a failure to reach it. */
+/** A task as the tasks extension says one: its id, where it stands, how often to ask, and, once it ends, how. */
+const TaskSchema = z.looseObject({
+  taskId: z.string().min(1).max(512),
+  status: z.enum(["working", "input_required", "completed", "failed", "cancelled"]),
+  statusMessage: z.string().optional(),
+  pollIntervalMs: z.number().optional(),
+  ttlMs: z.number().nullable().optional(),
+  inputRequests: z.record(z.string(), z.unknown()).optional(),
+  result: z.unknown().optional(),
+  error: z.looseObject({ message: z.string().optional() }).optional(),
+});
+type Task = z.infer<typeof TaskSchema>;
+/** What a task ends with, as a tool's call would have answered: checked, since nothing but this has read it. */
+const TaskResult = z.looseObject({
+  content: z.array(z.looseObject({ type: z.string(), text: z.string().optional(), mimeType: z.string().optional(), data: z.string().optional(), uri: z.string().optional(), resource: z.looseObject({ uri: z.string().optional(), text: z.string().optional() }).optional() })).optional(),
+  isError: z.boolean().optional(),
+});
+const Acknowledged = z.looseObject({});
+
+/** How long a call was waited for, in words ("30 minutes", "3 seconds"). */
+const waited = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} minute${Math.round(ms / 60_000) === 1 ? "" : "s"}` : `${Math.round(ms / 1000)} seconds`);
+
+/** How long to wait before asking about a task again: what its server says, else half as long again as last time; 1 to 30 s. */
+export const taskPace = (said: number | undefined, last: number): number => Math.min(30_000, Math.max(1_000, Number.isFinite(said) ? (said as number) : Math.round(last * 1.5)));
+
+/** A task's standing in words, where its server gives none. */
+const STANDING: Record<Task["status"], string> = { working: "Working on it", input_required: "Waiting for your answer", completed: "Done", failed: "Failed", cancelled: "Cancelled" };
+
+const said = (value: unknown): string | null => (typeof value === "string" && value.trim() ? clip(value, 200) : null);
+const amount = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
+
+const waitFor = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => (clearTimeout(timer), reject(signal.reason)), { once: true });
+  });
+
+type CallResult = { content?: Content[]; structuredContent?: unknown; isError?: boolean; toolResult?: unknown; _meta?: Record<string, unknown> };
+const answerOf = (text: string): CallResult => ({ isError: true, content: [{ type: "text", text }] });
+
+/**
+ * A call its server answered with a task (the tasks extension): asked about at the pace it sets until it ends, what it
+ * asks you on the way asked of you, and its result taken as the call's. Stopped by you, its server is asked to stop it;
+ * past the longest a call is waited for, it is left to go on at the server, and the answer says so.
+ */
+async function followTask(
+  client: Client,
+  first: Task,
+  o: { label: string; stop: AbortSignal; own: number; longest: number; until: number; said(p: McpProgress): void; pause(): void; resume(): void; elicit?: McpContext["elicit"]; caller?: AbortSignal },
+): Promise<CallResult> {
+  let task = first;
+  let pace = taskPace(first.pollIntervalMs, 2_000 / 1.5);
+  const answered = new Set<string>();
+  try {
+    for (;;) {
+      o.said({ done: null, total: null, message: said(task.statusMessage) ?? STANDING[task.status] });
+      if (task.status === "completed") {
+        const result = TaskResult.safeParse(task.result);
+        return result.success ? (result.data as CallResult) : answerOf(`${o.label}'s task ended with no result a tool gives`);
+      }
+      if (task.status === "failed") return answerOf(`${o.label}'s task failed: ${said(task.error?.message) ?? said(task.statusMessage) ?? "it didn't say why"}`);
+      if (task.status === "cancelled") return answerOf(`${o.label} cancelled its task${said(task.statusMessage) ? `: ${said(task.statusMessage)}` : ""}`);
+      if (task.status === "input_required" && task.inputRequests) {
+        // Each question once, however often it's listed while it waits: a form's or a page's to you, nothing else.
+        const responses: Record<string, unknown> = {};
+        for (const [key, asked] of Object.entries(task.inputRequests).slice(0, 8)) {
+          if (answered.has(key)) continue;
+          answered.add(key);
+          const request = asked as { method?: unknown; params?: Record<string, unknown> };
+          if (request.method === "elicitation/create") responses[key] = o.elicit ? await o.elicit(request.params ?? {}, o.stop) : { action: "decline" };
+        }
+        if (Object.keys(responses).length) await client.request({ method: "tasks/update", params: { taskId: task.taskId, inputResponses: responses } }, Acknowledged, { timeout: o.own, signal: o.stop });
+      }
+      if (Date.now() + pace > o.until) return answerOf(`${o.label} is still working on it (its task ${clip(task.taskId, 80)}): Invincible stopped waiting after ${waited(o.longest)}, and the task goes on at the server.`);
+      // (The wait between asks is ours, not the server's silence: its clock stops meanwhile.)
+      o.pause();
+      await waitFor(pace, o.stop);
+      o.resume();
+      task = await client.request({ method: "tasks/get", params: { taskId: task.taskId } }, TaskSchema, { timeout: o.own, signal: o.stop });
+      pace = taskPace(task.pollIntervalMs, pace);
+    }
+  } catch (error) {
+    // You stopped it: its server is asked to stop the task too (cooperative; a moment at most, whatever it says).
+    if (o.caller?.aborted) await client.request({ method: "tasks/cancel", params: { taskId: task.taskId } }, Acknowledged, { timeout: 5_000 }).catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * One tools/call. A tool that reports an error comes back as a result that isn't ok, not as a failure to reach it. A long
+ * one says how it's going (MCP's progress) and keeps its time going while it does; one its server answers with a task
+ * (MCP 2026-07-28's tasks extension) is followed until it ends. You may stop it (ctx.signal): its server is told.
+ */
 export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, call: BuiltMcpCall): Promise<ConnectorResult> {
   const started = performance.now();
   let key: string | null = null;
@@ -365,33 +515,52 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   let asked = false;
   let unknown: string | null = null;
   let over: McpTransport | undefined;
-  // A call that may ask you is held to its own time while it works, and that time stops while its question waits on you:
-  // a server that hangs is cut off as soon as ever, and one that asks you isn't for the minutes you take to answer.
+  // A call is held to its own time while it works: that time starts again whenever it says how it's going, and stops
+  // while its question waits on you (and between asks about its task). A server that hangs is cut off as soon as ever;
+  // one that works, or asks you, isn't, up to the longest a call is waited for.
   const own = ctx.timeoutMs ?? 120_000;
+  const longest = ctx.maxWaitMs ?? MCP_LONG_CALL_MS;
   const held = new AbortController();
   let clock: ReturnType<typeof setTimeout> | undefined;
   const run = () => void (clock = setTimeout(() => held.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), own));
+  const pause = () => clearTimeout(clock);
+  const resume = () => void (held.signal.aborted || (clearTimeout(clock), run()));
   const asks = ctx.elicit;
   const elicit: McpContext["elicit"] = asks
     ? async (params, signal) => {
-        clearTimeout(clock);
+        pause();
         try {
           return await asks(params, signal);
         } finally {
-          if (!held.signal.aborted) run();
+          resume();
         }
       }
     : undefined;
+  const going = (p: McpProgress) => {
+    resume();
+    ctx.progress?.(p);
+  };
+  const stop = ctx.signal ? AbortSignal.any([held.signal, ctx.signal]) : held.signal;
   try {
     run();
-    const work = (client: Client, timeout: number) => {
-      asked = true;
-      return client.callTool({ name: call.remote, arguments: call.args as Record<string, unknown> }, elicit ? { timeout: Math.max(timeout, MCP_ELICIT_TIMEOUT_MS), signal: held.signal } : { timeout });
-    };
     const made = ctx.transport;
-    const done = await withMcp({ ...ctx, ...(made ? { transport: () => (over = made()) } : {}), ...(elicit ? { elicit } : {}) }, manifest, work, call.class !== "read");
+    const done = await withMcp(
+      { ...ctx, ...(made ? { transport: () => (over = made()) } : {}), ...(elicit ? { elicit } : {}) },
+      manifest,
+      async (client) => {
+        asked = true;
+        const answer = (await client.callTool(
+          { name: call.remote, arguments: call.args as Record<string, unknown> },
+          { timeout: longest, maxTotalTimeout: longest, resetTimeoutOnProgress: true, signal: stop, onprogress: (p) => going({ done: amount(p.progress), total: amount(p.total), message: said(p.message) }) },
+        )) as CallResult;
+        const task = answer._meta?.[TASK_META];
+        if (task === undefined) return answer;
+        return followTask(client, TaskSchema.parse(task), { label: manifest.label, stop, own, longest, until: Date.now() + longest - (performance.now() - started), said: going, pause, resume, ...(elicit ? { elicit } : {}), ...(ctx.signal ? { caller: ctx.signal } : {}) });
+      },
+      { tasks: !made, once: call.class !== "read" },
+    );
     key = done.key;
-    const result = done.value as { content?: Content[]; structuredContent?: unknown; isError?: boolean; toolResult?: unknown };
+    const result = done.value;
     ok = !result.isError;
     const parts = (result.content ?? []).map((c) => {
       if (c.type === "text") return c.text ?? "";
@@ -403,13 +572,19 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     if (!text && result.structuredContent !== undefined) text = JSON.stringify(result.structuredContent);
     if (!text && result.toolResult !== undefined) text = JSON.stringify(result.toolResult);
   } catch (error) {
-    if (asked && call.class !== "read") unknown = over?.lost ?? lostCall(error);
+    // (You stopped it: what it asked may have been done all the same, where it changes something.)
+    const stopped = ctx.signal?.aborted === true;
+    if (asked && call.class !== "read") unknown = over?.lost ?? (stopped ? "you stopped it before an answer came" : lostCall(error));
     // The server answered, but refused the call (unknown tool, bad arguments), or took too long, or answered what isn't
     // an answer: that is its answer. Not reaching it at all is a failure to call it.
-    const said = error instanceof ProtocolError || (error instanceof SdkError && ANSWERED.has(error.code));
-    if (unknown && !said) throw new OutcomeUnknown(unknown);
+    const answered = error instanceof ProtocolError || (error instanceof SdkError && ANSWERED.has(error.code));
+    if (unknown && !answered && !stopped) throw new OutcomeUnknown(unknown);
     if (error instanceof ConnectorError) throw error;
-    if (said) {
+    if (stopped) {
+      // You stopped it: that is how it ended (its server was told, and asked to stop its task where it had one).
+      ok = false;
+      text = `Stopped by you before ${manifest.label} answered.`;
+    } else if (answered) {
       ok = false;
       text = unknown === TIMED_OUT || (unknown && over?.lost) ? "" : String((error as Error).message);
     } else throw error;

@@ -17,6 +17,7 @@ import {
   type TurnView,
 } from "@invincible/core";
 import type { ChatStore, Queued, QueuedBy } from "./chats.ts";
+import type { TurnToolCalls } from "./tool-calls.ts";
 import { TOOLS } from "./tools.ts";
 
 /*
@@ -113,6 +114,8 @@ export interface TurnSpec {
   waits: { actions: string[]; secrets: string[] };
   /** The answer itself: chat()'s events (its slot, its tools and the archive inside). */
   run(steering: Steering, signal: AbortSignal): AsyncGenerator<ChatStreamEvent>;
+  /** Its tool calls while they run: how they're going (in `run`'s events) and each one's own stop (tool-calls.ts). */
+  calls?: TurnToolCalls;
 }
 
 export interface HubLimits extends TurnLimits {
@@ -400,6 +403,12 @@ export class TurnHub {
     return { exchange, said, steps };
   }
 
+  /** Stops one of a turn's tool calls while it runs; the turn goes on with its answer saying so. False: none such runs. */
+  cancelTool(id: string, call: string): boolean {
+    const turn = this.turns.get(id);
+    return turn?.state === "running" ? (turn.spec.calls?.cancel(call) ?? false) : false;
+  }
+
   /** Stop a turn. True if it was running. */
   stop(id: string, reason: StopReason = "you"): boolean {
     const turn = this.turns.get(id);
@@ -533,6 +542,8 @@ export class TurnHub {
     if (turn.state !== "running" || turn.stop || turn.completed) return;
     turn.stop = reason;
     turn.controller.abort();
+    // (Yours stops a long call it's waiting on too, where that can be stopped; any other stop leaves its tools to finish.)
+    if (reason === "you") turn.spec.calls?.stop();
     // It winds down by itself (the model call ends, a running tool finishes and reports). If something never
     // returns, it's recorded as stopped anyway, with what's known: nothing is left running in its name.
     turn.windDown = setTimeout(() => this.end(turn), this.limit.windDownMs);
@@ -606,8 +617,9 @@ export class TurnHub {
 
   private emit(turn: Live, event: ChatStreamEvent): void {
     const last = turn.buffer.at(-1);
-    // A run of text is one event to whoever attaches later.
+    // A run of text is one event to whoever attaches later; and how a call is going, its latest word alone.
     if (event.type === "text" && last?.type === "text") turn.buffer[turn.buffer.length - 1] = { type: "text", text: last.text + event.text };
+    else if (event.type === "tool_progress" && last?.type === "tool_progress" && last.id === event.id) turn.buffer[turn.buffer.length - 1] = event;
     else turn.buffer.push(event);
     for (const listener of [...turn.listeners]) listener(event);
   }

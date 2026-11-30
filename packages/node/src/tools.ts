@@ -54,6 +54,7 @@ import {
 import { A2A_LIMITS, type OutsideAgentView, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a";
 import { z } from "zod";
 import { leftOutCount, leftOutNames } from "./artifacts.ts";
+import type { TurnToolCalls } from "./tool-calls.ts";
 import { describeOrder, describeTask } from "./loop-cli.ts";
 
 /*
@@ -1362,7 +1363,7 @@ const REFUSED: Record<"egress" | "record", string> = {
  * Invincible, or write it into the shared memory, runs for the rest of it. Mail's own tools
  * aside: a reply drafted from it stays in that mailbox, and sending one still asks.
  */
-export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: unknown) => string, opts: { tag?: string; held?: LookHeld | null } = {}): ChatTools {
+export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: unknown) => string, opts: { tag?: string; held?: LookHeld | null; calls?: TurnToolCalls } = {}): ChatTools {
   const byName = new Map(tools.map((t) => [t.name, t]));
   // (A look of its coming back starts holding what the answer that set it held.)
   let held: LookHeld | null = opts.held ?? null;
@@ -1396,7 +1397,8 @@ export function chatTools(tools: PrimaryTool[], api: ToolApi, explain: (error: u
       // In a project, what it remembers carries the project's tag.
       if (opts.tag && t.name === "remember") parsed.data.tags = [...new Set([...((parsed.data.tags as string[] | undefined) ?? []), opts.tag])];
       try {
-        const result = await t.run(api, parsed.data, { held });
+        // (In a turn, each call runs in its own scope: how it's going goes into the turn, and it may be stopped alone.)
+        const result = opts.calls ? await opts.calls.run(call.id, () => t.run(api, parsed.data, { held })) : await t.run(api, parsed.data, { held });
         const text = resultText(result);
         const images = typeof result === "string" ? undefined : result.images;
         if (typeof result !== "string" && result.private && !held) held = { what: "connector", id: result.private };

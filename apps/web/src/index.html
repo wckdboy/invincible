@@ -2131,6 +2131,10 @@
       .step[data-state="error"] .step-mark { color: var(--danger); }
       .step .step-text { line-height: 16px; min-width: 0; }
       .step .step-detail { color: var(--text-3); overflow-wrap: anywhere; }
+      /* A long call's step: how it's going, a meter where it says how far, and a way to stop it alone. */
+      .step .step-progress { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; max-width: 360px; }
+      .step .step-progress-text { color: var(--text-2); overflow-wrap: anywhere; }
+      .step .step-text > .btn { margin-top: 8px; }
       /* The composer sticks to the bottom; on the chat page main drops its extra bottom space so the
          composer's resting place and its sticky place coincide (nothing hides behind it). */
       .composer-wrap { position: sticky; bottom: calc(var(--tabbar-h) + var(--safe-bottom)); padding: var(--sp-2) 0 var(--sp-3); background: linear-gradient(to top, var(--bg) 70%, transparent); z-index: 5; }
