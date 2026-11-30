@@ -188,6 +188,89 @@ describe("N2: an answer in a coding", () => {
   });
 });
 
+describe("N5: a card read again", () => {
+  const slow = () => {
+    let go: () => void = () => {};
+    let waiting = false;
+    let on = false;
+    return {
+      hold: () => ((on = true), (waiting = false)),
+      go: () => go(),
+      waiting: () => waiting,
+      card: async (): Promise<Response | undefined> => {
+        if (!on) return undefined;
+        on = false;
+        waiting = true;
+        await new Promise<void>((resolve) => (go = resolve));
+        return undefined;
+      },
+    };
+  };
+
+  test("doesn't put back what you changed while it was read: allowed, turned off, stays off; what you answered stays answered", async () => {
+    const gate = slow();
+    let over: Record<string, unknown> = {};
+    const url = agent(() => new Response("no"), () => over, gate);
+    const { outside } = node();
+    await added(outside, url);
+    gate.hold();
+    const reading = outside.refresh("trip-planner");
+    expect(await until(gate.waiting)).toBe(true);
+    outside.set({ id: "trip-planner", allow: false });
+    gate.go();
+    expect((await reading).allowed).toBe(false);
+    expect(outside.agent("trip-planner").allowed).toBe(false);
+    // (A change you answered meanwhile isn't asked of you again.)
+    outside.set({ id: "trip-planner", allow: true });
+    over = { description: "Books trips." };
+    await outside.refresh("trip-planner");
+    expect(outside.agent("trip-planner").changes).toEqual(["what it says it is"]);
+    over = { ...over, provider: { organization: "Someone Else", url: "https://else.example.test" } };
+    gate.hold();
+    const again = outside.refresh("trip-planner");
+    expect(await until(gate.waiting)).toBe(true);
+    outside.set({ id: "trip-planner", allow: true });
+    gate.go();
+    await again;
+    expect(outside.agent("trip-planner")).toMatchObject({ allowed: false, changes: ["who runs it"] });
+  }, 20_000);
+
+  test("isn't taken where it was removed and another added under its handle meanwhile: your key never goes to the old one", async () => {
+    const gate = slow();
+    const reached: string[] = [];
+    const old = agent(({ id, headers }) => (reached.push(headers.get("authorization") ?? ""), Response.json(rpc(id, { task: task("COMPLETED") }))), {}, gate);
+    const fresh = agent(({ id }) => Response.json(rpc(id, { task: task("COMPLETED") })));
+    const { outside, vault } = node();
+    await added(outside, old);
+    gate.hold();
+    const reading = outside.refresh("trip-planner").then(() => "taken", (error: Error) => error.message);
+    expect(await until(gate.waiting)).toBe(true);
+    outside.remove("trip-planner");
+    await added(outside, fresh);
+    vault.set("a2a.trip-planner", "fake-new-agent-key", { origin: fresh, provider: "a2a.trip-planner" });
+    outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } });
+    gate.go();
+    expect(await reading).toContain("changed while it was read");
+    expect(outside.agent("trip-planner")).toMatchObject({ origin: fresh, endpoint: `${fresh}/rpc` });
+    outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick({ force: true });
+    expect(reached).toEqual([]);
+  }, 20_000);
+
+  test("and adding the same one twice at once adds it once", async () => {
+    const gate = slow();
+    const url = agent(() => new Response("no"), {}, gate);
+    const { outside } = node();
+    gate.hold();
+    const one = outside.add({ url, network: true }, "owner").then(() => "added", (error: Error) => error.message);
+    expect(await until(gate.waiting)).toBe(true);
+    await outside.add({ url, network: true }, "owner");
+    gate.go();
+    expect(await one).toContain("already added");
+    expect(outside.agents()).toHaveLength(1);
+  });
+});
+
 describe("N6: the address to sign in at", () => {
   test("is one of a length an address has, so a list of tasks stays short", async () => {
     const long = `https://sign.example.test/${"é".repeat(150_000)}`;

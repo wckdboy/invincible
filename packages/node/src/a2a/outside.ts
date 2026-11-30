@@ -313,12 +313,17 @@ export class OutsideAgents {
   async add(input: OutsideAddInput, by: string): Promise<OutsideAgentView> {
     const at = outsideCardUrl(input.url);
     if ("refused" in at) throw new OutsideError(400, at.refused);
-    const count = this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM agents").get()!.n;
-    if (count >= A2A_LIMITS.agents) throw new OutsideError(409, `a node keeps ${A2A_LIMITS.agents} outside agents at most: remove one first`);
-    const same = this.db.query<{ id: string }, [string]>("SELECT id FROM agents WHERE card_url = ?").get(at.card);
-    if (same) throw new OutsideError(409, `it is already added, as ${same.id}`);
+    const room = () => {
+      const count = this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM agents").get()!.n;
+      if (count >= A2A_LIMITS.agents) throw new OutsideError(409, `a node keeps ${A2A_LIMITS.agents} outside agents at most: remove one first`);
+      const same = this.db.query<{ id: string }, [string]>("SELECT id FROM agents WHERE card_url = ?").get(at.card);
+      if (same) throw new OutsideError(409, `it is already added, as ${same.id}`);
+    };
+    room();
     const network = input.network === true;
     const read = await this.read(at.card, at.origin, network);
+    // (Looked at again: another may have been added while its card was read.)
+    room();
     const taken = new Set(this.db.query<{ id: string }, []>("SELECT id FROM agents").all().map((r) => r.id));
     const id = outsideHandle(read.card.name, taken);
     const now = this.now();
@@ -332,22 +337,25 @@ export class OutsideAgents {
 
   /** Reads its card again from where it was added: its service still at its origin, its signing key still the one pinned. */
   async refresh(id: string): Promise<OutsideAgentView> {
-    const row = this.row(id);
-    const read = await this.read(row.card_url, row.origin, row.network === 1);
-    const before = JSON.parse(row.signature) as OutsideSignature;
+    const asked = this.row(id);
+    const read = await this.read(asked.card_url, asked.origin, asked.network === 1);
+    const before = JSON.parse(asked.signature) as OutsideSignature;
     if (before.state === "verified" && (read.signature.state !== "verified" || read.signature.thumbprint !== before.thumbprint)) {
-      throw new OutsideError(409, `${outsideHost(row.origin)}: its card is no longer signed by the key pinned when you added it: remove it and add it again to trust it as it is now`);
+      throw new OutsideError(409, `${outsideHost(asked.origin)}: its card is no longer signed by the key pinned when you added it: remove it and add it again to trust it as it is now`);
     }
     // What changed of what it is or does: any of it means it is no longer the agent you allowed, so it asks again, and
     // Needs you says what changed.
-    const changes = cardChanges({ card: JSON.parse(row.card) as A2AAgentCard, signature: before, endpoint: row.endpoint, binding: row.binding, tenant: row.tenant }, read);
-    const allowed = changes.length ? 0 : row.allowed;
-    const kept = changes.length ? [...new Set([...(row.changes ? (JSON.parse(row.changes) as string[]) : []), ...changes])] : null;
-    this.db
-      .query("UPDATE agents SET card = ?, digest = ?, signature = ?, endpoint = ?, binding = ?, tenant = ?, refreshed_at = ?, allowed = ?, changes = COALESCE(?, changes) WHERE id = ?")
-      .run(JSON.stringify(read.card), read.digest, JSON.stringify(read.signature), read.endpoint, read.binding, read.tenant, this.now(), allowed, kept ? JSON.stringify(kept) : null, id);
-    if (read.digest !== row.digest) {
-      this.deps.ledger?.({ class: "modify", resource: "a2a.agent", target: outsideHost(row.origin), verdict: changes.length ? "ask" : "allow", reason: `its card changed: ${changes.length ? changes.join(", ") : "only its version, links or examples"}${changes.length && row.allowed ? "; it is no longer sent tasks without asking" : ""}`, detail: `${id} · card ${row.digest} → ${read.digest}` });
+    const changes = cardChanges({ card: JSON.parse(asked.card) as A2AAgentCard, signature: before, endpoint: asked.endpoint, binding: asked.binding, tenant: asked.tenant }, read);
+    // (What you did while it was read stands: whether it may be sent tasks, and what you answered of its changes, are
+    // taken as they now are; and it is written only where it is still the agent, and the card, it was read for.)
+    const now = this.db.query<Pick<AgentRow, "allowed" | "changes">, [string]>("SELECT allowed, changes FROM agents WHERE id = ?").get(id);
+    const kept = changes.length ? [...new Set([...(now?.changes ? (JSON.parse(now.changes) as string[]) : []), ...changes])] : null;
+    const wrote = this.db
+      .query("UPDATE agents SET card = ?, digest = ?, signature = ?, endpoint = ?, binding = ?, tenant = ?, refreshed_at = ?, allowed = CASE WHEN ? THEN 0 ELSE allowed END, changes = COALESCE(?, changes) WHERE id = ? AND added_at = ? AND card_url = ? AND digest = ?")
+      .run(JSON.stringify(read.card), read.digest, JSON.stringify(read.signature), read.endpoint, read.binding, read.tenant, this.now(), changes.length ? 1 : 0, kept ? JSON.stringify(kept) : null, id, asked.added_at, asked.card_url, asked.digest);
+    if (!wrote.changes) throw new OutsideError(409, `${id} changed while it was read: read it again`);
+    if (read.digest !== asked.digest) {
+      this.deps.ledger?.({ class: "modify", resource: "a2a.agent", target: outsideHost(asked.origin), verdict: changes.length ? "ask" : "allow", reason: `its card changed: ${changes.length ? changes.join(", ") : "only its version, links or examples"}${changes.length && now?.allowed ? "; it is no longer sent tasks without asking" : ""}`, detail: `${id} · card ${asked.digest} → ${read.digest}` });
     }
     this.changed();
     return this.agent(id);
