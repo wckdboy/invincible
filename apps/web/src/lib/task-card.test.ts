@@ -239,3 +239,18 @@ describe("a task's one grey word, as a chat's compact row says it (phone-gaps)",
     expect(taskWord(task("done", { verified: false }))).toBe("done");
   });
 });
+
+test("a connected app's task is said as the app's in each line of its card and its thread, never as another node's or an agent's, and not given twice", () => {
+  const app = { id: `ag_${"A".repeat(22)}`, name: "Claude" };
+  const by = { node: "beta", proposer: "Noa", nameOf: (id: string) => (id === "ada" ? "Ada" : id === "noa" ? "Noa" : id) };
+  // (Its own; one an agent passed on as it worked for it; and, as none is made, one that names a node as well.)
+  for (const more of [{ givenBy: `app:${app.id}`, proposedBy: `app:${app.id}` }, { proposedBy: "noa" }, { givenBy: "node:n_beta", proposedBy: "node:n_beta" }, { givenBy: "owner" }]) {
+    const asked = { ...task("proposed", { assignee: "ada", ...more }), app } as Parameters<typeof whoLine>[0];
+    const line = expect.stringMatching(/^Connected app “Claude” asks Ada for a task/);
+    expect([more, whoLine(asked, by), dispatchWords(asked, "Ada", by), askerWords(asked, "Ada", "beta", by.nameOf)]).toEqual([more, line, line, line]);
+    expect([more, askWords(asked, "Ada", by)]).toEqual([more, "From an app you connected, not your agent. It reaches Ada only if you approve it."]);
+    const queued = { ...asked, status: "queued", app: { ...app, approved: 1 } } as Parameters<typeof whoLine>[0];
+    expect([more, whoLine(queued, by), dispatchWords(queued, "Ada", by)]).toEqual([more, "Asked by connected app “Claude”", "Asked by connected app “Claude”, and you approved it"]);
+    expect([more, givenLine(asked)]).toEqual([more, null]);
+  }
+});

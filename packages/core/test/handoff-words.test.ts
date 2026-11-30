@@ -10,8 +10,10 @@ describe("a task another node handed over", () => {
   test("is told from your own by who gave it", () => {
     expect(beta).toBe("node:n_beta");
     expect(handedFrom(beta)).toBe("n_beta");
-    for (const by of ["owner", "primary", "ada", "node", "", undefined, null]) expect(handedFrom(by)).toBeNull();
+    for (const by of ["owner", "primary", "ada", "node", `app:ag_${"A".repeat(22)}`, "", undefined, null]) expect(handedFrom(by)).toBeNull();
     expect(handedState(task({ givenBy: "owner" }))).toBeNull();
+    // (A connected app's is never another node's: core's app-ask.ts says it.)
+    for (const status of ["proposed", "queued", "stopped"] as const) expect(handedState(task({ givenBy: `app:ag_${"A".repeat(22)}`, proposedBy: `app:ag_${"A".repeat(22)}`, status }))).toBeNull();
     expect(handedState(task({ givenBy: undefined, proposedBy: "ada", status: "proposed" }))).toBeNull();
     for (const said of [handedLine(task({ givenBy: "primary" }), "beta"), handedDispatch(task({ givenBy: undefined }), "Ada", "beta")]) expect(said).toBeNull();
   });

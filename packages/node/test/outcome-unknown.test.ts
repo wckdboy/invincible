@@ -585,6 +585,41 @@ describe("the same call, after one whose outcome is unknown", () => {
     expect(await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop)).toMatchObject({ status: "asked", before: { same: true } });
   });
 
+  test("a connected app's own, its answer lost, is unknown as any is: told it may have gone through, never sent again, and its repeat asks you, under an order of yours naming it too", async () => {
+    const APP = "ag_AAAAAAAAAAAAAAAAAAAAAA";
+    const app: Caller = { kind: "agent", by: `arm:app.${APP}` };
+    const call = (w: ReturnType<typeof world>, text: string) => w.service.call({ connector: "forge", tool: "post", args: { text } }, app);
+    for (const under of ["your yes", "an order"] as const) {
+      const w = world();
+      does = lost;
+      got.length = 0;
+      if (under === "an order") {
+        w.service.sign({ connector: "forge", tool: "post", args: { text: "*" }, callers: [`app.${APP}`], label: "Its posts", app: APP }, null);
+        expect((await thrown(call(w, "hello"))).message).toMatch(/^outcome unknown: .* Don't send it again: it may have gone through, and your owner is told\.$/);
+      } else {
+        const asked = await call(w, "hello");
+        w.service.decide((asked as { action: string }).action, true, null, undefined, undefined, APP);
+        await w.service.drain();
+      }
+      const first = w.service.actions().find((a) => a.outcome === "unknown")!;
+      expect([under, first.state, first.by]).toEqual([under, "failed", `arm:app.${APP}`]);
+      expect(w.notices()).toEqual([expect.objectContaining({ key: `action-unknown:${first.id}`, severity: "warn" })]);
+      await w.service.drain();
+      await w.make().drain();
+      expect([under, got]).toEqual([under, ["POST /posts HTTP/1.1"]]);
+      // Its repeat, and (under the order) any other call of the tool: each waits for you, who is told why; it isn't.
+      does = answer(says("201 Created", '{"id":1}'));
+      for (const text of ["hello", "other"]) {
+        const again = await call(w, text);
+        expect([under, text, Object.keys(again).sort()]).toEqual([under, text, ["action", "class", "expires", "status", "target"]]);
+        const why = w.action((again as { action: string }).action).why;
+        if (text === "hello" || under === "an order") expect([under, text, why]).toEqual([under, text, expect.stringContaining(`(${first.id}): look before you approve`)]);
+        else expect([under, text, why]).toEqual([under, text, null]);
+      }
+      expect([under, got]).toEqual([under, ["POST /posts HTTP/1.1"]]);
+    }
+  });
+
   test("as another node holds it too: what came of it is in the log every node replays", async () => {
     const w = world();
     does = lost;
