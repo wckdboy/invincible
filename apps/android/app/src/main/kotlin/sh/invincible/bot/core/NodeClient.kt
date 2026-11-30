@@ -11,6 +11,7 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -149,6 +150,13 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
         unreachable = true,
     )
 
+    /** The connection went under what was read from it: the network's doing, unless whoever read it has gone, which ends it
+     * as any cancelled work ends (its closing is how the read was ended: closeOnCancel), and is nothing to say. */
+    private suspend fun lost(e: IOException): NodeError {
+        currentCoroutineContext().ensureActive()
+        return unreachable(e)
+    }
+
     private suspend fun send(method: String, path: String, body: Json?, named: Boolean = true, whoami: Boolean = false): Json = withContext(Dispatchers.IO) {
         val bytes = body?.text()?.toByteArray(Charsets.UTF_8)
         val c = try {
@@ -169,7 +177,7 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
             if (method == "POST") NodeError.late(json)?.let { throw it }
             json
         } catch (e: IOException) {
-            throw unreachable(e)
+            throw lost(e)
         } finally {
             c.disconnect()
         }
@@ -238,7 +246,7 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
                 }
             }
         } catch (e: IOException) {
-            throw unreachable(e)
+            throw lost(e)
         } finally {
             watching.cancel()
             c.disconnect()
@@ -283,7 +291,7 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
                 }
             }
         } catch (e: IOException) {
-            throw unreachable(e)
+            throw lost(e)
         } finally {
             watching.cancel()
             c.disconnect()

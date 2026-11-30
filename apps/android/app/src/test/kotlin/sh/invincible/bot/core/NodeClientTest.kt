@@ -106,6 +106,56 @@ class NodeClientTest {
         }
     }
 
+    // A stream ended because its reader went (a chat left for another, a turn attached to again) ended as a lost connection,
+    // in words: the chat opened next said "Lost the connection", and the answer attached to again was marked failed. It ends
+    // as any cancelled work does; a connection lost under its reader is still said.
+    @Test
+    fun aStreamWhoseReaderWentEndsAsCancelledNotAsALostConnection() = runBlocking<Unit> {
+        fun silentAfter(begun: ByteArray): (java.io.OutputStream) -> Unit = { out ->
+            out.write("HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\n\r\n".toByteArray() + begun)
+            out.flush()
+            Thread.sleep(60_000)
+        }
+        // (Each is left as it reads: a stream once its first event, or its first frame, a beat, was heard; a request once it
+        // was taken, its answer still to come.)
+        val beat = byteArrayOf(0, 0, 0, 9, 0) + ByteArray(8)
+        val asks: List<Triple<String, (() -> Unit) -> (java.io.OutputStream) -> Unit, suspend (NodeClient, () -> Unit) -> Unit>> = listOf(
+            Triple("events", { silentAfter("data: {\"type\":\"turn\"}\n\n".toByteArray()) }, { c, heard -> c.events("/api/turns/attach", Json.obj()).collect { heard() } }),
+            Triple("frames", { silentAfter(beat) }, { c, heard -> c.frames("/api/team/desktop/stream", Json.obj()).collect { heard() } }),
+            Triple("post", { taken -> { taken(); Thread.sleep(300) } }, { c, _ -> c.post("/api/team/room", Json.obj()) }),
+        )
+        for ((name, answer, ask) in asks) {
+            val begun = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val node = TestNode(answer { begun.complete(Unit) })
+            node.use {
+                val ended = kotlinx.coroutines.CompletableDeferred<Throwable?>()
+                val job = CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        ask(NodeClient(node.origin, signer)) { begun.complete(Unit) }
+                        ended.complete(null)
+                    } catch (e: Throwable) {
+                        ended.complete(e)
+                    }
+                }
+                kotlinx.coroutines.withTimeout(5_000) { begun.await() }
+                job.cancel()
+                val e = kotlinx.coroutines.withTimeout(5_000) { ended.await() }
+                assertTrue("$name: $e", e is kotlinx.coroutines.CancellationException)
+            }
+        }
+        // (Cut off under its reader, it is the network's, and said.)
+        val heard = CountDownLatch(1)
+        val cut: (java.io.OutputStream) -> Unit = { out ->
+            out.write("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n1e\r\ndata: {\"type\":\"turn\",\"id\":1}\n\n\r\n".toByteArray())
+            out.flush()
+            heard.await(5, TimeUnit.SECONDS)
+        }
+        TestNode(cut).use { node ->
+            val e = runCatching { NodeClient(node.origin, signer).events("/api/turns/attach", Json.obj()).collect { heard.countDown() } }.exceptionOrNull()
+            assertEquals("Lost the connection to 127.0.0.1.", (e as NodeError).message)
+        }
+    }
+
     // Seen on the mini under load (26 November 2026): the answer stream's reader went, and its read went on blocking. The
     // watch that closes its connection is a coroutine of its own, and one cancelled before it ever ran never runs its
     // `finally`: nothing closed the connection.
