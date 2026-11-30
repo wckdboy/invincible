@@ -188,16 +188,19 @@ object Roster {
 
     private fun named(s: Snapshot, id: String): String = if (id == "primary") "Your agent" else s.agents.firstOrNull { it.id == id }?.name ?: id
     private fun proposals(jobs: List<Job>) = jobs.filter { it.task && it.status == "proposed" }.sortedByDescending { it.updatedAt }
-    private fun proposing(proposed: List<Job>, by: (String) -> String?): String {
+    /** A task another node handed over, as its row says it while it waits for you (Handed.row); null: none did. */
+    private fun handing(task: Job, nodes: Map<String, String>): String? = Handed.from(task.proposedBy)?.let { Handed.row(titled(task), nodes[it]) }
+    private fun proposing(proposed: List<Job>, nodes: Map<String, String>, by: (String) -> String?): String {
         val latest = proposed.first()
         val who = latest.proposedBy?.let(by)
-        return "${if (who != null) "$who proposes" else "Proposes"} ${titled(latest)}${if (proposed.size > 1) ", and ${proposed.size - 1} more" else ""}"
+        val says = handing(latest, nodes) ?: "${if (who != null) "$who proposes" else "Proposes"} ${titled(latest)}"
+        return "$says${if (proposed.size > 1) ", and ${proposed.size - 1} more" else ""}"
     }
     /** The same as it would ask it (RosterRow.plain; lib/roster.ts proposingPlain): its own, a question; another's, who suggests it. */
-    private fun proposingPlain(proposed: List<Job>, by: (String) -> String?): String {
+    private fun proposingPlain(proposed: List<Job>, nodes: Map<String, String>, by: (String) -> String?): String {
         val latest = proposed.first()
         val who = latest.proposedBy?.let(by)
-        return if (who != null) "$who suggests ${titled(latest)}" else "Shall I start ${titled(latest)}?"
+        return handing(latest, nodes) ?: if (who != null) "$who suggests ${titled(latest)}" else "Shall I start ${titled(latest)}?"
     }
 
     /** The same in plain words (RosterRow.plain; lib/roster.ts endedPlain): finished, couldn't, stopped, never a verdict's label. */
@@ -252,7 +255,7 @@ object Roster {
         return "idle"
     }
 
-    private fun agentRow(person: Agent, s: Snapshot, asks: List<Ask>, now: Long): RosterRow {
+    private fun agentRow(person: Agent, s: Snapshot, asks: List<Ask>, now: Long, nodes: Map<String, String>): RosterRow {
         val room = s.rooms.firstOrNull { it.direct && it.members.size == 1 && it.members[0] == person.id }
         val jobs = agentJobs(s, person.id)
         val asked = asks.filter { agentOfCaller(it.by) == person.id }
@@ -267,7 +270,7 @@ object Roster {
 
         asked.firstOrNull()?.let { return say("Asks for approval: ${it.connector}.${it.tool}${if (asked.size > 1) ", and ${asked.size - 1} more" else ""}", true, AgentState.NEEDS, "Asks to use ${it.connector}.${it.tool}") }
         val proposer = { id: String -> if (id == person.id) null else named(s, id) }
-        if (proposed.isNotEmpty()) return say(proposing(proposed, proposer), true, AgentState.NEEDS, proposingPlain(proposed, proposer))
+        if (proposed.isNotEmpty()) return say(proposing(proposed, nodes, proposer), true, AgentState.NEEDS, proposingPlain(proposed, nodes, proposer))
         jobs.firstOrNull { it.status == "running" && it.task }?.let {
             return say(if (firstLine(it.progress).isNotEmpty()) "${it.title} · ${firstLine(it.progress)}" else "Working on ${titled(it)}", false, AgentState.WORKING, "Working on ${titled(it)}")
         }
@@ -289,13 +292,13 @@ object Roster {
         return say(maker(person, s)?.let { "Made by $it · $job" } ?: job)
     }
 
-    private fun roomRow(room: Room, s: Snapshot): RosterRow {
+    private fun roomRow(room: Room, s: Snapshot, nodes: Map<String, String>): RosterRow {
         val jobs = roomJobs(s, room.id)
         val fresh = endedSince(jobs, s.seen?.get("room:${room.id}"), s.seen != null)
         fun say(line: String, needs: Boolean = false, plain: String = line) = RosterRow("room", room.id, room.name, room.id, line, needs, fresh != null, plain = plain)
         val proposed = proposals(jobs)
         val nameOf = { id: String -> named(s, id) }
-        if (proposed.isNotEmpty()) return say(proposing(proposed, nameOf), true, proposingPlain(proposed, nameOf))
+        if (proposed.isNotEmpty()) return say(proposing(proposed, nodes, nameOf), true, proposingPlain(proposed, nodes, nameOf))
         val working = jobs.filter { it.status == "running" && it.task }
         if (working.isNotEmpty()) return say("${if (working.size > 1) "${working.size} at work" else named(s, working[0].who)} · ${working[0].title}", false, "${if (working.size > 1) "${working.size} are" else "${named(s, working[0].who)} is"} working on ${titled(working[0])}")
         val writing = jobs.filter { it.status == "running" && !it.task }
@@ -308,9 +311,9 @@ object Roster {
         return say(room.members.joinToString(", ") { named(s, it) })
     }
 
-    /** Each agent, then each room (the newest first). */
-    fun rows(s: Snapshot, asks: List<Ask>, now: Long): List<RosterRow> =
-        s.agents.map { agentRow(it, s, asks, now) } + s.rooms.filter { !it.direct }.sortedByDescending { it.updatedAt }.map { roomRow(it, s) }
+    /** Each agent, then each room (the newest first). [nodes]: your fleet's names, by their ids (who handed a task over). */
+    fun rows(s: Snapshot, asks: List<Ask>, now: Long, nodes: Map<String, String> = emptyMap()): List<RosterRow> =
+        s.agents.map { agentRow(it, s, asks, now, nodes) } + s.rooms.filter { !it.direct }.sortedByDescending { it.updatedAt }.map { roomRow(it, s, nodes) }
 
     /** An agent's work: the tasks given to it, and its replies, wherever they are. */
     private fun agentJobs(s: Snapshot, id: String) = s.tasks.filter { it.who == id } + s.deliveries.filter { it.who == id }
@@ -319,9 +322,9 @@ object Roster {
     private fun roomJobs(s: Snapshot, id: String) = s.tasks.filter { it.room == id } + s.deliveries.filter { it.room == id }
 
     /** Every agent and room for the list that is home, the latest first (two at the same moment by their keys). */
-    fun homeRows(s: Snapshot, asks: List<Ask>, now: Long): List<HomeRow> {
+    fun homeRows(s: Snapshot, asks: List<Ask>, now: Long, nodes: Map<String, String> = emptyMap()): List<HomeRow> {
         fun latest(from: Long, jobs: List<Job>) = jobs.fold(from) { at, job -> maxOf(at, job.updatedAt) }
-        val home = rows(s, asks, now).map { row ->
+        val home = rows(s, asks, now, nodes).map { row ->
             if (row.kind == "agent") {
                 val person = s.agents.first { it.id == row.id }
                 val jobs = agentJobs(s, row.id)

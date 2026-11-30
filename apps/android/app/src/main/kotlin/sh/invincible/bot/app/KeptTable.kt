@@ -31,7 +31,7 @@ object KeptTable {
     private val FIELDS = mapOf(
         "agents" to setOf("id", "name", "role", "enabled", "dailyTurns", "turnsToday", "createdBy", "avatar", "workspace", "repository", "createdAt"),
         "rooms" to setOf("id", "name", "direct", "members", "updatedAt", "paused"),
-        "tasks" to setOf("id", "title", "assignee", "status", "verified", "createdAt", "updatedAt", "progress", "error", "changes", "proposedBy", "room", "dependsOn", "shipped"),
+        "tasks" to setOf("id", "title", "assignee", "status", "verified", "createdAt", "updatedAt", "progress", "error", "changes", "givenBy", "proposedBy", "room", "dependsOn", "shipped"),
         "deliveries" to setOf("id", "agent", "status", "updatedAt", "error", "room"),
         "removed" to setOf("id", "name"),
     )

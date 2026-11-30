@@ -112,6 +112,19 @@ class KeptTableTest {
         assertEquals("invincible", rows(kept.team).first { it.id == "t3" }.project.name)
     }
 
+    @Test fun aKeptTasksThreadSaysWhoGaveItAsTheNodeDid() {
+        val given = Json.parse(
+            """{"agents":[],"rooms":[],"deliveries":[],"tasks":[
+                {"id":"t1","title":"Sync the wiki","assignee":"ada","status":"running","givenBy":"node:n_laptop"},
+                {"id":"t2","title":"Sync it again","assignee":"ada","status":"proposed","givenBy":"node:n_laptop","proposedBy":"node:n_laptop"},
+                {"id":"t3","title":"Tidy the logs","assignee":"ada","status":"running","givenBy":"primary"}]}""",
+        )
+        val heads = { team: Json -> sh.invincible.bot.core.TeamTask.all(team).map { sh.invincible.bot.core.TaskWords.dispatch(it, "Ada", "laptop", null) } }
+        val kept = KeptTable.read(Json.parse(KeptTable.of(node, given, turns, asks, waiting = 0, at = 1).text()), node)!!
+        assertEquals(heads(given), heads(kept.team))
+        assertEquals("laptop handed it over under your grant, and Ada took it", heads(kept.team)[0])
+    }
+
     @Test fun aListThatIsntOneIsLeftOutNeverKeptWhole() {
         val odd = Json.parse("""{"agents":[],"rooms":[],"tasks":{"t1":{"goal":"a brief, not in a list"}},"deliveries":[]}""")
         val text = KeptTable.of(node, odd, turns, asks, waiting = 0, at = 1).text()

@@ -57,11 +57,13 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.app.Inbox
+import sh.invincible.bot.core.Handed
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
 import sh.invincible.bot.core.Receipts
 import sh.invincible.bot.core.Roster
 import sh.invincible.bot.core.SignInAsk
+import sh.invincible.bot.core.TaskWords
 import sh.invincible.bot.core.Work
 import sh.invincible.bot.core.get
 import sh.invincible.bot.core.long
@@ -97,6 +99,8 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
     val labels by app.connectorLabels.collectAsState()
     LaunchedEffect(inbox.actions) { for (id in inbox.actions.mapNotNull { it["connector"].string }.distinct()) app.knowConnector(id) }
     val count by app.needsYou.collectAsState()
+    val fleet by app.fleet.collectAsState()
+    val names = fleet?.names
     val brand = LocalBrand.current
     val scope = rememberCoroutineScope()
     var said by remember { mutableStateOf<String?>(null) }
@@ -162,9 +166,11 @@ fun NeedsYou(app: AppModel, work: Work.Attended, limit: Int = 3, openTask: (Stri
         }
         val key = "t:${row.id}"
         val open = { openTask(row.id) }
+        // (Another node's, handed over beyond your grant, is asked by its node.)
+        fun asked(proposed: Work.Row): String = table.tasks.firstOrNull { it.id == proposed.id }.let { task -> TaskWords.asker(task, proposed.agentName, task?.let { Handed.node(it, names) }) }
         // (Its agent's chat says each of these as the task it is, its answer in place there.)
         decisions += when (row.word) {
-            "Approve?" -> Decision(key, Lead.Agent(row), "${row.agentName} proposes", row.title, answer = Answer("Approve") { control(key, Json.obj("task" to row.id, "action" to "approve")) }, rest = listOf(Answer("Decline", danger = true) { control(key, Json.obj("task" to row.id, "action" to "stop")) }), open = open, chat = null)
+            "Approve?" -> Decision(key, Lead.Agent(row), asked(row), row.title, answer = Answer("Approve") { control(key, Json.obj("task" to row.id, "action" to "approve")) }, rest = listOf(Answer("Decline", danger = true) { control(key, Json.obj("task" to row.id, "action" to "stop")) }), open = open, chat = null)
             "Interrupted" -> Decision(key, Lead.Agent(row), "${row.agentName} · interrupted", row.title, answer = Answer("Resume") { control(key, Json.obj("task" to row.id, "action" to "resume")) }, rest = emptyList(), open = open, chat = null)
             "Agent paused" -> Decision(key, Lead.Agent(row), "${row.agentName} is paused", row.title, answer = Answer("Resume") { control(key, Json.obj("agent" to row.agent, "action" to "resume")) }, rest = emptyList(), open = open, chat = null)
             else -> Decision(key, Lead.Agent(row), row.agentName, row.title, answer = null, rest = emptyList(), open = open, chat = null)

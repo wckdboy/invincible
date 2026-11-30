@@ -163,7 +163,7 @@ data class Table(
      * what else came back (an empty Inbox while the node is away), so it is never taken for the node's word; otherwise
      * its last team is drawn again with what's new.
      */
-    fun after(team: Snapshot?, turns: Json?, asks: List<Ask>, inbox: Int, now: Long, tasks: List<TeamTask>? = null): Table {
+    fun after(team: Snapshot?, turns: Json?, asks: List<Ask>, inbox: Int, now: Long, tasks: List<TeamTask>? = null, nodes: Map<String, String> = emptyMap()): Table {
         if (team == null && asOf != null) return this
         val snapshot = team ?: this.snapshot
         val work = if (team != null) tasks ?: emptyList() else this.tasks
@@ -177,10 +177,10 @@ data class Table(
             needs = owed,
             unread = unread.map { it["title"].string },
         )
-        val home = snapshot?.let { Roster.homeRows(it, asks, now) } ?: emptyList()
+        val home = snapshot?.let { Roster.homeRows(it, asks, now, nodes) } ?: emptyList()
         val (nudged, knocks) = knocking(home)
         return Table(
-            snapshot, snapshot?.let { Roster.rows(it, asks, now) } ?: emptyList(), primary, unread, turns?.get("chats")?.text() ?: chats,
+            snapshot, snapshot?.let { Roster.rows(it, asks, now, nodes) } ?: emptyList(), primary, unread, turns?.get("chats")?.text() ?: chats,
             tasks = work, home = home, primaryNeeds = owed, turns = inHand, nudged = nudged, knocks = knocks,
         )
     }
@@ -824,7 +824,7 @@ class AppModel(context: Context) {
         // (What waits that is no task's, the Inbox's count as the PWA's live.ts counts it: of it, what is no agent's is your
         // agent's to say and its row's to count.)
         val inboxCount = Work.needsCount(inbox.actions.size, emptyList(), inbox.pairings.size, inbox.keys.size, inbox.questions.map { it["expires"].long }, inbox.screens.size, inbox.drafts.size, inbox.connectors.size, now)
-        val table = _table.value.after(team, turnsJson, asks, inboxCount, now, tasks)
+        val table = _table.value.after(team, turnsJson, asks, inboxCount, now, tasks, _fleet.value?.names ?: emptyMap())
         if (table != _table.value) _table.value = table
         // (What the node said of the team just now is kept for the next time the app opens: KeptTable.)
         teamJson?.let { kept -> keep(kept, turnsJson, asks, needs, inboxCount) }

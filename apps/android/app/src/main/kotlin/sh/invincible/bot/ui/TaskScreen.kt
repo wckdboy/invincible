@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
+import sh.invincible.bot.core.Handed
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
 import sh.invincible.bot.core.Once
@@ -198,6 +199,10 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
         return
     }
     val name = agent?.name ?: snapshot.removed.firstOrNull { it.first == task.assignee }?.second ?: task.assignee
+    // (Who it came by: another node, as your fleet names it; the agent that wrote it, or yours, by its name.)
+    val fleet by app.fleet.collectAsState()
+    val node = Handed.node(task, fleet?.names)
+    val proposer = task.proposedBy?.let { by -> if (by == Primary.HANDLE) Primary.name else snapshot.agents.firstOrNull { it.id == by }?.name ?: by }
     val project = Work.projectsOfAgents(snapshot.agents, projects)(task.assignee)
     val running = task.status == "running"
     val asks = if (running) inbox.actions.filter { Roster.agentOfCaller(it["by"].string ?: "") == task.assignee && (it["expires"].long ?: Long.MAX_VALUE) > System.currentTimeMillis() } else emptyList()
@@ -214,7 +219,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
             }, openAgent = { nav.go(Nav.agent(task.assignee)) })
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 LazyColumn(Modifier.fillMaxSize().widthIn(max = 760.dp), state = list, contentPadding = PaddingValues(horizontal = Space.margin, vertical = Space.s3), verticalArrangement = Arrangement.spacedBy(Space.s3)) {
-                    item(key = "dispatch") { Dispatch(task, name, snapshot.agents.firstOrNull { it.id == task.proposedBy }?.name) }
+                    item(key = "dispatch") { Dispatch(task, TaskWords.dispatch(task, name, node, proposer)) }
                     item(key = "brief") { Brief(task.goal) }
                     facts(task, table.tasks).takeIf { it.isNotEmpty() }?.let { f -> item(key = "facts") { Text(f, style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
                     problem?.let { p -> item(key = "problem") { Problem(p) } }
@@ -226,7 +231,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                             AskItem(a, null, name, decide = { approve -> scope.launch { runCatching { app.decide(a["id"].string!!, approve) } } }, more = { nav.go("inbox") }, lead = i == 0)
                         }
                     }
-                    item(key = "asks") { InPlace(app, task, name, give = { giving = true }, lead = asks.isEmpty()) }
+                    item(key = "asks") { InPlace(app, task, TaskWords.ask(task, name, node, proposer), give = { giving = true }, lead = asks.isEmpty()) }
                     // (An agent's bare "Verified." would say the verdict twice beside its proof, in its own voice: left out.)
                     TaskWords.saidBesideProof(TaskWords.end(task)?.said)?.let { said -> item(key = "said") { Said(task, name, agent?.avatar, said) } }
                     if (task.status == "done" || task.status == "failed") item(key = "proof") {
@@ -373,14 +378,6 @@ private fun ThreadHead(task: TeamTask, name: String, project: Work.Project, avat
 
 // ---- the thread ----------------------------------------------------------------------------------------------------------
 
-/** Who gave it, and how, in a line (the dispatch): the primary or you to the agents, an agent's proposal, or by name. */
-private fun dispatchWords(task: TeamTask, agent: String, proposer: String?): String = when {
-    task.proposedBy != null -> if (task.status == "proposed") "${proposer ?: task.proposedBy} proposes it: it starts when you approve it." else "${proposer ?: task.proposedBy} proposed it, and it was approved."
-    task.givenBy == "primary" -> "${Primary.name} gave it to the agents, and $agent took it as best suited."
-    task.givenBy == "owner" -> "You gave it to the agents, and $agent took it as best suited."
-    else -> "Given to $agent by name."
-}
-
 /** When something in a thread happened, as the thread says it: "just now" for the last minute, and for a moment a few
  * seconds ahead (a node's clock can be ahead of this phone's), as Home and the agents say it; Android's own words
  * ("3 minutes ago") after that. */
@@ -388,13 +385,13 @@ internal fun threadAgo(at: Long, now: Long = System.currentTimeMillis()): CharSe
     if (now - at < 60_000) "just now" else android.text.format.DateUtils.getRelativeTimeSpanString(at, now, android.text.format.DateUtils.MINUTE_IN_MILLIS)
 
 @Composable
-private fun Dispatch(task: TeamTask, name: String, proposer: String?) {
+private fun Dispatch(task: TeamTask, words: String) {
     val ago = threadAgo(task.createdAt)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
         if (task.givenBy == "primary" || task.proposedBy == "primary") PrimaryMark(18.dp) else Icon(LayersIcon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
             buildAnnotatedString {
-                append(dispatchWords(task, name, proposer))
+                append(words)
                 append("  ")
                 withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(ago.toString()) }
             },
@@ -540,7 +537,7 @@ private fun StepLine(g: Steps.Group) {
 /** What only you can move on in place: a proposal to approve, work cut short to resume, stopped work, queued work. [lead]:
  * whether its first answer may take the ink (not where an ask above holds it). */
 @Composable
-private fun InPlace(app: AppModel, task: TeamTask, name: String, give: () -> Unit, lead: Boolean = true) {
+private fun InPlace(app: AppModel, task: TeamTask, ask: String, give: () -> Unit, lead: Boolean = true) {
     val scope = rememberCoroutineScope()
     val brand = LocalBrand.current
     @Composable
@@ -554,7 +551,7 @@ private fun InPlace(app: AppModel, task: TeamTask, name: String, give: () -> Uni
         }
     }
     when (task.status) {
-        "proposed" -> callout("${task.proposedBy?.let { if (it == "primary") Primary.name else it } ?: name} proposes this. Nothing runs until you approve it.", brand.needs) {
+        "proposed" -> callout(ask, brand.needs) {
             ActionButton("Approve", { scope.launch { control(app, task.id, "approve") } }, primary = lead)
             ActionButton("Decline", { scope.launch { control(app, task.id, "stop") } }, primary = false)
         }

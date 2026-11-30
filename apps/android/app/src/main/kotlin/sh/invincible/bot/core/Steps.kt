@@ -595,6 +595,23 @@ object TaskWords {
         return said
     }
 
+    /** Who gave it, and how, at its thread's head (the PWA's dispatchWords): another node ([node], as your fleet names it),
+     * your agent or you to the agents, an agent's proposal ([proposer], by its name), or by name. No full stop: its time
+     * follows it. */
+    fun dispatch(task: TeamTask, agent: String, node: String?, proposer: String?): String = Handed.dispatch(task, agent, node) ?: when {
+        task.proposedBy != null -> if (task.status == "proposed") "${proposer ?: task.proposedBy} proposes it: it starts when you approve it" else "${proposer ?: task.proposedBy} proposed it, and it was approved"
+        task.givenBy == "primary" -> "${Primary.name} gave it to the agents, and $agent took it as best suited"
+        task.givenBy == "owner" -> "You gave it to the agents, and $agent took it as best suited"
+        else -> "Given to $agent by name"
+    }
+
+    /** Over a proposal's Approve and Decline in its thread. */
+    fun ask(task: TeamTask, agent: String, node: String?, proposer: String?): String =
+        if (Handed.state(task) != null) Handed.ask(node) else "${proposer ?: agent} proposes this. Nothing runs until you approve it."
+
+    /** Who asks for a proposal's approval, over its title, where what waits for you is listed. */
+    fun asker(task: TeamTask?, agent: String, node: String?): String = if (task != null && Handed.state(task) != null) Handed.proposal(agent, node) else "$agent proposes"
+
     /** What can be done with a task: a proposal approved or declined, work in hand stopped, work that ended unverified
      * resumed or given again, and verified work it kept shipped as a pull request (not a fix: that goes onto its own). */
     fun actions(task: TeamTask): List<String> = when (task.status) {

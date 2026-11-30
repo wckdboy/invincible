@@ -45,6 +45,17 @@ class TableTest {
         assertEquals(1_763_690_000_000, after.asOf)
     }
 
+    @Test fun aTaskAnotherNodeHandedOverIsNamedByItsNodeInTheListAndTheAgents() {
+        val by = "node:n_laptop"
+        val handed = Snapshot.of(Json.parse("""{"agents":[{"id":"ada","name":"Ada","role":"engineer","enabled":true,"dailyTurns":40}],"rooms":[],"deliveries":[],
+            "tasks":[{"id":"t1","title":"Sync the wiki","assignee":"ada","status":"proposed","givenBy":"$by","proposedBy":"$by"}]}"""))
+        val named = Table().after(team = handed, turns = turns, asks = emptyList(), inbox = 0, now = now, nodes = mapOf("n_laptop" to "laptop"))
+        assertEquals(listOf("laptop hands over “Sync the wiki”"), named.rows.map { it.line })
+        assertEquals(listOf("laptop hands over “Sync the wiki”"), named.home.map { it.row.line })
+        val unnamed = Table().after(team = handed, turns = turns, asks = emptyList(), inbox = 0, now = now)
+        assertEquals(listOf("Another node of yours hands over “Sync the wiki”"), unnamed.rows.map { it.line })
+    }
+
     @Test fun yourAgentsRowCountsWhatWaitsThatIsNoAgentsAndItsLineSaysAsMuch() {
         // Four wait in the Inbox, one of them Ada's ask for approval, which her own row counts: your agent's row counts
         // the other three, and its line says three, as the PWA's does (lib/roster.ts primaryNeeds).
