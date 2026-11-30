@@ -167,7 +167,8 @@ Errors go to stderr as `inv: <what went wrong>`. With `--json` or `--stream`, st
 - **`inv`:** `{"primary": {"name", "line"}, "needs": [rows], "active": [rows], "working": [rows], "done": [rows],
   "nodes": [{"name", "online", "self"}], "cost": {"todayUsd", "complete", "atMost"}}`.
 - **`inv tasks`:** `{"tasks": [rows]}`.
-- **`inv asks`:** `{"asks": [{"id", "kind", "op", "inputs", "class", "by", "task", "why", "expires", "hidden"}]}`.
+- **`inv asks`:** `{"asks": [{"id", "kind", "op", "inputs", "class", "by", "task", "why", "expires", "hidden"}]}`, with `"before"`
+  where a call like it may have gone through: what Invincible says over it (an agent's `why` begins with it too).
   - `kind` is `approval` (an operation waiting for your answer) or `proposal` (a task an agent proposed).
   - `hidden` counts the characters in it that can't be seen.
 - **`inv give`:** `{"task", "agent", "room", "why"}`, or with `--wait` the proof.

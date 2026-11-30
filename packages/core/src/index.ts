@@ -17,6 +17,7 @@ export * from "./runs.ts";
 export * from "./turns.ts";
 export * from "./lookalike.ts";
 export * from "./live.ts";
+export * from "./before-words.ts";
 export * from "./plain.ts";
 export * from "./skills.ts";
 export * from "./skills-input.ts";

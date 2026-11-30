@@ -1,4 +1,4 @@
-import { boundWord, plainLine, plainText, moneyLabel, visibleText } from "@invincible/core";
+import { beforeLine, boundWord, moneyLabel, plainLine, plainText, visibleText, whyShown } from "@invincible/core";
 import type { StateLook } from "../../../../apps/web/src/lib/agent-state.ts";
 import { type StepGroup, workedFor } from "../../../../apps/web/src/lib/steps.ts";
 import type { WorkRow } from "../../../../apps/web/src/lib/work.ts";
@@ -266,6 +266,8 @@ export interface AskView {
   task: string | null;
   title: string | null;
   why: string | null;
+  /** What Invincible says over it, where a call like it may have gone through; absent: nothing. */
+  before?: string;
   expires: number | null;
   /** How many characters in it can't be seen (each shown as ⟨U+…⟩). */
   hidden: number;
@@ -297,7 +299,9 @@ export function askLines(ask: AskView, style: Style): string[] {
   }
   const hidden = hiddenIn(ask);
   if (hidden.length) body.push(paint(style, "needs", `⚠ ${hidden.length} ${hidden.length === 1 ? "character" : "characters"} you can't see, shown as ${hidden.map(label).join(", ")}`));
-  if (ask.why) body.push(`why: ${plainLine(ask.why)}`);
+  if (ask.before) body.push(paint(style, "needs", plainLine(beforeLine(ask.before))));
+  const why = whyShown(ask);
+  if (why) body.push(`why: ${plainLine(why)}`);
   if (ask.expires) body.push(faint(style, `answer by ${clock(ask.expires)}, or it is no`));
   // How to answer it, a line each, so neither is ever cut in a narrow terminal.
   if (ask.kind === "proposal") body.push(`inv allow ${ask.id} starts it · inv deny ${ask.id} "why"`);

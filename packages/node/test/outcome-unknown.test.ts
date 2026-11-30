@@ -81,7 +81,8 @@ function world(o: { natives?: Record<string, NativeTool>; manifest?: unknown; id
     await service.drain();
     return action(id);
   };
-  return { store, identity, vault, local, service, make, ledger, notices, action, asked, approved, pass: (ms: number) => void (now += ms) };
+  const read = (id: string): ActionView => service.befores(service.actions(10_000)).find((a) => a.id === id)!;
+  return { store, identity, vault, local, service, make, ledger, notices, action, read, asked, approved, pass: (ms: number) => void (now += ms) };
 }
 const thrown = async (work: Promise<unknown>): Promise<ConnectorCallError> => {
   const error = await work.then(
@@ -580,9 +581,17 @@ describe("the same call, after one whose outcome is unknown", () => {
     const outcome = await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" }, why: "It's nine." }, { kind: "agent", by: "arm:app.ag_AAAAAAAAAAAAAAAAAAAAAA" });
     expect(Object.keys(outcome).sort()).toEqual(["action", "class", "expires", "status", "target"]);
     expect(JSON.stringify(outcome)).not.toContain(first.id);
-    expect(w.action((outcome as { action: string }).action).why).toMatch(new RegExp(`^The same call was sent at .* \\(${first.id}\\): look before you approve it\\. It's nine\\.$`));
-    // (Your agent, as ever, is.)
-    expect(await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop)).toMatchObject({ status: "asked", before: { same: true } });
+    // Its why is its own words alone; what Invincible says of it is read with it, never kept in it.
+    const said = new RegExp(`^The same call was sent at .* \\(${first.id}\\): look before you approve it\\.$`);
+    const id = (outcome as { action: string }).action;
+    expect(w.action(id).why).toBe("It's nine.");
+    expect(w.read(id).before).toMatch(said);
+    const asked = w.store.eventsSince({}, 1_000).events.map((event) => JSON.stringify(event)).filter((event) => event.includes("action.requested") && event.includes(id));
+    expect([asked.length, asked.join("").includes(first.id)]).toEqual([1, false]);
+    // (Your agent, as ever, is told; and what it waits for is read the same way.)
+    const agents = await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" }, why: "It's ten." }, loop);
+    expect(agents).toMatchObject({ status: "asked", before: { same: true } });
+    expect(w.read((agents as { action: string }).action)).toMatchObject({ before: expect.stringMatching(said), why: expect.stringMatching(/^The same call was sent at .*: look before you approve it\. It's ten\.$/) });
   });
 
   test("a connected app's own, its answer lost, is unknown as any is: told it may have gone through, never sent again, and its repeat asks you, under an order of yours naming it too", async () => {
@@ -612,12 +621,33 @@ describe("the same call, after one whose outcome is unknown", () => {
       for (const text of ["hello", "other"]) {
         const again = await call(w, text);
         expect([under, text, Object.keys(again).sort()]).toEqual([under, text, ["action", "class", "expires", "status", "target"]]);
-        const why = w.action((again as { action: string }).action).why;
-        if (text === "hello" || under === "an order") expect([under, text, why]).toEqual([under, text, expect.stringContaining(`(${first.id}): look before you approve`)]);
-        else expect([under, text, why]).toEqual([under, text, null]);
+        const id = (again as { action: string }).action;
+        expect([under, text, w.action(id).why]).toEqual([under, text, null]);
+        if (text === "hello" || under === "an order") expect([under, text, w.read(id).before]).toEqual([under, text, expect.stringContaining(`(${first.id}): look before you approve`)]);
+        else expect([under, text, w.read(id).before]).toEqual([under, text, undefined]);
       }
       expect([under, got]).toEqual([under, ["POST /posts HTTP/1.1"]]);
     }
+  });
+
+  test("what is said over an ask is read with it as things stand: of one lost since it was asked, not a day on, not once it is answered, and of another tool never", async () => {
+    const w = world();
+    const waits = await w.asked({ text: "hello" });
+    const other = await w.asked({ text: "other" });
+    const making = await w.asked({ text: "hello" }, loop, "post");
+    expect([w.read(waits).before, w.read(other).before]).toEqual([undefined, undefined]);
+    does = lost;
+    const first = await w.approved({ text: "hello" });
+    expect(w.read(waits)).toMatchObject({ why: null, before: expect.stringContaining(`(${first.id}): look before you approve it.`) });
+    expect(w.read(making).before).toBe(w.read(waits).before!);
+    expect([w.read(other).before, w.read(first.id).before]).toEqual([undefined, undefined]);
+    // Where an order of yours would answer it now, any call of the tool's.
+    order(w);
+    expect(w.read(other).before).toContain("A call of the same tool was sent");
+    w.service.decide(waits, false, null);
+    expect(w.read(waits).before).toBeUndefined();
+    w.pass(25 * HOUR);
+    expect([w.read(making).before, w.read(other).before]).toEqual([undefined, undefined]);
   });
 
   test("as another node holds it too: what came of it is in the log every node replays", async () => {

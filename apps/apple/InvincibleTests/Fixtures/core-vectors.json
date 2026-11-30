@@ -51080,5 +51080,323 @@
         }
       }
     ]
+  },
+  "actionBefore": {
+    "cases": [
+      {
+        "action": {
+          "why": null,
+          "before": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one."
+        },
+        "line": "Invincible: the same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+        "why": null
+      },
+      {
+        "action": {
+          "why": null,
+          "before": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: the same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+        "why": null
+      },
+      {
+        "action": {
+          "why": "It's nine.",
+          "before": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one."
+        },
+        "line": "Invincible: the same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+        "why": "It's nine."
+      },
+      {
+        "action": {
+          "why": "It's nine.",
+          "before": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: the same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+        "why": "It's nine."
+      },
+      {
+        "action": {
+          "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one. It's nine.",
+          "before": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one."
+        },
+        "line": "Invincible: the same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+        "why": "It's nine."
+      },
+      {
+        "action": {
+          "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one. It's nine.",
+          "before": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: the same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+        "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one. It's nine."
+      },
+      {
+        "action": {
+          "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+          "before": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one."
+        },
+        "line": "Invincible: the same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+        "why": null
+      },
+      {
+        "action": {
+          "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+          "before": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: the same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+        "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one."
+      },
+      {
+        "action": {
+          "why": "It's nine. The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+          "before": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one."
+        },
+        "line": "Invincible: the same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+        "why": "It's nine. The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one."
+      },
+      {
+        "action": {
+          "why": "It's nine. The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+          "before": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: the same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one.",
+        "why": "It's nine. The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one."
+      },
+      {
+        "action": {
+          "why": null,
+          "before": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it."
+        },
+        "line": "Invincible: the same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+        "why": null
+      },
+      {
+        "action": {
+          "why": null,
+          "before": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: the same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+        "why": null
+      },
+      {
+        "action": {
+          "why": "It's nine.",
+          "before": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it."
+        },
+        "line": "Invincible: the same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+        "why": "It's nine."
+      },
+      {
+        "action": {
+          "why": "It's nine.",
+          "before": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: the same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+        "why": "It's nine."
+      },
+      {
+        "action": {
+          "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one. It's nine.",
+          "before": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it."
+        },
+        "line": "Invincible: the same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+        "why": "It's nine."
+      },
+      {
+        "action": {
+          "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one. It's nine.",
+          "before": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: the same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+        "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one. It's nine."
+      },
+      {
+        "action": {
+          "why": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+          "before": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it."
+        },
+        "line": "Invincible: the same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+        "why": null
+      },
+      {
+        "action": {
+          "why": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+          "before": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: the same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+        "why": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it."
+      },
+      {
+        "action": {
+          "why": "It's nine. The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+          "before": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it."
+        },
+        "line": "Invincible: the same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+        "why": "It's nine. The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it."
+      },
+      {
+        "action": {
+          "why": "It's nine. The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+          "before": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: the same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it.",
+        "why": "It's nine. The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it."
+      },
+      {
+        "action": {
+          "why": null,
+          "before": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one."
+        },
+        "line": "Invincible: a call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+        "why": null
+      },
+      {
+        "action": {
+          "why": null,
+          "before": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: a call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+        "why": null
+      },
+      {
+        "action": {
+          "why": "It's nine.",
+          "before": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one."
+        },
+        "line": "Invincible: a call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+        "why": "It's nine."
+      },
+      {
+        "action": {
+          "why": "It's nine.",
+          "before": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: a call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+        "why": "It's nine."
+      },
+      {
+        "action": {
+          "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one. It's nine.",
+          "before": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one."
+        },
+        "line": "Invincible: a call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+        "why": "It's nine."
+      },
+      {
+        "action": {
+          "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one. It's nine.",
+          "before": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: a call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+        "why": "The same call is being sent now (a_AAAAAAAAAAAAAAAAAAAAAA): see what comes of it before you approve this one. It's nine."
+      },
+      {
+        "action": {
+          "why": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+          "before": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one."
+        },
+        "line": "Invincible: a call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+        "why": null
+      },
+      {
+        "action": {
+          "why": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+          "before": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: a call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+        "why": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one."
+      },
+      {
+        "action": {
+          "why": "It's nine. A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+          "before": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one."
+        },
+        "line": "Invincible: a call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+        "why": "It's nine. A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one."
+      },
+      {
+        "action": {
+          "why": "It's nine. A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+          "before": "A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "line": "Invincible: a call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one.",
+        "why": "It's nine. A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve this one."
+      },
+      {
+        "action": {
+          "why": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it. It's nine."
+        },
+        "line": null,
+        "why": "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_AAAAAAAAAAAAAAAAAAAAAA): look before you approve it. It's nine."
+      },
+      {
+        "action": {
+          "why": null
+        },
+        "line": null,
+        "why": null
+      }
+    ]
   }
 }

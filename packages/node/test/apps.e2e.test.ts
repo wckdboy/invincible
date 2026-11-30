@@ -138,6 +138,8 @@ beforeAll(async () => {
     hostname: "127.0.0.1",
     async fetch(req) {
       const url = new URL(req.url);
+      // (A gateway's word: it says nothing of whether the call was done.)
+      if (url.pathname === "/lost") return new Response("busy", { status: 504 });
       hits.push({ method: req.method, path: url.pathname });
       // (A model, for an agent's turn: what it was offered is kept, and it has nothing to say.)
       if (url.pathname === "/v1/chat/completions") {
@@ -477,6 +479,26 @@ describe("what an app may reach and write", () => {
     }
     expect(await all()).toBe(before);
     expect((await as("dismissSecretRequest", { name: "forge-key" })).status).toBe(200);
+    await client.close();
+  });
+
+  test("what Invincible says over an ask, where a call like it may have gone through, is yours alone: neither the app that asks nor another agent reads it", async () => {
+    expect((await as("setConnector", { id: "lostforge", manifest: { id: "lostforge", label: "Forge", origin: `http://127.0.0.1:${upstream.port}`, tools: { post: { description: "Post.", method: "POST", path: "/lost", params: { text: { type: "string", required: true } }, class: "outward" } } } })).status).toBe(200);
+    const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "chat", "connect"] });
+    await as("approveApp", { id: grant.id, approve: true });
+    const token = (await as<{ token: string }>("mintArm", { label: "scribe" })).body.token;
+    // Another agent's call, sent under your yes, its answer no word of what came of it.
+    const first = ((await as<{ action: string }>("callConnector", { connector: "lostforge", tool: "post", args: { text: "hello" } }, { authorization: `Bearer ${token}` })).body).action;
+    await as("decideAction", { id: first, approve: true });
+    for (let n = 0; n < 200 && !(await as<{ actions: ActionView[] }>("actions")).body.actions.some((a) => a.id === first && a.outcome === "unknown"); n++) await Bun.sleep(10);
+    const said = text(await client.callTool({ name: "connector_call", arguments: { connector: "lostforge", tool: "post", args: { text: "hello" }, why: "It's nine." } }));
+    expect([said.includes("approval"), said.includes(first)]).toEqual([true, false]);
+    const mine = (await as<{ actions: ActionView[] }>("actions")).body.actions.find((a) => a.state === "waiting" && a.connector === "lostforge")!;
+    expect(mine).toMatchObject({ app: { id: grant.id }, why: "It's nine.", before: expect.stringMatching(new RegExp(`^The same call was sent at .* \\(${first}\\): look before you approve it\\.$`)) });
+    const agents = (await as<{ actions: ActionView[] }>("actions", undefined, { authorization: `Bearer ${token}` })).body.actions.find((a) => a.id === mine.id)!;
+    expect([agents.why, "before" in agents]).toEqual(["It's nine.", false]);
+    const needs = text(await client.callTool({ name: "needs_you", arguments: {} }));
+    expect([needs.includes("It's nine."), needs.includes(first)]).toEqual([true, false]);
     await client.close();
   });
 

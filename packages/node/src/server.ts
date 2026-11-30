@@ -5703,7 +5703,8 @@ export function createApp(ctx: AppContext) {
     // A private connector's call's words (a send's recipients, subject and words, why it was asked, what came back) reach
     // only your devices (fleet:admin, as the screen's routes): an agent reads that it waits, never what it says.
     actions: (_input, p): { actions: ActionView[] } => {
-      if (p.scopes.includes("fleet:admin")) return { actions: ctx.connectors.actions().map(withItsApp) };
+      // (What Invincible says over an ask is yours alone: it names other calls, whoever made them.)
+      if (p.scopes.includes("fleet:admin")) return { actions: ctx.connectors.befores(ctx.connectors.actions()).map(withItsApp) };
       // (A private loop's call is yours as a private connector's is, to whatever it goes: its words, its why, your note.)
       const loops = privateLoops(ctx.store);
       return { actions: ctx.connectors.actions().map((a) => withItsApp(!ctx.connectors.isPrivate(a.connector) && !callerOfLoops(a.by, loops) ? a : withheldAction(a))) };

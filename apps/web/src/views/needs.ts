@@ -1,5 +1,6 @@
 import { actionAppAsk, namesIn, taskAppAsk, yesLabel } from "../lib/app-asks.ts";
 import type { ActionView, ConnectorView, MemoryView, NoticeView } from "@invincible/core";
+import { beforeLine } from "@invincible/core/before-words";
 import { handedFrom } from "@invincible/core/handoff-words";
 import { isNotifyActionId } from "@invincible/core/notify-payload";
 import { signInAsk } from "@invincible/core/sign-in-ask";
@@ -355,6 +356,7 @@ export function askItem(ctx: Ctx, action: ActionView, row: WorkRow | null): HTML
     h("div", { class: "need-who" }, lead, h("span", { class: app ? "wrap-anywhere" : "ellipsis" }, asker)),
     h("div", { class: "need-what" }, h("span", {}, `${info?.label ?? action.class} · `), h("span", { class: "mono wrap-anywhere" }, `${action.connector}.${action.tool}`), " ", h("span", { class: "mono wrap-anywhere need-target" }, action.target)),
     app ? h("p", { class: "need-note is-warn" }, app.note) : null,
+    action.before ? h("p", { class: "need-note is-warn wrap-anywhere" }, beforeLine(action.before)) : null,
     h("p", { class: cx("need-note", (destructive || outward) && "is-warn") }, destructive ? "It can't be brought back once deleted." : outward ? "Others can see it once it's sent." : "", h("span", { class: "tnum expires", "data-expires": String(action.expires) }, ` Expires ${relativeTime(action.expires)}; no answer means no.`)),
     h("div", { class: "need-acts" }, ...(admin ? [allow, deny, more] : [more])),
     outcome,

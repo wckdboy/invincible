@@ -1,4 +1,4 @@
-import { actionAppAsk, type ActionView, connectedApp, plainLine, taskAppAsk, type TeamSnapshot, type TeamTask, visibleText } from "@invincible/core";
+import { actionAppAsk, type ActionView, beforeLine, connectedApp, plainLine, taskAppAsk, type TeamSnapshot, type TeamTask, visibleText } from "@invincible/core";
 
 /*
  * What a connected app asks at a terminal, whole, before a yes to it (core's app-ask.ts; invincible agents and action,
@@ -29,6 +29,7 @@ export function appCallLines(action: ActionView): string[] | null {
   return [
     plainLine(ask.line),
     plainLine(ask.note),
+    ...(action.before ? [plainLine(beforeLine(action.before))] : []),
     plainLine(`${action.connector}.${action.tool} (${action.class}), ${action.target}`),
     ...Object.entries(action.args).flatMap(([name, value]) => within(`${name}: ${typeof value === "string" ? value : JSON.stringify(value)}`)),
     ...(action.why ? ["Why, it says:", ...within(action.why)] : []),

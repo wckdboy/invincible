@@ -8,6 +8,9 @@ import {
   type BuiltRequest,
   APP_NOT_ASKED,
   APP_NOT_PACKAGES,
+  sameCallLost,
+  sameCallSending,
+  toolCallLost,
   appOfCaller,
   buildCall,
   buildMcpCall,
@@ -623,22 +626,15 @@ export class ConnectorService {
       // Whether it is its own, judged before it is filed (ownAnswer); and whether an order of yours covers it, as your
       // orders stand once that is known. From here to its answer nothing awaits.
       const judged = await this.ownAnswer(manifest, input.tool, request.class, args, caller);
-      const defined = manifest.tools[input.tool];
-      const native = defined && !isMcpTool(defined) ? defined.native : undefined;
-      // A send of mail goes only where its order names, from now on here (sendCovered), whatever the date the replicas
-      // read it by: what this node applies is so on every replica, before SENDS_NAME_RECIPIENTS_FROM and after.
-      // (A connected app's: only an order signed on this node, which had its name said back. A node from before apps signs
-      // one naming it with no name said, and it replicates.)
       const app = appOfCaller(caller.by) !== null;
-      const covering = this.activeOrders().find(
-        (o) => (!app || this.o.store.lww(`order:${o.id}`)?.device === this.o.identity.id) && orderCovers(o, { connector: manifest.id, tool: input.tool, class: request.class, args, by: caller.by, digest, ...(native ? { native } : {}) }, this.now()) && (native === undefined || !MAIL_SENDS.has(native) || sendCovered(o, args)),
-      );
+      const covering = this.covering(manifest, { tool: input.tool, class: request.class, args, by: caller.by, digest });
       // (Where one like it may have gone through, neither answers it, for a day: an order, or its own approval, answered the
       // first, and knows nothing of what became of it.)
       const before = this.lostBefore(manifest, input.tool, request, !!judged || !!covering);
       const own = before ? null : judged;
       const order = before ? undefined : covering;
-      const why = [before?.said ?? "", input.why ? redact(input.why) : ""].filter(Boolean).join(" ").slice(0, 500);
+      // (Kept in an agent's, where apps from before its view's `before` read it; an app's is its own words alone.)
+      const why = [app ? "" : (before?.said ?? ""), input.why ? redact(input.why) : ""].filter(Boolean).join(" ").slice(0, 500);
       if (manifest.package) this.o.local.query("INSERT INTO action_packages (id, digest) VALUES (?, ?)").run(id, digest);
       this.o.store.emit(this.o.identity, "action.requested", {
         id,
@@ -770,21 +766,46 @@ export class ConnectorService {
    * its tool's, until your yes to the same call said what to do about it. Null: none. From the log, so whichever node sent
    * it; what is being sent, from this node's own outbox. Nothing anyone wrote of why they ask says which call it repeats.
    */
-  private lostBefore(manifest: ConnectorManifest, tool: string, request: ConnectorRequest, unseen: boolean): { said: string; same: boolean } | null {
+  private lostBefore(manifest: ConnectorManifest, tool: string, request: ConnectorRequest, unseen: boolean, all = this.actions(10_000)): { said: string; same: boolean } | null {
     const built = cameOf(request);
-    const here = this.actions(10_000).filter((action) => action.connector === manifest.id && action.tool === tool);
+    const here = all.filter((action) => action.connector === manifest.id && action.tool === tool);
     const going = here.find((action) => this.beingSent(action) && this.built(manifest, action, sentAs) === sentAs(request));
-    if (going) return { said: `The same call is being sent now (${going.id}): see what comes of it before you approve this one.`, same: true };
+    if (going) return { said: sameCallSending(going.id), same: true };
     const lost = here.flatMap((action) => {
       const hlc = action.outcome === "unknown" ? this.o.store.lww(`action-done:${action.id}`)?.hlc : undefined;
       const at = hlc ? decodeHlc(hlc).ms : 0;
       return hlc && this.now() - at < UNKNOWN_ASKS_MS ? [{ id: action.id, at, hlc, built: this.built(manifest, action, cameOf) }] : [];
     });
     const same = lost.find((one) => one.built === built);
-    if (same) return { said: `The same call was sent ${sentAt(same.at)} and nobody knows what came of it (${same.id}): look before you approve it.`, same: true };
+    if (same) return { said: sameCallLost(sentAt(same.at), same.id), same: true };
     const yours = (one: (typeof lost)[number]) => here.some((a) => a.requestedAt > one.hlc && YES.has(a.state) && !a.order && !a.self && one.built !== null && this.built(manifest, a, cameOf) === one.built);
     const any = unseen ? lost.find((one) => !yours(one)) : undefined;
-    return any ? { said: `A call of the same tool was sent ${sentAt(any.at)} and nobody knows what came of it (${any.id}): look before you approve this one.`, same: false } : null;
+    return any ? { said: toolCallLost(sentAt(any.at), any.id), same: false } : null;
+  }
+
+  /**
+   * Actions as you read them: each that waits with what is said over it where one like it may have gone through
+   * (ActionView.before), from the log as it is now. Where an order of yours would answer it now, any call of its tool's
+   * counts, as it did as it was asked. (What your agent's own approval would have answered is judged only as it is asked,
+   * with GitHub's word: its ask says it in its `why`.)
+   */
+  befores(actions: ActionView[]): ActionView[] {
+    const all = this.actions(10_000);
+    if (!all.some((action) => action.outcome === "unknown" || action.state === "approved")) return actions;
+    return actions.map((action) => {
+      const manifest = action.state === "waiting" ? installedConnector(this.o.store, action.connector) : null;
+      if (!manifest) return action;
+      try {
+        const args = ConnectorArgs.parse(action.args);
+        const request = buildCall(manifest, action.tool, args);
+        const unseen = this.covering(manifest, { tool: action.tool, class: request.class, args, by: action.by, digest: toolDigest(manifest, action.tool) }) !== undefined;
+        const before = this.lostBefore(manifest, action.tool, request, unseen, all);
+        return before ? { ...action, before: before.said } : action;
+      } catch {
+        // (Its tool no longer makes it: it isn't sent, whatever is said of it.)
+        return action;
+      }
+    });
   }
 
   /** Whether an approved action is being sent, as its outbox says: now, or as this node stopped in the middle of it. */
@@ -1337,6 +1358,21 @@ export class ConnectorService {
   // ---- standing orders ------------------------------------------------------
 
   /** Orders that can answer a call right now: unrevoked, unexpired, and pinned to the tool as it is. */
+  /**
+   * The order of yours that covers a call, if one does. A send of mail goes only where its order names, from now on here
+   * (sendCovered), whatever the date the replicas read it by: what this node applies is so on every replica, before
+   * SENDS_NAME_RECIPIENTS_FROM and after. A connected app's: only an order signed on this node, which had its name said back
+   * (a node from before apps signs one naming it with no name said, and it replicates).
+   */
+  private covering(manifest: ConnectorManifest, call: { tool: string; class: ConnectorRequest["class"]; args: Record<string, ArgValue>; by: string; digest: string | null }): StoredOrder | undefined {
+    const defined = manifest.tools[call.tool];
+    const native = defined && !isMcpTool(defined) ? defined.native : undefined;
+    const app = appOfCaller(call.by) !== null;
+    return this.activeOrders().find(
+      (o) => (!app || this.o.store.lww(`order:${o.id}`)?.device === this.o.identity.id) && orderCovers(o, { connector: manifest.id, tool: call.tool, class: call.class, args: call.args, by: call.by, digest: call.digest, ...(native ? { native } : {}) }, this.now()) && (native === undefined || !MAIL_SENDS.has(native) || sendCovered(o, call.args)),
+    );
+  }
+
   private activeOrders(): StoredOrder[] {
     const active = new Set(this.orders().filter((o) => o.state === "active").map((o) => o.id));
     return this.o.store

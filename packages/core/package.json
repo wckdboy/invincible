@@ -25,6 +25,7 @@
     "./desktop-frames": "./src/desktop-frames.ts",
     "./doctor": "./src/doctor.ts",
     "./eval-index": "./src/eval-index.ts",
+    "./before-words": "./src/before-words.ts",
     "./handoff-words": "./src/handoff-words.ts",
     "./identity": "./src/identity.ts",
     "./interventions": "./src/interventions.ts",

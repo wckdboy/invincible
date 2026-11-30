@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { ActionView, RouteName, TeamSnapshot, TeamTask } from "@invincible/core";
+import { type ActionView, type RouteName, sameCallLost, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { appCallLines } from "../src/app-ask-lines.ts";
 import { allowCommand, askView } from "../src/inv/asks.ts";
 import type { Flags } from "../src/inv/io.ts";
 import { askLines } from "../src/inv/render.ts";
@@ -122,6 +123,33 @@ test("inv allow and inv again print the whole of it too, and name the app; where
     const seen = await run(againCommand, ["task-appasked0001"], { status: "failed", app: { ...APP, approved: 1 } }, json, stream);
     expect(seen.sent).toEqual({ name: "createTeamTask", input: expect.objectContaining({ app: APP.id }) });
     expect(seen.out).not.toContain("asked for this");
+  }
+});
+
+test("what Invincible says over an ask is its own line, above the app's words, at each CLI; an agent's why isn't said twice", async () => {
+  const before = sameCallLost("at 2026-12-01 09:00 UTC", "a_0000000000000000000000");
+  const line = "Invincible: the same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_0000000000000000000000): look before you approve it.";
+  const asks = action({ args: { text: "x" }, why: `${before} I checked.`, before });
+  expect(appCallLines(asks)).toEqual([...CALL.slice(0, 2), line, CALL[2]!, "  text: x", "Why, it says:", `  ${before} I checked.`]);
+  const { app: _app, ...agents } = action({ by: "arm:claude-code", args: { text: "x" }, why: `${before} I checked.`, before });
+  const listed = async (one: ActionView) => {
+    printed = [];
+    await actionCommand(api({ actions: { actions: [one] } }) as never, undefined, [], {});
+    return printed.map((text) => Bun.stripANSI(text));
+  };
+  const lines = await listed(agents as ActionView);
+  expect(lines.findIndex((text) => text.trim() === line)).toBeGreaterThan(0);
+  expect(lines.findIndex((text) => text.trim() === line)).toBeLessThan(lines.findIndex((text) => text.includes("· I checked.")));
+  expect(lines.join("\n").split("nobody knows").length).toBe(2);
+  expect((await listed(asks)).join("\n")).toContain(`· ${before} I checked.`);
+  const snapshotOf = snapshot([]);
+  for (const one of [agents as ActionView, asks]) {
+    const view = askView(one, snapshotOf);
+    expect([view.before, view.why]).toEqual([before, one.why]);
+    const shown = askLines(view, { color: false, width: null }).join("\n");
+    expect(shown.split(line).length).toBe(2);
+    expect(shown.indexOf(line)).toBeLessThan(shown.indexOf("why: "));
+    expect(shown).toContain(one.app ? `why: ${before} I checked.` : "why: I checked.");
   }
 });
 

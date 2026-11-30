@@ -2918,6 +2918,20 @@ const handoffs = {
   rows: handedRows,
 };
 
+// ---- what Invincible says over an ask, where a call like it may have gone through (core's before-words.ts) ----------------
+// An action's `before`, while it waits (to you alone; absent: nothing is said): said as Invincible's own line, above why
+// whoever asks says they do (`why` as it is shown: an agent's without the sentence, which is kept in it for apps from before
+// this; an app's its own words, whole). Never as an app's or an agent's.
+const BEFORE_ID = `a_${"A".repeat(22)}`;
+const BEFORE_SAID = [core.sameCallSending(BEFORE_ID), core.sameCallLost("at 2026-12-01 09:00 UTC", BEFORE_ID), core.toolCallLost("at 2026-12-01 09:00 UTC", BEFORE_ID)];
+const actionBefore = {
+  cases: [
+    ...BEFORE_SAID.flatMap((before) => [null, "It's nine.", `${BEFORE_SAID[0]} It's nine.`, `${before}`, `It's nine. ${before}`].flatMap((why) => [{ why, before }, { why, before, app: { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" } }])),
+    { why: `${BEFORE_SAID[1]} It's nine.` },
+    { why: null },
+  ].map((action) => ({ action, line: "before" in action ? core.beforeLine(action.before) : null, why: core.whyShown(action) })),
+};
+
 // ---- an ask of a connected app's (core's app-ask.ts), in every surface's words ------------------------------------------
 // Shape, for the apps:
 //   mark    "Connected app" (CONNECTED_APP)
@@ -3065,6 +3079,7 @@ const vectors = {
   changeKeys,
   handoffs,
   appAsks,
+  actionBefore,
 };
 const text = `${JSON.stringify(vectors, null, 2)}\n`;
 if (Bun.argv.includes("--check")) {

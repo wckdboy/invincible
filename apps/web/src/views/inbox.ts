@@ -1,4 +1,5 @@
 import { appName, connectedApp } from "@invincible/core/app-ask";
+import { beforeLine, whyShown } from "@invincible/core/before-words";
 import { actionAppAsk, actionEcho } from "../lib/app-asks.ts";
 import type { ActionView, LoopDraftView, LoopView, QuestionField, QuestionView, ScreenSessionView } from "@invincible/core";
 import { type Ctx, errorMessage } from "../context.ts";
@@ -202,6 +203,7 @@ export async function approveAction(ctx: Ctx, action: ActionView, trigger: HTMLB
     title: destructive ? "Approve this delete?" : "Approve and send?",
     body: [
       action.app ? h("p", {}, h("strong", {}, `Connected app ${appName(action.app.name)}`), " asked for this, not your agent.") : null,
+      action.before ? callout("warn", beforeLine(action.before)) : null,
       h("p", {}, h("span", { class: "mono strong wrap-anywhere" }, action.target), ` through ${action.connector}.`),
       h(
         "p",
@@ -253,6 +255,7 @@ export function actionCard(ctx: Ctx, action: ActionView): HTMLElement {
   similar.addEventListener("click", () => allowSimilar(ctx, action));
 
   const app = actionAppAsk(action, action.connector);
+  const why = whyShown(action);
   return card(
     { tone: destructive ? "danger" : "accent", label: app ? `${app.line}: ${action.target}` : `${primaryName()} asks to ${info?.label.toLowerCase() ?? action.class}: ${action.target}` },
     app ? callout("warn", app.note, { title: app.line }) : null,
@@ -264,7 +267,8 @@ export function actionCard(ctx: Ctx, action: ActionView): HTMLElement {
       sub: h("span", { class: "mono" }, action.target),
       meta: [h("span", {}, "Asked by ", app ? h("strong", {}, connectedApp(action.app!.name)) : askedBy(action.by)), h("span", {}, `on ${node}`), asked ? h("span", { title: new Date(asked).toLocaleString() }, relativeTime(asked)) : null],
     }),
-    action.why ? h("div", { class: "quote small" }, app ? `${app.app} says: ${action.why}` : action.why) : null,
+    action.before ? callout("warn", beforeLine(action.before)) : null,
+    why ? h("div", { class: "quote small" }, app ? `${app.app} says: ${why}` : why) : null,
     argsList(action.args),
     keptWork(ctx, action),
     note(

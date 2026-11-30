@@ -43,6 +43,7 @@ export function askView(item: ActionView | TeamTask, snapshot: Pick<TeamSnapshot
     task: working?.id ?? null,
     title: working ? plainLine(working.title) : null,
     why: item.why,
+    ...(item.before ? { before: item.before } : {}),
     expires: item.expires,
     hidden: 0,
   };

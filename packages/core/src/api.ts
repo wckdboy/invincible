@@ -2245,6 +2245,11 @@ export interface ActionView {
   self: boolean;
   /** The connected app that asked, by its grant and its name (app-ask.ts): named first wherever it is shown, and said back by your yes. Absent: none did. */
   app?: AskingApp;
+  /**
+   * While it waits, to you alone (fleet:admin): one like it may have gone through, or is being sent (before-words.ts). Read
+   * from the log with it, never kept in it, so as things stand now; absent where there is none.
+   */
+  before?: string;
 }
 
 /** A line of "while you were away" (PLAN #37): what happened, in its state's colour (done green, failed red, waits amber). */

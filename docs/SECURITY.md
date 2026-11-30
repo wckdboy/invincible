@@ -1919,6 +1919,12 @@ internet, so it is off until you open it, and small.
     nothing, and the order, shown as active, covers none of that app's calls, since one covers an app's only on the node it
     was signed on (`connectors.e2e.test.ts`). Apps are turned
     on only from what shows this (`asks`);
+  - **what Invincible says over an ask is its own** (`before`, `before-words.ts`): where a call like it may have gone through,
+    or is being sent, you are told as Invincible's own line above why whoever asks says they do, on the web and at the CLIs
+    (the natives' by the vectors' `actionBefore`). It is read from the log with the ask, to you alone (`fleet:admin`), and never
+    kept in an app's `why`, which is the app's words: so an app can't say it, and reads nothing of another's call, its own
+    answer, `needs_you` and an agent's read of the waiting calls included (`apps.e2e.test.ts`, `outcome-unknown.test.ts`). An
+    agent's `why` keeps it too, for apps from before this, and the new ones say it once;
   - **the primary gets no task of its run**: it neither approves nor declines one, nor takes up or gives again one you
     haven't approved, nor ships or merges what came of one on its own word. Nor does it start its words from anywhere else
     (`whyTheirs`: an agent's proposal, the primary's own, an outcome's step, work taken up, a task it gives an outside agent):

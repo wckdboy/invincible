@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { type ActionView, type ArgValue, connectedApp, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, onlyDrawn, type OrderView, type PackageReviewView, plainLine, plainText, type RegistrySearchView, type RouteName, type SelfActionView, zonedParts } from "@invincible/core";
+import { type ActionView, type ArgValue, beforeLine, connectedApp, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, onlyDrawn, type OrderView, type PackageReviewView, plainLine, plainText, type RegistrySearchView, type RouteName, type SelfActionView, whyShown, zonedParts } from "@invincible/core";
 import { CATALOG } from "@invincible/models";
 import { appCallLines } from "./app-ask-lines.ts";
 
@@ -849,7 +849,9 @@ export async function actionCommand(api: Api, sub: string | undefined, rest: str
     if (a.outcome === "unknown") console.log(dim(`      it may have gone through: look in ${a.connector} before you send it again`));
     if (a.state === "approved" && a.sendBy !== null) console.log(dim(`      sent by ${new Date(a.sendBy).toISOString()} or never`));
     const answered = a.order ? dim(`  · answered by your standing order "${a.order.label}"`) : a.self ? dim(`  · ${a.note ?? "Your agent approved it itself"}`) : "";
-    console.log(`      ${a.target}${a.why ? dim(`  · ${a.why}`) : ""}${answered}${a.receipt ? `\n      ${dim(a.receipt.slice(0, 200))}` : ""}`);
+    if (a.before) console.log(`      ${beforeLine(a.before)}`);
+    const why = whyShown(a);
+    console.log(`      ${a.target}${why ? dim(`  · ${why}`) : ""}${answered}${a.receipt ? `\n      ${dim(a.receipt.slice(0, 200))}` : ""}`);
   }
   if (shown.some((a) => a.state === "waiting")) {
     console.log(dim("\n  invincible action approve <id> · invincible action deny <id> · invincible order add --from <id>  (approve, and answer the same way next time)"));
