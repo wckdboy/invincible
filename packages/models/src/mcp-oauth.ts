@@ -9,7 +9,7 @@ import {
   startAuthorization,
   validateAuthorizationResponseIssuer,
 } from "@modelcontextprotocol/client";
-import { isLoopbackHost, sameHost } from "@invincible/core";
+import { isLoopbackHost, sameHost, sha256B64u } from "@invincible/core";
 import { boundedFetch } from "./bounded.ts";
 import { allowedScopes } from "./mcp-scopes.ts";
 import { OAuthError, type OAuthKeep } from "./oauth.ts";
@@ -98,6 +98,14 @@ export function clientMetadata(redirect: string, method: "none" | "client_secret
   };
 }
 
+/**
+ * Where a sign-in known by a registration at `issuer` comes back to: an address of that issuer's own under your app's
+ * (RFC 9700, 4.4.2). An answer given to the node at one issuer, sent on to it as another's, comes back to the wrong one.
+ */
+export const issuerCallback = (redirect: string, issuer: string): string => `${redirect}/i/${sha256B64u(issuer).slice(0, 22)}`;
+/** A path an issuer's own answers come back to. */
+export const ISSUER_CALLBACK = /^\/oauth\/callback\/i\/[A-Za-z0-9_-]{22}$/;
+
 /** Starts a sign-in to the MCP server at `server`: where your browser goes, and what finishing it needs. */
 export async function startMcpSignIn(opts: {
   server: string;
@@ -140,21 +148,21 @@ export async function startMcpSignIn(opts: {
   if (at !== new URL(issuer).origin && !saysWho) throw new OAuthError(`its sign-in page is at another address (${at}) than the authorization server it names (${new URL(issuer).origin}), which doesn't say who answers (iss): a code could go to the wrong one. Give it a key instead`);
   let client: OAuthClientInformationFull;
   let how: McpClientHow;
-  let redirect = opts.redirect;
+  let redirect = issuerCallback(opts.redirect, issuer);
   if (opts.document && saysWho && metadata.client_id_metadata_document_supported === true) {
     // Known by its own document: the authorization server reads it at the node's public origin, and nothing is registered.
     redirect = opts.document.redirect;
     client = { client_id: opts.document.id, ...clientMetadata(redirect) };
     how = "document";
-  } else if (opts.kept && opts.kept.issuer === issuer && opts.kept.redirect === opts.redirect && clientAuthMethod(metadata.token_endpoint_auth_methods_supported) === "none") {
+  } else if (opts.kept && opts.kept.issuer === issuer && opts.kept.redirect === redirect && clientAuthMethod(metadata.token_endpoint_auth_methods_supported) === "none") {
     // Registered there before, to return here: the same client again (a client id is that authorization server's alone,
     // RFC 6749 2.2, and returns only where it was registered to). One with a secret registers anew: a secret can lapse.
-    client = { client_id: opts.kept.client, ...clientMetadata(opts.redirect) };
+    client = { client_id: opts.kept.client, ...clientMetadata(redirect) };
     how = "kept";
   } else {
     if (!metadata.registration_endpoint) throw new OAuthError("its authorization server neither reads a client's own document nor lets a client register itself: give it a key instead");
     secure(metadata.registration_endpoint, "registration address", opts.server);
-    client = await registerClient(authServer, { metadata, clientMetadata: clientMetadata(opts.redirect, clientAuthMethod(metadata.token_endpoint_auth_methods_supported)), fetchFn });
+    client = await registerClient(authServer, { metadata, clientMetadata: clientMetadata(redirect, clientAuthMethod(metadata.token_endpoint_auth_methods_supported)), fetchFn });
     // (Never by an address of yours: that is the node's own document, which another server may know it by.)
     if (URL.canParse(client.client_id) && /^https?:$/.test(new URL(client.client_id).protocol) && sameHost(new URL(client.client_id), new URL(opts.redirect))) throw new OAuthError("it registered Invincible by an address of your own, which is another sign-in's: nothing was asked of you");
     how = "registered";

@@ -129,7 +129,8 @@ struct ConnectorDetail: View {
     /// Where its own merging stands, on GitHub's: each repository you gave an agent that this connector ships to (the team's `merging`).
     @State private var merging: [Merging]?
 
-    enum Started: Equatable { case page, code(String, URL) }
+    /// `asked`: whose sign-in it is (an MCP server's), in the node's words, read before its page is opened.
+    enum Started: Equatable { case page, asked(String, URL), code(String, URL) }
     /// A repository you gave an agent, and whether the primary merges its agents' proven work there itself (core's TeamMergeView).
     struct Merging: Decodable, Identifiable, Equatable { let repository: String; let on: Bool; var id: String { repository } }
 
@@ -306,6 +307,16 @@ struct ConnectorDetail: View {
         switch started {
         case .page:
             Text("Finish in the page that opened: choose your account and allow it. This page says when you're signed in.").font(.footnote)
+        case .asked(let said, let url):
+            VStack(alignment: .leading, spacing: Space.s2) {
+                Text(said).font(.footnote)
+                Button("Continue to \(url.host() ?? "its page")") {
+                    started = .page
+                    openURL(url)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
         case .code(let code, let url):
             VStack(alignment: .leading, spacing: Space.s2) {
                 Text("Open \(url.host() ?? url.absoluteString), sign in, and type this code:").font(.footnote)
@@ -409,7 +420,7 @@ struct ConnectorDetail: View {
 
     private func startSignIn() async {
         struct Start: Encodable { let connector: String; let redirect: String? }
-        struct Started: Decodable { let flow: String; let url: String; let code: String? }
+        struct Started: Decodable { let flow: String; let url: String; let code: String?; let said: String? }
         working = true
         defer { working = false }
         do {
@@ -417,6 +428,8 @@ struct ConnectorDetail: View {
             guard let url = URL(string: answer.url), ["https", "http"].contains(url.scheme ?? "") else { problem = "The node gave no page to sign in at."; return }
             if answer.flow == "device", let code = answer.code {
                 started = .code(code, url)
+            } else if let said = answer.said {
+                started = .asked(said, url)
             } else {
                 // Google's (or the MCP server's) own page, in Safari: it comes back to your node, which says when you're in.
                 started = .page

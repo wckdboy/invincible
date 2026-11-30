@@ -130,6 +130,18 @@ test("signing in at a terminal: the app's secret is asked for hidden, never a fl
   expect(out.join("\n")).toContain("Signed out of Gmail");
 });
 
+test("whose sign-in it is, where a server names it, is said before its page is", async () => {
+  const api = {
+    async call<T>(name: RouteName): Promise<T> {
+      if (name === "oauthStart") return { flow: "code", url: "https://auth.example.test/a?state=abc", at: "auth.example.test", said: "Issues (mcp.example.test) signs you in at auth.example.test.\u001b[2J Go on only if that is who you mean to sign in to: what you allow there is given to mcp.example.test." } as T;
+      return { connectors: [{ id: "issues", label: "Issues", key: "ready", oauth: { provider: "mcp" } }] } as T;
+    },
+  };
+  const out = await printed(() => connectorCommand(api, "signin", ["issues"], { redirect: "https://keep.example.test/oauth/callback" }, undefined, async () => {}));
+  expect(out[0]).toContain("Issues (mcp.example.test) signs you in at auth.example.test.[2J Go on only if that is who you mean to sign in to");
+  expect(out[1]).toContain("https://auth.example.test/a?state=abc");
+});
+
 test("a hosted MCP server from the library at a terminal: added by its id, its sign-in next with no app of yours, and ls and signout say so", async () => {
   const linear = { id: "linear", label: "Linear", kind: "mcp", url: "https://mcp.linear.app/mcp", origin: "https://mcp.linear.app", installed: true, key: "missing", secret: "linear", oauth: { provider: "mcp", account: null }, tools: [], problem: null } as unknown as ConnectorView;
   const asked: { name: RouteName; input: unknown }[] = [];

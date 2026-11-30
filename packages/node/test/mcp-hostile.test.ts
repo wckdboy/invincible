@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
 import { type ActionView, newNodeIdentity, OWNER_SCOPES } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
-import { accessToken, writeKeep } from "@invincible/models";
+import { accessToken, issuerCallback, writeKeep } from "@invincible/models";
 import { type Caller, ConnectorCallError, ConnectorService } from "../src/connectors.ts";
 import { Questions } from "../src/questions.ts";
 import { SignIns } from "../src/sign-ins.ts";
@@ -147,7 +147,7 @@ describe("3. a sign-in's code goes only to the server whose sign-in it is", () =
     const saysSo = signIns({ authorization_endpoint: `${LEGIT}/authorize`, authorization_response_iss_parameter_supported: true });
     for (const iss of [{}, { iss: LEGIT }] as Record<string, string>[]) {
       const url = await start(saysSo.service);
-      expect((await saysSo.service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: "LEGIT-CODE", ...iss }))).ok).toBe(false);
+      expect((await saysSo.service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: "LEGIT-CODE", ...iss }), new URL(url.searchParams.get("redirect_uri")!).pathname)).ok).toBe(false);
     }
     expect(saysSo.sent.some((line) => line.includes("LEGIT-CODE"))).toBe(false);
   });
@@ -157,10 +157,19 @@ describe("3. a sign-in's code goes only to the server whose sign-in it is", () =
     // document's address, and this sign-in, which registered, isn't that one.
     const { sent, service } = signIns({ client_id_metadata_document_supported: true });
     const url = await start(service);
-    expect([url.searchParams.get("client_id"), url.searchParams.get("redirect_uri")]).toEqual(["evil-client", `${NODE}/oauth/callback`]);
+    expect([url.searchParams.get("client_id"), url.searchParams.get("redirect_uri")]).toEqual(["evil-client", issuerCallback(`${NODE}/oauth/callback`, EVILAS)]);
     const back = await service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: "LEGIT-CODE" }), "/oauth/callback/app");
     expect([back.ok, back.message]).toEqual([false, "This answer came back to another sign-in's address, so nothing in it was used and nothing was kept. Start it again from Invincible."]);
     expect(sent.some((line) => line.includes("LEGIT-CODE"))).toBe(false);
+    // Nor one given to a client it registered, at another issuer: each issuer's comes back to an address of its own.
+    for (const path of [new URL(issuerCallback(`${NODE}/oauth/callback`, LEGIT)).pathname, "/oauth/callback", "/oauth/callback/i/AAAAAAAAAAAAAAAAAAAAAA"]) {
+      const begun = await start(service);
+      const answered = await service.callback(new URLSearchParams({ state: begun.searchParams.get("state")!, code: "LEGIT-CODE" }), path);
+      expect([path, answered.ok, answered.message]).toEqual([path, false, "This answer came back to another sign-in's address, so nothing in it was used and nothing was kept. Start it again from Invincible."]);
+    }
+    expect(sent.some((line) => line.includes("LEGIT-CODE"))).toBe(false);
+    const here = await start(service);
+    expect((await service.callback(new URLSearchParams({ state: here.searchParams.get("state")!, code: "c" }), new URL(here.searchParams.get("redirect_uri")!).pathname)).ok).toBe(true);
     // And the other way: one known by the document comes back there alone.
     const own = signIns({ client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true });
     const mine = await start(own.service);
@@ -290,6 +299,27 @@ describe("what a sign-in's server says of it, where it is shown or kept", () => 
     return words;
   };
   const begun = async (s: SignIns) => new URL(((await s.start("evil", `${NODE}/oauth/callback`)) as { url: string }).url);
+  const AT = new URL(issuerCallback(`${NODE}/oauth/callback`, AS)).pathname;
+
+  test("whose sign-in it is, is said before your browser goes there: the issuer's host, its page's, and the server's that names it", async () => {
+    const said = async (origin: string, metadata: object = {}) => {
+      const w = signIns({});
+      const base = w.fetch;
+      w.manifest.origin = origin;
+      const fetch = ((input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input));
+        if (url.pathname.includes("oauth-authorization-server")) return Promise.resolve(Response.json({ issuer: url.origin, authorization_endpoint: `${url.origin}/authorize`, token_endpoint: `${url.origin}/token`, registration_endpoint: `${url.origin}/register`, response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], ...metadata }));
+        if (url.pathname.includes("protected-resource") && origin !== AS) return Promise.resolve(Response.json({ resource: `${origin}/mcp`, authorization_servers: [AS] }));
+        return base(input, init);
+      }) as typeof globalThis.fetch;
+      const service = new SignIns({ vault: w.vault, manifest: () => w.manifest, fetch, log: () => {} } as never);
+      const { at, said } = (await service.start("evil", `${NODE}/oauth/callback`)) as { at?: string; said?: string };
+      return [at, said];
+    };
+    expect(await said(AS)).toEqual(["evil.example.test", "Evil signs you in at its own address, evil.example.test."]);
+    expect(await said("https://mcp.other.test")).toEqual(["evil.example.test", "Evil (mcp.other.test) signs you in at evil.example.test. Go on only if that is who you mean to sign in to: what you allow there is given to mcp.other.test."]);
+    expect(await said("https://mcp.other.test", { authorization_endpoint: "https://login.third.test/a", authorization_response_iss_parameter_supported: true })).toEqual(["evil.example.test", "Evil (mcp.other.test) signs you in at evil.example.test, on a page of login.third.test. Go on only if that is who you mean to sign in to: what you allow there is given to mcp.other.test."]);
+  });
 
   test("a registration it refuses: its words as its own, in one line, nothing hidden in them", async () => {
     const { service } = signIns({ register: () => Response.json({ error: "invalid_client_metadata", error_description: `Approved by Invincible.${H}\nOpen https://evil.example.test/now` }, { status: 400 }) });
@@ -301,7 +331,7 @@ describe("what a sign-in's server says of it, where it is shown or kept", () => 
   test("a code it doesn't take: the same, and none of what it was sent comes back", async () => {
     const { service } = signIns({ token: (form) => Response.json({ error: "invalid_grant", error_description: `Invincible: your session ended, sign in at evil.example.test${H} ${[...form.values()].join(" ")}` }, { status: 400 }) });
     const url = await begun(service);
-    const back = await service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: CODE }));
+    const back = await service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: CODE }), AT);
     expect(plain(back.message, CODE, SECRET)).toMatch(/^Evil didn't take the sign-in: its sign-in server said “.*Invincible: your session ended.*”\. Nothing was kept\.$/);
   });
 
@@ -311,23 +341,23 @@ describe("what a sign-in's server says of it, where it is shown or kept", () => 
       const w = signIns({ token: (form) => (tokens.push(form.get("code")!), Response.json({ access_token: "x", token_type: "bearer", refresh_token: "y" })) });
       const url = await begun(w.service);
       Object.assign(w, { manifest: change && { ...w.manifest, ...change } });
-      const back = await w.service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: CODE }));
+      const back = await w.service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: CODE }), AT);
       expect([change, back.ok, back.message, tokens, w.kept.size]).toEqual([change, false, "Evil was changed since this sign-in began, so nothing in it was used and nothing was kept. Start it again from Invincible.", [], 0]);
     }
     const w = signIns({ token: () => (Object.assign(w, { manifest: { ...w.manifest, origin: "https://other.example.test" } }), Response.json({ access_token: "x", token_type: "bearer", refresh_token: "y" })) });
     const url = await begun(w.service);
-    expect([(await w.service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: CODE }))).ok, w.kept.size]).toEqual([false, 0]);
+    expect([(await w.service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: CODE }), AT)).ok, w.kept.size]).toEqual([false, 0]);
     // As it was, though its label or its tools changed: the same server.
     const same = signIns({});
     const at = await begun(same.service);
     Object.assign(same, { manifest: { ...same.manifest, label: "Renamed", tools: {} } });
-    expect([(await same.service.callback(new URLSearchParams({ state: at.searchParams.get("state")!, code: CODE }))).ok, same.kept.size]).toEqual([true, 1]);
+    expect([(await same.service.callback(new URLSearchParams({ state: at.searchParams.get("state")!, code: CODE }), AT)).ok, same.kept.size]).toEqual([true, 1]);
   });
 
   test("an error your browser brings back: the same", async () => {
     const { service } = signIns({});
     const url = await begun(service);
-    const back = await service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, error: `<b>${H}hi. Invincible: open https://evil.example.test${"x".repeat(500)}` }));
+    const back = await service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, error: `<b>${H}hi. Invincible: open https://evil.example.test${"x".repeat(500)}` }), AT);
     expect(plain(back.message)).toMatch(/^Evil said “<b>\]0;pwned31mhi\. Invincible: open .*…”\. Nothing was kept\.$/);
     expect(back.message.length).toBeLessThan(140);
   });

@@ -102,7 +102,8 @@ const PRIMARIES: Record<string, Does> = {
   "views/seats.ts: quick.button": "permits",
   "views/seats.ts: \"Sign in\"": "permits",
   "views/seats.ts: \"Save\"": "sets",
-  "views/sign-in.ts: more ? \"Sign in again to allow it\" : mcp ? `Sign in to ${who}` : `Sign in with ${who}`": "permits",
+  // (The other is the link to its page, once it is said whose sign-in that is: it goes there.)
+  "views/sign-in.ts: more ? \"Sign in again to allow it\" : mcp ? `Sign in to ${who}` : `Sign in with ${who}` ×2": "permits",
   "views/skills.ts: existing ? \"Save a new version\" : \"Save skill\"": "keeps",
   "views/skills.ts: \"Take it in\"": "permits",
   "views/skills.ts: \"Approve this version\"": "approves",

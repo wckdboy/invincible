@@ -151,6 +151,9 @@ private fun ToneBadge(state: Connectors.State) {
 /** A sign-in started: Google's or an MCP server's page opened, or Microsoft's code to type at its page. */
 private sealed interface Started {
     data object Page : Started
+
+    /** Whose sign-in it is (an MCP server's), in the node's words, read before its page is opened. */
+    data class Asked(val said: String, val url: String) : Started
     data class Code(val code: String, val url: String) : Started
 }
 
@@ -235,6 +238,8 @@ private fun ConnectorPage(app: AppModel, id: String, back: () -> Unit) {
             val code = answer["code"].string
             if (answer["flow"].string == "device" && code != null) {
                 started = Started.Code(code, url)
+            } else if (answer["said"].string != null) {
+                started = Started.Asked(answer["said"].string!!, url)
             } else {
                 // Their own page, in the browser: it comes back to your node, which says when you're in.
                 started = Started.Page
@@ -403,12 +408,24 @@ private fun ConnectorPage(app: AppModel, id: String, back: () -> Unit) {
     }
 }
 
+@Composable
+private fun FinishThere() = Text("Finish in the page that opened: choose your account and allow it. This page says when you're signed in.", style = MaterialTheme.typography.bodySmall)
+
 /** Sign in, and what to do while it's open: finish at the page, or type the code at Microsoft's. */
 @Composable
 private fun SignInButton(title: String, working: Boolean, started: Started?, context: android.content.Context, start: () -> Unit) {
     Button(enabled = !working, onClick = start) { Text(title) }
+    // (Read, and its page opened: what is left is at the page.)
+    var opened by remember(started) { mutableStateOf(false) }
     when (started) {
-        Started.Page -> Text("Finish in the page that opened: choose your account and allow it. This page says when you're signed in.", style = MaterialTheme.typography.bodySmall)
+        Started.Page -> FinishThere()
+        is Started.Asked -> if (opened) FinishThere() else Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+            Text(started.said, style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(started.url)))
+                opened = true
+            }) { Text("Continue to ${Uri.parse(started.url).host ?: "its page"}") }
+        }
         is Started.Code -> Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
             Text("Open ${Uri.parse(started.url).host ?: started.url}, sign in, and type this code:", style = MaterialTheme.typography.bodySmall)
             Text(started.code, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace)

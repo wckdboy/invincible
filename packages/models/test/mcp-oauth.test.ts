@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ConnectorManifest, newNodeIdentity } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
-import { accessToken, clientAuthMethod, finishMcpSignIn, forgetAccess, keyState, startMcpSignIn, writeKeep } from "../src/index.ts";
+import { accessToken, clientAuthMethod, finishMcpSignIn, forgetAccess, issuerCallback, keyState, startMcpSignIn, writeKeep } from "../src/index.ts";
 
 /*
  * Signing in to a remote MCP server (mcp-oauth.ts): where it is found, what is refused, and what the vault keeps. A
@@ -43,6 +43,8 @@ function hosted(over: { resource?: Record<string, unknown> | null; metadata?: Re
 
 /** Your agent's own client metadata document, as the node serves it at its public origin (CIMD). */
 const DOCUMENT = "https://ultra.example.test/oauth/client.json";
+/** Where what AUTH registered comes back to. */
+const MINE = issuerCallback(BACK, AUTH);
 const OWN = { id: DOCUMENT, redirect: `${new URL(DOCUMENT).origin}/oauth/callback/app` };
 const metadata = { issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, response_types_supported: ["code"] };
 
@@ -52,7 +54,7 @@ describe("signing in to an MCP server", () => {
     const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "state-1", scopes: [], fetch: h.fetch });
     const sent = new URL(started.url);
     expect(sent.origin).toBe(AUTH);
-    expect(Object.fromEntries(sent.searchParams)).toMatchObject({ client_id: "client-123", redirect_uri: BACK, state: "state-1", code_challenge_method: "S256", resource: SERVER });
+    expect(Object.fromEntries(sent.searchParams)).toMatchObject({ client_id: "client-123", redirect_uri: MINE, state: "state-1", code_challenge_method: "S256", resource: SERVER });
     expect(started.verifier.length).toBeGreaterThan(40);
     expect(started.pending).toMatchObject({ server: SERVER, authServer: AUTH, client: { client_id: "client-123" } });
   });
@@ -97,7 +99,7 @@ describe("signing in as MCP 2025-11-25 and 2026-07-28 say", () => {
     const h = hosted();
     const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: h.fetch, document: OWN });
     expect(h.registered).toEqual(["none"]);
-    expect(h.bodies[0]).toMatchObject({ application_type: "web", redirect_uris: [BACK] });
+    expect(h.bodies[0]).toMatchObject({ application_type: "web", redirect_uris: [MINE] });
     expect(started.pending).toMatchObject({ client: { client_id: "client-123" }, how: "registered" });
     const local = hosted();
     await startMcpSignIn({ server: SERVER, redirect: "http://127.0.0.1:7400/oauth/callback", state: "s", scopes: [], fetch: local.fetch });
@@ -106,7 +108,7 @@ describe("signing in as MCP 2025-11-25 and 2026-07-28 say", () => {
   });
 
   test("a registration is used again only at its issuer, for the return it was made for, and with no secret; else a new one", async () => {
-    const kept = { issuer: AUTH, client: "client-old", redirect: BACK };
+    const kept = { issuer: AUTH, client: "client-old", redirect: MINE };
     const start = async (over: object, meta: Record<string, unknown> = {}) => {
       const h = hosted({ metadata: meta });
       const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: h.fetch, kept: { ...kept, ...over } });
@@ -114,7 +116,8 @@ describe("signing in as MCP 2025-11-25 and 2026-07-28 say", () => {
     };
     expect(await start({})).toEqual(["client-old", "kept", 0]);
     expect(await start({ issuer: "https://other-auth.example.test" })).toEqual(["client-123", "registered", 1]);
-    expect(await start({ redirect: "https://elsewhere.example.test/oauth/callback" })).toEqual(["client-123", "registered", 1]);
+    // (One from before each issuer's had an address of its own registers again, for that.)
+    for (const redirect of ["https://elsewhere.example.test/oauth/callback", issuerCallback("https://elsewhere.example.test/oauth/callback", AUTH), BACK, issuerCallback(BACK, "https://other-auth.example.test")]) expect([redirect, ...(await start({ redirect }))]).toEqual([redirect, "client-123", "registered", 1]);
     expect(await start({}, { token_endpoint_auth_methods_supported: ["client_secret_post"] })).toEqual(["client-123", "registered", 1]);
   });
 

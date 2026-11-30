@@ -552,7 +552,9 @@ export async function connectorCommand(node: Api, sub: string | undefined, rest:
       const [id] = rest;
       if (!id) throw new Error("usage: invincible connector signin <id> [--redirect <your app's address>/oauth/callback] (Google returns there)");
       const redirect = str(flags, "redirect");
-      const started = await api.call<{ flow: "code"; url: string } | { flow: "device"; code: string; url: string; expires: number }>("oauthStart", { connector: id, ...(redirect ? { redirect } : {}) });
+      const started = await api.call<{ flow: "code"; url: string; said?: string } | { flow: "device"; code: string; url: string; expires: number }>("oauthStart", { connector: id, ...(redirect ? { redirect } : {}) });
+      // (Whose sign-in it is, where a server names it: read before its page is opened.)
+      if (started.flow === "code" && started.said) console.log(bold(plainLine(started.said)));
       if (started.flow === "code") console.log(`Open this page, choose your account and allow it:\n  ${plainLine(started.url)}\nIt comes back to ${redirect}, which says when you're signed in.`);
       else console.log(`Open ${started.url} and type the code ${bold(started.code)}. This waits while you do.`);
       // Watched until it's done (or the wait ends): its card says when it's signed in, and as whom.

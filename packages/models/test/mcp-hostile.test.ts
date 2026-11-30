@@ -265,7 +265,7 @@ describe("3 and 16. a sign-in's code goes to who gave it, at addresses that are 
     expect(new URL((await withIss.started).url).searchParams.get("client_id")).toBe(document);
     // (Its document's own address to come back to, which no other sign-in has.)
     expect([new URL((await withIss.started).url).searchParams.get("redirect_uri"), (await withIss.started).redirect]).toEqual(["https://node.example.test/oauth/callback/app", "https://node.example.test/oauth/callback/app"]);
-    expect((await without.started).redirect).toBe("https://node.example.test/oauth/callback");
+    expect((await without.started).redirect).toMatch(/^https:\/\/node\.example\.test\/oauth\/callback\/i\/[A-Za-z0-9_-]{22}$/);
     await expect(signIn({}, { document, registered: document }).started).rejects.toThrow("it registered Invincible by an address of your own");
   });
 

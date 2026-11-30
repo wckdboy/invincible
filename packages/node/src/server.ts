@@ -174,7 +174,7 @@ import {
   ssoEnrolledNoticeKey,
 } from "@invincible/core";
 import { AGENTS, acpDriver, ENGRAM_PROBE, ENGRAM_VERSION, agentCleanupCommand, chooseAgentModels, endLeftovers, sweepLeftovers, engramFound, checkModel, eyesForVm, clip, type Trip, tellsAfter, tripOf } from "@invincible/agents";
-import { CATALOG, clientMetadata, isEmbeddingModel, roleModels, ROLES, workRole, chat, decide, DecisionError, GatewayTokens, installedConnector, installedConnectors, keyState, type OAuthEndpoints, handleGateway, offeredModels, originOf, parseRef, planOf, PLAN_PROVIDERS, PRESETS, preset, providerRecord, providerViews, resolveProvider, roster, SIGN_INS, signIn, signInWindowsOf, windowsOf, choreRole, Steering, countable, paidFor, nowLine, PRIMARY_NAME, Pacer } from "@invincible/models";
+import { CATALOG, clientMetadata, isEmbeddingModel, roleModels, ROLES, workRole, chat, decide, DecisionError, GatewayTokens, installedConnector, installedConnectors, keyState, type OAuthEndpoints, handleGateway, ISSUER_CALLBACK, offeredModels, originOf, parseRef, planOf, PLAN_PROVIDERS, PRESETS, preset, providerRecord, providerViews, resolveProvider, roster, SIGN_INS, signIn, signInWindowsOf, windowsOf, choreRole, Steering, countable, paidFor, nowLine, PRIMARY_NAME, Pacer } from "@invincible/models";
 import { answerPush, answerSync, PairingError, type PairingHost, peerOf, signedFetch, signedPost, type SyncEngine } from "@invincible/link";
 import { type Device, enrollDevice, type HandoffGrantRecord, isFullNode, type LedgerStore, revokeDevice, type SecretInfo, type Vault } from "@invincible/ledger";
 import { DESKTOP_IMAGE, HARDWARE_IMAGE, type LedgerEntryInput, remakeAsk, SandboxError, type SandboxStream, STREAM_LINE_LIMIT, TEAM_LEASE_MINUTES } from "@invincible/sandbox";
@@ -6509,7 +6509,7 @@ export function createApp(ctx: AppContext) {
 
     if (req.method === "GET" && ctx.assets.has(path)) return ctx.assets.serve(path, req);
     // Google's return from its consent page: bound to the sign-in a device of yours started, by its state.
-    if (req.method === "GET" && (path === "/oauth/callback" || path === DOCUMENT_CALLBACK)) return signInPage(await signIns.callback(url.searchParams, path));
+    if (req.method === "GET" && (path === "/oauth/callback" || path === DOCUMENT_CALLBACK || ISSUER_CALLBACK.test(path))) return signInPage(await signIns.callback(url.searchParams, path));
     // Its client metadata document, which an MCP server's authorization server reads to know the primary (CIMD).
     if (req.method === "GET" && path === "/oauth/client.json") return clientDocumentResponse();
 

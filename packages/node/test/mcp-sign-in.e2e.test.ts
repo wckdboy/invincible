@@ -7,7 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { ConnectorView, NoticeView, RouteName } from "@invincible/core";
 import { routes } from "@invincible/core";
-import { installedConnector } from "@invincible/models";
+import { installedConnector, issuerCallback } from "@invincible/models";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { z } from "zod";
 import type { Capabilities } from "../src/capabilities.ts";
@@ -28,6 +28,8 @@ const root = mkdtempSync(join(tmpdir(), "invincible-mcp-sign-in-"));
 const home = new Home(join(root, "node"));
 const port = freePort();
 const callback = `http://127.0.0.1:${port}/oauth/callback`;
+/** Where what its authorization server registered comes back to: an address of that issuer's own. */
+const mine = () => issuerCallback(callback, `http://127.0.0.1:${upstream.port}`);
 /** The node's public origin, as you set it (invincible connect origin): where its own client metadata document is. */
 const PUBLIC = "https://ultra.example.test";
 /** How the stand-in's authorization server behaves: whether it reads clients' own documents, and the iss its returns name. */
@@ -139,10 +141,13 @@ test("you sign in: Invincible registers itself, your browser allows it with PKCE
   const started = await admin<{ flow: string; url: string }>("oauthStart", { connector: "issues", redirect: callback });
   expect(started.status).toBe(200);
   expect(started.body.flow).toBe("code");
+  // Whose sign-in it is, before your browser goes there.
+  const host = `127.0.0.1:${upstream.port}`;
+  expect(started.body).toMatchObject({ at: host, said: `Issues signs you in at its own address, ${host}.` });
   const sent = new URL(started.body.url);
   expect(`${sent.origin}${sent.pathname}`).toBe(`http://127.0.0.1:${upstream.port}/authorize`);
-  expect(Object.fromEntries(sent.searchParams)).toMatchObject({ client_id: "client-123", response_type: "code", redirect_uri: callback, code_challenge_method: "S256", resource: url, scope: "read" });
-  expect(seen.registered).toMatchObject({ client_name: "Invincible", redirect_uris: [callback], token_endpoint_auth_method: "none" });
+  expect(Object.fromEntries(sent.searchParams)).toMatchObject({ client_id: "client-123", response_type: "code", redirect_uri: mine(), code_challenge_method: "S256", resource: url, scope: "read" });
+  expect(seen.registered).toMatchObject({ client_name: "Invincible", redirect_uris: [mine()], token_endpoint_auth_method: "none" });
 
   // Your browser: to the sign-in, which sends it back to the node.
   const allowed = await fetch(started.body.url, { redirect: "manual" });
@@ -150,7 +155,7 @@ test("you sign in: Invincible registers itself, your browser allows it with PKCE
   const page = await fetch(allowed.headers.get("location")!);
   expect(page.status).toBe(200);
   expect(await page.text()).toContain("Signed in to Issues");
-  expect(Object.fromEntries(seen.token[0]!)).toMatchObject({ grant_type: "authorization_code", code: "code-abc", redirect_uri: callback, client_id: "client-123", resource: url });
+  expect(Object.fromEntries(seen.token[0]!)).toMatchObject({ grant_type: "authorization_code", code: "code-abc", redirect_uri: mine(), client_id: "client-123", resource: url });
 
   // Its tools are listed once you've signed in, and the card says it's ready; nothing of the sign-in is shown.
   const end = Date.now() + 8000;

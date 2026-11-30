@@ -2,7 +2,7 @@ import type { ConnectorView } from "@invincible/core";
 import { type Ctx, errorMessage } from "../context.ts";
 import { signedInAt, wantsMore } from "../lib/connectors.ts";
 import { plural } from "../lib/text.ts";
-import { busy, button, callout, copyText, field, secretInput } from "../ui/controls.ts";
+import { busy, button, callout, copyText, field, linkButton, secretInput } from "../ui/controls.ts";
 import { h, replace } from "../ui/dom.ts";
 import { toast } from "../ui/toast.ts";
 import { vaultChanged } from "./vault.ts";
@@ -72,11 +72,19 @@ export function signInBlock(ctx: Ctx, c: ConnectorView, opts: { onSignedIn?: () 
   signIn.addEventListener("click", () =>
     void busy(signIn, async () => {
       try {
-        const started = await ctx.api.post<{ flow: "code"; url: string } | { flow: "device"; code: string; url: string; expires: number }>("/api/oauth/start", {
+        const started = await ctx.api.post<{ flow: "code"; url: string; at?: string; said?: string } | { flow: "device"; code: string; url: string; expires: number }>("/api/oauth/start", {
           connector: c.id,
           ...(google || mcp ? { redirect: callbackUrl(nodeOrigin()) } : {}),
         });
-        if (started.flow === "code") {
+        if (started.flow === "code" && started.said) {
+          // Whose sign-in an MCP server names, read before your browser goes there: the node says it, and you go on.
+          const finish = h("span", {}, `Finish in the page that opened: allow it. This ${opts.onSignedIn ? "page" : "card"} says when you're signed in, and lists its tools. No page? `, h("a", { href: started.url, target: "_blank", rel: "noopener noreferrer" }, "Open it"), ".");
+          const go = linkButton(`Continue to ${new URL(started.url).host}`, started.url, { variant: "primary", size: "sm" });
+          go.target = "_blank";
+          go.rel = "noopener noreferrer";
+          go.addEventListener("click", () => setTimeout(() => replace(status, callout("quiet", finish))));
+          replace(status, callout("quiet", h("div", { class: "stack tight" }, h("p", {}, started.said), h("div", { class: "row" }, go))));
+        } else if (started.flow === "code") {
           // Google's own page, in a page of its own: it comes back to this node, which says when you're in.
           window.open(started.url, "_blank", "noopener,noreferrer");
           // (A browser that held the page back still has it here, a tap away.)

@@ -47,7 +47,18 @@ const sleeping = (ms: number, signal: AbortSignal): Promise<void> =>
     signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
   });
 
-export type Started = { flow: "code"; url: string } | { flow: "device"; code: string; url: string; expires: number };
+/** `at` and `said`: whose sign-in it is (its issuer's host), said before your browser goes there; an MCP server's alone. */
+export type Started = { flow: "code"; url: string; at?: string; said?: string } | { flow: "device"; code: string; url: string; expires: number };
+
+/**
+ * Whose sign-in it is, for you to read before your browser goes there: an MCP server names whichever authorization server it
+ * likes, and one that doesn't hold a token to the server it was asked for gives that one a token good elsewhere.
+ */
+function whoseSignIn(manifest: ConnectorManifest, issuer: string, url: string): { at: string; said: string } {
+  const [server, at, page] = [new URL(manifest.origin).host, new URL(issuer).host, new URL(url).host];
+  if (server === at && page === at) return { at, said: `${manifest.label} signs you in at its own address, ${at}.` };
+  return { at, said: `${manifest.label} (${server}) signs you in at ${at}${page === at ? "" : `, on a page of ${page}`}. Go on only if that is who you mean to sign in to: what you allow there is given to ${server}.` };
+}
 
 /** The server a connector's sign-in is for: its address, and whose sign-in it is (null: it doesn't sign in). */
 const addressOf = (manifest: ConnectorManifest | null): string | null => (manifest?.auth?.scheme === "oauth" ? `${manifest.auth.oauth?.provider} ${new URL(manifest.origin).origin}${manifest.mcp?.path ?? ""}` : null);
@@ -198,7 +209,7 @@ export class SignIns {
       throw new SignInError(502, `${manifest.label}'s sign-in couldn't start: ${itSaid(error, [state], 200)}`);
     }
     this.waiting.set(state, { connector: manifest.id, label: manifest.label, at: addressOf(manifest), verifier: started.verifier, redirect: started.redirect, until: this.now() + WAIT_MS, mcp: started.pending });
-    return { flow: "code", url: started.url };
+    return { flow: "code", url: started.url, ...whoseSignIn(manifest, started.pending.issuer, started.url) };
   }
 
   /** The return to /oauth/callback (Google's, or an MCP server's): the code traded for a sign-in, kept in the vault. What the page says. */
