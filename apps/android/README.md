@@ -87,6 +87,32 @@ block. `bun apps/android/scripts/perf.ts --front http://127.0.0.1:<port>` holds 
 the benchmark build, as phones run it (the release's R8 and shipped profile, not debuggable), and reads the debug build
 only for what the app's own marks tell: install both and join both to the dev node.
 
+## Joining: an invite, a link, or signing in
+
+Join your node (`ui/JoinScreen.kt`, `app/JoinModel.kt`) is one screen with one way on at its foot. Its field takes an
+invite link (paste it, or open it on the phone: Ask to join, compare the codes, approve it on the node) or your node's
+address. An address typed or pasted is asked what the node offers (`GET /connect/methods`) once the field rests; one a
+link opened on the phone put there (`invincible://connect?origin=…`, an invite) is asked nothing until you tap Continue,
+since a link can name any address. A scanned code is to feed the same field the same way (`JoinModel.take`: no scanner
+yet). An invite link whose address holds a user (`keep.example.test@evil.example.test`) is refused. Where the node offers
+Google, Cloudflare or GitHub, the foot says "Sign in to <host>", its host in full, over Continue with each, the first in
+the ink. Signing in is Easy Connect as the web, `inv connect` and the Apple app do it (docs/SECURITY.md, "Easy Connect";
+`core/Connect.kt`, `core/SignIn.kt`): the start and the finish signed with this phone's Keystore key over core's bytes, a
+verifier committed to at the start and shown at the finish, the node's proof of its id checked both times. Right after
+the start, before anything opens, the page it names is checked where the address asked would put it (Google's and
+GitHub's on their own host, returning to the address asked; Cloudflare's at the address asked; a debug build also takes
+the dev node's stand-in on loopback), so a relay passing your node's answers on is refused before you sign in anywhere.
+The page opens in the phone's default browser (never an app that claims the provider's links), and the node's
+confirmation page hands its answer back to the app (`invincible://sso-callback?tx=…&ticket=…&origin=…`), taken only for
+the sign-in under way and only where the node's own address in it is the address asked (core's `sameOrigin`); a refusal
+names the address asked, never the one an answer named. Where a browser can't hand an answer back, "Sign in with a code
+instead" starts it again with a completion code to paste (`ic2.<tx>.<ticket>.<address>`), taken only where its address
+is the one asked; an older node's two-part code is refused saying to update the node. Signed in, the phone has the
+everyday scopes at once; where fleet:admin, vault:write and brain:write wait, it shows the code another device of yours
+approves them by in Needs you, the pairing already kept, and opens on Continue. Nothing of a sign-in is written down: an
+app closed in the middle starts again. `ConnectTest` holds the links, codes and signing bytes to the vectors' `connect`;
+`SignInTest` and `JoinModelTest` hold each rule.
+
 ## Running it against a throwaway node
 
 The Apple app's dev node serves this app too (a temp home, stand-in models, loopback only; with `--desktop-frames
@@ -98,6 +124,11 @@ adb reverse tcp:<port> tcp:<port>                                 # the port in 
 ```
 
 Paste the link into the app, press Ask to join, compare the codes, then approve: `echo <code> > /tmp/invincible-dev/approve`.
+Or sign in: Easy Connect is on there with GitHub through a stand-in of GitHub's own on loopback, so `adb reverse` its
+port too (the dev node prints it) and type the front's address (`http://127.0.0.1:<port>`) into Join: Continue with
+GitHub signs in at once in Chrome, the node's confirmation page follows, and Connect brings the answer back to the app
+(a debug build alone takes the stand-in). Another port reversed to the same front (`adb reverse tcp:<other> tcp:<port>`)
+stands in for a relay: a sign-in started there is refused before Chrome opens.
 Plain HTTP is allowed only to this phone itself (`src/main/res/xml/network_security.xml`), and in a debug build to an
 emulator's host, 10.0.2.2 (`src/debug/res/xml/network_security.xml`): off an emulator that is an ordinary LAN address, so
 the release and benchmark builds refuse it. A real node is reached over HTTPS, its `tailscale serve` address. A freshly made emulator can boot with its clock behind the Mac's, and the node
