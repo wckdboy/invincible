@@ -864,7 +864,7 @@ export class ConnectorService {
       // A package's server is reached over its sandbox's stdio (started on demand, held to the pin of the tool called).
       const transport = request.kind === "mcp" && manifest.package ? await this.packageTransport(manifest, request.remote) : undefined;
       if (request.kind === "mcp") {
-        const said = await callMcpTool({ ...ctx, ...(transport ? { transport } : {}), ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request);
+        const said = await callMcpTool({ ...ctx, ...(transport ? { transport, clean: true } : {}), ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request);
         // (A package's text answer that is JSON nested past the bound, whole or over its parts, is withheld: whatever shows it would indent it.)
         return answered(manifest.package && deepJson(said.body) ? { ...said, ok: false, body: `(its answer is JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels: withheld)` } : said, request.target);
       }

@@ -1,6 +1,7 @@
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isJSONRPCErrorResponse, isJSONRPCNotification, isJSONRPCRequest, isJSONRPCResultResponse, type JSONRPCMessage, JSONRPCMessageSchema, LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
-import { nestsWithin, OUTSIDE_JSON_DEPTH, redact } from "@invincible/core";
+import { nestsWithin, OUTSIDE_JSON_DEPTH } from "@invincible/core";
+import { ANSWER_TEXT, CALL_TEXT, ERROR_TEXT, redactValue, TooLong, turn } from "./bounded-redact.ts";
 import { MAX_RESPONSE_BYTES } from "./connectors.ts";
 
 /*
@@ -8,9 +9,13 @@ import { MAX_RESPONSE_BYTES } from "./connectors.ts";
  * JSON-RPC message a line each way. The node is its one client:
  *
  * - What it writes is read a line at a time, each line at most MAX_RESPONSE_BYTES (as an HTTP server's whole answer is):
- *   a longer one, or one that isn't JSON-RPC, breaks the channel and the server is ended. Every string in each message
- *   is redacted (its own secrets' values among what is redacted) before anything else reads it: a tool's list, a tool's
- *   answer and an error alike.
+ *   a longer one, or one that isn't JSON-RPC, breaks the channel and the server is ended. Every line counts, a blank one
+ *   too, against how much it may write that answers nothing; and however much there is to read, the event loop has its
+ *   turn, so this node's other work and its own times go on (the re-review of 30 November 2026, N1).
+ * - Every string in each answer is redacted (its own secrets' values among what is redacted) before anything else reads it:
+ *   a tool's list, a tool's answer and an error alike. No more of one answer is checked than CALL_TEXT for a call, which is
+ *   cut there, and ANSWER_TEXT for anything else, which is refused past it; nor of all the answers of one job (a list's
+ *   pages) than JOB_TEXT (N3).
  * - It is initialized once, by this, declaring no capability of the client's (no sampling, no roots, no elicitation): so
  *   it can only answer. A request of its own is answered here: a ping, and anything else refused.
  * - Each job (mcp-connectors.ts withMcp: list the tools, describe one, call one) is a Transport of its own over it: its
@@ -45,20 +50,15 @@ export function deepJson(text: string): boolean {
   return /^[[{]/.test(body) && /[\]}]$/.test(body) && !nestsWithin(body, OUTSIDE_JSON_DEPTH);
 }
 
-/** Every string in a message, its keys' too, with `known` and anything secret-shaped replaced (core's redact). */
-function redacted(value: unknown, known: readonly string[]): unknown {
-  if (typeof value === "string") return redact(value, known as string[]);
-  if (Array.isArray(value)) return value.map((item) => redacted(item, known));
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [redact(key, known as string[]), redacted(item, known)]));
-  return value;
-}
+/** As much text as is checked of all one job's answers (a list is many: its pages). */
+export const JOB_TEXT = 1024 * 1024;
 
-type Job = { onmessage?: (message: JSONRPCMessage) => void; seen?: (result: unknown) => void; pending: Map<string, string | number> };
+type Job = { onmessage?: (message: JSONRPCMessage) => void; seen?: (result: unknown) => void; pending: Map<string, string | number>; checked: number };
 
 export class StdioMcpServer {
   private readonly jobs = new Set<Job>();
   /** The channel's own id of each request in flight, to the job and the id it asked with. */
-  private readonly routes = new Map<string, { job: Job; id: string | number }>();
+  private readonly routes = new Map<string, { job: Job; id: string | number; method: string }>();
   private readonly waiting = new Map<string, (message: JSONRPCMessage) => void>();
   private next = 0;
   private initialized: Record<string, unknown> | null = null;
@@ -115,6 +115,8 @@ export class StdioMcpServer {
     let size = 0;
     try {
       for (;;) {
+        // (What is there to be read already is read without a turn of the event loop: it is given one here.)
+        await turn();
         const { value, done } = await reader.read();
         if (done) break;
         let at = 0;
@@ -125,11 +127,12 @@ export class StdioMcpServer {
           if (size > MAX_RESPONSE_BYTES) throw new StdioBroken(`it wrote a message over ${MAX_RESPONSE_BYTES / 1024} KB`);
           line += decoder.decode(piece, { stream: end >= 0 ? false : true });
           if (end < 0) break;
-          this.take(line);
+          await this.take(line);
           line = "";
           size = 0;
           at = end + 1;
           if (this.broken) return;
+          await turn();
         }
       }
       this.end(new StdioBroken("it closed its output"));
@@ -140,9 +143,15 @@ export class StdioMcpServer {
     }
   }
 
-  /** One line it wrote: a JSON-RPC message, or the channel is broken. Blank lines are nothing. */
-  private take(text: string): void {
-    if (!text.trim()) return;
+  /** One line it wrote: a JSON-RPC message, or the channel is broken. A blank one is nothing, and counts as any does. */
+  private async take(text: string): Promise<void> {
+    // (Counted as one that answers nothing until it is known to answer something.)
+    const over = ++this.unasked > UNASKED_MAX || (this.unaskedBytes += text.length + 1) > UNASKED_BYTES;
+    const asked = () => this.end(new StdioBroken(this.unasked > UNASKED_MAX ? `it wrote over ${UNASKED_MAX} messages nobody asked for` : `it wrote over ${UNASKED_BYTES / 1024 / 1024} MB nobody asked for`));
+    if (!text.trim()) {
+      if (over) asked();
+      return;
+    }
     // Counted over the text, before JSON.parse makes anything of it: nothing below ever meets a deeper value.
     if (!nestsWithin(text, OUTSIDE_JSON_DEPTH)) {
       this.end(new StdioBroken(`it wrote JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels`));
@@ -158,12 +167,9 @@ export class StdioMcpServer {
     const said = parsed as JSONRPCMessage;
     const answers = (isJSONRPCResultResponse(said) || isJSONRPCErrorResponse(said)) && (this.routes.has(String(said.id)) || this.waiting.has(String(said.id)));
     if (answers) this.unasked = this.unaskedBytes = 0;
-    else if (++this.unasked > UNASKED_MAX || (this.unaskedBytes += text.length) > UNASKED_BYTES) {
-      this.end(new StdioBroken(this.unasked > UNASKED_MAX ? `it wrote over ${UNASKED_MAX} messages nobody asked for` : `it wrote over ${UNASKED_BYTES / 1024 / 1024} MB nobody asked for`));
-      return;
-    }
+    else if (over) return asked();
     // (What answers nothing is never read past its method and id: only an answer is redacted, and goes on.)
-    const message = answers ? (redacted(said, this.known) as JSONRPCMessage) : said;
+    const message = answers ? await this.checked(said) : said;
     if (isJSONRPCRequest(message)) {
       // Its own requests: a ping is answered; nothing else is (it was offered no capability that would ask one).
       const answer: JSONRPCMessage = message.method === "ping" ? { jsonrpc: "2.0", id: message.id, result: {} } : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "this client offers nothing to ask" } };
@@ -186,13 +192,30 @@ export class StdioMcpServer {
         own(message);
         return;
       }
-      const route = this.routes.get(key);
+      const route = this.routes.get(key); // (asked again: its job may have gone while it was checked)
       if (!route) return; // an answer to nothing in flight (cancelled, or made up) is dropped
       this.routes.delete(key);
       route.job.pending.delete(key);
       if (this.routes.size === 0) this.quietSince = this.now();
       if (isJSONRPCResultResponse(message)) route.job.seen?.(message.result);
       route.job.onmessage?.({ ...message, id: route.id } as JSONRPCMessage);
+    }
+  }
+
+  /** An answer, every string of it redacted, as much as is checked of one; past it, a call's is cut and any other is an error. */
+  private async checked(said: JSONRPCMessage): Promise<JSONRPCMessage> {
+    const id = (said as { id: string | number }).id;
+    const route = this.routes.get(String(id));
+    const call = route?.method === "tools/call";
+    const error = isJSONRPCErrorResponse(said);
+    const left = error ? ERROR_TEXT : call || !route ? CALL_TEXT : Math.min(ANSWER_TEXT, JOB_TEXT - route.job.checked);
+    try {
+      const { id: _, jsonrpc: __, ...rest } = said as { id: unknown; jsonrpc: unknown } & Record<string, unknown>;
+      const { value, checked } = await redactValue(rest, this.known, { most: Math.max(left, 0), cut: error || call || !route });
+      if (route && !call) route.job.checked += checked;
+      return { jsonrpc: "2.0", id, ...value } as JSONRPCMessage;
+    } catch (error) {
+      return { jsonrpc: "2.0", id, error: { code: -32001, message: error instanceof TooLong ? error.message : "it couldn't be checked for keys" } } as JSONRPCMessage;
     }
   }
 
@@ -244,7 +267,7 @@ export class StdioMcpServer {
    */
   transport(seen?: (result: unknown) => void): Transport {
     if (!this.initialized) throw new StdioBroken("it isn't open yet");
-    const job: Job = { pending: new Map(), ...(seen ? { seen } : {}) };
+    const job: Job = { pending: new Map(), checked: 0, ...(seen ? { seen } : {}) };
     const server = this;
     const transport: Transport = {
       async start() {
@@ -259,7 +282,7 @@ export class StdioMcpServer {
             return;
           }
           const key = `j${server.next++}`;
-          server.routes.set(key, { job, id: message.id });
+          server.routes.set(key, { job, id: message.id, method: message.method });
           job.pending.set(key, message.id);
           server.quietSince = null;
           try {
@@ -294,6 +317,11 @@ export class StdioMcpServer {
     };
     Object.defineProperty(job, "onmessage", { get: () => transport.onmessage });
     return transport;
+  }
+
+  /** Ends it, and its server, with why: what is in flight fails with that. */
+  fail(why: string): void {
+    this.end(new StdioBroken(why));
   }
 
   /** Ends it, and its server. */

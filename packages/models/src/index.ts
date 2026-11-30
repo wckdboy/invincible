@@ -13,6 +13,7 @@ export * from "./windows.ts";
 export { Pacer } from "./bursts.ts";
 export * from "./responses.ts";
 export * from "./mcp-connectors.ts";
+export { redactShort } from "./bounded-redact.ts";
 export * from "./mcp-stdio.ts";
 export * from "./mcp-registry.ts";
 export * from "./oauth.ts";
