@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { brotliCompressSync, createBrotliCompress, gzipSync } from "node:zlib";
+import { brotliCompressSync, constants, createBrotliCompress, gzipSync } from "node:zlib";
 import { b64u, newNodeIdentity, utf8 } from "@invincible/core";
 import { A2A_LIMITS, cardSigningPayload, type OutsideTaskView } from "@invincible/core/a2a";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
@@ -163,7 +163,7 @@ describe("N2: an answer in a coding", () => {
 
   test("takes none of the node's memory: 300 MB of it, in a few hundred bytes, isn't opened", async () => {
     // (Made a little at a time, so the test itself holds none of it.)
-    const br = createBrotliCompress();
+    const br = createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 2 } });
     const out: Buffer[] = [];
     br.pipe(new PassThrough()).on("data", (c: Buffer) => out.push(c));
     const chunk = Buffer.alloc(1 << 20, 0x20);
