@@ -68,6 +68,22 @@ struct ChatRequest: Encodable, Sendable {
     private(set) var held: String?
     /// Messages sent to steer it that haven't reached it yet (it's mid-tool, or mid-thought).
     private(set) var steering: [String] = []
+    /// Every task this chat gave and when, as the node last said (with the chat, then as what is under way is read): each
+    /// is drawn in one card under the answer that gave it (TasksGiven).
+    private(set) var given: [GivenTask] = []
+
+    /// Each answer's tasks, by its turn's id: the card under it.
+    var givenByTurn: [Int: [String]] {
+        guard !given.isEmpty else { return [:] }
+        let turns = thread.turns.compactMap { turn in turn.startedAt.map { TasksGiven.Turn(id: turn.id, assistant: turn.role == .assistant, startedAt: $0, endedAt: turn.endedAt) } }
+        return Dictionary(TasksGiven.toTurns(turns, given: given).map { ($0.turn, $0.tasks) }) { first, _ in first }
+    }
+
+    /// What the under-way answer said this chat gave, for the chat it asked about (a node before it says nothing).
+    func took(given list: [GivenTask]?, for id: String) {
+        guard let list, conversation == id, list != given else { return }
+        given = list
+    }
     /// What became of something sent while it worked, said once above the message box: a message that didn't reach it,
     /// or why one wasn't taken.
     var notice: (title: String, detail: String)?
@@ -116,7 +132,7 @@ struct ChatRequest: Encodable, Sendable {
             let detail = try await client.post("/api/conversations/get", Get(id: id), as: Got.self).conversation
             (conversation, title, role, problem, turn) = (detail.id, detail.title, detail.role, nil, nil)
             thread = ChatThread(kept: detail.messages, role: detail.role)
-            (queue, held, steering) = (detail.queue ?? [], detail.held, [])
+            (queue, held, steering, given) = (detail.queue ?? [], detail.held, [], detail.given ?? [])
             unread = detail.unread == true
             markRead(with: client)
             // (A turn this device may not watch is refused if asked for: the chat shows as the node keeps it.)
@@ -185,7 +201,7 @@ struct ChatRequest: Encodable, Sendable {
         guard live == nil else { return }
         thread = ChatThread()
         (conversation, title, problem, role) = (nil, nil, nil, "planner")
-        (queue, held, steering, notice) = ([], nil, [], nil)
+        (queue, held, steering, notice, given) = ([], nil, [], nil, [])
         opened = true
         chosen += 1
         loading = false
@@ -266,6 +282,7 @@ struct ChatRequest: Encodable, Sendable {
         struct Got: Decodable { let conversation: ConversationDetail }
         guard let detail = try? await client.post("/api/conversations/get", Get(id: conversation), as: Got.self).conversation, self.conversation == conversation else { return }
         (queue, held) = (detail.queue ?? [], detail.held)
+        took(given: detail.given, for: conversation)
         if live == nil, let running = detail.turn, running.watchable != false { attach(running.id, with: client) }
     }
 
@@ -416,6 +433,7 @@ struct ChatRequest: Encodable, Sendable {
         title = detail.title
         unread = detail.unread == true
         (queue, held) = (detail.queue ?? [], detail.held)
+        took(given: detail.given, for: conversation)
         markRead(with: client)
         // Shown again only where the node holds what isn't on screen (a send it never took stays, with why); its turn in it,
         // attached to when this device may watch it (one it may not is refused, so it isn't asked for again and again).

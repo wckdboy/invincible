@@ -54,6 +54,8 @@ struct StoredMessage: Decodable, Sendable, Equatable {
     let error: String?
     /// When it was said (ms; an older node says nothing).
     var createdAt: Double? = nil
+    /// When an answer ended (ms; absent while it answers, and from an older node).
+    var endedAt: Double? = nil
 }
 
 /**
@@ -93,6 +95,10 @@ struct ChatThread: Equatable, Sendable {
         /// When it was said (ms): a kept message's, or the moment you sent yours here (nil: not known, or an answer, which
         /// is said under the message it answers).
         var at: Double? = nil
+        /// Its own time, from its start to its end (nil: still answering, or not known): where the card of the tasks an
+        /// answer gave goes (TasksGiven.toTurns), as the web's turns hold it.
+        var startedAt: Double? = nil
+        var endedAt: Double? = nil
     }
 
     private(set) var turns: [Turn] = []
@@ -117,7 +123,7 @@ struct ChatThread: Equatable, Sendable {
     /// Turns kept from what was on screen (a send the node never took), after the kept chat: as they were, with ids of this thread.
     mutating func keep(_ kept: [Turn]) {
         for turn in kept {
-            turns.append(Turn(id: take(), sid: turn.sid, role: turn.role, content: turn.content, answeredAs: turn.answeredAs, model: turn.model, steps: turn.steps, status: turn.status, error: turn.error, attachments: turn.attachments, look: turn.look, at: turn.at))
+            turns.append(Turn(id: take(), sid: turn.sid, role: turn.role, content: turn.content, answeredAs: turn.answeredAs, model: turn.model, steps: turn.steps, status: turn.status, error: turn.error, attachments: turn.attachments, look: turn.look, at: turn.at, startedAt: turn.startedAt, endedAt: turn.endedAt))
         }
     }
 
@@ -131,7 +137,8 @@ struct ChatThread: Equatable, Sendable {
 
     /// You send a message: it, and the answer to come (what the stream then writes), join the thread.
     mutating func begin(question: String, role: String, attachments: [AttachmentRef] = []) {
-        turns.append(Turn(id: take(), role: .user, content: question, steps: [], status: .done, attachments: attachments.isEmpty ? nil : attachments, at: Date.now.timeIntervalSince1970 * 1000))
+        let now = Date.now.timeIntervalSince1970 * 1000
+        turns.append(Turn(id: take(), role: .user, content: question, steps: [], status: .done, attachments: attachments.isEmpty ? nil : attachments, at: now, startedAt: now))
         base = turns.count
         let answer = blank(answeredAs: role, model: nil)
         step(answer, Step(text: "Asked as \(role)", state: .done))
@@ -186,9 +193,11 @@ struct ChatThread: Equatable, Sendable {
                 turns.remove(at: at)
             } else {
                 turns[at].status = .steered
+                turns[at].endedAt = turns[at].endedAt ?? Date.now.timeIntervalSince1970 * 1000
                 step(target, Step(text: "Your message reached it here", state: .done))
             }
-            turns.append(Turn(id: take(), role: .user, content: text, steps: [], status: .done, at: Date.now.timeIntervalSince1970 * 1000))
+            let now = Date.now.timeIntervalSince1970 * 1000
+            turns.append(Turn(id: take(), role: .user, content: text, steps: [], status: .done, at: now, startedAt: now))
             let next = blank(answeredAs: answer.answeredAs ?? "planner", model: answer.model)
             step(next, Step(text: answer.model.flatMap { $0.isEmpty ? nil : "Thinking with \($0)" } ?? "Thinking", state: .active))
         case .done(let ref):
@@ -197,6 +206,7 @@ struct ChatThread: Equatable, Sendable {
             turns[at].error = message
         case .stopped(let reason):
             turns[at].status = .stopped
+            turns[at].endedAt = turns[at].endedAt ?? Date.now.timeIntervalSince1970 * 1000
             step(target, Step(text: Self.stopped[reason] ?? "Stopped", state: .warn))
         case .turn, .conversation, .undelivered, .aside, .other:
             return false
@@ -208,6 +218,7 @@ struct ChatThread: Equatable, Sendable {
     mutating func end() {
         defer { (target, base) = (nil, nil) }
         guard let target, let at = index(of: target), turns[at].status == .streaming else { return }
+        turns[at].endedAt = turns[at].endedAt ?? Date.now.timeIntervalSince1970 * 1000
         if let error = turns[at].error, !error.isEmpty {
             turns[at].status = .error
             step(target, Step(text: "Couldn't answer", detail: error, state: .error))
@@ -222,6 +233,7 @@ struct ChatThread: Equatable, Sendable {
         defer { (target, base) = (nil, nil) }
         guard let target, let at = index(of: target) else { return }
         turns[at].status = .error
+        turns[at].endedAt = turns[at].endedAt ?? Date.now.timeIntervalSince1970 * 1000
         turns[at].error = message
         step(target, Step(text: "Couldn't answer", detail: message, state: .error))
     }
@@ -242,7 +254,9 @@ struct ChatThread: Equatable, Sendable {
             error: message.error.flatMap { $0.isEmpty ? nil : $0 },
             attachments: message.attachments.flatMap { $0.isEmpty ? nil : $0 },
             look: message.look,
-            at: message.createdAt
+            at: message.createdAt,
+            startedAt: message.createdAt,
+            endedAt: message.endedAt
         )
     }
 
@@ -306,7 +320,7 @@ struct ChatThread: Equatable, Sendable {
     /// A new, empty answer, which the stream then writes.
     private mutating func blank(answeredAs: String, model: String?) -> Int {
         let id = take()
-        turns.append(Turn(id: id, role: .assistant, content: "", answeredAs: answeredAs, model: model, steps: [], status: .streaming))
+        turns.append(Turn(id: id, role: .assistant, content: "", answeredAs: answeredAs, model: model, steps: [], status: .streaming, startedAt: Date.now.timeIntervalSince1970 * 1000))
         target = id
         return id
     }

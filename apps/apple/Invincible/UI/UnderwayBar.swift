@@ -85,6 +85,8 @@ struct UnderwayBar: View {
         let ask = {
             struct Asked: Encodable { let id: String }
             if let view = try? await session.client.post("/api/conversations/underway", Asked(id: conversation), as: UnderwayView.self) {
+                // What it gave, kept current while the chat is open: the card under the answer that gave it.
+                chat.took(given: view.given, for: conversation)
                 if view != shown { withAnimation(.snappy) { shown = view } }
             }
         }

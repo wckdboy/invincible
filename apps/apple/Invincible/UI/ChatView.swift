@@ -52,6 +52,8 @@ struct ChatView: View {
         #endif
         // When it went on, small and centred over the turn it went on with (Grok Bot's): its first, a new day, a pause.
         let marks = Chats.timeMarks(chat.thread.turns)
+        // The tasks each answer gave, in one card under it (TasksGiven), from the chat's first frame.
+        let given = chat.givenByTurn
         ScrollView {
             // A plain stack: an answer's rows are tall and hold sideways-scrolling code and tables, and a lazy stack
             // pinned to the bottom kept placing them again and never settled (seen in the iOS 26.1 simulator).
@@ -89,6 +91,7 @@ struct ChatView: View {
                         .environment(\.answerLive, turn.status == .streaming)
                         // Choices it offered are yours to tap on its latest finished answer only.
                         .environment(\.choose, turn.id == latestAnswer && turn.status == .done && !chat.answering ? { text in chat.reply(text, with: session.client) } : nil)
+                    if let ids = given[turn.id] { GivenCard(session: session, ids: ids) }
                 }
                 #if os(iOS)
                 // What needs you here, its first decision answered in place, as a message of its own.

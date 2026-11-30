@@ -41,6 +41,33 @@ struct ThreadTests {
         thread.fail("gone")
         #expect(thread == before)
     }
+
+    /// Each turn keeps its own time, as the web's turns do, for the card of the tasks an answer gave to be placed under
+    /// it (TasksGiven.toTurns): a kept message's from when it was said to when it ended; yours from when you sent it; an
+    /// answer from when it began here to when it ended, none while it writes. The chat's time marks keep theirs (`at`).
+    @Test func eachTurnKeepsItsOwnStartAndEnd() throws {
+        let kept = try JSONDecoder().decode([StoredMessage].self, from: Data(#"""
+        [{"id": 1, "role": "user", "content": "Have the agents restore it.", "attachments": null, "look": null, "model": null, "steps": [], "status": "done", "error": null, "createdAt": 1764000000000},
+         {"id": 2, "role": "assistant", "content": "Two of the agents have it.", "attachments": null, "look": null, "model": "stand-in/planner", "steps": [], "status": "done", "error": null, "createdAt": 1764000001000, "endedAt": 1764000060000}]
+        """#.utf8))
+        var thread = ChatThread(kept: kept, role: "planner")
+        #expect(thread.turns.map(\.startedAt) == [1_764_000_000_000, 1_764_000_001_000])
+        #expect(thread.turns.map(\.endedAt) == [nil, 1_764_000_060_000])
+        #expect(thread.turns.map(\.at) == [1_764_000_000_000, 1_764_000_001_000])
+        let before = Date.now.timeIntervalSince1970 * 1000
+        thread.begin(question: "And check the missing-file case.", role: "planner")
+        let answer = try #require(thread.turns.last)
+        #expect(answer.role == .assistant && answer.endedAt == nil)
+        #expect((answer.startedAt ?? 0) >= before && (thread.turns[2].startedAt ?? 0) >= before)
+        thread.apply(.text("On it."))
+        thread.end()
+        let ended = try #require(thread.turns.last?.endedAt)
+        #expect(ended >= (answer.startedAt ?? .infinity))
+        // Placed by them: a task given while the answer wrote goes under it.
+        let turns = thread.turns.compactMap { turn in turn.startedAt.map { TasksGiven.Turn(id: turn.id, assistant: turn.role == .assistant, startedAt: $0, endedAt: turn.endedAt) } }
+        let placed = TasksGiven.toTurns(turns, given: [GivenTask(task: "a", at: 1_764_000_030_000), GivenTask(task: "b", at: ended - 1)])
+        #expect(placed.map(\.turn) == [thread.turns[1].id, answer.id] && placed.map(\.tasks) == [["a"], ["b"]])
+    }
 }
 
 /// A tool's step as the work log shows it: its command and what came back, from the step's detail (lib/turns.ts' form).

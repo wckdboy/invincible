@@ -41,6 +41,9 @@ struct ConversationDetail: Decodable, Sendable {
     /// What you queued behind it, kept on the node, and why that is held when it is (absent from an older node's).
     var queue: [QueuedMessage]? = nil
     var held: String? = nil
+    /// Every task it gave and when (the latest fifty; absent from an older node's): the card under the answer that gave
+    /// them, drawn with the chat's first frame.
+    var given: [GivenTask]? = nil
 }
 
 /// A message of yours queued behind a kept chat (core's QueuedMessage): sent as its next turn when the one before it ends
