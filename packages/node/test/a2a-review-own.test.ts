@@ -57,6 +57,33 @@ async function added(outside: OutsideAgents, url: string) {
   outside.set({ id: "trip-planner", allow: true });
 }
 
+describe("C: the day's bound", () => {
+  test("counts what was sent, whatever is forgotten or removed after", async () => {
+    const url = hostile(() => new Response("no", { status: 503 }));
+    const { outside } = node();
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick({ force: true });
+    outside.forget({ task: given.id }, "owner");
+    expect(outside.agent("trip-planner").sentToday).toBe(1);
+    outside.remove("trip-planner");
+    await added(outside, url);
+    expect(outside.agent("trip-planner").sentToday).toBe(1);
+  });
+
+  test("holds at fifty a day, each forgotten as it ended", async () => {
+    const url = hostile(() => new Response("no", { status: 503 }));
+    const { outside } = node();
+    await added(outside, url);
+    for (let i = 0; i < 50; i++) {
+      const given = outside.give({ agent: "trip-planner", goal: `go ${i}` }, "owner");
+      await outside.tick({ force: true });
+      outside.forget({ task: given.id }, "owner");
+    }
+    expect(() => outside.give({ agent: "trip-planner", goal: "one more" }, "owner")).toThrow(/the most a day/);
+  }, 30_000);
+});
+
 describe("E: what an agent's words do in a refusal", () => {
   test("is nothing: no control character of theirs reaches an error, whatever it is printed on", async () => {
     const url = hostile(() => new Response("no"), { securitySchemes: { "\u001b[2J‮owned\nin you go": { apiKeySecurityScheme: { location: "nowhere", name: "x" } } } });

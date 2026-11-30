@@ -190,6 +190,9 @@ export class OutsideAgents {
         sent TEXT NOT NULL DEFAULT '[]', sent_digest TEXT, got_digest TEXT, digest_note TEXT, card_digest TEXT NOT NULL, cost_usd REAL, proof TEXT, error TEXT,
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, sent_at INTEGER, ended_at INTEGER,
         next_look INTEGER, looks INTEGER NOT NULL DEFAULT 0);
+      -- (Each task sent, and when: the day's bounds count these, whatever becomes of the task's own row.)
+      CREATE TABLE IF NOT EXISTS sends (agent TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS sends_by_at ON sends (at);
       CREATE INDEX IF NOT EXISTS tasks_by_state ON tasks (state, next_look);
       CREATE INDEX IF NOT EXISTS tasks_by_agent ON tasks (agent, created_at);`);
     this.now = deps.now ?? Date.now;
@@ -252,7 +255,7 @@ export class OutsideAgents {
     const card = JSON.parse(row.card) as A2AAgentCard;
     const since = this.now() - DAY_MS;
     const inHand = this.db.query<{ n: number }, [string]>(`SELECT COUNT(*) AS n FROM tasks WHERE agent = ? AND state NOT IN ('declined','completed','failed','canceled','rejected','unreachable')`).get(row.id)!.n;
-    const sentToday = this.db.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM tasks WHERE agent = ? AND sent_at >= ?").get(row.id, since)!.n;
+    const sentToday = this.db.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM sends WHERE agent = ? AND at >= ?").get(row.id, since)!.n;
     return {
       id: row.id,
       name: line(card.name, 120),
@@ -450,9 +453,10 @@ export class OutsideAgents {
   /** Fifty sent to one agent in 24 hours, two hundred to all of them: what bounds its cost when it bills a key of yours. */
   private withinDay(agent: string, name: string): void {
     const since = this.now() - DAY_MS;
-    const one = this.db.query<{ n: number }, [string, number, number]>("SELECT COUNT(*) AS n FROM tasks WHERE agent = ? AND (sent_at >= ? OR (state = 'asks' AND created_at >= ?))").get(agent, since, since)!.n;
+    // (What was sent, kept apart from the tasks, so forgetting one gives no place back; and what waits to be.)
+    const one = this.db.query<{ n: number }, [string, number, string]>("SELECT (SELECT COUNT(*) FROM sends WHERE agent = ? AND at >= ?) + (SELECT COUNT(*) FROM tasks WHERE agent = ? AND sent_at IS NULL AND state IN ('asks','sending')) AS n").get(agent, since, agent)!.n;
     if (one >= A2A_LIMITS.perAgentDaily) throw new OutsideError(429, `${name} was sent ${A2A_LIMITS.perAgentDaily} tasks in the last 24 hours, the most a day`);
-    const all = this.db.query<{ n: number }, [number, number]>("SELECT COUNT(*) AS n FROM tasks WHERE sent_at >= ? OR (state = 'asks' AND created_at >= ?)").get(since, since)!.n;
+    const all = this.db.query<{ n: number }, [number]>("SELECT (SELECT COUNT(*) FROM sends WHERE at >= ?) + (SELECT COUNT(*) FROM tasks WHERE sent_at IS NULL AND state IN ('asks','sending')) AS n").get(since)!.n;
     if (all >= A2A_LIMITS.perNodeDaily) throw new OutsideError(429, `outside agents were sent ${A2A_LIMITS.perNodeDaily} tasks in the last 24 hours, the most a day`);
   }
 
@@ -605,6 +609,10 @@ export class OutsideAgents {
     }
     // What goes, and when, is kept before it goes: a call that fails after the agent read it still counts in the day's
     // bounds, and the receipt says what went.
+    if (first) {
+      this.db.query("DELETE FROM sends WHERE at < ?").run(this.now() - 2 * DAY_MS);
+      this.db.query("INSERT INTO sends (agent, at) VALUES (?, ?)").run(agent.id, this.now());
+    }
     this.update(row.id, { sent: JSON.stringify(sent), sent_digest: digestOrNull(sent), sent_at: row.sent_at ?? this.now() });
     try {
       const client = this.client(agent);
