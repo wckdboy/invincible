@@ -38,14 +38,17 @@ describe("what your agent is called", () => {
       // (A name on its own, "Your agent", as a label or a title has it; a sentence that begins with it goes on.)
       for (const line of text.split("\n")) if (/(["'`])Your agent( said)?(\1|: \$)/.test(line) && !/^\s*(\*|\/\/|\/\*)/.test(line)) written.push(`${file}: ${line.trim().slice(0, 60)}`);
     }
-    expect(written).toEqual([
+    // (In the disk's own order, which differs between a Mac and Linux: compared as a set.)
+    expect(written.sort()).toEqual([
       // (What a memory's badge says of who wrote it: any agent of yours, not this one's name.)
       'views/memory.ts: agent: ["Your agent", "agent", "mark"],',
       // (A running sentence, "Your agent proposes …", the vectors' own.)
       'lib/roster.ts: const named = (snapshot: TeamSnapshot, id: string): string =',
+      // (A running sentence, "Your agent gave Hermes, an outside agent, a task.")
+      'lib/outside.ts: if (task.state === "asks") return { title: `Send to ${task.a',
       // (An agent you are making, which has no name yet.)
       'ui/avatar.ts: replace(preview, workerAvatar({ id, name: options.name() || ',
-    ]);
+    ].sort());
     for (const view of ["sidebar.ts", "desk-nav.ts", "chat.ts", "roster.ts"]) expect((await Bun.file(join(src, "views", view)).text()).includes("primaryName()")).toBe(true);
   });
 });
