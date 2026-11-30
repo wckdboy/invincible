@@ -12,7 +12,9 @@ look/UX. like a chat app, with the primary at the top, the other agents, and a s
 its state, its name, one line of what it is doing or last did, when, and how much waits on you there (an ink count).
 Its bar: Settings (the gear), the app's name, and + for a new chat or a new agent; pulled down, a search that finds them
 and your chats by their words. A tap pushes that one's chat over the list, and the screen's left edge goes back: your
-agent's (its bar its face and name, its menu a new chat, your past chats and its computer), an agent's (its tasks
+agent's (its bar its face and name, its menu a new chat, your past chats and its computer; under an answer that gave
+the agents work, one compact card of it, `UI/GivenCard.swift`: a row for each task with its agent's face, what it did in a
+line and how long it took, and its run's timeline folded under it), an agent's (its tasks
 compact: their title and state, one muted line of who and how you stepped in, one line of the latest step, and their
 answers, Approve, Ship it, Give again, each a tap), a room's. What waits on you sits at the foot of the chat it waits in
 (`UI/NeedsCard.swift`), its first decision answered in place and "N more" a tap from Needs you: an agent's approvals in
@@ -23,15 +25,19 @@ words. Settings (`UI/SettingsList.swift`) is one list of eight pages: Connectors
 plans and seats, and the usage meter; read-only for now), Permissions (what always asks you, your rules on the commands
 the work runs, the hand-offs one node may make without asking; read-only for now), Notifications, Appearance (System,
 Light or Dark, and your agent's mark), This device (and forgetting it) and About. A task opens as a thread of its own
-(`UI/TaskView.swift`: a slim bar with its title, where it is and who has it; the brief, the work folded, the proof as one
-line with its verdict that opens to what it rests on, its answers under it; its details in a sheet). A notification, or an
+(`UI/TaskView.swift`: a slim bar with its title, where it is and who has it; the brief, the work folded, what its agent
+said ending on a headline (its first sentence, a line of detail, the rest under More; `Core/ResultWords.swift`), then the
+proof as one line with its verdict, its answers under it, which opens its summary (`UI/ProofSummaryView.swift`, the
+vectors' `proofSummaries`: its verdict, what it rests on, a segment for each check, each check's result word, its files
+and Inspect diff, its cost and its one next step in the ink) in a sheet on an iPhone and in its details beside it on an
+iPad; once shipped, its receipt under it (`UI/ReceiptCard.swift`); its details in a sheet). A notification, or an
 `invincible://` link (`task/<id>`, `agent/<handle>`, `approval/<id>`, `chat/<id>`), opens its place over the chat; one
 about what the screen shows is told only in the list, and a task's Ship it asks Face ID first. Every screen is held to
 the bar Home was held to (I10): its title in SF Pro Display bold on one type scale (`UI/Page.swift`, `Typeset`), sections
 named in small capitals over rows split by hairlines (no cards but a proof's), a state as a still dot with its word,
 the verdict said once (the agent's bare "Verified." is never shown beside its proof), and Dynamic Type to the largest
 accessibility size without clipping. Needs you is the work's decisions in full, with what was noticed below them,
-counted nowhere. While the primary answers, its chat's message box stays open: Steer and Queue beside Stop under its
+counted nowhere, and the approvals sent or failed lately, each its receipt. While the primary answers, its chat's message box stays open: Steer and Queue beside Stop under its
 words (Return does the one a Mac's Settings → Chat chose), what you queued above the box with Send now,
 Edit and Remove, a held queue saying why with Resume, and a side question asked apart from its menu or with `/btw …`
 (`UI/ChatQueue.swift`, the web's words through the vectors' `composer`). While an agent's task runs, its thread's box
@@ -79,7 +85,8 @@ ink, or in pearl glass where the device is set so (More, Appearance: `UI/GlassVi
 any page (on a light one the pearl inked, at core's light stops), never an agent's glass and never moving. Each agent is its glass (27 November 2026): one of 22 shapes in one of eight
 colour ramps, as its node gave it, or, from a node before the glass, its mark's colour or the one chosen for its orb,
 snapped to the eight, with its handle's shape (`Core/Glass.swift`, its numbers in `Core/GlassData.swift`, drawn by
-`UI/GlassView.swift`: each shape, ramp, size and page drawn once and kept); held to core's `glass.ts` by the vectors'
+`UI/GlassView.swift`: each shape, ramp, size and page drawn once and kept, with its finish from one light: a sheen, and
+from 20 pt a lit edge and a depth behind it; your agent's pearl stays flat); held to core's `glass.ts` by the vectors'
 `glass` (`GlassTests`). Its state is a dot cut out of its corner: working, needs you, failed, and a grey ring for the
 rest, its word beside it. Only a working agent's light moves, breathing, while the app is in front and never where the
 device asks for reduced motion; nothing is drawn at rest. A state is a still dot beside its word; a task's verdict says what its
