@@ -2,7 +2,10 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { APP_RESOURCE, Apps } from "../src/apps.ts";
-import { AuthServer } from "../src/auth-server.ts";
+import { AuthServer, type Grant } from "../src/auth-server.ts";
+import { APP_SCOPES } from "@invincible/core";
+import { APP_HELD_BACK, APP_OFFERED } from "../src/apps.ts";
+import { type PrimaryTool, TOOLS } from "../src/tools.ts";
 
 /*
  * Connected apps lists every app you allowed, whatever resource its grant is for (the MCP endpoint, or an A2A endpoint
@@ -42,4 +45,21 @@ test("every app is listed, an A2A grant beside an MCP one, each saying which res
   expect(a2a.grant).toMatchObject({ resource: { path: "/a2a", label: "A2A" }, scopes: ["chat"], waiting: [], agents: ["ada"], dailyUsd: 3 });
   const listed = (await apps.list({ ...admin, scopes: [...admin.scopes] })).grants.map((g) => [g.resource.label, g.client.name]);
   expect(listed.sort()).toEqual([["A2A", "App for /a2a"], ["MCP", "App for /mcp"]]);
+});
+
+test("every tool that isn't the primary's own is decided for apps, offered or held back: one added later is offered to none until it is", () => {
+  const undecided = TOOLS.filter((t) => !t.own && !APP_OFFERED.has(t.name) && !APP_HELD_BACK.has(t.name)).map((t) => t.name);
+  expect(undecided).toEqual([]);
+  expect([...APP_OFFERED].filter((name) => APP_HELD_BACK.has(name) || TOOLS.find((t) => t.name === name)?.own !== undefined || !TOOLS.some((t) => t.name === name))).toEqual([]);
+  const { apps } = world();
+  const everything = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", resource: "/mcp", scopes: [...APP_SCOPES], waiting: [], agents: [], dailyUsd: 100, terms: {}, client: {} } as unknown as Grant;
+  const added = { name: "added_later", title: "Added later", description: "d", input: {}, routes: ["ledger"], run: async () => "" } as PrimaryTool;
+  TOOLS.push(added);
+  try {
+    const offered = apps.tools(everything).map((t) => t.name);
+    expect(offered).not.toContain("added_later");
+    expect(offered.sort()).toEqual([...APP_OFFERED].sort());
+  } finally {
+    TOOLS.pop();
+  }
 });

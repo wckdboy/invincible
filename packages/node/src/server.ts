@@ -5586,13 +5586,18 @@ export function createApp(ctx: AppContext) {
       return { ok: true };
     },
     callConnector: ({ ask, ...input }, p) =>
-      connectorErrors(() => notAnAppsPrivate(p, input.connector)).then(() => connectorErrors(() =>
-        ctx.connectors.call(
+      connectorErrors(() => {
+        notAnAppsPrivate(p, input.connector);
+        return ctx.connectors.call(
           input,
           (p.kind === "admin" || p.kind === "client") && ask ? { kind: "agent", by: "run", ...(ask.run ? { run: ask.run } : {}) } : connectorCaller(p),
-        ),
-      )),
-    connectorTool: (input, p) => connectorErrors(() => { notAnAppsPrivate(p, input.connector); return ctx.connectors.describe(input, connectorCaller(p)); }),
+        );
+      }),
+    connectorTool: (input, p) =>
+      connectorErrors(() => {
+        notAnAppsPrivate(p, input.connector);
+        return ctx.connectors.describe(input, connectorCaller(p));
+      }),
     // MCP servers shipped as packages (mcp-packages.ts): the registry searched, a review prepared, your yes to it as it
     // was shown, an update reviewed, and its sandbox stopped.
     connectorRegistry: (input) => packageErrors((packages) => packages.search(input.query, input.cursor)),

@@ -67,7 +67,18 @@ export class AppError extends Error {
 }
 
 /** Tools an app is never offered: `decide` spends model money outside any budget (the lead's word, 30 November 2026). */
-const HELD_BACK = new Set(["decide"]);
+export const APP_HELD_BACK: ReadonlySet<string> = new Set(["decide"]);
+/**
+ * The primary's tools an app may be offered, each within its grant's scopes: a list, so a tool added later reaches no
+ * outside app until it is put here (a test holds every tool to this list or the one above).
+ */
+export const APP_OFFERED: ReadonlySet<string> = new Set([
+  ...["recall", "fleet", "compute", "place", "ledger", "connectors", "artifacts", "artifact_read", "loops", "notices", "archive_search", "archive_read", "skills", "skill_read"],
+  "loop_draft",
+  ...["remember", "request_secret", "note_idea", "skill_write"],
+  ...["web_search", "connector_request", "connector_tool", "connector_call"],
+  ...["sandbox_run", "sandbox_create", "sandbox_exec", "sandbox_destroy", "sandbox_save"],
+]);
 /** What it writes there is indexed by the archive, later, by the embedder: where that is a paid model, writing spends. */
 const INDEXED = new Set(["remember", "note_idea", "sandbox_save", "skill_write"]);
 /** With the ledger alone (`reads: "ledger"`), the only reads of the mind it is offered: the ledger, and what needs you. */
@@ -296,7 +307,7 @@ export class Apps {
   tools(grant: Grant): PrimaryTool[] {
     const terms = termsOf(grant);
     const holds = (t: PrimaryTool) => toolScopes(t).every((s) => grant.scopes.includes(s));
-    const offered = [...toolsFor(grant.scopes), ...this.opts.ownTools.filter(holds)].filter((t) => !HELD_BACK.has(t.name) && (t.name !== "team_ask" || grant.agents.length > 0));
+    const offered = [...toolsFor(grant.scopes).filter((t) => APP_OFFERED.has(t.name)), ...this.opts.ownTools.filter((t) => holds(t) && (t.name !== "team_ask" || grant.agents.length > 0))];
     // The ledger alone: no tool that reads the mind but the ledger's and what needs you.
     return terms.reads === "ledger" ? offered.filter((t) => !toolScopes(t).includes("mind:read") || LEDGER_READS.has(t.name)) : offered;
   }

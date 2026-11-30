@@ -1872,8 +1872,9 @@ internet, so it is off until you open it, and small.
 - **An app at work is one more agent, with less.** Its principal is `arm:app.<grant>`, a name no arm can be minted
   under and no stored arm token authenticates as. Its tools are the primary's own (`tools.ts`, as stdio's), cut to its
   scopes and what it reads, run in the node through the same routes, scope checks and input validation as every
-  agent's, plus three of its own (asking an agent, what it asked, what needs you). `decide` is held back (it spends
-  model money outside any budget), and so is everything the primary keeps to itself (giving tasks on its word, its
+  agent's, plus three of its own (asking an agent, what it asked, what needs you). They are a list (`APP_OFFERED`): a
+  tool added later, by anyone, reaches no app until it is put there, and a test holds every tool to a decision. `decide`
+  is held back (it spends model money outside any budget), and so is everything the primary keeps to itself (giving tasks on its word, its
   computer, a Mac's screen). So:
   - what is outward or destructive waits for you: an app is never among the primary's callers whose approvals are its
     own, and it decides nothing (tested: an outward connector call it makes is filed, not sent);
