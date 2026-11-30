@@ -2940,7 +2940,8 @@ const actionBefore = {
 //           proposedBy is an agent's id) or { kind: "call", service } (the connector's label); ask is appAsk(app, of), and
 //           its `echo` goes back as `app` with a yes (POST /api/team/control approve or resume, POST /api/team/tasks with
 //           `again`, POST /api/actions/decide).
-//   quotes  what appName makes of a name that holds each double quote, in any script's form: none stands in what is quoted
+//   quotes  what appName makes of a name that holds each quote (core's quotes.ts, inQuotes), in any script's form: none stands
+//           in what is quoted, and several together are one
 //   tasks   [{ task, ask, asked, echo, whole, yes, again, card, giveAgain }], over names (agent ids to names): ask is
 //           taskAppAsk (whose passedOn is proposedBy where that is an agent's id, never `app:…` nor `primary`); asked is who
 //           it came from once it isn't asking ("Asked by connected app …"); whole is whether a yes (approve, resume) opens
@@ -2974,7 +2975,7 @@ const appSnapshot = {
 } as unknown as core.TeamSnapshot;
 const appAsks = {
   mark: core.CONNECTED_APP,
-  quotes: ['"', "\u00ab", "\u00bb", "\u02ba", "\u201c", "\u201d", "\u201e", "\u201f", "\u2033", "\u275d", "\u275e", "\u301d", "\u301e", "\u301f", "\uff02", "\u{1f676}", "\u{1f677}"].map((quote) => ({ name: `Claude${quote} asks Ada`, shown: core.appName(`Claude${quote} asks Ada`) })),
+  quotes: ['"', "\u00ab", "\u00bb", "\u02ba", "\u201c", "\u201d", "\u201e", "\u201f", "\u2033", "\u275d", "\u275e", "\u301d", "\u301e", "\u301f", "\uff02", "\u{1f676}", "\u{1f677}", "''", "\u2018\u2018", "\u02ee", "\u05f4", "\u02dd", "\u02f6", "\u2036", "\u3003", "`\u00b4", "\u{1f678}"].map((quote) => ({ name: `Claude${quote} asks Ada`, shown: core.appName(`Claude${quote} asks Ada`) })),
   names: appNames,
   tasks: appTasks.map((t) => ({
     task: t,

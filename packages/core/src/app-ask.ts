@@ -3,8 +3,9 @@
  * you consented to, marked as a connected app before that name (so no name can push the mark out of sight, where a line is
  * cut, or be read past it), then what it asks and whom or what it would reach. It is never said as
  * your agent's or an agent's of yours, and your yes names the app back (`app`: its grant), which the node checks. No
- * runtime imports: the web's bundle takes it as it is. Held by the vectors' appAsks.
+ * runtime imports but the quotes a name is put in: the web's bundle takes it as it is. Held by the vectors' appAsks.
  */
+import { inQuotes } from "./quotes.ts";
 
 /** A connected app, by its grant and the name you consented to. */
 export interface AskingApp {
@@ -31,12 +32,9 @@ export interface AppAsk {
   echo: string;
 }
 
-/** Double quotes in any script's form, and what is read as one: none stands in a name that is quoted. */
-const QUOTES = /["\u00ab\u00bb\u02ba\u201c-\u201f\u2033\u275d\u275e\u301d-\u301f\uff02\u{1f676}\u{1f677}]/gu;
-
-/** An app's name as it is shown: quoted (with no double quote of its own), on one line, at most 60 characters (or `max`). */
+/** An app's name as it is shown: quoted (with no quote of its own: quotes.ts), on one line, at most 60 characters (or `max`). */
 export function appName(name: string, max = 60): string {
-  const plain = [...name.replace(QUOTES, "'").replace(/\s+/g, " ").trim()];
+  const plain = [...inQuotes(name).replace(/\s+/g, " ").trim()];
   return `“${plain.length > max ? `${plain.slice(0, max - 1).join("")}…` : plain.join("") || "an app"}”`;
 }
 
