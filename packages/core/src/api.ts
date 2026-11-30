@@ -560,9 +560,9 @@ export const routes = {
    * H.264 from a keyframe, for as long as you read them. One encoder in its VM however many of your devices watch,
    * and none while none does. Yours alone.
    */
-  teamDesktopStream: { method: "POST", path: "/api/team/desktop/stream", scope: "sandbox", input: z.strictObject({ id: z.string().min(1).max(32) }) },
+  teamDesktopStream: { method: "POST", path: "/api/team/desktop/stream", scope: "sandbox", raw: true, input: z.strictObject({ id: z.string().min(1).max(32) }) },
   /** The same, asked of the node that hosts the VM by the team's controller, and relayed through it as it comes. */
-  teamDesktopStreamOn: { method: "POST", path: "/api/team/desktop-workspace/stream", scope: "sandbox", input: z.strictObject({ id: SandboxId, on: NodeRef.optional(), run: TeamWorkspaceRun }) },
+  teamDesktopStreamOn: { method: "POST", path: "/api/team/desktop-workspace/stream", scope: "sandbox", raw: true, input: z.strictObject({ id: SandboxId, on: NodeRef.optional(), run: TeamWorkspaceRun }) },
   /** A Mac's own screen (`on`: another node's): its size, and what macOS lets the primary do with it. Yours alone. */
   screen: { method: "POST", path: "/api/screen", scope: "fleet:admin", input: z.strictObject({ on: NodeRef.optional() }) },
   /**
@@ -630,7 +630,7 @@ export const routes = {
    * ends when the device is revoked or its scopes change, and when the node stops. Opened again from where it left off
    * with `?since=<cursor>` (LiveCursor, above), its hello says what changed since.
    */
-  live: { method: "GET", path: "/api/live", scope: "mind:read", input: null },
+  live: { method: "GET", path: "/api/live", scope: "mind:read", raw: true, input: null },
   fleet: { method: "GET", path: "/api/fleet", scope: "mind:read", input: null },
   recall: {
     method: "POST",
@@ -718,6 +718,7 @@ export const routes = {
    */
   localModelCall: {
     method: "POST", path: "/api/models/local", scope: "brain:write",
+    raw: true,
     input: z.strictObject({ provider: Name, request: z.record(z.string(), z.unknown()) }),
   },
   roster: { method: "GET", path: "/api/roster", scope: "mind:read", input: null },
@@ -746,6 +747,7 @@ export const routes = {
     method: "POST",
     path: "/api/chat",
     scope: "chat",
+    raw: true,
     input: z.strictObject({
       role: Name.optional(),
       model: ModelRef.optional(),
@@ -845,7 +847,7 @@ export const routes = {
     }),
   },
   /** An attached file's bytes, to show it (a picture) or save it: served as what its bytes are, never run. */
-  attachmentFile: { method: "POST", path: "/api/uploads/get", scope: "chat", input: z.strictObject({ id: AttachmentId }) },
+  attachmentFile: { method: "POST", path: "/api/uploads/get", scope: "chat", raw: true, input: z.strictObject({ id: AttachmentId }) },
   /** Your chats, kept on this node (yours alone: never an agent's to read). */
   conversations: { method: "GET", path: "/api/conversations", scope: "chat", input: null },
   conversation: { method: "POST", path: "/api/conversations/get", scope: "chat", input: z.strictObject({ id: ConversationId }) },
@@ -880,7 +882,7 @@ export const routes = {
   /** The turns running on this node now, and its limits. */
   turns: { method: "GET", path: "/api/turns", scope: "chat", input: null },
   /** Watch a turn from its start to its end (server-sent events): what happened so far, then live. Leaving doesn't stop it. */
-  attachTurn: { method: "POST", path: "/api/turns/attach", scope: "chat", input: z.strictObject({ turn: TurnId }) },
+  attachTurn: { method: "POST", path: "/api/turns/attach", scope: "chat", raw: true, input: z.strictObject({ turn: TurnId }) },
   /** Stop a turn: the only thing that does, besides the node's own limit for one turn. */
   stopTurn: { method: "POST", path: "/api/turns/stop", scope: "chat", input: z.strictObject({ turn: TurnId }) },
   /** Steer: your message reaches it at the next safe point, and the turn goes on with it. */
@@ -903,6 +905,7 @@ export const routes = {
     method: "POST",
     path: "/api/turns/aside",
     scope: "chat",
+    raw: true,
     input: z
       .strictObject({ conversation: ConversationId.optional(), turn: TurnId.optional(), question: z.string().trim().min(1).max(4000) })
       .refine((input) => Boolean(input.conversation) !== Boolean(input.turn), "name a conversation or a turn (one of them)"),
@@ -1028,6 +1031,7 @@ export const routes = {
     method: "POST",
     path: "/api/sandboxes/follow",
     scope: "sandbox",
+    raw: true,
     input: z.strictObject({
       id: SandboxId,
       offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -1061,7 +1065,7 @@ export const routes = {
   terminals: { method: "GET", path: "/api/terminals", scope: "sandbox", input: null },
   openTerminal: { method: "POST", path: "/api/terminals", scope: "sandbox", input: z.strictObject({ sandbox: SandboxId, size: TerminalSize }) },
   /** What it shows, as `TerminalEvent`s: what it showed lately first, then as it comes; its exit ends them. */
-  watchTerminal: { method: "POST", path: "/api/terminals/watch", scope: "sandbox", input: z.strictObject({ terminal: TerminalId }) },
+  watchTerminal: { method: "POST", path: "/api/terminals/watch", scope: "sandbox", raw: true, input: z.strictObject({ terminal: TerminalId }) },
   /** Keys typed or pasted, and the size it has now. In order: send the next when this one is answered. */
   terminalInput: {
     method: "POST",
@@ -1471,6 +1475,7 @@ export const routes = {
     method: "POST",
     path: "/api/artifacts/file",
     scope: "mind:read",
+    raw: true,
     input: z.strictObject({ id: ArtifactId, path: z.string().min(1).max(512) }),
   },
   /** Deleting kept work is yours to decide (the policy: never delete persistent things without approval). */
@@ -1620,7 +1625,7 @@ export const routes = {
   /** One entry: its description, understanding, files and links. */
   archiveEntry: { method: "POST", path: "/api/archive/entry", scope: "mind:read", input: z.strictObject({ id: ArchiveId }) },
   /** One file of an entry, as bytes (checked against its SHA-256 before it's sent). */
-  archiveFile: { method: "POST", path: "/api/archive/file", scope: "mind:read", input: z.strictObject({ id: ArchiveId, path: z.string().min(1).max(512) }) },
+  archiveFile: { method: "POST", path: "/api/archive/file", scope: "mind:read", raw: true, input: z.strictObject({ id: ArchiveId, path: z.string().min(1).max(512) }) },
   /** An idea, kept: yours from the app or a terminal, the primary's from its note_idea tool. */
   noteIdea: { method: "POST", path: "/api/archive/ideas", scope: "mind:write", input: NoteIdeaInput },
   /** Only you delete, with a reason; a tombstone stays so it's never archived again. */
@@ -1701,7 +1706,20 @@ export const routes = {
   connectInfo: { method: "GET", path: "/api/connect/info", scope: "fleet:admin", input: null },
   /** Set or clear this node's node-local canonical HTTPS origin (never derived from HTTP Host). */
   setPublicOrigin: { method: "POST", path: "/api/connect/origin", scope: "fleet:admin", input: z.strictObject({ origin: PublicOrigin.nullable() }) },
-} as const satisfies Record<string, { method: "GET" | "POST"; path: string; scope: Scope | null; input: z.ZodType | null }>;
+} as const satisfies Record<string, RouteShape>;
+
+/**
+ * What a route says of itself. `raw`: it answers as it answers, not with one JSON value (a file's bytes, events as they
+ * come), so the node can't begin its answer for it; every other route's answer begins within a second, whatever its
+ * work takes (the node's server.ts, HEAD_WITHIN_MS), and one that answers anything else without saying so is refused.
+ */
+interface RouteShape {
+  method: "GET" | "POST";
+  path: string;
+  scope: Scope | null;
+  raw?: true;
+  input: z.ZodType | null;
+}
 
 export type RouteName = keyof typeof routes;
 export type RouteInput<R extends RouteName> = (typeof routes)[R]["input"] extends z.ZodType

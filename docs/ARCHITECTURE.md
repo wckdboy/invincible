@@ -585,8 +585,15 @@ The models layer, carried (§10):
   - Streams are renewed at least every 255 s by the server's idle limit, and clients resume. Bun closes a request at its
     listener's idleTimeout however many bytes it has streamed (daemon.ts: 255 s; measured on Bun 1.4.4, 27 November
     2026), so the live stream and a turn's stream are cut that often and taken up again from where they left off, by
-    the resume and the handover rule. That is by design until a measurement shows a cost. Only answers made long on
-    purpose (longRunning: making an agent's computer, a project's first clone) are let run past it (`listening`).
+    the resume and the handover rule. That is by design until a measurement shows a cost. Only a JSON answer whose work
+    goes on (below) is let run past it (`listening`).
+  - **An answer begins within a second, whatever its work takes** (30 November 2026, in place of a list of what is slow).
+    The dispatcher itself sends the head of every route that answers JSON 0.8 s into its work (server.ts `HEAD_WITHIN_MS`),
+    then a space every 10 s until the answer is whole; work that ends sooner is answered with its own status, as before. A
+    failure after the head is `{ error, status }` at 200, which every client reads of a POST; of a GET only from an asker
+    that says so (`?late=1`, core's `readsLate`: the web app's), as an app from before reads a GET's status alone. A route
+    that answers as it answers (events, bytes) says `raw` in its contract, and one that does without saying so is refused.
+    So "no answer begun" means nobody is there.
   - The Mac app tells you what the node tells your other devices while it runs, its window or the agents in the menu
     bar: it collects them from the node as the Android app does, when the live stream says `notify` changed, and shows
     them as its own notifications with the iPhone's buttons. Nothing goes through Apple's push service for a Mac.

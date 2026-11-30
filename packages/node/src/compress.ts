@@ -1,4 +1,4 @@
-import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { brotliCompressSync, constants, createBrotliCompress, createGzip, gzipSync } from "node:zlib";
 
 /*
  * Compression for what the node sends the PWA: the app's files (assets.ts) and the
@@ -28,6 +28,26 @@ export const gzip = (bytes: Uint8Array, level: number): Uint8Array<ArrayBuffer> 
 
 /** Below this an answer goes as it is: compressing would cost more than it saves. */
 const MIN_BYTES = 1024;
+
+/**
+ * An answer sent as it comes, compressed as compressedJson would: each `add` goes on at once (flushed, so whoever reads
+ * has it then and there), the last with `end`.
+ */
+export function compressing(encoding: "br" | "gzip", send: (bytes: Uint8Array) => void, ended: () => void): { add(text: string): void; end(text: string): void; drop(): void } {
+  const into = encoding === "br" ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }) : createGzip({ level: 6 });
+  into.on("data", (bytes: Buffer) => send(new Uint8Array(bytes)));
+  into.on("end", ended);
+  // (Dropped in the middle, its reader gone: nothing more to say.)
+  into.on("error", () => {});
+  return {
+    add(text) {
+      into.write(text);
+      into.flush(encoding === "br" ? constants.BROTLI_OPERATION_FLUSH : constants.Z_SYNC_FLUSH);
+    },
+    end: (text) => void into.end(text),
+    drop: () => void into.destroy(),
+  };
+}
 
 /** A JSON answer, compressed (fast settings: it's made per request) when it's large and the browser takes it. */
 export function compressedJson(body: unknown, request: Request, headers: Record<string, string>, status = 200): Response {

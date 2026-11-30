@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, type SandboxLayoutView, type NodeIdentity, pricesOf, PublicOrigin, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView } from "@invincible/core";
+import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, type SandboxLayoutView, type NodeIdentity, pricesOf, PublicOrigin, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView, type RouteName } from "@invincible/core";
 import { type ModelsContext, CATALOG, GatewayTokens, installedConnectors, type OAuthEndpoints, PLAN_PROVIDERS, pinLegacyKeys, refusedKeysOf, signInWindowsOf, windowsOf } from "@invincible/models";
 // The apps' own words for a task's verdict, cost and what can be done with it (the CLI reads them too).
 import { activityOf } from "../../../apps/web/src/lib/live-activity.ts";
@@ -134,6 +134,8 @@ export interface DaemonOptions {
   slackBase?: string;
   /** Let the fleet's founding node create its default loop, the heartbeat (default true; INVINCIBLE_HEARTBEAT=off disables). */
   defaultHeartbeat?: boolean;
+  /** A route's work stood in for (tests): undefined, its own. */
+  routeWork?: (name: RouteName) => Promise<unknown> | undefined;
   /** Outbound fetch for connectors (tests). */
   fetch?: typeof fetch;
   /** Where Google's and Microsoft's sign-ins are reached (tests: a stand-in). */
@@ -1066,6 +1068,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   };
 
   const app = createApp({
+    ...(opts.routeWork ? { routeWork: opts.routeWork } : {}),
     identity,
     nodeName: config.name,
     port,

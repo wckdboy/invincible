@@ -5,6 +5,7 @@ import {
   handoffOnPlans,
   type TeamWorkspace,
   ZONE_HEADER,
+  LATE,
   type FabricSettingView,
   type SandboxLayoutView,
   type HandoffGrantView,
@@ -193,7 +194,7 @@ import type { ArchiveService } from "./archive/service.ts";
 import { ArchiveError } from "./archive/store.ts";
 import { type GivenSkills, SkillError, type SkillsService, type SkillWriter } from "./skills.ts";
 import type { Assets } from "./assets.ts";
-import { compressedJson } from "./compress.ts";
+import { compressedJson, compressing, pickEncoding } from "./compress.ts";
 import { type Capabilities, isAlwaysOn } from "./capabilities.ts";
 import { accountGitScope, handleGitGateway } from "./git-gateway.ts";
 import { AGENT_REPOSITORY_CLONE } from "./agent-repository.ts";
@@ -283,6 +284,8 @@ export interface AppContext {
   caps: () => Capabilities | null;
   presence: () => Promise<Presence>;
   log: (message: string) => void;
+  /** A route's work stood in for (tests): undefined, its own. */
+  routeWork?: (name: RouteName) => Promise<unknown> | undefined;
   /** Present when this node is a sandbox host: every sandbox it creates takes a slot first (compute/governed-host.ts). */
   sandbox?: GovernedSandboxHost | null;
   /** This Mac's own screen, where the node runs from the Invincible app (mac-screen.ts); absent or null elsewhere. */
@@ -371,7 +374,7 @@ interface Principal {
   commandsTeam?: boolean;
 }
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
@@ -395,6 +398,21 @@ const json = (body: unknown, status = 200) =>
 const statusOf = (error: unknown): number =>
   error instanceof HttpError || error instanceof SandboxError || error instanceof PairingError || error instanceof TeamError || error instanceof SsoError ? error.status : 500;
 
+/** How soon a route's answer begins, whatever its work takes (core's RouteShape): its work may settle first. */
+export const HEAD_WITHIN_MS = 800;
+
+/** longRunning's streamed answers: their requests outlast their listener's idle timer (listening). */
+const lasting = new WeakSet<Response>();
+
+/** How a long-running answer is given: its quick form (absent, as JSON), compressed as it streams or not, its failure as
+ * it is said once its head has gone, and who is told that its work ended. */
+interface LongAnswer<T> {
+  quick?: (value: T) => Response;
+  encoding?: "br" | "gzip" | null;
+  said?: (error: unknown) => { error: string; status: number };
+  settled?: () => void;
+}
+
 /**
  * For work that may outlast every idle timer between here and the caller (Bun's
  * 255 s cap, proxies): if it settles within `graceMs` it is an ordinary response
@@ -402,57 +420,66 @@ const statusOf = (error: unknown): number =>
  * (valid leading JSON whitespace) and ends with the JSON result. A failure after
  * streaming began arrives as `{ "error", "status" }`, which every Invincible client checks.
  */
-/** longRunning's streamed answers: their requests outlast their listener's idle timer (listening). */
-const lasting = new WeakSet<Response>();
-
-export async function longRunning<T>(work: Promise<T>, graceMs = 300, heartbeatMs = 10_000): Promise<Response> {
+export async function longRunning<T>(work: Promise<T>, graceMs = 300, heartbeatMs = 10_000, o: LongAnswer<T> = {}): Promise<Response> {
   const outcome = work.then(
     (value) => ({ ok: true as const, value }),
     (error: unknown) => ({ ok: false as const, error }),
   );
-  const early = await Promise.race([outcome, Bun.sleep(graceMs).then(() => null)]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const early = await Promise.race([outcome, new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), graceMs)))]);
+  clearTimeout(timer);
   if (early) {
-    if (early.ok) return json(early.value);
+    if (early.ok) return o.quick ? o.quick(early.value) : json(early.value);
     throw early.error;
   }
+  const said = o.said ?? ((error: unknown) => ({ error: String((error as Error).message ?? error), status: statusOf(error) }));
   const encoder = new TextEncoder();
   let beat: ReturnType<typeof setInterval> | undefined;
   let open = true;
+  let drop = () => {};
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      const send = (text: string) => {
+      const send = (bytes: Uint8Array) => {
         if (!open) return;
         try {
-          controller.enqueue(encoder.encode(text));
+          controller.enqueue(bytes);
         } catch {
           open = false; // the caller went away; the work itself still finishes and is recorded
         }
       };
+      const ended = () => {
+        if (!open) return;
+        open = false;
+        try {
+          controller.close();
+        } catch {
+          /* already closed */
+        }
+      };
+      const out = o.encoding ? compressing(o.encoding, send, ended) : { add: (text: string) => send(encoder.encode(text)), end: (text: string) => (send(encoder.encode(text)), ended()), drop: () => {} };
+      drop = out.drop;
       // (Its first at once: Bun sends an answer's head with its first byte, and the caller then knows it was taken.)
-      send(" ");
-      beat = setInterval(() => send(" "), heartbeatMs);
+      out.add(" ");
+      beat = setInterval(() => open && out.add(" "), heartbeatMs);
       void outcome.then((result) => {
         clearInterval(beat);
-        const body = result.ok
-          ? result.value
-          : { error: String((result.error as Error).message ?? result.error), status: statusOf(result.error) };
-        send(JSON.stringify(body));
-        if (open) {
-          open = false;
-          try {
-            controller.close();
-          } catch {
-            /* already closed */
-          }
+        o.settled?.();
+        let text: string;
+        try {
+          text = JSON.stringify(result.ok ? result.value : said(result.error)) ?? "";
+        } catch (error) {
+          text = JSON.stringify(said(error));
         }
+        if (open) out.end(text);
       });
     },
     cancel() {
       open = false;
       clearInterval(beat);
+      drop();
     },
   });
-  const answer = new Response(stream, { headers: { "content-type": "application/json", ...SECURITY_HEADERS } });
+  const answer = new Response(stream, { headers: { "content-type": "application/json", ...SECURITY_HEADERS, ...(o.encoding ? { "content-encoding": o.encoding, vary: "Accept-Encoding" } : {}) } });
   lasting.add(answer);
   return answer;
 }
@@ -5898,6 +5925,31 @@ export function createApp(ctx: AppContext) {
   /** The run that holds one of this node's sandboxes, as its host says (a gateway token names only its sandbox). */
   const sandboxRun = async (id: string): Promise<string | undefined> => (await ctx.sandbox?.get(id))?.run || undefined;
 
+  /** A failure as whoever asked is told it: its status, and its words (an unexpected one's inside goes to the log alone). */
+  function refusal(error: unknown, req: Request): { status: number; body: { error: string; issues?: unknown } } {
+    if (error instanceof HttpError || error instanceof SsoError || error instanceof PairingError || error instanceof SandboxError || error instanceof TeamError) {
+      return { status: error.status, body: { error: error.message } };
+    }
+    if (error instanceof ZodError) return { status: 400, body: { error: "invalid input", issues: error.issues } };
+    if (error instanceof SyntaxError) return { status: 400, body: { error: "invalid JSON" } };
+    const message = String((error as Error).message ?? error);
+    if (/not authorized|already|unknown or|refusing|no secret|not configured/.test(message)) return { status: 409, body: { error: message } };
+    ctx.log(`error ${req.method} ${new URL(req.url).pathname}: ${message}`);
+    return { status: 500, body: { error: "internal error" } };
+  }
+
+  /** What a JSON route answered with, as its value: a Response's read to its end, and its failure thrown as one. */
+  async function jsonOf(name: RouteName, result: unknown): Promise<unknown> {
+    if (!(result instanceof Response)) return result;
+    if (!/^application\/json\b/.test(result.headers.get("content-type") ?? "")) throw new Error(`${name} answers what isn't JSON without saying so (core's RouteShape, raw)`);
+    const text = (await result.text()).trim();
+    const body: unknown = text ? JSON.parse(text) : {};
+    if (!result.ok) throw new HttpError(result.status, (body as { error?: string }).error ?? `${result.status}`);
+    const late = streamedError(body);
+    if (late) throw new HttpError(late.status, late.error);
+    return body;
+  }
+
   async function handle(req: Request, listener: Listener, peer: string | null): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
@@ -5969,11 +6021,30 @@ export function createApp(ctx: AppContext) {
       // One of your devices asked: where you are (its zone, a hint outside what's signed, trusted for nothing else) and
       // that you used it last, for notifications (your day's hours, and news to that device). Never an agent's or a node's.
       if (principal.kind === "client" && principal.scopes.includes("mind:read")) ctx.notify.seen(principal.device, req.headers.get(ZONE_HEADER));
-      const input = route.input ? route.input.parse(body.length ? JSON.parse(new TextDecoder().decode(body)) : {}) : undefined;
-      const result = await handlers[name](input, principal, req);
-      if (result instanceof Response) return result;
+      let work: unknown = ctx.routeWork?.(name);
+      if (!work) {
+        const input = route.input ? route.input.parse(body.length ? JSON.parse(new TextDecoder().decode(body)) : {}) : undefined;
+        work = handlers[name](input, principal, req);
+      }
       // What the PWA reads goes compressed. Answers that carry a credential (an invite, a token) never do.
-      return route.method === "GET" || COMPRESSED_READS.has(name) ? compressedJson(result, req, SECURITY_HEADERS) : json(result);
+      const compressed = route.method === "GET" || COMPRESSED_READS.has(name);
+      const quick = (value: unknown) => (value instanceof Response ? value : compressed ? compressedJson(value, req, SECURITY_HEADERS) : json(value));
+      if ("raw" in route) return quick(await work);
+      if (!(work instanceof Promise) && !(work instanceof Response)) return quick(work);
+      // Its answer begins within HEAD_WITHIN_MS whatever its work takes, so one that hasn't begun is nobody there: a POST's
+      // for every asker, as each reads a failure that comes after it; a GET's for those that say they do (LATE).
+      const value = Promise.resolve(work).then((result) => jsonOf(name, result));
+      if (route.method === "GET" && url.searchParams.get(LATE) !== "1") return quick(await value);
+      return longRunning(value, HEAD_WITHIN_MS, 10_000, {
+        quick,
+        encoding: compressed ? pickEncoding(req.headers.get("accept-encoding")) : null,
+        said: (error) => {
+          const { status, body } = refusal(error, req);
+          return { error: body.error, status };
+        },
+        // (What it wrote reaches your devices' streams as it ends, as what is answered at once does.)
+        settled: () => route.method !== "GET" && liveChanges.poke(),
+      });
     }
 
     throw new HttpError(404, "not found");
@@ -5985,17 +6056,9 @@ export function createApp(ctx: AppContext) {
     try {
       return await handle(req, listener, peer);
     } catch (error) {
-      if (error instanceof HttpError) return json({ error: error.message }, error.status);
-      if (error instanceof SsoError) return new Response(JSON.stringify({ error: error.message }), { status: error.status, headers: { "content-type": "application/json", ...SECURITY_HEADERS, "cache-control": "no-store", ...error.headers } });
-      if (error instanceof PairingError) return json({ error: error.message }, error.status);
-      if (error instanceof SandboxError) return json({ error: error.message }, error.status);
-      if (error instanceof TeamError) return json({ error: error.message }, error.status);
-      if (error instanceof ZodError) return json({ error: "invalid input", issues: error.issues }, 400);
-      if (error instanceof SyntaxError) return json({ error: "invalid JSON" }, 400);
-      const message = String((error as Error).message ?? error);
-      if (/not authorized|already|unknown or|refusing|no secret|not configured/.test(message)) return json({ error: message }, 409);
-      ctx.log(`error ${req.method} ${new URL(req.url).pathname}: ${message}`);
-      return json({ error: "internal error" }, 500);
+      const { status, body } = refusal(error, req);
+      if (error instanceof SsoError) return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...SECURITY_HEADERS, "cache-control": "no-store", ...error.headers } });
+      return json(body, status);
     } finally {
       // What a request wrote reaches your devices' streams as soon as it is answered (what nothing pokes, within LOOK_MS).
       if (req.method !== "GET" && listener !== "sandbox") liveChanges.poke();

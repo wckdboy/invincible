@@ -33,7 +33,7 @@ describe("the topics", () => {
   });
 
   test("the stream itself is a GET a device reads under mind:read, with nothing to send", () => {
-    expect(routes.live).toEqual({ method: "GET", path: "/api/live", scope: "mind:read", input: null });
+    expect(routes.live).toEqual({ method: "GET", path: "/api/live", scope: "mind:read", raw: true, input: null });
   });
 });
 

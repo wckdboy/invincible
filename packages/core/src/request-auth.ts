@@ -42,6 +42,16 @@ export const readsNamedRequests = (caps: unknown): boolean =>
  */
 export const ZONE_HEADER = "x-invincible-tz";
 
+/**
+ * How a GET says its asker reads a failure that comes after its answer has begun (`{ error, status }` at 200, as every
+ * client reads a POST's): the node then begins its answer within a second, however long its work takes, so that "no
+ * answer begun" means nobody is there. One that doesn't say it (an app from before, which reads a GET's status alone) is
+ * answered when its work is done, as ever. In the query, not a header: what is signed covers it, and the Mac app, which
+ * asks for its page, passes it on whatever its age.
+ */
+export const LATE = "late";
+export const readsLate = (path: string): string => `${path}${path.includes("?") ? "&" : "?"}${LATE}=1`;
+
 /** What a request's signature covers: v2 names the node it is for, last; v1, from before, names none. */
 export const requestSigningInput = (method: string, path: string, ts: string, nonce: string, body: Bytes, node?: DeviceId): Uint8Array<ArrayBuffer> =>
   node === undefined
