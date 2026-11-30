@@ -344,40 +344,43 @@ describe("a late arrival replays whenever a replay could judge it differently", 
   });
 });
 
+// (Each replica checks the signature of every event it takes, about 0.3 ms of CPU alone, so a fleet here is no bigger than
+// the pages it is walked in ask: some fifteen pages of it, and a walk of five or more.)
 describe("repairing a hole is paged", () => {
   test("a replica missing an old event is walked back to whole, one page at a time", () => {
-    const fleet = busyFleet(7, 300);
+    const fleet = busyFleet(7, 75);
     const full = replicaOf(fleet);
     full.ingest(fleet.events);
     const holed = replicaOf(fleet);
     const b = fleet.nodes[1]!;
     const bEvents = fleet.events.filter((e) => e.device === b.id).sort((x, y) => (x.hlc < y.hlc ? -1 : 1));
+    const PAGE = 5;
+    expect(bEvents.length).toBeGreaterThan(4 * PAGE);
     const missing = bEvents[3]!;
     holed.ingest(fleet.events.filter((e) => e.id !== missing.id));
     expect(holed.event(missing.id)).toBeNull();
-    expect(full.eventsSince(holed.frontier(), 20, holed.deviceDigests()).repair).toEqual([b.id]);
+    expect(full.eventsSince(holed.frontier(), PAGE, holed.deviceDigests()).repair).toEqual([b.id]);
 
     const state = new PullState(holed);
     state.begin();
     let pages = 0;
     for (;;) {
       const { have, sets, after } = state.request(true);
-      const page = full.eventsSince(have, 20, sets, after);
-      expect(page.events.length).toBeLessThanOrEqual(20);
+      const page = full.eventsSince(have, PAGE, sets, after);
+      expect(page.events.length).toBeLessThanOrEqual(PAGE);
       pages++;
       if (!state.receive(page).more) break;
     }
-    expect(pages).toBeGreaterThan(bEvents.length / 20);
+    expect(pages).toBeGreaterThan(bEvents.length / PAGE);
     expect(holed.event(missing.id)).not.toBeNull();
     expect(holed.deviceDigests()).toEqual(full.deviceDigests());
     expect(holed.digest()).toBe(full.digest());
     // Whole again: nothing more to repair.
-    expect(full.eventsSince(holed.frontier(), 20, holed.deviceDigests()).repair).toBeUndefined();
+    expect(full.eventsSince(holed.frontier(), PAGE, holed.deviceDigests()).repair).toBeUndefined();
   });
 
-  // (A fleet of eight devices and 2,400 events, walked: 0.7 s alone, past 5 s once under a load of 17 on 12 cores (19 November 2026): 30 s.)
   test("a walk goes on in the next pull, and a device is walked once per pull", () => {
-    const fleet = busyFleet(8, 300);
+    const fleet = busyFleet(8, 75);
     const full = replicaOf(fleet);
     full.ingest(fleet.events);
     const holed = replicaOf(fleet);
@@ -389,19 +392,19 @@ describe("repairing a hole is paged", () => {
     // Two pages, then the pull is cut short (a timeout, say).
     for (let i = 0; i < 2; i++) {
       const { have, sets, after } = state.request(true);
-      state.receive(full.eventsSince(have, 10, sets, after));
+      state.receive(full.eventsSince(have, 3, sets, after));
     }
     expect(state.walking()).toEqual([b.id]);
     state.begin();
     for (let i = 0; i < 1000; i++) {
       const { have, sets, after } = state.request(true);
       // A peer that keeps saying "repair" can't start the same walk twice in one pull.
-      const page = { ...full.eventsSince(have, 10, sets, after), repair: [b.id] };
+      const page = { ...full.eventsSince(have, 3, sets, after), repair: [b.id] };
       if (!state.receive(page).more) break;
     }
     expect(state.walking()).toEqual([]);
     expect(holed.digest()).toBe(full.digest());
-  }, 30_000);
+  });
 
   test("a peer's `repair` is a claim: only devices we hold some of are walked, at most MAX_WALKS a pull", () => {
     const a = newNodeIdentity();
@@ -433,7 +436,7 @@ describe("repairing a hole is paged", () => {
   });
 
   test("a replica that's merely behind is caught up by frontier, with nothing to repair", () => {
-    const fleet = busyFleet(3, 200);
+    const fleet = busyFleet(3, 60);
     const full = replicaOf(fleet);
     full.ingest(fleet.events);
     const behind = replicaOf(fleet);
@@ -448,31 +451,32 @@ describe("repairing a hole is paged", () => {
   test("a page that ends between two events dated the same instant: the walk goes on after the event, not the instant", () => {
     // Found by the review: the walk's place was an hlc, so the second of two events dated the
     // same instant never came when a page ended at the first, and the replicas disagreed for good.
+    const PAGE = 50;
     const { b, full, replica, tick } = twoNodes();
-    // b (a stolen key) writes 500 ordinary events...
-    for (let i = 0; i < 500; i++) {
+    // b (a stolen key) writes a page of ordinary events...
+    for (let i = 0; i < PAGE; i++) {
       tick();
       full.emit(b, "memory.added", { text: `b ${i}` });
     }
-    const first500 = full.eventsSince({}, 100_000).events;
-    // ...then a 501st dated the same instant as the 500th, then more.
+    const first = full.eventsSince({}, 100_000).events;
+    // ...then one more dated the same instant as the page's last, then more.
     const hidden = twin(full, b, "hidden");
     full.ingest([hidden]);
     expect(full.rejection(hidden.id)).toBeNull();
     tick();
     const after = full.emit(b, "memory.added", { text: "after the twin" });
 
-    // Another replica got b's first 500 straight from b (a partial delivery: SECURITY.md #4).
+    // Another replica got b's first page straight from b (a partial delivery: SECURITY.md #4).
     const other = replica();
-    other.ingest(first500);
-    for (let i = 0; i < 5; i++) pull(full, other, 500);
+    other.ingest(first);
+    for (let i = 0; i < 5; i++) pull(full, other, PAGE);
 
-    // The walk's page ends at the 500th event, and the next page goes on after that event.
+    // The walk's page ends at the page's last event, and the next page goes on after that event.
     expect(other.event(hidden.id)).not.toBeNull();
     expect(other.rejection(after.id)).toBe(full.rejection(after.id));
     expect(other.digest()).toBe(full.digest());
-    expect(full.eventsSince(other.frontier(), 500, other.deviceDigests()).repair).toBeUndefined();
-  }, 20_000); // 500 signed events, then pulls that walk them: about a second alone
+    expect(full.eventsSince(other.frontier(), PAGE, other.deviceDigests()).repair).toBeUndefined();
+  });
 
   test("`after` moves a device's answer on by event; without it (an older node) the answer is by hlc, as before", () => {
     const { a, b, full, tick } = twoNodes();
