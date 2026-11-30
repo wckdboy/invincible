@@ -771,6 +771,7 @@ export class McpPackages {
     for (let i = 0; i === 0 || (run.recheck && i < 3); i++) {
       run.recheck = false;
       ({ defined } = await this.list(run.channel, run.manifest));
+      await run.channel.settled();
     }
     run.changed = new Map(Object.entries(run.manifest.tools).flatMap(([name, tool]) => (isMcpTool(tool) && !asReviewed(tool, defined) ? [[tool.remote, name] as const] : [])));
     this.held(run);

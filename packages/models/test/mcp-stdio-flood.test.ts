@@ -179,7 +179,7 @@ const vault = { info: () => null } as unknown as Vault;
 /** One that answers every request but initialize with this error. */
 const failing = (message: string): StdioServer => answering(() => ({}), message);
 /** A server that answers initialize, and each other request with `answer(method)`. */
-function answering(answer: (method: string, params: Record<string, unknown>) => object, error?: string): StdioServer {
+function answering(answer: (method: string, params: Record<string, unknown>) => object, error?: string, after?: (method: string) => string): StdioServer {
   let push: (line: string) => void = () => {};
   const stdout = new ReadableStream<Uint8Array>({ start: (c) => void (push = (line) => c.enqueue(new Uint8Array(Buffer.from(`${line}\n`)))) });
   return {
@@ -190,7 +190,7 @@ function answering(answer: (method: string, params: Record<string, unknown>) => 
       const asked = JSON.parse(line) as { id?: unknown; method: string; params?: Record<string, unknown> };
       if (asked.id === undefined) return;
       const result = asked.method === "initialize" ? { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } } : answer(asked.method, asked.params ?? {});
-      push(JSON.stringify(error !== undefined && asked.method !== "initialize" ? { jsonrpc: "2.0", id: asked.id, error: { code: -32000, message: error } } : { jsonrpc: "2.0", id: asked.id, result }));
+      push(JSON.stringify(error !== undefined && asked.method !== "initialize" ? { jsonrpc: "2.0", id: asked.id, error: { code: -32000, message: error } } : { jsonrpc: "2.0", id: asked.id, result }) + (after?.(asked.method) ?? ""));
     },
   };
 }
@@ -224,6 +224,18 @@ describe("text made to be slow to check for keys", () => {
       expect([name, listed.longest < 1_000 ? "turns came" : `none for ${Math.round(listed.longest)} ms`]).toEqual([name, "turns came"]);
     }, 120_000);
   }
+
+  test("what it wrote in one breath with an answer is known of once it has settled, however long that took to read", async () => {
+    const tools = Array.from({ length: 20 }, (_, i) => ({ name: `t${i}`, description: SLOW["keys, and keys"]!(8_000), inputSchema: { type: "object", properties: {} } }));
+    const more = `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "words ".repeat(60_000) } })}\n`.repeat(6);
+    const channel = new StdioMcpServer(answering(() => ({ tools }), undefined, (method) => (method === "tools/list" ? `\n${more}${JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" })}` : "")), []);
+    let changed = 0;
+    channel.onToolsChanged = () => void changed++;
+    await channel.open(5_000);
+    await discoverMcpTools({ vault, transport: () => channel.transport() }, manifest).catch(() => {});
+    await channel.settled();
+    expect(changed).toBe(1);
+  });
 
   test("a call's answer past what is checked is cut there, and says so; nothing unchecked is passed on", async () => {
     const key = `ghp_${"0123456789abcdefghij"}${"ABCDEFGHIJ012345"}`;

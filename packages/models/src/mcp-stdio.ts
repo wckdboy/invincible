@@ -83,6 +83,8 @@ export class StdioMcpServer {
   private initialized: Record<string, unknown> | null = null;
   private broken: Error | null = null;
   private readonly known: string[];
+  /** What it wrote that is being read now, all that came at once. */
+  private reading: Promise<void> = Promise.resolve();
   /** Its share of this thread, as its output is read and checked. */
   private readonly share = new Share();
   /** What it wrote since its last answer that answered nothing (UNASKED_MAX). */
@@ -138,22 +140,28 @@ export class StdioMcpServer {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        // (What is there to be read already is read without a turn of the event loop: it is given one here.)
-        await this.share.turn();
-        let at = 0;
-        while (at < value.length) {
-          const end = value.indexOf(10, at);
-          const piece = value.subarray(at, end < 0 ? value.length : end);
-          size += piece.length;
-          if (size > MAX_RESPONSE_BYTES) throw new StdioBroken(`it wrote a message over ${MAX_RESPONSE_BYTES / 1024} KB`);
-          line += decoder.decode(piece, { stream: end >= 0 ? false : true });
-          if (end < 0) break;
-          await this.take(line);
-          line = "";
-          size = 0;
-          at = end + 1;
-          if (this.broken) return;
+        let settle!: () => void;
+        this.reading = new Promise((resolve) => (settle = resolve));
+        try {
+          // (What is there to be read already is read without a turn of the event loop: it is given one here.)
           await this.share.turn();
+          let at = 0;
+          while (at < value.length) {
+            const end = value.indexOf(10, at);
+            const piece = value.subarray(at, end < 0 ? value.length : end);
+            size += piece.length;
+            if (size > MAX_RESPONSE_BYTES) throw new StdioBroken(`it wrote a message over ${MAX_RESPONSE_BYTES / 1024} KB`);
+            line += decoder.decode(piece, { stream: end >= 0 ? false : true });
+            if (end < 0) break;
+            await this.take(line);
+            line = "";
+            size = 0;
+            at = end + 1;
+            if (this.broken) return;
+            await this.share.turn();
+          }
+        } finally {
+          settle();
         }
       }
       this.end(new StdioBroken("it closed its output"));
@@ -221,6 +229,11 @@ export class StdioMcpServer {
       if (isJSONRPCResultResponse(message)) route.job.seen?.(message.result);
       route.job.onmessage?.({ ...message, id: route.id } as JSONRPCMessage);
     }
+  }
+
+  /** Once all that came with what was last answered is read: what it said in one breath with an answer is known with it. */
+  async settled(): Promise<void> {
+    await this.reading;
   }
 
   /** A text of its, put together from what it answered, checked again as one: a key in two parts of an answer is one there. */
