@@ -302,7 +302,7 @@ describe("what a caller's message becomes", () => {
     const w = world({ dailyUsd: 2 });
     for (const words of ["one", "two"]) expect((await w.send("good", words)).status.state).toBe("TASK_STATE_SUBMITTED");
     const third = await w.send("good", "three");
-    expect(third.status).toMatchObject({ state: "TASK_STATE_REJECTED", message: { parts: [{ text: expect.stringContaining("$2.00 a day") }] } });
+    expect(third.status).toMatchObject({ state: "TASK_STATE_REJECTED", message: { parts: [{ text: "It is past what this node's owner allows this app now." }] } });
     expect(w.asked).toHaveLength(2);
     expect((await w.call("good", "GetTask", { id: third.id })).result.status.state).toBe("TASK_STATE_REJECTED");
     // (At $0, the default, nothing is. A budget it names is $3 at most, and never nothing.)
@@ -311,6 +311,26 @@ describe("what a caller's message becomes", () => {
     const rich = world({ dailyUsd: 100 });
     for (const usd of [50, 0.001, -1, "9"]) await rich.send("good", "x", { metadata: { budgetUsd: usd } });
     expect(rich.asked.map((a) => a.budgetUsd)).toEqual([3, 0.01, 1, 1]);
+  });
+
+  test("an ask that can't be made is a rejected task, in this node's fixed words, and the same sent again is that task; nothing of why is said (S6, S7)", async () => {
+    let throws: Error | null = new Error("ada works on node tower at /Users/someone, and is busy");
+    const w = world({ throws: () => throws, dailyUsd: 100 });
+    for (let i = 0; i < 3; i++) {
+      const answer = (await (await w.say("good", "Fix it", { id: "m" })).json()) as any;
+      expect(answer.result?.task?.status).toMatchObject({ state: "TASK_STATE_REJECTED", message: { parts: [{ text: "It can't be taken now." }] } });
+      expect(JSON.stringify(answer)).not.toMatch(/tower|someone|busy/);
+    }
+    expect(w.logged.filter((l) => l.includes("busy"))).toHaveLength(1);
+    expect(JSON.stringify(w.ledger)).not.toMatch(/tower|someone/);
+    throws = null;
+    expect((await w.send("good", "And this")).status.state).toBe("TASK_STATE_SUBMITTED");
+    // (What apps' rules say is yours: its grant's id, its money, the command that raises it.)
+    const poor = world({ dailyUsd: 0 });
+    const refused = (await (await poor.say("good", "Fix it")).json()) as any;
+    expect(refused.result.task.status.message.parts).toEqual([{ text: "It is past what this node's owner allows this app now." }]);
+    expect(JSON.stringify(refused)).not.toMatch(/\$|g1|day/);
+    expect(poor.logged.join("\n")).toContain("$0.00 a day");
   });
 
   test("rejected, they don't pile up: a grant keeps the last twenty", async () => {
