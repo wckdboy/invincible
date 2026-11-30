@@ -167,6 +167,41 @@ struct ConnectTests {
         #expect(ConnectLink.parse("https://example.test/menu") == nil)
     }
 
+    // L1 of Easy Connect's review (29 November 2026): a link opened in the app or a code scanned put its node in the field,
+    // and this device asked that address how to join 0.4 s later, before you did anything. It asks only once you tap.
+    @Test func aLinkOpenedOrScannedAsksItsNodeNothingUntilYouTap() async throws {
+        let model = PairingModel()
+        model.take("invincible://connect?origin=https%3A%2F%2Fkeep.example.test&provider=github")
+        model.look()
+        #expect(model.looking == nil)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(model.offer == nil && model.looking == nil)
+        #expect(model.waitsForYou)
+
+        // You go on (Continue): then it is asked. (Here, a port on this machine nothing answers at.)
+        let nowhere = try #require(URL(string: "http://127.0.0.1:9"))
+        model.take("invincible://connect?origin=http%3A%2F%2F127.0.0.1%3A9")
+        model.look()
+        #expect(model.looking == nil && model.waitsForYou)
+        model.lookUp()
+        #expect(model.looking == nowhere && !model.waitsForYou)
+        // Changed in the field, it is yours: asked as a typed address is.
+        let typed = PairingModel()
+        typed.take("invincible://connect?origin=https%3A%2F%2Fkeep.example.test")
+        typed.link = "http://127.0.0.1:9"
+        typed.look()
+        #expect(typed.looking == nowhere)
+        // A paste is asked at once, as before.
+        let pasted = PairingModel()
+        pasted.paste("http://127.0.0.1:9")
+        pasted.look()
+        #expect(pasted.looking == nowhere && !pasted.waitsForYou)
+        // An invite is its own way in, whoever handed it: nothing waits, nothing is asked.
+        let invited = PairingModel()
+        invited.take(pairing.url)
+        #expect(!invited.waitsForYou)
+    }
+
     @Test func noSignInIsOfferedForAnInviteNorBeforeTheNodeSaid() {
         let model = PairingModel()
         model.take(pairing.url)

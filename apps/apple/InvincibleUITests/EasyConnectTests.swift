@@ -67,8 +67,9 @@ final class EasyConnectTests: XCTestCase {
     }
 
     /// A Quick Connect link opened in the app, as the Camera app opens one it read from a code: the node's address in the
-    /// field and its sign-in offered, the provider the link chose first. (The app's own scanner needs a camera, which a
-    /// simulator hasn't: it reads with the same parser, ConnectTests.)
+    /// field, nothing asked of it until you continue (a link can name any address), then its sign-in offered, the provider
+    /// the link chose first. (The app's own scanner needs a camera, which a simulator hasn't: it reads with the same
+    /// parser, ConnectTests.)
     @MainActor
     func testAQuickConnectLinkOpenedInTheAppIsTakenAsAPasteIs() throws {
         let node = try DevNode.named()
@@ -80,8 +81,13 @@ final class EasyConnectTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 20), "The Join screen never came")
         let origin = node.front.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         app.open(try XCTUnwrap(URL(string: "invincible://connect?origin=\(origin)&provider=github")))
-        XCTAssertTrue(app.buttons["signin.github"].waitForExistence(timeout: 15), "The link opened offered no sign-in")
+        let lookUp = app.buttons["join.lookup"]
+        XCTAssertTrue(lookUp.waitForExistence(timeout: 15), "The link opened didn't wait for you to continue")
         XCTAssertEqual(field.value as? String, node.front.absoluteString, "The field doesn't hold the node's address")
+        // Nothing was asked of the node before you went on: no sign-in is offered yet.
+        XCTAssertFalse(app.buttons["signin.github"].waitForExistence(timeout: 2), "The node the link named was asked before you continued")
+        lookUp.tap()
+        XCTAssertTrue(app.buttons["signin.github"].waitForExistence(timeout: 15), "Continuing offered no sign-in")
         try app.openApp(node)
     }
 

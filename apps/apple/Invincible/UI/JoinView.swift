@@ -48,7 +48,7 @@ struct JoinView: View {
             // asked). So does the sign-in that takes its place where the field names a node that offers one.
             .safeAreaInset(edge: .bottom) {
                 switch model.stage {
-                case .entering, .asking, .signingIn: model.offered.isEmpty ? AnyView(askButton) : AnyView(signInButtons)
+                case .entering, .asking, .signingIn: model.waitsForYou ? AnyView(lookUpButton) : model.offered.isEmpty ? AnyView(askButton) : AnyView(signInButtons)
                 case .signedIn: carryOnButton
                 default: EmptyView()
                 }
@@ -82,7 +82,7 @@ struct JoinView: View {
                 .disabled(model.stage != .entering)
                 .accessibilityIdentifier("invite-link")
             PasteButton(payloadType: String.self) { strings in
-                model.take(strings.first ?? "")
+                model.paste(strings.first ?? "")
             }
             .disabled(model.stage != .entering)
             #if os(iOS)
@@ -131,7 +131,11 @@ struct JoinView: View {
     /// no answer. (Where it offers a sign-in, the buttons at the foot say it.)
     private var nodeSaid: AnyView? {
         guard case .node(let origin, _)? = model.target else { return nil }
-        let host = origin.host() ?? origin.absoluteString
+        let host = Connect.place(origin)
+        if model.waitsForYou {
+            return AnyView(Label("A link named \(host). Nothing is asked of it until you continue.", systemImage: "link")
+                .fixedSize(horizontal: false, vertical: true))
+        }
         if model.looking == origin {
             return AnyView(HStack(spacing: Space.s2) {
                 ProgressView()
@@ -161,6 +165,20 @@ struct JoinView: View {
         .disabled(!model.canAsk)
         .padding(Metrics.margin)
         .accessibilityIdentifier("ask-to-join")
+    }
+
+    /// A node a link named, not asked yet: Continue asks it how to join (the one way on at the foot).
+    private var lookUpButton: some View {
+        Button {
+            model.lookUp()
+        } label: {
+            Text("Continue").fontWeight(.semibold)
+                .foregroundStyle(Prominent.label())
+                .frame(maxWidth: .infinity, minHeight: 34)
+        }
+        .buttonStyle(.glassProminent)
+        .padding(Metrics.margin)
+        .accessibilityIdentifier("join.lookup")
     }
 
     /// The node's sign-ins, the first in the ink (the screen's one primary path), the rest quiet beneath it.

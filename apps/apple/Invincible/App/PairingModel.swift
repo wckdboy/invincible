@@ -47,6 +47,9 @@ import Observation
     private(set) var chosen: SsoProvider?
     private var task: Task<Void, Never>?
     private var lookTask: Task<Void, Never>?
+    /// What a link opened in the app or a code scanned put in the field: its node isn't asked anything until you go on
+    /// (`lookUp`), or change the field (Easy Connect's review, L1).
+    private var held: String?
     /// Signed in, with the rest waiting: this pairing, kept already, taken into the app once you go on.
     private var signedIn: (key: DeviceKey, node: PairedNode)?
 
@@ -86,8 +89,9 @@ import Observation
         return URL(string: origin).map { Target.node(origin: $0, provider: nil) }
     }
 
-    /// A link handed over (pasted, scanned, opened): an invite or a Quick Connect link put in the field as core reads it
-    /// (an invite as its link, a node as its address, the provider it chose remembered); anything else as it is.
+    /// A link handed over (scanned, opened in the app, given to the Mac): an invite or a Quick Connect link put in the field
+    /// as core reads it (an invite as its link, a node as its address, the provider it chose remembered); anything else as
+    /// it is. The node it names is asked nothing until you go on (`lookUp`): a link can name any address.
     func take(_ text: String) {
         switch ConnectLink.parse(text) {
         case .invite(let invite, let origin)?:
@@ -97,13 +101,32 @@ import Observation
         default:
             link = text
         }
+        held = link
     }
 
-    /// Asks the node the field names what it offers, once the field rests (0.4 s), and only when it names another node.
-    /// An invite is its own way in: nothing is asked for one.
+    /// A paste: taken as a handed link is, and its node asked at once, as a typed address is.
+    func paste(_ text: String) {
+        take(text)
+        held = nil
+    }
+
+    /// Whether the field holds a node a link put there, not yet asked: Continue asks it (`lookUp`).
+    var waitsForYou: Bool {
+        guard case .node? = target, let held else { return false }
+        return held == link
+    }
+
+    /// You went on: the node the field names is asked what it offers.
+    func lookUp() {
+        held = nil
+        look()
+    }
+
+    /// Asks the node the field names what it offers, once the field rests (0.4 s), and only when it names another node
+    /// you typed, pasted or went on to. An invite is its own way in: nothing is asked for one.
     func look() {
         var origin: URL?
-        if case .node(let named, _)? = target { origin = named }
+        if case .node(let named, _)? = target, !waitsForYou { origin = named }
         if origin == looking, origin != nil { return }
         lookTask?.cancel()
         looking = nil
@@ -168,7 +191,7 @@ import Observation
 
     func restart() {
         task?.cancel()
-        (task, link, problem, stage, chosen) = (nil, "", nil, .entering, nil)
+        (task, link, problem, stage, chosen, held) = (nil, "", nil, .entering, nil, nil)
     }
 
     /// The key the fleet knows but won't accept: forget it, so a fresh invite makes a new device.
