@@ -10,14 +10,19 @@ What a release has to say beyond its commits: what you must do, and by when. The
     package (npm, PyPI, an OCI image) is prepared for your review on a Linux node (`invincible connector add <id>
     --package|--registry`): installed in a sandbox whose only way out is its registry, held to its digest, and listed
     there with no way out at all. Only your yes to that review (`invincible connector review <id> --approve <review>`)
-    makes it a connector; it then runs in a sandbox of its own when called, and stops when idle. An update is a review
-    of its own (`invincible connector update <id>`).
+    makes it a connector; it then runs in a sandbox of its own when called, and stops when idle. A review is given no
+    secret and no data of yours, shows each tool's whole definition (`--tool <name>`), and asks you for every tool you
+    haven't classed (`--claims` takes what each claims). An update is a review of its own (`invincible connector update
+    <id>`), which names everything that changed and keeps your arguments and env. `invincible connector disallow <id>
+    '*'` keeps one for your agent alone.
   - **What you do:** nothing to keep what you have. To run a package's server, a Linux node with Docker and the workshop
     image (`invincible sandbox build`, as its sandboxes have); its env's values go in the vault for it (`invincible
     secret set <secret> --connector <id>`).
   - **What you may see:** a Mac's node refuses to run one (424) and says why. A node older than this one shows a
     package's connector as one it can't read, and calls none. A package whose tools' definitions, or whose dependencies
     installed on another node, aren't the ones you reviewed isn't called until you review it again, and a notice says so.
+    A server that lists its tools only with a real key can't be reviewed. After an update, standing orders over its tools
+    and actions that wait are asked again.
   - **Where it is said:** docs/SECURITY.md, "MCP servers shipped as packages".
 - **Projects as T3 Code holds them, your forge accounts, and Settings in ten groups.**
   - **What changes:** a project has its remotes, the one that stands for it, and how its chats work: where it has a

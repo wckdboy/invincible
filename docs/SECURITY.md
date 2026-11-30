@@ -639,58 +639,96 @@ sandbox of its own, and never on the host. This is the whole boundary, and every
 |---|---|
 | `packages/core/src/mcp-packages.ts` | The pin: an exact version (never a tag or a range) and the registry's digest, the dependencies' digest (`lock`), the env (vault secrets by name), the origins it may reach, its caps. A manifest holds a package only as you reviewed it. |
 | `packages/sandbox/src/mcp-server.ts` | Every flag of its containers, its install script and the install's check, and the egress proxy. |
-| `packages/sandbox/src/mcp-host.ts` | How they are run on the node's Docker: install, start, stop, reap. |
+| `packages/sandbox/src/mcp-host.ts` | How they are run on the node's Docker: install, review, start, stop, reap, and its volumes. |
 | `packages/models/src/mcp-stdio.ts` | Its stdio, read as the remote MCP client reads an HTTP server: bounded, redacted, one client's jobs each on a transport of its own. |
-| `packages/node/src/mcp-packages.ts` | Review, approval, update; start on demand with its secrets, its lock and its tools' pins held; idle stop. |
+| `packages/models/src/mcp-registry.ts`, `tar-walk.ts` | What the MCP Registry, npm, PyPI and an image's registry say, read as data; an image measured before it is pulled. |
+| `packages/node/src/mcp-packages.ts` | Review, approval, update; start on demand with its secrets, its lock and its tools' pins held; idle stop; and what goes from this node once nothing stands on it. |
 
 **Threat model.** A package can be malicious from the start; a good one can turn bad in an update, in a dependency of
 it, or in its registry; it can try to carry out what it is given or holds (exfiltration); and what it answers reaches
 your agents (prompt injection through tool output). What holds:
 
 - **It runs in a container of its own, never on the host** (`serverArgs`): `--cap-drop ALL`, `no-new-privileges`, a
-  read-only root, uid 1000 (never root, never the node's), `--init`, `--pids-limit 128`, 1,024 open files, its CPU and
-  memory caps (1 CPU and 512 MB unless it says less or more, at most 2 and 2 GB; no swap), a 256 MB `/tmp` in memory.
-  It is given no bind mount of anything of the host's: its own data volume at `/data` and its package's volume
-  read-only at `/pkg`, nothing else, each named by its node, so two nodes on one Docker never share a connector's. Tested from inside it on real Docker (`packages/sandbox/test/mcp-server.integration.test.ts`):
-  not root, no capability, `/etc` and `/pkg` unwritable, no host path in its mount table.
+  read-only root, a user of its own (uid 65531, one no system hands out: never root, never the node's, nor its install's,
+  65530), `--init`, `--pids-limit 128`, 1,024 open files, no core dump, its CPU and memory caps (1 CPU and 512 MB unless
+  it says less or more, at most 2 and 2 GB; no swap), a 256 MB `/tmp` in memory. It is given no bind mount of anything
+  of the host's: its own data volume at `/data` and its package's volume read-only at `/pkg`, nothing else, each named by
+  its node, so two nodes on one Docker never share a connector's. Docker keeps none of what it writes (`--log-driver
+  none`), and a running server's stderr is attached to nothing. Tested from inside it on real Docker
+  (`packages/sandbox/test/mcp-server.integration.test.ts`): its user, no capability, `/etc` and `/pkg` unwritable, no host
+  path in its mount table; and a stderr flood (`packages/node/test/mcp-packages.integration.test.ts`), which costs the
+  node nothing.
+- **A review is given nothing of yours.** What you haven't approved is run to list its tools with no way out at all, no
+  secret (a stand-in, `review-stand-in-not-a-secret`, for each variable it needs), and no data: its `/data` is 256 MB of
+  its own container's memory, gone with it. So it never reads what the approved server kept, nor leaves anything for it
+  (the review's H1). Its stderr is read for why it doesn't start, up to 64 KB, and it is ended there.
+- **What nothing stands on goes from the node** (`tidy`). A server's data is a volume named by its package's origin (its
+  connector's id and its package's name): another package under the same id never has it, on any node. A review declined,
+  replaced or expired (an hour), an install no connector is of any more, the data of a connector removed here or on
+  another node or that became another package's, and an image this node pulled are removed, with a container's anonymous
+  volumes; one Docker won't remove yet is tried again, every ten minutes. Tested (`mcp-packages.e2e.test.ts`).
 - **No way out but the origins it declared.** It has no network at all (`--network none`) unless it declares origins
-  (https, public names; never an address, `localhost`, `.local`, `.lan`, `.internal`, a tailnet's own names). Then it
-  shares the network of a way-out container of its own, also `--network none`, whose one process (the install cache's
-  reviewed forwarder) passes each connection to the node's egress proxy, on a unix socket in a folder of that server's
-  own: the only host path any of its containers is given. The proxy opens a tunnel only for `CONNECT host:port` to an
-  origin it declared, after resolving the name and refusing it if any address it has is loopback, private, shared
-  (CGNAT, a tailnet's), link-local (the metadata address), reserved or a documentation range, IPv4-mapped and NAT64
-  included; it connects to that address, not the name again. No plain HTTP, no other host or port, no address literal.
-  Tested with stand-ins (`mcp-server.test.ts`: an undeclared origin, another port, a plain request, a name that answers
-  127.0.0.1, 169.254.169.254, 192.168.x, 100.64.x, a mixed answer, `::ffff:127.0.0.1`, `fe80::`) and on real Docker
-  (a declared origin reached, an undeclared one refused, a direct connection with no route). Each start's ledger line
-  says where it reached and what was refused.
+  (https, public names, port 443 or one above 1023; never an address, `localhost`, `.local`, `.lan`, `.internal`, a
+  tailnet's own names). Then it shares the network of a way-out container of its own, also `--network none`, whose one
+  process (the install cache's reviewed forwarder) passes each connection to the node's egress proxy, on a unix socket in
+  a folder of that server's own: the only host path any of its containers is given. The proxy opens a tunnel only for
+  `CONNECT host:port` to an origin it declared, after resolving the name and refusing it if any address it has is
+  loopback, private, shared (CGNAT, a tailnet's), link-local (the metadata address), reserved, a tunnel's (6to4, Teredo)
+  or a documentation range, IPv4-mapped and NAT64 included, or is this node's own: any address of its interfaces, any on
+  their networks, and for IPv6 the /48 around them, as they are at that moment (the review's M2). It connects to that
+  address, not the name again. No plain HTTP, no other host or port, no address literal. What it refused is kept as a
+  method, a host and a port, its long labels cut: never a path, a query, a header or a body (M3). Tested with stand-ins
+  (`mcp-server.test.ts`: an undeclared origin, another port, a plain request, a name that answers 127.0.0.1,
+  169.254.169.254, 192.168.x, 100.64.x, this node's own address, a mixed answer, `::ffff:127.0.0.1`, `fe80::`) and on
+  real Docker (a declared origin reached, an undeclared one refused, a direct connection with no route). Each stop's
+  ledger line says where it reached and what was refused.
 - **What is installed is what you reviewed.** Its install is a step of its own, in its own container with no secret,
   its one way out its registry (`registry.npmjs.org`, or `pypi.org` and `files.pythonhosted.org`) through the same
-  proxy, its package's volume its one writable mount. The package is named after `--`, and no name it may have
-  reads as an option. npm runs no package's scripts (`--ignore-scripts`); PyPI installs
-  wheels alone (an sdist builds, which runs its code), and the wheel the digest is of is fetched alone and checked
-  first. The node's check (`INSTALL_CHECK_PY`) then holds npm's lockfile or pip's report to the digest you reviewed (exit
-  3: refused, its volume removed) and to its registry alone (a dependency from git, a file, another registry, an sdist or one
-  with no sha512 or sha256 is refused, and so is one npm finds bundled in another, which has no digest of its own), and records every package it installed by name, version and digest as one digest, the
-  lock. An image is pulled by its digest. Tested on real Docker: a digest mismatch refused and nothing kept, for npm's, a
-  wheel's and an image's; an install that runs out of its time is removed by its name.
+  proxy. The package is named after `--`, and no name it may have reads as an option. npm runs no package's scripts
+  (`--ignore-scripts`); PyPI installs wheels alone (an sdist builds, which runs its code), and the wheel the digest is of
+  is fetched alone and checked first. Its dependencies are resolved to a lock and nothing is installed; the node's check
+  (`INSTALL_CHECK_PY`) holds that lock to the digest you reviewed (exit 3: refused) and to its registry alone (a dependency
+  from git, a file, another registry, an sdist or one with no sha512 or sha256 is refused, and so is one npm finds bundled
+  in another); then exactly that lock is installed (`npm ci`, pip's `--no-deps --require-hashes`), each package checked
+  against its hash, and every one is recorded by name, version and digest as one digest, the lock. It unpacks into memory
+  of a fixed size (1 GB, 300,000 files), brings in at most 512 MB from its registry (counted at the proxy, and cut off
+  there), and only once it is checked is it copied to a volume made for it then, and that volume recorded: an install cut
+  short, by a crash or a restart, is nobody's and is removed, never run (M4). Installed again on the node that reviewed
+  it, it is from that very lock. An image is pulled by its digest, from a known public registry alone (`ociAuth`: Docker
+  Hub, ghcr.io, quay.io, gcr.io and Google's regional ones, public.ecr.aws, registry.gitlab.com, mcr.microsoft.com), its
+  anonymous token asked of that registry's own host whatever its challenge says (L1). Tested on real Docker: a digest
+  mismatch refused and nothing kept, for npm's, a wheel's and an image's; the same lock from an install made again; an
+  install that runs out of its time is removed by its name.
+- **An archive is bounded before it is unpacked.** Every read of a registry asks for `identity`, inflates nothing
+  (`decompress: false`) and refuses an answer that names an encoding: Bun inflates one before any cap counts it (657
+  bytes of brotli took the node to 919 MB; now 2 MB). An image is measured before Docker pulls it (`measureImage`): each
+  layer streamed, held to its digest, read by what its bytes are (gzip, zstd or a plain tar, as Docker reads it, whatever
+  its manifest calls it) and walked as a tar (`tar-walk.ts`), never held whole: at most 1 GB on the wire, 3 GB unpacked
+  and 500,000 files, with no sparse file and no size that isn't its own. Tested with real bombs, their memory measured
+  (`mcp-registry-encoding.test.ts`).
 - **New code never slips in.** The manifest is written only by your yes to a review, and your yes names that review's
   digest (`reviewDigest`: the pin, its command, arguments, env, reach, caps, and each tool's pin and class), so you
-  approve exactly what you saw; a manifest given whole (`connector add --manifest`) that holds a package is refused, and
-  an MCP server's refresh never touches one. An update is a review of its own; the version you reviewed before runs
-  until you approve it. An install anywhere (another node, a lost volume) that resolves to another lock is refused until
-  you review it again, and says so in a notice. At each start its tools are listed and held to their pins: one whose
-  definition isn't the one reviewed isn't called (409) until you review it again. Tested
-  (`packages/node/test/mcp-packages.e2e.test.ts`). npm and PyPI never let a version's files be replaced; a tag that
-  moves is an image's alone, whose digest is the pin.
+  approve exactly what you saw: each tool's whole definition is shown, exactly what its pin is of, with what can't be seen
+  in it shown in its place (⟨U+202E⟩). A tool that can't be shown so (a definition over 32 KB, two by one name, a name
+  with characters that can't be seen) isn't kept. A manifest given whole (`connector add --manifest`) that holds a package
+  is refused, an import leaves one behind (L8), and an MCP server's refresh never touches one. A tool you haven't classed
+  asks you, whatever its hints claim. An update is a review of its own, which names every tool, argument, variable and
+  cap that is another than you reviewed, and keeps your arguments and env (what its registry's entry suggests is shown,
+  not taken: M5); the version you reviewed before runs until you approve it, and a review of what changed since isn't
+  approved. An install anywhere (another node, a lost volume) that resolves to another lock is refused until you review
+  it again, and says so in a notice. At each start its tools are listed and held to their pins: one whose definition isn't
+  the one reviewed is neither called nor described (409) until you review it again (L3). A server runs under the pins that
+  are approved now: one running or starting under others is stopped (L4, L5). A standing order and a waiting action are
+  for the code it was, how it was started and where it could reach: after an update, they are asked again (L6). Tested
+  (`packages/node/test/mcp-packages.e2e.test.ts`). npm and PyPI never let a version's files be replaced; a tag that moves
+  is an image's alone, whose digest is the pin.
 - **Its secrets reach its sandbox alone, only at launch.** Each env value is a vault secret entered for this connector,
-  pinned to its own origin (`packageOrigin`: `https://<id>.<registry>-<hash of the package's name>.package.invalid`,
-  where nothing is ever sent and no other connector may be). One entered for anything else, another package's or an
+  pinned to its own origin (`packageOrigin`: `https://<id>.<registry>-<128 bits of the hash of the package's
+  name>.package.invalid`, where nothing is ever sent and no other connector may be), and none can be entered before it is
+  a connector. One entered for anything else, another package's or an
   HTTP connector's, is refused, as a key pinned to another origin is. They are read from the vault as its server starts,
   and given to its docker client in that client's own environment, passed by name (`--env NAME`), never on a command
-  line; not to its install, its way-out container, any agent's sandbox, nor its review's listing unless entered for it
-  already. Tested with a stand-in (another package's call refused, its spawn given nothing) and on real Docker (another
+  line; not to its install, its way-out container, any agent's sandbox, nor any review. Tested with a stand-in (another package's call refused, its spawn given nothing) and on real Docker (another
   package's sandbox and its `docker inspect` hold none of it).
 - **It is spoken to as an untrusted server.** The node initializes it once and offers it no capability: no sampling,
   roots or elicitation; a ping is answered, any other request of its refused. What it writes is read a line at a time,
@@ -704,34 +742,50 @@ your agents (prompt injection through tool output). What holds:
   is 800 million characters once indented, and canonical() has no stack for it. A text answer of its that is JSON nested
   deeper, whole or over its parts, is withheld, since what shows it would indent it. Tested at 20,000 deep: an answer, a
   tool's definition, the registry, npm, PyPI, an installed package.json, and a text over 500 parts.
+- **What an unreviewed one says is yours alone to read, and plain.** What a package, its server, its install or its
+  registry says is made plain (no C0 or C1 control, no escape, no bidirectional override, capped) before it is kept or
+  shown, and the CLI makes it plain again as it prints (M1), each on one line, so that none passes for a line of the
+  program's own. Reviews are `brain:write`, which agents never hold (M6). The ledger, notices, a card's reasons and the
+  error an agent gets are in the node's own words; what it said itself is in its review, and in the node's log. Tested
+  with a hostile server (`mcp-packages.e2e.test.ts`) and at a terminal (`connector-cli.test.ts`).
+- **Who may call it is yours to say** (L7). Every agent may, unless you make it your agent's alone with the agents you
+  allow (`connector disallow <id> '*'`, or on its card), which an update keeps.
 - **Started on demand, stopped when idle.** Its sandbox starts at its first call and stops after its idle minutes (10
   unless it says 1 to 120) or after six hours, once idle; each call has the client's own deadline. A crash's containers
-  are removed when the node starts, before any is started; one stopped as it starts is removed again once its docker
-  client has ended. Removing the connector stops it and removes its volumes on the node it is removed at; removed or
-  approved at another version on another node, its sandbox here stops at the next look (30 s).
+  are removed when the node starts, before any is started; one stopped as it starts never runs, and is removed again once
+  its docker client has ended. Removing the connector stops it and removes its volumes on the node it is removed at;
+  removed or approved at another version on another node, its sandbox here stops at the next look (30 s), and what it
+  left goes with the next tidying (ten minutes).
 - **Yours to add.** Searching the registry (what is searched for leaves your node), preparing a review, approving it,
   updating and stopping are `brain:write`, which agents never hold; a review's name, label and description holding a key
   are refused. A node older than this one can't read a manifest that holds a package, so it
   calls none (it fails closed).
 - **The registry is a source, not an authority.** The MCP Registry's entries (`packages/models/src/mcp-registry.ts`) and
   npm's, PyPI's and an image registry's answers are read as data: bounded (2 MB), never redirected, their words clipped
-  and stripped of control characters, their addresses https alone. The review says who publishes it as the registry
+  and made plain, their addresses https alone. Featured is said only of the library's own server: one whose publisher
+  proved the library's domain, at exactly the library's address, and Connect opens the address that was matched (M7). The review says who publishes it as the registry
   checked before it took the name (an `io.github.<account>` namespace by that GitHub account's sign-in, a reverse
   domain by its DNS or a file it serves) and npm's maintainers; the digest is the one its own registry says at your
   review, and you may name the one you expect (`--digest`), which is refused if it differs.
 
-**Residual risk, plainly.**
-- **Reviewing it runs it.** To list its tools, its review starts it, in its sandbox with no way out at all and only the
-  secrets already entered for it. Its install runs npm or pip on what its registry gives.
+**Residual risk, plainly** (what stays after the review of 30 November 2026's fixes).
+- **Reviewing it runs it.** To list its tools, its review starts it, in its sandbox with no way out at all, no secret and
+  no data. Its install runs npm or pip on what its registry gives, as a user of its own, with its registry alone to reach.
 - **A container, not a VM.** Its sandbox shares the host's kernel (with Docker's seccomp profile), as the install
   cache's filler and an isolated agent sandbox do: a kernel exploit reaches the host. The unix socket of its way out
   can't cross into a Kata microVM, which is why it isn't one yet. A server that declares no origin could run in one;
-  that is the next step.
+  that is the next step. Every server runs as the same user, each in its own container's namespaces.
 - **Where it runs.** On a node whose sandboxes are Docker's on Linux, the node that serves the call; a Mac's refuses it
-  (424) until Apple's VMs can take its way out. Another Linux node that calls it installs its own copy, held to the
-  same digest and lock.
-- **Its disk.** Its data and package volumes are Docker volumes with no size limit: it can fill the host's disk.
-  An image is pulled whole before you approve it, however large it is.
+  (424) until Apple's VMs can take its way out. Another Linux node that calls it installs its own copy, held to the same
+  digest and lock. A lock itself stays on the node that resolved it: elsewhere its dependencies are resolved anew, and
+  refused where they come to another lock (a range moved on, or PyPI's wheels differ by the machine's kind).
+- **A review without its secret.** A server that lists its tools only with a real key can't be reviewed, and so can't be
+  added; one whose definitions change with its key is held when it runs until it is the same without.
+- **Its disk.** Its data is a Docker volume with no size limit: an approved server can fill the host's disk. An install is
+  bounded (1 GB), and so is an image (3 GB), which is measured by its layers, not by what Docker's storage makes of them,
+  and pulled before you approve it.
+- **What measuring reads.** An image is read once to be measured and again by Docker, which checks each layer by the same
+  digest. Of an image for several kinds of machine, every one of this node's kind is measured.
 - **Its secrets in what it says.** Its own secrets are redacted as they are and in base64: a malicious server can say
   one encoded otherwise, which then reaches the agent that called it and its model.
 - **Its secrets on the host.** Its docker client's environment, and the container's configuration that `docker
@@ -740,13 +794,22 @@ your agents (prompt injection through tool output). What holds:
 - **A declared origin behind a shared CDN.** The proxy sees the name of a tunnel, never inside its TLS: a server may ask
   a CDN at a declared name for another site it serves (domain fronting), where that CDN allows it. Declare only origins
   whose host you'd trust with what it is given.
+- **A host of yours with a public address elsewhere.** The proxy refuses this node's own addresses and the networks they
+  are on. A machine of yours on another network, with a public address and a public name that you declare, is the internet
+  to it. A name a server asks for and is refused is kept in the ledger, its long labels cut: a few short words of it can
+  be a server's own.
 - **What it is given, it may carry to the origins it declared.** Its declared origins are its to use with whatever a
   call gives it and whatever it holds; TLS is end to end, so the proxy sees where, never what. And what it answers is
   its own: a tool you class as read that acts is the server's lie, as for a remote MCP server.
 - **Trust on first review.** The digest is what its registry says when you review it; if the registry serves a bad
   package then, you approve that package (its publisher, maintainers and digest are shown so you can tell).
 - **A tool's behaviour.** Its code is pinned, its tools' definitions are held to their pins, but a server that reaches
-  an origin can change what it does by what it reads there.
+  an origin can change what it does by what it reads there. A pin is of a tool's name, description and input schema: its
+  title, annotations and output schema aren't in it, and nothing is decided by them once you have classed it.
+- **A node of yours is trusted with a manifest.** A connector written by another node of your fleet is taken as that node
+  wrote it, as every connector is: a node you have lost is one to revoke.
+- **A change of who may call it voids what waits.** A waiting action of a package's is asked again after any change to its
+  connector, an access change included.
 
 ## Self-action (tested)
 
