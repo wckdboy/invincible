@@ -1612,6 +1612,9 @@ try {
       `(() => { const rows = [...document.querySelectorAll(".settings-panel .item")].filter((one) => ${JSON.stringify(row ?? "")} === "" || one.querySelector(".item-title")?.textContent.trim() === ${JSON.stringify(row ?? "")}); const el = (rows.length ? rows : [document.querySelector(".settings-panel")]).flatMap((one) => one ? [...one.querySelectorAll("button")] : []).find((b) => b.textContent.trim() === ${JSON.stringify(label)} || b.getAttribute("aria-label") === ${JSON.stringify(label)}) ?? [...document.querySelectorAll(".settings-panel button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)}); if (!el) throw new Error("nothing to press in Settings: " + ${JSON.stringify(label)}); el.click(); })()`;
     // A request to connect made now, so it is still waiting (ten minutes) when its page is shot.
     const asking = routes.switchApps ? (await appAt("ChatGPT", "https://chatgpt.example.test/connector/oauth_callback", "mind:read chat connect")).request : "";
+    /** An outside app's row in Needs you, opened once its list has loaded (a phone's sheet opens before it has). */
+    const openApps = (kind: string) =>
+      `new Promise((done) => { const until = performance.now() + 15000; const look = () => { const row = document.querySelector(".decision[data-app][data-kind=${kind}] .decision-open"); if (row) { row.click(); done(); } else if (performance.now() > until) done(); else setTimeout(look, 50); }; look(); })`;
     const views: View[] = [
       // Connected apps (views/apps.ts): the consent page an app sends your browser to, and the apps in Settings → Permissions.
       ...(asking
@@ -1621,8 +1624,8 @@ try {
             { name: "apps-approve", hash: "", request: () => appAt("ChatGPT", "https://chatgpt.example.test/connector/oauth_callback", "mind:read chat connect sandbox").then((one) => `#/apps/allow/${one.request}`), steps: ["new Promise((done) => setTimeout(done, 1200))", press("Allow")], wait: ".solo-card.consent .consent-head q" },
             { name: "settings-apps", hash: "#/settings/permissions", wait: ".settings-panel .item-title q" },
             // (An app's ask: its task's thread, and its call's whole card.)
-            { name: "apps-ask-task", hash: "#/inbox", steps: [`[...document.querySelectorAll(".decision[data-kind=proposal] a.decision-open")].find((el) => el.textContent.includes("outside app"))?.click()`], wait: ".thread-ask .callout" },
-            { name: "apps-ask-call", hash: "#/inbox", steps: [`[...document.querySelectorAll(".decision[data-kind=action] button.decision-open")].find((el) => el.textContent.includes("outside app"))?.click()`], wait: "dialog .callout" },
+            { name: "apps-ask-task", hash: "#/inbox", steps: [openApps("proposal")], wait: ".thread-ask .callout" },
+            { name: "apps-ask-call", hash: "#/inbox", steps: [openApps("action")], wait: "dialog .quote" },
           ]
         : []),
       { name: "agents", hash: "#/team" },
