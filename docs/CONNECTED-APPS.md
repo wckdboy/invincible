@@ -10,7 +10,7 @@ This is the design. The boundary in full, and what was tested, is in [SECURITY.m
 
 - **Any MCP client can ask; only you allow it.** A client starts OAuth 2.1's authorization code flow at the node's
   public origin. Nothing is granted until you allow it, on the node's own page, from a device of yours.
-- **Off until you turn it on.** `invincible clients on`, or Settings → Connected apps (`fleet:admin`). Off, every route
+- **Off until you turn it on.** `invincible apps on`, or Settings → Connected apps (`fleet:admin`). Off, every route
   below answers 404. On, it needs the node's public origin (https; plain http only on loopback, for testing), the one
   Easy Connect uses: every address the node names (issuer, endpoints, the MCP endpoint) is that origin, never a
   request's Host.
@@ -25,10 +25,18 @@ One app's permission, on this node alone (node-local, like an arm; nothing of it
 notices). You choose each part on the consent page:
 
 - **Scopes**, from five: `mind:read` and `chat` at once; `mind:write`, `connect` and `sandbox` wait for your approval
-  (below). Never `vault:read`, `vault:write`, `fleet:admin`, `brain:write` or `gateway:mint`, whatever is asked.
+  (below). Never `vault:read`, `vault:write`, `fleet:admin`, `brain:write` or `gateway:mint`, whatever is asked. The
+  page says each in plain words: `mind:read` reads your agent's memory and its ledger, anything private already noted
+  there included (a mail's first lines can reach the ledger), and what it reads goes to the app's company; `chat` drafts
+  loops for you to add and asks the agents you name for tasks, which wait for you.
+- **What it reads**: your memory and the ledger, or the ledger alone (the ledger, what needs you, and nothing of your
+  memory, the archive, skills or kept work). An app's only door is its tools, so this is a cut of the tools it is
+  offered.
 - **Which agents** it may ask for work: none unless you name them.
-- **A spend limit**, in dollars a day: what the work it asks for may commit, each task's budget counted as it is
-  asked. $0 unless you say.
+- **A spend limit**, in dollars a day: everything it causes that spends counts, each task's budget as it is asked.
+  $0 unless you say, and then nothing that spends works; the page and the refusal say how to raise it (Settings →
+  Connected apps, `invincible apps limit`). Only a device that holds `fleet:admin` sets one above $0. What spends:
+  the tasks it asks for. Its sandboxes have no network and no models, `decide` is held back, and it runs no chat turns.
 - **An expiry**: 1, 7, 30 or 90 days (30 unless you say). Its tokens never outlive it.
 
 Its tools are the primary's own (`tools.ts`, as stdio's), cut to its scopes, run in the node as the agent
@@ -46,21 +54,24 @@ which spends model money outside any budget.
 3. The page shows the client's name (its claim, quoted), its `client_id` and where it returns, each host in full,
    warning when it returns to this computer or to an app's own scheme. You choose the scopes, agents, spend and expiry.
 4. Your device signs the consent, from a page at the node's public origin (its `Origin`). It grants only what that
-   device holds itself. The client gets a code (single use, two minutes, bound to it, its redirect, its PKCE challenge
+   device holds itself. The client gets a code (single use, five minutes, bound to it, its redirect, its PKCE challenge
    and the resource), with `iss` (RFC 9207).
 5. Its tokens: an access token for 15 minutes, bound to this node's MCP endpoint; a refresh token that rotates at each
    use, and whose reuse ends every token of the grant. Tokens are kept as hashes.
-6. A new connection is a notice to every device of yours, and a ledger line.
+6. A new connection is a notice to every device of yours, and a ledger line. So are a refresh token used twice (every
+   token of the grant ends) and an app reaching its spend or rate limit.
 
-**Wider scopes go to Needs you.** `mind:write` (the shared mind every agent reads), `connect` (your services) and
-`sandbox` (code on your machines) are never granted on the page a link brought you to. They wait as the grant's ask,
-approved or declined in Settings → Connected apps or `invincible clients approve`, from a device that holds
-`fleet:admin` and each scope it approves, as Easy Connect's wider scopes wait. The app works with its everyday scopes
-meanwhile, and gets the others at its next call once you approve.
+**Wider scopes wait for your approval.** `mind:write` (the shared mind every agent reads), `connect` (your services)
+and `sandbox` (code on your machines) are never granted by the consent itself. They wait as the grant's ask, approved
+or declined from a device that holds `fleet:admin` and each scope it approves, as Easy Connect's wider scopes wait:
+in Settings → Connected apps, Needs you, or `invincible apps approve`. Where the consenting device holds them, the
+consent page offers that approval right after, as a step of its own: the same approve route, its own signature, each
+scope named in plain words, none checked until you check it. The app works with its everyday scopes meanwhile, and gets
+the others at its next call once you approve.
 
 ## How you revoke
 
-Settings → Connected apps (any device of yours), `invincible clients revoke <id>`, or the app's own revocation (RFC
+Settings → Connected apps (any device of yours), `invincible apps revoke <id>`, or the app's own revocation (RFC
 7009). Revoked, or expired, its tokens are gone and its next call is refused (401). Each app shows its grant, its last
 use, its calls and what it committed today.
 
@@ -73,7 +84,11 @@ is refused with 403. A missing, expired, revoked or wrong-resource token gets 40
 metadata's address (RFC 9728).
 
 Every call is the app's: its own principal (`arm:app.<grant>`, a name no arm can be minted under), its own sandboxes, a
-ledger line per call naming the app and the tool (never its arguments), and rate limits per grant.
+ledger line per call naming the app, the tool, the agent it asked and what it committed (never its arguments), and rate
+limits per grant.
+
+One word for it everywhere: apps (`invincible apps`, `/api/apps/*`, Connected apps, `app` in the code). "Client" is
+said only inside the OAuth layer, where it is the specification's word.
 
 ## What an outside app can never do
 
@@ -83,7 +98,9 @@ ledger line per call naming the app and the tool (never its arguments), and rate
 - use its token anywhere but the MCP endpoint: never `/api/*`, another listener or another resource;
 - use the primary's own tools (giving tasks on its word, its computer, a Mac's screen), your conversations or the
   archived chats;
-- read a private connector (mail, Drive, Home Assistant, your books): refused to apps in this version;
+- use your mail, Drive, Home Assistant or books (the private connectors): refused to apps in this version, and the
+  consent page and Connected apps say so;
+- reach the network or a model from a sandbox of its own: its sandboxes are isolated;
 - spend past its limit, outlive its expiry, or widen its own grant;
 - become a device or a node.
 
@@ -96,12 +113,13 @@ ledger line per call naming the app and the tool (never its arguments), and rate
 | `GET /oauth/authorize` | anyone, rate limited | none: sends your browser to consent |
 | `POST /oauth/token`, `/oauth/register`, `/oauth/revoke` | anyone, rate limited | none: PKCE, a code, a token |
 | `POST /mcp` | an app's access token | its grant's scopes |
-| `POST /api/clients/request` | your devices | `mind:read` |
-| `POST /api/clients/consent` | your devices, at the public origin | `mind:read`, and each scope granted held |
-| `GET /api/clients` | your devices | `mind:read` |
-| `POST /api/clients/revoke` | your devices | `mind:read` |
-| `POST /api/clients/approve` | your devices | `fleet:admin`, and each scope approved held |
-| `POST /api/clients/switch` | your devices | `fleet:admin` |
+| `POST /api/apps/request` | your devices | `mind:read` |
+| `POST /api/apps/consent` | your devices, at the public origin | `mind:read`, and each scope granted held (a spend limit above $0: `fleet:admin` held) |
+| `GET /api/apps` | your devices | `mind:read` |
+| `POST /api/apps/revoke` | your devices | `mind:read` |
+| `POST /api/apps/approve` | your devices | `fleet:admin`, and each scope approved held |
+| `POST /api/apps/limit` | your devices | `fleet:admin` |
+| `POST /api/apps/switch` | your devices | `fleet:admin` |
 | `POST /api/team/ask` | a connected app alone | `chat` |
 
 ## For A2A
