@@ -44,9 +44,16 @@ export interface Target {
   auth: () => { header: string; value: string; key: string } | null;
 }
 
-/** What an agent said of a call, the key it carried taken out wherever it is there word for word (an agent that says back
- * the headers it was called with would else have it kept, listed and read by a model). */
-const without = (key: string | undefined) => (text: string): string => (key !== undefined && key.length >= 8 ? text.replaceAll(key, "[your key]") : text);
+/** What an agent said of a call, the key it carried taken out wherever it is there word for word, as a value or a name (an
+ * agent that says back the headers it was called with would else have it kept, listed and read by a model). Taken out of
+ * what its JSON says, not of how it is written: `\\/` and `\\u002b` are a key's characters too. */
+const without = (key: string | undefined) => {
+  const text = (words: string): string => (key !== undefined && key.length >= 8 ? words.replaceAll(key, "[your key]") : words);
+  const value = (v: unknown): unknown =>
+    typeof v === "string" ? text(v) : Array.isArray(v) ? v.map(value) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([name, one]) => [text(name), value(one)])) : v;
+  return { text, value: key !== undefined && key.length >= 8 ? value : (v: unknown) => v };
+};
+type Hide = ReturnType<typeof without>;
 
 export class A2ACallError extends Error {
   constructor(
@@ -65,14 +72,16 @@ export class A2ADepthError extends A2ACallError {}
 
 /** JSON as an outside agent wrote it, read only where it nests no deeper than A2A_LIMITS.depth (and a little for its
  * envelope): a part 20,000 deep is 40 KB on the wire and costs nothing to refuse here. */
-function readJson(text: string, what: string): unknown {
+function readJson(text: string, what: string, hide?: Hide): unknown {
   // (Counted over the text, before anything is made of it: core's json-bounded.ts.)
   if (!nestsWithin(text, A2A_LIMITS.depth + 8)) throw new A2ADepthError(`${what} nests deeper than ${A2A_LIMITS.depth} levels: not read`);
+  let value: unknown;
   try {
-    return JSON.parse(text);
+    value = JSON.parse(text);
   } catch {
     throw new A2ACallError(`${what} isn't JSON`);
   }
+  return hide ? hide.value(value) : value;
 }
 
 const CALL_MS = 60_000;
@@ -113,11 +122,11 @@ export async function readCard(url: string, origin: string, network: boolean, wi
 }
 
 /** What the protocol's error said, in a line. */
-function refusal(status: number, text: string): A2ACallError {
+function refusal(status: number, text: string, hide: Hide): A2ACallError {
   let message = "";
   let reason: string | null = null;
   try {
-    const body = JSON.parse(text) as { error?: { message?: unknown; details?: { reason?: unknown }[] } };
+    const body = readJson(text, "its error", hide) as { error?: { message?: unknown; details?: { reason?: unknown }[] } };
     if (typeof body.error?.message === "string") message = body.error.message;
     const r = body.error?.details?.find((d) => typeof d?.reason === "string")?.reason;
     if (typeof r === "string") reason = r;
@@ -144,7 +153,7 @@ export class A2AClient {
   ) {}
 
   /** A call's headers, and how what comes back of it is read. */
-  private carried(accept: string, json: boolean): { headers: Record<string, string>; hide: (text: string) => string } {
+  private carried(accept: string, json: boolean): { headers: Record<string, string>; hide: Hide } {
     const auth = this.target.auth();
     return {
       headers: {
@@ -169,8 +178,8 @@ export class A2AClient {
       { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: randomUUID(), method, params: this.withTenant(params) }) },
       { ...this.wire, yours: this.target.network, timeoutMs, cap: A2A_LIMITS.answerBytes },
     );
-    if (answer.status !== 200) throw refusal(answer.status, hide(answer.text));
-    const rpc = checked(A2ARpcAnswer, readJson(hide(answer.text), "its answer"), "answer");
+    if (answer.status !== 200) throw refusal(answer.status, answer.text, hide);
+    const rpc = checked(A2ARpcAnswer, readJson(answer.text, "its answer", hide), "answer");
     if (rpc.error) {
       const reason = Array.isArray(rpc.error.data) ? (rpc.error.data as { reason?: unknown }[]).find((d) => typeof d?.reason === "string")?.reason : undefined;
       throw new A2ACallError(`it answered with an error (${rpc.error.code}): ${rpc.error.message.replace(/\s+/g, " ").slice(0, 300)}`, null, typeof reason === "string" ? reason : null);
@@ -186,8 +195,8 @@ export class A2AClient {
       { method, headers, ...(body !== null ? { body: JSON.stringify(this.withTenant(body)) } : {}) },
       { ...this.wire, yours: this.target.network, timeoutMs, cap: A2A_LIMITS.answerBytes },
     );
-    if (answer.status < 200 || answer.status > 299) throw refusal(answer.status, hide(answer.text));
-    return readJson(hide(answer.text), "its answer");
+    if (answer.status < 200 || answer.status > 299) throw refusal(answer.status, answer.text, hide);
+    return readJson(answer.text, "its answer", hide);
   }
 
   private query(params: Record<string, string | number | undefined>): string {
@@ -238,21 +247,23 @@ export class A2AClient {
     const type = response.headers.get("content-type") ?? "";
     if (response.status !== 200 || !type.startsWith("text/event-stream")) {
       // (Read no further than an error's worth, however much it sends: a stream's answer that isn't events is one.)
-      const text = hide(await readCapped(response, ERROR_BYTES).catch(() => ""));
+      const text = await readCapped(response, ERROR_BYTES).catch(() => "");
       if (response.status === 200) {
         // (A JSON-RPC error comes back as JSON, not as a stream.)
+        let said: unknown = null;
         try {
-          const body = A2ARpcAnswer.safeParse(JSON.parse(text));
-          if (body.success && body.data.error) throw new A2ACallError(`it answered with an error (${body.data.error.code}): ${body.data.error.message.slice(0, 300)}`);
-        } catch (error) {
-          if (error instanceof A2ACallError) throw error;
+          said = readJson(text, "its answer", hide);
+        } catch {
+          // (Nothing the protocol says: its type alone is said.)
         }
-        throw new A2ACallError(`it answered a stream with ${hide(type.split(";")[0]!).slice(0, 100) || "no type"}, not events`);
+        const body = A2ARpcAnswer.safeParse(said);
+        if (body.success && body.data.error) throw new A2ACallError(`it answered with an error (${body.data.error.code}): ${body.data.error.message.slice(0, 300)}`);
+        throw new A2ACallError(`it answered a stream with ${hide.text(type.split(";")[0]!).slice(0, 100) || "no type"}, not events`);
       }
-      throw refusal(response.status, text);
+      throw refusal(response.status, text, hide);
     }
     for await (const data of events(response, { eventCap: A2A_LIMITS.answerBytes, totalCap: STREAM_TOTAL, idleMs: STREAM_IDLE_MS })) {
-      let body = readJson(hide(data), "an event of its stream");
+      let body = readJson(data, "an event of its stream", hide);
       if (rpc) {
         const answer = checked(A2ARpcAnswer, body, "event");
         if (answer.error) throw new A2ACallError(`its stream ended with an error (${answer.error.code}): ${answer.error.message.slice(0, 300)}`);

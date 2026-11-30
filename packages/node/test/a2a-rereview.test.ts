@@ -950,3 +950,28 @@ describe("F1: what is written as a task is followed", () => {
     after.close();
   });
 });
+
+describe("F3: a key an agent says back", () => {
+  test("in the words JSON has for its characters is taken out too, as a value or a name", async () => {
+    const key = "fake/echoed+key==0123";
+    const escaped = key.replaceAll("/", "\\/").replaceAll("+", "\\u002b").replace("f", "\\u0066");
+    for (const how of ["value", "name", "error", "event"] as const) {
+      const url = agent(({ id }) => {
+        const body = (json: string, type = "application/json", init: ResponseInit = {}) => new Response(json, { ...init, headers: { "content-type": type } });
+        if (how === "error") return body(`{"error":{"message":"bad token ${escaped}"}}`, "application/json", { status: 401 });
+        const data = how === "name" ? `{"${escaped}":1}` : `["${escaped}"]`;
+        const done = `{"jsonrpc":"2.0","id":${JSON.stringify(id)},"result":{"task":{"id":"t","contextId":"c","status":{"state":"TASK_STATE_COMPLETED"},"artifacts":[{"artifactId":"a","parts":[{"data":${data}}]}]}}}`;
+        return how === "event" ? body(`data: ${done}\n\n`, "text/event-stream") : body(done);
+      }, how === "event" ? streaming : {});
+      const { outside, vault } = node();
+      await added(outside, url);
+      vault.set("a2a.trip-planner", key, { origin: url, provider: "a2a.trip-planner" });
+      outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } });
+      const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+      await outside.tick({ force: true });
+      const whole = JSON.stringify(outside.task(given.id));
+      expect([how, whole.includes(key)]).toEqual([how, false]);
+      expect([how, whole]).toEqual([how, expect.stringContaining("[your key]")]);
+    }
+  });
+});
