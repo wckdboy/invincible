@@ -1,4 +1,4 @@
-import { actionAppAsk, type ActionView, appName, callerName, plainLine, taskAppAsk, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { actionAppAsk, type ActionView, callerName, outsideApp, plainLine, taskAppAsk, type TeamSnapshot, type TeamTask } from "@invincible/core";
 import { hlcMs } from "../../../../apps/web/src/lib/time.ts";
 import { CliError, EXIT, usageError } from "./exit.ts";
 import type { Command } from "./io.ts";
@@ -26,7 +26,7 @@ function askerOf(by: string, primary: string): string {
 export function askView(item: ActionView | TeamTask, snapshot: Pick<TeamSnapshot, "tasks">, whoami: Pick<Whoami, "primaryName"> | null = null): AskView {
   if ("assignee" in item) {
     const inputs = { title: item.title, goal: item.goal, ...(item.gates.length ? { gates: item.gates } : {}), ...(item.budgetUsd !== undefined ? { budgetUsd: item.budgetUsd } : {}) };
-    const view: AskView = { id: item.id, kind: "proposal", op: "task.start", inputs, class: "proposal", by: item.app ? `${appName(item.app.name)} (outside app)` : (item.proposedBy ?? item.assignee), ...(item.app ? { app: item.app } : {}), task: item.id, title: plainLine(item.title), why: null, expires: null, hidden: 0 };
+    const view: AskView = { id: item.id, kind: "proposal", op: "task.start", inputs, class: "proposal", by: item.app ? outsideApp(item.app.name) : (item.proposedBy ?? item.assignee), ...(item.app ? { app: item.app } : {}), task: item.id, title: plainLine(item.title), why: null, expires: null, hidden: 0 };
     return { ...view, hidden: hiddenIn(view).length };
   }
   const agent = askingAgent(item);
@@ -37,7 +37,7 @@ export function askView(item: ActionView | TeamTask, snapshot: Pick<TeamSnapshot
     op: `${item.connector}.${item.tool}`,
     inputs: item.args,
     class: item.class,
-    by: item.app ? `${appName(item.app.name)} (outside app)` : askerOf(item.by, primaryName(whoami)),
+    by: item.app ? outsideApp(item.app.name) : askerOf(item.by, primaryName(whoami)),
     ...(item.app ? { app: item.app } : {}),
     task: working?.id ?? null,
     title: working ? plainLine(working.title) : null,

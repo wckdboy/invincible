@@ -1014,11 +1014,30 @@ try {
   const allowApp = async (request: string, choice: Record<string, unknown>) => {
     const answered = await fetch(`http://127.0.0.1:${port}${routes.appConsent!.path}`, { method: "POST", headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json", origin }, body: JSON.stringify({ request, allow: true, ...choice }) });
     if (!answered.ok) throw new Error(`allowing an app: ${answered.status} ${await answered.text()}`);
+    return (await answered.json()) as { redirect: string; grant: { id: string } };
+  };
+  /** What an app asks, as the app does it: its code exchanged, then each tool called at the MCP endpoint. */
+  const askAsApp = async (client: string, redirect: string, allowed: { redirect: string; grant: { id: string } }, calls: { name: string; arguments: Record<string, unknown> }[]) => {
+    await admin("approveApp", { id: allowed.grant.id, approve: true });
+    const token = (await (await fetch(`${origin}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", client_id: client, redirect_uri: redirect, code: new URL(allowed.redirect).searchParams.get("code")!, code_verifier: "m".repeat(43) }).toString() })).json()) as { access_token: string };
+    for (const params of calls) {
+      const said = await fetch(`${origin}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token.access_token}`, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }) });
+      const body = (await said.json()) as { result?: { isError?: boolean; content?: { text?: string }[] } };
+      if (!said.ok || body.result?.isError) throw new Error(`an app's ${params.name}: ${said.status} ${body.result?.content?.[0]?.text ?? ""}`);
+    }
   };
   if (routes.switchApps && routes.appConsent) {
     await admin("setPublicOrigin", { origin });
     await admin("switchApps", { on: true, asks: 1 });
-    await allowApp((await appAt("Claude", "https://claude.example.test/api/mcp/auth_callback", "mind:read chat")).request, { scopes: ["mind:read", "chat"], agents: ["ada"], dailyUsd: 5, days: 30 });
+    const claudeAt = "https://claude.example.test/api/mcp/auth_callback";
+    const claude = await appAt("Claude", claudeAt, "mind:read chat connect");
+    const claudes = await allowApp(claude.request, { scopes: ["mind:read", "chat", "connect"], agents: ["ada"], dailyUsd: 5, days: 30 });
+    // Its asks, so Needs you and a task's thread show an outside app's beside your agents'.
+    await admin("setConnector", { id: "notes", manifest: { id: "notes", label: "Notes", origin: "https://notes.example.test", tools: { post: { description: "Post a note.", method: "POST", path: "/notes", params: { text: { type: "string", required: true } }, class: "outward" } } } });
+    await askAsApp(claude.client, claudeAt, claudes, [
+      { name: "team_ask", arguments: { agent: "ada", title: "Summarise the importer's open questions", goal: "Read the importer's notes and list what is still open, with who it waits on.", budgetUsd: 1 } },
+      { name: "connector_call", arguments: { connector: "notes", tool: "post", args: { text: "Draft for the team" }, why: "The user asked me to share this." } },
+    ]);
     await allowApp((await appAt("Cursor", "http://localhost:8787/callback", "mind:read sandbox")).request, { scopes: ["mind:read", "sandbox"], reads: "ledger", days: 7 });
   }
   const gaveIn = await fetch(`http://127.0.0.1:${port}${routes.chat!.path}`, {
@@ -1599,8 +1618,11 @@ try {
         ? [
             { name: "apps-consent", hash: `#/apps/allow/${asking}`, wait: ".solo-card.consent .consent-scope" },
             // (Allowed, from a device that may approve what it asked for too: that step, a request of its own each time.)
-            { name: "apps-approve", hash: "", request: () => appAt("ChatGPT", "https://chatgpt.example.test/connector/oauth_callback", "mind:read chat connect sandbox").then((one) => `#/apps/allow/${one.request}`), steps: [press("Allow")], wait: ".solo-card.consent .consent-head q" },
+            { name: "apps-approve", hash: "", request: () => appAt("ChatGPT", "https://chatgpt.example.test/connector/oauth_callback", "mind:read chat connect sandbox").then((one) => `#/apps/allow/${one.request}`), steps: ["new Promise((done) => setTimeout(done, 1200))", press("Allow")], wait: ".solo-card.consent .consent-head q" },
             { name: "settings-apps", hash: "#/settings/permissions", wait: ".settings-panel .item-title q" },
+            // (An app's ask: its task's thread, and its call's whole card.)
+            { name: "apps-ask-task", hash: "#/inbox", steps: [`[...document.querySelectorAll(".decision[data-kind=proposal] a.decision-open")].find((el) => el.textContent.includes("outside app"))?.click()`], wait: ".thread-ask .callout" },
+            { name: "apps-ask-call", hash: "#/inbox", steps: [`[...document.querySelectorAll(".decision[data-kind=action] button.decision-open")].find((el) => el.textContent.includes("outside app"))?.click()`], wait: "dialog .callout" },
           ]
         : []),
       { name: "agents", hash: "#/team" },

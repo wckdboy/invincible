@@ -1,4 +1,4 @@
-import { appName } from "@invincible/core/app-ask";
+import { outsideApp } from "@invincible/core/app-ask";
 import type { ActionView } from "@invincible/core";
 import { boundWord, costOf, type Prices, spendTotal, type UsageLine } from "@invincible/core/spend";
 import type { TeamTask } from "@invincible/core/team";
@@ -107,7 +107,7 @@ export function actionReceipt(action: ActionView, names: { device: (id: string) 
     passed: action.state === "done",
     line: `${action.connector}.${action.tool} → ${action.target}`,
     rows: [
-      { label: "Asked by", value: action.app ? `${appName(action.app.name)} (outside app)` : askedBy(action.by, names.agent), tech: false },
+      { label: "Asked by", value: action.app ? outsideApp(action.app.name) : askedBy(action.by, names.agent), tech: false },
       { label: "Approved", value: approved, tech: false },
       ...(proof ? [unknown ? { label: "Why", value: proof.replace(/^outcome unknown: /, "").slice(0, 200), tech: false } : { label: "Proof", value: proof.slice(0, 200), tech: true }] : []),
       // What you said with your answer; for one you edited, which it was sent as; for one it approved itself, why.

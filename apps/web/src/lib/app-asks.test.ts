@@ -11,31 +11,31 @@ const its = (over: Partial<TeamTask> = {}): TeamTask => ({ id: "task-appasked000
 
 describe("a task an app asked for", () => {
   test("is said as the app's, with the agent it would reach, passed on or not; and yours or an agent's isn't", () => {
-    expect(taskAppAsk(its(), names)?.line).toBe("“Claude” (outside app) asks Ada for a task");
-    expect(taskAppAsk(its({ assignee: "lin", proposedBy: "ada", givenBy: undefined }), names)?.line).toBe("“Claude” (outside app) asks Lin for a task, passed on by Ada");
+    expect(taskAppAsk(its(), names)?.line).toBe("Outside app “Claude” asks Ada for a task");
+    expect(taskAppAsk(its({ assignee: "lin", proposedBy: "ada", givenBy: undefined }), names)?.line).toBe("Outside app “Claude” asks Lin for a task, passed on by Ada");
     const { app: _app, ...rest } = its({ givenBy: undefined, proposedBy: "ada" });
     const yours: TeamTask = rest;
     expect([taskAppAsk(yours, names), taskEcho(yours), askedByApp(yours)]).toEqual([null, {}, null]);
-    expect([taskEcho(its()), askedByApp(its())]).toEqual([{ app: APP.id }, "Asked by “Claude” (outside app)"]);
+    expect([taskEcho(its()), askedByApp(its())]).toEqual([{ app: APP.id }, "Asked by outside app “Claude”"]);
   });
 
   test("on its card, its thread and its agent's row, never as the agent's own proposal or your agent's", () => {
     for (const task of [its(), its({ proposedBy: "ada", givenBy: undefined })]) {
       const line = proposedLine(task, "Ada")!;
-      expect(line).toStartWith("“Claude” (outside app) asks");
+      expect(line).toStartWith("Outside app “Claude” asks");
       expect(line).not.toContain("Ada proposes");
       expect(givenLine(task)).toBeNull();
     }
-    expect(proposedLine(its({ status: "done" }), "Ada")).toBe("Asked by “Claude” (outside app)");
+    expect(proposedLine(its({ status: "done" }), "Ada")).toBe("Asked by outside app “Claude”");
     // Given again by your agent, once you approved it: still the app's first, and only.
     const again = its({ status: "running", givenBy: "primary", proposedBy: undefined });
-    expect([proposedLine(again, null), givenLine(again)]).toEqual(["Asked by “Claude” (outside app)", null]);
+    expect([proposedLine(again, null), givenLine(again)]).toEqual(["Asked by outside app “Claude”", null]);
   });
 });
 
 test("an approval an app asked for is said as the app's, and your yes says it back; another's isn't", () => {
   const action = { app: APP, connector: "github" } as unknown as ActionView;
-  expect(actionAppAsk(action, "GitHub")?.line).toBe("“Claude” (outside app) asks to use GitHub");
+  expect(actionAppAsk(action, "GitHub")?.line).toBe("Outside app “Claude” asks to use GitHub");
   expect(actionEcho(action)).toEqual({ app: APP.id });
   expect([actionAppAsk({} as ActionView, "GitHub"), actionEcho({} as ActionView)]).toEqual([null, {}]);
 });

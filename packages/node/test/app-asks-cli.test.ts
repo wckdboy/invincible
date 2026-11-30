@@ -33,7 +33,7 @@ test("invincible agents approve: an app's task is said as the app's, and the yes
   await teamCommand(a as never, "approve", ["task-appasked0001"], {});
   expect(a.calls.at(-1)).toEqual({ name: "controlTeam", input: { action: "approve", task: "task-appasked0001", app: APP.id } });
   const out = printed.join("\n");
-  expect(out).toContain("“Claude[2J” (outside app) asks Ada for a task: Tidy");
+  expect(out).toContain("Outside app “Claude[2J” asks Ada for a task: Tidy");
   expect(out).toContain("From an app you connected, not your agent.");
   expect(out).not.toContain("\u001b[2J");
   const { app: _app, ...yours } = task({ proposedBy: "ada", givenBy: undefined });
@@ -50,7 +50,7 @@ test("invincible action approve: an app's call is said as the app's, and the yes
   const a = api({ actions: { actions: [action()] }, decideAction: { action: action({ state: "approved" }) } });
   await actionCommand(a as never, "approve", ["a_1234567890123456789012"], {});
   expect(a.calls.at(-1)).toEqual({ name: "decideAction", input: { id: "a_1234567890123456789012", approve: true, app: APP.id } });
-  expect(printed.join("\n")).toContain("“Claude[2J” (outside app) asks to use forge");
+  expect(printed.join("\n")).toContain("Outside app “Claude[2J” asks to use forge");
   await actionCommand(a as never, "deny", ["a_1234567890123456789012"], {});
   expect(a.calls.at(-1)).toEqual({ name: "decideAction", input: { id: "a_1234567890123456789012", approve: false } });
   const { app: _app, ...yours } = action({ by: "arm:claude-code" });
@@ -63,9 +63,9 @@ test("inv asks: an app's are said as the app's, never as an agent's", () => {
   const style = { color: false, width: 100 } as never;
   for (const item of [task(), action(), task({ proposedBy: "ada", givenBy: undefined })]) {
     const view = askView(item as never, { tasks: [] });
-    expect([view.by.includes("(outside app)"), view.app?.id]).toEqual([true, APP.id]);
+    expect([view.by.startsWith("outside app “"), view.app?.id]).toEqual([true, APP.id]);
     const lines = askLines(view, style).join("\n");
-    expect(lines).toContain("(outside app) asks");
+    expect(lines).toContain("outside app “Claude[2J” asks");
     expect(lines).toContain("from an app you connected, not your agent");
     expect(lines).not.toContain("a task it proposed");
   }

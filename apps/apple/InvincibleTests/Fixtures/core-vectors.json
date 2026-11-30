@@ -50058,7 +50058,7 @@
         "ask": {
           "app": "“Claude”",
           "mark": "Outside app",
-          "line": "“Claude” (outside app) asks Ada for a task",
+          "line": "Outside app “Claude” asks Ada for a task",
           "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
           "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
         }
@@ -50076,7 +50076,7 @@
         "ask": {
           "app": "“Claude”",
           "mark": "Outside app",
-          "line": "“Claude” (outside app) asks Lin for a task, passed on by Ada",
+          "line": "Outside app “Claude” asks Lin for a task, passed on by Ada",
           "note": "From an app you connected, not your agent. It reaches Lin only if you approve it.",
           "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
         }
@@ -50094,7 +50094,7 @@
         "ask": {
           "app": "“Your agent”",
           "mark": "Outside app",
-          "line": "“Your agent” (outside app) asks Ada for a task",
+          "line": "Outside app “Your agent” asks Ada for a task",
           "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
           "echo": "ag_BBBBBBBBBBBBBBBBBBBBBB"
         }
@@ -50111,7 +50111,7 @@
         "ask": {
           "app": "“Claude”",
           "mark": "Outside app",
-          "line": "“Claude” (outside app) asks to use GitHub",
+          "line": "Outside app “Claude” asks to use GitHub",
           "note": "From an app you connected, not your agent. It reaches GitHub only if you approve it.",
           "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
         }
@@ -50128,7 +50128,7 @@
         "ask": {
           "app": "“xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…”",
           "mark": "Outside app",
-          "line": "“xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…” (outside app) asks to use Forge",
+          "line": "Outside app “xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…” asks to use Forge",
           "note": "From an app you connected, not your agent. It reaches Forge only if you approve it.",
           "echo": "ag_CCCCCCCCCCCCCCCCCCCCCC"
         }
@@ -50145,7 +50145,7 @@
         "ask": {
           "app": "“😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀…”",
           "mark": "Outside app",
-          "line": "“😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀…” (outside app) asks to use Forge",
+          "line": "Outside app “😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀…” asks to use Forge",
           "note": "From an app you connected, not your agent. It reaches Forge only if you approve it.",
           "echo": "ag_CCCCCCCCCCCCCCCCCCCCCC"
         }
@@ -50162,7 +50162,7 @@
         "ask": {
           "app": "“a b”",
           "mark": "Outside app",
-          "line": "“a b” (outside app) asks Ada for a task",
+          "line": "Outside app “a b” asks Ada for a task",
           "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
           "echo": "ag_DDDDDDDDDDDDDDDDDDDDDD"
         }
@@ -50179,7 +50179,7 @@
         "ask": {
           "app": "“an app”",
           "mark": "Outside app",
-          "line": "“an app” (outside app) asks Ada for a task",
+          "line": "Outside app “an app” asks Ada for a task",
           "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
           "echo": "ag_DDDDDDDDDDDDDDDDDDDDDD"
         }

@@ -1,5 +1,5 @@
 import type { ActionView, TeamTask } from "@invincible/core";
-import { appName } from "@invincible/core/app-ask";
+import { outsideApp } from "@invincible/core/app-ask";
 
 export { actionAppAsk, taskAppAsk } from "@invincible/core/app-ask";
 
@@ -19,5 +19,5 @@ export const actionEcho = (action: Pick<ActionView, "app">): { app?: string } =>
 /** A name by an agent's id, from what the web holds. */
 export const namesIn = (snapshot: Snapshot | null | undefined) => (id: string): string => snapshot?.agents.find((agent) => agent.id === id)?.name ?? id;
 
-/** Who a task came from, where an app asked: "Asked by “Claude” (outside app)". Null: none did. */
-export const askedByApp = (task: Pick<TeamTask, "app">): string | null => (task.app ? `Asked by ${appName(task.app.name)} (outside app)` : null);
+/** Who a task came from, where an app asked: "Asked by outside app “Claude”". Null: none did. */
+export const askedByApp = (task: Pick<TeamTask, "app">): string | null => (task.app ? `Asked by ${outsideApp(task.app.name)}` : null);

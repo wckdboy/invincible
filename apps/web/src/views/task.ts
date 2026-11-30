@@ -777,7 +777,8 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
       const list = groups.length ? h("ol", { class: "thread-steps" }, ...groups.map(groupEl)) : null;
       work.push(h("div", { class: "thread-by" }, h("strong", {}, n.name), startedAgo === "now" ? " · just started" : ` · working for ${startedAgo}`));
       if (list) work.push(list);
-    } else if (groups.length) {
+    } else if (groups.length && task.status !== "proposed") {
+      // (A proposal has been noted on, never worked on.)
       const list = h("ol", { class: "thread-steps" }, ...groups.map(groupEl));
       work.push(
         h(

@@ -572,6 +572,8 @@
       .decision-icon { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-3); color: var(--text-2); }
       .decision-words { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
       .decision-who { overflow: hidden; color: var(--text-3); font-size: var(--fs-12); white-space: nowrap; text-overflow: ellipsis; }
+      /* A connected app's ask: its mark, its name and whom it would reach, beside its answer, are never cut. */
+      .decision[data-app] .decision-who { overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
       .decision-what { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: var(--fs-14); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
       .decision-what .mono { font-size: var(--fs-13); font-weight: 500; }
       .decision-target { color: var(--text-2); }

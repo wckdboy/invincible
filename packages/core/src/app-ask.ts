@@ -1,6 +1,7 @@
 /*
  * An ask that comes from a connected app (docs/CONNECTED-APPS.md), as every surface says it: the app first, by the name
- * you consented to and marked as an outside app, then what it asks and whom or what it would reach. It is never said as
+ * you consented to, marked as an outside app before that name (so no name can push the mark out of sight, where a line is
+ * cut, or be read past it), then what it asks and whom or what it would reach. It is never said as
  * your agent's or an agent's of yours, and your yes names the app back (`app`: its grant), which the node checks. No
  * runtime imports: the web's bundle takes it as it is. Held by the vectors' appAsks.
  */
@@ -22,7 +23,7 @@ export interface AppAsk {
   app: string;
   /** "Outside app". */
   mark: string;
-  /** Its row's line: "“Claude” (outside app) asks Ada for a task". */
+  /** Its row's line: "Outside app “Claude” asks Ada for a task". Where it stands beside an answer it is never cut. */
   line: string;
   /** Beside its answer: "From an app you connected, not your agent. It reaches Ada only if you approve it." */
   note: string;
@@ -30,11 +31,14 @@ export interface AppAsk {
   echo: string;
 }
 
-/** An app's name as it is shown: quoted, on one line, at most 60 characters. */
+/** An app's name as it is shown: quoted (with no double quote of its own), on one line, at most 60 characters. */
 export function appName(name: string): string {
-  const plain = [...name.replace(/\s+/g, " ").trim()];
+  const plain = [...name.replace(/["\u201c\u201d]/g, "'").replace(/\s+/g, " ").trim()];
   return `“${plain.length > 60 ? `${plain.slice(0, 59).join("")}…` : plain.join("") || "an app"}”`;
 }
+
+/** An app where it isn't asking just now: "outside app “Claude”". */
+export const outsideApp = (name: string): string => `outside app ${appName(name)}`;
 
 /** An ask of a connected app's, in words. */
 export function appAsk(app: AskingApp, of: AppAskOf): AppAsk {
@@ -44,7 +48,7 @@ export function appAsk(app: AskingApp, of: AppAskOf): AppAsk {
   return {
     app: name,
     mark: OUTSIDE_APP,
-    line: `${name} (outside app) ${asks}`,
+    line: `${OUTSIDE_APP} ${name} ${asks}`,
     note: `From an app you connected, not your agent. It reaches ${reaches} only if you approve it.`,
     echo: app.id,
   };

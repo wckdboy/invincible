@@ -49,6 +49,8 @@ interface Need {
   kind: string;
   lead: Child;
   who: string;
+  /** A connected app asks: its line is never cut (the mark, its name and whom it would reach). */
+  app?: boolean;
   what: Child;
   /** Its one answer, in place: its words, and what it does (`trigger`: its button, held while the node is told; `problem`:
    * where what went wrong is said, under the row). */
@@ -88,7 +90,7 @@ function decisionEl(need: Need): HTMLElement {
         onSelect: (_group, option) => need.rest[Number(option.value)]?.run(more!.el, problem),
       })
     : null;
-  return h("article", { class: "decision", "data-kind": need.kind, "data-key": need.key }, h("div", { class: "decision-row" }, opener, answer, more?.el ?? h("span", { class: "decision-more-space", "aria-hidden": "true" })), outcome);
+  return h("article", { class: "decision", "data-kind": need.kind, ...(need.app ? { "data-app": "" } : {}), "data-key": need.key }, h("div", { class: "decision-row" }, opener, answer, more?.el ?? h("span", { class: "decision-more-space", "aria-hidden": "true" })), outcome);
 }
 
 /** An approval in a row: who asks (an agent under its task's name) and what, Allow once (confirmed, as the card's), and
@@ -126,6 +128,7 @@ function approvalNeed(ctx: Ctx, action: ActionView, row: WorkRow | null): Need {
     key: `action:${action.id}`,
     kind: "action",
     lead: app ? leadIcon("plug") : row ? face(row) : leadIcon(info?.icon ?? "shield"),
+    ...(app ? { app: true } : {}),
     who: app ? app.line : row ? `${row.agent.name} · ${row.title}` : `${askerName(ctx, action.by)} asks`,
     // (In plain words, "Post to Forge: “…”" (lib/asks.ts askPlain); the call itself, its class, connector, tool and target,
     // is in its whole card, a tap away.)
@@ -161,7 +164,7 @@ function taskNeed(ctx: Ctx, row: WorkRow): Need {
   const task = ctx.live.team.value?.tasks.find((one) => one.id === row.id);
   const waits = row.word === "Approve?" ? task : undefined;
   const base = { key: `task:${row.id}`, lead: waits?.app ? leadIcon("plug") : handedFrom(waits?.proposedBy) !== null ? leadIcon("server") : face(row), what: row.title, open: hashOf("task", { task: row.id }) };
-  if (row.word === "Approve?") return { ...base, kind: "proposal", who: task ? askerWords(task, row.agent.name, handedNode(task, ctx.live.fleet.value?.devices), namesIn(ctx.live.team.value)) : `${row.agent.name} proposes`, answer: canAct ? { label: "Approve", run: control({ task: row.id, action: "approve", ...(task ? taskEcho(task) : {}) }) } : null, rest: canAct ? [{ label: "Decline", icon: "x", run: control({ task: row.id, action: "stop" }) }] : [] };
+  if (row.word === "Approve?") return { ...base, kind: "proposal", ...(task?.app ? { app: true } : {}), who: task ? askerWords(task, row.agent.name, handedNode(task, ctx.live.fleet.value?.devices), namesIn(ctx.live.team.value)) : `${row.agent.name} proposes`, answer: canAct ? { label: "Approve", run: control({ task: row.id, action: "approve", ...(task ? taskEcho(task) : {}) }) } : null, rest: canAct ? [{ label: "Decline", icon: "x", run: control({ task: row.id, action: "stop" }) }] : [] };
   if (row.word === "Interrupted") return { ...base, kind: "interrupted", who: `${row.agent.name} · interrupted`, answer: canAct ? { label: "Resume", run: control({ task: row.id, action: "resume", ...(task ? taskEcho(task) : {}) }) } : null, rest: [] };
   if (row.word === "Agent paused") return { ...base, kind: "paused", who: `${row.agent.name} is paused`, answer: canAct ? { label: "Resume", run: control({ agent: row.agent.id, action: "resume" }) } : null, rest: [] };
   return { ...base, kind: "task", who: row.agent.name, answer: null, rest: [] };
@@ -340,7 +343,7 @@ export function askItem(ctx: Ctx, action: ActionView, row: WorkRow | null): HTML
   const shown = h(
     "article",
     { class: "need", "data-kind": "action" },
-    h("div", { class: "need-who" }, lead, h("span", { class: "ellipsis" }, asker)),
+    h("div", { class: "need-who" }, lead, h("span", { class: app ? "wrap-anywhere" : "ellipsis" }, asker)),
     h("div", { class: "need-what" }, h("span", {}, `${info?.label ?? action.class} · `), h("span", { class: "mono wrap-anywhere" }, `${action.connector}.${action.tool}`), " ", h("span", { class: "mono wrap-anywhere need-target" }, action.target)),
     app ? h("p", { class: "need-note is-warn" }, app.note) : null,
     h("p", { class: cx("need-note", (destructive || outward) && "is-warn") }, destructive ? "It can't be brought back once deleted." : outward ? "Others can see it once it's sent." : "", h("span", { class: "tnum expires", "data-expires": String(action.expires) }, ` Expires ${relativeTime(action.expires)}; no answer means no.`)),
