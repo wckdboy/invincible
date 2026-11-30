@@ -151,3 +151,8 @@ describe("a count's figure, and which way it rolls", () => {
     expect(countRoll(120, 130)).toBe(null);
   });
 });
+
+test("docs/DESIGN.md quotes the banner as it speaks", async () => {
+  const design = await Bun.file(new URL("../../../../docs/DESIGN.md", import.meta.url)).text();
+  for (const said of ["offline", "unreachable"] as const) expect(design).toContain(`"${CONNECTION[said].text}"`);
+});
