@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { ConnectorManifest, type ConnectorPackage, packageOrigin } from "@invincible/core";
 import { Vault } from "@invincible/ledger";
@@ -12,6 +12,11 @@ import { callMcpTool, discoverMcpTools, redactShort, StdioBroken, StdioMcpServer
 
 const FIXTURE = join(import.meta.dir, "fixtures", "flood-server.ts");
 const running: StdioServer[] = [];
+/** What is left to nobody, in all of this file: a failure nothing waits for is the node's. */
+const unhandled: string[] = [];
+const nobodys = (reason: unknown) => void unhandled.push(String((reason as Error)?.stack ?? reason));
+beforeAll(() => void process.on("unhandledRejection", nobodys).on("uncaughtException", nobodys));
+afterAll(() => void process.off("unhandledRejection", nobodys).off("uncaughtException", nobodys));
 afterEach(async () => {
   for (const server of running.splice(0)) await server.stop();
 });
@@ -20,9 +25,10 @@ function spawn(kind: string): StdioServer & { stopped: () => boolean } {
   const proc = Bun.spawn([process.execPath, FIXTURE, kind], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   let stopped = false;
   const server = {
+    // (As the node's own host writes: what isn't read yet is waited for, and one that never is says so.)
     write: (line: string) => {
-      proc.stdin.write(line);
-      proc.stdin.flush();
+      const held = [proc.stdin.write(line), proc.stdin.flush()].filter((one) => (one as unknown) instanceof Promise);
+      return held.length ? Promise.all(held) : undefined;
     },
     stdout: proc.stdout,
     exited: proc.exited,
@@ -512,4 +518,9 @@ describe("text made to be slow to check for keys", () => {
     expect(await list(page)).toContain("too long to check");
     expect(await list(() => ({ tools: Array.from({ length: 90 }, (_, i) => tool(i, 200)) }))).toBe(90);
   }, 60_000);
+});
+
+test("in all of that, nothing was left to nobody", async () => {
+  await Bun.sleep(100);
+  expect(unhandled).toEqual([]);
 });

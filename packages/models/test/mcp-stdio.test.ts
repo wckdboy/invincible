@@ -21,8 +21,8 @@ function spawn(mode = "", env: Record<string, string> = {}): StdioServer {
   const proc = Bun.spawn([process.execPath, FIXTURE, mode], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", ...env } });
   const server: StdioServer = {
     write: (line) => {
-      proc.stdin.write(line);
-      proc.stdin.flush();
+      const held = [proc.stdin.write(line), proc.stdin.flush()].filter((one) => (one as unknown) instanceof Promise);
+      return held.length ? Promise.all(held) : undefined;
     },
     stdout: proc.stdout,
     exited: proc.exited,
