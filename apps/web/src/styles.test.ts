@@ -318,3 +318,19 @@ describe("type: mono for machine values alone (DESIGN.md, Type)", () => {
     expect(/\.ps-word \{([^}]*)\}/.exec(flat)![1]!).not.toContain("--font-mono");
   });
 });
+
+// The desk with fresh eyes, 30 November 2026: a chat's title bar was 62 px, a task's 48 and an agent's 53, so the line under
+// it jumped 14 px as you went from one thread to the next.
+describe("a desk's title bars", () => {
+  test("are one height, a chat's, a task's and an agent's: 52 px with the line under it (DESIGN.md, Shell)", () => {
+    for (const width of [1024, 1440]) {
+      const seen = all.filter((rule) => rule.media.every((query) => holds(query, { width, touch: false })));
+      const last = (selector: string, property: string) => seen.filter((r) => r.selectors.includes(selector)).map((r) => r.body.match(new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`))?.[1]?.trim()).filter(Boolean).at(-1);
+      const bars = [".chat-head", ".thread-head", ".team-head"].map((bar) => [bar, last(bar, "height"), last(bar, "min-height"), last(bar, "padding-top"), last(bar, "padding-bottom")]);
+      expect(bars).toEqual([".chat-head", ".thread-head", ".team-head"].map((bar) => [bar, "calc(var(--safe-top) + var(--bar-h))", "0", "var(--safe-top)", "0"]));
+    }
+    expect(all.some((r) => r.selectors.includes(":root") && /--bar-h:\s*52px/.test(r.body))).toBe(true);
+    // Nothing the Mac app's window says of one of them makes it another height there.
+    expect(all.filter((r) => r.selectors.some((s) => /\.(chat|thread|team)-head$/.test(s) && s.includes("data-shell")) && /(?:^|;)\s*(min-)?height\s*:/.test(r.body)).map((r) => r.selectors)).toEqual([]);
+  });
+});

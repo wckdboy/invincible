@@ -141,6 +141,8 @@
         --control-h: 34px;
         --control-h-sm: 28px;
         --topbar-h: 52px;
+        /* A timeline's title bar on a desk, the line under it in it: a chat's, a task's, an agent's. */
+        --bar-h: 52px;
         --sidebar-w: 268px;
         /* The phone's tab bar went (26 November 2026: Home is your agent, "…" holds the rest): nothing is kept clear for it. */
         --tabbar-h: 0px;
@@ -1709,7 +1711,6 @@
         :root[data-shell="mac"] { --chrome-lights: 80px; }
         :root[data-shell="mac"] .sidebar.desk .side-head { padding-left: calc(var(--chrome-lights) - var(--sp-2)); }
         :root[data-shell="mac"] .sidebar.desk .wordmark-text { display: none; }
-        :root[data-shell="mac"] .thread-head { min-height: 52px; }
         :root[data-shell="mac"][data-sidebar="collapsed"] .btn.side-expand { top: 12px; left: var(--chrome-lights); }
         :root[data-shell="mac"][data-sidebar="collapsed"] :is(.topbar, .thread-head, .team-head) { padding-left: calc(var(--chrome-lights) + 40px); }
       }
@@ -1966,13 +1967,15 @@
       /* (Its ground runs the page's whole width, as the top bar's does, whatever the column's.) */
       .chat-head::before { content: ""; position: absolute; z-index: -1; inset: 0 -100vw; background: var(--bg); }
       @media (min-width: 1024px) {
-        .chat-head { min-height: 52px; padding: calc(var(--safe-top) + 8px) 0 8px; }
         .chat-head::before { border-bottom: 1px solid var(--border); }
       }
       .desk-composer-context { display: none; }
       @media (min-width: 768px) {
         :root[data-shell="mac"] .desk-composer-context { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) var(--sp-3) 0; color: var(--text-2); font-size: var(--fs-12); }
         .desk-composer-context > [hidden] { display: none; }
+      }
+      @media (min-width: 1024px) {
+        .chat-head, .thread-head, .team-head { height: calc(var(--safe-top) + var(--bar-h)); min-height: 0; padding-top: var(--safe-top); padding-bottom: 0; }
       }
       .chat-head > .btn, .chat-head > .selector-trigger { flex: none; }
       .chat-inbox { position: relative; }
