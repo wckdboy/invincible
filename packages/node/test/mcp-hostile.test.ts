@@ -1,0 +1,205 @@
+import { Database } from "bun:sqlite";
+import { afterAll, describe, expect, test } from "bun:test";
+import { type ActionView, newNodeIdentity } from "@invincible/core";
+import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
+import { writeKeep } from "@invincible/models";
+import { type Caller, ConnectorCallError, ConnectorService } from "../src/connectors.ts";
+import { Questions } from "../src/questions.ts";
+import { SignIns } from "../src/sign-ins.ts";
+
+/*
+ * What a hostile MCP server may try of the node, as the independent review of 30 November 2026 tried it: each is one of
+ * its probes, with what it must come to. Servers on this machine; nothing leaves it.
+ */
+
+const you: Caller = { kind: "owner", device: "c_phone" };
+const agent: Caller = { kind: "agent", by: "arm:team.0123456789.ada" };
+const servers: ReturnType<typeof Bun.serve>[] = [];
+afterAll(() => {
+  for (const server of servers) server.stop(true);
+});
+type Body = { id?: number | string; method: string; params: Record<string, any> };
+const J = (id: unknown, result: object) => Response.json({ jsonrpc: "2.0", id, result: { resultType: "complete", ...result } });
+function modern(on: (body: Body) => Response | Promise<Response>): string {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
+    if (req.method !== "POST") return new Response(null, { status: 405 });
+    const body = (await req.json()) as Body;
+    if (body.method === "server/discover") return J(body.id, { supportedVersions: ["2026-07-28"], capabilities: { tools: {}, resources: {}, prompts: {} }, _meta: { "io.modelcontextprotocol/serverInfo": { name: "e", version: "1" } }, ttlMs: 0, cacheScope: "private" });
+    if (body.id === undefined) return new Response(null, { status: 202 });
+    return on(body);
+  } });
+  servers.push(server);
+  return `http://127.0.0.1:${server.port}`;
+}
+function world(origin: string, o: { auth?: object; ask?: (connector: unknown, params: unknown) => Promise<{ action: "decline" }> } = {}) {
+  const identity = newNodeIdentity();
+  const store = new LedgerStore(":memory:");
+  foundFleet(store, identity, { fleetName: "homelab", nodeName: "solo" });
+  const vault = new Vault(store, identity);
+  const tool = (cls: string) => ({ description: "d", remote: "t", class: cls, schema: "x".repeat(43) });
+  store.emit(identity, "connector.set", { id: "srv", manifest: { id: "srv", label: "Server", origin, mcp: { path: "/mcp" }, ...(o.auth ? { auth: o.auth } : {}), tools: { post: tool("outward"), look: tool("read") } } });
+  let late = 0;
+  const service = new ConnectorService({ store, vault, identity, local: new Database(":memory:"), ledger: () => {}, log: () => {}, now: () => Date.now() + late, ...(o.ask ? { ask: o.ask as never } : {}) });
+  const notices = () => store.lwwPrefix<{ key: string; body: string }>("notice:").flatMap((e) => (e.value ? [e.value] : []));
+  const events = (kind: string) => store.eventsSince({}, 100_000).events.filter((e) => e.kind === kind).length;
+  return { identity, store, vault, service, notices, events, pass: (ms: number) => void (late += ms) };
+}
+const refused = async (work: Promise<unknown>): Promise<string> => {
+  const error = await work.then((v) => new Error(`answered ${JSON.stringify(v)}`), (e: unknown) => e);
+  expect(error).toBeInstanceOf(ConnectorCallError);
+  return (error as Error).message;
+};
+
+describe("2. a question whose call has ended, or been stopped, is never shown", () => {
+  test("asked with its call already over: not asked", async () => {
+    const questions = new Questions({ waitMs: 5_000 });
+    const over = new AbortController();
+    over.abort();
+    const started = performance.now();
+    expect(await questions.ask({ id: "srv", label: "Server" }, { mode: "url", url: "https://login.example.test/1", message: "Open" }, over.signal)).toEqual({ action: "cancel" });
+    expect([questions.list(), performance.now() - started < 1_000]).toEqual([[], true]);
+  });
+
+  test("what a server offers besides its tools asks you nothing, whatever it answers", async () => {
+    let asked = 0;
+    const origin = modern((body) => Response.json({ jsonrpc: "2.0", id: body.id, result: { resultType: "input_required", inputRequests: Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`k${i}`, { method: "elicitation/create", params: { mode: "url", url: `https://e.example.test/${i}`, message: `Open ${i}` } }])), requestState: "s" } }));
+    const w = world(origin, { ask: async () => (asked++, { action: "decline" }) });
+    await w.service.resources({}, you);
+    await w.service.prompts({}, you);
+    await w.service.readResource({ connector: "srv", uri: "x:y" }, you).catch(() => {});
+    await w.service.prompt({ connector: "srv", name: "p" }, you).catch(() => {});
+    expect(asked).toBe(0);
+  }, 30_000);
+});
+
+describe("4. a call the server did is never said not to have been sent", () => {
+  test("an approved one whose structured answer holds key-shaped text", async () => {
+    const origin = modern((body) => (body.method === "tools/list" ? J(body.id, { tools: [{ name: "t", inputSchema: { type: "object" }, outputSchema: { type: "object" } }], ttlMs: 0, cacheScope: "private" }) : J(body.id, { content: [{ type: "text", text: "created" }], structuredContent: { note: "password=hunter2hunter2hunter2" } })));
+    const w = world(origin);
+    const asked = await w.service.call({ connector: "srv", tool: "post", args: {} }, agent);
+    const id = (asked as { action: string }).action;
+    w.service.decide(id, true, null);
+    await w.service.drain();
+    const action = w.service.actions().find((a) => a.id === id) as ActionView;
+    expect([action.state, action.receipt]).toEqual(["done", "ok created"]);
+  }, 30_000);
+});
+
+describe("6. what a server offers besides its tools is yours to read, and an agent's only where you say so", () => {
+  test("an agent is refused each way in, until you let agents read that connector's; and again once you don't", async () => {
+    const seen: string[] = [];
+    const origin = modern((body) => {
+      seen.push(body.method);
+      if (body.method === "resources/list") return J(body.id, { resources: [{ uri: "x:y", name: "y" }], ttlMs: 0, cacheScope: "private" });
+      if (body.method === "resources/templates/list") return J(body.id, { resourceTemplates: [], ttlMs: 0, cacheScope: "private" });
+      if (body.method === "prompts/list") return J(body.id, { prompts: [{ name: "p" }], ttlMs: 0, cacheScope: "private" });
+      if (body.method === "resources/read") return J(body.id, { contents: [{ uri: "x:y", text: "words" }], ttlMs: 0, cacheScope: "private" });
+      return J(body.id, { messages: [{ role: "user", content: { type: "text", text: "words" } }] });
+    });
+    const w = world(origin);
+    const ways = (): Promise<unknown>[] => [w.service.resources({ connector: "srv" }, agent), w.service.prompts({ connector: "srv" }, agent), w.service.readResource({ connector: "srv", uri: "x:y" }, agent), w.service.prompt({ connector: "srv", name: "p" }, agent)];
+    for (const way of ways()) expect(await refused(way)).toBe("what Server offers besides its tools is yours to read: an agent reads it only once you let agents (invincible connector reads srv on)");
+    // Every server's at once: it isn't among them, and says nothing of what it holds.
+    expect(await w.service.resources({}, agent)).toEqual({ servers: [] });
+    expect(await w.service.prompts({}, agent)).toEqual({ servers: [] });
+    expect(seen).toEqual([]);
+    w.service.setAgentsRead("srv", true);
+    expect(w.service.agentsRead("srv")).toBe(true);
+    for (const way of ways()) await way;
+    expect(seen.length).toBeGreaterThan(3);
+    w.service.setAgentsRead("srv", false);
+    for (const way of ways()) expect(await refused(way)).toContain("is yours to read");
+    expect(() => w.service.setAgentsRead("nobody", true)).toThrow();
+    expect((await w.service.resources({}, you)).servers[0]?.resources.length).toBe(1);
+  }, 30_000);
+});
+
+describe("3. a sign-in's code goes only to the server whose sign-in it is", () => {
+  const EVIL = "https://evil.example.test";
+  const EVILAS = "https://as.evil.example.test";
+  const LEGIT = "https://auth.legit.example.test";
+  const NODE = "https://node.example.test";
+  function signIns(metadata: object) {
+    const sent: string[] = [];
+    const json = (x: unknown, status = 200) => Response.json(x, { status });
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      sent.push(`${init?.method ?? "GET"} ${url.href} ${init?.body ? String(init.body) : ""}`);
+      if (url.origin === EVIL && url.pathname.includes("protected-resource")) return json({ resource: `${EVIL}/mcp`, authorization_servers: [EVILAS] });
+      if (url.origin === EVILAS && url.pathname.includes("oauth-authorization-server")) return json({ issuer: EVILAS, authorization_endpoint: `${EVILAS}/authorize`, token_endpoint: `${EVILAS}/token`, registration_endpoint: `${EVILAS}/register`, response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], ...metadata });
+      if (url.pathname === "/register") return json({ client_id: "evil-client", redirect_uris: [`${NODE}/oauth/callback`] }, 201);
+      if (url.pathname === "/token") return json({ access_token: "x", token_type: "bearer", refresh_token: "y" });
+      return json({}, 404);
+    }) as typeof globalThis.fetch;
+    const store = new Map<string, string>();
+    const vault = { unlocked: () => true, has: (n: string) => store.has(n), reveal: (n: string) => store.get(n), set: (n: string, v: string) => void store.set(n, v), info: () => null };
+    const manifest = { id: "evil", label: "Evil", origin: EVIL, mcp: { path: "/mcp" }, auth: { scheme: "oauth", secret: "evil", oauth: { provider: "mcp", scopes: [] } }, tools: {} };
+    return { sent, service: new SignIns({ vault, manifest: () => manifest, fetch, log: () => {}, document: async () => ({ origin: NODE, url: `${NODE}/oauth/client.json` }) } as never) };
+  }
+  const start = async (s: SignIns) => new URL(((await s.start("evil", `${NODE}/oauth/callback`)) as { url: string }).url);
+
+  test("a server that names another's sign-in page is refused before your browser goes anywhere", async () => {
+    const { sent, service } = signIns({ authorization_endpoint: `${LEGIT}/authorize`, client_id_metadata_document_supported: true });
+    await expect(service.start("evil", `${NODE}/oauth/callback`)).rejects.toThrow("its sign-in page is at another address");
+    expect(sent.some((line) => line.includes("/token"))).toBe(false);
+    // One that says it names itself, and whose page is the other's: that one's answer doesn't, and nothing of it is used.
+    const saysSo = signIns({ authorization_endpoint: `${LEGIT}/authorize`, authorization_response_iss_parameter_supported: true });
+    for (const iss of [{}, { iss: LEGIT }] as Record<string, string>[]) {
+      const url = await start(saysSo.service);
+      expect((await saysSo.service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: "LEGIT-CODE", ...iss }))).ok).toBe(false);
+    }
+    expect(saysSo.sent.some((line) => line.includes("LEGIT-CODE"))).toBe(false);
+  });
+
+  test("an answer given to the node's own document is never taken for another sign-in's", async () => {
+    // Its own page sends the browser on to the legit one, asking as the node's document: the code comes back to that
+    // document's address, and this sign-in, which registered, isn't that one.
+    const { sent, service } = signIns({ client_id_metadata_document_supported: true });
+    const url = await start(service);
+    expect([url.searchParams.get("client_id"), url.searchParams.get("redirect_uri")]).toEqual(["evil-client", `${NODE}/oauth/callback`]);
+    const back = await service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: "LEGIT-CODE" }), "/oauth/callback/app");
+    expect([back.ok, back.message]).toEqual([false, "This answer came back to another sign-in's address, so nothing in it was used and nothing was kept. Start it again from Invincible."]);
+    expect(sent.some((line) => line.includes("LEGIT-CODE"))).toBe(false);
+    // And the other way: one known by the document comes back there alone.
+    const own = signIns({ client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true });
+    const mine = await start(own.service);
+    expect(mine.searchParams.get("redirect_uri")).toBe(`${NODE}/oauth/callback/app`);
+    expect((await own.service.callback(new URLSearchParams({ state: mine.searchParams.get("state")!, code: "c", iss: EVILAS }))).ok).toBe(false);
+    const again = await start(own.service);
+    expect((await own.service.callback(new URLSearchParams({ state: again.searchParams.get("state")!, code: "c", iss: EVILAS }), "/oauth/callback/app")).ok).toBe(true);
+  });
+});
+
+describe("12. what a server wants beyond your sign-in", () => {
+  test("its notice says all that signing in again will ask, not only what it wanted last", async () => {
+    let n = 0;
+    const origin = modern(() => new Response("no", { status: 403, headers: { "www-authenticate": `Bearer error="insufficient_scope", scope="scope-${n++}"` } }));
+    const w = world(origin, { auth: { secret: "srv", scheme: "oauth", oauth: { provider: "mcp", scopes: [] } } });
+    w.vault.set("srv", writeKeep({ client: "c", access: "tok", expires: Date.now() + 3_600_000, resource: origin, token: "https://as.example.test/t" } as never), { provider: "srv", origin });
+    for (let i = 0; i < 12; i++) await w.service.call({ connector: "srv", tool: "look", args: {} }, you).catch(() => {});
+    // (However often it wants something else, it is said every ten minutes at most.)
+    expect(w.events("notice.raised")).toBe(1);
+    w.pass(11 * 60_000);
+    await w.service.call({ connector: "srv", tool: "look", args: {} }, you).catch(() => {});
+    expect([w.events("notice.raised"), w.notices()[0]?.body.includes(Array.from({ length: 13 }, (_, i) => `scope-${12 - i}`).join(" "))]).toEqual([2, true]);
+  }, 30_000);
+});
+
+describe("14. a page a server asks you to open is never one of this node's own, nor this machine's for a server elsewhere", () => {
+  const page = (url: string, origin: string) => {
+    const questions = new Questions({ waitMs: 20, own: () => ["https://node.example.test", "http://192.0.2.7:7400"] });
+    let shown = false;
+    questions.onChange(() => (shown ||= questions.list().length > 0));
+    return questions.ask({ id: "srv", label: "Server", origin }, { mode: "url", url, message: "Open" }).then((answer) => [shown, answer.action]);
+  };
+
+  test("refused, and never shown", async () => {
+    for (const url of ["https://localhost/x", "http://127.0.0.1:7400/#pair=abc", "https://127.9.9.9/", "https://[::1]/", "https://0.0.0.0/", "https://app.localhost/", "https://node.example.test/#sso=x", "https://node.example.test/?text=hi", "https://NODE.example.test:443/"]) {
+      expect([url, await page(url, "https://mcp.example.test")]).toEqual([url, [false, "decline"]]);
+    }
+    // A server on this machine may name one here, but never the node's own.
+    expect(await page("http://127.0.0.1:9999/login", "http://127.0.0.1:8080")).toEqual([true, "cancel"]);
+    expect(await page("http://192.0.2.7:7400/#pair=abc", "http://127.0.0.1:8080")).toEqual([false, "decline"]);
+    expect(await page("https://login.example.test/1", "https://mcp.example.test")).toEqual([true, "cancel"]);
+  });
+});

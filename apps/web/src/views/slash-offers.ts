@@ -1,6 +1,6 @@
 import type { ConnectorPromptsView, ConnectorPromptTaken, ConnectorResourceRead, ConnectorResourcesView, McpPromptView, McpResourceTemplateView } from "@invincible/core";
 import { type Ctx, errorMessage } from "../context.ts";
-import { fileOf, fillTemplate, type Offer, offerLine, offersOf, templateFields } from "../lib/mcp-offers.ts";
+import { fileOf, fillTemplate, mayFill, type Offer, offerLine, offersOf, templateFields } from "../lib/mcp-offers.ts";
 import { busy, button, callout, field, formActions, note } from "../ui/controls.ts";
 import { openSheet } from "../ui/dialog.ts";
 import { h, replace } from "../ui/dom.ts";
@@ -38,7 +38,12 @@ export function slashOffers(ctx: Ctx, parts: SlashParts): SlashMenu {
   const { input } = parts;
 
   async function takePrompt(offer: Offer & { kind: "prompt" }, args: Record<string, string>): Promise<void> {
+    const asPicked = input.value;
     const taken = await ctx.api.post<ConnectorPromptTaken>("/api/connectors/prompts/get", { connector: offer.connector, name: offer.prompt.name, ...(Object.keys(args).length ? { args } : {}) });
+    if (!mayFill(asPicked, input.value)) {
+      toast(`${offer.server}'s /${offer.prompt.name} wasn't put in your message`, { tone: "warn", description: "You've written something since. Pick it again to have it instead." });
+      return;
+    }
     write(input, taken.text);
     if (taken.files.length) parts.attach(taken.files.map((file) => fileOf(offer.server, file)));
     toast(`${offer.server}'s /${offer.prompt.name} is in your message`, { description: "Its words are the server's: read them, change them, and send them, or not." });

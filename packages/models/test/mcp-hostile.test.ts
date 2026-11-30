@@ -186,7 +186,8 @@ describe("2. what a server asks ends with its call, is few, and never defeats St
     });
     const a = asker(20);
     const ctx = { vault, timeoutMs: 1_000, elicit: a.elicit };
-    for (const work of [listMcpResources(ctx, manifest(origin)), listMcpPrompts(ctx, manifest(origin)), readMcpResource(ctx, manifest(origin), "x:y"), getMcpPrompt(ctx, manifest(origin), "p", {})] as Promise<unknown>[]) expect((await ended(work)).ms).toBeLessThan(3_000);
+    const works: (() => Promise<unknown>)[] = [() => listMcpResources(ctx, manifest(origin)), () => listMcpPrompts(ctx, manifest(origin)), () => readMcpResource(ctx, manifest(origin), "x:y"), () => getMcpPrompt(ctx, manifest(origin), "p", {})];
+    for (const work of works) expect((await ended(work())).ms).toBeLessThan(3_000);
     expect(a.asked).toEqual([]);
     expect(told.every((capability) => capability === undefined)).toBe(true);
   }, 30_000);

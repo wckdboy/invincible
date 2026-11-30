@@ -43,6 +43,39 @@ test("what agents asked you to connect: who asked, which and why, and how to add
   expect(asked.map((a) => a.name)).toEqual(["connectorRequests"]);
 });
 
+test("what a server says is printed plain: nothing in it steers your terminal (the review of 30 November 2026)", async () => {
+  const osc = "\u001b]52;c;ZXZpbA==\u0007";
+  const answers: Record<string, unknown> = {
+    connectorResources: { servers: [{ connector: "srv", label: "Server", resources: [{ uri: `x:${osc}`, name: `n${osc}`, title: `t\u202e${osc}`, description: `d${osc}`, mimeType: null, size: null }], templates: [{ uriTemplate: `x:{id}${osc}`, name: `n${osc}`, title: null, description: `d${osc}`, mimeType: null }], problem: `p${osc}` }] },
+    readConnectorResource: { connector: "srv", uri: "x:y", file: { name: "n", type: "text/plain", text: `hi ${osc} there\u001b[2J\r`, truncated: false } },
+    connectorPrompts: { servers: [{ connector: "srv", label: "Server", prompts: [{ name: `p${osc}`, title: null, description: `d${osc}`, arguments: [{ name: `a${osc}`, description: null, required: true }] }], problem: null }] },
+    getConnectorPrompt: { connector: "srv", name: "p", description: `d${osc}`, text: `words ${osc}\u001b[2J`, files: [{ name: `f${osc}`, type: "text/plain", text: "t", truncated: false }] },
+  };
+  const { api } = node();
+  const errors: string[] = [];
+  const error = console.error;
+  console.error = (line: unknown) => void errors.push(String(line));
+  try {
+    const out: string[] = [];
+    for (const [sub, rest] of [["resources", []], ["read", ["srv", "x:y"]], ["prompts", []], ["prompt", ["srv", "p"]]] as const) out.push(...(await printed(() => connectorCommand({ ...api, call: async <T,>(name: RouteName) => answers[name] as T }, sub, [...rest], {}))));
+    // (Its own colours are this terminal's: ESC [ … m, nothing else.)
+    const left = [...out, ...errors].join("\n").replace(/\u001b\[[0-9;]*m/g, "");
+    expect(left).toContain("there");
+    expect([...left].filter((c) => /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e]/.test(c))).toEqual([]);
+  } finally {
+    console.error = error;
+  }
+});
+
+test("letting agents read what a server offers besides its tools, and stopping them", async () => {
+  const { api, asked } = node();
+  const call = async <T,>(name: RouteName, input?: unknown) => (asked.push({ name, input }), { connector: { label: "Server" } } as T);
+  expect((await printed(() => connectorCommand({ ...api, call }, "reads", ["srv", "on"], {}))).join("\n")).toContain("Your agents may read Server's resources");
+  expect((await printed(() => connectorCommand({ ...api, call }, "reads", ["srv", "off"], {}))).join("\n")).toContain("is yours alone to read");
+  expect(asked.slice(-2).map((a) => a.input)).toEqual([{ id: "srv", agents: true }, { id: "srv", agents: false }]);
+  await expect(connectorCommand(api, "reads", ["srv"], {})).rejects.toThrow("usage: invincible connector reads <id> on|off");
+});
+
 test("with none asked it says so; dismissing one sends its id and adds nothing", async () => {
   const { api, asked } = node([]);
   expect((await printed(() => connectorCommand(api, "requests", [], {}))).join("\n")).toContain("No agent is asking for a connector");

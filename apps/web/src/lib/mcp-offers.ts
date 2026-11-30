@@ -93,13 +93,20 @@ export function fillTemplate(uriTemplate: string, values: Record<string, string>
   return missing ? null : filled;
 }
 
-/** The name a server's file goes with your message by: the server's, then the file's own, as the node takes a name. */
+/**
+ * The name a server's file goes with your message by: the server's, then the file's own, in letters, digits and a few
+ * signs, and short. It is the server's to choose, and your agent is told it: a name, never a sentence.
+ */
 export function fileNameOf(server: string, name: string, type: McpFileView["type"]): string {
-  const clean = (text: string) => text.replace(/[/\\\u0000-\u001f\u007f]+/g, "-").replace(/\s+/g, " ").trim();
-  const base = `${clean(server)} · ${clean(name).replace(/^[a-z][a-z0-9+.-]*:-*/i, (scheme) => scheme.replace(/:-*$/, " "))}`.trim();
+  const clean = (text: string) => text.replace(/[^\p{L}\p{N} ._()+-]+/gu, "-").replace(/\s+/g, " ").replace(/^[-. ]+|[- ]+$/g, "");
+  const own = clean(name.replace(/^[a-z][a-z0-9+.-]*:\/*/i, (scheme) => `${scheme.replace(/:\/*$/, "")} `));
   const ext = type === "text/plain" ? "" : `.${type.slice(6).replace("jpeg", "jpg")}`;
-  return `${base.slice(0, 200 - ext.length)}${ext}`;
+  return `${`${clean(server).slice(0, 40)} · ${own.slice(0, 48).trimEnd() || "file"}`}${ext}`;
 }
+
+/** Whether a prompt's words may go into your message box now: only into the box as it was when you picked it (its answer
+ * comes when its server likes, and what you typed meanwhile is yours). */
+export const mayFill = (asPicked: string, now: string): boolean => asPicked === now;
 
 /** A server's file as one you'd attach (the tray makes it ready and sends it up, as any file). */
 export function fileOf(server: string, file: McpFileView): File {

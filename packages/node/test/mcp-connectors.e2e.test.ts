@@ -272,6 +272,11 @@ describe("an MCP server as a connector", () => {
     expect(of("tracker26")).toMatchObject({ label: "Tracker 26", resources: [{ uri: "issue://7", name: "issue-7", title: "Issue 7", description: "Login fails on Safari." }], templates: [], problem: null });
     // (A 2025 server that offers no resources has none; one that needs a key it hasn't got is said so, never asked.)
     expect(of("tracker")).toMatchObject({ resources: [], problem: null });
+    // Yours to read, and an agent's only once you say so (which an agent can't): its card says which.
+    expect((await arm("readConnectorResource", { connector: "tracker26", uri: "issue://7" })).status).toBe(403);
+    expect((await arm("setConnectorReads", { id: "tracker26", agents: true })).status).toBe(403);
+    expect((await admin<{ connector: ConnectorView }>("setConnectorReads", { id: "tracker26", agents: true })).body.connector.agentsRead).toBe(true);
+    expect((await admin("setConnectorReads", { id: "nobody", agents: true })).status).toBe(404);
     const read = await arm<ConnectorResourceRead>("readConnectorResource", { connector: "tracker26", uri: "issue://7" });
     expect(read.body).toEqual({ connector: "tracker26", uri: "issue://7", file: { name: "issue://7", type: "text/plain", text: "Login fails on Safari. (token [redacted])", truncated: false } });
     const prompts = await admin<ConnectorPromptsView>("connectorPrompts", { connector: "tracker26" });

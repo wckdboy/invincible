@@ -854,7 +854,9 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   if (env.INVINCIBLE_BACKUPS !== "off" && opts.backups !== false) backups.start();
 
   // MCP servers' questions mid-call (questions.ts): each waits in your Inbox for you, and its call with it.
-  const questions = new Questions({ log });
+  // (A server's page is never one of the node's own: where it is reached, and the public origin you set.)
+  const ownOrigins = (): string[] => [endpoint, `http://127.0.0.1:${port}`, `http://localhost:${port}`, env.INVINCIBLE_PUBLIC_ORIGIN, configuredOrigin, cachedServedOrigin?.origin].filter((origin): origin is string => !!origin);
+  const questions = new Questions({ log, own: ownOrigins });
   // MCP servers shipped as packages (mcp-packages.ts), each in a sandbox of its own on this node's Docker (Linux's), and
   // the MCP Registry searched for them. A Mac's sandboxes can't take a package's way out yet: there, none runs.
   const mcpHost =
@@ -1087,6 +1089,8 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     }
     return { origin: null, source: null };
   };
+  // (Known before a server's page is held to it: ownOrigins.)
+  void getPublicOrigin().catch(() => {});
   const setPublicOrigin = async (origin: string | null): Promise<OriginInfo> => {
     const latest = home.readConfig();
     const next = { ...latest };

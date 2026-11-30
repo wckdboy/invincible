@@ -76,6 +76,7 @@ import {
   type McpResource,
   type McpResourceTemplate,
   publicIds,
+  readKeep,
   readMcpResource,
   installedConnector,
   keyState,
@@ -217,7 +218,7 @@ export interface ConnectorServiceOptions {
    * Where a question an MCP server asks in the middle of a call goes (questions.ts: your Inbox), and its answer back.
    * Absent: its calls take none, and a server asks nothing.
    */
-  ask?: (connector: { id: string; label: string }, params: { message?: unknown; requestedSchema?: unknown }, signal?: AbortSignal) => Promise<{ action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean | string[]> }>;
+  ask?: (connector: { id: string; label: string; origin: string }, params: { message?: unknown; requestedSchema?: unknown }, signal?: AbortSignal) => Promise<{ action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean | string[]> }>;
   /**
    * MCP servers run from packages in sandboxes of their own (mcp-packages.ts): a job's transport to one, its server started
    * on demand and held to the pin of the tool it names. Absent: a package's connector can't be called here.
@@ -287,6 +288,7 @@ export class ConnectorService {
     o.local.exec("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, state TEXT NOT NULL, at INTEGER NOT NULL)");
     // What a package's tool was (its pin and its package's) as an action of it was filed here: it is sent as that, or not at all.
     o.local.exec("CREATE TABLE IF NOT EXISTS action_packages (id TEXT PRIMARY KEY, digest TEXT NOT NULL)");
+    o.local.exec("CREATE TABLE IF NOT EXISTS mcp_agents_read (connector TEXT PRIMARY KEY)");
   }
 
   /** Whose each key is, as GitHub said it, by connector and key version: kept FACTS_MS, said or not. */
@@ -938,7 +940,7 @@ export class ConnectorService {
         // In a connected app's call a question never reaches you: nothing there shows whose call asks, so it is declined at
         // once, and the app is told that it was.
         let declined = false;
-        const elicit: Parameters<typeof callMcpTool>[0]["elicit"] = by !== undefined && appOfCaller(by) !== null ? async () => ((declined = true), { action: "decline" }) : ask ? (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) : undefined;
+        const elicit: Parameters<typeof callMcpTool>[0]["elicit"] = by !== undefined && appOfCaller(by) !== null ? async () => ((declined = true), { action: "decline" }) : ask ? (params, signal) => ask({ id: manifest.id, label: manifest.label, origin: manifest.origin }, params, signal) : undefined;
         const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(elicit ? { elicit } : {}), ...(here ? { signal: here.stop(), progress: here.progress } : {}) }, manifest, request);
         // (A package's text answer that is JSON nested past the bound, whole or over its parts, is withheld: whatever shows it would
         // indent it. What came of the call is what its server said, its words withheld or not.)
@@ -972,11 +974,16 @@ export class ConnectorService {
 
   /** What an MCP server you signed in to asked for beyond your sign-in (a step-up), as a notice you answer by signing in again. */
   private askForMore(manifest: ConnectorManifest, scopes: readonly string[]): void {
-    const what = scopes.length ? scopes.join(" ") : "more than it has";
+    // All that signing in again will ask, not only what it wanted just now (models' wantMore keeps both, within bounds).
+    const kept = manifest.auth && this.o.vault.has(manifest.auth.secret) ? (readKeep(this.o.vault.reveal(manifest.auth.secret))?.wants ?? "") : "";
+    const all = kept || scopes.join(" ");
+    const what = all ? (all.length > 800 ? `${all.slice(0, all.lastIndexOf(" ", 800))} and more (its card lists them all)` : all) : "more than it has";
     const key = `connector-scope:${manifest.id}`;
     const body = `To do what was asked of it, ${manifest.label} needs: ${what}. Nothing was sent past what you allowed, and nothing widens your sign-in by itself. To allow it, sign in again from its card in Connectors (invincible connector signin ${manifest.id}), which asks for what you allowed before and this together; until then, what needs it is refused.`.slice(0, 2000);
     // Once for what it asks for: an agent trying again writes no more, and one you dismissed stays quiet until it changes.
-    if ((this.o.store.lww<{ body?: string }>(`notice:${key}`)?.value as { body?: string } | null | undefined)?.body === body) return;
+    // (Nor more than every ten minutes: a server may want something else each time.)
+    const last = this.o.store.lww<{ body?: string; at?: number }>(`notice:${key}`)?.value as { body?: string; at?: number } | null | undefined;
+    if (last && (last.body === body || (typeof last.at === "number" && this.now() - last.at < 10 * 60_000 && this.now() >= last.at))) return;
     this.o.store.emit(this.o.identity, "notice.raised", { key, severity: "warn", title: `${manifest.label} asks for more access`, body, source: "connectors", at: this.now() });
   }
 
@@ -999,7 +1006,28 @@ export class ConnectorService {
       throw new ConnectorCallError(403, `${manifest.label} is your agent's alone: ask the owner to let you use it (connector_request), and use it once they do`);
     }
     if (this.isPrivate(id)) throw new ConnectorCallError(403, `${manifest.label} is private: what it holds is read by its own tools alone, whose answers stay where they were read`);
+    if (caller.kind === "agent" && !this.agentsRead(id)) {
+      throw new ConnectorCallError(403, `what ${manifest.label} offers besides its tools is yours to read: an agent reads it only once you let agents (invincible connector reads ${id} on)`);
+    }
     return manifest;
+  }
+
+  /**
+   * Whether agents may read what a connector's MCP server offers besides its tools (its resources and prompts). Yours, per
+   * connector and on this node, and off until you say so: a tool is classed by you, and these are nobody's to class (a
+   * resource's address and a prompt's arguments go to the server, unasked).
+   */
+  agentsRead(id: string): boolean {
+    return this.o.local.query("SELECT 1 FROM mcp_agents_read WHERE connector = ?").get(id) !== null;
+  }
+
+  setAgentsRead(id: string, on: boolean): void {
+    const manifest = this.manifest(id);
+    if (!manifest.mcp) throw new ConnectorCallError(400, `${manifest.label} isn't an MCP server: it has tools alone`);
+    if (manifest.package) throw new ConnectorCallError(400, `${manifest.label} runs from a package: it has the tools you reviewed alone`);
+    if (on) this.o.local.query("INSERT OR IGNORE INTO mcp_agents_read (connector) VALUES (?)").run(id);
+    else this.o.local.query("DELETE FROM mcp_agents_read WHERE connector = ?").run(id);
+    this.o.ledger({ class: "modify", resource: `connector.${id}`, target: id, verdict: "allow", reason: `${on ? "agents may" : "agents may not"} read what it offers besides its tools`, detail: "by you" });
   }
 
   /**
@@ -1023,7 +1051,7 @@ export class ConnectorService {
       return [{ manifest, id, label: manifest.label, problem: null }];
     }
     return installedConnectors(this.o.store)
-      .flatMap(({ manifest }) => (manifest?.mcp && !manifest.package && (caller.kind !== "agent" || mayCall(manifest.access, caller.by)) ? [manifest] : []))
+      .flatMap(({ manifest }) => (manifest?.mcp && !manifest.package && (caller.kind !== "agent" || (mayCall(manifest.access, caller.by) && this.agentsRead(manifest.id))) ? [manifest] : []))
       .map((manifest) => {
         const key = keyState(this.o.vault, manifest);
         const problem = this.isPrivate(manifest.id) ? "is private: its own tools alone read it" : key === "missing" || key === "signed-out" ? (manifest.auth?.scheme === "oauth" ? "isn't signed in" : "needs its key") : key === "wrong-origin" ? "its key is pinned elsewhere" : null;
@@ -1031,17 +1059,12 @@ export class ConnectorService {
       });
   }
 
-  /**
-   * One request to an MCP server for what it offers, its refusals said as a connector call's are. It may ask you a question
-   * on the way (a 2026 server's input_required), which waits in your Inbox as a call's does.
-   */
+  /** One request to an MCP server for what it offers, its refusals said as a connector call's are. It asks you nothing: only a tool's call may. */
   private async offering<T>(manifest: ConnectorManifest, work: (ctx: McpContext) => Promise<T>): Promise<T> {
-    const ask = this.o.ask;
     const ctx: McpContext = {
       vault: this.o.vault,
       ...(this.o.fetch ? { fetch: this.o.fetch } : {}),
       oauth: { save: this.keepRotated, ...(this.o.oauthEndpoints ? { endpoints: this.o.oauthEndpoints } : {}) },
-      ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}),
     };
     try {
       return await work(ctx);

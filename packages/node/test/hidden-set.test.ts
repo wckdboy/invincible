@@ -33,9 +33,9 @@ describe("cleaned by core's plain text", () => {
       for (const hidden of HIDDEN) {
         const ref = uploads.put(`no${hidden}tes\u2028.txt`, "text/plain", new TextEncoder().encode(`one${hidden}two`));
         const [said] = filesFor([ref], uploads).texts;
-        expect([hidden, filesFor([{ ...ref, type: "image/png" }], uploads).images[0]!.alt]).toEqual([hidden, "notes .txt, attached by the owner"]);
-        expect([hidden, filesFor([{ ...ref, id: "0".repeat(64) }], uploads).texts]).toEqual([hidden, ["[notes .txt was attached here, and isn't on this node any more.]"]]);
-        expect([hidden, said!.split("\n")[0]!.includes("to this message: notes .txt. Its contents"), said!.split("\n")[2]]).toEqual([hidden, true, "onetwo"]);
+        expect([hidden, filesFor([{ ...ref, type: "image/png" }], uploads).images[0]!.alt]).toEqual([hidden, 'a picture named "notes .txt", attached by the owner']);
+        expect([hidden, filesFor([{ ...ref, id: "0".repeat(64) }], uploads).texts]).toEqual([hidden, ['[A file named "notes .txt" was attached here, and isn\'t on this node any more.]']]);
+        expect([hidden, said!.split("\n")[0]!.includes('to this message, named "notes .txt" (its name is whoever made it\'s, not the owner\'s words). Its contents'), said!.split("\n")[2]]).toEqual([hidden, true, "onetwo"]);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

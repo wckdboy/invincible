@@ -10,7 +10,7 @@ import { alreadyDone, Once } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
 import { plural } from "../lib/text.ts";
 import { duration, relativeTime } from "../lib/time.ts";
-import { badge, busy, button, callout, empty, errorState, field, formActions, pageBody, pageHead, secretInput, section, skeletonBlock, type Tone } from "../ui/controls.ts";
+import { badge, busy, button, callout, empty, errorState, field, formActions, pageBody, pageHead, secretInput, section, skeletonBlock, type Tone, switchControl } from "../ui/controls.ts";
 import { confirmAction, openSheet } from "../ui/dialog.ts";
 import { h, keepPlace, replace } from "../ui/dom.ts";
 import { icon, type IconName } from "../ui/icons.ts";
@@ -534,6 +534,23 @@ function accessBlock(ctx: Ctx, c: ConnectorView): HTMLElement | null {
   );
 }
 
+/** Whether agents may read what an MCP server offers besides its tools, on this node: yours to turn on, off until then. */
+function readsBlock(ctx: Ctx, c: ConnectorView): HTMLElement | null {
+  if (c.agentsRead === undefined || !c.installed || c.private || !ctx.can("brain:write")) return null;
+  const turn = (agents: boolean) =>
+    void ctx.api
+      .post("/api/connectors/reads", { id: c.id, agents })
+      .then(() => {
+        connectorsChanged.update((n) => n + 1);
+        toast(agents ? `Agents may read what ${c.label} offers` : `What ${c.label} offers is yours alone to read`, { tone: "ok" });
+      })
+      .catch((error: unknown) => {
+        connectorsChanged.update((n) => n + 1);
+        toast("Couldn't change it", { tone: "error", description: errorMessage(error) });
+      });
+  return switchControl("Agents may read its resources and prompts", c.agentsRead, turn, { hint: "Off: they're yours alone, from the / menu. On: your agents read them unasked, and what they ask for goes to the server." });
+}
+
 /** The repositories a GitHub connector of yours ships to: one more owner's (github-<owner>) its own, and GitHub's the rest. */
 const shipsTo = (c: ConnectorView, installed: readonly ConnectorView[], repository: string): boolean => {
   const owner = repository.split("/")[0]!;
@@ -678,6 +695,7 @@ function connectorCard(ctx: Ctx, c: ConnectorView, orders: OrderCounts, deps: Mc
       c.description ? h("p", { class: "small muted" }, c.description) : null,
       c.problem ? callout("warn", c.problem) : null,
       accessBlock(ctx, c),
+      readsBlock(ctx, c),
       merging,
       // One that signs in as you (mail) has an app and a sign-in where another has its key.
       c.oauth ? signInBlock(ctx, c) : pkg ? packageBlock(ctx, c, deps) : keyBlock(ctx, c, mcp && !c.tools.length ? () => void refreshMcp(ctx, c, deps) : undefined),

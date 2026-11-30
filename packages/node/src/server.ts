@@ -2012,6 +2012,7 @@ export function createApp(ctx: AppContext) {
         private: Boolean(manifest?.private),
         ...(mine?.manifest && catalogFor(id, mine.manifest) ? { newTools: newToolsOf(id, mine.manifest) } : {}),
         ...(pkg ? { package: pkg } : {}),
+        ...(mine?.manifest?.mcp && !mine.manifest.package ? { agentsRead: ctx.connectors.agentsRead(id) } : {}),
       };
     });
   }
@@ -5456,6 +5457,11 @@ export function createApp(ctx: AppContext) {
       if (input.allow) ctx.connectorRequests.resolveAccess(manifest.id, input.agent);
       return { connector: connectorViews().find((c) => c.id === manifest.id) };
     },
+    setConnectorReads: (input) =>
+      connectorErrors(() => {
+        ctx.connectors.setAgentsRead(input.id, input.agents);
+        return { connector: connectorViews().find((c) => c.id === input.id) };
+      }),
     dismissConnectorRequest: (input) => {
       if (!ctx.connectorRequests.remove(input.id)) throw new HttpError(404, "no such request (its connector was installed, it was dismissed, or a week went by)");
       return { ok: true };

@@ -445,6 +445,7 @@ Connectors (manifests, not code: keys stay in the vault; outward and delete ask 
                                   what MCP servers offer besides tools (their words are theirs), and one read now
   connector prompts [id] | connector prompt <id> <name> [--arg key=value …]
                                   an MCP server's prompts, and one taken with your arguments (its words, to send or not)
+  connector reads <id> on|off      whether agents may read those too (off until you say so)
   connector requests | connector dismiss <id>      what an agent asked you to connect (it never installs one)
   connector allow|disallow <id> <agent>           let an agent use a connector that's your agent's alone (mail), or stop it
                                   ('*': a package's connector every agent's, or your agent's alone)

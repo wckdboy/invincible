@@ -35,7 +35,8 @@ export class Questions {
   /** Who is told as a question begins to wait and as it ends (the live stream's `questions`). */
   private readonly changes = new Set<() => void>();
 
-  constructor(private readonly o: { now?: () => number; waitMs?: number; log?: (line: string) => void; changed?: () => void } = {}) {}
+  /** `own`: the addresses the node is reached at, which a server's page is never one of. */
+  constructor(private readonly o: { now?: () => number; waitMs?: number; log?: (line: string) => void; changed?: () => void; own?: () => readonly string[] } = {}) {}
 
   private now(): number {
     return this.o.now?.() ?? Date.now();
@@ -68,11 +69,13 @@ export class Questions {
    * answer, say no, or its time runs out. One that can't be shown (a form too big, a field of another kind) is declined
    * at once; so is one asked while that server's last waits, or while too many do.
    */
-  ask(connector: { id: string; label: string }, params: { message?: unknown; requestedSchema?: unknown; mode?: unknown; url?: unknown }, signal?: AbortSignal): Promise<QuestionResult> {
+  ask(connector: { id: string; label: string; origin?: string }, params: { message?: unknown; requestedSchema?: unknown; mode?: unknown; url?: unknown }, signal?: AbortSignal): Promise<QuestionResult> {
+    // (Its call has ended, or been stopped, already: there is nothing left to answer.)
+    if (signal?.aborted) return Promise.resolve({ action: "cancel" });
     // A form to fill in, or (URL mode) a page to open: one or the other, read as core says each may be.
     const asPage = params.mode === "url";
     const read = asPage ? null : questionFields(params.requestedSchema);
-    const page = asPage ? questionPage(params.url) : null;
+    const page = asPage ? questionPage(params.url, { ...(connector.origin ? { of: connector.origin } : {}), own: this.o.own?.() ?? [] }) : null;
     const message = typeof params.message === "string" ? plainLine(params.message).slice(0, QUESTION_LIMITS.message) : "";
     const refused = !message ? "it asked nothing in words" : read && !read.ok ? read.why : page && !page.ok ? page.why : null;
     if (refused) {

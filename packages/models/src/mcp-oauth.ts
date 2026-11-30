@@ -9,6 +9,7 @@ import {
   startAuthorization,
   validateAuthorizationResponseIssuer,
 } from "@modelcontextprotocol/client";
+import { isLoopbackHost } from "@invincible/core";
 import { boundedFetch } from "./bounded.ts";
 import { allowedScopes } from "./mcp-scopes.ts";
 import { OAuthError, type OAuthKeep } from "./oauth.ts";
@@ -45,12 +46,6 @@ export interface McpPending {
   scope?: string;
 }
 
-/** Whether a host is this machine's own, by any of its names. */
-const onThisMachine = (host: string): boolean => {
-  const name = host.replace(/^\[|\]$/g, "").toLowerCase();
-  return name === "localhost" || name.endsWith(".localhost") || name === "::" || name === "::1" || name === "0.0.0.0" || /^127\./.test(name) || /^::ffff:(127\.|7f)/.test(name);
-};
-
 /**
  * An address a sign-in may use: https, or plain http on this machine alone (a server on your network signs in over https);
  * and one on this machine only for a server (`server`) that is on it too: one elsewhere never has the node ask, or send a
@@ -64,7 +59,7 @@ function secure(address: string | undefined, what: string, server: string): stri
     throw new OAuthError(`it gave no ${what} to sign in at`);
   }
   const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
-  if (onThisMachine(url.hostname) && !onThisMachine(new URL(server).hostname)) throw new OAuthError(`its ${what} is on this machine (${url.origin}), and it isn't: nothing of yours is asked or sent there`);
+  if (isLoopbackHost(url.hostname) && !isLoopbackHost(new URL(server).hostname)) throw new OAuthError(`its ${what} is on this machine (${url.origin}), and it isn't: nothing of yours is asked or sent there`);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) throw new OAuthError(`its ${what} isn't on https (${url.origin}): Invincible signs in over https alone`);
   if (url.username || url.password) throw new OAuthError(`its ${what} carries credentials in its address`);
   return url.toString();

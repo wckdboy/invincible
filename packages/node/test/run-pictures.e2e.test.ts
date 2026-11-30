@@ -115,7 +115,7 @@ test("a run of yours whose work acted on the desktop shows its reviewer the scre
   expect(commands.slice(click - 1, click + 2).map((c) => c.includes("desktop screenshot --base64 --keep /work/.evidence/desktop"))).toEqual([true, false, true]);
   const review = asked.find((a) => a.role === "reviewer")!;
   expect(review.prompt).toContain(`(the latest 1: before step 1 and after step 1, ${SHA.slice(0, 16)}…)`);
-  expect(review.prompt).toContain(`[A picture is attached here (The desktop before step 1, and after step 1 (SHA-256 ${SHA.slice(0, 16)}…).png, attached by the owner), but this model can't see pictures.]`);
+  expect(review.prompt).toContain(`[A picture is attached here (a picture named "The desktop before step 1, and after step 1 (SHA-256 ${SHA.slice(0, 16)}…).png", attached by the owner), but this model can't see pictures.]`);
   // The node keeps it by its SHA-256, as it keeps your files: the same bytes.
   expect(Buffer.from(await call<ArrayBuffer>("attachmentFile", { id: SHA })).toString("base64")).toBe(PNG);
 }, 30_000);
