@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { addressKind, type AddressKind, localName, loopbackHost } from "@invincible/core/a2a";
+import { plainly } from "@invincible/models";
 
 /*
  * Where A2A's calls may go, and how they are read. Every address is judged by what its host resolves to, just before
@@ -170,11 +171,10 @@ export async function open(url: string, init: RequestInit, opts: Omit<CallOption
   }
   const made = async (nth: number): Promise<Response> => {
     try {
-      // (Bun opens a coded answer as it comes, before anything here could count it, unless it is told not to.)
-      const headers = new Headers(init.headers);
-      headers.set("accept-encoding", "identity");
-      const at = atAddress(target, addresses[nth]!, { ...init, headers, decompress: false, signal } as RequestInit);
-      return await opts.fetch(at.url, at.init);
+      // (Taken plain, as every server's answer that isn't yours is: Bun opens a coded one as it comes, before anything
+      // here could count it, unless it is told not to.)
+      const at = atAddress(target, addresses[nth]!, { ...init, signal });
+      return await plainly(opts.fetch, () => new A2ANetError(`${target.host} answered in a coding that wasn't asked for: not read`))(at.url, at.init);
     } catch (error) {
       if (timeout.aborted) throw late();
       if (error instanceof A2ANetError) throw error;
@@ -189,10 +189,6 @@ export async function open(url: string, init: RequestInit, opts: Omit<CallOption
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel().catch(() => {});
     throw new A2ANetError(`${target.host} answered with a redirect (${response.status}), which is never followed`);
-  }
-  if (response.headers.has("content-encoding")) {
-    await response.body?.cancel().catch(() => {});
-    throw new A2ANetError(`${target.host} answered in a coding that wasn't asked for: not read`);
   }
   return response;
 }
