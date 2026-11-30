@@ -123,6 +123,8 @@ let giving: Promise<unknown> = Promise.resolve();
 let removing: Promise<unknown> = Promise.resolve();
 let stays = "";
 let trouble = false;
+/** What a server keeps, being given to its user. */
+const isGiven = (args: string[]) => args[0] === "run" && args.includes("/bin/chown") && args.some((a) => a.includes("-data-"));
 /** Whether its client was ended before `held` was over, as Docker's is where a job is left. */
 const ended = (held: Promise<unknown>, signal?: AbortSignal) => Promise.race([held.then(() => false), new Promise<boolean>((resolve) => signal?.addEventListener("abort", () => resolve(true)))]);
 let installs: Record<string, { lock: string; command: string } | "mismatch" | "dies"> = {
@@ -137,7 +139,7 @@ const docker = async (args: string[], _timeout?: number, signal?: AbortSignal) =
   if (args[0] === "image" && args[1] === "rm") return images.delete(args.at(-1)!) ? ok() : { code: 1, stdout: "", stderr: "no such image" };
   if (args[0] === "image") return !args.at(-1)!.includes("@") || images.has(args.at(-1)!) ? ok("sha256:x\n") : { code: 1, stdout: "", stderr: "no such image" };
   if (args[0] === "pull") return (await ended(pulling, signal)) ? { code: 137, stdout: "", stderr: "" } : (images.add(args.at(-1)!), ok());
-  if (args[0] === "run" && args.includes("/bin/chown") && (await ended(giving, signal))) return { code: 137, stdout: "", stderr: "" };
+  if (isGiven(args) && (await ended(giving, signal))) return { code: 137, stdout: "", stderr: "" };
   if (args[0] === "rm") await removing;
   if (stays && args[0] === "rm" && args.at(-1)!.includes(stays)) return { code: 1, stdout: "", stderr: "could not kill container" };
   if (stays && args[0] === "ps" && args.some((a) => a.startsWith("name=") && a.includes(stays))) return ok(args.find((a) => a.startsWith("name="))!.slice("name=^".length, -1));
@@ -794,9 +796,9 @@ describe("a start, and what is held to what you approved", () => {
       let go!: () => void;
       giving = new Promise<void>((resolve) => (go = resolve));
       const before = spawned.length;
-      const given = asked.filter((a) => a.includes("/bin/chown")).length;
+      const given = asked.filter(isGiven).length;
       const calling = arm("callConnector", { connector: "readying", tool: "echo", args: { text: "a" } });
-      await until("its volume to be given to it", () => asked.filter((a) => a.includes("/bin/chown")).length > given);
+      await until("its volume to be given to it", () => asked.filter(isGiven).length > given);
       const going = away();
       await Bun.sleep(20);
       go();
@@ -1210,9 +1212,9 @@ describe("the node stopping", () => {
     let go!: () => void;
     giving = new Promise<void>((resolve) => (go = resolve));
     const before = spawned.length;
-    const given = asked.filter((a) => a.includes("/bin/chown")).length;
+    const given = asked.filter(isGiven).length;
     const started = packages.transport(manifest).then(() => "started", (error: Error) => error.message);
-    await until("its volume to be given to it", () => asked.filter((a) => a.includes("/bin/chown")).length > given);
+    await until("its volume to be given to it", () => asked.filter(isGiven).length > given);
     expect(await Promise.race([packages.close().then(() => "stopped"), Bun.sleep(5_000).then(() => "goes on")])).toBe("stopped");
     expect(await Promise.race([started, Bun.sleep(1_000).then(() => "goes on")])).toContain("the node stopped");
     go();

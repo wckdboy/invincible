@@ -495,6 +495,15 @@ describe("one server at a time on what a connector keeps", () => {
       expect([step, await Promise.race([starting, Bun.sleep(5_000).then(() => "goes on")])]).toEqual([step, "you removed it"]);
       expect([step, spawned.length, reads]).toEqual([step, 0, 0]);
     }
+    // (A review's, and an install, left as what was left from before is looked for.)
+    for (const begin of [(host: McpServerHost, signal: AbortSignal) => host.probe("everything", pkg, { volume: "vol", env: {}, signal }), (host: McpServerHost, signal: AbortSignal) => host.install("everything", pkg, { signal })]) {
+      const { host, spawned } = slowDocker(() => new Promise(() => {}));
+      const leaving = new AbortController();
+      const going = Promise.resolve(begin(host, leaving.signal)).then(() => "went on", (error: Error) => error.message);
+      await Bun.sleep(10);
+      leaving.abort(new Error("you left it"));
+      expect([await Promise.race([going, Bun.sleep(5_000).then(() => "goes on")]), spawned.length]).toEqual(["you left it", 0]);
+    }
     // What says no as it is spawned is heard: its secrets are read at that moment, and never before.
     const { host, spawned } = slowDocker(() => undefined);
     await expect(host.start("everything", pkg, { volume: "vol", secrets: () => { throw new Error("it isn't what you approved any more"); } })).rejects.toThrow("any more");

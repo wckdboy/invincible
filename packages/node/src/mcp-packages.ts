@@ -640,7 +640,7 @@ export class McpPackages {
    * again. One at a time; asked again while one is waiting to run, it is that one.
    */
   tidy(): Promise<void> {
-    if (this.tidyQueued || this.closed) return this.tidying;
+    if (this.tidyQueued) return this.tidying;
     this.tidyQueued = true;
     this.tidying = this.tidying.then(async () => {
       await this.o.ready;

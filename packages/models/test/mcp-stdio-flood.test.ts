@@ -267,6 +267,23 @@ describe("what it makes this node write to it", () => {
     await Bun.sleep(50);
     expect([channel.ended, s.lines.length - 2]).toEqual([false, 500]);
     await channel.close();
+    // After an answer of its, as many again.
+    let more: (line: string) => void = () => {};
+    const answers = deaf((push) => {
+      more = push;
+      for (let i = 0; i < 500; i++) push(ping(i));
+    }, { reads: true });
+    const other = new StdioMcpServer(answers.server, []);
+    await other.open(5_000);
+    for (const until = Date.now() + 10_000; answers.lines.length < 502 && Date.now() < until; ) await Bun.sleep(5);
+    const job = discoverMcpTools({ vault, transport: () => other.transport() }, manifest);
+    for (const until = Date.now() + 5_000; answers.lines.length < 503 && Date.now() < until; ) await Bun.sleep(5);
+    more(JSON.stringify({ jsonrpc: "2.0", id: JSON.parse(answers.lines.at(-1)!).id, result: { tools: [] } }));
+    await job;
+    more(ping("again"));
+    for (const until = Date.now() + 5_000; answers.lines.length < 504 && Date.now() < until; ) await Bun.sleep(5);
+    expect(JSON.parse(answers.lines.at(-1)!)).toMatchObject({ id: "again", result: {} });
+    await other.close();
   }, 30_000);
 
   test("a write that fails ends it, and is nobody's unhandled failure", async () => {
