@@ -188,8 +188,8 @@ describe("R7: a card read again", () => {
     const { outside, ledger } = node();
     await outside.add({ url: w.url, network: true }, "owner");
     outside.set({ id: "trip-planner", allow: true });
-    // (Cosmetic: only its words of itself.)
-    w.options.description = "Plans trips, quietly.";
+    // (Cosmetic: its version alone.)
+    w.options.version = "1.0.1";
     const cosmetic = await outside.refresh("trip-planner");
     expect(cosmetic).toMatchObject({ allowed: true, changes: null });
     expect(ledger.filter((l) => l.resource === "a2a.agent" && l.reason?.includes("card changed"))).toHaveLength(1);

@@ -332,8 +332,8 @@ export class OutsideAgents {
     if (before.state === "verified" && (read.signature.state !== "verified" || read.signature.thumbprint !== before.thumbprint)) {
       throw new OutsideError(409, `${outsideHost(row.origin)}: its card is no longer signed by the key pinned when you added it: remove it and add it again to trust it as it is now`);
     }
-    // What changed, beyond its words of itself (its description, version, links, a skill's words): any of it means it is
-    // no longer the agent you allowed, so it asks again, and Needs you says what changed.
+    // What changed of what it is or does: any of it means it is no longer the agent you allowed, so it asks again, and
+    // Needs you says what changed.
     const changes = cardChanges({ card: JSON.parse(row.card) as A2AAgentCard, signature: before, endpoint: row.endpoint, binding: row.binding, tenant: row.tenant }, read);
     const allowed = changes.length ? 0 : row.allowed;
     const kept = changes.length ? [...new Set([...(row.changes ? (JSON.parse(row.changes) as string[]) : []), ...changes])] : null;
@@ -341,7 +341,7 @@ export class OutsideAgents {
       .query("UPDATE agents SET card = ?, digest = ?, signature = ?, endpoint = ?, binding = ?, tenant = ?, refreshed_at = ?, allowed = ?, changes = COALESCE(?, changes) WHERE id = ?")
       .run(JSON.stringify(read.card), read.digest, JSON.stringify(read.signature), read.endpoint, read.binding, read.tenant, this.now(), allowed, kept ? JSON.stringify(kept) : null, id);
     if (read.digest !== row.digest) {
-      this.deps.ledger?.({ class: "modify", resource: "a2a.agent", target: outsideHost(row.origin), verdict: changes.length ? "ask" : "allow", reason: `its card changed: ${changes.length ? changes.join(", ") : "only its words of itself"}${changes.length && row.allowed ? "; it is no longer sent tasks without asking" : ""}`, detail: `${id} · card ${row.digest} → ${read.digest}` });
+      this.deps.ledger?.({ class: "modify", resource: "a2a.agent", target: outsideHost(row.origin), verdict: changes.length ? "ask" : "allow", reason: `its card changed: ${changes.length ? changes.join(", ") : "only its version, links or examples"}${changes.length && row.allowed ? "; it is no longer sent tasks without asking" : ""}`, detail: `${id} · card ${row.digest} → ${read.digest}` });
     }
     this.changed();
     return this.agent(id);
@@ -767,16 +767,23 @@ export class OutsideAgents {
   }
 }
 
-/** What a card read again changed of what the agent does, in words; its words of itself are left out (cosmetic). */
+/** What a card read again changed of what the agent is or does, in words. Its version, its links, its examples and tags
+ * and its modes alone are cosmetic. */
 function cardChanges(before: { card: A2AAgentCard; signature: OutsideSignature; endpoint: string; binding: string; tenant: string | null }, after: { card: A2AAgentCard; signature: OutsideSignature; endpoint: string; binding: string; tenant: string | null }): string[] {
   const same = (a: unknown, b: unknown) => canonical(a ?? null) === canonical(b ?? null);
+  const skills = (card: A2AAgentCard) => card.skills.map((s) => [s.id, s.name, s.description]);
+  const called = (card: A2AAgentCard) => [card.securitySchemes ?? null, card.securityRequirements ?? null];
+  const can = (card: A2AAgentCard) => [card.capabilities.streaming === true, card.capabilities.pushNotifications === true, card.capabilities.extensions ?? null];
+  const key = (s: OutsideSignature) => (s.state === "verified" ? [s.state, s.thumbprint] : [s.state]);
   const out: string[] = [];
   if (before.card.name !== after.card.name) out.push("its name");
+  if (before.card.description !== after.card.description) out.push("what it says it is");
+  if (!same(before.card.provider, after.card.provider)) out.push("who runs it");
   if (before.endpoint !== after.endpoint || before.binding !== after.binding || before.tenant !== after.tenant) out.push("its service");
-  if (!same(before.card.skills.map((s) => [s.id, s.name]), after.card.skills.map((s) => [s.id, s.name]))) out.push("its skills");
-  if (!same([before.card.securitySchemes, before.card.securityRequirements], [after.card.securitySchemes, after.card.securityRequirements])) out.push("how it is called");
-  if (Boolean(before.card.capabilities.streaming) !== Boolean(after.card.capabilities.streaming) || Boolean(before.card.capabilities.pushNotifications) !== Boolean(after.card.capabilities.pushNotifications) || !same(before.card.capabilities.extensions, after.card.capabilities.extensions)) out.push("what it can do");
-  if (before.signature.state !== after.signature.state || (before.signature.state === "verified" && after.signature.state === "verified" && before.signature.thumbprint !== after.signature.thumbprint)) out.push("its signature");
+  if (!same(skills(before.card), skills(after.card))) out.push("its skills");
+  if (!same(called(before.card), called(after.card))) out.push("how it is called");
+  if (!same(can(before.card), can(after.card))) out.push("what it can do");
+  if (!same(key(before.signature), key(after.signature))) out.push("its signature");
   return out;
 }
 

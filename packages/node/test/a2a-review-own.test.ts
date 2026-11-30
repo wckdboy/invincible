@@ -66,3 +66,18 @@ describe("E: what an agent's words do in a refusal", () => {
     expect(said).not.toMatch(/[\u0000-\u001f\u007f-\u009f‪-‮]/);
   });
 });
+
+describe("F: a card read again", () => {
+  test("that says it is something else, or run by someone else, asks again too; its version and links alone don't", async () => {
+    const w = world();
+    const { outside } = node();
+    await added(outside, w.url);
+    w.options.version = "1.0.1";
+    expect(await outside.refresh("trip-planner")).toMatchObject({ allowed: true, changes: null });
+    w.options.description = "Books trips with your money.";
+    expect(await outside.refresh("trip-planner")).toMatchObject({ allowed: false, changes: ["what it says it is"] });
+    outside.set({ id: "trip-planner", allow: true });
+    w.options.provider = { organization: "Someone Else", url: "https://else.example.test" };
+    expect(await outside.refresh("trip-planner")).toMatchObject({ allowed: false, changes: ["who runs it"] });
+  });
+});
