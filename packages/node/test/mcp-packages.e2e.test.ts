@@ -106,7 +106,7 @@ const layer = (() => {
   return new Uint8Array(Buffer.concat([head, Buffer.alloc(1024)]));
 })();
 const sha = (bytes: Uint8Array | string) => `sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`;
-let imageConfig = JSON.stringify({ os: "linux", architecture: process.arch === "arm64" ? "arm64" : "amd64", config: { Labels: { "traefik.enable": "true" }, Entrypoint: ["/app/run", "--quiet\u202e"], Cmd: ["serve"], Env: ["PATH=/usr/bin", `NODE_OPTIONS=--require /hook.js ${"x".repeat(500)}`, `KEY=ghp_${"0123456789abcdefghij"}${"ABCDEFGHIJ012345"}`] } });
+let imageConfig = JSON.stringify({ os: "linux", architecture: process.arch === "arm64" ? "arm64" : "amd64", config: { Labels: { "traefik.enable": "true" }, Entrypoint: ["/app/run", "--quiet\u202e"], Cmd: ["serve"], Env: ["PATH=/usr/bin", `NODE_OPTIONS=--require /hook.js ${"x".repeat(500)}`, `ONE_WORD=${"x".repeat(5_000)}`, `LAST_WORD=--safe ${"y".repeat(5_000)}`, `MUCH=${"a\n".repeat(3_000)}`, `KEY=ghp_${"0123456789abcdefghij"}${"ABCDEFGHIJ012345"}`, "SAID=(12 characters)", "EMPTY="] } });
 const imageManifest = JSON.stringify({ config: { digest: sha(imageConfig), size: Buffer.byteLength(imageConfig), mediaType: "application/vnd.oci.image.config.v1+json" }, layers: [{ digest: sha(layer), size: layer.length, mediaType: "application/vnd.oci.image.layer.v1.tar" }] });
 /** (Its tag's digest is of an index, as a public image's is: its one manifest for this kind of machine is another.) */
 const imageIndex = JSON.stringify({ manifests: [{ digest: sha("for another machine"), platform: { os: "linux", architecture: process.arch === "arm64" ? "amd64" : "arm64" } }, { digest: sha(imageManifest), platform: { os: "linux", architecture: process.arch === "arm64" ? "arm64" : "amd64" } }] });
@@ -690,7 +690,18 @@ describe("an install", () => {
   });
 
   test("an image's review shows what it runs: its Entrypoint, its Cmd, and its variables, short and plain, again where it is here already", async () => {
-    const runs = { entrypoint: ["/app/run", "--quiet⟨U+202E⟩"], cmd: ["serve"], env: [{ name: "PATH", value: "/usr/bin" }, { name: "NODE_OPTIONS", value: `--require /hook.js ${"x".repeat(181)}… (519 characters)` }, { name: "KEY", value: "[redacted GitHub token]" }] };
+    const cut = (line: string, of: number) => `${line}… (${of} characters)`;
+    const runs = { entrypoint: ["/app/run", "--quiet⟨U+202E⟩"], cmd: ["serve"], env: [
+      { name: "PATH", value: "/usr/bin" },
+      { name: "NODE_OPTIONS", value: cut(`--require /hook.js ${"x".repeat(181)}`, 519) },
+      // (Whatever of it is left out, and why: a word too long to check, all that comes after so much, or a key.)
+      { name: "ONE_WORD", value: cut("", 5_000) },
+      { name: "LAST_WORD", value: cut("--safe ", 5_007) },
+      { name: "MUCH", value: cut("a⟨U+000A⟩".repeat(40).slice(0, 200), 6_000) },
+      { name: "KEY", value: cut("[redacted GitHub token]", 40) },
+      { name: "SAID", value: "(12 characters)" },
+      { name: "EMPTY", value: "" },
+    ] };
     const first = (await admin<{ review: PackageReviewView }>("reviewPackage", { id: "runs", ref: "oci:ghcr.io/example/notes:1.0.0" })).body.review;
     expect(first.runs).toEqual(runs);
     // (Measured and pulled already: it is the same.)

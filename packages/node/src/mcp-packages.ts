@@ -83,10 +83,12 @@ const said = (value: unknown, max = 400): string => {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
-/** A variable's value as a review shows it: its beginning, with no key in it and what can't be seen shown. */
+/** A variable's value as a review shows it: its beginning, with no key in it and what can't be seen shown; how long it is, wherever that isn't all of it. */
 const short = (value: string): string => {
-  const line = drawnText(redactShort(value.slice(0, 4_000))).replaceAll("\n", "⟨U+000A⟩");
-  return line.length > 200 ? `${line.slice(0, 200)}… (${value.length} characters)` : line;
+  const clean = redactShort(value.slice(0, 4_000));
+  const line = drawnText(clean).replaceAll("\n", "⟨U+000A⟩");
+  const shown = line.slice(0, 200);
+  return clean === value && shown === line ? line : `${shown}… (${value.length} characters)`;
 };
 
 export class PackageError extends Error {
