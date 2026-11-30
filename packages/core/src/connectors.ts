@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { canonical, type Json } from "./canonical.ts";
 import { findSecrets } from "./secret-scan.ts";
+import { ConnectorPackage, isPackageOrigin, packageOrigin } from "./mcp-packages.ts";
 
 /*
  * Connectors: how the primary reaches the services you use (GitHub, Cloudflare,
@@ -17,6 +18,10 @@ import { findSecrets } from "./secret-scan.ts";
  * discovered from the server once, when you install or refresh it, and stored here
  * with the class *you* give each one (the server's hints only propose one) and a
  * digest of the server's definition, so a tool that changes later is noticed.
+ *
+ * Or an MCP server shipped as a package (npm, PyPI, an OCI image: mcp-packages.ts), run over stdio in a sandbox of its
+ * own: an MCP connector whose `package` pins what you reviewed, at an origin of its own that nothing is sent to and its
+ * secrets are pinned to.
  */
 
 const Id = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, "lowercase letters, digits and - (max 40)");
@@ -200,6 +205,8 @@ export const ConnectorManifest = z
         only: z.array(z.string().min(1).max(128)).max(128).optional(),
       })
       .optional(),
+    /** An MCP server run from a package in a sandbox of its own, over stdio (mcp-packages.ts): never on the host. */
+    package: ConnectorPackage.optional(),
     tools: z.record(ToolName, z.union([ConnectorTool, McpTool])),
     access: ConnectorAccess.optional(),
     /**
@@ -210,6 +217,15 @@ export const ConnectorManifest = z
   })
   .superRefine((manifest, issue) => {
     const tools = Object.entries(manifest.tools);
+    // A package's server is reached over its sandbox's stdio alone: its origin is its own (where its secrets are pinned),
+    // its env its only key, and no other connector takes a package's origin.
+    if (manifest.package) {
+      if (manifest.origin !== packageOrigin(manifest.id, manifest.package)) issue.addIssue({ code: "custom", message: "a package's server has its own origin (packageOrigin)", path: ["origin"] });
+      if (!manifest.mcp || manifest.mcp.path !== "/" || manifest.mcp.only) issue.addIssue({ code: "custom", message: "a package's server is an MCP server (mcp.path /)", path: ["mcp"] });
+      if (manifest.auth || manifest.headers) issue.addIssue({ code: "custom", message: "a package's server takes its keys from its env, never as a request's", path: [manifest.auth ? "auth" : "headers"] });
+    } else if (isPackageOrigin(manifest.origin)) {
+      issue.addIssue({ code: "custom", message: "that origin is a package's own", path: ["origin"] });
+    }
     if (manifest.mcp) {
       // Discovered from the server: none yet is fine (it needs its key first).
       if (tools.length > 64) issue.addIssue({ code: "custom", message: "at most 64 tools: install a few with only", path: ["tools"] });

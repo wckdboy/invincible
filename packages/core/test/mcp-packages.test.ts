@@ -1,0 +1,151 @@
+import { describe, expect, test } from "bun:test";
+import { ConnectorManifest, ConnectorPackage, packageOrigin, parsePackageRef, reviewDigest } from "../src/index.ts";
+
+/*
+ * A connector that is an MCP server shipped as a package (mcp-packages.ts): pinned by an exact version and its digest,
+ * never a floating tag; its env named from the vault, never inline; what it may reach said as origins.
+ */
+
+const npm = {
+  registry: "npm" as const,
+  name: "@modelcontextprotocol/server-everything",
+  version: "2.4.0",
+  digest: `sha512-${"A".repeat(86)}==`,
+  lock: { digest: "x".repeat(43), packages: 91 },
+  args: ["stdio"],
+  env: {},
+  reach: [],
+  reviewed: { at: 1_764_000_000_000, by: "n_owner" },
+};
+
+const manifestOf = (id: string, pkg: Record<string, unknown>, more: Record<string, unknown> = {}) => ({
+  id,
+  label: "Everything",
+  origin: packageOrigin(id, pkg as ConnectorPackage),
+  mcp: { path: "/" },
+  package: pkg,
+  tools: {},
+  ...more,
+});
+
+describe("a package's pin", () => {
+  test("an exact version and its digest pass, for each registry", () => {
+    expect(ConnectorPackage.safeParse(npm).success).toBe(true);
+    const pypi = { ...npm, registry: "pypi", name: "mcp-server-fetch", version: "2026.11.27", digest: `sha256:${"a".repeat(64)}`, file: "mcp_server_fetch-2026.11.27-py3-none-any.whl" };
+    expect(ConnectorPackage.safeParse(pypi).success).toBe(true);
+    const oci = { registry: "oci", name: "docker.io/mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], reviewed: npm.reviewed };
+    expect(ConnectorPackage.safeParse(oci).success).toBe(true);
+  });
+
+  test("a floating tag or a range is refused: latest, ^1.2.3, ~1.2, 1.x, *, >=1, next, an OCI image's latest", () => {
+    for (const version of ["latest", "next", "^2.4.0", "~2.4.0", "2.x", "2.4", "*", ">=2.4.0", "2.4.0 || 3", "v2.4.0", ""]) {
+      expect([version, ConnectorPackage.safeParse({ ...npm, version }).success]).toEqual([version, false]);
+    }
+    for (const version of ["latest", "*", "~=1.0", ">=1.0", "1.0.*", "1.0,<2"]) {
+      const pypi = { ...npm, registry: "pypi", name: "mcp-server-fetch", version, digest: `sha256:${"a".repeat(64)}`, file: "mcp_server_fetch-1.0-py3-none-any.whl" };
+      expect([version, ConnectorPackage.safeParse(pypi).success]).toEqual([version, false]);
+    }
+    for (const version of ["latest", "main", "stable", "edge", "nightly"]) {
+      const oci = { registry: "oci", name: "docker.io/mcp/fetch", version, digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], reviewed: npm.reviewed };
+      expect([version, ConnectorPackage.safeParse(oci).success]).toEqual([version, false]);
+    }
+  });
+
+  test("the digest is the registry's own kind: npm's sha512 integrity, a wheel's or an image's sha256; never a sha1 or none", () => {
+    expect(ConnectorPackage.safeParse({ ...npm, digest: `sha1-${"A".repeat(27)}=` }).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...npm, digest: `sha256:${"a".repeat(64)}` }).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...npm, digest: undefined }).success).toBe(false);
+    // A wheel names its file, and only a wheel: an sdist runs its own code as it installs.
+    const pypi = { ...npm, registry: "pypi", name: "mcp-server-fetch", version: "1.0", digest: `sha256:${"a".repeat(64)}` };
+    expect(ConnectorPackage.safeParse(pypi).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...pypi, file: "mcp-server-fetch-1.0.tar.gz" }).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...pypi, file: "../mcp_server_fetch-1.0-py3-none-any.whl" }).success).toBe(false);
+    // An image's name says its registry, and its lock is its digest: no dependencies are resolved for it.
+    const oci = { registry: "oci", name: "mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], reviewed: npm.reviewed };
+    expect(ConnectorPackage.safeParse(oci).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...oci, name: "localhost:5000/mcp/fetch" }).success).toBe(false);
+    // An npm or PyPI package's dependencies are pinned by its lock, which its review sets.
+    expect(ConnectorPackage.safeParse({ ...npm, lock: undefined }).success).toBe(false);
+  });
+
+  test("its env is named from the vault, never a value inline, and never what steers its runtime or its way out", () => {
+    expect(ConnectorPackage.safeParse({ ...npm, env: { GITHUB_TOKEN: { secret: "github-mcp.GITHUB_TOKEN" } } }).success).toBe(true);
+    expect(ConnectorPackage.safeParse({ ...npm, env: { GITHUB_TOKEN: "ghp_inline" } }).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...npm, env: { GITHUB_TOKEN: { value: "x" } } }).success).toBe(false);
+    for (const name of ["PATH", "HOME", "LD_PRELOAD", "NODE_OPTIONS", "PYTHONPATH", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "NODE_USE_ENV_PROXY", "SSL_CERT_FILE", "INVINCIBLE_TOKEN", "DOCKER_HOST", "NPM_CONFIG_REGISTRY", "PIP_INDEX_URL"]) {
+      expect([name, ConnectorPackage.safeParse({ ...npm, env: { [name]: { secret: "x" } } }).success]).toEqual([name, false]);
+    }
+  });
+
+  test("its arguments carry no key, and nothing that isn't one line of text", () => {
+    expect(ConnectorPackage.safeParse({ ...npm, args: ["--token", `ghp_${"0123456789abcdefghij"}${"ABCDEFGHIJ012345"}`] }).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...npm, args: ["a\nb"] }).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...npm, args: Array.from({ length: 33 }, () => "x") }).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...npm, command: "../bin/sh" }).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...npm, command: "mcp-server-everything" }).success).toBe(true);
+  });
+
+  test("what it may reach is https origins on public names: no path, no private host, no address", () => {
+    expect(ConnectorPackage.safeParse({ ...npm, reach: ["https://api.example.test", "https://example.test:8443"] }).success).toBe(true);
+    for (const origin of ["http://api.example.test", "https://api.example.test/v1", "https://localhost", "https://printer.local", "https://192.0.2.10", "https://[2001:db8::1]", "https://nas.lan", "https://box.internal", `https://node.tail1234.${"ts"}.net`, "https://x.package.invalid", "https://user:pw@api.example.test"]) {
+      expect([origin, ConnectorPackage.safeParse({ ...npm, reach: [origin] }).success]).toEqual([origin, false]);
+    }
+  });
+
+  test("its caps stay within the node's: a part of a core to two, 128 MB to 2 GB, idle for a minute to two hours", () => {
+    expect(ConnectorPackage.safeParse({ ...npm, limits: { cpus: 0.5, memoryMb: 256, idleMinutes: 5 } }).success).toBe(true);
+    expect(ConnectorPackage.safeParse({ ...npm, limits: { cpus: 8 } }).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...npm, limits: { memoryMb: 64_000 } }).success).toBe(false);
+    expect(ConnectorPackage.safeParse({ ...npm, limits: { idleMinutes: 0 } }).success).toBe(false);
+  });
+});
+
+describe("a package's connector", () => {
+  test("is an MCP server at its own origin, which names the package (its secrets are pinned there), with no key of its own", () => {
+    const parsed = ConnectorManifest.safeParse(manifestOf("everything", npm));
+    expect(parsed.success).toBe(true);
+    expect(packageOrigin("everything", npm as ConnectorPackage)).toMatch(/^https:\/\/everything\.npm-[0-9a-f]{12}\.package\.invalid$/);
+    // Another package under the same id is another origin: a key entered for the one never reaches the other.
+    expect(packageOrigin("everything", { ...npm, name: "everything-else" } as ConnectorPackage)).not.toBe(packageOrigin("everything", npm as ConnectorPackage));
+    // A new version of the same package keeps its origin, so its keys stay its.
+    expect(packageOrigin("everything", { ...npm, version: "2.5.0" } as ConnectorPackage)).toBe(packageOrigin("everything", npm as ConnectorPackage));
+  });
+
+  test("its origin is its package's alone, and no other connector may take a package's name", () => {
+    expect(ConnectorManifest.safeParse({ ...manifestOf("everything", npm), origin: "https://everything.package.invalid" }).success).toBe(false);
+    expect(ConnectorManifest.safeParse({ ...manifestOf("everything", npm), id: "other" }).success).toBe(false);
+    expect(ConnectorManifest.safeParse({ id: "sneaky", label: "x", origin: packageOrigin("everything", npm as ConnectorPackage), mcp: { path: "/" }, tools: {} }).success).toBe(false);
+    expect(ConnectorManifest.safeParse({ ...manifestOf("everything", npm), mcp: undefined }).success).toBe(false);
+    expect(ConnectorManifest.safeParse(manifestOf("everything", npm, { auth: { secret: "everything", scheme: "bearer" } })).success).toBe(false);
+    expect(ConnectorManifest.safeParse(manifestOf("everything", npm, { headers: { "x-thing": "1" } })).success).toBe(false);
+  });
+});
+
+describe("a package as you name it", () => {
+  test("npm, PyPI and OCI, each with its exact version", () => {
+    expect(parsePackageRef("npm:@modelcontextprotocol/server-everything@2.4.0")).toEqual({ registry: "npm", name: "@modelcontextprotocol/server-everything", version: "2.4.0" });
+    expect(parsePackageRef("pypi:mcp-server-fetch==2026.11.27")).toEqual({ registry: "pypi", name: "mcp-server-fetch", version: "2026.11.27" });
+    expect(parsePackageRef("oci:docker.io/mcp/fetch:1.2.0")).toEqual({ registry: "oci", name: "docker.io/mcp/fetch", version: "1.2.0" });
+    expect(parsePackageRef(`oci:docker.io/mcp/fetch:1.2.0@sha256:${"b".repeat(64)}`)).toEqual({ registry: "oci", name: "docker.io/mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}` });
+  });
+
+  test("without a version, or with a floating one, it says why", () => {
+    expect(() => parsePackageRef("npm:@modelcontextprotocol/server-everything")).toThrow(/exact version/);
+    expect(() => parsePackageRef("npm:@modelcontextprotocol/server-everything@latest")).toThrow(/exact version/);
+    expect(() => parsePackageRef("pypi:mcp-server-fetch>=1.0")).toThrow(/exact version/);
+    expect(() => parsePackageRef("oci:docker.io/mcp/fetch:latest")).toThrow(/exact version/);
+    expect(() => parsePackageRef("cargo:thing@1.0.0")).toThrow(/npm, pypi or oci/);
+  });
+});
+
+describe("a review", () => {
+  test("is known by what it shows: another tool, class, digest or reach is another review", () => {
+    const shown = { id: "everything", package: npm, tools: { echo: { remote: "echo", description: "Echo.", class: "read" as const, schema: "s1" } } };
+    const digest = reviewDigest(shown);
+    expect(reviewDigest({ ...shown })).toBe(digest);
+    expect(reviewDigest({ ...shown, package: { ...npm, digest: `sha512-${"B".repeat(86)}==` } })).not.toBe(digest);
+    expect(reviewDigest({ ...shown, package: { ...npm, reach: ["https://api.example.test"] } })).not.toBe(digest);
+    expect(reviewDigest({ ...shown, tools: { echo: { ...shown.tools.echo, schema: "s2" } } })).not.toBe(digest);
+    expect(reviewDigest({ ...shown, tools: { ...shown.tools, add: { remote: "add", description: "Add.", class: "read" as const, schema: "s3" } } })).not.toBe(digest);
+  });
+});
