@@ -4,6 +4,21 @@ What a release has to say beyond its commits: what you must do, and by when. The
 
 ## Next
 
+- **MCP servers shipped as packages, and the MCP Registry.**
+  - **What changes:** Add a connector (and `invincible connector search`) shows the library's hosted servers first and
+    searches the official MCP Registry, with who publishes each and how it runs. A hosted one connects as before. A
+    package (npm, PyPI, an OCI image) is prepared for your review on a Linux node (`invincible connector add <id>
+    --package|--registry`): installed in a sandbox whose only way out is its registry, held to its digest, and listed
+    there with no way out at all. Only your yes to that review (`invincible connector review <id> --approve <review>`)
+    makes it a connector; it then runs in a sandbox of its own when called, and stops when idle. An update is a review
+    of its own (`invincible connector update <id>`).
+  - **What you do:** nothing to keep what you have. To run a package's server, a Linux node with Docker and the workshop
+    image (`invincible sandbox build`, as its sandboxes have); its env's values go in the vault for it (`invincible
+    secret set <secret> --connector <id>`).
+  - **What you may see:** a Mac's node refuses to run one (424) and says why. A node older than this one shows a
+    package's connector as one it can't read, and calls none. A package whose tools' definitions, or whose dependencies
+    installed on another node, aren't the ones you reviewed isn't called until you review it again, and a notice says so.
+  - **Where it is said:** docs/SECURITY.md, "MCP servers shipped as packages".
 - **Projects as T3 Code holds them, your forge accounts, and Settings in ten groups.**
   - **What changes:** a project has its remotes, the one that stands for it, and how its chats work: where it has a
     remote, each chat works in a worktree of its own, on its own branch (`invincible/<tag>`), unless you choose one
