@@ -32,6 +32,12 @@ export const CLOUDFLARE_MAX_IAT_AGE_SEC = 300;
  */
 export const CLOUDFLARE_REUSED_TOKEN =
   "Cloudflare Access reused a token from an earlier sign-in: set this path's Access application to 'No duration, expires immediately'";
+/**
+ * Why the node refuses a web sign-in whose page isn't at its own public address (a relay passing the node's own web app
+ * on, or another name for the node): its return lands at the node's address, where the page there would show a code a
+ * page at the other address could take and finish through itself (docs/SECURITY.md, "a relay").
+ */
+export const SSO_WEB_ELSEWHERE = "this page isn't at your node's own address, so it can't sign in here: open Invincible at your node's own address";
 export const SSO_MAX_PENDING = 64; // max simultaneous in-memory pending flows (past it the oldest makes room)
 export const SSO_MAX_PENDING_PER_SOURCE = 4; // one source's pending flows (past it its own oldest makes room)
 export const SSO_START_DOMAIN = "invincible-sso-start/v1";

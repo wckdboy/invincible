@@ -268,7 +268,7 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
   async function startFlow(
     client: ReturnType<typeof makeClient>,
     provider: "google" | "cloudflare" | "github",
-    opts: { returnTo?: "web" | "native" | "cli-loopback" | "code"; loopbackPort?: number; name?: string; ts?: number; ip?: string; peer?: string; extraHeaders?: Record<string, string> } = {},
+    opts: { returnTo?: "web" | "native" | "cli-loopback" | "code"; loopbackPort?: number; name?: string; ts?: number; ip?: string; peer?: string; extraHeaders?: Record<string, string>; origin?: string | null } = {},
   ) {
     const challenge = nodeChallenge();
     const fields = {
@@ -282,7 +282,9 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
       ts: opts.ts ?? now,
     };
     const sig = b64u(signP256(client.secret, ssoStartSigningInput(fields)));
-    const headers: Record<string, string> = { ...(opts.extraHeaders ?? {}) };
+    // A browser's post says which page it came from: the web app's, at the node's own address, unless a test says.
+    const origin = opts.origin === undefined ? (fields.returnTo === "web" ? NODE_ORIGIN : null) : opts.origin;
+    const headers: Record<string, string> = { ...(origin !== null ? { origin } : {}), ...(opts.extraHeaders ?? {}) };
     if (opts.ip) headers["cf-connecting-ip"] = opts.ip;
     // A client address given came through the trusted proxy; else the request reached the node from opts.peer.
     const res = await req("POST", "/connect/sso/start", { body: { ...fields, sig }, headers, peer: opts.ip ? TRUSTED_PROXY : (opts.peer ?? null) });
@@ -291,7 +293,7 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
 
   async function finishFlow(
     client: ReturnType<typeof makeClient>,
-    args: { tx: string; ticket: string; node?: string; clientVerifier?: string; ts?: number; ip?: string; signWith?: Uint8Array },
+    args: { tx: string; ticket: string; node?: string; clientVerifier?: string; ts?: number; ip?: string; signWith?: Uint8Array; origin?: string | null },
   ) {
     const challenge = nodeChallenge();
     const ts = args.ts ?? now;
@@ -302,7 +304,10 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
         ssoFinishSigningInput({ tx: args.tx, ticketHash, device: client.id, node: args.node ?? identity.id, challenge, ts }),
       ),
     );
-    const headers: Record<string, string> = {};
+    // As from the web app's page at the node's own address, unless a test says (an app and inv send none; it is asked only
+    // of a web sign-in).
+    const origin = args.origin === undefined ? NODE_ORIGIN : args.origin;
+    const headers: Record<string, string> = origin !== null ? { origin } : {};
     if (args.ip) headers["cf-connecting-ip"] = args.ip;
     const res = await req("POST", "/connect/sso/finish", {
       ...(args.ip ? { peer: TRUSTED_PROXY } : {}),
@@ -1767,9 +1772,10 @@ describe("Easy Connect: live daemon HTTP server integration (/api/connect/* auth
         challenge: c1,
         ts: Date.now(),
       };
+      // The web app's posts, from its page at the node's own address: a browser says so (Origin).
       const startRes = await fetch(`${proxyOrigin}/connect/sso/start`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", origin: proxyOrigin },
         body: JSON.stringify({ ...startFields, sig: b64u(signP256(secret, ssoStartSigningInput(startFields))) }),
       });
       expect(startRes.status).toBe(200);
@@ -1805,7 +1811,7 @@ describe("Easy Connect: live daemon HTTP server integration (/api/connect/* auth
       );
       const finRes = await fetch(`${proxyOrigin}/connect/sso/finish`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", origin: proxyOrigin },
         body: JSON.stringify({ tx: started.tx, ticket, device: client.id, clientVerifier, challenge: c2, ts: finTs, sig: finSig }),
       });
       expect(finRes.status).toBe(200);
@@ -1853,6 +1859,72 @@ describe("Easy Connect: live daemon HTTP server integration (/api/connect/* auth
       await daemon.stop();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Easy Connect: the web app signs in only from a page at the node's own address", () => {
+  /*
+   * The re-check of 30 November 2026, W1: the web app opened at another address (a relay forwarding to your node, or
+   * another name for it) starts a sign-in whose return lands at the node's own address, where no pending sign-in is
+   * held, so the page there shows a completion code to paste back into the page you started from; a relay serving that
+   * page takes the code and enrols your browser through itself. A browser's post says which page sent it (Origin): a web
+   * sign-in starts and finishes only from a page at the node's own public origin, and a post that says none is refused.
+   */
+  const github = async () => {
+    const h = createHarness();
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_SECRET, allowed: [{ id: 583231 }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    return h;
+  };
+
+  test("a web start from a page at another address, or one that doesn't say, is refused; the node's own page starts", async () => {
+    const h = await github();
+    for (const page of ["https://node-example.test", "https://evil.node.example.test", "https://node.example.test:8443", "http://127.0.0.1:7777", "null", null]) {
+      const { res } = await h.startFlow(h.makeClient(), "github", { returnTo: "web", origin: page });
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { error: string }).error).toMatch(/own address/);
+    }
+    h.advance(61_000); // (a source's starts are limited to ten a minute)
+    // The node's own page, however its origin is written (case, a default port, a host's final dot aside).
+    for (const page of [NODE_ORIGIN, "HTTPS://Node.Example.Test:443", "https://node.example.test."]) {
+      expect((await h.startFlow(h.makeClient(), "github", { returnTo: "web", origin: page })).res.status).toBe(200);
+    }
+    // An app's and inv's start carry no page: unchanged.
+    expect((await h.startFlow(h.makeClient(), "github", { returnTo: "native", origin: null })).res.status).toBe(200);
+    expect((await h.startFlow(h.makeClient(), "github", { returnTo: "code", origin: null })).res.status).toBe(200);
+  });
+
+  test("a web finish from a page at another address, or one that doesn't say, is refused, and uses its ticket up", async () => {
+    const h = await github();
+    /** A web sign-in started on the node's own page, through the provider and confirmed: its ticket, from #sso=. */
+    const signedIn = async () => {
+      const client = h.makeClient();
+      const started = (await (await h.startFlow(client, "github", { returnTo: "web" })).res.json()) as { tx: string; authorizeUrl: string };
+      const back = await h.callback(`/connect/sso/callback/github?code=c&state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}`);
+      expect(back.status).toBe(303);
+      const [, ticket] = new URL(back.headers.get("location")!).hash.slice("#sso=".length).split(".");
+      return { client, tx: started.tx, ticket: ticket! };
+    };
+    for (const page of ["https://node-example.test", null]) {
+      const s = await signedIn();
+      const refused = (await h.finishFlow(s.client, { tx: s.tx, ticket: s.ticket, origin: page })).res;
+      expect(refused.status).toBe(403);
+      expect(((await refused.json()) as { error: string }).error).toMatch(/own address/);
+      expect(h.store.device(s.client.id)).toBeNull();
+      // Used up: the page at the node's own address can't finish it after.
+      expect((await h.finishFlow(s.client, { tx: s.tx, ticket: s.ticket })).res.status).toBe(401);
+      expect(h.store.device(s.client.id)).toBeNull();
+    }
+    // Counted on this node as refused, never in the replicated mind.
+    const reasons = (h.localDb.query("SELECT reason FROM sso_refusals WHERE provider = 'github'").all() as { reason: string }[]).map((r) => r.reason);
+    expect(reasons.some((r) => /own address/.test(r))).toBe(true);
+    // From the node's own page, it finishes.
+    const own = await signedIn();
+    expect((await h.finishFlow(own.client, { tx: own.tx, ticket: own.ticket })).res.status).toBe(200);
+    expect(h.store.device(own.client.id)).not.toBeNull();
   });
 });
 
@@ -1995,6 +2067,24 @@ describe("Easy Connect: a relay at another address can't connect a device to you
       expect(`${loop.origin}${loop.pathname}`).toBe("http://127.0.0.1:45123/sso-callback");
       expect(loop.searchParams.getAll("origin")).toEqual([realOrigin]);
       expect(takes(loop.searchParams.get("origin") ?? undefined, relayOrigin)).toBe(false);
+
+      // 4. The web app, at the relay's address (the re-check of 30 November 2026, W1): its sign-in's return lands at the
+      // node's own address, where the page would show a code to paste back into the page at the relay, which would finish
+      // it through itself. A browser's post from that page says where it is (Origin), so the node refuses the start.
+      const webStart = async (contacted: string, page: string | null) => {
+        const secret = newClientSecret();
+        const me = clientIdentity(secret);
+        const fields = { provider: "github" as const, device: me.id, name: "Safari on iPhone", returnTo: "web" as const, clientCommitment: sha256B64u(b64u(randomBytes(32))), challenge: nodeChallenge(), ts: Date.now() };
+        const headers: Record<string, string> = { "content-type": "application/json", ...(page !== null ? { origin: page, "sec-fetch-site": "same-origin" } : {}) };
+        const res = await fetch(`${contacted}/connect/sso/start`, { method: "POST", headers, body: JSON.stringify({ ...fields, sig: b64u(signP256(secret, ssoStartSigningInput(fields))) }) });
+        return { res, me };
+      };
+      const atRelay = await webStart(relayOrigin, relayOrigin);
+      expect(atRelay.res.status).toBe(403);
+      expect(((await atRelay.res.json()) as { error: string }).error).toMatch(/own address/);
+      expect(daemon.store.device(atRelay.me.id)).toBeNull();
+      // From the node's own page, at its own address, it starts.
+      expect((await webStart(realOrigin, realOrigin)).res.status).toBe(200);
 
       // 3. At the node's own address, the same sign-in is taken and finishes.
       const direct = await signIn(realOrigin, "native");

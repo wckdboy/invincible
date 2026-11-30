@@ -20,6 +20,7 @@ import {
   type Prov,
   randomBytes,
   type ReturnTarget,
+  sameOrigin,
   type Scope,
   sha256B64u,
   shortId,
@@ -30,6 +31,7 @@ import {
   SSO_PROVIDERS,
   SSO_TICKET_TTL_MS,
   SSO_TX_TTL_MS,
+  SSO_WEB_ELSEWHERE,
   type SsoCallbackErrorCode,
   type SsoConfigResponse,
   type SsoAwaitingApproval,
@@ -448,6 +450,15 @@ function extractCloudflareJwt(req: Request): string | null {
 }
 
 /** For the sign-in screen's "Already signed in" hint alone: an Access session may be there. Nothing is trusted on it. */
+/**
+ * Whether a browser's post came from a page at `origin`, this node's own public address: its Origin, which every browser
+ * sends on a post, is that address (core's sameOrigin). One that names none, or "null", is from no page of this node's.
+ */
+function pageAt(req: Request, origin: string): boolean {
+  const page = req.headers.get("origin");
+  return page !== null && sameOrigin(page, origin);
+}
+
 function mayHaveAccessSession(req: Request): boolean {
   return extractCloudflareJwt(req) !== null || readCookie(req.headers.get("cookie"), "CF_Authorization") !== null;
 }
@@ -928,6 +939,12 @@ export class SsoService {
     const { origin } = await this.opts.getOrigin();
     if (!origin) {
       return connectJson({ error: "node public origin is not configured" }, 503);
+    }
+    // The web app's sign-in returns to this node's own address, so it starts only from a page there (a browser's post
+    // says which page sent it): a page at another address would be shown no code of its own, and could take the one this
+    // address showed (docs/SECURITY.md, "a relay").
+    if (input.returnTo === "web" && !pageAt(req, origin)) {
+      return connectJson({ error: SSO_WEB_ELSEWHERE }, 403);
     }
 
     const verified = readVerifiedSsoConfig(this.opts.store, this.opts.vault, input.provider);
@@ -1613,6 +1630,14 @@ export class SsoService {
     if (!deviceOk || !ticketOk || !verifierOk || !sigOk) {
       this.refuse(tx.provider, "SSO finish proof failed");
       return connectJson({ error: "SSO proof verification failed" }, 401);
+    }
+    // A web sign-in finishes only from a page at this node's own address, as it started: its ticket is used up here.
+    if (tx.returnTo === "web") {
+      const { origin } = await this.opts.getOrigin();
+      if (!origin || !pageAt(req, origin)) {
+        this.refuse(tx.provider, "web sign-in finished from a page not at the node's own address");
+        return connectJson({ error: SSO_WEB_ELSEWHERE }, 403);
+      }
     }
 
     // Re-check live policy & policyDigest (TOCTOU guard, including synced updates from other nodes).

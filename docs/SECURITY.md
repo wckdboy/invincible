@@ -626,13 +626,19 @@ yours alone). It is an enrolment, never a session: the device makes its own P-25
   to the redirect_uri registered for the node, GitHub only to the registered callback's host, and Cloudflare's token
   is minted only by the edge of the node's own host, for its own Access application, so the relay can neither take the
   browser's return nor stand in for it. Their refusal names the address asked, never the one the answer named, which
-  whoever answers at the address asked picks. The web's return lands on the node's public origin (`/#sso=…`): a
-  sign-in started there finishes there. Where it doesn't hold:
-  - the web app opened at another address: its sign-in's keys aren't at the node's origin, so the page there shows a
-    completion code to paste back into the page you started from, and a relay serving that page takes the code and
-    enrols your browser in your fleet through itself (proved by the re-check of 30 November 2026, W1). Open the web
-    app only at your node's own address, and never paste a completion code into a page at another; the node will
-    refuse a web sign-in whose page isn't at its origin (to come);
+  whoever answers at the address asked picks. The web's return lands on the node's public origin (`/#sso=…`), so the
+  web app signs in only from a page there: the web app opened at another address (a relay passing your node's own web
+  app on, or another name for the node) would start a sign-in whose return lands at the node's origin, where the page
+  shows a completion code to paste back into the page you started from, which would finish it through itself (the
+  re-check of 30 November 2026, W1). The node refuses a web sign-in's start and finish whose page (a browser's
+  `Origin`, which every browser sends on a post) isn't its public origin, or that names none (core's
+  `SSO_WEB_ELSEWHERE`; the finish uses its ticket up), and the page says the address it is at and to open Invincible
+  at your node's own. The code the web app shows names the address it was shown at, and its paste box takes a code only
+  where that is the page's own (`location.origin`), so a relay that also rewrites the `Origin` it passes on still can't
+  take one (tested in `sso.test.ts`, with a relay, and in `apps/web/src/connect.test.ts`). Where it doesn't hold:
+  - a relay that rewrites what it passes on, the pages included (a lookalike site), defeats this, as it defeats any
+    site: its page is its own, and can do with a code or a sign-in what it likes. Open the web app only at your node's
+    own address, read the address before you sign in, and never paste a completion code into a page at another;
   - GitHub also takes a redirect_uri on a subdomain of the registered callback's host, so whoever can make names under
     your node's host could take the browser's return there: keep the node on a host no one else makes names under (and
     never a wildcard Access application, above);

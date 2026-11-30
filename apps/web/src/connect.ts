@@ -2,7 +2,11 @@ import { b64u, utf8 } from "@invincible/core/bytes";
 import {
   CLOUDFLARE_REUSED_TOKEN,
   type ConnectMethodsResponse,
+  formatCompletionCode,
+  parseCompletionCode,
   parseConnectLink,
+  sameOrigin,
+  SSO_WEB_ELSEWHERE,
   type SsoAwaitingApproval,
   type SsoCallbackErrorCode,
   type SsoFinishResponse,
@@ -183,15 +187,34 @@ async function sha256B64uWeb(text: string): Promise<string> {
   return b64u(new Uint8Array(digest));
 }
 
-/** Parse a pasted `<tx>.<ticket>` completion code (used on iOS Home Screen PWA partition split). */
-export function parseCompletionCode(text: string): { tx: string; ticket: string } | null {
-  const trimmed = text.trim();
-  const dot = trimmed.indexOf(".");
-  if (dot <= 0 || dot !== trimmed.lastIndexOf(".")) return null;
-  const tx = trimmed.slice(0, dot);
-  const ticket = trimmed.slice(dot + 1);
-  if (!/^[A-Za-z0-9_-]{16,128}$/.test(tx) || !/^[A-Za-z0-9_-]{32,128}$/.test(ticket)) return null;
-  return { tx, ticket };
+/**
+ * The completion code this page shows for a sign-in's ticket when it holds no sign-in of its own (iOS: the Home Screen
+ * app's storage is apart from Safari's). It names this page's address, `here` (core's completion code), so it is taken
+ * only by a page at the same address (takeCompletionCode).
+ */
+export function shownCompletionCode(sso: { tx: string; ticket: string }, here: string): string {
+  return formatCompletionCode({ tx: sso.tx, ticket: sso.ticket, origin: here });
+}
+
+/**
+ * A pasted completion code, taken only where the address it names is this page's (`here`, its location.origin). A page
+ * at another address passing your node's own web app on (a relay) can't finish a sign-in whose code your node's address
+ * showed, which would enrol this browser through it (docs/SECURITY.md, "a relay"). Its words name this page's address,
+ * never the code's: whoever made a page could name a lookalike.
+ */
+export function takeCompletionCode(text: string, here: string): { tx: string; ticket: string } | { problem: string } {
+  const code = parseCompletionCode(text);
+  if (code?.v === 1) return { problem: "That code is from an older version of Invincible and doesn't say which address showed it. Reload this page and sign in again." };
+  if (!code) return { problem: "Paste the full completion code shown after signing in." };
+  if (!sameOrigin(code.origin, here)) {
+    return { problem: `That code was shown at another address than this page's, ${new URL(here).host}. Nothing was sent: paste a code only into Invincible at the address that showed it, your node's own.` };
+  }
+  return { tx: code.tx, ticket: code.ticket };
+}
+
+/** What the node's refusal of a sign-in from a page at another address than its own means, naming this page's. */
+export function webSignInElsewhere(here: string): string {
+  return `This page is at ${new URL(here).host}, which isn't your node's own address, so it can't sign in here. Open Invincible at your node's own address and sign in there.`;
 }
 
 /** Sign and send `POST /connect/sso/start`, verifying strict Ed25519 NodeProof before trusting the node. */
@@ -348,6 +371,10 @@ export function renderConnectScreen(
         renderClockSkew(root, skew, retry);
         return;
       }
+    }
+    if (error instanceof ApiError && error.status === 403 && error.message === SSO_WEB_ELSEWHERE) {
+      replace(statusBox, callout("danger", webSignInElsewhere(location.origin)));
+      return;
     }
     if (error instanceof ApiError && error.status === 409 && /already enrolled/i.test(error.message)) {
       replace(
@@ -548,9 +575,9 @@ export function renderConnectScreen(
         onsubmit: (event: Event) => {
           event.preventDefault();
           codeProblem.textContent = "";
-          const parsedCode = parseCompletionCode(codeInput.value);
-          if (!parsedCode) {
-            codeProblem.textContent = "Paste the full completion code shown after signing in.";
+          const parsedCode = takeCompletionCode(codeInput.value, location.origin);
+          if ("problem" in parsedCode) {
+            codeProblem.textContent = parsedCode.problem;
             return;
           }
           void busy(codeSubmit, async () => {
@@ -716,22 +743,26 @@ export async function renderConnect(
   renderConnectScreen(root, identity, methods, callbacks, { ...options, pending });
 }
 
-/** Calm fallback shown when `#sso=<tx>.<ticket>` returns in a browser partition without this sign-in's storage (iOS PWA). */
-function renderCompletionCodeScreen(root: HTMLElement, rawCode: string, onStartOver: () => void): void {
+/**
+ * Calm fallback shown when `#sso=<tx>.<ticket>` returns in a browser partition without this sign-in's storage (iOS PWA):
+ * the code names this page's address, the node's own, and a page takes it only there (takeCompletionCode).
+ */
+function renderCompletionCodeScreen(root: HTMLElement, sso: { tx: string; ticket: string }, onStartOver: () => void): void {
   document.title = "Finish signing in · Invincible";
+  const code = shownCompletionCode(sso, location.origin);
   const copyBtn = button("Copy completion code", {
     variant: "primary",
     icon: "copy",
     block: true,
-    onClick: () => void copyText(rawCode, "Completion code copied"),
+    onClick: () => void copyText(code, "Completion code copied"),
   });
   const screen = solo(
-    hero("Finish signing in", "If you started signing in from the Invincible app on your Home Screen, copy this one-time code and paste it there."),
+    hero("Finish signing in", `If you started signing in from the Invincible app on your Home Screen, at ${location.host}, copy this one-time code and paste it there.`),
     h(
       "section",
       { class: "card" },
-      callout("warn", "Don't share this code with anyone. Paste it only into the Invincible app on this device, and only if you started this sign-in there yourself: whoever pastes it first connects their device to your fleet.", { title: "Only for your own app" }),
-      h("div", { class: "connect-code-box mono", tabindex: 0 }, rawCode),
+      callout("warn", `Don't share this code with anyone. Paste it only into the Invincible app on this device, at ${location.host}, and only if you started this sign-in there yourself: whoever pastes it first connects their device to your fleet.`, { title: "Only for your own app" }),
+      h("div", { class: "connect-code-box mono", tabindex: 0 }, code),
       copyBtn,
       h("p", { class: "tiny subtle centered" }, "Works once and expires in 90 seconds. Only the app that started sign-in can use it."),
       button("Start over in this browser", { variant: "ghost", block: true, onClick: onStartOver }),
@@ -760,7 +791,7 @@ export async function handleSsoCallback(
   if (!pending || pending.tx !== callback.tx || !identity) {
     // Different storage partition (most commonly iOS Home Screen PWA → SafariViewController):
     // give the owner a 1-tap copy button to paste into the app that holds the key & clientVerifier.
-    renderCompletionCodeScreen(root, callback.raw, () => void renderConnect(root, identity, callbacks));
+    renderCompletionCodeScreen(root, callback, () => void renderConnect(root, identity, callbacks));
     return;
   }
 

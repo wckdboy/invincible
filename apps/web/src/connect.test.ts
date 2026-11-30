@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { sha256B64u } from "@invincible/core";
 import { b64u } from "@invincible/core/bytes";
-import { verifySsoFinishSignature } from "@invincible/core/connect";
+import { formatCompletionCode, verifySsoFinishSignature } from "@invincible/core/connect";
 import { clientIdFromKey, nodeIdentity } from "@invincible/core/identity";
 import { nodeProofInput } from "@invincible/core/request-auth";
 import { buildAssets } from "../../../packages/node/src/assets.ts";
@@ -11,10 +11,12 @@ import {
   enabledSsoProviders,
   finishSsoTransaction,
   loadPendingSso,
-  parseCompletionCode,
   type PendingSso,
   savePendingSso,
+  shownCompletionCode,
   ssoErrorMessage,
+  takeCompletionCode,
+  webSignInElsewhere,
 } from "./connect.ts";
 import type { BrowserIdentity } from "./identity.ts";
 import {
@@ -33,13 +35,34 @@ describe("Easy Connect Web helpers", () => {
     expect(enabledSsoProviders({ v: 1, pair: true, google: true, cloudflare: true, github: true, cloudflareHint: false })).toEqual(["google", "cloudflare", "github"]);
   });
 
-  test("parseCompletionCode accepts strict <tx>.<ticket> and rejects malformed input", () => {
-    const tx = "a".repeat(24);
+  // The re-check of 30 November 2026, W1: a page at another address than the node's own (a relay passing the node's
+  // own web app on) took the code the node's address showed and finished the sign-in through itself. The code says the
+  // address it was shown at, and a page takes it only where that is its own.
+  test("the completion code names the address it was shown at, and the paste box takes one only where that is this page's", () => {
+    const tx = "a".repeat(32);
     const ticket = "b".repeat(43);
-    expect(parseCompletionCode(`  ${tx}.${ticket}\n`)).toEqual({ tx, ticket });
-    expect(parseCompletionCode("short.code")).toBeNull();
-    expect(parseCompletionCode(`${tx}.${ticket}.extra`)).toBeNull();
-    expect(parseCompletionCode(`${tx}.<script>`)).toBeNull();
+    const here = "https://keep.example.test";
+    const shown = shownCompletionCode({ tx, ticket }, here);
+    expect(shown).toBe(formatCompletionCode({ tx, ticket, origin: here }));
+    expect(takeCompletionCode(`  ${shown}\n`, here)).toEqual({ tx, ticket });
+    // However this page's address is written.
+    expect(takeCompletionCode(shown, "https://keep.example.test.")).toEqual({ tx, ticket });
+    // Shown at another address: refused, naming this page's address and never the one the code named.
+    const problem = (taken: ReturnType<typeof takeCompletionCode>) => ("problem" in taken ? taken.problem : "");
+    const elsewhere = problem(takeCompletionCode(shownCompletionCode({ tx, ticket }, "https://keep.example.test"), "https://keep-example.test"));
+    expect(elsewhere).toContain("keep-example.test");
+    expect(elsewhere).not.toContain("keep.example.test");
+    // An older page's code, <tx>.<ticket>, names no address: refused, saying to reload and sign in again.
+    expect(problem(takeCompletionCode(`${tx}.${ticket}`, here))).toMatch(/reload/i);
+    // Anything else is no code.
+    for (const bad of ["short.code", `${tx}.${ticket}.extra`, `${tx}.<script>`, `ic2.${tx}.${ticket}`, ""]) {
+      expect(problem(takeCompletionCode(bad, here))).toMatch(/full completion code/i);
+    }
+  });
+
+  test("a sign-in the node refuses for this page's address says so, naming this page's address", () => {
+    expect(webSignInElsewhere("https://keep-example.test")).toContain("keep-example.test");
+    expect(webSignInElsewhere("https://keep-example.test")).toMatch(/own address/);
   });
 
   test("ssoErrorMessage maps callback error codes to calm messages", () => {
