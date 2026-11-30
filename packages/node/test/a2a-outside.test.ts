@@ -90,6 +90,35 @@ describe("an outside agent's card", () => {
     await expect(metadata.outside.add({ url: "https://agent.example.test", network: true }, "owner")).rejects.toThrow(/link-local/);
   });
 
+  test("a redirect is never followed, of its card or of a call: nothing reaches where it points", async () => {
+    const reached: string[] = [];
+    const there = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => (reached.push(new URL(req.url).pathname), Response.json({})) });
+    let redirecting = true;
+    let origin = "";
+    const agent = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (req) =>
+        redirecting || new URL(req.url).pathname === "/rpc"
+          ? Response.redirect(`http://127.0.0.1:${there.port}/elsewhere`, 307)
+          : Response.json({ name: "Trip Planner", description: "Plans trips.", supportedInterfaces: [{ url: `${origin}/rpc`, protocolBinding: "JSONRPC", protocolVersion: "1.0" }], version: "1", capabilities: {}, defaultInputModes: ["text/plain"], defaultOutputModes: ["text/plain"], skills: [] }),
+    });
+    origin = `http://127.0.0.1:${agent.port}`;
+    try {
+      const { outside } = node();
+      await expect(outside.add({ url: origin, network: true }, "owner")).rejects.toThrow(/redirect/);
+      redirecting = false;
+      await outside.add({ url: origin, network: true }, "owner");
+      outside.set({ id: "trip-planner", allow: true });
+      const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+      expect(await settle(outside, given.id)).toMatchObject({ state: "unreachable", error: expect.stringContaining("redirect") });
+      expect(reached).toEqual([]);
+    } finally {
+      agent.stop(true);
+      there.stop(true);
+    }
+  });
+
   test("a refresh that moves its service elsewhere is refused, and the pinned card stays", async () => {
     const w = world();
     const { outside } = node();

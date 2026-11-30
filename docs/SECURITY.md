@@ -475,7 +475,7 @@ back is a stranger's words, and everything sent to it leaves your machines. Test
 `packages/node/test/a2a-outside.test.ts` (against an in-process reference agent built from the spec's text,
 `packages/node/test/a2a-world.ts`), `a2a-review.test.ts` and `a2a-review-own.test.ts` (an independent review's findings
 on 30 November 2026, and what attacking their fixes found), `a2a-net.test.ts`, `a2a-routes.e2e.test.ts` and
-`a2a-cli.test.ts`. A rule marked tested has a test; 44 of them were taken out one at a time on 30 November, and each
+`a2a-cli.test.ts`. A rule marked tested has a test; 45 of them were taken out one at a time on 30 November, and each
 one's test went red.
 
 - **Only you add, allow, answer and cancel.** Adding one, reading its card again and removing it need `brain:write`;
@@ -503,7 +503,7 @@ one's test went red.
   goes. Its service must be at the card's own origin, or the card is refused (tested), so a card can't point your words
   at another host. No redirect is ever followed; every answer is capped (a card 64 KB, an answer 1 MB, a stream 16 MB);
   every call has a deadline. Files it names are never fetched. (Tested: the origin, the private, loopback and link-local
-  addresses, the caps on a stream; the redirect and the deadlines aren't.)
+  addresses, the redirect, the caps on a stream; the deadlines aren't.)
 - **Card spoofing.** A signed card is checked with the key published at its own origin (ES256, EdDSA, RS256 of 2048
   bits or more; `crit` refused), and that key is pinned: a card signed by another key, or no longer signed, is refused
   until you add it again. A signature that doesn't match refuses the card (tested). An unsigned card is shown as
