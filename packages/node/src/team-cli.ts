@@ -1,6 +1,7 @@
 import { AT_MOST_NOTE, beginsByKind, KIND_WORDS, moneyLabel, moneyPrices, routingReport, spendLabel, spendLineLabel, type RoutingReport, type RoutingTally, capLabel, TEAM_LIMITS, interventionWords, agentFromFile, agentToFile, plainLine, plainText, type Prices, type TeamChangesView, type TeamFilesView, type TeamFileView, type RouteName, taskRecordFacts, type TeamModelChoice, type TeamSnapshot, type TeamTrailEntry, type TeamRoomView, type TeamRoom, type TeamTask, type Agent, type TeamCheckpoint, mergeRepository } from "@invincible/core";
 import { MARK_PALETTE } from "@invincible/core/agent-mark";
 import { GLASS_RAMPS, GLASS_SHAPES, glassOf, readGlassProfile } from "@invincible/core/glass";
+import { a2aCommand } from "./a2a-cli.ts";
 
 /** An agent's glass as the CLI says it (glass.ts): its colour's name and both its forms (light page, dark page), the ramp
  * it is lit by, and its shape: its number and its name. */
@@ -175,6 +176,11 @@ export async function teamCommand(api: Api, sub: string | undefined, args: strin
     const star = state.northStar;
     if (star?.ended) print(`You stepped in ${star.interventions} time${star.interventions === 1 ? "" : "s"} on the ${star.ended} task${star.ended === 1 ? "" : "s"} that ended in the last 30 days${star.perCompleted === null ? ", and none was done and verified." : `: ${star.perCompleted.toFixed(1)} a task done and verified (${star.completed}).`}`);
     if (!state.agents.length) print("Create an agent with invincible agents add <id> --name <name>, or open the agents in the app.");
+    return;
+  }
+  // (An address is an outside agent's: someone else's, over A2A, a2a-cli.ts.)
+  if (sub === "add" && /^https?:\/\//i.test(args[0] ?? "")) {
+    await a2aCommand(api, "add", args, flags, print);
     return;
   }
   if (sub === "add") {

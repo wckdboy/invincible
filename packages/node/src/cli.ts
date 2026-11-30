@@ -39,6 +39,7 @@ import { firewallCommand, systemFirewallDeps } from "./firewall-cli.ts";
 import { sandboxSetup, type SetupNode, setupWords, systemSetupDeps } from "./sandbox-setup.ts";
 import { notifyCommand } from "./notify-cli.ts";
 import { teamCommand } from "./team-cli.ts";
+import { A2A_HELP, a2aCommand } from "./a2a-cli.ts";
 import { terminalCommand, ttyScreen } from "./terminal-cli.ts";
 import { IMPORT_HELP, importCommand } from "./import/index.ts";
 
@@ -171,6 +172,8 @@ of its own; "agents" and "team" are the same command)
                                     remove an agent for good: it leaves its rooms and does no more work; what it
                                     said stays to read, and its handle is never used again. One with a VM is removed
                                     only with --destroy-workspace, which destroys that VM and everything in /work
+
+${A2A_HELP}
 
 Set up
   init [--name laptop] [--fleet homelab] [--port 7400]     found a fleet on this machine
@@ -2327,6 +2330,9 @@ Evidence: invincible artifact ${i!.artifact}`));
       fail("usage: invincible outcome [ls | add | pause | resume | stop | budget]");
       return;
     }
+    case "a2a":
+      await a2aCommand(new Admin(home), sub, rest, flags, console.log, readSecret, confirm);
+      return;
     case "agents":
     case "team":
       await teamCommand(new Admin(home), sub, rest, flags, console.log, confirm, process.stdout.isTTY ? process.stdout.columns : undefined);
