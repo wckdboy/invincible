@@ -188,9 +188,10 @@ function statusOf(error: unknown): number | null {
  * deeper than MAX_JSON_DEPTH (core's JsonNesting, which neither parses nor recurses), before the SDK parses it and before
  * anything stringifies, digests, stores or shows it: its tools and their schemas, a call's answer, its resources and prompts, a task's result, a question it asks.
  * `once`: what it's sent changes something (SENT_ONCE). `refused` hears each refusal, so the job ends at once whatever the
- * SDK makes of a stream that errs. Nothing is left on its way past `wire`.
+ * SDK makes of a stream that errs. Nothing is left on its way past `wire`. `notices`: what is on its way that nothing
+ * waits on (that a call was stopped), until it has left.
  */
-function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, how: { once: boolean; wire: AbortSignal; refused: (error: ConnectorError) => void }): (url: string | URL, init?: RequestInit) => Promise<Response> {
+function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, how: { once: boolean; wire: AbortSignal; refused: (error: ConnectorError) => void; notices: Set<Promise<unknown>> }): (url: string | URL, init?: RequestInit) => Promise<Response> {
   const origin = new URL(manifest.origin).origin;
   const asking = plainly(base, (why) => {
     const error = new UnreadAnswer(why);
@@ -203,11 +204,15 @@ function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, how: { on
     if (target.origin !== origin) throw new ConnectorError("refusing a request off the connector's origin");
     const headers = new Headers(init?.headers);
     // A task's requests name it (the tasks extension: Mcp-Name is its taskId), as a tool's call names the tool.
-    if (/^tasks\//.test(headers.get("mcp-method") ?? "") && !headers.has("mcp-name") && typeof init?.body === "string") {
-      const taskId = (JSON.parse(init.body) as { params?: { taskId?: unknown } }).params?.taskId;
-      if (typeof taskId === "string") headers.set("mcp-name", taskId);
+    const message = typeof init?.body === "string" ? (JSON.parse(init.body) as { id?: unknown; method?: unknown; params?: { taskId?: unknown } }) : null;
+    const taskId = message?.params?.taskId;
+    if (/^tasks\//.test(headers.get("mcp-method") ?? "") && !headers.has("mcp-name") && typeof taskId === "string") headers.set("mcp-name", taskId);
+    const going = asking(target, { ...init, headers, redirect: "manual", ...(how.once ? SENT_ONCE : {}), signal: init?.signal ? AbortSignal.any([init.signal, how.wire]) : how.wire });
+    if (message?.method !== undefined && message.id === undefined) {
+      how.notices.add(going);
+      void going.catch(() => {}).then(() => how.notices.delete(going));
     }
-    const response = await asking(target, { ...init, headers, redirect: "manual", ...(how.once ? SENT_ONCE : {}), signal: init?.signal ? AbortSignal.any([init.signal, how.wire]) : how.wire });
+    const response = await going;
     if (response.status >= 300 && response.status < 400) throw new Redirected(response.status);
     return bounded(response, MAX_RESPONSE_BYTES, how.refused, true);
   };
@@ -312,10 +317,11 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
   const { headers, key } = manifest.auth?.scheme === "oauth" ? await endedBy(begin.by, signedIn(ctx, manifest)) : authFor(ctx.vault, manifest);
   const secrets = keyForms(key);
   const wire = new AbortController();
+  const notices = new Set<Promise<unknown>>();
   const http = ctx.transport?.() ?? new StreamableHTTPClientTransport(new URL(`${manifest.origin}${manifest.mcp.path}`), {
     // (Not the caller's signal, once it has begun: the SDK stops a stopped request's own fetch, and what tells the server
     // it was stopped, notifications/cancelled or a task's tasks/cancel, must still go out after it. It ends with the job.)
-    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, { once: how.once ?? false, wire: wire.signal, refused: (error) => refuse(error) }),
+    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, { once: how.once ?? false, wire: wire.signal, refused: (error) => refuse(error), notices }),
     requestInit: { headers: { "user-agent": "invincible/0.1 (+https://invincible.sh)", ...(manifest.headers ?? {}), ...headers } },
     reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
   });
@@ -387,7 +393,15 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
     over.abort(new Error("its job has ended"));
     // (A moment to hear that its session has ended, and no more: what it answers changes nothing. One it never began with
     // has none to hear, nor has a transport of the job's own.)
-    if (begin.begun && transport instanceof StreamableHTTPClientTransport) await endedBy(AbortSignal.timeout(GOODBYE_MS), transport.terminateSession().then(() => client.close())).catch(() => {});
+    if (begin.begun && transport instanceof StreamableHTTPClientTransport) {
+      const goodbye = async () => {
+        // (That a call was stopped is on its way once the SDK has had its turn; closed before it left, it never would.)
+        await new Promise((resolve) => setImmediate(resolve));
+        await Promise.allSettled([transport.terminateSession(), ...notices]);
+        await client.close();
+      };
+      await endedBy(AbortSignal.timeout(GOODBYE_MS), goodbye()).catch(() => {});
+    }
     wire.abort(new Error("its job has ended"));
     await endedBy(AbortSignal.timeout(GOODBYE_MS), client.close()).catch(() => {});
   }

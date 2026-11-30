@@ -17,6 +17,8 @@ let upstream: ReturnType<typeof Bun.serve>;
 const sessions = new Map<string, WebStandardStreamableHTTPServerTransport>();
 const heard: { method: string; name: string | null; at: number; params: Record<string, unknown> }[] = [];
 let stoppedAt2025 = false;
+/** What a 2025 server that keeps no session is asked. */
+const statelessHeard: string[] = [];
 /** Called once `forever` has begun at its server. */
 let begun: () => void = () => {};
 
@@ -74,6 +76,12 @@ beforeAll(() => {
         if (body.id === undefined) return new Response(null, { status: 202 });
         return Response.json(modern(body));
       }
+      if (path === "/stateless") {
+        statelessHeard.push(((await req.clone().json().catch(() => ({}))) as { method?: string }).method ?? req.method);
+        const each = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+        await legacy().connect(each);
+        return each.handleRequest(req);
+      }
       // (Keeping its sessions, as a 2025 server that can be told a call was stopped does: it hears it in the call's session.)
       const id = req.headers.get("mcp-session-id");
       let transport = id ? sessions.get(id) : undefined;
@@ -110,6 +118,37 @@ describe("a long call", () => {
     const end = Date.now() + 10_000;
     while (!stoppedAt2025 && Date.now() < end) await Bun.sleep(20);
     expect(stoppedAt2025).toBe(true);
+  }, 20_000);
+});
+
+describe("a long call at a server that keeps no session", () => {
+  /** A network on which the notice that a call was stopped takes `ms` to leave. */
+  const slow = (ms: number) =>
+    (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(init?.body).includes("notifications/cancelled")) {
+        await Bun.sleep(ms);
+        init?.signal?.throwIfAborted();
+      }
+      return fetch(url, init);
+    }) as typeof fetch;
+
+  test("stopped by you, or out of time: its server hears it, however long the notice takes to leave", async () => {
+    const stop = new AbortController();
+    begun = () => stop.abort(new Error("you stopped it"));
+    expect(await callMcpTool({ vault, signal: stop.signal, fetch: slow(300) }, manifest("/stateless"), call("forever"))).toMatchObject({ ok: false });
+    expect(statelessHeard.filter((m) => m !== "GET")).toEqual(["server/discover", "initialize", "notifications/initialized", "tools/call", "notifications/cancelled"]);
+    begun = () => {};
+    statelessHeard.length = 0;
+    expect(await callMcpTool({ vault, timeoutMs: 1_000, fetch: slow(300) }, manifest("/stateless"), call("forever"))).toMatchObject({ ok: false });
+    expect(statelessHeard.at(-1)).toBe("notifications/cancelled");
+  }, 20_000);
+
+  test("one whose notice never leaves is left to it: your Stop waits on no server", async () => {
+    const stop = new AbortController();
+    let at = 0;
+    begun = () => ((at = performance.now()), stop.abort(new Error("you stopped it")));
+    expect(await callMcpTool({ vault, signal: stop.signal, fetch: slow(60_000) }, manifest("/stateless"), call("forever"))).toMatchObject({ ok: false });
+    expect(performance.now() - at).toBeLessThan(8_000);
   }, 20_000);
 });
 
