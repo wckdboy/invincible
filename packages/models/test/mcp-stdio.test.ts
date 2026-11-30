@@ -129,4 +129,13 @@ describe("an MCP server over its stdio", () => {
     for (let i = 0; i < 100 && !ended; i++) await Bun.sleep(20);
     expect(String((ended as Error | null)?.message)).toContain("nobody asked for");
   });
+
+  test("one that floods large messages is ended by their size, long before their count", async () => {
+    const channel = new StdioMcpServer(spawn("floodsbig"), []);
+    let ended: Error | null = null;
+    channel.onEnd = (why) => (ended = why);
+    await channel.open().catch(() => {});
+    for (let i = 0; i < 250 && !ended; i++) await Bun.sleep(20);
+    expect(String((ended as Error | null)?.message)).toContain("8 MB nobody asked for");
+  });
 });

@@ -60,4 +60,5 @@ if (mode === "notes") {
   server.registerTool("delete_note", { description: "Delete a note for good.", inputSchema: { id: z.string() }, annotations: { destructiveHint: true } }, async () => text);
 }
 if (mode === "floods") setInterval(() => { for (let i = 0; i < 500; i++) process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "x" } })}\n`); }, 1);
+if (mode === "floodsbig") setInterval(() => { for (let i = 0; i < 4; i++) process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "x ".repeat(200_000) } })}\n`); }, 1);
 await server.connect(new StdioServerTransport());

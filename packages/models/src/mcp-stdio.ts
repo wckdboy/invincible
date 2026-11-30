@@ -32,6 +32,8 @@ export class StdioBroken extends Error {}
 
 /** How many messages it may write that answer nothing in flight (its notifications, its own asks), between two answers. */
 export const UNASKED_MAX = 2000;
+/** And how many bytes: each is read whole by this node, so their size is bounded as their count is. */
+export const UNASKED_BYTES = 8 * 1024 * 1024;
 
 /**
  * Whether a text a server answered is JSON nested past the bound. What shows a text answer reads it as JSON where it is
@@ -64,6 +66,7 @@ export class StdioMcpServer {
   private readonly known: string[];
   /** What it wrote since its last answer that answered nothing (UNASKED_MAX). */
   private unasked = 0;
+  private unaskedBytes = 0;
   /** When it last had nothing in flight (ms), or null while it has. */
   private quietSince: number | null;
   /** Told when the server says its tools changed (it is held to its pins again: the node's mcp-packages.ts). */
@@ -152,13 +155,15 @@ export class StdioMcpServer {
       this.end(new StdioBroken("it wrote something that isn't an MCP message"));
       return;
     }
-    const message = redacted(parsed, this.known) as JSONRPCMessage;
-    const answers = (isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message)) && (this.routes.has(String(message.id)) || this.waiting.has(String(message.id)));
-    if (answers) this.unasked = 0;
-    else if (++this.unasked > UNASKED_MAX) {
-      this.end(new StdioBroken(`it wrote over ${UNASKED_MAX} messages nobody asked for`));
+    const said = parsed as JSONRPCMessage;
+    const answers = (isJSONRPCResultResponse(said) || isJSONRPCErrorResponse(said)) && (this.routes.has(String(said.id)) || this.waiting.has(String(said.id)));
+    if (answers) this.unasked = this.unaskedBytes = 0;
+    else if (++this.unasked > UNASKED_MAX || (this.unaskedBytes += text.length) > UNASKED_BYTES) {
+      this.end(new StdioBroken(this.unasked > UNASKED_MAX ? `it wrote over ${UNASKED_MAX} messages nobody asked for` : `it wrote over ${UNASKED_BYTES / 1024 / 1024} MB nobody asked for`));
       return;
     }
+    // (What answers nothing is never read past its method and id: only an answer is redacted, and goes on.)
+    const message = answers ? (redacted(said, this.known) as JSONRPCMessage) : said;
     if (isJSONRPCRequest(message)) {
       // Its own requests: a ping is answered; nothing else is (it was offered no capability that would ask one).
       const answer: JSONRPCMessage = message.method === "ping" ? { jsonrpc: "2.0", id: message.id, result: {} } : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "this client offers nothing to ask" } };
