@@ -18,6 +18,9 @@ export const A2A_LIMITS = {
   /** All of a task's artifacts' words together, and of a task as a list shows it. */
   taskText: 100_000,
   listed: 1000,
+  /** Files a task's artifacts may name, all of them together, and the longest address it is shown (its sign-in's). */
+  files: 64,
+  address: 2048,
   /** What one stream may say before it is let go of, and the ended tasks a node keeps. */
   events: 5000,
   kept: 500,

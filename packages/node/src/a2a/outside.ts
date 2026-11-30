@@ -418,7 +418,7 @@ export class OutsideAgents {
     return rows.map((row) => {
       const view = this.taskView(row);
       const goal = view.state !== "asks" && view.goal.length > A2A_LIMITS.listed ? `${view.goal.slice(0, A2A_LIMITS.listed - 1)}…` : view.goal;
-      return { ...view, goal, artifacts: withinText(view.artifacts.slice(0, 2), A2A_LIMITS.listed).map((a) => ({ ...a, files: a.files.slice(0, 4) })) };
+      return { ...view, goal, artifacts: withinText(view.artifacts.slice(0, 2), A2A_LIMITS.listed, 4) };
     });
   }
 
@@ -923,13 +923,17 @@ interface Held {
   end: { state: OutsideTaskState; metadata: Record<string, unknown> | undefined } | null;
 }
 
-/** Its artifacts' words, all of them within A2A_LIMITS.taskText: the first that don't fit cut, the rest without words. */
-function withinText(views: readonly OutsideArtifactView[], max: number = A2A_LIMITS.taskText): OutsideArtifactView[] {
+/** Its artifacts' words and files, all of them within A2A_LIMITS.taskText and A2A_LIMITS.files: the first that don't fit
+ * cut, the rest without. */
+function withinText(views: readonly OutsideArtifactView[], max: number = A2A_LIMITS.taskText, named: number = A2A_LIMITS.files): OutsideArtifactView[] {
   let left = max;
+  let room = named;
   return views.map((view) => {
     const text = view.text.slice(0, left);
+    const files = view.files.slice(0, room);
     left -= text.length;
-    return text.length === view.text.length ? view : { ...view, text, cut: true };
+    room -= files.length;
+    return text.length === view.text.length && files.length === view.files.length ? view : { ...view, text, files, cut: true };
   });
 }
 

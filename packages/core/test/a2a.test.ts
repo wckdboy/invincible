@@ -169,4 +169,15 @@ describe("what an outside agent may make the node work out", () => {
     expect(A2APart.safeParse({ raw: `${"A".repeat(1_000_000)}=====` }).success).toBe(false);
     expect(performance.now() - began).toBeLessThan(1500);
   }, 30_000);
+
+  test("the address to sign in at is one of at most 2,048 characters, among the first of its message (N6)", () => {
+    const of = (text: string) => signInAddress({ parts: [{ text }] });
+    expect(of(`at https://sign.example.test/${"a".repeat(2100)} or https://sign.example.test/ok`)).toBe("https://sign.example.test/ok");
+    // (As it is written, where each letter is three or six.)
+    expect(of(`https://sign.example.test/${"é".repeat(700)}`)).toBeNull();
+    expect(of(`${"https://a:b@x.example.test ".repeat(40)}https://sign.example.test/`)).toBeNull();
+    const began = performance.now();
+    expect(signInAddress({ parts: Array.from({ length: 64 }, () => ({ text: "https://[ ".repeat(1600) })) })).toBeNull();
+    expect(performance.now() - began).toBeLessThan(200);
+  });
 });

@@ -580,16 +580,19 @@ export function messageWords(message: Pick<A2AMessage, "parts"> | undefined, max
   return plain.length > max ? `${plain.slice(0, max - 1)}…` : plain;
 }
 
-/** The first https address in a message's words or url parts (an auth-required's sign-in page), or null. */
+/** The first https address in a message's words or url parts (an auth-required's sign-in page), or null: one of at most
+ * A2A_LIMITS.address characters as it is written out, among the first so many that begin as one. */
 export function signInAddress(message: Pick<A2AMessage, "parts"> | undefined): string | null {
   if (!message) return null;
+  let left = SIGN_IN_TRIED;
   for (const part of message.parts) {
-    const candidates = [part.url, ...(typeof part.text === "string" ? (part.text.match(/https:\/\/[^\s<>"')\]]+/g) ?? []) : [])];
-    for (const c of candidates) {
-      if (!c) continue;
+    const candidates = typeof part.url === "string" ? [part.url] : typeof part.text === "string" ? part.text.matchAll(/https:\/\/[^\s<>"')\]]+/g) : [];
+    for (const found of candidates) {
+      if (left-- <= 0) return null;
+      const address = typeof found === "string" ? found : found[0];
       try {
-        const url = new URL(c);
-        if (url.protocol === "https:" && !url.username && !url.password) return url.href;
+        const url = new URL(address);
+        if (url.protocol === "https:" && !url.username && !url.password && url.href.length <= A2A_LIMITS.address) return url.href;
       } catch {
         // not an address
       }
@@ -597,6 +600,7 @@ export function signInAddress(message: Pick<A2AMessage, "parts"> | undefined): s
   }
   return null;
 }
+const SIGN_IN_TRIED = 32;
 
 /**
  * An artifact as Invincible keeps it: its words (cut), and its files named (never their bytes). A data part is written

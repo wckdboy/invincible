@@ -120,3 +120,29 @@ describe("N1: a file's bytes", () => {
     expect(outside.task(given.id)).toMatchObject({ state: "unreachable", error: expect.stringContaining("isn't base64") });
   }, 30_000);
 });
+
+describe("N6: the address to sign in at", () => {
+  test("is one of a length an address has, so a list of tasks stays short", async () => {
+    const long = `https://sign.example.test/${"é".repeat(150_000)}`;
+    const url = agent(({ id }) => Response.json(rpc(id, { task: { ...task("AUTH_REQUIRED"), id: crypto.randomUUID(), status: { state: "TASK_STATE_AUTH_REQUIRED", message: { messageId: "m", role: "ROLE_AGENT", parts: [{ text: `Sign in at ${long} please` }] } } } })));
+    const { outside } = node();
+    await added(outside, url);
+    for (let i = 0; i < 4; i++) outside.give({ agent: "trip-planner", goal: `go ${i}` }, "owner");
+    await outside.tick();
+    expect(outside.tasks().map((t) => [t.state, t.signIn?.url])).toEqual(Array(4).fill(["auth-required", null]));
+    expect(JSON.stringify(outside.tasks()).length).toBeLessThan(60_000);
+  });
+
+  test("and a task's files are so many at most, however many its artifacts name", async () => {
+    const file = (i: number) => ({ url: `https://files.example.test/${i}/${"x".repeat(1900)}`, filename: "f".repeat(500), mediaType: "a/b" });
+    const url = agent(({ id }) => Response.json(rpc(id, { task: { ...task("COMPLETED"), id: crypto.randomUUID(), artifacts: Array.from({ length: 6 }, (_, a) => ({ artifactId: `a${a}`, parts: Array.from({ length: 64 }, (_, i) => file(i)) })) } })));
+    const { outside } = node();
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick();
+    const whole = outside.task(given.id);
+    expect(whole.artifacts.flatMap((a) => a.files)).toHaveLength(A2A_LIMITS.files);
+    expect(whole.artifacts.map((a) => a.cut)).toContain(true);
+    expect(JSON.stringify(outside.tasks()).length).toBeLessThan(40_000);
+  });
+});
