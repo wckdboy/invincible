@@ -63,6 +63,8 @@ struct InboxView: View {
         .refreshable { await session.refresh() }
         .modifier(DecisionDeskSheets(desk: desk, session: session))
         .sheet(item: $open) { action in ApprovalSheet(session: session, action: action, guarded: true) }
+        // The devices its receipts were answered from, by the fleet's names (Session.knowDevices: once, only where one is).
+        .task(id: Self.recent(session).compactMap(\.action.decidedVia)) { await session.knowDevices(Self.recent(session).compactMap(\.action.decidedVia)) }
         // An approval its notification's Approve asked to see: its card, once Needs you has it, its yes behind Face ID.
         .task(id: session.approvalToOpen) {
             guard let id = session.approvalToOpen else { return }
@@ -79,7 +81,7 @@ extension InboxView {
     static func recent(_ session: Session) -> [(action: ActionView, receipt: Receipts.Receipt)] {
         let names = Dictionary((session.team?.agents ?? []).map { ($0.id, $0.name) }) { first, _ in first }
         return session.actions.lazy.compactMap { action in
-            Receipts.action(action, device: { $0 == session.whoami?.device ? "this \(ThisDevice.kind)" : nil }, agent: { names[$0] }).map { (action, $0) }
+            Receipts.action(action, device: { Receipts.device($0, names: session.deviceNames, own: session.whoami?.device, kind: ThisDevice.kind) }, agent: { names[$0] }).map { (action, $0) }
         }
         .prefix(10)
         .map(\.self)

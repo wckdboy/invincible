@@ -86,6 +86,23 @@ struct ReceiptsTests {
         }
     }
 
+    /// The device an approval was answered from, named as the fleet names it once its names are known, whichever device it
+    /// is; before that, this one as what it is and another not at all; an id the fleet doesn't list, or one with no name
+    /// there, never as an empty word.
+    @Test func anApprovalsReceiptNamesTheDeviceItWasAnsweredFrom() throws {
+        let fleet = try JSONDecoder().decode(Receipts.Devices.self, from: Data(#"{"fleet":"f","name":"homelab","self":"n_1","devices":[{"id":"c_phone","name":"Ada's iPhone","kind":"client"},{"id":"c_mac","name":"Studio","kind":"client"},{"id":"c_blank","name":"","kind":"client"}],"peers":[],"events":0,"digest":""}"#.utf8))
+        let names = fleet.names
+        func said(_ id: String, _ names: [String: String]) -> String? { Receipts.device(id, names: names, own: "c_phone", kind: "iPhone") }
+        #expect(said("c_mac", names) == "Studio")
+        #expect(said("c_phone", names) == "Ada's iPhone")
+        #expect(said("c_phone", [:]) == "this iPhone" && said("c_mac", [:]) == nil)
+        #expect(said("c_gone", names) == nil && said("c_blank", names) == nil)
+        // In the receipt itself: the vectors' approval from a phone, read on another device that knows the fleet's names.
+        let action = try #require(Self.vectors.actions.first { $0.action.decidedVia == "c_phone" }).action
+        let read = { (names: [String: String]) in Receipts.action(action, device: { Receipts.device($0, names: names, own: "c_mac", kind: "iPad") }, agent: { _ in nil })?.rows.first { $0.label == "Approved" }?.value }
+        #expect(read(names) == "by you, from Ada's iPhone" && read([:]) == "by you")
+    }
+
     @Test func everyDecidedApprovalsReceiptIsTheWebs() {
         #expect(Self.vectors.actions.count == 8)
         for (n, item) in Self.vectors.actions.enumerated() {

@@ -27,6 +27,20 @@ enum Receipts {
         let link: Link?
     }
 
+    /// The fleet's devices as a receipt needs them (`GET /api/fleet`): each one's name by its id.
+    struct Devices: Decodable, Sendable, Equatable {
+        struct Device: Decodable, Sendable, Equatable { let id: String; let name: String }
+        let devices: [Device]
+        var names: [String: String] { Dictionary(devices.map { ($0.id, $0.name) }) { first, _ in first } }
+    }
+
+    /// The device an approval was answered from, by name: as the fleet names it, where its names are known; this one as
+    /// what it is ("this iPhone") until they are; nil for another, until they are (the receipt says "by you" alone).
+    static func device(_ id: String, names: [String: String], own: String?, kind: String) -> String? {
+        if let name = names[id], !name.isEmpty { return name }
+        return id == own ? "this \(kind)" : nil
+    }
+
     /// owner/repo from a pull request's or a branch's address on GitHub (nil: elsewhere).
     static func repo(of url: String) -> String? {
         url.firstMatch(of: #/^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)\/(pull\/[0-9]+|tree\/)/#).map { String($0.1) }

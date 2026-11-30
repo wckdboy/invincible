@@ -146,6 +146,18 @@ import Observation
     private(set) var connectorLabels: [String: String] = [:]
     @ObservationIgnored private var labelsAsked: Set<String> = []
 
+    /// The fleet's devices by name (GET /api/fleet), as a receipt names the one an approval was answered from; read only
+    /// where a receipt on screen names one not known yet, never at rest, and each asked for once.
+    private(set) var deviceNames: [String: String] = [:]
+    private var devicesAsked: Set<String> = []
+
+    func knowDevices(_ ids: [String]) async {
+        let unknown = Set(ids).subtracting(deviceNames.keys).subtracting(devicesAsked)
+        guard !unknown.isEmpty, can("mind:read") else { return }
+        devicesAsked.formUnion(unknown)
+        if let fleet = try? await client.get("/api/fleet", as: Receipts.Devices.self) { deviceNames = fleet.names } else { devicesAsked.subtract(unknown) }
+    }
+
     /// The connectors these asks name, by their own names, where any isn't known yet (connectorLabels).
     func knowConnectors(_ ids: [String]) async {
         let unknown = Set(ids).subtracting(connectorLabels.keys).subtracting(labelsAsked)
