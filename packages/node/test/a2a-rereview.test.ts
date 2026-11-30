@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { brotliCompressSync, constants, createBrotliCompress, gzipSync } from "node:zlib";
 import { b64u, newNodeIdentity, utf8 } from "@invincible/core";
-import { A2A_LIMITS, cardSigningPayload, type OutsideTaskView } from "@invincible/core/a2a";
+import { A2A_LIMITS, artifactView, cardSigningPayload, type OutsideTaskView } from "@invincible/core/a2a";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import { OutsideAgents } from "../src/a2a/outside.ts";
 import { call, open } from "../src/a2a/net.ts";
@@ -15,8 +15,8 @@ import { chatTools, type ToolApi, TOOLS } from "../src/tools.ts";
 import { startWorld } from "./a2a-world.ts";
 
 /*
- * What the security re-review of 30 November 2026 found in the client (N1 to N11, and R6's error path), and what looking
- * for more of the same found: each test fails without its fix.
+ * What the security re-review of 30 November 2026 found in the client (N1 to N11, and R6's error path), what its final
+ * re-check found (F1 to F6), and what looking for more of the same found: each test fails without its fix.
  */
 
 const ends: (() => void)[] = [];
@@ -31,13 +31,13 @@ function folder() {
   return dir;
 }
 
-function node(opts: { path?: string; now?: () => number; fetch?: typeof fetch } = {}) {
+function node(opts: { path?: string; now?: () => number; fetch?: typeof fetch; render?: ConstructorParameters<typeof OutsideAgents>[0]["render"] } = {}) {
   const identity = newNodeIdentity();
   const store = new LedgerStore(":memory:");
   foundFleet(store, identity, { fleetName: "homelab", nodeName: "ultra" });
   const vault = new Vault(store, identity);
   const logged: string[] = [];
-  const outside = new OutsideAgents({ path: opts.path ?? ":memory:", vault, resolve: async () => ["203.0.113.9"], log: (line) => void logged.push(line), ...(opts.now ? { now: opts.now } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+  const outside = new OutsideAgents({ path: opts.path ?? ":memory:", vault, resolve: async () => ["203.0.113.9"], log: (line) => void logged.push(line), ...(opts.now ? { now: opts.now } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.render ? { render: opts.render } : {}) });
   return { outside, vault, logged };
 }
 
@@ -605,7 +605,7 @@ describe("a task you cancel", () => {
     expect(await until(() => outside.task(given.id).remote !== null)).toBe(true);
     await Bun.sleep(1100);
     await outside.cancel({ task: given.id }, "owner");
-    expect(outside.task(given.id)).toMatchObject({ state: "canceled", artifacts: [{ id: "late", text: "half of it" }] });
+    expect(outside.task(given.id)).toMatchObject({ state: "canceled", said: "stopping", artifacts: [{ id: "late", text: "half of it" }] });
   }, 20_000);
 });
 
@@ -622,12 +622,12 @@ describe("N9: what came back raw", () => {
     let at = Date.now();
     const { outside } = node({ path, now: () => at });
     const db = new Database(path, { readonly: true });
-    const raw = () => db.query<{ n: number }, []>("SELECT COALESCE(MAX(LENGTH(raw_artifacts)), 0) AS n FROM tasks WHERE ended_at IS NOT NULL").get()!.n;
+    const raw = () => db.query<{ n: number }, []>("SELECT COALESCE(MAX(LENGTH(raw)), 0) AS n FROM results JOIN tasks ON tasks.id = results.task WHERE ended_at IS NOT NULL").get()!.n;
     await added(outside, url);
     for (const how of ["gone", "week", "removed"] as const) {
       const given = outside.give({ agent: "trip-planner", goal: how }, "owner");
       await outside.tick();
-      expect(db.query<{ n: number }, [string]>("SELECT LENGTH(raw_artifacts) AS n FROM tasks WHERE id = ?").get(given.id)!.n).toBeGreaterThan(100_000);
+      expect(db.query<{ n: number }, [string]>("SELECT LENGTH(raw) AS n FROM results WHERE task = ?").get(given.id)!.n).toBeGreaterThan(100_000);
       gone = how === "gone";
       if (how === "gone") await outside.tick({ force: true });
       if (how === "week") (at += 8 * DAY), await outside.tick();
@@ -771,5 +771,182 @@ describe("a task that ended while its stream was broken", () => {
     const done: OutsideTaskView = outside.task(given.id);
     expect([done.state, done.error, done.artifacts[0]?.text.startsWith("Plan for: Three days")]).toEqual(["completed", null, true]);
     expect(seen).toEqual(["SendStreamingMessage", "GetTask"]);
+  });
+});
+
+describe("F1: what is written as a task is followed", () => {
+  /** Counts the bytes of every row written, whole as SQLite writes them, by triggers of the test's own. */
+  const counting = (path: string) => {
+    const db = new Database(path);
+    db.exec("CREATE TABLE wrote (n INTEGER NOT NULL)");
+    for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('tasks','results')").all()) {
+      const size = db.query<{ name: string }, []>(`SELECT name FROM pragma_table_info('${name}')`).all().map((c) => `COALESCE(LENGTH(NEW.${c.name}), 0)`).join(" + ");
+      for (const on of ["INSERT", "UPDATE"]) db.exec(`CREATE TRIGGER wrote_${name}_${on} AFTER ${on} ON ${name} BEGIN INSERT INTO wrote VALUES (${size}); END`);
+    }
+    return { bytes: () => db.query<{ n: number }, []>("SELECT COALESCE(SUM(n), 0) AS n FROM wrote").get()!.n, close: () => db.close() };
+  };
+  /** A clock forty times as fast as it is: 25 ms is a second. */
+  const fast = () => {
+    const began = Date.now();
+    return () => began + (Date.now() - began) * 40;
+  };
+  const status = (i: number) => ({ statusUpdate: { taskId: "t", contextId: "c", status: { state: "TASK_STATE_WORKING", message: said(`step ${i}`) } } });
+  const paced = (events: (i: number) => unknown, many: number) =>
+    agent(({ id, method }) => {
+      if (method === "GetTask") return Response.json(rpc(id, task("COMPLETED")));
+      return new Response(
+        new ReadableStream({
+          async start(c) {
+            const say = (event: unknown) => c.enqueue(new TextEncoder().encode(line(id, event)));
+            say({ task: task("WORKING", undefined, { artifacts: [{ artifactId: "big", parts: [{ text: "x".repeat(900_000) }] }] }) });
+            for (let i = 0; i < many; i++) {
+              await Bun.sleep(30);
+              say(events(i));
+            }
+            say({ statusUpdate: { taskId: "t", contextId: "c", status: { state: "TASK_STATE_COMPLETED", message: said("Done.") } } });
+            c.close();
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    }, streaming);
+
+  test("is what changed: a status a second beside a megabyte it holds writes none of the megabyte again", async () => {
+    const path = join(folder(), "a2a.db");
+    const { outside } = node({ path, now: fast() });
+    await added(outside, paced(status, 40));
+    const wrote = counting(path);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick();
+    expect(outside.task(given.id)).toMatchObject({ state: "completed", said: "Done." });
+    // (Its artifact once, and forty statuses: written with each, it was 36 MB.)
+    expect(wrote.bytes()).toBeLessThan(2_500_000);
+    wrote.close();
+    expect(outside.task(given.id).artifacts[0]!.text).toHaveLength(A2A_LIMITS.artifactText);
+  }, 30_000);
+
+  test("is so much a second at most, however little each event changes: a byte a second put after a megabyte rewrites it a few times, not at each", async () => {
+    const path = join(folder(), "a2a.db");
+    const { outside } = node({ path, now: fast() });
+    await added(outside, paced((i) => ({ artifactUpdate: { taskId: "t", contextId: "c", append: true, artifact: { artifactId: "big", parts: [{ text: `${i}` }] } } }), 40));
+    const wrote = counting(path);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick();
+    expect(outside.task(given.id).state).toBe("completed");
+    expect(wrote.bytes()).toBeLessThan(3_500_000);
+    wrote.close();
+  }, 30_000);
+
+  test("isn't an artifact that came back the same: each look writes where the task stands and no more", async () => {
+    const big = [{ artifactId: "a", parts: [{ text: "x".repeat(200_000) }] }];
+    let state = "WORKING";
+    const url = agent(({ id, method }) => Response.json(rpc(id, method === "GetTask" ? { ...task(state), artifacts: big } : { task: { ...task("WORKING"), artifacts: big } })));
+    const path = join(folder(), "a2a.db");
+    const { outside } = node({ path });
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick();
+    const wrote = counting(path);
+    for (let i = 0; i < 5; i++) await outside.tick({ force: true });
+    expect(wrote.bytes()).toBeLessThan(20_000);
+    wrote.close();
+    state = "COMPLETED";
+    await outside.tick({ force: true });
+    expect(outside.task(given.id)).toMatchObject({ state: "completed", receipt: { got: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) } });
+  }, 20_000);
+
+  test("is the last it said too, though it goes quiet after: never held until it says something more", async () => {
+    const url = agent(({ id, method }) => (method === "GetTask" ? Response.json(rpc(id, task("WORKING"))) : held(id, [{ task: task("WORKING") }, status(1), { artifactUpdate: { taskId: "t", contextId: "c", artifact: { artifactId: "draft", parts: [{ text: "half of it" }] } } }, status(2)])), streaming);
+    const { outside } = node();
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    expect(await until(() => outside.task(given.id).said === "step 2", 4000)).toBe(true);
+    expect(await until(() => outside.task(given.id).artifacts[0]?.text === "half of it", 4000)).toBe(true);
+    const writes = outside.version();
+    await Bun.sleep(1500);
+    expect(outside.version()).toBe(writes);
+    await outside.stop();
+  }, 20_000);
+
+  test("waits where the database is held by something else, and is written once it isn't: nothing is lost, and nothing thrown", async () => {
+    const url = agent(({ id, method }) => (method === "GetTask" ? Response.json(rpc(id, task("WORKING"))) : held(id, [{ task: task("WORKING") }, status(1), { artifactUpdate: { taskId: "t", contextId: "c", artifact: { artifactId: "draft", parts: [{ text: "half of it" }] } } }, status(2)])), streaming);
+    const path = join(folder(), "a2a.db");
+    const { outside, logged } = node({ path });
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    expect(await until(() => outside.task(given.id).remote !== null)).toBe(true);
+    const other = new Database(path);
+    other.exec("BEGIN IMMEDIATE");
+    expect(await until(() => logged.some((l) => l.includes("locked")), 6000)).toBe(true);
+    other.exec("ROLLBACK");
+    other.close();
+    expect(await until(() => outside.task(given.id).said === "step 2" && outside.task(given.id).artifacts[0]?.text === "half of it", 8000)).toBe(true);
+    await outside.stop();
+  }, 30_000);
+
+  test("nor is one rendered again for another that changed beside it", async () => {
+    let look = 0;
+    const url = agent(({ id, method }) => Response.json(rpc(id, method === "GetTask" ? { ...task("WORKING"), artifacts: [{ artifactId: "same", parts: [{ text: "the same" }] }, { artifactId: "moves", parts: [{ text: `${++look}` }] }] } : { task: { ...task("WORKING"), artifacts: [{ artifactId: "same", parts: [{ text: "the same" }] }, { artifactId: "moves", parts: [{ text: "0" }] }] } })));
+    const rendered: string[] = [];
+    const { outside } = node({ render: (a) => (rendered.push(a.artifactId), artifactView(a)) });
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick();
+    for (let i = 0; i < 3; i++) await outside.tick({ force: true });
+    expect(rendered).toEqual(["same", "moves", "moves", "moves", "moves"]);
+    expect(outside.task(given.id).artifacts.map((a) => a.text)).toEqual(["the same", "3"]);
+  });
+
+  test("is all there for the node that starts again, and what is let go of takes its artifacts with it", async () => {
+    const url = agent(({ id, method }) => (method === "GetTask" ? Response.json(rpc(id, task("COMPLETED"))) : Response.json(rpc(id, { task: { ...task("WORKING"), artifacts: [{ artifactId: "a", name: "Draft", parts: [{ text: "half of it" }] }] } }))));
+    const path = join(folder(), "a2a.db");
+    const first = node({ path }).outside;
+    await added(first, url);
+    const given = first.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await first.tick();
+    const again = node({ path }).outside;
+    expect(again.task(given.id).artifacts).toMatchObject([{ id: "a", text: "half of it" }]);
+    expect(again.tasks()[0]!.artifacts).toMatchObject([{ id: "a", text: "half of it" }]);
+    await again.tick({ force: true });
+    // (Its last look brought no artifact: what came before stays its result.)
+    expect(again.task(given.id)).toMatchObject({ state: "completed", artifacts: [{ text: "half of it" }] });
+    const db = new Database(path, { readonly: true });
+    const kept = () => db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM results").get()!.n;
+    expect(kept()).toBe(1);
+    again.forget({ task: given.id }, "owner");
+    expect(kept()).toBe(0);
+    db.close();
+  }, 20_000);
+
+  test("a database made before is taken up: each task's artifacts where they now are, none lost", () => {
+    const path = join(folder(), "a2a.db");
+    const db = new Database(path);
+    db.exec(`CREATE TABLE agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, origin TEXT NOT NULL, card_url TEXT NOT NULL, card TEXT NOT NULL,
+        digest TEXT NOT NULL, signature TEXT NOT NULL, endpoint TEXT NOT NULL, binding TEXT NOT NULL, tenant TEXT,
+        network INTEGER NOT NULL, allowed INTEGER NOT NULL, key_secret TEXT, key_header TEXT, changes TEXT,
+        added_at INTEGER NOT NULL, refreshed_at INTEGER NOT NULL, added_by TEXT NOT NULL);
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY, agent TEXT NOT NULL, agent_name TEXT NOT NULL, host TEXT NOT NULL, title TEXT NOT NULL,
+        goal TEXT NOT NULL, state TEXT NOT NULL, given_by TEXT NOT NULL, conversation TEXT,
+        remote_task TEXT, remote_context TEXT, said TEXT, question TEXT, sign_in TEXT,
+        artifacts TEXT NOT NULL DEFAULT '[]', raw_artifacts TEXT NOT NULL DEFAULT '[]', pending TEXT,
+        sent TEXT NOT NULL DEFAULT '[]', sent_digest TEXT, got_digest TEXT, digest_note TEXT, card_digest TEXT NOT NULL, cost_usd REAL, proof TEXT, error TEXT,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, sent_at INTEGER, ended_at INTEGER,
+        next_look INTEGER, looks INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE sends (origin TEXT NOT NULL, at INTEGER NOT NULL);`);
+    const insert = db.query("INSERT INTO tasks (id, agent, agent_name, host, title, goal, state, given_by, artifacts, raw_artifacts, card_digest, created_at, updated_at, ended_at) VALUES (?, 'trip-planner', 'Trip Planner', 'agent.example.test', 't', 'g', ?, 'owner', ?, ?, 'd', ?, 1, ?)");
+    insert.run("ot_aaaaaaaaaaaa", "completed", JSON.stringify([{ id: "a", name: null, text: "its result", cut: false, files: [] }]), "[]", 1, 2);
+    insert.run("ot_bbbbbbbbbbbb", "working", JSON.stringify([{ id: "b", name: null, text: "a draft", cut: false, files: [] }]), JSON.stringify([{ artifactId: "b", parts: [{ text: "a draft" }] }]), 2, null);
+    insert.run("ot_cccccccccccc", "asks", "[]", "[]", 3, null);
+    db.close();
+    for (let opened = 0; opened < 2; opened++) {
+      const { outside } = node({ path });
+      expect(outside.tasks().map((t) => [t.id, t.artifacts.map((a) => a.text)])).toEqual([["ot_cccccccccccc", []], ["ot_bbbbbbbbbbbb", ["a draft"]], ["ot_aaaaaaaaaaaa", ["its result"]]]);
+      expect(outside.task("ot_aaaaaaaaaaaa").artifacts[0]!.text).toBe("its result");
+    }
+    const after = new Database(path, { readonly: true });
+    expect(after.query<{ name: string }, []>("SELECT name FROM pragma_table_info('tasks') WHERE name LIKE '%artifacts'").all()).toEqual([]);
+    expect(after.query<{ raw: string }, []>("SELECT raw FROM results WHERE task = 'ot_bbbbbbbbbbbb'").get()!.raw).toContain("a draft");
+    after.close();
   });
 });

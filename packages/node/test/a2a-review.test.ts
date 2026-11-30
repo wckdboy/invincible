@@ -99,7 +99,7 @@ describe("R2: a receipt's digest", () => {
     expect(done.receipt.got).toMatch(/^[A-Za-z0-9_-]{43}$/);
     // (What came back, made undigestable behind its back: 20,000 deep, past what canonical() recurses through.)
     const deep = `[{"artifactId":"x","parts":[{"data":${"[".repeat(20_000)}${"]".repeat(20_000)}}]}]`;
-    new Database(path).query("UPDATE tasks SET raw_artifacts = ? WHERE id = ?").run(deep, given.id);
+    new Database(path).query("UPDATE results SET raw = ? WHERE task = ?").run(deep, given.id);
     expect(outside.tasks().map((t) => [t.id, t.receipt.got])).toEqual([[given.id, done.receipt.got]]);
   });
 
@@ -126,7 +126,7 @@ describe("R2: a receipt's digest", () => {
       const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
       while (outside.task(given.id).state === "sending") await Bun.sleep(5);
       // (As an answer past what canonical() recurses through would have been kept: the wire refuses one now, R1.)
-      new Database(path).query("UPDATE tasks SET raw_artifacts = ? WHERE id = ?").run(`[{"artifactId":"x","parts":[{"data":${"[".repeat(20_000)}${"]".repeat(20_000)}}]}]`, given.id);
+      new Database(path).query("INSERT INTO results (raw, task, views) VALUES (?, ?, '[]') ON CONFLICT(task) DO UPDATE SET raw = excluded.raw").run(`[{"artifactId":"x","parts":[{"data":${"[".repeat(20_000)}${"]".repeat(20_000)}}]}]`, given.id);
       const done = await settle(outside, given.id);
       expect(done).toMatchObject({ state: "completed", receipt: { got: null, note: "what came back couldn't be digested" } });
       expect(outside.tasks().map((t) => t.id)).toEqual([given.id]);

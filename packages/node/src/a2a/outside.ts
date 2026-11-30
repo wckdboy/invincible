@@ -91,8 +91,9 @@ const DAY_MS = 24 * 3600_000;
 const LOOK_MIN_MS = 2000;
 const LOOK_MAX_MS = 60_000;
 const LOOK_WAITING_MS = 5 * 60_000;
-/** A task being followed is written this often at most, however much its agent says. */
+/** A task being followed is written this often at most, however much its agent says, and so much a second of it. */
 const WRITE_MS = 1000;
+const WRITE_BYTES_A_SECOND = 8 * 1024;
 /** Where nothing of yours waits to go: what an agent says of a task is nothing while an answer of yours does. */
 const NOTHING_WAITS = " AND pending IS NULL";
 
@@ -132,8 +133,6 @@ interface TaskRow {
   said: string | null;
   question: string | null;
   sign_in: string | null;
-  artifacts: string;
-  raw_artifacts: string;
   pending: string | null;
   sent: string;
   sent_digest: string | null;
@@ -181,7 +180,7 @@ export class OutsideAgents {
   constructor(private readonly deps: OutsideDeps) {
     if (deps.path !== ":memory:" && !existsSync(deps.path)) closeSync(openSync(deps.path, "wx", 0o600));
     this.db = new Database(deps.path);
-    this.db.exec("PRAGMA secure_delete = ON;");
+    this.db.exec("PRAGMA secure_delete = ON; PRAGMA busy_timeout = 1000;");
     this.db.exec(`CREATE TABLE IF NOT EXISTS agents (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, origin TEXT NOT NULL, card_url TEXT NOT NULL, card TEXT NOT NULL,
         digest TEXT NOT NULL, signature TEXT NOT NULL, endpoint TEXT NOT NULL, binding TEXT NOT NULL, tenant TEXT,
@@ -191,18 +190,32 @@ export class OutsideAgents {
         id TEXT PRIMARY KEY, agent TEXT NOT NULL, agent_name TEXT NOT NULL, host TEXT NOT NULL, title TEXT NOT NULL,
         goal TEXT NOT NULL, state TEXT NOT NULL, given_by TEXT NOT NULL, conversation TEXT,
         remote_task TEXT, remote_context TEXT, said TEXT, question TEXT, sign_in TEXT,
-        artifacts TEXT NOT NULL DEFAULT '[]', raw_artifacts TEXT NOT NULL DEFAULT '[]', pending TEXT,
+        pending TEXT,
         sent TEXT NOT NULL DEFAULT '[]', sent_digest TEXT, got_digest TEXT, digest_note TEXT, card_digest TEXT NOT NULL, cost_usd REAL, proof TEXT, error TEXT,
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, sent_at INTEGER, ended_at INTEGER,
         next_look INTEGER, looks INTEGER NOT NULL DEFAULT 0);
+      -- (What came back of each, as it is shown and as it came, apart from where the task stands: SQLite writes a row whole,
+      -- so a status a second beside a megabyte it holds would write the megabyte each time.)
+      CREATE TABLE IF NOT EXISTS results (task TEXT PRIMARY KEY, views TEXT NOT NULL, raw TEXT NOT NULL);
       -- (Each task sent, where and when: the day's bounds count these, whatever becomes of the task's own row, or of its
       -- agent's: removed and added again under another name, it is the same address.)
       CREATE TABLE IF NOT EXISTS sends (origin TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS sends_by_at ON sends (at);
       CREATE INDEX IF NOT EXISTS tasks_by_state ON tasks (state, next_look);
       CREATE INDEX IF NOT EXISTS tasks_by_agent ON tasks (agent, created_at);`);
+    this.apart();
     this.now = deps.now ?? Date.now;
     this.wire = { fetch: deps.fetch ?? fetch, resolve: deps.resolve ?? systemResolve, signal: this.stopping.signal };
+  }
+
+  /** A database made when a task's artifacts were in its own row: they are put where they now are, once. */
+  private apart(): void {
+    const kept = this.db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('tasks') WHERE name IN ('artifacts', 'raw_artifacts')").all();
+    if (kept.length < 2) return;
+    this.db.transaction(() => {
+      this.db.exec("INSERT OR IGNORE INTO results (task, views, raw) SELECT id, artifacts, raw_artifacts FROM tasks WHERE artifacts != '[]' OR raw_artifacts != '[]'");
+      this.db.exec("ALTER TABLE tasks DROP COLUMN artifacts; ALTER TABLE tasks DROP COLUMN raw_artifacts;");
+    })();
   }
 
   /** An artifact as it is kept (core's artifactView; a test counts it). Each is rendered once, as it comes or changes. */
@@ -398,7 +411,7 @@ export class OutsideAgents {
     return row;
   }
 
-  private taskView(row: TaskRow): OutsideTaskView {
+  private taskView(row: TaskRow, views: string | null): OutsideTaskView {
     const proof = row.proof ? (JSON.parse(row.proof) as { verified: boolean; line: string }) : null;
     return {
       id: row.id,
@@ -414,7 +427,7 @@ export class OutsideAgents {
       said: row.said,
       question: row.question,
       signIn: row.sign_in ? (JSON.parse(row.sign_in) as { what: string; url: string | null }) : null,
-      artifacts: JSON.parse(row.artifacts) as OutsideArtifactView[],
+      artifacts: views ? (JSON.parse(views) as OutsideArtifactView[]) : [],
       // (Its digests as they were taken, never worked out again here: a row that couldn't be digested still lists.)
       receipt: { sent: row.sent_digest, got: row.got_digest, note: row.digest_note, card: row.card_digest, costUsd: row.cost_usd, proof, endedAt: row.ended_at },
       error: row.error,
@@ -426,16 +439,20 @@ export class OutsideAgents {
   /** The latest, and every one that hasn't ended, in short (task() says one in full): the first of its artifacts' words,
    * and of its own but where it waits for your yes, which says exactly what would go. */
   tasks(limit = 100): OutsideTaskView[] {
-    const rows = this.db.query<TaskRow, [number]>("SELECT * FROM tasks WHERE ended_at IS NULL OR id IN (SELECT id FROM tasks ORDER BY created_at DESC, id LIMIT ?) ORDER BY created_at DESC, id").all(limit);
-    return rows.map((row) => {
-      const view = this.taskView(row);
+    const rows = this.db.query<TaskRow & { views: string | null }, [number]>("SELECT tasks.*, results.views FROM tasks LEFT JOIN results ON results.task = tasks.id WHERE ended_at IS NULL OR id IN (SELECT id FROM tasks ORDER BY created_at DESC, id LIMIT ?) ORDER BY created_at DESC, id").all(limit);
+    return rows.map(({ views, ...row }) => {
+      const view = this.taskView(row, views);
       const goal = view.state !== "asks" && view.goal.length > A2A_LIMITS.listed ? `${view.goal.slice(0, A2A_LIMITS.listed - 1)}…` : view.goal;
       return { ...view, goal, artifacts: withinText(view.artifacts.slice(0, 2), A2A_LIMITS.listed, 4) };
     });
   }
 
   task(id: string): OutsideTaskView {
-    return this.taskView(this.taskRow(id));
+    return this.taskView(this.taskRow(id), this.results(id)?.views ?? null);
+  }
+
+  private results(id: string): { views: string; raw: string } | null {
+    return this.db.query<{ views: string; raw: string }, [string]>("SELECT views, raw FROM results WHERE task = ?").get(id);
   }
 
   private update(id: string, fields: Partial<Omit<TaskRow, "id">>, where = ""): boolean {
@@ -533,6 +550,7 @@ export class OutsideAgents {
     const row = this.taskRow(input.task);
     if (!OUTSIDE_ENDED.has(row.state)) throw new OutsideError(409, `${row.id} hasn't ended (it is ${row.state}): cancel it first`);
     this.db.query("DELETE FROM tasks WHERE id = ?").run(row.id);
+    this.db.query("DELETE FROM results WHERE task = ?").run(row.id);
     this.deps.ledger?.({ class: "delete", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "approved", reason: "you forgot a task given to an outside agent", detail: `${row.id} · ${by}` });
     this.changed();
   }
@@ -641,9 +659,11 @@ export class OutsideAgents {
 
   /** A task ends: what waited to go, its next look and what came back raw are kept no longer, whoever ended it. */
   private end(id: string, fields: Partial<Omit<TaskRow, "id">>): boolean {
-    const wrote = this.updateLive(id, { pending: null, next_look: null, raw_artifacts: "[]", ended_at: this.now(), ...fields });
-    if (wrote) this.letGo();
-    return wrote;
+    const wrote = this.updateLive(id, { pending: null, next_look: null, ended_at: this.now(), ...fields });
+    if (!wrote) return false;
+    this.db.query("UPDATE results SET raw = '[]' WHERE task = ? AND raw != '[]'").run(id);
+    this.letGo();
+    return true;
   }
 
   /** It ends here, whatever its agent does: the call under way for it is let go of too. */
@@ -778,17 +798,44 @@ export class OutsideAgents {
 
   /**
    * A stream of a task's events, held in memory as they come and written at most once a second (and as it ends or waits
-   * on you): an event costs what it carries, never what the task already holds. It is let go of once the task ended or
-   * waits on you (a stream left open would hold your answer back), after A2A_LIMITS.events of them, and the node goes on
-   * answering meanwhile. Whether anything came.
+   * on you): an event costs what it carries, never what the task already holds. What waits its turn is written then, though
+   * nothing more came. It is let go of once the task ended or waits on you (a stream left open would hold your answer
+   * back), after A2A_LIMITS.events of them, and the node goes on answering meanwhile. Whether anything came.
    */
   private async follow(held: Held, stream: AsyncGenerator<A2AStreamResponse>): Promise<boolean> {
     let n = 0;
-    for await (const event of stream) {
-      const on = this.apply(held, event);
-      if (!on || ++n >= A2A_LIMITS.events) break;
-      if (held.dirty && this.now() - held.writtenAt >= WRITE_MS && !this.write(held)) break;
-      if (n % 64 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+    let turn: ReturnType<typeof setTimeout> | undefined;
+    const dueAt = () => (held.dirty ? held.nextWrite : held.results ? Math.max(held.nextWrite, held.nextResults) : null);
+    /** Writes what is due; false where the task ended meanwhile. */
+    const flush = (): boolean => {
+      const at = dueAt();
+      if (at === null || this.now() < at) return true;
+      return this.write(held, this.now() >= held.nextResults);
+    };
+    const later = (): void => {
+      const at = dueAt();
+      if (turn || at === null) return;
+      turn = setTimeout(() => {
+        turn = undefined;
+        try {
+          if (flush()) later();
+        } catch (error) {
+          // (The database was held by something else: what waits is written at its next turn.)
+          this.deps.log(`a2a: ${held.id} couldn't be written: ${(error as Error).message}`);
+          held.nextWrite = this.now() + WRITE_MS;
+          later();
+        }
+      }, Math.max(1, at - this.now()));
+    };
+    try {
+      for await (const event of stream) {
+        const on = this.apply(held, event);
+        if (!on || ++n >= A2A_LIMITS.events || !flush()) break;
+        later();
+        if (n % 64 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    } finally {
+      clearTimeout(turn);
     }
     this.write(held);
     return held.heard;
@@ -797,7 +844,8 @@ export class OutsideAgents {
   /** A task as it is being followed: what the database holds of it, read once. */
   private hold(id: string): Held {
     const row = this.taskRow(id);
-    const raw = JSON.parse(row.raw_artifacts) as A2AArtifact[];
+    const kept = this.results(id);
+    const raw = (kept ? JSON.parse(kept.raw) : []) as A2AArtifact[];
     const sizes = raw.map((a) => JSON.stringify(a).length);
     return {
       id,
@@ -811,11 +859,14 @@ export class OutsideAgents {
       at: new Map(raw.map((a, i) => [a.artifactId, i])),
       sizes,
       total: sizes.reduce((sum, n) => sum + n, 0),
-      views: JSON.parse(row.artifacts) as OutsideArtifactView[],
+      views: (kept ? JSON.parse(kept.views) : []) as OutsideArtifactView[],
       changed: new Set(),
       heard: false,
       dirty: false,
-      writtenAt: this.now(),
+      results: false,
+      base: row.goal.length + row.sent.length,
+      nextWrite: this.now() + WRITE_MS,
+      nextResults: this.now() + WRITE_MS,
       end: null,
     };
   }
@@ -871,12 +922,13 @@ export class OutsideAgents {
     held.remoteTask = task;
     held.remoteContext ??= context;
     if (held.state === "sending") held.state = "submitted";
-    held.writtenAt = this.now();
+    held.nextWrite = this.now() + WRITE_MS;
     this.updateLive(held.id, { remote_task: task, remote_context: held.remoteContext, state: held.state, next_look: this.now() + LOOK_MIN_MS }, NOTHING_WAITS);
   }
 
-  /** All its artifacts, as a task carries them: rendered only where they changed. */
+  /** All its artifacts, as a task carries them: rendered, and written, only where they changed. */
   private takeArtifacts(held: Held, artifacts: readonly A2AArtifact[]): void {
+    if (artifacts.length === held.raw.length && artifacts.every((a, i) => JSON.stringify(a) === JSON.stringify(held.raw[i]))) return;
     const before = new Map(held.raw.map((a, i) => [JSON.stringify(a), held.views[i]]));
     held.raw = [...artifacts];
     held.at = new Map(held.raw.map((a, i) => [a.artifactId, i]));
@@ -884,7 +936,7 @@ export class OutsideAgents {
     held.total = held.sizes.reduce((sum, n) => sum + n, 0);
     held.views = held.raw.map((a) => before.get(JSON.stringify(a)) ?? this.render(a));
     held.changed.clear();
-    held.dirty = true;
+    held.results = true;
   }
 
   /** One artifact as a stream brings it, new, in place of it or after what it held: within what an answer may hold. */
@@ -913,7 +965,7 @@ export class OutsideAgents {
       held.sizes[at] = size;
       held.changed.add(at);
     }
-    held.dirty = true;
+    held.results = true;
   }
 
   /** Its state, and what it says of it. Whether to go on listening. */
@@ -931,30 +983,54 @@ export class OutsideAgents {
     return !A2A_INTERRUPTED.has(state);
   }
 
-  /** What is held of it, written: what changed of its artifacts rendered once, and its end, where it ended. False where
-   * the task ended meanwhile (you canceled it, or removed its agent): what comes after is nothing to it. */
-  private write(held: Held): boolean {
-    if (!held.dirty) return true;
-    for (const at of held.changed) held.views[at] = this.render(held.raw[at]!);
-    const artifacts = JSON.stringify(withinText(held.views));
-    held.changed.clear();
-    held.dirty = false;
-    held.writtenAt = this.now();
-    const fields = { state: held.state, remote_task: held.remoteTask, remote_context: held.remoteContext, said: held.said, question: held.question, sign_in: held.signIn, artifacts };
-    if (!held.end) return this.updateLive(held.id, { ...fields, raw_artifacts: JSON.stringify(held.raw) }, NOTHING_WAITS);
+  /**
+   * What is held of it, written: where it stands, and what changed of its artifacts (`results`), each rendered once, and
+   * its end, where it ended. Each waits its turn while a stream goes on: a second, and longer the more it wrote
+   * (WRITE_BYTES_A_SECOND). False where the task ended meanwhile (you canceled it, or removed its agent): what comes after
+   * is nothing to it.
+   */
+  private write(held: Held, results = true): boolean {
+    if (!held.dirty && !held.results) return true;
+    const fields = { state: held.state, remote_task: held.remoteTask, remote_context: held.remoteContext, said: held.said, question: held.question, sign_in: held.signIn };
+    const after = (bytes: number) => this.now() + Math.max(WRITE_MS, (bytes / WRITE_BYTES_A_SECOND) * 1000);
+    const wait = (bytes: number) => void (held.nextWrite = after(held.base + bytes));
+    const keep = (raw: readonly A2AArtifact[]): void => {
+      for (const at of held.changed) held.views[at] = this.render(held.raw[at]!);
+      held.changed.clear();
+      const views = JSON.stringify(withinText(held.views));
+      const whole = JSON.stringify(raw);
+      this.db.query("INSERT INTO results (task, views, raw) VALUES (?, ?, ?) ON CONFLICT(task) DO UPDATE SET views = excluded.views, raw = excluded.raw").run(held.id, views, whole);
+      held.nextResults = after(views.length + whole.length);
+    };
+    const now = results && held.results;
+    /** Written, or nothing to it any more: no longer waiting (one that couldn't be written still is). */
+    const written = (): void => {
+      held.dirty = false;
+      if (now) held.results = false;
+    };
+    if (!held.end) {
+      const live = this.db.transaction(() => {
+        if (!this.updateLive(held.id, fields, NOTHING_WAITS)) return false;
+        wait(JSON.stringify(fields).length);
+        if (now) keep(held.raw);
+        return true;
+      })();
+      written();
+      return live;
+    }
     // It ended: its receipt's cost and proof read from what it said (Invincible's receipt extension), and what came back
     // digested once. Its raw artifacts aren't kept past it: its words are, and the digest of the rest.
     const receipt = InvincibleReceipt.safeParse(held.end.metadata?.[INVINCIBLE_RECEIPT_EXTENSION]);
     const done = held.end.state === "completed";
     const got = done ? digestOrNull(held.raw) : null;
-    const wrote = this.end(held.id, {
-      ...fields,
-      state: held.end.state,
-      got_digest: got,
-      digest_note: done && got === null ? "what came back couldn't be digested" : null,
-      error: null,
-      ...(receipt.success ? { cost_usd: receipt.data.costUsd, proof: JSON.stringify({ verified: receipt.data.verified, line: line(receipt.data.line, 200) }) } : {}),
-    });
+    const end = { state: held.end.state, got_digest: got, digest_note: done && got === null ? "what came back couldn't be digested" : null, error: null };
+    const said = receipt.success ? { cost_usd: receipt.data.costUsd, proof: JSON.stringify({ verified: receipt.data.verified, line: line(receipt.data.line, 200) }) } : {};
+    const wrote = this.db.transaction(() => {
+      if (!this.end(held.id, { ...fields, ...end, ...said })) return false;
+      if (now) keep([]);
+      return true;
+    })();
+    written();
     if (!wrote) return false;
     const row = this.taskRow(held.id);
     this.deps.ledger?.({ class: "read", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "allow", reason: `an outside agent's task ended: ${held.end.state}`, detail: `${held.id} · got ${got ?? (done ? "an answer that couldn't be digested" : "nothing")}${row.cost_usd !== null ? ` · it says $${row.cost_usd}` : ""}` });
@@ -964,6 +1040,7 @@ export class OutsideAgents {
   /** The ended tasks past the latest A2A_LIMITS.kept aren't kept (their ledger lines are). */
   private letGo(): void {
     this.db.query("DELETE FROM tasks WHERE ended_at IS NOT NULL AND id NOT IN (SELECT id FROM tasks WHERE ended_at IS NOT NULL ORDER BY ended_at DESC, id LIMIT ?)").run(A2A_LIMITS.kept);
+    this.db.query("DELETE FROM results WHERE task NOT IN (SELECT id FROM tasks)").run();
   }
 }
 
@@ -984,8 +1061,14 @@ interface Held {
   changed: Set<number>;
   /** Anything of the task came. */
   heard: boolean;
+  /** Where it stands, and what came back, as they wait to be written. */
   dirty: boolean;
-  writtenAt: number;
+  results: boolean;
+  /** What its row weighs beside what is written of it: its words and what was sent. */
+  base: number;
+  /** When where it stands, and what came back, may next be written. */
+  nextWrite: number;
+  nextResults: number;
   end: { state: OutsideTaskState; metadata: Record<string, unknown> | undefined } | null;
 }
 
