@@ -45,6 +45,11 @@ export class ApiError extends Error {
  */
 export const mayHaveDone = (error: unknown): boolean => error instanceof ApiError && error.unknown;
 
+/** Whether nothing came that the node itself said of a request: its answer was lost, it never left, or a proxy answered for
+ * a node that's away. What is safe to send again may be. */
+export const answerLost = (error: unknown): boolean =>
+  error instanceof ApiError ? (error.away || error.status === 0) && !error.accessExpired : typeof error === "object" && error !== null && ofNetwork.has(error);
+
 /** One thing a refused input was refused for: where in it (its path, as "remotes.0.url") and why, in the node's words. */
 export interface Issue {
   path: string;
@@ -117,6 +122,8 @@ export const setUnknownHandler = (handler: () => Promise<boolean>): void => {
  * (lib/live-link.ts).
  */
 export const LIMITS = { leave: 20_000, begin: 20_000, still: 30_000, uplink: 32, abandon: 120_000 } as const;
+/** How long an answer has to begin whose request is numbered by its sender (`numbered`): soon, since sending it again is safe. */
+export const NUMBERED_MS = 5_000;
 export type Limits = { readonly [limit in keyof typeof LIMITS]: number };
 
 /**
@@ -409,6 +416,9 @@ export interface Api {
   post<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T>;
   /** A change that isn't safe to repeat, sent with a key so that it happens once however often it is sent (lib/once.ts): `one` is its place's. */
   once<T>(one: Once, path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
+  /** A change its sender numbers and sends again itself, so that it happens once (a terminal's keys): a failure is as it
+   * came, soon (NUMBERED_MS), and `answerLost` says whether to send it again. */
+  numbered<T>(path: string, body: Record<string, unknown>): Promise<T>;
   /** A POST whose answer is bytes (an artifact's file), not JSON. */
   bytes(path: string, body: unknown, signal?: AbortSignal): Promise<Bytes>;
   /** Your message, with its key (lib/once.ts): its turn's events, from its start; sent again, the same turn's. Its answer
@@ -539,8 +549,8 @@ export function apiFor(identity: BrowserIdentity, limits: Limits = LIMITS): Api 
     }
   }
   /** A JSON route's answer; a failure that came after it began, thrown as the refusal it is. */
-  const answer = async (method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, change = false): Promise<unknown> => {
-    const payload = await jsonOf(await signedFetch(identity, method, readsLate(path), body, signal, { limits, change }), limits, change);
+  const answer = async (method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, change = false, within = limits): Promise<unknown> => {
+    const payload = await jsonOf(await signedFetch(identity, method, readsLate(path), body, signal, { limits: within, change }), within, change);
     const late = lateError(payload);
     if (late) throw late;
     return payload;
@@ -584,6 +594,11 @@ export function apiFor(identity: BrowserIdentity, limits: Limits = LIMITS): Api 
         one.end(sent, (mayHaveDone(error) && (error as ApiError).away) || isAbort(error));
         throw error;
       }
+    },
+    async numbered<T>(path: string, body: Record<string, unknown>) {
+      changing(path);
+      // (Not one that goes on unwaited for: it is sent again, and each number is done once.)
+      return (await answer("POST", path, body, undefined, false, { ...limits, begin: Math.min(limits.begin, NUMBERED_MS) })) as T;
     },
     async bytes(path: string, body: unknown, signal?: AbortSignal) {
       changing(path);

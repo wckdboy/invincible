@@ -197,7 +197,8 @@ The review also confirmed what held up:
   and then goes by itself, beside your chats, never in the log: the names of what was made, read again as it stands for a
   repeat, of a command how it ended and how many bytes it printed, and of a private connector's answer how it went and
   how many bytes, as its ledger line (of one filed for your yes, its connector and tool, never its path); the latest two
-  hundred of each device's; of what was asked, only a digest. Checked by `packages/node/test/change-keys.test.ts`,
+  hundred of each device's; of what was asked, only a digest. Of what is typed into a terminal not even that: its sender
+  numbers it, and the last number is held in memory alone (`terminals.test.ts`). Checked by `packages/node/test/change-keys.test.ts`,
   `change-once.e2e.test.ts` and `change-once-sandboxes.e2e.test.ts`.
 - **The node it is for.** What a request signs names the node it is for, last: `invincible-req/v2`, the node's id.
   - **At another node:** a request for one node is refused, so a node that was sent one can't relay it to another of

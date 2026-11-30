@@ -5,7 +5,8 @@ import { type LedgerEntryInput, SandboxError, type TerminalProcess } from "@invi
  * Terminals in this node's sandboxes, for you: each a login shell on a real terminal (SandboxHost.terminal), held
  * here while it is open. What it showed lately (its last 256 KB) is kept in memory, so a device that comes back, or a
  * second one, sees the screen as it was; nothing typed or shown is written anywhere, not the ledger, a log or the mind.
- * The ledger says when one opened and when and why it closed.
+ * The ledger says when one opened and when and why it closed. Keys sent again after their answer was lost are typed once,
+ * in their order: each typist numbers theirs, and of those the last number alone is held, here in memory.
  *
  * One stays open while a device watches it, and for fifteen minutes after the last one leaves: a phone that goes off
  * to finish a sign-in in its browser comes back to the same shell. Four at once on a node, at most.
@@ -13,6 +14,8 @@ import { type LedgerEntryInput, SandboxError, type TerminalProcess } from "@invi
 
 const MAX_OPEN = 4;
 const MAX_WATCHERS = 4;
+/** How many typists' numbers a terminal holds, the latest; one let go of is refused, never typed twice. */
+const MAX_TYPISTS = 64;
 const SCROLLBACK_BYTES = 256 * 1024;
 const IDLE_MS = 15 * 60_000;
 /** How long an ended terminal is still listed, so a device coming back learns how it ended. */
@@ -34,6 +37,8 @@ interface Held {
   shown: Uint8Array[];
   shownBytes: number;
   watchers: Set<(event: TerminalEvent) => void>;
+  /** Of each typist that numbers what it sends: the last number typed here, and why it wasn't where it failed. */
+  typists: Map<string, { nth: number; failed?: { error: unknown } }>;
   /** When it was last watched or typed into. */
   used: number;
   /** When its shell ended; null while it runs. */
@@ -75,6 +80,7 @@ export class Terminals {
         shown: [],
         shownBytes: 0,
         watchers: new Set(),
+        typists: new Map(),
         used: at,
         ended: null,
         closing: null,
@@ -114,9 +120,31 @@ export class Terminals {
     };
   }
 
-  /** Keys typed or pasted, and its size now: in the order they come. */
-  input(id: string, input: { data?: string | undefined; size?: Size | undefined }): void {
+  /**
+   * Keys typed or pasted, and its size now: in the order they come. Numbered by whoever sends them (`sent`), each number is
+   * typed once, in its order: one typed already is let be (it was sent again, its answer lost), and one past the next,
+   * whose ones before never came, is refused.
+   */
+  input(id: string, input: { data?: string | undefined; size?: Size | undefined }, sent?: { by: string; nth: number }): void {
     const terminal = this.get(id);
+    if (!sent) return this.type(terminal, input);
+    const last = terminal.typists.get(sent.by);
+    if (sent.nth === last?.nth && last.failed) throw last.failed.error;
+    if (sent.nth <= (last?.nth ?? 0)) return;
+    if (sent.nth > (last?.nth ?? 0) + 1) throw new SandboxError("something typed before this never arrived, so this wasn't typed: open the terminal again", 409);
+    const held: { nth: number; failed?: { error: unknown } } = { nth: sent.nth };
+    terminal.typists.delete(sent.by);
+    terminal.typists.set(sent.by, held);
+    if (terminal.typists.size > MAX_TYPISTS) terminal.typists.delete(terminal.typists.keys().next().value!);
+    try {
+      this.type(terminal, input);
+    } catch (error) {
+      held.failed = { error };
+      throw error;
+    }
+  }
+
+  private type(terminal: Held, input: { data?: string | undefined; size?: Size | undefined }): void {
     if (terminal.ended !== null || terminal.closing) throw new SandboxError("that terminal's shell has ended", 409);
     terminal.used = this.now();
     if (input.size && (input.size.cols !== terminal.view.cols || input.size.rows !== terminal.view.rows)) {

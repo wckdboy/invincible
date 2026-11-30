@@ -4830,7 +4830,7 @@ export function createApp(ctx: AppContext) {
     },
     watchTerminal: (input, p, req) => watchTerminal(terminalsFor(p), input.terminal, req),
     terminalInput: (input, p) => {
-      terminalsFor(p).input(input.terminal, input);
+      terminalsFor(p).input(input.terminal, input, input.sent && { by: `${p.kind}:${p.device} ${input.sent.by}`, nth: input.sent.nth });
       return { ok: true };
     },
     closeTerminal: (input, p) => {

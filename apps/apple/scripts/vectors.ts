@@ -2818,6 +2818,26 @@ const changeRoutes = (Object.keys(core.routes) as core.RouteName[])
     if (!read.success) throw new Error(`${name}: ${read.error.message}`);
     return { path: core.routes[name].path, body: keyed };
   });
+/** What is typed into a terminal, as the queue numbers and sends it (terminal-input.ts): each request in its order, and what came of it. */
+const typedInto = async (answers: readonly ("typed" | "lost" | "refused")[]) => {
+  const left = [...answers];
+  const sent: { nth: number; data: string; answer: string }[] = [];
+  let now = 0;
+  const queue = core.inputQueue(
+    async (input) => {
+      const answer = left.shift() ?? "typed";
+      sent.push({ nth: input.sent!.nth, data: input.data!, answer });
+      if (answer !== "typed") throw new Error(answer);
+    },
+    () => {},
+    { lost: (error) => (error as Error).message === "lost", now: () => now, wait: async (ms) => void (now += ms) },
+  );
+  for (const key of ["a", "b", "c"]) {
+    queue.type(key);
+    await queue.idle();
+  }
+  return sent;
+};
 const CHANGE_STEPS: { name: string; steps: { send: string; status: number; byNode: boolean; waitMs?: number; edited?: boolean }[] }[] = [
   { name: "lost, lost again, then answered: one change; the same words after that are another", steps: [{ send: "hello", status: 0, byNode: false }, { send: "hello", status: 0, byNode: false }, { send: "hello", status: 200, byNode: true }, { send: "hello", status: 200, byNode: true }] },
   { name: "refused by the node, its outcome is known", steps: [{ send: "hello", status: 409, byNode: true }, { send: "hello", status: 200, byNode: true }] },
@@ -2851,6 +2871,11 @@ const changeKeys = {
       }),
     };
   }),
+  // (A lost one goes again with its number; a refused one ends the typing. `input`: one as a node from 2 on reads it.)
+  typed: {
+    input: core.routes.terminalInput.input.parse({ terminal: "tm_0123456789ab0123", data: "ls\r", sent: { by: CHANGE_KEY_SAMPLE, nth: 1 } }),
+    runs: await Promise.all(([["typed", "typed", "typed"], ["typed", "lost", "lost", "typed", "typed"], ["typed", "lost", "refused"]] as const).map(typedInto)),
+  },
   late: ["/api/team", "/api/whoami?challenge=abc"].map((path) => ({ path, asked: core.readsLate(path) })),
 };
 

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { CHANGE_KEY } from "../src/change-key.ts";
 import { inputQueue, type TerminalInput } from "../src/terminal-input.ts";
 
 /* What is typed into a terminal reaches it in order: one request at a time, what comes meanwhile next, together. */
@@ -59,4 +60,81 @@ test("a request that fails is told, and nothing more is sent after it", async ()
   await queue.idle();
   expect(calls).toBe(1);
   expect(failures).toHaveLength(1);
+});
+
+/* A request whose answer was lost: numbered by its typist, it is sent again as it was, and what comes meanwhile waits. */
+
+/** A node that answers as told (`true`: answered, `"lost"`, `"refused"`), and a clock and waits in hand. */
+function line(...answers: (true | "lost" | "refused")[]) {
+  let now = 0;
+  const sent: TerminalInput[] = [];
+  const waits: number[] = [];
+  const failures: unknown[] = [];
+  const during: ((nth: number) => void)[] = [];
+  const queue = inputQueue(
+    async (input) => {
+      sent.push(input);
+      during.forEach((what) => what(sent.length));
+      await Bun.sleep(0);
+      const answer = answers.shift() ?? "lost";
+      if (answer !== true) throw new Error(answer);
+    },
+    (error) => failures.push((error as Error).message),
+    {
+      lost: (error) => (error as Error).message === "lost",
+      now: () => now,
+      wait: async (ms) => {
+        waits.push(ms);
+        now += ms;
+      },
+    },
+  );
+  return { queue, sent, waits, failures, during };
+}
+
+test("one whose answer was lost is sent again as it was, its number and all; what was typed meanwhile goes after it", async () => {
+  const at = line("lost", "lost", true, true);
+  at.during.push((nth) => nth === 2 && at.queue.type("s\r"));
+  at.queue.type("l");
+  at.queue.resize({ cols: 90, rows: 30 });
+  await at.queue.idle();
+  expect(at.sent.map(({ data }) => data)).toEqual(["l", "l", "l", "s\r"]);
+  expect(at.sent.map(({ sent }) => sent?.nth)).toEqual([1, 1, 1, 2]);
+  const by = new Set(at.sent.map(({ sent }) => sent?.by));
+  expect([by.size, CHANGE_KEY.test([...by][0]!)]).toEqual([1, true]);
+  // (The size given meanwhile went with what was typed meanwhile, never into one already sent.)
+  expect(at.sent.map(({ size }) => size ?? null)).toEqual([null, null, null, { cols: 90, rows: 30 }]);
+  expect([at.waits, at.failures]).toEqual([[500, 1000], []]);
+});
+
+test("one that was refused isn't sent again, nor what comes after it", async () => {
+  const at = line(true, "lost", "refused");
+  at.queue.type("a");
+  await at.queue.idle();
+  at.queue.type("b");
+  await at.queue.idle();
+  at.queue.type("c");
+  await at.queue.idle();
+  expect(at.sent.map(({ data }) => data)).toEqual(["a", "b", "b"]);
+  expect(at.failures).toEqual(["refused"]);
+});
+
+test("after a minute of no answer it is said, and nothing more is sent", async () => {
+  const at = line();
+  at.queue.type("a");
+  await at.queue.idle();
+  at.queue.type("b");
+  await at.queue.idle();
+  expect(new Set(at.sent.map(({ data }) => data))).toEqual(new Set(["a"]));
+  expect(at.waits.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(60_000);
+  expect(at.waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThan(70_000);
+  expect(at.failures).toEqual(["lost"]);
+});
+
+test("a queue that isn't told which answers are lost numbers nothing and sends nothing twice, as ever", async () => {
+  const sent: TerminalInput[] = [];
+  const queue = inputQueue(async (input) => (sent.push(input), Promise.reject(new Error("lost"))), () => {});
+  queue.type("a");
+  await queue.idle();
+  expect(sent).toEqual([{ data: "a" }]);
 });

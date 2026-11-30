@@ -1,6 +1,6 @@
 import type { TerminalEvent, TerminalView } from "@invincible/core";
 import { type InputQueue, inputQueue } from "@invincible/core/terminal-input";
-import { ApiError, isAbort } from "../api.ts";
+import { answerLost, ApiError, isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import { onceAt } from "../lib/once.ts";
 import type { Emulator } from "../term.ts";
@@ -108,8 +108,10 @@ export function runTerminal(
     }
     if (scope.disposed) return;
     const keysTo = inputQueue(
-      (input) => ctx.api.post("/api/terminals/input", { terminal: id, ...input }),
-      (error) => !ended && say(errorMessage(error)),
+      (input) => ctx.api.numbered("/api/terminals/input", { terminal: id, ...input }),
+      (error) => !ended && say(answerLost(error) ? "Your agent hasn't answered for a minute, so what you typed last may not have arrived. Open the terminal again to go on." : errorMessage(error)),
+      // (Sent again while nothing answers; the node types each once, in its order.)
+      { lost: answerLost },
     );
     queue = keysTo;
     // An ended terminal takes no more keys (its shell is gone; the screen stays to read).

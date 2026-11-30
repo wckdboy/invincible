@@ -4,7 +4,7 @@ import { b64u } from "@invincible/core/bytes";
 import { desktopBeat } from "@invincible/core/desktop-frames";
 import { clientIdFromKey, nodeIdentity } from "@invincible/core/identity";
 import { nodeProofInput, REQUESTS_NAME_THEIR_NODE_FROM, verifyRequestSignature } from "@invincible/core/request-auth";
-import { ApiError, apiFor, connectGet, connectPost, isAccessExpired, LIMITS, mayHaveDone, provenWhoami, READING_POSTS, READS_UNDER_OTHER_SCOPES, refusalOf, setAccessExpiredHandler, setNetworkHandler, setUnauthorizedHandler, setUnknownHandler } from "./api.ts";
+import { answerLost, ApiError, apiFor, connectGet, connectPost, isAccessExpired, LIMITS, mayHaveDone, NUMBERED_MS, provenWhoami, READING_POSTS, READS_UNDER_OTHER_SCOPES, refusalOf, setAccessExpiredHandler, setNetworkHandler, setUnauthorizedHandler, setUnknownHandler } from "./api.ts";
 import type { BrowserIdentity } from "./identity.ts";
 import { Once } from "./lib/once.ts";
 
@@ -553,6 +553,57 @@ describe("a change that happens once", () => {
     await send(change, "hello");
     const [a, b] = keys();
     expect(b).toBe(a);
+  });
+});
+
+describe("a change its sender numbers, and sends again itself (a terminal's keys)", () => {
+  let how: "answer" | "refuse" | "hang" = "answer";
+  let gone = 0;
+  const node = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (request) => {
+      if (how === "hang") {
+        request.signal.addEventListener("abort", () => gone++);
+        return new Promise<Response>(() => {});
+      }
+      return how === "answer" ? Response.json({ ok: true }) : Response.json({ error: "that terminal's shell has ended" }, { status: 409 });
+    },
+  });
+  afterAll(() => {
+    node.stop(true);
+    setUnknownHandler(async () => false);
+  });
+  const short = { leave: 5_000, begin: 300, still: 1_400, uplink: LIMITS.uplink, abandon: 10_000 };
+  const type = () => apiFor(identity, short).numbered("/api/terminals/input", { terminal: "tm_1", data: "l", sent: { by: "a".repeat(22), nth: 1 } }).catch((e: unknown) => e);
+
+  test("its answer lost is said to be lost, soon, with nothing read again for it, and the request it was is let go of", async () => {
+    at(node.port!);
+    let read = 0;
+    setUnknownHandler(async () => (read++, true));
+    how = "hang";
+    const lost = await type();
+    expect([answerLost(lost), mayHaveDone(lost), read]).toEqual([true, false, 0]);
+    for (const end = Date.now() + 5_000; !gone && Date.now() < end; ) await Bun.sleep(10);
+    expect(gone).toBe(1);
+    how = "answer";
+    expect(await type()).toEqual({ ok: true });
+  });
+
+  test("refused, it isn't lost: the node said what came of it", async () => {
+    at(node.port!);
+    how = "refuse";
+    const refused = await type();
+    expect([answerLost(refused), (refused as ApiError).message]).toEqual([false, "that terminal's shell has ended"]);
+  });
+
+  test("nothing there to take it: lost too, so it is sent again", async () => {
+    at(proxyDown.port!);
+    expect(answerLost(await type())).toBe(true);
+  });
+
+  test("its answer has five seconds to begin, not twenty: sending it again is safe", () => {
+    expect([NUMBERED_MS, LIMITS.begin]).toEqual([5_000, 20_000]);
   });
 });
 

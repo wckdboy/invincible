@@ -3,6 +3,7 @@ import { OutsideAddInput, OutsideAnswerInput, OutsideDecideInput, OutsideGiveInp
 import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { AttachmentId, AttachmentName, AttachmentRef, AttachmentType } from "./attachment-ref.ts";
 export { AttachmentId, AttachmentName, AttachmentRef, AttachmentType };
+import { CHANGE_KEY } from "./change-key.ts";
 import { OnceKey } from "./change-key-input.ts";
 import { AgentLabel, ConnectorArgs, ToolName } from "./connectors.ts";
 import { GithubUsername, PublicOrigin, SsoProvider, SsoSetInput } from "./connect.ts";
@@ -1076,7 +1077,13 @@ export const routes = {
     method: "POST",
     path: "/api/terminals/input",
     scope: "sandbox",
-    input: z.strictObject({ terminal: TerminalId, data: z.string().min(1).max(65_536).optional(), size: TerminalSize.optional() }),
+    input: z.strictObject({
+      terminal: TerminalId,
+      data: z.string().min(1).max(65_536).optional(),
+      size: TerminalSize.optional(),
+      /** Which of its sender's this is (terminal-input.ts): sent again, each is typed once, in its order. */
+      sent: z.strictObject({ by: z.string().regex(CHANGE_KEY), nth: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }).optional(),
+    }),
   },
   closeTerminal: { method: "POST", path: "/api/terminals/close", scope: "sandbox", input: z.strictObject({ terminal: TerminalId }) },
   destroySandbox: {

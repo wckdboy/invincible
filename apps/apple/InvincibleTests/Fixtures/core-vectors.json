@@ -48515,6 +48515,79 @@
         ]
       }
     ],
+    "typed": {
+      "input": {
+        "terminal": "tm_0123456789ab0123",
+        "data": "ls\r",
+        "sent": {
+          "by": "aaaaaaaaaaaaaaaaaaaaaa",
+          "nth": 1
+        }
+      },
+      "runs": [
+        [
+          {
+            "nth": 1,
+            "data": "a",
+            "answer": "typed"
+          },
+          {
+            "nth": 2,
+            "data": "b",
+            "answer": "typed"
+          },
+          {
+            "nth": 3,
+            "data": "c",
+            "answer": "typed"
+          }
+        ],
+        [
+          {
+            "nth": 1,
+            "data": "a",
+            "answer": "typed"
+          },
+          {
+            "nth": 2,
+            "data": "b",
+            "answer": "lost"
+          },
+          {
+            "nth": 2,
+            "data": "b",
+            "answer": "lost"
+          },
+          {
+            "nth": 2,
+            "data": "b",
+            "answer": "typed"
+          },
+          {
+            "nth": 3,
+            "data": "c",
+            "answer": "typed"
+          }
+        ],
+        [
+          {
+            "nth": 1,
+            "data": "a",
+            "answer": "typed"
+          },
+          {
+            "nth": 2,
+            "data": "b",
+            "answer": "lost"
+          },
+          {
+            "nth": 2,
+            "data": "b",
+            "answer": "refused"
+          }
+        ]
+      ]
+    },
     "late": [
       {
         "path": "/api/team",

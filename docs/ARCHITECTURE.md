@@ -611,6 +611,12 @@ The models layer, carried (§10):
     "Already done at 14:02" of a repeat; of a change whose answer was lost they say that it may have gone through (the web of
     any change, once what is shown has been read again; Android of these). What isn't JSON isn't the node's word (an edge's 520 or 524, a proxy's 502), and of what was
     passed on to another node and lost there the node says that nobody knows (`unknown`). The apps' vectors hold the rules (`changeKeys`); a forwarded request carries no key on to the next node.
+  - **What is typed into a terminal is typed once, in its order**, without a key: of what was typed nothing is written
+    anywhere, and a key's row holds a digest, which for one key pressed is that key. Each place that types makes itself a
+    name and numbers what it sends (`sent`: core's terminal-input.ts); the node holds the last number of each, in memory
+    (terminals.ts), types the next one, lets be one it typed already and refuses one past a hole. So the web app sends a
+    request whose answer was lost again, for a minute. The CLI (over its node's own socket) and the apps send no numbers
+    yet, and nothing twice.
   - The Mac app tells you what the node tells your other devices while it runs, its window or the agents in the menu
     bar: it collects them from the node as the Android app does, when the live stream says `notify` changed, and shows
     them as its own notifications with the iPhone's buttons. Nothing goes through Apple's push service for a Mac.

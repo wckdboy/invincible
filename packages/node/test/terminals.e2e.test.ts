@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -185,6 +186,39 @@ describe("a terminal in a sandbox, over the node's routes", () => {
     await api("closeTerminal", { terminal: terminal.id });
     expect((await api<{ terminal: TerminalView }>("openTerminal", open)).terminal).toMatchObject({ id: terminal.id, exitCode: -1, watchers: 0 });
     expect(started.length - before).toBe(1);
+  });
+
+  test("keys sent again after their answer was lost are typed once, in their order, and nothing of them is kept", async () => {
+    const { terminal } = await api<{ terminal: TerminalView }>("openTerminal", { sandbox: sandbox.id, size: { cols: 80, rows: 24 } });
+    const screen = watching(await call("watchTerminal", { terminal: terminal.id }));
+    const by = newChangeKey();
+    const type = (nth: number, data: string) => ({ terminal: terminal.id, data, sent: { by, nth } });
+    // The first is sent and its answer lost: the page's link died under it. It is sent again, and arrives again late too.
+    const gone = new AbortController();
+    const lost = call("terminalInput", type(1, "n=$((n + 1)); "), undefined, gone.signal).catch(() => null);
+    gone.abort();
+    await lost;
+    expect(await api("terminalInput", type(1, "n=$((n + 1)); "))).toEqual({ ok: true });
+    await api("terminalInput", type(2, "echo typed-$((n + 40))\n"));
+    await api("terminalInput", type(1, "n=$((n + 1)); "));
+    await api("terminalInput", type(2, "echo typed-$((n + 40))\n"));
+    await api("terminalInput", type(3, "echo over-$((n + 1))\n"));
+    await until(() => screen.shown().includes("over-2"), 5000, screen.shown);
+    // (Echoed as typed too, with no 41 in it.)
+    expect(screen.shown().match(/typed-41/g)).toHaveLength(1);
+    expect(screen.shown()).not.toContain("typed-42");
+    // One whose ones before never came is refused, and not typed; another device's same number is its own.
+    const hole = await call("terminalInput", type(5, "echo never\n"));
+    expect([hole.status, ((await hole.json()) as { error: string }).error]).toEqual([409, expect.stringContaining("before this")]);
+    expect((await call("terminalInput", { terminal: terminal.id, data: "x", sent: { by: "short", nth: 1 } })).status).toBe(400);
+    // What was typed is nowhere on this node's disk, nor a digest of it: no change of it is remembered.
+    const local = new Database(home.localPath, { readonly: true });
+    const rows = local.query("SELECT * FROM change_keys").all();
+    local.close();
+    expect(JSON.stringify(rows)).not.toContain(by);
+    await api("closeTerminal", { terminal: terminal.id });
+    await screen.done;
+    expect(screen.shown()).not.toContain("never");
   });
 
   test("a terminal is yours alone: an agent that may use sandboxes opens none and sees none", async () => {

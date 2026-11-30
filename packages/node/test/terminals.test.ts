@@ -119,6 +119,89 @@ describe("a terminal", () => {
   });
 });
 
+describe("keys sent again after their answer was lost", () => {
+  const ADA = "client:ada a";
+  const opened = async () => {
+    const { made, start } = standIn();
+    const { service } = terminals(start);
+    const { id } = await service.open("0123456789", { cols: 80, rows: 24 });
+    return { service, id, process: made[0]! };
+  };
+
+  test("are typed once, in the order they were typed: a number typed already types nothing", async () => {
+    const { service, id, process } = await opened();
+    const type = (nth: number, data: string) => service.input(id, { data }, { by: ADA, nth });
+    type(1, "l");
+    type(1, "l");
+    type(2, "s\r");
+    // Their first sending arrives late, after what was typed next: nothing overtakes, and nothing is typed again.
+    type(1, "l");
+    type(2, "s\r");
+    type(3, "rm it\r");
+    expect(process.written).toEqual(["l", "s\r", "rm it\r"]);
+    service.closeAll();
+  });
+
+  test("whose ones before never arrived aren't typed, and say so: an order with a hole in it is none", async () => {
+    const { service, id, process } = await opened();
+    service.input(id, { data: "cd " }, { by: ADA, nth: 1 });
+    expect(() => service.input(id, { data: "rm -r *\r" }, { by: ADA, nth: 3 })).toThrow(/before this/);
+    expect(process.written).toEqual(["cd "]);
+    service.input(id, { data: "build\r" }, { by: ADA, nth: 2 });
+    service.input(id, { data: "rm -r *\r" }, { by: ADA, nth: 3 });
+    expect(process.written).toEqual(["cd ", "build\r", "rm -r *\r"]);
+    service.closeAll();
+  });
+
+  test("are each typist's own: two devices, or two pages of one, count their own; and one that counts none is typed as ever", async () => {
+    const { service, id, process } = await opened();
+    service.input(id, { data: "a" }, { by: ADA, nth: 1 });
+    service.input(id, { data: "b" }, { by: "client:ada b", nth: 1 });
+    service.input(id, { data: "c" }, { by: "client:bo a", nth: 1 });
+    service.input(id, { data: "d" });
+    service.input(id, { data: "d" });
+    expect(process.written).toEqual(["a", "b", "c", "d", "d"]);
+    service.closeAll();
+  });
+
+  test("were typed, though the shell they ended is gone: not refused as keys for a shell that has ended", async () => {
+    const { service, id, process } = await opened();
+    service.input(id, { data: "exit\r" }, { by: ADA, nth: 1 });
+    process.end(0);
+    await Bun.sleep(0);
+    service.input(id, { data: "exit\r" }, { by: ADA, nth: 1 });
+    expect(() => service.input(id, { data: "ls\r" }, { by: ADA, nth: 2 })).toThrow(/ended/);
+    expect(process.written).toEqual(["exit\r"]);
+    service.closeAll();
+  });
+
+  test("that couldn't be typed fail again as they did, never said to have been", async () => {
+    const { start } = standIn();
+    let broken = true;
+    const written: string[] = [];
+    const { service } = terminals(async (...args) => {
+      const started = await start(...args);
+      return { ...started, process: { ...started.process, write: (data: string) => (broken ? void (() => { throw new Error("the pipe is gone"); })() : void written.push(data)) } };
+    });
+    const { id } = await service.open("0123456789", { cols: 80, rows: 24 });
+    const first = () => service.input(id, { data: "x" }, { by: ADA, nth: 1 });
+    expect(first).toThrow("the pipe is gone");
+    broken = false;
+    expect(first).toThrow("the pipe is gone");
+    expect(written).toEqual([]);
+    service.closeAll();
+  });
+
+  test("the typists counted are the latest sixty-four; one let go of is refused rather than typed twice", async () => {
+    const { service, id, process } = await opened();
+    service.input(id, { data: "first" }, { by: ADA, nth: 1 });
+    for (let i = 0; i < 64; i++) service.input(id, { data: "." }, { by: `client:bo ${i}`, nth: 1 });
+    expect(() => service.input(id, { data: "again" }, { by: ADA, nth: 2 })).toThrow(/before this/);
+    expect(process.written.filter((w) => w !== ".")).toEqual(["first"]);
+    service.closeAll();
+  });
+});
+
 describe("how long one stays open, and how many", () => {
   test("at most four at once on a node: a fifth is refused until one closes", async () => {
     const { start } = standIn();
