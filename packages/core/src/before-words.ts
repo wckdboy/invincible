@@ -21,6 +21,9 @@ export const beforeLine = (before: string): string => `Invincible: ${before.char
 /** Each of those, as an agent's `why` begins with it (kept there as it was asked, for apps from before `before`). */
 const SAID = /^(?:The same call is being sent now \(a_[\w-]+\): see what comes of it before you approve this one\.|The same call was sent at [\d-]+ [\d:]+ UTC and nobody knows what came of it \(a_[\w-]+\): look before you approve it\.|A call of the same tool was sent at [\d-]+ [\d:]+ UTC and nobody knows what came of it \(a_[\w-]+\): look before you approve this one\.) ?/;
 
+/** An agent's `why` without it, wherever it is read by one who isn't told of other calls (a connected app). */
+export const whyAlone = (why: string | null): string | null => why?.replace(SAID, "") || null;
+
 /** Why they ask, as it is shown beside that line: an agent's without it, where the line says it. An app's is its own words, whole. */
 export const whyShown = (action: Pick<ActionView, "why"> & Partial<Pick<ActionView, "before" | "app">>): string | null =>
-  action.why === null || action.app || !action.before ? action.why : action.why.replace(SAID, "") || null;
+  action.app || !action.before ? action.why : whyAlone(action.why);

@@ -1923,7 +1923,12 @@ internet, so it is off until you open it, and small.
     or is being sent, you are told as Invincible's own line above why whoever asks says they do, on the web and at the CLIs
     (the natives' by the vectors' `actionBefore`). It is read from the log with the ask, to you alone (`fleet:admin`), and never
     kept in an app's `why`, which is the app's words: so an app can't say it, and reads nothing of another's call, its own
-    answer, `needs_you` and an agent's read of the waiting calls included (`apps.e2e.test.ts`, `outcome-unknown.test.ts`). An
+    answer, `needs_you` and an agent's read of the waiting calls included (`apps.e2e.test.ts`, `outcome-unknown.test.ts`). **Of what
+    was sent it reads its own alone**: the notice of a call that may have gone through, which names the app where the call was
+    an app's, and the ledger's lines of calls of your services (reads too) and of tasks of outside agents; of what waits for
+    you it reads each ask still, and nothing said of a call before it. **What it can tell** (accepted): under an order of yours
+    that names it, its call is answered as asked, not done, while anyone's call of that tool was lost that day; so it can tell
+    that one was, never whose, when or what. An
     agent's `why` keeps it too, for apps from before this, and the new ones say it once;
   - **the primary gets no task of its run**: it neither approves nor declines one, nor takes up or gives again one you
     haven't approved, nor ships or merges what came of one on its own word. Nor does it start its words from anywhere else

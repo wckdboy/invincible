@@ -256,7 +256,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync as fileExists, readFileSync as readFile } from "node:fs";
 import { dirname as dirOf, resolve as resolvePath } from "node:path";
 import { fileURLToPath as pathOfUrl } from "node:url";
-import { APP_ASKS, APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appName, appGiver, appOfCaller, fitLedger, grantOfArm, type TeamTask as AskedTask } from "@invincible/core";
+import { APP_ASKS, APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appName, appGiver, appOfCaller, fitLedger, grantOfArm, type TeamTask as AskedTask, whyAlone } from "@invincible/core";
 import { AuthServer } from "./auth-server.ts";
 import { APP_RESOURCE, AppError, Apps, appTaskUnrun, servesApps } from "./apps.ts";
 import { appTools } from "./app-tools.ts";
@@ -1235,8 +1235,19 @@ export function createApp(ctx: AppContext) {
     const loops = privateLoops(ctx.store);
     return runs.map((run) => (loops.has(run.loop) ? { ...run, summary: WITHHELD } : run));
   };
-  const noticesAsRead = (notices: NoticeView[], p: Principal): NoticeView[] => {
-    if (p.scopes.includes("fleet:admin")) return notices;
+  /**
+   * Of what was sent, a connected app reads its own alone: each call it asked for, by its id. Whose a line of the ledger is:
+   * its own run's, or of one of those calls (named where the node's words begin, never where a service's come after).
+   */
+  const sendsOf = (p: Principal): { mine: ReadonlySet<string>; line: (e: { resource: string; class: string; run?: string | null; detail?: string | null }) => boolean } => {
+    const mine = new Set(ctx.connectors.actions(10_000).flatMap((action) => (action.by === `arm:${p.label}` ? [action.id] : [])));
+    const named = (detail: string | null | undefined): boolean => mine.has(/^action (a_[A-Za-z0-9_-]{22})(?![A-Za-z0-9_-])/.exec(detail ?? "")?.[1] ?? "");
+    return { mine, line: (e) => e.resource !== "a2a" && (!e.resource.startsWith("connector.") || e.run === armRun(p.label!) || named(e.detail)) };
+  };
+  const noticesAsRead = (all: NoticeView[], p: Principal): NoticeView[] => {
+    if (p.scopes.includes("fleet:admin")) return all;
+    const sends = isApp(p) ? sendsOf(p) : null;
+    const notices = sends ? all.filter((notice) => !notice.key.startsWith("action-unknown:") || sends.mine.has(notice.key.slice("action-unknown:".length))) : all;
     const loops = privateLoops(ctx.store);
     return notices.map((notice) => (loops.has(/^(?:tell|loop):(.+)$/.exec(notice.source)?.[1] ?? "") ? { ...notice, body: WITHHELD } : notice));
   };
@@ -1730,6 +1741,7 @@ export function createApp(ctx: AppContext) {
   }
   // A restored backup's grants end as the node starts on it, unless you said to keep them.
   authServer?.fromBackup(ctx.appsFromBackup === "keep");
+  ctx.connectors.appNamed = (grant) => authServer?.grant(grant)?.client.name ?? null;
   if (authServer) {
     const look = () => {
       try {
@@ -4962,10 +4974,12 @@ export function createApp(ctx: AppContext) {
       // (And the lines of a loop's runs that your private data wakes or feeds: what they ran was in its words. B1.)
       const loops = yours ? new Set<string>() : privateLoops(ctx.store);
       const loopOf = (run: unknown) => runOfLoops(run, loops);
+      // (Of calls of your services, and what went to outside agents, a connected app reads its own alone.)
+      const sends = isApp(p) ? sendsOf(p) : null;
       return {
         entries: ctx.store
           .ledger(yours ? 200 : 1000)
-          .filter((e) => yours || (!secret(e.body.resource) && !loopOf(e.body.run)))
+          .filter((e) => yours || (!secret(e.body.resource) && !loopOf(e.body.run) && (!sends || sends.line(e.body))))
           .slice(0, 200)
           .map((e) => ({
             id: e.id,
@@ -5708,7 +5722,11 @@ export function createApp(ctx: AppContext) {
       if (p.scopes.includes("fleet:admin")) return { actions: ctx.connectors.befores(ctx.connectors.actions()).map(withItsApp) };
       // (A private loop's call is yours as a private connector's is, to whatever it goes: its words, its why, your note.)
       const loops = privateLoops(ctx.store);
-      return { actions: ctx.connectors.actions().map((a) => withItsApp(!ctx.connectors.isPrivate(a.connector) && !callerOfLoops(a.by, loops) ? a : withheldAction(a))) };
+      const shown = ctx.connectors.actions().map((a) => withItsApp(!ctx.connectors.isPrivate(a.connector) && !callerOfLoops(a.by, loops) ? a : withheldAction(a)));
+      if (!isApp(p)) return { actions: shown };
+      // (A connected app reads what waits for you through needs_you, its only tool for them: of anyone else's, nothing of a call before it.)
+      const { mine } = sendsOf(p);
+      return { actions: shown.map((a) => (mine.has(a.id) ? a : { ...a, why: whyAlone(a.why) })) };
     },
     away: (input, p): AwayView => {
       // Yours alone: its count of what waits for you reaches past what an agent may read (devices asking to join, say).

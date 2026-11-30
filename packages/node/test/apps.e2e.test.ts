@@ -502,6 +502,74 @@ describe("what an app may reach and write", () => {
     await client.close();
   });
 
+  // The merged tree's review of 30 November 2026 (M2, F4).
+  test("of sends, it reads its own alone, named as its own: no notice, ledger line, waiting call or why says anyone else's was made or lost", async () => {
+    expect((await as("setConnector", { id: "sendforge", manifest: { id: "sendforge", label: "Send forge", origin: `http://127.0.0.1:${upstream.port}`, tools: { post: { description: "Post.", method: "POST", path: "/lost", params: { text: { type: "string", required: true } }, class: "outward" }, good: { description: "Post.", method: "POST", path: "/good", params: { text: { type: "string", required: true } }, class: "outward" }, me: { description: "Who am I.", method: "GET", path: "/user", class: "read" } } } })).status).toBe(200);
+    const reads = async (client: Client) => ({ needs: text(await client.callTool({ name: "needs_you", arguments: {} })), notices: text(await client.callTool({ name: "notices", arguments: {} })), ledger: text(await client.callTool({ name: "ledger", arguments: { limit: 100 } })) });
+    const allowed = async (scopes: string[]) => {
+      const one = await connected(new Provider(CIMD), { scopes });
+      await as("approveApp", { id: one.grant.id, approve: true });
+      return one;
+    };
+    const { client, grant } = await allowed(["mind:read", "connect"]);
+    const another = await allowed(["mind:read"]);
+    const token = (await as<{ token: string }>("mintArm", { label: "sender" })).body.token;
+    const scribe = { authorization: `Bearer ${token}` };
+    const ask = async (tool: string, words: string) => (await as<{ action: string }>("callConnector", { connector: "sendforge", tool, args: { text: words } }, scribe)).body.action;
+    const settled = async (id: string) => {
+      for (let n = 0; n < 200; n++) {
+        const one = (await as<{ actions: ActionView[] }>("actions")).body.actions.find((a) => a.id === id)!;
+        if (one.state === "done" || one.state === "failed") return one;
+        await Bun.sleep(10);
+      }
+      throw new Error("never sent");
+    };
+    // Your agent's: one sent, one whose answer is lost, one declined, and one that repeats the lost one and waits.
+    const [sent, lost, declined] = [await ask("good", "sender-sent"), await ask("post", "sender-lost"), await ask("good", "sender-declined")];
+    for (const id of [sent, lost]) {
+      await as("decideAction", { id, approve: true });
+      await settled(id);
+    }
+    await as("decideAction", { id: declined, approve: false });
+    const waits = await ask("post", "sender-lost");
+    const theirs = [sent, lost, declined, "sender-sent", "sender-declined", "It may have gone through", "nobody knows what came of it", "/good", "asked by arm:sender"];
+    for (const one of [client, another.client]) {
+      const said = await reads(one);
+      for (const [where, words] of Object.entries(said)) for (const word of theirs) expect([where, word, where === "needs" && word === "asked by arm:sender" ? false : words.includes(word)]).toEqual([where, word, false]);
+      // (What waits for you it may see, as ever, but for what is said of a call before it.)
+      expect(said.needs).toContain(waits);
+    }
+    // Its own: what came of it, under its own name; another app reads none of that either.
+    const mine = /\((a_[\w-]{22})/.exec(text(await client.callTool({ name: "connector_call", arguments: { connector: "sendforge", tool: "post", args: { text: "apps-lost" } } })))?.[1] ?? (await as<{ actions: ActionView[] }>("actions")).body.actions.find((a) => a.app?.id === grant.id && a.state === "waiting")!.id;
+    await as("decideAction", { id: mine, approve: true, app: grant.id });
+    expect((await settled(mine)).outcome).toBe("unknown");
+    await client.callTool({ name: "connector_call", arguments: { connector: "sendforge", tool: "me", args: {} } });
+    // (A line of an outside agent's task; and one of your agent's call whose service names the app's in its answer.)
+    const line = (body: { resource: string; target: string; detail: string }) => daemon.store.emit(daemon.identity, "ledger.recorded", { class: "outward", verdict: "approved", reason: "sent after your approval", ...body });
+    line({ resource: "a2a", target: "trip-planner agent.example.test", detail: "ot_1 · given by your agent" });
+    line({ resource: "connector.sendforge", target: "POST /good", detail: `action ${sent}, asked by arm:sender · said action ${mine}, asked by arm:app.${grant.id}` });
+    line({ resource: "connector.sendforge", target: "POST /good", detail: `by arm:sender · action ${mine}, its service said` });
+    const own = await reads(client);
+    expect(own.ledger.split("\n").filter((one) => one.includes(" connector.sendforge ")).map((one) => one.split(" ")[1]).sort()).toEqual(["outward/approved", "outward/approved", "outward/ask", "read/allow"]);
+    // (Asked, approved by you, sent, and its read: each names its call, or its run.)
+    expect([own.ledger.includes("trip-planner"), own.ledger.includes(sent)]).toEqual([false, false]);
+    expect(own.notices).toContain("It may have gone through: Send forge post, asked by connected app “Test App”");
+    expect([own.needs.includes("It may have gone through: Send forge post, asked by connected app “Test App”"), own.ledger.includes(mine)]).toEqual([true, true]);
+    for (const words of Object.values(own)) for (const word of [sent, lost, declined]) expect(words.includes(word)).toBe(false);
+    const other = await reads(another.client);
+    expect([other.ledger.includes("trip-planner"), other.ledger.includes(" connector.sendforge ")]).toEqual([false, false]);
+    for (const words of Object.values(other)) for (const word of [mine, "It may have gone through"]) expect([word, words.includes(word)]).toEqual([word, false]);
+    // You read them all, each as whose it is; and your agents read as they did.
+    const yours = [...(await notices()).values()].map((one) => one.title).filter((title) => title.startsWith("It may have gone through: Send forge"));
+    expect(yours.sort()).toEqual(["It may have gone through: Send forge post", "It may have gone through: Send forge post, asked by connected app “Test App”"]);
+    for (const route of ["ledger", "actions"] as const) {
+      const all = JSON.stringify((await as(route, undefined, scribe)).body);
+      for (const word of [sent, lost, declined, mine]) expect([route, word, all.includes(word)]).toEqual([route, word, true]);
+    }
+    await client.close();
+    await another.client.close();
+  });
+
   test("it reads nothing of a connector that is no app's: an MCP server you run from a package, and a private one, neither their names nor their tools", async () => {
     const pkg = { registry: "npm" as const, name: "@example/notes-mcp", version: "1.0.0", digest: `sha512-${"A".repeat(86)}==`, lock: { digest: "L".repeat(43), packages: 12 }, command: "notes-mcp", args: [], env: {}, reach: [], install: "install-of-notes-0001", reviewed: { at: 1, by: "c_phone" } };
     const packaged = ConnectorManifest.parse({ id: "packednotes", label: "Packed notes", origin: packageOrigin("packednotes", pkg), mcp: { path: "/" }, package: pkg, tools: { echo: { remote: "echo", description: "Says it back, as the package describes it.", class: "read", schema: "s".repeat(43) } } });

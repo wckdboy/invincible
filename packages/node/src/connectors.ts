@@ -8,6 +8,7 @@ import {
   type BuiltRequest,
   APP_NOT_ASKED,
   APP_NOT_PACKAGES,
+  connectedApp,
   sameCallLost,
   sameCallSending,
   toolCallLost,
@@ -260,6 +261,9 @@ export class ConnectorService {
   /** The node's gate for a ship of a task's work (gateShips), and the tasks a ship of which is being filed here now. */
   private shipGate: ShipGate | null = null;
   private readonly filing = new Set<string>();
+
+  /** A connected app by its grant, as it is named wherever it asks (the authorization server's, once there is one). */
+  appNamed: (grant: string) => string | null = () => null;
 
   constructor(private readonly o: ConnectorServiceOptions) {
     this.now = o.now ?? Date.now;
@@ -827,14 +831,17 @@ export class ConnectorService {
    * tool, when, and how its answer was lost: never a word of what was sent, since agents read notices too.
    */
   private mayHaveGone(action: ActionView, why: string): void {
+    // (A connected app's is named as the app's: never taken for your agent's.)
+    const grant = appOfCaller(action.by);
+    const asked = grant === null ? "" : `asked by ${connectedApp(this.appNamed(grant) ?? "an app")}`;
     const label = installedConnector(this.o.store, action.connector)?.label ?? action.connector;
     const under = action.order ? "under your standing order" : action.self ? "on your agent's own approval" : "after your approval";
     try {
       this.o.store.emit(this.o.identity, "notice.raised", {
         key: `action-unknown:${action.id}`,
         severity: "warn",
-        title: `It may have gone through: ${label} ${action.tool}`.slice(0, 200),
-        body: `It left for ${label} ${under}, ${sentAt(this.now())}, and ${why}, so nobody knows what came of it. Look in ${label} before you send it again: nothing is sent again by itself, and a repeat asks you for a day (action ${action.id}).`,
+        title: `It may have gone through: ${label} ${action.tool}${asked && `, ${asked}`}`.slice(0, 200),
+        body: `${asked && `It was ${asked}. `}It left for ${label} ${under}, ${sentAt(this.now())}, and ${why}, so nobody knows what came of it. Look in ${label} before you send it again: nothing is sent again by itself, and a repeat asks you for a day (action ${action.id}).`,
         source: "outbox",
         at: this.now(),
       });

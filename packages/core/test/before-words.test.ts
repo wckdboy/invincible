@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { beforeLine, sameCallLost, sameCallSending, toolCallLost, whyShown } from "../src/index.ts";
+import { beforeLine, sameCallLost, sameCallSending, toolCallLost, whyAlone, whyShown } from "../src/index.ts";
 
 /* What Invincible itself says over an ask, where a call like it may have gone through, and what is left of why it was asked. */
 
@@ -21,6 +21,7 @@ test("where it is said, an agent's why is shown without it, whichever it was as 
       expect(whyShown({ why: `${kept} It's nine.`, before })).toBe("It's nine.");
       expect(whyShown({ why: kept, before })).toBeNull();
       expect(whyShown({ why: `${kept} It's nine.` })).toBe(`${kept} It's nine.`);
+      expect([whyAlone(`${kept} It's nine.`), whyAlone(kept), whyAlone(null), whyAlone("It's nine.")]).toEqual(["It's nine.", null, null, "It's nine."]);
     }
     expect(whyShown({ why: "It's nine.", before })).toBe("It's nine.");
     expect(whyShown({ why: null, before })).toBeNull();
