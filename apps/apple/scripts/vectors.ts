@@ -2807,6 +2807,8 @@ const CHANGE_BODIES: Partial<Record<core.RouteName, Record<string, unknown>>> = 
   execSandbox: { id: "0123456789", cmd: ["ls", "-la"], timeoutSec: 60 },
   remember: { text: "The workshop is in Lisbon.", tags: ["places"] },
 };
+/** The routes a node takes a key with from whoami's `changeKeys` 2 (core's CHANGE_KEYS_READ); the others, from 1. */
+const KEYED_SINCE_2 = new Set<core.RouteName>(["setTeamOutcome", "noteIdea", "remember", "createSandbox", "execSandbox", "openTerminal"]);
 const CHANGE_KEY_SAMPLE = "a".repeat(22);
 const changeRoutes = (Object.keys(core.routes) as core.RouteName[])
   .filter((name) => core.isKeyed(core.routes[name].input))
@@ -2816,7 +2818,7 @@ const changeRoutes = (Object.keys(core.routes) as core.RouteName[])
     const keyed = { ...body, key: CHANGE_KEY_SAMPLE };
     const read = core.routes[name].input!.safeParse(keyed);
     if (!read.success) throw new Error(`${name}: ${read.error.message}`);
-    return { path: core.routes[name].path, body: keyed };
+    return { path: core.routes[name].path, body: keyed, from: KEYED_SINCE_2.has(name) ? 2 : 1 };
   });
 /** What is typed into a terminal, as the queue numbers and sends it (terminal-input.ts): each request in its order, and what came of it. */
 const typedInto = async (answers: readonly ("typed" | "lost" | "refused")[]) => {

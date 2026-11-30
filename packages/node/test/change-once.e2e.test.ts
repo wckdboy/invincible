@@ -315,7 +315,7 @@ describe("a change sent again with its key, after its answer was lost", () => {
 
   test("a node says that it takes keys, so an app sends one to no node that would refuse it", async () => {
     const whoami = (await (await fetch(`http://127.0.0.1:${port}/api/whoami`, { headers: { authorization: `Bearer ${home.adminToken()}` } })).json()) as { changeKeys?: unknown };
-    expect(whoami.changeKeys).toBe(1);
+    expect(whoami.changeKeys).toBe(2);
   });
 
   test("a key that isn't one is refused before anything is done", async () => {

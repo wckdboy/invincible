@@ -21,9 +21,12 @@ export const CHANGE_KEY = /^[A-Za-z0-9_-]{22}$/;
 
 /**
  * What a node says of itself in whoami (`changeKeys`): it takes keys. One from before says nothing and refuses an input
- * with a key (its inputs are strict), so an app that may meet one sends a key only to a node that says it.
+ * with a key (its inputs are strict), so an app that may meet one sends a key only to a node that says it. 1: with a
+ * message, a task, a steer, a loop's run, a connector's call and a kept artifact. 2: also with a memory, an idea, an
+ * outcome, and with what is asked of a sandbox (making one, a command, a terminal), and what is typed into a terminal
+ * may be numbered (terminal-input.ts).
  */
-export const CHANGE_KEYS_READ = 1;
+export const CHANGE_KEYS_READ = 2;
 
 /** How long the node remembers what came of a change by its key. */
 export const CHANGE_KEPT_MS = 24 * 60 * 60_000;

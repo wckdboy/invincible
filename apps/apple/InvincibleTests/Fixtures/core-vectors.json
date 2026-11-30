@@ -48145,7 +48145,7 @@
         "takes": false
       }
     ],
-    "read": 1,
+    "read": 2,
     "keptMs": 86400000,
     "heldMs": 300000,
     "routes": [
@@ -48155,7 +48155,8 @@
           "room": "forge",
           "text": "Please look at the importer.",
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 1
       },
       {
         "path": "/api/team/tasks",
@@ -48165,7 +48166,8 @@
           "title": "Notes",
           "goal": "Write the notes of the week.",
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 1
       },
       {
         "path": "/api/team/outcomes",
@@ -48177,14 +48179,16 @@
           ],
           "budgetUsd": 5,
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 2
       },
       {
         "path": "/api/team/give",
         "body": {
           "goal": "Write the notes of the week.",
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 1
       },
       {
         "path": "/api/team/steer",
@@ -48192,7 +48196,8 @@
           "agent": "ada",
           "text": "Use the new schema.",
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 1
       },
       {
         "path": "/api/memories",
@@ -48202,7 +48207,8 @@
             "places"
           ],
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 2
       },
       {
         "path": "/api/chat",
@@ -48216,7 +48222,8 @@
             }
           ],
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 1
       },
       {
         "path": "/api/turns/steer",
@@ -48224,7 +48231,8 @@
           "turn": "tn_0123456789abcdefghijkl",
           "text": "Shorter, please.",
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 1
       },
       {
         "path": "/api/conversations/queue",
@@ -48232,14 +48240,16 @@
           "conversation": "cv_0123456789abcdefghijkl",
           "text": "And then this.",
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 1
       },
       {
         "path": "/api/sandboxes",
         "body": {
           "network": "isolated",
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 2
       },
       {
         "path": "/api/sandboxes/exec",
@@ -48251,7 +48261,8 @@
           ],
           "timeoutSec": 60,
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 2
       },
       {
         "path": "/api/terminals",
@@ -48262,14 +48273,16 @@
             "rows": 24
           },
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 2
       },
       {
         "path": "/api/loops/run",
         "body": {
           "name": "nightly",
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 1
       },
       {
         "path": "/api/connectors/call",
@@ -48280,14 +48293,16 @@
             "text": "Released."
           },
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 1
       },
       {
         "path": "/api/artifacts/save",
         "body": {
           "sandbox": "0123456789",
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 1
       },
       {
         "path": "/api/archive/ideas",
@@ -48295,7 +48310,8 @@
           "title": "Warm the greenhouse",
           "text": "With the rack's own heat, at night.",
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
-        }
+        },
+        "from": 2
       }
     ],
     "outcomes": [
