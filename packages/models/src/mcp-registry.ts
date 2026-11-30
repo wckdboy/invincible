@@ -1,3 +1,6 @@
+import { Readable, Transform, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createGunzip, createZstdDecompress } from "node:zlib";
 import { z } from "zod";
 import { MCP_LIBRARY, OUTSIDE_JSON_DEPTH, nestsWithin, ociAuth, PACKAGE_RULES, plainLine, type PackageRegistry, type RegistryServerView } from "@invincible/core";
 
@@ -37,10 +40,25 @@ const httpsUrl = (value: unknown): string | null => {
   }
 };
 
-/** One answer of a registry's, as JSON, bounded, never redirected. */
-async function getJson(fetcher: typeof fetch, url: string, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<{ status: number; body: unknown; headers: Headers }> {
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
-  const response = await fetcher(url, { headers: { accept: "application/json", "user-agent": "invincible/0.1 (+https://invincible.sh)", ...headers }, redirect: "manual", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+/**
+ * One ask of a registry's: never redirected, and never decoded. Bun decodes a compressed body before a byte of it is
+ * counted (657 bytes of brotli held 919 MB here, 30 November 2026), so none is asked for, none is decoded, and an answer
+ * that says it is encoded all the same is refused unread.
+ */
+async function asked(fetcher: typeof fetch, url: string, init: RequestInit, signal?: AbortSignal, ms = TIMEOUT_MS): Promise<Response> {
+  const timeout = AbortSignal.timeout(ms);
+  const response = await fetcher(url, { ...init, headers: { "user-agent": "invincible/0.1 (+https://invincible.sh)", ...(init.headers as Record<string, string> | undefined), "accept-encoding": "identity" }, redirect: "manual", decompress: false, signal: signal ? AbortSignal.any([signal, timeout]) : timeout } as RequestInit);
+  const encoding = response.headers.get("content-encoding");
+  if (encoding !== null && encoding.trim().toLowerCase() !== "identity") {
+    await response.body?.cancel().catch(() => {});
+    throw new RegistryError(`${new URL(url).host} answered encoded (${plainLine(encoding).slice(0, 20)}); an encoded answer is never read`);
+  }
+  return response;
+}
+
+/** One answer of a registry's, as JSON, bounded, never redirected, never decoded. */
+async function getJson(fetcher: typeof fetch, url: string, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<{ status: number; body: unknown; headers: Headers; bytes: Uint8Array }> {
+  const response = await asked(fetcher, url, { headers: { accept: "application/json", ...headers } }, signal);
   if (response.status >= 300 && response.status < 400) throw new RegistryError(`${new URL(url).host} redirected (${response.status}); redirects are never followed`);
   const reader = response.body?.getReader();
   const chunks: Uint8Array[] = [];
@@ -57,7 +75,8 @@ async function getJson(fetcher: typeof fetch, url: string, headers: Record<strin
       chunks.push(value);
     }
   }
-  const text = new TextDecoder().decode(Buffer.concat(chunks));
+  const bytes = new Uint8Array(Buffer.concat(chunks));
+  const text = new TextDecoder().decode(bytes);
   if (!nestsWithin(text, OUTSIDE_JSON_DEPTH)) throw new RegistryError(`${new URL(url).host} answered JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels`);
   let body: unknown = null;
   try {
@@ -65,7 +84,7 @@ async function getJson(fetcher: typeof fetch, url: string, headers: Record<strin
   } catch {
     body = null;
   }
-  return { status: response.status, body, headers: response.headers };
+  return { status: response.status, body, headers: response.headers, bytes };
 }
 
 // ---- the MCP Registry -------------------------------------------------------------------------------------------------
@@ -263,30 +282,108 @@ export async function ociDigest(fetcher: typeof fetch, name: string, tag: string
   const repo = name.slice(host.length + 1);
   const registry = host === "docker.io" ? "registry-1.docker.io" : host;
   const url = `https://${registry}/v2/${repo}/manifests/${encodeURIComponent(tag)}`;
-  const accept = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
-  const head = async (token?: string) => {
-    const timeout = AbortSignal.timeout(TIMEOUT_MS);
-    return fetcher(url, { method: "HEAD", headers: { accept, ...(token ? { authorization: `Bearer ${token}` } : {}) }, redirect: "manual", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-  };
-  let response = await head();
-  if (response.status === 401) {
-    const challenge = response.headers.get("www-authenticate") ?? "";
-    const realm = challenge.match(/realm="([^"]{1,300})"/)?.[1];
-    const service = challenge.match(/service="([^"]{1,200})"/)?.[1];
-    const at = realm ? httpsUrl(realm) : null;
-    const asks = at ? new URL(at) : null;
-    if (!asks || asks.host !== ociAuth(host)) throw new RegistryError(`${host} asks for a sign-in an image isn't pulled with`);
-    const query = new URLSearchParams({ scope: `repository:${repo}:pull`, ...(service ? { service } : {}) });
-    const { status, body } = await getJson(fetcher, `https://${asks.host}${asks.pathname}?${query}`, {}, signal);
-    const token = (body as { token?: unknown; access_token?: unknown })?.token ?? (body as { access_token?: unknown })?.access_token;
-    if (status !== 200 || typeof token !== "string") throw new RegistryError(`${host} gave no token to pull ${repo}`);
-    response = await head(token);
-  }
+  const { response } = await withToken(fetcher, host, repo, (token) => asked(fetcher, url, { method: "HEAD", headers: { accept: OCI_ACCEPT, ...(token ? { authorization: `Bearer ${token}` } : {}) } }, signal), signal);
   if (response.status === 404) throw new RegistryError(`${host} has no ${repo}:${tag}`);
   if (response.status !== 200) throw new RegistryError(`${host} answered ${response.status} for ${repo}:${tag}`);
   const digest = response.headers.get("docker-content-digest") ?? "";
   if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw new RegistryError(`${host} said no digest for ${repo}:${tag}`);
   return digest;
+}
+
+const OCI_ACCEPT = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
+
+/** An ask of an image registry's, made again with its anonymous pull token where it asks for one: of that registry's own host for them alone (ociAuth). */
+async function withToken(fetcher: typeof fetch, host: string, repo: string, ask: (token?: string) => Promise<Response>, signal?: AbortSignal): Promise<{ response: Response; token?: string }> {
+  const response = await ask();
+  if (response.status !== 401) return { response };
+  await response.body?.cancel().catch(() => {});
+  const challenge = response.headers.get("www-authenticate") ?? "";
+  const realm = challenge.match(/realm="([^"]{1,300})"/)?.[1];
+  const service = challenge.match(/service="([^"]{1,200})"/)?.[1];
+  const at = realm ? httpsUrl(realm) : null;
+  const asks = at ? new URL(at) : null;
+  if (!asks || asks.host !== ociAuth(host)) throw new RegistryError(`${host} asks for a sign-in an image isn't pulled with`);
+  const query = new URLSearchParams({ scope: `repository:${repo}:pull`, ...(service ? { service } : {}) });
+  const { status, body } = await getJson(fetcher, `https://${asks.host}${asks.pathname}?${query}`, {}, signal);
+  const token = (body as { token?: unknown; access_token?: unknown })?.token ?? (body as { access_token?: unknown })?.access_token;
+  if (status !== 200 || typeof token !== "string" || !/^[\x21-\x7e]{1,16384}$/.test(token)) throw new RegistryError(`${host} gave no token to pull ${repo}`);
+  return { response: await ask(token), token };
+}
+
+/** The most an image may be: its layers as they come, and as they unpack on this node's disk. */
+export const IMAGE_MAX_BYTES = 1024 * 1024 * 1024;
+export const IMAGE_MAX_UNPACKED = 3 * 1024 * 1024 * 1024;
+const IMAGE_MAX_LAYERS = 128;
+/** How long one layer may take to come. */
+const LAYER_MS = 10 * 60_000;
+
+const Manifest = z.looseObject({
+  manifests: z.array(z.looseObject({ digest: z.string(), platform: z.looseObject({ os: z.string(), architecture: z.string(), variant: z.string().optional() }).optional() })).max(64).optional(),
+  layers: z.array(z.looseObject({ digest: z.string(), size: z.number().int().min(0), mediaType: z.string() })).max(IMAGE_MAX_LAYERS).optional(),
+});
+const IMAGE_DIGEST = /^sha256:[a-f0-9]{64}$/;
+
+/**
+ * An image measured before this node's Docker is asked to pull it, which unpacks whatever its layers hold: each layer read
+ * as it comes (never decoded whole, never kept), its bytes counted and held to its own digest, so that what is measured is
+ * what Docker pulls by that digest, and what it unpacks to counted as it streams by. Past IMAGE_MAX_BYTES on the wire or
+ * IMAGE_MAX_UNPACKED unpacked it is refused, where it stands. A layer is read where its registry keeps it: one redirect,
+ * to an https name `allow` says is the internet's, with no token. Says what it came to.
+ */
+export async function measureImage(fetcher: typeof fetch, name: string, digest: string, o: { arch: "amd64" | "arm64"; allow: (host: string) => Promise<boolean>; max?: { wire: number; unpacked: number }; signal?: AbortSignal }): Promise<{ wire: number; unpacked: number }> {
+  if (!PACKAGE_RULES.oci.name.test(name) || !IMAGE_DIGEST.test(digest)) throw new RegistryError("an image of a public registry's, by its digest");
+  const max = o.max ?? { wire: IMAGE_MAX_BYTES, unpacked: IMAGE_MAX_UNPACKED };
+  const host = name.split("/")[0]!;
+  const repo = name.slice(host.length + 1);
+  const base = `https://${host === "docker.io" ? "registry-1.docker.io" : host}/v2/${repo}`;
+  let token: string | undefined;
+  /** A manifest by its digest, held to it. */
+  const manifest = async (at: string): Promise<z.infer<typeof Manifest>> => {
+    const url = `${base}/manifests/${at}`;
+    const first = token ? null : await withToken(fetcher, host, repo, (t) => asked(fetcher, url, { method: "HEAD", headers: { accept: OCI_ACCEPT, ...(t ? { authorization: `Bearer ${t}` } : {}) } }, o.signal), o.signal);
+    token ??= first?.token;
+    const { status, body, bytes } = await getJson(fetcher, url, { accept: OCI_ACCEPT, ...(token ? { authorization: `Bearer ${token}` } : {}) }, o.signal);
+    if (status !== 200) throw new RegistryError(`${host} answered ${status} for ${repo}'s manifest`);
+    if (`sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}` !== at) throw new RegistryError(`${host} gave another manifest than ${at}`);
+    const read = Manifest.safeParse(body);
+    if (!read.success) throw new RegistryError(`${repo}'s manifest can't be read`);
+    return read.data;
+  };
+  let image = await manifest(digest);
+  if (image.manifests) {
+    const own = image.manifests.find((m) => m.platform?.os === "linux" && m.platform.architecture === o.arch);
+    if (!own || !IMAGE_DIGEST.test(own.digest)) throw new RegistryError(`${repo} has no image for linux/${o.arch}`);
+    image = await manifest(own.digest);
+  }
+  if (!image.layers?.length) throw new RegistryError(`${repo}'s manifest names no layers`);
+  if (image.layers.reduce((sum, layer) => sum + layer.size, 0) > max.wire) throw new RegistryError(`${repo} is over ${Math.round(max.wire / 1024 / 1024)} MB`);
+  let wire = 0;
+  let unpacked = 0;
+  for (const layer of new Map(image.layers.map((l) => [l.digest, l])).values()) {
+    if (!IMAGE_DIGEST.test(layer.digest)) throw new RegistryError(`${repo}'s manifest names a layer by no digest`);
+    const zip = /\+gzip$|\.tar\.gzip$/.test(layer.mediaType) ? createGunzip() : /\+zstd$/.test(layer.mediaType) ? createZstdDecompress() : /\.tar$/.test(layer.mediaType) ? null : undefined;
+    if (zip === undefined) throw new RegistryError(`${repo} has a layer of a kind that isn't read (${plainLine(layer.mediaType).slice(0, 60)})`);
+    let response = await asked(fetcher, `${base}/blobs/${layer.digest}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }, o.signal, LAYER_MS);
+    if (response.status >= 300 && response.status < 400) {
+      const to = httpsUrl(response.headers.get("location"));
+      await response.body?.cancel().catch(() => {});
+      if (!to || new URL(to).port || !(await o.allow(new URL(to).hostname))) throw new RegistryError(`${host} sends a layer's reader somewhere that isn't read`);
+      response = await asked(fetcher, to, {}, o.signal, LAYER_MS);
+    }
+    if (response.status !== 200 || !response.body) throw new RegistryError(`${host} answered ${response.status} for a layer of ${repo}`);
+    const hash = new Bun.CryptoHasher("sha256");
+    const past = (): RegistryError | null => (wire > max.wire ? new RegistryError(`${repo} is over ${Math.round(max.wire / 1024 / 1024)} MB`) : unpacked > max.unpacked ? new RegistryError(`${repo} unpacks to over ${Math.round(max.unpacked / 1024 / 1024)} MB`) : null);
+    const count = new Writable({ highWaterMark: 256 * 1024, write: (chunk: Uint8Array, _enc, done) => ((unpacked += chunk.length), done(past())) });
+    const met = new Transform({ transform: (chunk: Uint8Array, _enc, done) => ((wire += chunk.length), hash.update(chunk), done(past(), chunk)) });
+    const body = Readable.fromWeb(response.body as unknown as Parameters<typeof Readable.fromWeb>[0]);
+    try {
+      await (zip ? pipeline(body, met, zip, count) : pipeline(body, met, count));
+    } catch (error) {
+      throw error instanceof RegistryError ? error : new RegistryError(`a layer of ${repo} can't be read: ${plainLine(String((error as Error).message)).slice(0, 120)}`);
+    }
+    if (`sha256:${hash.digest("hex")}` !== layer.digest) throw new RegistryError(`${host} gave another layer than ${layer.digest}`);
+  }
+  return { wire, unpacked };
 }
 
 /** A package's newest version as its own registry says (npm's latest tag, PyPI's); an image's has none to say. */
