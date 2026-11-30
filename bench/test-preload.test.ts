@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawned } from "./spawned.ts";
@@ -69,4 +69,48 @@ test("git in a temp repository of its own", async () => {
     expect([which, child.exitCode, child.exitCode === 0 ? "" : child.stderr.toString().slice(-2000)]).toEqual([which, 0, ""]);
     expect([which, (await git(own, "log", "--format=%s")).stdout.toString().trim()]).toEqual([which, "init"]);
   }
+}, 30_000);
+
+test("a test run on a machine whose own git configuration runs something (a global one's hooks, a system one's filter) runs none of it in a test's repository", async () => {
+  // The machine, as a stand-in: a HOME whose global configuration has hooks, and a system configuration with a filter,
+  // each a program that says it ran (as a machine's Git LFS is: its filter runs in any repository whose attributes name it).
+  const machine = mkdtempSync(join(dir, "machine-"));
+  const said = join(machine, "said");
+  mkdirSync(join(machine, "hooks"));
+  writeFileSync(join(machine, "hooks", "post-commit"), `#!/bin/sh\necho hook >> '${said}'\n`, { mode: 0o755 });
+  writeFileSync(join(machine, "filter.sh"), `#!/bin/sh\necho filter >> '${said}'\ncat\n`, { mode: 0o755 });
+  writeFileSync(join(machine, ".gitconfig"), `[core]\n\thooksPath = ${join(machine, "hooks")}\n`);
+  writeFileSync(join(machine, "system"), `[filter "said"]\n\tclean = '${join(machine, "filter.sh")}'\n`);
+  const own = mkdtempSync(join(dir, "own-"));
+  const probe = join(own, "..", `${own.split("/").at(-1)}.test.ts`);
+  writeFileSync(
+    probe,
+    `import { expect, test } from "bun:test";
+import { execFile } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { promisify } from "node:util";
+test("git in a temp repository of its own", async () => {
+  const repo = ${JSON.stringify(own)};
+  // Bun's own spawn and node's, given no environment; and one given the process's.
+  const as = ["-C", repo, "-c", "user.email=t@example.test", "-c", "user.name=t"];
+  expect(await Bun.spawn(["git", ...as, "init", "-q"], { stdout: "ignore" }).exited).toBe(0);
+  writeFileSync(join(repo, ".gitattributes"), "*.txt filter=said\\n");
+  for (const [i, git] of [(...a: string[]) => Bun.spawn(["git", ...as, ...a]).exited, (...a: string[]) => promisify(execFile)("git", [...as, ...a]), (...a: string[]) => Bun.spawn(["git", ...as, ...a], { env: { ...process.env } }).exited].entries()) {
+    writeFileSync(join(repo, i + ".txt"), "words\\n");
+    await git("add", "-A");
+    await git("commit", "-qm", String(i));
+  }
+});
+`,
+  );
+  const here = { ...process.env, HOME: machine, GIT_CONFIG_SYSTEM: join(machine, "system"), GIT_CONFIG_GLOBAL: undefined, XDG_CONFIG_HOME: undefined };
+  // (The stand-in is one whose configuration does run: git with that machine's environment says so.)
+  const told = await run(["git", "-c", "user.email=t@example.test", "-c", "user.name=t", "commit", "--allow-empty", "-qm", "told"], (await (async () => { const r = mkdtempSync(join(dir, "told-")); await run(["git", "init", "-q"], r, here); return r; })()), here);
+  expect([told.exitCode, readFileSync(said, "utf8")]).toEqual([0, "hook\n"]);
+  rmSync(said);
+  const child = await run([process.execPath, "test", probe], join(import.meta.dir, ".."), here);
+  expect([child.exitCode, child.exitCode === 0 ? "" : child.stderr.toString().slice(-2000)]).toEqual([0, ""]);
+  expect((await run(["git", "-C", own, "log", "--format=%s"], own)).stdout.toString().trim().split("\n")).toEqual(["2", "1", "0"]);
+  expect(existsSync(said) ? readFileSync(said, "utf8") : "").toBe("");
 }, 30_000);

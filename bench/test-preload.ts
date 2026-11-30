@@ -14,6 +14,13 @@ export const GIT_LOCATION = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_
 for (const name of GIT_LOCATION) delete process.env[name];
 
 /*
+ * Nor does it read this machine's git configuration, the owner's (~/.gitconfig) or the system's: a global Git LFS there ran
+ * its filter, and wrote its hooks, in a test's repositories (30 November 2026). A test that means one gives it in the
+ * environment of the command it spawns, with a HOME of its own.
+ */
+Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" });
+
+/*
  * node:child_process passes process.env as it stands, so that is enough there. Bun's own spawn passes the environment
  * the process started with unless it is given one (Bun 1.4: a name deleted from process.env still reaches it), so a
  * command spawned without an env is given the environment as it stood when the test run began, without these. (Its
