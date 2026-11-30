@@ -181,9 +181,19 @@ struct JoinView: View {
         .accessibilityIdentifier("join.lookup")
     }
 
-    /// The node's sign-ins, the first in the ink (the screen's one primary path), the rest quiet beneath it.
+    /// The node's sign-ins, under the node they sign in to (its host in full, wrapped, never cut), the first in the ink
+    /// (the screen's one primary path), the rest quiet beneath it.
     private var signInButtons: some View {
         VStack(spacing: Space.s2) {
+            if let origin = model.offer?.origin {
+                Text("Sign in to \(Text(Connect.place(origin)).bold())")
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("signin.node")
+            }
             ForEach(Array(model.offered.enumerated()), id: \.element) { index, provider in
                 let busy = model.stage == .signingIn(provider)
                 let button = Button {

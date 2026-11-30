@@ -37,6 +37,11 @@ final class EasyConnectTests: XCTestCase {
             XCTAssertTrue(github.waitForExistence(timeout: 15), "Join offered no sign-in for a node that offers GitHub")
             XCTAssertFalse(app.buttons["ask-to-join"].exists, "Ask to join beside the sign-in: two ways in at the foot")
             XCTAssertTrue(github.isHittable, "Continue with GitHub is under the keyboard")
+            // The sign-in names the node it signs in to, its address in full.
+            let named = app.staticTexts["signin.node"]
+            XCTAssertTrue(named.exists, "The sign-in doesn't say which node it signs in to")
+            let place = "\(node.front.host() ?? ""):\(node.front.port ?? 0)"
+            XCTAssertTrue(named.label.contains("Sign in to \(place)"), "It says: \(named.label)")
             shot("01-join-signin", look)
             github.tap()
             // The system asks once whether the app may sign in there.
