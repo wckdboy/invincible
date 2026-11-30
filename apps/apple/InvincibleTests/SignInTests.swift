@@ -34,8 +34,8 @@ struct SignInTests {
     private let tx = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY"
     private let ticket = "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8"
 
-    private func started(_ node: Node, by proven: String? = nil, proof said: String? = nil) {
-        node.answers["/connect/sso/start"] = (200, #"{"tx":"\#(tx)","authorizeUrl":"https://github.example.test/login/oauth/authorize?state=x","expiresAt":1797206700000,"node":"\#(proven ?? proof.node)","proof":"\#(said ?? proof.proof)"}"#)
+    private func started(_ node: Node, by proven: String? = nil, proof said: String? = nil, at authorize: String = "https://github.example.test/login/oauth/authorize?state=x") {
+        node.answers["/connect/sso/start"] = (200, #"{"tx":"\#(tx)","authorizeUrl":"\#(authorize)","expiresAt":1797206700000,"node":"\#(proven ?? proof.node)","proof":"\#(said ?? proof.proof)"}"#)
     }
 
     /// The node's answer to an app's sign-in, from the node at `origin` (nil: one that doesn't say).
@@ -200,6 +200,25 @@ struct SignInTests {
             await #expect(throws: SignIn.Stop.self, "\(asked) \(said)") {
                 _ = try await signIn.finish(start, callback: callback(ticket: ticket, origin: said))
             }
+        }
+    }
+
+    // A sign-in's page over plain http only to this machine (a node under test); anywhere else, https.
+    @Test func aSignInsPageIsHttpsOrOnThisMachine() async throws {
+        for (authorize, taken) in [
+            ("https://github.example.test/login/oauth/authorize?state=x", true),
+            ("http://127.0.0.1:8787/login/oauth/authorize?state=x", true),
+            ("http://localhost:8787/login/oauth/authorize?state=x", true),
+            ("http://[::1]:8787/login/oauth/authorize?state=x", true),
+            ("http://github.example.test/login/oauth/authorize?state=x", false),
+            ("http://192.0.2.10:8787/login/oauth/authorize?state=x", false),
+            ("http://127.0.0.1.example.test/login/oauth/authorize?state=x", false),
+            ("javascript:alert(1)", false),
+        ] {
+            let node = Node()
+            started(node, at: authorize)
+            let start = try? await signIn(node).0.start(.github, name: "iPhone")
+            #expect((start != nil) == taken, "\(authorize)")
         }
     }
 

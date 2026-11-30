@@ -128,7 +128,7 @@ struct SignIn: Sendable {
         struct Answer: Decodable { let tx: String; let authorizeUrl: String; let node: String; let proof: String }
         guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { throw Stop.refused("Your node's answer to the sign-in wasn't one this app can read. Update it, or use an invite.") }
         guard NodeProof.isNode(answer.node), check.verify(answer.node, challenge, answer.proof) else { throw Self.unproven }
-        guard JS.isB64u(answer.tx, length: 32), let authorize = URL(string: answer.authorizeUrl), ["https", "http"].contains(authorize.scheme?.lowercased() ?? "") else {
+        guard JS.isB64u(answer.tx, length: 32), let authorize = URL(string: answer.authorizeUrl), Self.mayOpen(authorize) else {
             throw Stop.refused("Your node's answer to the sign-in wasn't one this app can read. Update it, or use an invite.")
         }
         return Started(tx: answer.tx, authorize: authorize, node: answer.node, verifier: verifier, provider: provider)
@@ -189,6 +189,16 @@ struct SignIn: Sendable {
         }
         if host.count > 1, host.hasSuffix(".") { host.removeLast() }
         return String(local[..<split.upperBound]) + host + port
+    }
+
+    /// A sign-in's page: https, or plain http only to this machine (a node under test, the dev node's stand-in GitHub).
+    static func mayOpen(_ url: URL) -> Bool {
+        let host = (url.host(percentEncoded: false) ?? "").lowercased()
+        switch url.scheme?.lowercased() {
+        case "https": return !host.isEmpty
+        case "http": return ["127.0.0.1", "localhost", "localhost.", "::1", "[::1]"].contains(host)
+        default: return false
+        }
     }
 
     static func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded(.down)) }
