@@ -19,6 +19,8 @@ let nth = 0;
 /** A server of one era that never answers `held`, at which it signs in too; what it was asked ("!": after the Stop). */
 function serving(era: "2026" | "2025", held: string) {
   const asked: string[] = [];
+  /** What it was asked and hasn't answered, that is still open. */
+  const open = new Set<Request>();
   const stopped = { yet: false };
   const server = Bun.serve({
     port: 0,
@@ -37,7 +39,11 @@ function serving(era: "2026" | "2025", held: string) {
       }
       const body = (await req.json()) as { id?: number; method: string };
       told(body.method);
-      if (body.method === held) return never();
+      if (body.method === held) {
+        open.add(req);
+        req.signal.addEventListener("abort", () => open.delete(req));
+        return never();
+      }
       const J = (result: object, headers = {}) => Response.json({ jsonrpc: "2.0", id: body.id, result: { resultType: "complete", ...result } }, { headers });
       if (body.method === "server/discover") return era === "2026" ? J({ supportedVersions: ["2026-07-28"], capabilities: { tools: {}, resources: {}, extensions: { "io.modelcontextprotocol/tasks": {} } }, _meta: { "io.modelcontextprotocol/serverInfo": { name: "e", version: "1" } }, ttlMs: 0, cacheScope: "private" }) : Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "no" } });
       if (body.method === "initialize") return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {}, resources: {} }, serverInfo: { name: "e", version: "1" } } }, { headers: { "mcp-session-id": "s1" } });
@@ -54,7 +60,7 @@ function serving(era: "2026" | "2025", held: string) {
   const id = `held${nth++}`;
   const manifest = { id, label: "Held", origin, mcp: { path: "/mcp" }, tools: {}, auth: { scheme: "oauth", secret: "k", oauth: { provider: "mcp", scopes: [] } } } as unknown as ConnectorManifest;
   const vault = { unlocked: () => true, has: () => true, reveal: () => writeKeep({ client: "c", refresh: `FAKE-refresh-${id}`, token: `${origin}/token`, resource: `${origin}/mcp` }), info: () => ({ origin, provider: id }) } as unknown as Vault;
-  return { asked, stopped, manifest, vault };
+  return { asked, open, stopped, manifest, vault };
 }
 const call = { kind: "mcp", remote: "t", args: {}, class: "outward", target: "t" } as BuiltMcpCall;
 const ended = async (job: Promise<unknown>, most = 9_000) => {
@@ -78,7 +84,7 @@ const PLACES: [era: "2026" | "2025", held: string, asksItsTool: boolean][] = [
 describe("a server that never answers one thing", () => {
   for (const [era, held, asksItsTool] of PLACES)
     test(`${era}, ${held}: your Stop ends the call`, async () => {
-      const { asked, stopped, manifest, vault } = serving(era, held);
+      const { asked, open, stopped, manifest, vault } = serving(era, held);
       const stop = new AbortController();
       setTimeout(() => {
         stopped.yet = true;
@@ -87,7 +93,10 @@ describe("a server that never answers one thing", () => {
       const { how, ms } = await ended(callMcpTool({ vault, signal: stop.signal }, manifest, call));
       expect(how).toMatchObject({ ok: false, body: "Stopped by you before Held answered." });
       // (At once but for a goodbye, and a task's being called off, each given a moment and no more.)
-      expect(ms).toBeLessThan(400 + 4_800);
+      expect(ms).toBeLessThan(400 + (asksItsTool ? 4_800 : 1_500));
+      // (Nothing of it is left on its way, and one that was never begun with has no goodbye to hear.)
+      await Bun.sleep(100);
+      expect([open.size, asksItsTool || !asked.some((m) => m.endsWith("DELETE"))]).toEqual([0, true]);
       expect(asked.some((m) => m === "tools/call")).toBe(asksItsTool);
       if (held === "tasks/cancel") expect(asked).toContain("!tasks/cancel");
       // (What tells a server it was stopped still goes out after it.)
@@ -101,6 +110,8 @@ describe("a server that never answers one thing", () => {
         const { how, ms } = await ended(job(server));
         expect([how !== "still going", how instanceof Error || (how as { ok?: boolean }).ok === false]).toEqual([true, true]);
         expect(ms).toBeLessThan(5_200);
+        await Bun.sleep(100);
+        expect(server.open.size).toBe(0);
         expect(server.asked).not.toContain("tools/call");
       }
     }, 40_000);

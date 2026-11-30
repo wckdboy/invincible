@@ -58,6 +58,8 @@ describe("a structured value, cleaned", () => {
     expect(cleanValue(Array.from({ length: CLEANED_PIECES + 1 }, () => "a"), [])).toBeNull();
     expect(cleanValue(Object.fromEntries(Array.from({ length: CLEANED_PIECES + 1 }, (_, i) => [`k${i}`, 1])), [])).toBeNull();
     expect(cleanValue(Array.from({ length: CLEANED_PIECES + 1 }, () => [1]), [])).toBeNull();
+    // (What says nothing, a number, a yes, isn't a piece of it to clean.)
+    expect(cleanValue(Array.from({ length: CLEANED_PIECES * 3 }, (_, i) => (i % 2 ? i : true)), [])).not.toBeNull();
   });
 
   test("a credential under a long name is gone as one under a short one is, by how the name ends", () => {

@@ -259,8 +259,8 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
   try {
     return await withMcpIn(ctx, manifest, once, how, ctx.transport ? "legacy" : "auto", begin);
   } catch (error) {
-    // (Only where nothing was asked of it yet but what it speaks, and there is time left to begin.)
-    if (begin.begun || begin.by.aborted || !brokeOnDiscover(error)) throw error;
+    // (Only where nothing was asked of it yet but what it speaks.)
+    if (begin.begun || !brokeOnDiscover(error)) throw error;
     return await withMcpIn(ctx, manifest, once, how, "legacy", begin);
   } finally {
     clearTimeout(limit);

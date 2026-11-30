@@ -60,8 +60,8 @@ function whoseSignIn(manifest: ConnectorManifest, issuer: string, url: string): 
   return { at, said: `${manifest.label} (${server}) signs you in at ${at}${page === at ? "" : `, on a page of ${page}`}. Go on only if that is who you mean to sign in to: what you allow there is given to ${server}.` };
 }
 
-/** The server a connector's sign-in is for: its address, and whose sign-in it is (null: it doesn't sign in). */
-const addressOf = (manifest: ConnectorManifest | null): string | null => (manifest?.auth?.scheme === "oauth" ? `${manifest.auth.oauth?.provider} ${new URL(manifest.origin).origin}${manifest.mcp?.path ?? ""}` : null);
+/** The server a connector's sign-in is for: its address, and whose sign-in it is (null: it isn't installed). */
+const addressOf = (manifest: ConnectorManifest | null): string | null => (manifest ? `${manifest.auth?.oauth?.provider} ${new URL(manifest.origin).origin}${manifest.mcp?.path ?? ""}` : null);
 
 /** What went wrong at a sign-in's server: in our words where they are ours, else in its own (the SDK's error carries them), and none of what it was sent. */
 function itSaid(error: unknown, sent: (string | undefined)[], max: number): string {

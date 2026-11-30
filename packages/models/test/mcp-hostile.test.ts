@@ -158,6 +158,7 @@ describe("2. what a server asks ends with its call, is few, and never defeats St
       ["a state alone", () => ({ requestState: "s" })],
       ["a state, and no questions", () => ({ requestState: "s", inputRequests: {} })],
       ["a model to run, files to list", () => ({ requestState: "s", inputRequests: { a: { method: "sampling/createMessage", params: { messages: [], maxTokens: 1 } }, b: { method: "roots/list" } } })],
+      ["more questions at once than anyone answers", () => ({ requestState: "s", inputRequests: Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`k${i}`, page(i)])) })],
       ["a question in no form there is", () => ({ requestState: "s", inputRequests: { a: { method: "elicitation/create", params: null } } })],
       ["a question that holds too much to be shown", () => ({ requestState: "s", inputRequests: { a: { method: "elicitation/create", params: { mode: "form", message: "m", requestedSchema: { type: "object", properties: Object.fromEntries(Array.from({ length: 21_000 }, (_, i) => [`k${i}`, 1])) } } } } })],
     ];

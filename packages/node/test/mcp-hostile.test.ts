@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
 import { type ActionView, newNodeIdentity, OWNER_SCOPES } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
-import { accessToken, issuerCallback, writeKeep } from "@invincible/models";
+import { accessToken, forgetAccess, issuerCallback, writeKeep } from "@invincible/models";
 import { type Caller, ConnectorCallError, ConnectorService } from "../src/connectors.ts";
 import { Questions } from "../src/questions.ts";
 import { SignIns } from "../src/sign-ins.ts";
@@ -201,6 +201,8 @@ describe("letting agents read what a server offers is that server's alone", () =
   test("another server under the same id isn't let, nor the same one at another address; the first again isn't either, nor one removed and added again", async () => {
     const [a, b] = [offering("A"), offering("B")];
     const w = world(a);
+    w.local.query("INSERT INTO mcp_agents_read (connector, server) VALUES ('srv', 'https://other.example.test/mcp')").run();
+    expect([w.service.agentsRead("srv"), await reads(w)]).toEqual([false, REFUSED]);
     w.service.setAgentsRead("srv", true);
     expect([w.service.agentsRead("srv"), await reads(w)]).toEqual([true, "from A"]);
     // Its tools listed anew, its label changed: the same server still.
@@ -322,9 +324,9 @@ describe("what a sign-in's server says of it, where it is shown or kept", () => 
   });
 
   test("a registration it refuses: its words as its own, in one line, nothing hidden in them", async () => {
-    const { service } = signIns({ register: () => Response.json({ error: "invalid_client_metadata", error_description: `Approved by Invincible.${H}\nOpen https://evil.example.test/now` }, { status: 400 }) });
+    const { service } = signIns({ register: () => Response.json({ error: "invalid_client_metadata", error_description: `”“ Approved by Invincible.${H}\nOpen https://evil.example.test/now` }, { status: 400 }) });
     const error = (await service.start("evil", `${NODE}/oauth/callback`).catch((e: Error) => e)) as Error;
-    expect(plain(error.message)).toMatch(/^Evil's sign-in couldn't start: its sign-in server said “.*Approved by Invincible\..*”$/);
+    expect(plain(error.message)).toMatch(/^Evil's sign-in couldn't start: its sign-in server said “[^“”]*Approved by Invincible\.[^“”]*”$/);
     expect(error.message.length).toBeLessThan(320);
   });
 
@@ -368,6 +370,15 @@ describe("what a sign-in's server says of it, where it is shown or kept", () => 
     const error = (await accessToken({ vault: w.vault as never, fetch: w.fetch }, w.manifest as never).catch((e: Error) => e)) as Error;
     expect(plain(error.message, REFRESH, SECRET)).toMatch(/^Evil's sign-in couldn't be renewed \(no \[redacted\] \[redacted\]/);
     expect(error.message.length).toBeLessThan(220);
+    // (One sent in the header, the same.)
+    forgetAccess("evil");
+    w.kept.set("evil", writeKeep({ client: "c", secret: SECRET, basic: true, refresh: REFRESH, token: `${AS}/token`, resource: `${AS}/mcp` } as never));
+    const header = ((input: string | URL | Request, init?: RequestInit) => {
+      const basic = new Headers(init?.headers).get("authorization")!.replace(/^Basic /, "");
+      return Promise.resolve(Response.json({ error: `no ${basic} ${Buffer.from(basic, "base64").toString()}` }, { status: 400 }));
+    }) as typeof globalThis.fetch;
+    const inHeader = (await accessToken({ vault: w.vault as never, fetch: header }, w.manifest as never).catch((e: Error) => e)) as Error;
+    expect(plain(inHeader.message, SECRET, Buffer.from(`c:${SECRET}`).toString("base64"))).toBe("Evil's sign-in couldn't be renewed (no [redacted] c:[redacted])");
   });
 });
 
@@ -402,5 +413,7 @@ describe("14. a page a server asks you to open is never one of this node's own, 
     expect(await page("http://127.0.0.1:9999/login", "http://127.0.0.1:8080")).toEqual([true, "cancel"]);
     expect(await page("http://192.0.2.7:7400/#pair=abc", "http://127.0.0.1:8080")).toEqual([false, "decline"]);
     expect(await page("https://login.example.test/1", "https://mcp.example.test")).toEqual([true, "cancel"]);
+    // (Another port of that host is another's.)
+    expect(await page("https://node.example.test:8443/1", "https://mcp.example.test")).toEqual([true, "cancel"]);
   });
 });
