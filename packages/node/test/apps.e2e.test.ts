@@ -43,6 +43,8 @@ const REDIRECT = "http://127.0.0.1:47011/callback";
 let daemon: Daemon;
 let upstream: ReturnType<typeof Bun.serve>;
 const hits: { method: string; path: string }[] = [];
+/** The tools each model call was offered. */
+const modelAsked: string[][] = [];
 
 async function as<T = any>(name: RouteName, input?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
   const route = routes[name];
@@ -130,9 +132,14 @@ beforeAll(async () => {
   upstream = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch(req) {
+    async fetch(req) {
       const url = new URL(req.url);
       hits.push({ method: req.method, path: url.pathname });
+      // (A model, for an agent's turn: what it was offered is kept, and it has nothing to say.)
+      if (url.pathname === "/v1/chat/completions") {
+        modelAsked.push(((await req.json()) as { tools?: { function: { name: string } }[] }).tools?.map((t) => t.function.name).sort() ?? []);
+        return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "Noted." } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+      }
       return req.method === "POST" ? Response.json({ created: true }, { status: 201 }) : Response.json({ login: "primary" });
     },
   });
@@ -512,6 +519,39 @@ describe("what an app may reach and write", () => {
       for (const query of ["its words", "part.scad"]) expect(text(await client.callTool({ name: "archive_search", arguments: { query } }))).not.toContain(entry!.id);
       expect([kind, (await client.callTool({ name: "archive_read", arguments: { id: entry!.id } })).isError]).toEqual([kind, true]);
     }
+    await client.close();
+  });
+});
+
+describe("an agent in a conversation an app's words began", () => {
+  test("reaches what that app does and no more: its tools, none of them once its grant has ended", async () => {
+    const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "chat", "connect"], agents: ["ada"], dailyUsd: 5 });
+    expect((await as("approveApp", { id: grant.id, approve: true })).status).toBe(200);
+    expect((await as("setProvider", { id: "fake", kind: "openai", baseUrl: `http://127.0.0.1:${upstream.port}/v1` })).status).toBe(200);
+    for (const role of ["engineer", "planner", "reviewer"]) expect((await as("setRoster", { role, models: ["fake/m"] })).status).toBe(200);
+    expect((await client.callTool({ name: "team_ask", arguments: { agent: "ada", title: "Chained", goal: "Its words.", budgetUsd: 0.1 } })).isError).toBeFalsy();
+    const room = (await as<{ room: { id: string } }>("directAgent", { id: "ada" })).body.room.id;
+    /** What an agent's turn is offered: one in a conversation of yours, then one in the conversation the app's ask began. */
+    const turns = async () => {
+      modelAsked.length = 0;
+      const db = new Database(join(home.dir, "team.db"));
+      const chain = db.query<{ chain_id: string }, []>("SELECT chain_id FROM team_jobs WHERE json_extract(data, '$.title') = 'Chained' ORDER BY seq DESC LIMIT 1").get()!.chain_id;
+      db.query("INSERT INTO team_jobs(id,kind,room,agent,chain_id,status,data,created_at,updated_at) VALUES(?,'delivery',?,'ada',?,'queued','{\"trigger\":\"message-none\"}',?,?)").run(`delivery-${crypto.randomUUID().slice(0, 12)}`, room, chain, Date.now(), Date.now());
+      db.close();
+      expect((await as("postTeamMessage", { room, text: "@ada: yours." })).status).toBe(200);
+      for (let i = 0; i < 200 && modelAsked.length < 2; i++) await Bun.sleep(25);
+      expect(modelAsked.length).toBe(2);
+      return [...modelAsked].sort((a, b) => b.length - a.length);
+    };
+    const [yours, its] = await turns();
+    for (const t of ["remember", "connector_request", "connector_call", "recall", "skills"]) expect(yours).toContain(t);
+    for (const t of ["remember", "connector_request"]) expect(its).not.toContain(t);
+    for (const t of ["connector_call", "recall"]) expect(its).toContain(t);
+    expect((await as("revokeApp", { id: grant.id })).status).toBe(200);
+    const [stillYours, none] = await turns();
+    expect(stillYours).toEqual(yours!);
+    for (const t of ["connector_call", "recall", "remember", "ledger"]) expect(none).not.toContain(t);
+    expect((await as("setRoster", { role: "engineer", models: [] })).status).toBe(200);
     await client.close();
   });
 });

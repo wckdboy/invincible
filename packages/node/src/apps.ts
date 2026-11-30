@@ -306,6 +306,12 @@ export class Apps {
     return { device: `arm:${grant.principal}`, kind: "arm", label: grant.principal, scopes: grant.scopes as Scope[] };
   }
 
+  /** What an agent may reach where it works for an app (a conversation the app's words began): the app's own principal and tools, or null once its grant has ended. */
+  reach(id: string): (Asker & { label: string; tools: PrimaryTool[] }) | null {
+    const grant = this.opts.auth.grant(id);
+    return grant && this.opts.auth.alive(grant) ? { ...this.principal(grant), tools: this.tools(grant) } : null;
+  }
+
   /** The tools an app is offered: the primary's own cut to its scopes and what it reads, `decide` held back, and its own. */
   tools(grant: Grant): PrimaryTool[] {
     const terms = termsOf(grant);

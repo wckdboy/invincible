@@ -21,11 +21,12 @@ export const keyScope = (grant: TeamKeyGrant): string => `key:${grant.secret}:${
 /**
  * What an agent's VM lease carries besides its models: its repository's read scope and the keys of yours it may use. A
  * task another node handed over gets neither (the owner's decision, 27 November 2026): its lease is for the models its
- * budget counts alone, unless a grant names more one day.
+ * budget counts alone, unless a grant names more one day. A task a connected app asked for gets its repository, to work
+ * in, and none of your keys, whatever its agent may otherwise use: it is no way to what they open.
  */
-export function leasedScopes(member: { repository?: string | null; keys?: readonly TeamKeyGrant[] | null }, handed: boolean): { repository?: string; keys: string[] } {
+export function leasedScopes(member: { repository?: string | null; keys?: readonly TeamKeyGrant[] | null }, handed: boolean, app = false): { repository?: string; keys: string[] } {
   if (handed) return { keys: [] };
-  return { ...(member.repository ? { repository: member.repository } : {}), keys: (member.keys ?? []).map(keyScope) };
+  return { ...(member.repository ? { repository: member.repository } : {}), keys: app ? [] : (member.keys ?? []).map(keyScope) };
 }
 
 const PATH = /^\/key\/([A-Za-z0-9._-]{1,64})(\/[^?#]*)?$/;

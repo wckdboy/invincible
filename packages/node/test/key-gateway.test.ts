@@ -137,6 +137,9 @@ test("a lease carries its agent's repository and keys for its own work, and neit
   expect(leasedScopes(member, false)).toEqual({ repository: "https://github.com/example/app", keys: ["key:stripe:authorization:read"] });
   expect(leasedScopes(member, true)).toEqual({ keys: [] });
   expect(leasedScopes({}, false)).toEqual({ keys: [] });
+  // For a task a connected app asked for: its repository, to work in, and none of your keys (the review of 30 November 2026).
+  expect(leasedScopes(member, false, true)).toEqual({ repository: "https://github.com/example/app", keys: [] });
+  expect(leasedScopes(member, true, true)).toEqual({ keys: [] });
 });
 
 describe("a script's call that changes something, over a connection kept from one before it", () => {

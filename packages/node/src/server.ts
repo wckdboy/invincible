@@ -2935,7 +2935,7 @@ export function createApp(ctx: AppContext) {
   }
   /** The providers with a key now: what an agent's task lease covers when the task starts, and a VM made (again) with. */
   const keyedProviders = (): string[] => providerViews(ctx.store, ctx.vault).filter((v) => v.hasKey).map((v) => v.id).slice(0, 16);
-  async function prepareTeam(member: Agent, signal: AbortSignal, models?: readonly string[], opts?: { handed?: boolean }) {
+  async function prepareTeam(member: Agent, signal: AbortSignal, models?: readonly string[], opts?: { handed?: boolean; app?: boolean }) {
     const workspace = await provisionTeam(member.id, {}, signal);
     // Its lease covers the providers with a key now: one you added since the VM was made reaches it, unmade. Work in
     // sensitive mode (heldModels) is leased its models alone: their providers, and on them no other model. So is
@@ -2946,7 +2946,7 @@ export function createApp(ctx: AppContext) {
     if (signal.aborted) throw new HttpError(409, "agent stopped");
     // The keys of yours it may use but never see (PLAN #17): its lease is good for them, at their own addresses alone. Not
     // another node's task's: its lease carries neither those nor its agent's repository (leasedScopes).
-    const { repository, keys } = leasedScopes(member, opts?.handed === true);
+    const { repository, keys } = leasedScopes(member, opts?.handed === true, opts?.app === true);
     const lease = { on: workspace.node, id: workspace.id, run: armRun(agentLabel(member.id)), ...(repository ? { repository } : {}), providers, ...(models?.length ? { models: [...models] } : {}), ...(keys.length ? { keys } : {}) };
     // A controller crash can leave the old harness running. That exact process is stopped before its lease is replaced
     // or any new writer is let into this VM: in the same command as the new lease (team-lease.ts).
@@ -3523,12 +3523,16 @@ export function createApp(ctx: AppContext) {
       rules: rulesInForce,
       tripped: (member, given, trip) => ledgerTrip(armRun(agentLabel(member.id)), trip, trip.command, trip.gate === true, `task ${given.id}`),
       told: (member, given, t) => tellYou(t.rule, `${armRun(agentLabel(member.id))}.${given.id}`, t.command, t.exitCode, `${member.name}'s task ${given.id}`),
-      tools: (member, signal) => {
-        const p = agentPrincipal(member.id);
+      tools: (member, signal, app) => {
+        // In a conversation a connected app's words began, an agent reaches what that app does and no more: as the app's
+        // own principal, so every rule of an app's holds (no private connector, every call that isn't a read waits).
+        const reach = app ? (apps?.reach(app.id) ?? null) : null;
+        const p = app ? (reach as Principal | null) : agentPrincipal(member.id);
+        if (!p) return chatTools([], inProcess(agentPrincipal(member.id), signal), explain);
         const allowed = new Set(["recall", "remember", "skills", "skill_read", "connectors", "connector_tool", "connector_call", "connector_request", "archive_search", "archive_read", "fleet", "compute", "ledger", "notices"]);
         // An agent in sensitive mode saves nothing to the memory every agent shares: their models would read it.
         if (heldModels(teamMember(member.id))) allowed.delete("remember");
-        return chatTools(toolsFor(p.scopes).filter((t) => allowed.has(t.name)), inProcess(p, signal), explain);
+        return chatTools((reach ? reach.tools : toolsFor(p.scopes)).filter((t) => allowed.has(t.name)), inProcess(p, signal), explain);
       },
     });
     // A worker the primary makes for itself goes in the ledger: its handle and role, never its job's words.
