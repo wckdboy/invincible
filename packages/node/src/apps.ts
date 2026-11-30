@@ -189,7 +189,7 @@ export class Apps {
     return {
       id: pending.id,
       client: clientView(pending.client, pending.redirect),
-      resource: { path: resource.path, label: resourceLabel(resource) },
+      resource: { path: resource.path, label: resourceLabel(resource), ...(resource.answered ? { answered: true } : {}) },
       offered: APP_SCOPES.filter((s) => resource.scopes.includes(s)),
       waits: APP_SCOPES.filter((s) => resource.waiting.includes(s)),
       asked: pending.asked.filter((s): s is AppScope => (APP_SCOPES as readonly string[]).includes(s)),

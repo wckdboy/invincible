@@ -61,6 +61,8 @@ export interface ProtectedResource {
   /** Its name in its protected resource metadata (RFC 9728 resource_name). Default: Invincible. */
   name?: string;
   label?: string;
+  /** What an agent says at the end of a task asked for there goes back to the app (TeamTaskApp.answered): the consent page says so. */
+  answered?: boolean;
   /** Whether it is served now (absent: while this server is): not, it isn't in the metadata, and none may be authorized or
    * allowed for it. (What was granted for it stands; what serves it answers no one meanwhile.) */
   on?: () => boolean;

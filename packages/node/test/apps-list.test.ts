@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { APP_RESOURCE, Apps, appTaskUnrun } from "../src/apps.ts";
+import { A2A_RESOURCE } from "../src/a2a/serve.ts";
 import { AuthServer, type Grant } from "../src/auth-server.ts";
 import { APP_SCOPES } from "@invincible/core";
 import { APP_HELD_BACK, APP_OFFERED } from "../src/apps.ts";
@@ -20,7 +21,7 @@ function world() {
   const db = new Database(":memory:");
   let apps: Apps | null = null;
   const auth = new AuthServer({ db, origin: () => ORIGIN, on: () => true, resources: [APP_RESOURCE], consentPath: (id) => `/#/apps/allow/${id}`, onEvent: (e) => apps?.event(e) });
-  auth.register({ path: "/a2a", scopes: ["chat"], waiting: [] });
+  auth.register(A2A_RESOURCE);
   apps = new Apps({ db, auth, origin: () => ORIGIN, agents: () => [{ id: "ada", name: "Ada" }], ownTools: [], indexed: () => false, ledger: () => {}, notice: () => {}, clearNotice: () => {} });
   apps.setOn({ kind: "admin", device: "n_admin", scopes: ["fleet:admin", "mind:read", "chat", "mind:write", "connect", "sandbox"] }, true);
   return { auth, apps };
@@ -40,7 +41,8 @@ test("every app is listed, an A2A grant beside an MCP one, each saying which res
   await apps.consent({ ...admin, scopes: [...admin.scopes] }, { request: await ask(auth, "/mcp", "mind:read chat"), allow: true, scopes: ["mind:read", "chat"] }, ORIGIN);
   const a2aRequest = await ask(auth, "/a2a", "chat sandbox");
   // The consent page is told what the A2A endpoint offers, and that nothing of it waits.
-  expect(apps.request({ ...admin, scopes: [...admin.scopes] }, a2aRequest)).toMatchObject({ resource: { path: "/a2a", label: "A2A" }, offered: ["chat"], waits: [], asked: ["chat"], unknown: ["sandbox"] });
+  expect(apps.request({ ...admin, scopes: [...admin.scopes] }, a2aRequest)).toMatchObject({ resource: { path: "/a2a", label: "A2A", answered: true }, offered: ["chat"], waits: [], asked: ["chat"], unknown: ["sandbox"] });
+  expect(apps.request({ ...admin, scopes: [...admin.scopes] }, await ask(auth, "/mcp", "chat")).resource).toEqual({ path: "/mcp", label: "MCP" });
   const a2a = await apps.consent({ ...admin, scopes: [...admin.scopes] }, { request: a2aRequest, allow: true, scopes: ["chat"], agents: ["ada"], dailyUsd: 3 }, ORIGIN);
   expect(a2a.grant).toMatchObject({ resource: { path: "/a2a", label: "A2A" }, scopes: ["chat"], waiting: [], agents: ["ada"], dailyUsd: 3 });
   const listed = (await apps.list({ ...admin, scopes: [...admin.scopes] })).grants.map((g) => [g.resource.label, g.client.name]);

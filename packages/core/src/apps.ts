@@ -77,6 +77,8 @@ export interface AppClientView {
 export interface AppResourceView {
   path: string;
   label: string;
+  /** What an agent says at the end of a task an app asked for there goes back to it (A2A's). */
+  answered?: true;
 }
 
 /** An authorization waiting for your consent, as the consent page reads it. */

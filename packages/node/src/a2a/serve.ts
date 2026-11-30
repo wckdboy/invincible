@@ -55,7 +55,7 @@ import { A2ANetError, mayCall, open, readCapped, type Resolve, systemResolve } f
  */
 
 /** What A2A registers with the node's authorization server: its path, the scopes it may grant, and which wait for you. */
-export const A2A_RESOURCE = { path: "/a2a", scopes: ["chat"], waiting: [], label: "A2A" } as const;
+export const A2A_RESOURCE = { path: "/a2a", scopes: ["chat"], waiting: [], label: "A2A", answered: true } as const;
 /** The scope a grant needs to ask for work here. */
 const ASK_SCOPE = "chat";
 

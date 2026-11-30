@@ -87,6 +87,13 @@ export function preselected(asked: Pick<AppRequestView, "asked" | "offered" | "w
   return { chosen: plain.filter((s) => asked.offered.includes(s) && !asked.waits.includes(s) && asked.holds.includes(s)), waits: plain.filter((s) => asked.waits.includes(s)) };
 }
 
+/** Whether what it reads is yours to choose: where what it asks to reach may read at all (an A2A endpoint's can't). */
+export const mayRead = (asked: Pick<AppRequestView, "offered">): boolean => asked.offered.includes("mind:read");
+
+/** Beside the agents you name: that what they say goes back to it, where it does; or null. */
+export const answersWords = (resource: AppRequestView["resource"], app: string): string | null =>
+  resource.answered ? `What an agent says at the end of a task ${appName(app)} asked for, and you approved, goes back to it. Name none that works on what you keep private.` : null;
+
 /** When a grant ends, beside its days: with the device that allowed it. */
 export const endsWords = (device: string | null): string => `Ends if ${device ?? "the device that allowed it"} is removed.`;
 
@@ -218,6 +225,7 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
   hold();
   window.addEventListener("focus", hold);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && hold());
+  const answers = answersWords(asked.resource, name);
   const deny = button("Deny", {
     onClick: async () => {
       try {
@@ -241,9 +249,9 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
     ]),
     callout(where.warn ? "warn" : "quiet", where.warn ?? "Allow it only if you started this yourself just now."),
     asked.unknown.length ? note(`It also asked for ${asked.unknown.join(", ")}, which no app can have.`) : null,
-    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "What it may do now"), ...everyday, chosen.size || asked.holds.includes("mind:read") ? field("What it reads", readsChoice.el, { hint: "The ledger alone: the ledger and what needs you, nothing of your memory, archive, skills or kept work." }) : null),
+    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "What it may do now"), ...everyday, mayRead(asked) && (chosen.size || asked.holds.includes("mind:read")) ? field("What it reads", readsChoice.el, { hint: "The ledger alone: the ledger and what needs you, nothing of your memory, archive, skills or kept work." }) : null),
     wider.length ? h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "What waits for your approval"), note("Asked for here, each waits for your approval from a device that holds it: it isn't given by this page."), ...wider) : null,
-    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Which agents it may ask for work"), agentsBox),
+    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Which agents it may ask for work"), agentsBox, answers ? note(answers) : null),
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Its money"), spendChoice, spendNote),
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "For how long"), daysChoice, h("p", { class: "small muted" }, endsWords(asked.device))),
     note(`${APP_NOT_PRIVATE} ${APP_NOT_PACKAGES}`, " Every call it makes to a connected service that does more than read, and every task it asks for, waits for you."),

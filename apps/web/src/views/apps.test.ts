@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { AppRequestView } from "@invincible/core";
-import { consentOf, endsWords, Held, keepConsent, keptConsent, leave, preselected, returnsWords, scopeWords, takeConsent } from "./apps.ts";
+import { answersWords, consentOf, endsWords, Held, keepConsent, keptConsent, leave, mayRead, preselected, returnsWords, scopeWords, takeConsent } from "./apps.ts";
 
 /*
  * The consent page's helpers (views/apps.ts): the address the node sends your browser to, the request kept while you sign
@@ -64,6 +64,12 @@ describe("its words", () => {
     expect(preselected({ asked: ["mind:read", "chat", "mind:write", "connect"], offered: ["mind:read", "chat", "mind:write", "connect", "sandbox"], waits: ["mind:write", "connect", "sandbox"], holds: ["mind:read", "chat", "connect"] })).toEqual({ chosen: ["chat"], waits: ["connect"] });
     expect(preselected({ asked: ["mind:read"], offered: ["mind:read"], waits: [], holds: ["mind:read"] })).toEqual({ chosen: [], waits: [] });
     expect(preselected({ asked: ["chat"], offered: ["mind:read", "chat"], waits: [], holds: ["mind:read"] })).toEqual({ chosen: [], waits: [] });
+  });
+  test("what it reads is asked only where it may read, and an app that is answered is said to be where you name its agents", () => {
+    const mcp = { offered: ["mind:read", "chat"] as ("mind:read" | "chat")[], resource: { path: "/mcp", label: "MCP" } };
+    const a2a = { offered: ["chat"] as "chat"[], resource: { path: "/a2a", label: "A2A", answered: true as const } };
+    expect([mayRead(mcp), mayRead(a2a)]).toEqual([true, false]);
+    expect([answersWords(mcp.resource, "Planner"), answersWords(a2a.resource, 'Plan"ner')]).toEqual([null, "What an agent says at the end of a task “Plan'ner” asked for, and you approved, goes back to it. Name none that works on what you keep private."]);
   });
   test("when a grant ends is said with the device it ends with", () => {
     expect(endsWords("Ada's phone")).toBe("Ends if Ada's phone is removed.");
