@@ -171,6 +171,8 @@ export interface CallOptions {
   links?: Links;
   /** Whether an address takes a connection (`connects`, unless a test says). */
   connects?: (address: string, port: number, signal: AbortSignal) => Promise<boolean>;
+  /** Whether it is still to be made, asked once its host was looked up, with nothing waited on from there to its going. */
+  still?: () => boolean;
   timeoutMs: number;
   cap: number;
   signal?: AbortSignal;
@@ -234,6 +236,7 @@ export async function open(url: string, init: RequestInit, opts: Omit<CallOption
       }
       signal.throwIfAborted();
     }
+    if (opts.still && !opts.still()) throw new A2ANetError(`${target.host} isn't called any more`);
     // (Taken plain, as every server's answer that isn't yours is: Bun, 1.4.2 and 1.4.4, opens a coded one as it comes,
     // before anything here could count it, unless it is told not to.)
     response = await plainly(opts.fetch, () => new A2ANetError(`${target.host} answered in a coding that wasn't asked for: not read`))(made[nth]!.url, made[nth]!.init);

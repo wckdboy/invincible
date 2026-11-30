@@ -138,7 +138,7 @@ function world(opts: Options = {}) {
     rpc(token, "SendMessage", { message: { messageId: more.id ?? crypto.randomUUID(), role: "ROLE_USER", parts: [{ text: words }], ...(more.skill ? { metadata: { skill: more.skill } } : {}) }, ...(more.metadata ? { metadata: more.metadata } : {}), ...(more.configuration ? { configuration: more.configuration } : {}) });
   const send = async (token: string, words: string, more: Parameters<typeof say>[2] = {}) => ((await (await say(token, words, more)).json()) as any).result.task;
   const call = async (token: string, method: string, params: unknown) => (await (await rpc(token, method, params)).json()) as any;
-  return { fail: (at: string, error: Error) => void failing.set(at, error), unhandled: () => unhandled, grants, rows: (table: string) => new Database(opts.path!, { readonly: true }).query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n, server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
+  return { fail: (at: string, error: Error) => void failing.set(at, error), unhandled: () => unhandled, grants, failures: () => new Database(opts.path!, { readonly: true }).query<{ failures: number }, []>("SELECT failures FROM served_push").all().map((r) => r.failures), rows: (table: string) => new Database(opts.path!, { readonly: true }).query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n, server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
 }
 const done: Partial<TeamTask> = { status: "done", verified: true, progress: "", output: "Fixed the import of ISO dates; four tests cover it.\n\nReview: PASS", record: { startedAt: 0, endedAt: 42_000, ended: "done", commands: 3, revisions: 0, spent: [], proof: { before: [1], after: [0], review: "pass", sameModel: false } } };
 
@@ -856,6 +856,28 @@ describe("push notifications", () => {
       else w.setApps(false);
       await w.server.push();
       expect([end, sent]).toEqual([end, []]);
+    }
+  });
+
+  test("none goes where the grant ended, it isn't served any more, or its address was put in another's place or taken back, while its host was looked up as it went (L5)", async () => {
+    for (const end of ["revoked", "off", "apps off", "replaced", "deleted", "nothing"] as const) {
+      const { sent, stub } = sending();
+      let looked = 0;
+      let task = "";
+      const w = world({ path: at(), fetch: stub, resolve: async (host) => {
+        if (host !== "push.example.test" || ++looked !== 2) return ["203.0.113.10"];
+        if (end === "revoked") w.revoked.add("g1");
+        else if (end === "off") w.server.setOn(false);
+        else if (end === "apps off") w.setApps(false);
+        else if (end === "replaced") await w.call("good", "CreateTaskPushNotificationConfig", { taskId: task, id: "one", url: "https://other.example.test/hook" });
+        else if (end === "deleted") await w.call("good", "DeleteTaskPushNotificationConfig", { taskId: task, id: "one" });
+        return ["203.0.113.10"];
+      } });
+      task = (await w.send("good", "Fix it", { configuration: { taskPushNotificationConfig: { id: "one", url: "https://push.example.test/hook", authentication: { scheme: "Bearer", credentials: "fake-push-credential" } } } })).id;
+      await w.server.push();
+      expect([end, looked, sent.map((s) => new URL(s.url).pathname)]).toEqual([end, 2, end === "nothing" ? ["/hook"] : []]);
+      // (It isn't a failure of the address's: nothing of it is let go of for it.)
+      if (end === "off" || end === "apps off") expect([end, w.failures()]).toEqual([end, [0]]);
     }
   });
 

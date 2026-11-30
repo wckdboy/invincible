@@ -897,8 +897,14 @@ export class A2AServer {
     }
   }
 
+  /** Whether a push address is still to be told: its grant stands, it is served, and it is the one that was read. */
+  private wanted(p: PushRow): boolean {
+    return this.shut() === null && this.stands(p.grant) && this.pushRow(p.task, p.id)?.ver === p.ver;
+  }
+
   private async tell(p: PushRow, row: ServedRow, task: A2ATask): Promise<void> {
     const ok = await this.deliver(p, { statusUpdate: { taskId: task.id, contextId: row.context, status: task.status, ...(task.metadata ? { metadata: task.metadata } : {}) } });
+    if (!ok && !this.wanted(p)) return;
     const failures = ok ? 0 : p.failures + 1;
     if ((ok && A2A_TERMINAL.has(task.status.state)) || failures >= SERVE_LIMITS.pushFailures) this.db.query("DELETE FROM served_push WHERE task = ? AND id = ? AND ver = ?").run(p.task, p.id, p.ver);
     else this.db.query("UPDATE served_push SET last = ?, failures = ?, next = ? WHERE task = ? AND id = ? AND ver = ?").run(ok ? task.status.state : p.last, failures, ok ? 0 : this.now() + 30_000 * 2 ** failures, p.task, p.id, p.ver);
@@ -910,7 +916,7 @@ export class A2AServer {
       const response = await open(
         p.url,
         { method: "POST", headers: { "content-type": A2A_JSON_TYPE, ...(p.scheme ? { authorization: `${p.scheme} ${p.credentials ?? ""}`.trim() } : {}), ...(p.token ? { "x-a2a-notification-token": p.token } : {}) }, body: JSON.stringify(event) },
-        { fetch: this.fetch, resolve: this.resolve, yours: false, timeoutMs: 10_000 },
+        { fetch: this.fetch, resolve: this.resolve, yours: false, timeoutMs: 10_000, still: () => this.wanted(p) },
       );
       await response.body?.cancel().catch(() => {});
       this.deps.ledger?.({ class: "outward", resource: "app", target: `app.${p.grant} ${host}`, verdict: "allow", reason: "a connected app told of its task, where it asked", detail: `${p.task} · ${response.status}` });
