@@ -177,7 +177,6 @@ export class TarWalk {
     if (type === "g") {
       // (Nothing of its own.)
     } else if (type === "5") {
-      this.links.delete(own); // (It takes a link's place.)
       this.folders.add(own);
     } else {
       // (A link in a folder's place has what is in that folder go, and what comes after it be placed through it.)
