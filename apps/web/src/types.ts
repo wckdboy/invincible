@@ -70,6 +70,8 @@ export interface ExecResult {
   stderr: string;
   durationMs: number;
   truncated: boolean;
+  /** Of one sent again: how many bytes it printed, which is kept nowhere. */
+  withheld?: number;
 }
 
 export interface PlacementResult {

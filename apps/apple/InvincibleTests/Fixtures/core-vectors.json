@@ -48242,6 +48242,18 @@
         }
       },
       {
+        "path": "/api/sandboxes/exec",
+        "body": {
+          "id": "0123456789",
+          "cmd": [
+            "ls",
+            "-la"
+          ],
+          "timeoutSec": 60,
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
         "path": "/api/loops/run",
         "body": {
           "name": "nightly",

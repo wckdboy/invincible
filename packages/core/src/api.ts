@@ -1023,6 +1023,7 @@ export const routes = {
       on: NodeRef.optional(),
       /** Set by a full node relaying an arm's request: the arm may only use its own sandboxes. */
       run: z.string().max(64).optional(),
+      key: OnceKey,
     }),
   },
   /**
@@ -1881,6 +1882,8 @@ export interface ExecResult {
   stderr: string;
   durationMs: number;
   truncated: boolean;
+  /** How much it printed, in bytes, where this answers one sent again (`repeated`): what a command prints is kept nowhere. */
+  withheld?: number;
 }
 
 /** A terminal open on a node: in which sandbox, its size, since when, and how it ended (null while its shell runs). */

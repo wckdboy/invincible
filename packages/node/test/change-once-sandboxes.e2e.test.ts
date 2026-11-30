@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bodyFingerprint, ceilingThreads, KERNEL, newChangeKey, REFERENCE_SINGLE, type RouteName, routes, type SandboxView } from "@invincible/core";
+import { bodyFingerprint, ceilingThreads, type ExecResult, KERNEL, newChangeKey, REFERENCE_SINGLE, type RouteName, routes, type SandboxView } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -104,5 +104,35 @@ describe("what is asked of a sandbox, sent again with its key", () => {
     await ok("destroySandbox", { id: again.sandbox.id });
     expect((await ok<{ sandbox: SandboxView }>("createSandbox", make)).sandbox).toMatchObject({ id: again.sandbox.id, status: "gone" });
     expect([runs, docker.running()]).toEqual([1, 0]);
+  });
+
+  test("a command runs once: joined while it runs, and its repeat says how it ended and how much it printed, which is kept nowhere", async () => {
+    const { sandbox } = await ok<{ sandbox: SandboxView }>("createSandbox", { network: "isolated" });
+    const PRINTED = "a line only its asker reads";
+    let let_go: () => void = () => {};
+    const held = new Promise<void>((resolve) => (let_go = resolve));
+    docker.onExec = async (_container, cmd) => {
+      if (!cmd.includes("publish")) return { code: 0, stdout: "" };
+      await held;
+      return { code: 3, stdout: PRINTED, stderr: "and why" };
+    };
+    const ran = () => docker.execs.filter((e) => e.cmd.includes("publish")).length;
+    const run = { id: sandbox.id, cmd: ["publish", "--once"], timeoutSec: 60, key: newChangeKey() };
+    await lost("execSandbox", run, () => ran() === 1);
+    // Sent again while it runs: the same run, all of what it printed.
+    const again = ok<ExecResult>("execSandbox", run);
+    await Bun.sleep(150);
+    expect(ran()).toBe(1);
+    let_go();
+    expect(await again).toMatchObject({ exitCode: 3, stdout: PRINTED, stderr: "and why" });
+    // And once it ended: how it ended, and how much it printed. What it printed is kept nowhere.
+    expect(await ok<ExecResult>("execSandbox", run)).toEqual({ exitCode: 3, stdout: "", stderr: "", durationMs: expect.any(Number), truncated: false, withheld: PRINTED.length + "and why".length, repeated: { at: expect.any(Number) } } as never);
+    expect(ran()).toBe(1);
+    expect([kept().includes(PRINTED), kept().includes("and why"), kept().includes("publish")]).toEqual([false, false, false]);
+    // Another key is another run, on purpose; the same key for another command is refused, and nothing runs.
+    await ok("execSandbox", { ...run, key: newChangeKey() });
+    expect(ran()).toBe(2);
+    expect((await ask("execSandbox", { ...run, cmd: ["publish", "--twice"] })).status).toBe(409);
+    expect(ran()).toBe(2);
   });
 });

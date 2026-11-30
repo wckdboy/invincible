@@ -1,6 +1,7 @@
 import type { FleetView, ProviderView, SandboxView } from "@invincible/core";
 import { ApiError, isUnavailable } from "../api.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
+import { bytesLabel } from "../lib/artifacts.ts";
 import { Once } from "../lib/once.ts";
 import { diskUse, gatewayUse, IMAGES, isLab, ISOLATION, type IsolationChoice, isolationPlan, makesSandboxes } from "../lib/sandbox.ts";
 import { gb, parseCommand, plural } from "../lib/text.ts";
@@ -271,6 +272,9 @@ export function openConsole(ctx: Ctx, sandbox: SandboxView, on: string | null): 
   const run = button("Run", { size: "sm", icon: "play", type: "submit" });
   const history: string[] = [];
   let cursor = 0;
+  const running = new Once();
+  /** The command whose answer was lost, while nothing else has been run since: run again, it is that one. */
+  let lost: string | null = null;
   const line = (cls: string, text: string) => out.append(h("div", { class: cls }, text));
   line("sys", `${sandbox.name} on ${sandbox.node} · ${sandbox.network} · commands run with a 60 s timeout`);
 
@@ -283,16 +287,21 @@ export function openConsole(ctx: Ctx, sandbox: SandboxView, on: string | null): 
     cursor = history.length;
     input.value = "";
     line("cmd", `$ ${text}`);
+    if (lost !== text) running.edited();
+    lost = null;
     if (parsed.viaShell) line("sys", "(shell syntax: running through sh -c)");
     await busy(run, async () => {
       input.disabled = true;
       try {
-        const result = await ctx.api.post<ExecResult>("/api/sandboxes/exec", { id: sandbox.id, cmd: parsed.argv, timeoutSec: 60, ...(on ? { on } : {}) });
+        const result = await ctx.api.once<ExecResult>(running, "/api/sandboxes/exec", { id: sandbox.id, cmd: parsed.argv, timeoutSec: 60, ...(on ? { on } : {}) });
         if (result.stdout) line("", stripAnsi(result.stdout).replace(/\n$/, ""));
         if (result.stderr) line("err", stripAnsi(result.stderr).replace(/\n$/, ""));
-        line("sys", `exit ${result.exitCode} · ${duration(result.durationMs)}${result.truncated ? " · output truncated" : ""}`);
+        line("sys", `exit ${result.exitCode} · ${duration(result.durationMs)}${result.truncated ? " · output truncated" : ""}${result.withheld ? ` · what it printed (${bytesLabel(result.withheld)}) isn't kept` : ""}`);
       } catch (error) {
         line("err", errorMessage(error));
+        // (Its answer lost, and held: put back, so that Run again asks after it. Typed over, what runs is another. One lost
+        // past this node isn't: Run again would be another run.)
+        if (running.lostWhere(() => true)) input.value = lost = text;
       } finally {
         input.disabled = false;
         input.focus();
@@ -301,6 +310,10 @@ export function openConsole(ctx: Ctx, sandbox: SandboxView, on: string | null): 
     });
   }
 
+  input.addEventListener("input", () => {
+    running.edited();
+    lost = null;
+  });
   input.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.key === "ArrowUp" && cursor > 0) {
       event.preventDefault();

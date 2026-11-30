@@ -112,6 +112,7 @@ import {
   type SandboxView,
   type TerminalEvent,
   type Agent,
+  type ExecResult,
   type TeamEngramStatus,
   type TeamMessage,
   type TeamOutcome,
@@ -6033,6 +6034,10 @@ export function createApp(ctx: AppContext) {
       keep: ({ sandbox }: { sandbox: SandboxView }) => sandbox,
       // (As it stands, where it is this node's: gone, it says so. Another node's is told of as it was made.)
       again: async (sandbox: SandboxView) => ({ sandbox: sandbox.node === ctx.identity.id && ctx.sandbox ? ((await ctx.sandbox.get(sandbox.id)) ?? { ...sandbox, status: "gone" }) : sandbox }),
+    },
+    execSandbox: {
+      keep: (result: ExecResult) => ({ ...result, stdout: "", stderr: "", withheld: utf8(result.stdout).length + utf8(result.stderr).length }),
+      again: (result) => result,
     },
     callConnector: {
       // (Its target is a path, which may name whom it was to: its connector and its tool are what is kept of it.)
