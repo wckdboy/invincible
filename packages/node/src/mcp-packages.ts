@@ -25,7 +25,7 @@ import {
 } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { discoverMcpTools, fitMcpTools, installedConnector, latestVersion, mergeMcpTools, pinPackage, registryServer, RegistryError, searchRegistry, StdioMcpServer } from "@invincible/models";
-import { InstallRefused, type LedgerEntryInput, type McpServerHost, type McpServerProcess, mcpPackageVolume } from "@invincible/sandbox";
+import { InstallRefused, type LedgerEntryInput, type McpServerHost, type McpServerProcess } from "@invincible/sandbox";
 import type { z } from "zod";
 
 /*
@@ -285,7 +285,7 @@ export class McpPackages {
         pkg = { ...shaped.data };
       } else {
         // The same pin installed and checked here before (its server may be running from it): that install, as it was.
-        const volume = mcpPackageVolume(input.id, draft);
+        const volume = host.packageVolume(input.id, draft);
         const row = this.o.local.query<{ lock: string; packages: number; command: string }, [string]>("SELECT lock, packages, command FROM mcp_installs WHERE volume = ?").get(volume);
         if (row && (!draft.command || draft.command === row.command) && (await host.hasVolume(volume))) {
           pkg = { ...shaped.data, lock: { digest: row.lock, packages: row.packages }, command: row.command };
@@ -438,7 +438,7 @@ export class McpPackages {
       detail: `${pkg.registry}:${pkg.name} ${pkg.version} ${pkg.digest}${pkg.lock ? ` · lock ${pkg.lock.digest} (${pkg.lock.packages})` : ""} · reach: ${pkg.reach.join(", ") || "none"} · ${Object.keys(fitted).length} tools · review ${input.review}`.slice(0, 2000),
     });
     // An older version running stops now; its volume goes once nothing uses it.
-    void this.stop(input.id, "you approved another version").then(() => (pkg.registry === "oci" ? null : this.o.host?.removeVolumes(input.id, [mcpPackageVolume(input.id, pkg)]))).catch(() => {});
+    void this.stop(input.id, "you approved another version").then(() => (pkg.registry === "oci" ? null : this.o.host?.removeVolumes(input.id, [this.o.host.packageVolume(input.id, pkg)]))).catch(() => {});
     return parsed.data;
   }
 
@@ -491,7 +491,7 @@ export class McpPackages {
     const host = this.o.host!;
     const pkg = manifest.package!;
     if (pkg.registry === "oci") return host.pull(pkg);
-    const volume = mcpPackageVolume(manifest.id, pkg);
+    const volume = host.packageVolume(manifest.id, pkg);
     const row = this.o.local.query<{ lock: string; command: string }, [string]>("SELECT lock, command FROM mcp_installs WHERE volume = ?").get(volume);
     if (row && row.lock === pkg.lock?.digest && row.command === pkg.command && (await host.hasVolume(volume))) return;
     let installed: Awaited<ReturnType<McpServerHost["install"]>>;

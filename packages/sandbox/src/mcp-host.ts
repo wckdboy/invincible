@@ -179,12 +179,12 @@ export class McpServerHost {
   }
 
   /**
-   * An npm or PyPI package installed into its own volume (mcpPackageVolume), by its pin, through a way out to its registry
+   * An npm or PyPI package installed into its own volume (packageVolume), by its pin, through a way out to its registry
    * alone, with no secret; held to its digest by the install's check. `command`: the one its review named, if it did.
    */
   async install(id: string, pkg: Omit<ConnectorPackage, "reviewed" | "lock"> & { lock?: unknown; reviewed?: unknown }, command?: string): Promise<Installed> {
     if (pkg.registry === "oci") throw new Error("an image is pulled, not installed");
-    const volume = mcpPackageVolume(id, pkg);
+    const volume = this.packageVolume(id, pkg);
     const tag = newTag();
     await this.volume(id, volume, true);
     const out = await this.wayOut(id, tag, INSTALL_HOSTS[pkg.registry]);
@@ -217,6 +217,11 @@ export class McpServerHost {
     if (pulled.code !== 0) throw new Error(`${ref} couldn't be pulled: ${redact(pulled.stderr.trim()).slice(-300)}`);
   }
 
+  /** Where a package of a connector's is installed on this node, by its pin. */
+  packageVolume(id: string, pkg: Parameters<typeof mcpPackageVolume>[2]): string {
+    return mcpPackageVolume(this.o.node, id, pkg);
+  }
+
   /** Whether a volume of this node's is here. */
   async hasVolume(volume: string): Promise<boolean> {
     return (await this.docker(["volume", "inspect", "--format", "{{.Name}}", volume], 10_000)).code === 0;
@@ -233,7 +238,7 @@ export class McpServerHost {
       const url = new URL(origin);
       return { host: url.hostname, port: Number(url.port || 443) };
     });
-    await this.volume(id, mcpDataVolume(id), false);
+    await this.volume(id, mcpDataVolume(this.o.node, id), false);
     const out = allowed.length ? await this.wayOut(id, tag, allowed) : null;
     const name = mcpContainer(id, "server", tag);
     let proc: ServerProcess;
@@ -289,10 +294,10 @@ export class McpServerHost {
     const listed = await this.docker(["volume", "ls", "--quiet", "--filter", `label=${MCP_LABEL}=${id}`, "--filter", `label=${MCP_LABEL}.node=${this.o.node}`], 30_000);
     const removed: string[] = [];
     for (const volume of listed.stdout.split("\n").map((v) => v.trim()).filter(Boolean)) {
-      if (keep.includes(volume) || volume === mcpDataVolume(id)) continue;
+      if (keep.includes(volume) || volume === mcpDataVolume(this.o.node, id)) continue;
       if ((await this.docker(["volume", "rm", volume], 30_000)).code === 0) removed.push(volume);
     }
-    if (data && (await this.docker(["volume", "rm", mcpDataVolume(id)], 30_000)).code === 0) removed.push(mcpDataVolume(id));
+    if (data && (await this.docker(["volume", "rm", mcpDataVolume(this.o.node, id)], 30_000)).code === 0) removed.push(mcpDataVolume(this.o.node, id));
     return removed;
   }
 

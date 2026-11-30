@@ -53,8 +53,10 @@ export function pinTag(pkg: Pick<ConnectorPackage, "registry" | "name" | "versio
   return [...sha256Bytes(utf8(canonical(pin))).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export const mcpDataVolume = (id: string): string => `invincible-mcp-${id}-data`;
-export const mcpPackageVolume = (id: string, pkg: Parameters<typeof pinTag>[0]): string => `invincible-mcp-${id}-pkg-${pinTag(pkg)}`;
+/** A node's own part of its volumes' names: two nodes on one Docker (a scratch one beside a live one) never share a connector's. */
+const nodeTag = (node: string): string => [...sha256Bytes(utf8(node)).slice(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
+export const mcpDataVolume = (node: string, id: string): string => `invincible-mcp-${nodeTag(node)}-${id}-data`;
+export const mcpPackageVolume = (node: string, id: string, pkg: Parameters<typeof pinTag>[0]): string => `invincible-mcp-${nodeTag(node)}-${id}-pkg-${pinTag(pkg)}`;
 export const mcpContainer = (id: string, role: "server" | "way" | "install", tag: string): string => `invincible-mcp-${id}-${role}-${tag}`;
 export const newTag = (): string => [...randomBytes(5)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -190,9 +192,9 @@ export function serverArgs(o: { id: string; node: string; tag: string; pkg: Conn
     "--network",
     o.way ? `container:${o.way}` : "none",
     ...hardening(MCP_SERVER_USER, 256),
-    ...(o.pkg.registry === "oci" ? [] : ["--mount", `type=volume,src=${mcpPackageVolume(o.id, o.pkg)},dst=/pkg,readonly,volume-nocopy`]),
+    ...(o.pkg.registry === "oci" ? [] : ["--mount", `type=volume,src=${mcpPackageVolume(o.node, o.id, o.pkg)},dst=/pkg,readonly,volume-nocopy`]),
     "--mount",
-    `type=volume,src=${mcpDataVolume(o.id)},dst=/data,volume-nocopy`,
+    `type=volume,src=${mcpDataVolume(o.node, o.id)},dst=/data,volume-nocopy`,
     "--workdir",
     "/data",
     "--cpus",

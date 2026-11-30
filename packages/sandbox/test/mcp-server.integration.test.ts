@@ -107,7 +107,7 @@ describe.if(enabled)("a package's MCP server on real Docker", () => {
   test("a digest mismatch is refused, and nothing of it is kept", async () => {
     const wrong = { ...everything, digest: `sha512-${"A".repeat(86)}==` };
     await expect(host.install("everything", wrong)).rejects.toBeInstanceOf(InstallRefused);
-    expect((await docker("volume", "ls", "--quiet", "--filter", `label=${MCP_LABEL}.node=${node}`)).out).not.toContain(mcpPackageVolume("everything", wrong));
+    expect((await docker("volume", "ls", "--quiet", "--filter", `label=${MCP_LABEL}.node=${node}`)).out).not.toContain(mcpPackageVolume(node, "everything", wrong));
   }, 600_000);
 
   test("egress: a declared origin through the proxy; an undeclared one refused; none directly", async () => {
