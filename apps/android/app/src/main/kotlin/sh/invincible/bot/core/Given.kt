@@ -85,6 +85,9 @@ object Given {
         Row(id, task.assignee, name, agent?.avatar, shipped, line, end, tone, verdict)
     }
 
+    /** Whether a row offers Stop: its task in hand (queued or at work), on a device that [may] stop it. */
+    fun stops(task: TeamTask?, may: Boolean): Boolean = may && task != null && "stop" in TaskWords.actions(task)
+
     /** The card's head: how many tasks it gave, and how they stand ("Gave 3 tasks · 1 done · 2 in hand"). */
     fun head(tones: List<Tone>): String {
         val n = tones.size

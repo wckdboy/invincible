@@ -44213,6 +44213,101 @@
         ],
         "head": "Gave 2 tasks · all done"
       }
+    ],
+    "strip": [
+      {
+        "under": [
+          "r",
+          "q",
+          "x"
+        ],
+        "carded": [
+          "r",
+          "q"
+        ],
+        "strip": [
+          "x"
+        ]
+      },
+      {
+        "under": [
+          "r",
+          "q",
+          "x"
+        ],
+        "carded": [
+          "r"
+        ],
+        "strip": [
+          "q",
+          "x"
+        ]
+      },
+      {
+        "under": [
+          "r",
+          "q",
+          "x"
+        ],
+        "carded": [],
+        "strip": [
+          "r",
+          "q",
+          "x"
+        ]
+      }
+    ],
+    "stops": [
+      {
+        "id": "a",
+        "status": "done",
+        "stop": false
+      },
+      {
+        "id": "b",
+        "status": "done",
+        "stop": false
+      },
+      {
+        "id": "f",
+        "status": "failed",
+        "stop": false
+      },
+      {
+        "id": "r",
+        "status": "running",
+        "stop": true
+      },
+      {
+        "id": "q",
+        "status": "queued",
+        "stop": true
+      },
+      {
+        "id": "p",
+        "status": "proposed",
+        "stop": false
+      },
+      {
+        "id": "i",
+        "status": "interrupted",
+        "stop": false
+      },
+      {
+        "id": "o",
+        "status": "stopped",
+        "stop": false
+      },
+      {
+        "id": "sp",
+        "status": "done",
+        "stop": false
+      },
+      {
+        "id": "sb",
+        "status": "done",
+        "stop": false
+      }
     ]
   },
   "results": [

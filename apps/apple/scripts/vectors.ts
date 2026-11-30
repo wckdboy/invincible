@@ -59,6 +59,7 @@ import { proofSummary, type ProofSummaryTask } from "../../web/src/lib/proof.ts"
 import { firstSentence, plainLine, resultOf } from "../../web/src/lib/result.ts";
 import { actionReceipt, shipReceipt } from "../../web/src/lib/receipt.ts";
 import { runTimeline, spanWords } from "../../web/src/lib/run-timeline.ts";
+import { stripTasks } from "../../web/src/lib/underway.ts";
 import { GIVEN_SKEW_MS, givenHead, givenRows, givenToTurns, type GivenTeam } from "../../web/src/lib/given.ts";
 import { commandKind, costWords, factsOfRecord, gateRows, judgedWith, liveStep, proofOf, reviewOf, sameModelReview, stepGroups, steersOf, summaryWords, verdictOf, workedFor, workSummary, proofLine } from "../../web/src/lib/steps.ts";
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../../web/src/lib/steer.ts";
@@ -2207,6 +2208,10 @@ const given = {
     const rows = givenRows(ids, givenTeam);
     return { ids, rows, head: givenHead(rows) };
   }),
+  // (A task a card shows is said there alone: the strip of what is under way leaves it out, and its row offers Stop while
+  // it is in hand, to a device that may stop it.)
+  strip: [["r", "q"], ["r"], []].map((carded) => ({ under: ["r", "q", "x"], carded, strip: stripTasks([{ id: "r" }, { id: "q" }, { id: "x" }], new Set(carded)).map((task) => task.id) })),
+  stops: givenTeam.tasks.map((task) => ({ id: task.id, status: task.status, stop: taskActions(task).includes("stop") })),
 };
 
 // ---- what an agent said of its work, as its result (lib/result.ts): its first sentence a headline, its second a line of

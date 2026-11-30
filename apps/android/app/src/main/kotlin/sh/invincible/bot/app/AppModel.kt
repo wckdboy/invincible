@@ -775,6 +775,15 @@ class AppModel(context: Context) {
         return got.isSuccess
     }
 
+    /** Stops a task; why it couldn't be, null once it was. */
+    suspend fun stopTask(id: String): String? = try {
+        (client ?: return "This phone isn't paired.").post("/api/team/control", Json.obj("task" to id, "action" to "stop"))
+        refresh()
+        null
+    } catch (e: NodeError) {
+        e.message
+    }
+
     /** Everything the screens show, read at once (after an answer of yours), the asks in parallel. */
     suspend fun refresh() {
         val c = client ?: return

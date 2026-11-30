@@ -25,6 +25,25 @@ class GivenVectorsTest {
         return Json.Obj(fields)
     }
 
+    // A chat says a task once (the lead's word, 30 November 2026): its card's row says how it stands and stops it.
+    @Test fun whatIsUnderWayLeavesOutWhatACardShows() {
+        val cases = g["strip"].list
+        assertEquals(3, cases.size)
+        for (c in cases) {
+            val under = c["under"].list.map { UnderwayTask(it.string!!, "T", "ada", "Ada", "running", "", "r") }
+            assertEquals(c["strip"].list.map { it.string }, UnderwayWords.strip(under, c["carded"].list.mapNotNull { it.string }.toSet()).map { it.id })
+        }
+    }
+
+    @Test fun aRowsTaskIsStoppedFromItsCardWhileItIsInHand() {
+        val tasks = g["team"]["tasks"].list.map(TeamTask::of).associateBy { it.id }
+        val cases = g["stops"].list
+        assertEquals(tasks.size, cases.size)
+        for (c in cases) assertEquals(c["status"].string, c["stop"].bool, Given.stops(tasks.getValue(c["id"].string!!), may = true))
+        for (task in tasks.values) assertEquals("never by a device that may not", false, Given.stops(task, may = false))
+        assertEquals("a task the team doesn't hold yet", false, Given.stops(null, may = true))
+    }
+
     @Test fun skewAndPlacementsMatchVectors() {
         assertEquals(g["skewMs"].long, Given.SKEW_MS)
         val turns = g["turns"].list.map { t ->

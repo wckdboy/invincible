@@ -62,6 +62,11 @@ object UnderwayWords {
     fun look(look: UnderwayLook, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String =
         "Looking again at ${whenWords(look.at, now, zone)}: ${look.note}"
 
+    /** The tasks said at a chat's foot: those under way that no card of the tasks the chat gave shows ([carded]; the PWA's
+     * stripTasks): the card's row says how each stands, and stops it. One given before the chat's answers on screen is in no
+     * card, and stays. */
+    fun strip(tasks: List<UnderwayTask>, carded: Set<String>): List<UnderwayTask> = tasks.filterNot { it.id in carded }
+
     private val ENDED_LOOK = Regex("""^When the task you gave @(\S+), “([\s\S]*?)” \(([^()\s]+)\), ended: (.+?)\.?$""")
 
     /** Core's lookedLine: hides the node's raw ended-task note (fenced output + instructions), showing which task and how it ended. */

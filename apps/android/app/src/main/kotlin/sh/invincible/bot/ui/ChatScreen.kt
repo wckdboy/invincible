@@ -220,7 +220,7 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
             away = bubbles.isEmpty() && awayShown.isNotEmpty() && !opening,
             messages = bubbles.size,
             steers = steering.size,
-            tasks = underway.tasks.map { it.id }.filterNot { it in placedIds },
+            tasks = UnderwayWords.strip(underway.tasks, placedIds).map { it.id },
             looks = underway.looks.map { it.id },
             queued = queue.isNotEmpty(),
             notice = notice != null,
@@ -275,6 +275,7 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
                             agents = table.snapshot?.agents ?: emptyList(),
                             removed = table.snapshot?.removed ?: emptyList(),
                             openTask = openTask,
+                            stop = if (app.can("fleet:admin")) ({ id -> app.stopTask(id) }) else null,
                         )
                     }
                 }
