@@ -6,6 +6,7 @@ import {
   argStrings,
   type ArgValue,
   type BuiltRequest,
+  appOfCaller,
   buildCall,
   buildMcpCall,
   canonical,
@@ -605,7 +606,9 @@ export class ConnectorService {
     const decision = decide({ class: request.class, resource, target: request.target, ...(run ? { run } : {}) });
     if (decision.verdict === "deny") throw new ConnectorCallError(403, decision.reason);
 
-    if (decision.verdict === "ask" && caller.kind === "agent") {
+    // A connected app's call waits for you unless it only reads: what your policy lets an agent create or change, it asks.
+    const asks = decision.verdict === "ask" || (by !== undefined && appOfCaller(by) !== null && request.class !== "read");
+    if (asks && caller.kind === "agent") {
       const id = `a_${randomId(16)}`;
       const expires = this.now() + ACTION_TTL_MS;
       const digest = toolDigest(manifest, input.tool);

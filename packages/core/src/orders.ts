@@ -1,3 +1,4 @@
+import { appOfCaller } from "./apps-words.ts";
 import { z } from "zod";
 import { canonical, type Json } from "./canonical.ts";
 import { type ConnectorManifest, heldClass, isMcpTool } from "./connectors.ts";
@@ -183,6 +184,9 @@ export function orderCovers(order: OrderTerms, call: CoveredCall, at: number): b
     if (value === undefined || value === null || typeof value === "object") return false;
     if (order.class === "delete" ? String(value) !== pattern : !globMatch(pattern, String(value))) return false;
   }
+  // A connected app's call: only an order that names that very app among its callers. One for any agent isn't one for an
+  // app, and no pattern reaches one. (None could call before 30 November 2026, so no older log reads otherwise.)
+  if (appOfCaller(call.by) !== null) return order.callers?.includes(callerName(call.by)) === true;
   if (order.callers && !order.callers.some((pattern) => globMatch(pattern, callerName(call.by)))) return false;
   return true;
 }

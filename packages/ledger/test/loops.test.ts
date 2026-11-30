@@ -352,6 +352,28 @@ describe("standing orders in the log", () => {
     expect(() => storeA.emit(a, "order.applied", { order: orderId(3), action: actionId(11) })).toThrow(/doesn't cover/);
   });
 
+  test("replicas refuse an order applied to a connected app's call unless it names that app, one forged and sent on too", () => {
+    const { a, storeA, storeB } = fleet();
+    const app = `app.ag_${"A".repeat(22)}`;
+    storeA.emit(a, "connector.set", { id: "github", manifest: PR });
+    storeA.emit(a, "order.set", order(orderId(50), { callers: undefined }));
+    storeA.emit(a, "order.set", order(orderId(51), { callers: ["*"] }));
+    storeA.emit(a, "order.set", order(orderId(52), { callers: [app] }));
+    storeA.emit(a, "action.requested", { ...request(actionId(50)), by: `arm:${app}` });
+    for (const id of [50, 51]) expect(() => storeA.emit(a, "order.applied", { order: orderId(id), action: actionId(50) })).toThrow(/doesn't cover/);
+    const forged = signEvent({ v: 2, fleet: storeA.fleet!, hlc: storeA.clock.tick(), device: a.id, prev: storeA.head(a.id), kind: "order.applied", body: { order: orderId(51), action: actionId(50) } as never }, a);
+    storeA.ingest([forged]);
+    syncInto(storeA, storeB);
+    for (const store of [storeA, storeB]) {
+      expect(store.rejection(forged.id)).toBe("the order doesn't cover this action");
+      expect(store.lww(`action-decision:${actionId(50)}`)).toBeNull();
+    }
+    storeA.emit(a, "order.applied", { order: orderId(52), action: actionId(50) });
+    syncInto(storeA, storeB);
+    expect(storeA.digest()).toBe(storeB.digest());
+    expect(storeB.lww(`action-decision:${actionId(50)}`)?.value).toMatchObject({ verdict: "approved", order: orderId(52) });
+  });
+
   test("a revoked order answers nothing, and an expired one neither", () => {
     const { a, storeA } = fleet();
     storeA.emit(a, "connector.set", { id: "github", manifest: PR });

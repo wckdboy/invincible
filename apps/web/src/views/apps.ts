@@ -188,7 +188,7 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Which agents it may ask for work"), agentsBox),
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Its money"), spendChoice, spendNote),
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "For how long"), daysChoice),
-    note(APP_NOT_PRIVATE, " Outward or destructive calls it makes, and every task it asks for, wait for you."),
+    note(APP_NOT_PRIVATE, " Every call it makes to a connected service that does more than read, and every task it asks for, waits for you."),
     problem,
     formActions(deny, allow),
   );

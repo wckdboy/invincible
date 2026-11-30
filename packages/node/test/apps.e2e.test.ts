@@ -6,7 +6,7 @@ import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotoc
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, clientIdFromKey, REFERENCE_SINGLE, type RouteName, routes, type SandboxView, type Scope, signRequest } from "@invincible/core";
+import { type ActionView, type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, clientIdFromKey, REFERENCE_SINGLE, type RouteName, routes, type SandboxView, type Scope, signRequest } from "@invincible/core";
 import { enrollDevice, foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { servesApps } from "../src/apps.ts";
@@ -254,11 +254,20 @@ describe("an app connects", () => {
     expect(await names(client)).toContain("connector_call");
 
     // An outward call it starts asks you: filed for your approval, never sent by the app's word.
-    expect((await as("setConnector", { id: "forge", manifest: { id: "forge", label: "Forge", origin: `http://127.0.0.1:${upstream.port}`, tools: { me: { description: "Who am I.", method: "GET", path: "/user", class: "read" }, post: { description: "Post publicly.", method: "POST", path: "/posts", params: { text: { type: "string", required: true } }, class: "outward" } } } })).status).toBe(200);
-    const before = hits.filter((h) => h.method === "POST").length;
-    const asked = text(await client.callTool({ name: "connector_call", arguments: { connector: "forge", tool: "post", args: { text: "hello" } } }));
-    expect(asked.toLowerCase()).toContain("approval");
-    expect(hits.filter((h) => h.method === "POST").length).toBe(before);
+    expect((await as("setConnector", { id: "forge", manifest: { id: "forge", label: "Forge", origin: `http://127.0.0.1:${upstream.port}`, tools: { me: { description: "Who am I.", method: "GET", path: "/user", class: "read" }, post: { description: "Post publicly.", method: "POST", path: "/posts", params: { text: { type: "string", required: true } }, class: "outward" }, make: { description: "Make a draft.", method: "POST", path: "/drafts", params: { text: { type: "string", required: true } }, class: "create" }, change: { description: "Change a draft.", method: "PUT", path: "/drafts", params: { text: { type: "string", required: true } }, class: "modify" } } } })).status).toBe(200);
+    // So does what it would create or change, which your own agents' calls don't; and a standing order of yours for any
+    // agent isn't one for an app (the security review of 30 November 2026, M1).
+    const order = await as("setOrder", { connector: "forge", tool: "post", args: {}, label: "Any post, by any agent" });
+    expect([order.status, order.body]).toEqual([200, expect.anything()]);
+    const writes = () => hits.filter((h) => h.method !== "GET").length;
+    const before = writes();
+    for (const tool of ["post", "make", "change"]) {
+      const asked = text(await client.callTool({ name: "connector_call", arguments: { connector: "forge", tool, args: { text: "hello" } } }));
+      expect([tool, asked.toLowerCase().includes("approval")]).toEqual([tool, true]);
+    }
+    expect(writes()).toBe(before);
+    const waiting = (await as<{ actions: ActionView[] }>("actions")).body.actions.filter((a) => a.state === "waiting" && a.connector === "forge");
+    expect(waiting.map((a) => [a.tool, a.class, a.by]).sort()).toEqual([["change", "modify", `arm:app.${grant.id}`], ["make", "create", `arm:app.${grant.id}`], ["post", "outward", `arm:app.${grant.id}`]]);
     expect((await client.callTool({ name: "connector_call", arguments: { connector: "forge", tool: "me", args: {} } })).isError).toBeFalsy();
 
     // A call that fails says so in the ledger by its status: the error, which quotes what the app sent, isn't in it.

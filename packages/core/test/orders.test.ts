@@ -125,6 +125,19 @@ describe("which calls an order answers", () => {
     const { callers: _callers, ...anyone } = order;
     expect(orderCovers(anyone, { ...call, by: "arm:whoever" }, NOW)).toBe(true);
   });
+  // The connected apps' security review, 30 November 2026 (M1).
+  test("a connected app's call only where its callers name that very app: no order for everyone, and no pattern, reaches one", () => {
+    const app = `app.ag_${"A".repeat(22)}`;
+    const { callers: _callers, ...anyone } = order;
+    const by = (callers: string[] | undefined) => orderCovers({ ...anyone, ...(callers ? { callers } : {}) }, { ...call, by: `arm:${app}` }, NOW);
+    for (const callers of [undefined, ["*"], ["app.*"], ["app.ag_*"], [`${app.slice(0, -1)}?`], [`app.ag_${"B".repeat(22)}`], ["claude-code", "*"]]) expect([callers, by(callers)]).toEqual([callers, false]);
+    expect(by([app])).toBe(true);
+    expect(by(["claude-code", app])).toBe(true);
+    // Any other agent as before, one whose name only starts like an app's too (a label you gave before apps).
+    expect(orderCovers(anyone, { ...call, by: "arm:app.mine" }, NOW)).toBe(true);
+    expect(orderCovers({ ...anyone, callers: ["app.*"] }, { ...call, by: "arm:app.mine" }, NOW)).toBe(true);
+  });
+
   test("pinned to the tool as signed: change its path, origin or params and the order stops applying", () => {
     const moved = ConnectorManifest.parse({
       ...github,

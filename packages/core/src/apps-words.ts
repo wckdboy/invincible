@@ -20,7 +20,7 @@ export const APP_SCOPE_WORDS: Record<AppScopeName, string> = {
     "Read your agent's memory and its ledger, anything private already noted there included (a mail's first lines can reach the ledger). What it reads goes to the company behind {app}.",
   chat: "Draft loops for you to add, and ask the agents you name for tasks, which wait for your approval.",
   "mind:write": "Write into your agent's shared memory, which every agent of yours reads, and ask you for keys.",
-  connect: "Use your connected services (not mail, Drive, Home Assistant or books): reads run at once, anything outward asks you.",
+  connect: "Use your connected services (not mail, Drive, Home Assistant or books): what only reads runs at once; everything else it would do there, creating and changing included, waits for your approval each time, whatever you allow your own agents or a standing order allows any.",
   sandbox: "Run code on your machines, in sandboxes with no network and no models.",
 };
 
@@ -48,6 +48,9 @@ export const APP_NOT_PRIVATE = "Apps can't use your mail, Drive, Home Assistant 
 /** What the consent page and a refusal say of a spend limit of $0, and how to raise it. */
 export const APP_SPEND_NONE =
   "Its spend limit is $0 a day, so nothing it asks for that spends money runs: raise it in Settings → Permissions → Connected apps, or with `invincible apps limit <id> <dollars>`, from a device that holds fleet:admin.";
+
+/** The grant of the connected app a call's caller is (`arm:app.<grant>`, as an action records who asked), or null: no app's. */
+export const appOfCaller = (by: string): string | null => /^arm:app\.(ag_[A-Za-z0-9_-]{22})$/.exec(by)?.[1] ?? null;
 
 /** What a task's giver begins with where a connected app asked for it: `app:<grant>` (core's appGiver). */
 export const APP_GIVER = "app:";
