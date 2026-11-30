@@ -463,9 +463,9 @@ function installBlock(ctx: Ctx, c: ConnectorView): HTMLElement | null {
   );
 }
 
-/** Who may use it, when it's the primary's alone (mail), and whether what it reads stays in the answer that read it. */
+/** Who may use it, when it's the primary's alone (mail), and whether what it reads stays in the answer that read it. A package's: yours to say. */
 function accessBlock(ctx: Ctx, c: ConnectorView): HTMLElement | null {
-  if (!c.access && !c.private) return null;
+  if (!c.access && !c.private && !c.package) return null;
   const allowed = c.access?.allowed ?? [];
   const stop = (agent: string) =>
     void ctx.api
@@ -475,9 +475,25 @@ function accessBlock(ctx: Ctx, c: ConnectorView): HTMLElement | null {
         toast(`${agentName(agent)} may not use ${c.label} any more`, { tone: "ok", description: "It asks first again." });
       })
       .catch((error: unknown) => toast("Couldn't change it", { tone: "error", description: errorMessage(error) }));
+  const every = (allow: boolean) =>
+    void ctx.api
+      .post("/api/connectors/access", { id: c.id, agent: "*", allow })
+      .then(() => {
+        connectorsChanged.update((n) => n + 1);
+        toast(allow ? `Every agent may use ${c.label}` : `${c.label} is your agent's alone`, { tone: "ok", description: allow ? "The tools that run freely run for any of them." : "Any other agent asks you first." });
+      })
+      .catch((error: unknown) => toast("Couldn't change it", { tone: "error", description: errorMessage(error) }));
   return h(
     "div",
     { class: "stack tight" },
+    c.package && c.installed && ctx.can("brain:write")
+      ? h(
+          "div",
+          { class: "row wrap" },
+          h("span", { class: "tiny subtle grow" }, c.access ? "Only your agent, and the agents you allow, may call it." : "Every agent may call it."),
+          button(c.access ? "Let every agent" : "Your agent alone", { size: "sm", variant: "ghost", icon: "shield", onClick: () => every(Boolean(c.access)), label: c.access ? `Let every agent use ${c.label}` : `Make ${c.label} your agent's alone` }),
+        )
+      : null,
     c.access
       ? h(
           "p",

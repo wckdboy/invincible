@@ -442,6 +442,7 @@ Connectors (manifests, not code: keys stay in the vault; outward and delete ask 
   connector call <id>.<tool> [--arg key=value …] [--why "…"]
   connector requests | connector dismiss <id>      what an agent asked you to connect (it never installs one)
   connector allow|disallow <id> <agent>           let an agent use a connector that's your agent's alone (mail), or stop it
+                                  ('*': a package's connector every agent's, or your agent's alone)
   connector app <id> --client-id <id>             a connector that signs in (Gmail, Outlook): the app you registered
   connector signin <id> [--redirect <url>]        sign in as you (Google returns to <your app>/oauth/callback) · connector signout <id>
   secret set <name> --connector <id>                    a connector's key, pinned to its origin

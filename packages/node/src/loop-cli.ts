@@ -498,6 +498,10 @@ export async function connectorCommand(node: Api, sub: string | undefined, rest:
     case "disallow": {
       if (!rest[0] || !rest[1]) throw new Error(`usage: invincible connector ${sub} <id> <agent> (an agent's label, as invincible connector requests shows it)`);
       const { connector } = await api.call<{ connector: ConnectorView }>("setConnectorAccess", { id: rest[0], agent: rest[1], allow: sub === "allow" });
+      if (rest[1] === "*") {
+        console.log(sub === "allow" ? `Every agent may use ${connector.label} now.` : `${connector.label} is the primary's alone now: any other agent asks first, and you let one with invincible connector allow ${connector.id} <agent>.`);
+        return;
+      }
       console.log(sub === "allow" ? `${rest[1]} may use ${connector.label} now.` : `${rest[1]} may not use ${connector.label} any more: it asks first.`);
       return;
     }

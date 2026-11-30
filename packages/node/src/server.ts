@@ -5139,7 +5139,14 @@ export function createApp(ctx: AppContext) {
     setConnectorAccess: (input) => {
       const manifest = installedConnector(ctx.store, input.id);
       if (!manifest) throw new HttpError(404, `${input.id} isn't installed`);
-      if (!manifest.access) throw new HttpError(400, `every agent may use ${manifest.label} already`);
+      if (input.agent === "*") {
+        // A package's server runs code of someone else's: whether every agent may call it is yours to say.
+        if (!manifest.package) throw new HttpError(400, `only a package's connector is made the primary's alone here`);
+        const { access: _, ...rest } = manifest;
+        ctx.store.emit(ctx.identity, "connector.set", { id: manifest.id, manifest: (input.allow ? rest : { ...rest, access: manifest.access ?? { only: "primary", allowed: [] } }) as unknown as Record<string, unknown> });
+        return { connector: connectorViews().find((c) => c.id === manifest.id) };
+      }
+      if (!manifest.access) throw new HttpError(400, `every agent may use ${manifest.label} already${manifest.package && !input.allow ? ` (first make it the primary's alone: invincible connector disallow ${manifest.id} '*')` : ""}`);
       if (input.agent === PRIMARY_ARM) throw new HttpError(400, `${manifest.label} is your agent's: it always may`);
       const allowed = input.allow ? [...new Set([...manifest.access.allowed, input.agent])] : manifest.access.allowed.filter((a) => a !== input.agent);
       ctx.store.emit(ctx.identity, "connector.set", { id: manifest.id, manifest: { ...manifest, access: { ...manifest.access, allowed } } as unknown as Record<string, unknown> });

@@ -1268,12 +1268,15 @@ export const routes = {
   },
   /** Forget a connector's sign-in (the app you registered stays). */
   oauthSignOut: { method: "POST", path: "/api/oauth/signout", scope: "brain:write", input: z.strictObject({ connector: ConnectorId }) },
-  /** Let an agent use a connector that's the primary's alone, or stop it again. It answers that agent's request for it. */
+  /**
+   * Let an agent use a connector that's the primary's alone, or stop it again. It answers that agent's request for it.
+   * A package's connector is made the primary's alone (agent "*", allow false), or every agent's again (allow true).
+   */
   setConnectorAccess: {
     method: "POST",
     path: "/api/connectors/access",
     scope: "brain:write",
-    input: z.strictObject({ id: ConnectorId, agent: AgentLabel, allow: z.boolean() }),
+    input: z.strictObject({ id: ConnectorId, agent: z.union([z.literal("*"), AgentLabel]), allow: z.boolean() }),
   },
   callConnector: {
     method: "POST",

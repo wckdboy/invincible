@@ -681,4 +681,26 @@ describe("a start, and what is held to what you approved", () => {
     expect(spawned.length).toBe(count);
     await remove("ordered");
   });
+
+  test("a package's connector is made the primary's alone, with the agents you allow, and every agent's again", async () => {
+    await approved("mine", { classes: { "*": "read" } });
+    const call = () => arm("callConnector", { connector: "mine", tool: "echo", args: { text: "a" } });
+    expect((await call()).status).toBe(200);
+    expect((await admin("setConnectorAccess", { id: "mine", agent: "*", allow: false })).status).toBe(200);
+    expect((await call()).status).toBe(403);
+    expect((await admin("setConnectorAccess", { id: "mine", agent: "test-arm", allow: true })).status).toBe(200);
+    expect((await call()).status).toBe(200);
+    expect((await admin("setConnectorAccess", { id: "mine", agent: "test-arm", allow: false })).status).toBe(200);
+    expect((await call()).status).toBe(403);
+    // An update keeps it so.
+    const review = (await admin<{ review: PackageReviewView }>("updatePackage", { id: "mine", version: "2.0.0" })).body.review;
+    expect((await admin("approvePackage", { id: "mine", review: review.review })).status).toBe(200);
+    expect((await call()).status).toBe(403);
+    expect((await admin("setConnectorAccess", { id: "mine", agent: "*", allow: true })).status).toBe(200);
+    expect((await call()).status).toBe(200);
+    // (One whose every agent may: which agents may is said first. An agent changes none of it.)
+    expect((await admin("setConnectorAccess", { id: "mine", agent: "test-arm", allow: false })).status).toBe(400);
+    expect((await arm("setConnectorAccess", { id: "mine", agent: "*", allow: true })).status).toBe(403);
+    await remove("mine");
+  });
 });
