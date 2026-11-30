@@ -48168,6 +48168,18 @@
         }
       },
       {
+        "path": "/api/team/outcomes",
+        "body": {
+          "title": "Tidy the docs",
+          "goal": "Every page read once, and what is wrong in it filed.",
+          "agents": [
+            "ada"
+          ],
+          "budgetUsd": 5,
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
         "path": "/api/team/give",
         "body": {
           "goal": "Write the notes of the week.",

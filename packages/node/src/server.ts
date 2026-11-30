@@ -114,6 +114,7 @@ import {
   type Agent,
   type TeamEngramStatus,
   type TeamMessage,
+  type TeamOutcome,
   type TeamRoom,
   TEAM_PRIMARY,
   TEAM_LIMITS,
@@ -6009,6 +6010,7 @@ export function createApp(ctx: AppContext) {
         return { task: task ?? { id }, steer: task?.steers?.find((steer) => steer.at === at) ?? { at } };
       },
     },
+    setTeamOutcome: { keep: ({ outcome }: { outcome: TeamOutcome }) => ({ id: outcome.id }), again: ({ id }: { id: string }) => ({ outcome: outcomesOf().list().find((o) => o.id === id) ?? { id } }) },
     steerTurn: {
       keep: () => null,
       again: (_kept, input, p) => {

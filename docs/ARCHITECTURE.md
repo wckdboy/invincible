@@ -599,9 +599,9 @@ The models layer, carried (§10):
     been sent. A change nobody waits for any more goes on at its node (the page doesn't cancel it); a read is stopped. In the Mac app the page is told of the head before the body, and a cancel of
     the page's cancels the app's own request, so the same limits hold there.
   - **A change that isn't safe to repeat happens once** (core's change-key.ts): a chat's message, posting to a room, giving
-    and making a task, steering, queueing, running a loop, calling a connector's tool, keeping an artifact, telling it
-    what to remember and noting an idea (routes whose input has a key, core's `isKeyed`; no agent's tool has one) take an optional key, made by
-    the client for that one change. The node remembers (who asked, key) → what came of the first for 24 hours, in local.db
+    and making a task, an outcome, steering, queueing, running a loop, calling a connector's tool, keeping an artifact, a
+    memory, an idea (the owner's routes whose input has a key, core's `isKeyed`; no agent's tool has one) take an optional
+    key, made by the client for that one change. The node remembers (who asked, key) → what came of the first for 24 hours, in local.db
     (change-keys.ts; the names of what was made, never its words, and nothing of a private connector's answer): a repeat
     waits for it or is answered with it, marked as one (`repeated`, when the first ended), and a change under way as the node stopped is said to
     have maybe gone through, never done again. A key used for another change is refused (409). Work asked for with a key

@@ -404,7 +404,7 @@ export const routes = {
    * Give it an outcome to own: its room is made with the agents you named, and it gives them tasks on its own within
    * its budget (your ruling of 18 November). Yours alone, as giving work is.
    */
-  setTeamOutcome: { method: "POST", path: "/api/team/outcomes", scope: "fleet:admin", input: TeamOutcomeInput },
+  setTeamOutcome: { method: "POST", path: "/api/team/outcomes", scope: "fleet:admin", input: TeamOutcomeInput.safeExtend({ key: OnceKey }) },
   controlTeamOutcome: { method: "POST", path: "/api/team/outcomes/control", scope: "fleet:admin", input: TeamOutcomeControlInput },
   /** The primary takes on an outcome you asked it to own, in your conversation (its team_outcome; leads the team, as giveToTeam). */
   primaryOutcome: { method: "POST", path: "/api/team/primary-outcome", scope: "mind:write", input: TeamOutcomeInput },

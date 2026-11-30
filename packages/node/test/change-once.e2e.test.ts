@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { b64u, newChangeKey, newNodeIdentity, type LoopRunView, type RouteName, routes, type TeamRoomView, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { b64u, newChangeKey, newNodeIdentity, type LoopRunView, type RouteName, routes, type TeamOutcome, type TeamRoomView, type TeamSnapshot, type TeamTask } from "@invincible/core";
 import { enrollDevice, foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -196,6 +196,20 @@ describe("a change sent again with its key, after its answer was lost", () => {
     const rows = JSON.stringify(kept.query("SELECT * FROM change_keys").all());
     kept.close();
     expect([rows.includes("greenhouse"), rows.includes("own heat")]).toEqual([false, false]);
+  });
+
+  test("an outcome is given to your agent once: one outcome, one room, one budget; its repeat reads it as it stands", async () => {
+    const give = { title: "Tidy the docs", goal: "Every page read once, and what is wrong in it filed.", agents: ["ada"], budgetUsd: 5, key: newChangeKey() };
+    const given = await ok<{ outcome: TeamOutcome }>("setTeamOutcome", give);
+    await ok("controlTeamOutcome", { id: given.outcome.id, action: "pause" });
+    expect(await ok<object>("setTeamOutcome", give)).toEqual({ outcome: expect.objectContaining({ id: given.outcome.id, title: give.title, status: "paused" }), repeated: { at: expect.any(Number) } });
+    const { outcomes } = (await (await fetch(`http://127.0.0.1:${port}/api/team/outcomes`, { headers: { authorization: `Bearer ${home.adminToken()}` } })).json()) as { outcomes: TeamOutcome[] };
+    expect(outcomes.filter((o) => o.title === give.title).map((o) => o.id)).toEqual([given.outcome.id]);
+    expect((await team()).rooms.filter((r) => r.name === give.title)).toHaveLength(1);
+    const kept = new Database(home.localPath, { readonly: true });
+    const rows = JSON.stringify(kept.query("SELECT * FROM change_keys").all());
+    kept.close();
+    expect([rows.includes(give.goal), rows.includes(give.title)]).toEqual([false, false]);
   });
 
   test("a give goes on after its caller went away, so its repeat is answered with the task it made", async () => {
