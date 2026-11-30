@@ -532,7 +532,9 @@ independent review's findings on 30 November 2026, what attacking their fixes fo
   refused once a private connector's data is in its answer (the rule every egress tool is held to; not tested for this
   tool apart).
 - **Data leaving.** Exactly the words of the task (and of your answers) go, as one text part: no file, no memory, no
-  name of yours or of your node, no metadata. **What is sent is what is shown** (H1 of the fourth review, 30 November
+  name of yours or of your node, and no metadata but the skill it names, which is an id its card offers (still, as it goes),
+  scanned as words are, shown in the ask, the list and the CLI, and in the receipt's digest and the ledger (tested; S1: it
+  was a field nothing checked or showed). **What is sent is what is shown** (H1 of the fourth review, 30 November
   2026: tags and variation selectors carried a key to the wire beside "sent, exactly: Three days in Lisbon", and a
   zero-width space hid one from the scan). Words that hold what can't be seen (what plain text takes out, half a surrogate
   pair, private use, what isn't assigned) are refused before anything is kept (422, naming the characters and saying to
@@ -925,11 +927,13 @@ your agents (prompt injection through tool output). What holds:
 
 The node as an A2A server is a door from the internet into your agents' work ([A2A.md](A2A.md)). Tested in
 `packages/node/test/a2a-serve.test.ts` (against stand-ins of the authorization server and of connected apps, to their
-contracts, and of your agents) and `a2a-serve.e2e.test.ts` (a real node). A rule marked tested has a test; 61 of them
+contracts, and of your agents) and `a2a-serve.e2e.test.ts` (a real node). A rule marked tested has a test; 94 of them
 were taken out one at a time on 30 November 2026, and each one's test went red.
 
 - **Shut until you open it.** Off until you turn it on, no agent until you offer one, and nothing served without the
-  node's authorization server and connected apps, or while they are off: every address answers 404 (tested each). It
+  node's authorization server and connected apps, or while they are off: every address answers 404, and asking costs nothing: where this node is isn't
+  looked for while it is shut, nor to push where there is nothing to push, and those who ask share one look (tested each;
+  S3). It
   answers on the listener the public origin reaches alone; on loopback, which takes the admin token, it is a 404, and
   the admin's token or an agent's is none where it is served (tested). Only you turn it on and choose (`fleet:admin`, a
   terminal or a device of yours; another agent of yours gets 403, tested). An agent holding your keys, or in sensitive
@@ -944,20 +948,26 @@ were taken out one at a time on 30 November 2026, and each one's test went red.
   grant's, holding keys, sensitive, or none) is a 403 in the same words (tested). **Every ask is a proposal that waits
   for you**, made by connected apps' own rule, its budget charged against the one count of its day: past it the task is
   rejected with nothing asked, at $0, the default, always (tested). The same message, sent again or twice at once, is
-  asked once (tested). A call's body is 256 KB and 32 levels deep at most, counted before anything is made of it
+  asked once (tested). Past a limit, or where it can't be made, it is rejected in fixed words; why (a grant's id, its money,
+  an agent's node) is in this node's log alone (tested; S6, S7). A call's body is 256 KB and 32 levels deep at most, counted before anything is made of it
   (tested); a grant keeps its last twenty rejected tasks (tested).
 - **SSRF through push addresses.** A push notification's address is https, with no name or password in it, and every
   address its host resolves to is on the internet: never this machine, a private or shared (tailnet) network, a
   link-local one (a cloud's metadata service) or anything reserved (tested, by name and by address, in IPv4's other
-  spellings, IPv6 and mapped, asked for apart or with the message, which then asks for nothing). It is judged again at
+  spellings, IPv6 and mapped, asked for apart or with the message, which then asks for nothing). Refused, it says one
+  sentence whatever for, so it answers nothing about the names and networks inside (tested; S2; how long a lookup took can
+  still be told). It is judged again at
   every send, and made to the very address judged (tested). No redirect is followed, ten seconds a send, three addresses
   a task and sixty an app (tested), let go of after three failures (tested); one that never answers holds up no other, nor an app's many another app's
-  (tested). None goes once its grant ended or it is served no longer (tested). Its credentials are never said back
+  (tested). None goes once its grant ended or it is served no longer, and an ended grant's addresses and credentials are kept no
+  longer, served or not (tested; S9). One put in another's place while that was told isn't settled by it (tested; S5). Its credentials are never said back
   (tested).
 - **Streams** end with their grant and as the node stops serving (tested); four at once for an app (tested), 32 in all
-  and ten minutes (neither tested); one there is no room for asks for nothing (tested).
-- **Prompt injection by a caller.** Its words reach your agent fenced under a mark of their own digest, as a
-  stranger's, never the owner's, granting nothing (tested); its task runs, once you approve it, in your agent's VM with
+  and ten minutes (neither tested); one there is no room for asks for nothing, its place kept before anything is asked, as a push address's is (tested; S4).
+  They outlast their listener's idle timer (the listener's part isn't tested; Bun 1.4.4 ends a request at it however much it
+  streamed). A call's body comes within ten seconds (tested; S11).
+- **Prompt injection by a caller.** Its words reach your agent fenced under a mark of this node's own (their digest, keyed
+  with a key kept with its database: nobody else can work one out, however many words they try; tested, S8), as a stranger's, never the owner's, granting nothing (tested); its task runs, once you approve it, in your agent's VM with
   that agent's gates and reviewer, as any task does.
 - **Data leaving.** What goes back is whether it was proven (counts and a verdict), its cost, and of work that was proven
   what its agent said (cut at 20,000 characters). Of any other, at work or ended, the node's own fixed words for its

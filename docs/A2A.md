@@ -37,7 +37,9 @@ conversation with it (`outside_give`, its own tool, never another agent's or a l
   Unanswered for a day, it is never sent. **Allowed means without asking, whoever drives**: your agent's turns that
   start on their own (it writes first, a look it set) carry `outside_give` too, so an allowed agent is sent what those
   turns write to it as well, within the same bounds below, each with its receipt and its ledger line.
-- Exactly the task's words are sent, as one text part, and nothing else of yours. Words that look like a key are refused,
+- Exactly the task's words are sent, as one text part, and nothing else of yours. It may name one of the skills its card
+  offers, by the card's id for it, which goes with them (and only one the card still offers as it goes): shown with the
+  words wherever they are shown, in the receipt's digest and the ledger. Words, or a skill, that look like a key are refused,
   and words that hold characters that can't be seen (but an emoji's own): what is shown is what is sent, its line breaks
   newlines and its spaces plain ones. The same of your answers. (A joiner between letters is one of those characters.)
 - It is sent over the binding its card offers: SendStreamingMessage where it streams, else SendMessage
@@ -107,7 +109,8 @@ off until you turn it on, offers no agent until you choose one, and serves nothi
 - **What a message becomes**: a task asked of the agent it names (its skill's id in the message's metadata, `skill`; with
   none, the first you offer that its grant names), exactly as an app's tool asks over MCP: **a proposal that waits for
   you**, which only you approve, its budget ($1 unless it names one, $3 at most) charged against its grant's day. Past a
-  limit ($0 a day unless you gave more) the task is rejected, saying why, and nothing is asked. An agent it may not
+  limit ($0 a day unless you gave more), or where it can't be made, the task is rejected in the node's fixed words (why is
+  in this node's log) and nothing is asked. An agent it may not
   reach, offered or not, is a 403 in the same words whether that agent exists or not. The same message sent again
   (`messageId`) is the task it was. Its words reach your agent fenced, as a stranger's, with what it may say back. A
   message to a task already asked is refused: its agent works from what it was asked, and you alone steer it.
@@ -123,7 +126,7 @@ off until you turn it on, offers no agent until you choose one, and serves nothi
   quiet seconds, ten minutes and four at once for an app at most, 32 in all), and end with its grant or as the node
   stops serving. A push notification, asked for with the message or apart, goes only to an https address that resolves
   to the internet, judged again at every send and made to the very address judged, with the caller's own credentials
-  and `X-A2A-Notification-Token`, only while its grant stands: three to a task, sixty to an app, eight told at once and two of any one app's, let
+  and `X-A2A-Notification-Token`, only while its grant stands (an ended grant's are let go of, served or not): three to a task, sixty to an app, eight told at once and two of any one app's, let
   go of after three failures in a row.
 - **What it needs from connected apps**: they attach themselves (`a2aServer.attach`): the authorization server
   (`verify`, `grant`, `alive`, `resourceMetadataUrl`, with `A2A_RESOURCE` among its resources) and their rules (`on`,
