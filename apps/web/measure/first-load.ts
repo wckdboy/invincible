@@ -123,6 +123,8 @@ if (!existsSync(CHROME)) throw new Error(`No Chrome found. Set CHROME to a Chrom
 // The node's key goes to a file in the temp home, never to the OS keychain.
 process.env.INVINCIBLE_KEYSTORE = "file";
 const tmp = mkdtempSync(join(tmpdir(), "invincible-web-measure-"));
+/** A package's server's proxy sockets: short, as a unix socket's path is at most 100 bytes and a Mac's temp folder is long. */
+const mcpRoot = mkdtempSync("/tmp/inv-mcp-");
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 /** How long a call to Chrome goes unanswered before that is said (and again each time as long again). */
 const STILL_WAITING_MS = 60_000;
@@ -509,6 +511,7 @@ async function tidy(): Promise<void> {
   await daemon?.stop().catch(() => {});
   model?.stop(true);
   rmSync(tmp, { recursive: true, force: true });
+  rmSync(mcpRoot, { recursive: true, force: true });
 }
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void tidy().finally(() => process.exit(130)));
 
@@ -556,6 +559,47 @@ try {
   // Ada's task stays at its first command until the run ends, so one agent is always working; so does a task given to
   // the agents here. Max's gate can't run in its VM. Rio's VM has a desktop, whose picture is drawn below.
   const docker = fakeDocker();
+  // An MCP server shipped as a package (core's mcp-packages.ts), where the checkout has them: the MCP Registry and npm
+  // stood in for (nothing leaves this machine), its install's check answered by a stand-in Docker of its own, and its
+  // sandbox a notes server over its stdio (models' fixtures/stdio-server.ts), so its review and its card are real.
+  const sandboxLib = await from("packages/sandbox/src/index.ts");
+  let notesLatest = "1.0.0";
+  const notesEntry = (version: string) => ({
+    server: { name: "io.github.example-org/notes", title: "Notes", description: "Notes, kept and found: search, read and write them.", version, repository: { url: "https://github.com/example-org/notes", source: "github" }, packages: [{ registryType: "npm", identifier: "@example/notes-mcp", version, transport: { type: "stdio" }, environmentVariables: [{ name: "NOTES_TOKEN", isSecret: true, isRequired: true, description: "Its token" }] }] },
+    _meta: { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true, publishedAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-20T00:00:00Z", statusChangedAt: "2026-11-01T00:00:00Z" } },
+  });
+  const weatherEntry = { server: { name: "com.example/weather", title: "Weather", description: "Forecasts and alerts for anywhere.", version: "2.1.0", remotes: [{ type: "streamable-http", url: "https://mcp.example.test/weather" }] }, _meta: { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true, publishedAt: "2026-10-01T00:00:00Z", statusChangedAt: "2026-10-01T00:00:00Z" } } };
+  const notesTrackerEntry = { server: { name: "io.github.example-tools/notes-tracker", title: "Notes tracker", description: "Track reading notes across books.", version: "0.4.2", packages: [{ registryType: "pypi", identifier: "notes-tracker-mcp", version: "0.4.2", transport: { type: "stdio" } }] }, _meta: { "io.modelcontextprotocol.registry/official": { status: "deprecated", isLatest: true, publishedAt: "2026-09-01T00:00:00Z", statusChangedAt: "2026-10-01T00:00:00Z" } } };
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const packagesFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" || input instanceof URL ? input.toString() : input.url);
+    if (url.host === "registry.modelcontextprotocol.io") return url.pathname === "/v0.1/servers" ? json({ servers: [notesEntry(notesLatest), notesTrackerEntry, weatherEntry], metadata: { count: 3 } }) : json(notesEntry(notesLatest));
+    if (url.host === "registry.npmjs.org") {
+      const [name, version] = url.pathname.slice(1).split("/").map(decodeURIComponent);
+      if (!version) return json({ "dist-tags": { latest: notesLatest } });
+      return json({ name, version, dist: { integrity: `sha512-${(version === "1.0.0" ? "A" : "B").repeat(86)}==` }, bin: { "notes-mcp": "dist/index.js" }, maintainers: [{ name: "example-maintainer" }] });
+    }
+    return fetch(input, init);
+  }) as typeof fetch;
+  const mcpHost = sandboxLib.McpServerHost
+    ? new sandboxLib.McpServerHost({
+        node: identity.id,
+        root: mcpRoot,
+        bin: "/usr/bin/docker",
+        pause: async () => {},
+        runner: async (args: string[]) => {
+          const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+          if (args[0] === "info") return ok("linux\n");
+          if (args[0] === "volume" && args[1] === "inspect") return ok(args.at(-1));
+          if (args[0] === "run" && args.includes("/bin/bash")) return ok(`${JSON.stringify({ lock: { digest: (args.find((a) => a.startsWith("DIGEST=sha512-A")) ? "L" : "M").repeat(43), packages: 38 }, command: "notes-mcp" })}\n`);
+          return ok();
+        },
+        spawn: (_argv: string[], env: Record<string, string>) => {
+          const proc = Bun.spawn([process.execPath, join(REPO, "packages/models/test/fixtures/stdio-server.ts"), "notes"], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", ...(env.NOTES_TOKEN ? { FIXTURE_KEY: env.NOTES_TOKEN } : {}) } });
+          return { stdin: proc.stdin, stdout: proc.stdout, stderr: proc.stderr, exited: proc.exited, kill: (signal?: number) => proc.kill(signal) };
+        },
+      })
+    : undefined;
   let adaAtWork = false;
   let desktopShot = "";
   const hold = new Promise<void>((release) => held.push(release));
@@ -733,6 +777,7 @@ try {
     proxyPort,
     log: () => {},
     docker: docker.runner,
+    ...(mcpHost ? { mcpHost, fetch: packagesFetch } : {}),
     measure: async (reason: string, body: unknown, limit: unknown) => {
       const threads = core.ceilingThreads(body, limit);
       return { at: Date.now(), tookMs: 1, reason, body: core.bodyFingerprint(body, limit), cpu: { single: core.REFERENCE_SINGLE, multi: core.REFERENCE_SINGLE * threads, threads, kernel: core.KERNEL } };
@@ -838,6 +883,16 @@ try {
   await until("the node's calibration", () => started.store.lww(`calibration:${started.identity.id}`) !== null);
   await admin("setProvider", { id: "stand-in", kind: "openai", baseUrl: `http://127.0.0.1:${model.port}/v1` });
   for (const role of ["planner", "engineer", "reviewer", "swift"]) await admin("setRoster", { role, models: [`stand-in/${role}`] });
+  // A package's MCP server, reviewed and installed, its token sealed, its sandbox running (it was called), and its next
+  // version waiting for your review: its card, as Connectors shows it.
+  if (mcpHost && routes.reviewPackage) {
+    const { review } = await admin("reviewPackage", { id: "notes", server: { name: "io.github.example-org/notes" } });
+    await admin("approvePackage", { id: "notes", review: review.review });
+    await admin("setSecret", { name: "notes.NOTES_TOKEN", value: "measure_stand_in_token_0000000000", connector: "notes" });
+    await admin("callConnector", { connector: "notes", tool: "search_notes", args: { query: "invoices" } });
+    notesLatest = "1.1.0";
+    await admin("updatePackage", { id: "notes" });
+  }
   const agents = [
     { id: "ada", name: "Ada", role: "engineer", instructions: "Builds the sync engine and keeps its tests green." },
     { id: "lin", name: "Lin", role: "engineer", instructions: "Owns the PWA: fast, plain and legible." },
@@ -1618,6 +1673,8 @@ try {
       // Every other place the app has, by its own list, each as far down as it goes too.
       ...places.filter((place) => !["team", "inbox", "memory", "more"].includes(place.id)).map((place) => ({ name: place.id, hash: `#/${place.id}` })),
     ];
+    /** Words typed into Add a connector's search of the MCP Registry, once its sheet is open. */
+    const TYPE_REGISTRY = (words: string) => `new Promise((done) => { const at = Date.now(); const look = () => { const field = document.querySelector("dialog.sheet[open] input[type=search]"); if (field) { field.value = ${JSON.stringify(words)}; field.dispatchEvent(new Event("input", { bubbles: true })); done(true); } else if (Date.now() - at > 8000) done(false); else setTimeout(look, 100); }; look(); })`;
     const sheets: { name: string; hash: string; open: string[]; wait?: string }[] = [
       // Outside agents (A2A, where the checkout has them): adding one, one's page (its card as checked), a task given one
       // (opened from the chat's card), and its question in Needs you.
@@ -1669,7 +1726,11 @@ try {
       { name: "sheet-create-sandbox", hash: "#/sandboxes", open: [press("Create sandbox")] },
       { name: "sheet-add-key", hash: "#/vault", open: [press("Add a key", "Add key")] },
       { name: "sheet-add-provider", hash: "#/models", open: [press("Add provider")] },
-      { name: "sheet-add-mcp", hash: "#/connectors", open: [press("Add an MCP server")] },
+      { name: "sheet-add-mcp", hash: "#/connectors", open: [press("Add a connector", "Add an MCP server")] },
+      // The MCP Registry searched from Add a connector, and a package found there prepared for your review (where the
+      // checkout has them): installed and listed in its sandbox, its pin, publisher, reach, env and tools shown.
+      { name: "sheet-registry-search", hash: "#/connectors", open: [press("Add a connector"), TYPE_REGISTRY("notes")], wait: "dialog.sheet[open] [data-registry-results] .item" },
+      { name: "sheet-package-review", hash: "#/connectors", open: [press("Add a connector"), TYPE_REGISTRY("notes"), `new Promise((done) => { const at = Date.now(); const look = () => { const review = document.querySelector('dialog.sheet[open] button[aria-label="Review Notes, sandboxed"]'); if (review) { review.click(); done(true); } else if (Date.now() - at > 8000) done(false); else setTimeout(look, 100); }; look(); })`], wait: "dialog.sheet[open] [data-review]" },
       { name: "sheet-seat-agents", hash: "#/seats", open: [press("The agents Claude 2 serves")] },
       // Words for Ada's running task, from its card (a checkout that can't steer has no Steer…, and is said to have none).
       { name: "sheet-steer", hash: "#/team?room=forge&tab=work", open: [press("Steer…")] },

@@ -1,0 +1,71 @@
+import type { PackageConnectorView, PackageReviewView, PackageSandboxView, RegistryServerView } from "@invincible/core";
+import type { IconName } from "../ui/icons.ts";
+
+/*
+ * MCP servers shipped as packages, in words (pure: no DOM): what views/packages.ts says of a registry's server, a
+ * package's review and its sandbox.
+ */
+
+type Tone = "ok" | "warn" | "danger" | "info" | "neutral";
+
+/** A package as you'd name it: npm:@x/y@1.0.0, pypi:x==1.0, oci:ghcr.io/x/y:1.0. */
+export function packageRef(p: { registry: string; name: string; version: string }): string {
+  return `${p.registry}:${p.name}${p.registry === "pypi" ? "==" : p.registry === "oci" ? ":" : "@"}${p.version}`;
+}
+
+export const REGISTRY_NAMES: Record<string, string> = { npm: "npm", pypi: "PyPI", oci: "OCI image" };
+
+/** Who publishes it, as the registry checked: a GitHub account's sign-in, or a domain's. */
+export function publisherWords(publisher: RegistryServerView["publisher"]): { label: string; title: string } {
+  return publisher.verified === "github"
+    ? { label: `GitHub · ${publisher.who}`, title: `The registry took ${publisher.namespace} only from the GitHub account ${publisher.who}, signed in.` }
+    : { label: publisher.who, title: `The registry took ${publisher.namespace} only from whoever controls ${publisher.who} (its DNS, or a file it serves).` };
+}
+
+/** How it runs: hosted (reached where it is) and the packages it ships (each in a sandbox of its own here). */
+export function waysOf(server: RegistryServerView): { label: string; icon: IconName; tone: Tone }[] {
+  return [
+    ...(server.remotes.length ? [{ label: "Hosted", icon: "globe" as IconName, tone: "info" as Tone }] : []),
+    ...[...new Set(server.packages.filter((p) => p.pinned).map((p) => p.registry))].map((r) => ({ label: `${REGISTRY_NAMES[r] ?? r} · sandboxed`, icon: "sandbox" as IconName, tone: "ok" as Tone })),
+  ];
+}
+
+/** A connector id from a registry server's name: its last part, without the usual server-/-mcp. */
+export function idFor(name: string): string {
+  const last = (name.split("/")[1] ?? name).toLowerCase();
+  const trimmed = last.replace(/^(mcp-server-|server-|mcp-)/, "").replace(/(-mcp-server|-mcp|-server)$/, "");
+  return (trimmed.replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "").replace(/-+$/, "").slice(0, 40) || "server").replace(/-+$/, "");
+}
+
+/** What it may reach, in words: nothing at all, or these origins through the node's proxy. */
+export function reachWords(reach: readonly string[]): { label: string; tone: Tone; icon: IconName; explain: string } {
+  if (!reach.length) return { label: "No network", tone: "ok", icon: "isolated", explain: "It has no network at all: no internet, not this machine, not your network." };
+  const hosts = reach.map((o) => o.replace(/^https:\/\//, ""));
+  return { label: hosts.length === 1 ? `Only ${hosts[0]}` : `${hosts.length} origins`, tone: "warn", icon: "globe", explain: `It reaches ${hosts.join(", ")} through the node's proxy, at public addresses alone, and nothing else.` };
+}
+
+export const SANDBOX_STATE: Record<PackageSandboxView["state"], { label: string; tone: Tone; live?: boolean }> = {
+  running: { label: "Running", tone: "ok", live: true },
+  starting: { label: "Starting", tone: "info", live: true },
+  stopped: { label: "Stopped", tone: "neutral" },
+  failed: { label: "Didn't start", tone: "danger" },
+};
+
+/** Its caps, in a line. */
+export const capsWords = (limits: PackageConnectorView["limits"]): string => `${limits.cpus} CPU · ${limits.memoryMb} MB · stops after ${limits.idleMinutes} idle min`;
+
+/** A digest shortened for a glance (the whole one stays a tooltip away). */
+export const shortDigest = (digest: string): string => (digest.length > 28 ? `${digest.slice(0, 20)}…${digest.slice(-6)}` : digest);
+
+/** What an update changes, each in a few words. */
+export function changeWords(changes: NonNullable<PackageReviewView["changes"]>): string[] {
+  return [
+    changes.version ? `Version ${changes.version[0]} → ${changes.version[1]}` : null,
+    changes.digest ? "A new digest: other code" : null,
+    changes.lock ? "Other dependencies" : null,
+    ...changes.reach.added.map((o) => `Reaches ${o.replace(/^https:\/\//, "")} too`),
+    ...changes.reach.removed.map((o) => `No longer reaches ${o.replace(/^https:\/\//, "")}`),
+    ...changes.env.added.map((e) => `Takes ${e} too`),
+    ...changes.removed.map((t) => `${t} is gone`),
+  ].filter((w): w is string => w !== null);
+}

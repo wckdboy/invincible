@@ -27,6 +27,7 @@ const KEY = ["fixture", "s".repeat(24)].join("_");
 const INTEGRITY = (c: string) => `sha512-${c.repeat(86)}==`;
 
 const root = mkdtempSync(join(tmpdir(), "inv-mcpp-"));
+const mcpRoot = mkdtempSync("/tmp/inv-mcpp-");
 const home = new Home(join(root, "node"));
 const port = freePort();
 let daemon: Daemon;
@@ -129,7 +130,8 @@ beforeAll(async () => {
   const fleet = foundFleet(store, identity, { fleetName: "homelab", nodeName: "box" });
   store.close();
   home.writeConfig({ v: 1, name: "box", fleet, port, keystore, advertise: "127.0.0.1" });
-  const mcpHost = new McpServerHost({ node: identity.id, root: join(root, "mcp"), bin: "/usr/bin/docker", runner: docker, spawn, pause: async () => {} });
+  // (Short: a unix socket's path is at most 100 bytes, and a Mac's temp folder is long.)
+  const mcpHost = new McpServerHost({ node: identity.id, root: mcpRoot, bin: "/usr/bin/docker", runner: docker, spawn, pause: async () => {} });
   daemon = await startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, fetch: standInFetch, mcpHost });
   armToken = (await admin<{ token: string }>("mintArm", { label: "test-arm" })).body.token;
 });
@@ -137,6 +139,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await daemon?.stop();
   rmSync(root, { recursive: true, force: true });
+  rmSync(mcpRoot, { recursive: true, force: true });
 });
 
 describe("an MCP server shipped as a package", () => {

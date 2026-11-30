@@ -16,7 +16,8 @@ import { icon, type IconName } from "../ui/icons.ts";
 import { signal } from "../ui/signal.ts";
 import { toast } from "../ui/toast.ts";
 import { CLASS_INFO } from "./activity.ts";
-import { classSelect, type McpDeps, mcpBadge, openAddMcp, refreshMcp, saveClasses, serverWords } from "./mcp.ts";
+import { classSelect, type McpDeps, mcpBadge, refreshMcp, saveClasses, serverWords } from "./mcp.ts";
+import { openAddConnector, packageBadge, packageBlock } from "./packages.ts";
 import { loadOrders, openNewOrder, ordersChanged, renderOrders } from "./orders.ts";
 import { vaultChanged } from "./vault.ts";
 import { signInBlock } from "./sign-in.ts";
@@ -571,7 +572,9 @@ async function remove(ctx: Ctx, c: ConnectorView): Promise<void> {
 function connectorCard(ctx: Ctx, c: ConnectorView, orders: OrderCounts, deps: McpDeps, merging: HTMLElement | null = null): HTMLElement {
   const state = connectorStateOf(c);
   const asking = c.tools.filter((t) => t.asks).length;
-  const mcp = c.kind === "mcp" && c.installed;
+  // (A package's server is an MCP server too, but its tools and their classes change only with a review of it.)
+  const pkg = c.package ?? null;
+  const mcp = c.kind === "mcp" && c.installed && !pkg;
   // (One you sign in to lists its tools once you have: until then there's nothing to refresh.)
   const signedOut = c.oauth?.provider === "mcp" && c.key !== "ready";
   const write = ctx.can("brain:write");
@@ -622,14 +625,16 @@ function connectorCard(ctx: Ctx, c: ConnectorView, orders: OrderCounts, deps: Mc
             "div",
             { class: "row wrap" },
             h("span", { class: "strong" }, c.label),
-            c.installed ? (state ? badge(state.label, state.tone, state.icon) : badge(c.key)) : badge("not installed", "neutral"),
-            mcp ? mcpBadge() : null,
+            pkg ? (c.key === "missing" || c.key === "wrong-origin" ? badge(c.key === "missing" ? "needs its env" : "a secret pinned elsewhere", c.key === "missing" ? "warn" : "danger", "key") : null) : c.installed ? (state ? badge(state.label, state.tone, state.icon) : badge(c.key)) : badge("not installed", "neutral"),
+            mcp ? mcpBadge() : pkg ? packageBadge() : null,
           ),
           h(
             "div",
             { class: "tiny subtle row wrap" },
             h("span", { class: "mono" }, c.id),
-            mcp && c.url
+            pkg
+              ? h("span", { class: "mono wrap-anywhere", title: "Run from this package, in a sandbox of its own" }, `${pkg.registry}:${pkg.name} ${pkg.version}`)
+              : mcp && c.url
               ? h("span", { class: "mono wrap-anywhere", title: "Your agent talks to this server and nowhere else" }, `only to ${c.url.replace(/^https?:\/\//, "")}`)
               : c.origin
                 ? h("span", { class: "mono", title: "Every request goes to this origin and nowhere else" }, `only to ${host(c.origin)}`)
@@ -643,7 +648,7 @@ function connectorCard(ctx: Ctx, c: ConnectorView, orders: OrderCounts, deps: Mc
       accessBlock(ctx, c),
       merging,
       // One that signs in as you (mail) has an app and a sign-in where another has its key.
-      c.oauth ? signInBlock(ctx, c) : keyBlock(ctx, c, mcp && !c.tools.length ? () => void refreshMcp(ctx, c, deps) : undefined),
+      c.oauth ? signInBlock(ctx, c) : pkg ? packageBlock(ctx, c, deps) : keyBlock(ctx, c, mcp && !c.tools.length ? () => void refreshMcp(ctx, c, deps) : undefined),
       installBlock(ctx, c),
       mcp
         ? h(
@@ -694,7 +699,8 @@ export const connectorsView: View = (root, ctx, { scope, opts }) => {
     changed: () => connectorsChanged.update((n) => n + 1),
     keyField: (c, onSealed) => keyBlock(ctx, c, onSealed),
   };
-  const addMcp = ctx.can("brain:write") ? button("Add an MCP server", { size: "sm", icon: "plus", onClick: () => openAddMcp(ctx, connectors, deps) }) : null;
+  // Add a connector: the library's hosted servers first, then the MCP Registry (hosted or a package, sandboxed), then by address.
+  const addMcp = ctx.can("brain:write") ? button("Add a connector", { size: "sm", icon: "plus", onClick: () => openAddConnector(ctx, connectors, deps) }) : null;
   const installedSection = section("Installed", { actions: addMcp }, installedBox);
   const availableSection = section("Available", { id: "connectors-available" }, availableBox);
   // Chat apps: Telegram, through a bot of yours (chat-apps.ts).
@@ -785,7 +791,7 @@ export const connectorsView: View = (root, ctx, { scope, opts }) => {
       if (signed) orders = signed;
       keepPlace(root, () => render(list));
       if (signed) showOrders();
-      if (arrived === "add-mcp" && ctx.can("brain:write")) openAddMcp(ctx, connectors, deps);
+      if (arrived === "add-mcp" && ctx.can("brain:write")) openAddConnector(ctx, connectors, deps);
       else if (arrived === "catalog") requestAnimationFrame(() => availableSection.scrollIntoView({ block: "start", behavior: "smooth" }));
       else if (arrived?.startsWith("install:")) {
         // From an agent's request: to the one asked for, its Install ready.

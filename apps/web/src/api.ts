@@ -384,6 +384,8 @@ export const READING_POSTS: ReadonlySet<string> = new Set([
   "/api/providers/models",
   "/api/place",
   "/api/loops/runs",
+  // (The MCP Registry searched, from the node's cache: views/packages.ts.)
+  "/api/connectors/registry",
   "/api/away",
   "/api/heartbeat",
   "/api/usage",
