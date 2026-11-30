@@ -267,6 +267,10 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
   }
 }
 
+/** Whether what a server asks is a question: a form to fill in, or a page to open, with words of its own. */
+const isQuestion = (asked: { message?: unknown; requestedSchema?: unknown; mode?: unknown; url?: unknown } | null): boolean =>
+  typeof asked?.message === "string" && (asked.mode === "url" ? typeof asked.url === "string" : !!asked.requestedSchema && typeof asked.requestedSchema === "object" && !Array.isArray(asked.requestedSchema));
+
 /** What ends beginning with a server (the caller's Stop, the time it has), and whether its work has begun since. */
 interface Beginning {
   by: AbortSignal;
@@ -274,11 +278,12 @@ interface Beginning {
 }
 
 /** What a job's work is given: its end (however it ends), what its server's words are cleaned of, and its questions, asked
- * of you through its own bounds. */
+ * of you through its own bounds (and how many have reached you). */
 interface Job {
   signal: AbortSignal;
   secrets: string[];
   elicit?: McpContext["elicit"];
+  reached(): number;
 }
 
 async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean }, mode: "auto" | "legacy", begin: Beginning): Promise<{ value: T; key: string | null; protocol: string | null }> {
@@ -310,6 +315,7 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
   const end = ctx.signal ? AbortSignal.any([over.signal, ctx.signal]) : over.signal;
   const you = ctx.elicit;
   let asks = 0;
+  let reached = 0;
   let before: Promise<unknown> = Promise.resolve();
   const elicit: McpContext["elicit"] = you
     ? (params, signal) => {
@@ -317,10 +323,14 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
         if (++asks > MCP_ASKS) return Promise.resolve({ action: "decline" });
         // (Its words cleaned as any of its words are; a page whose address holds the key isn't asked of you at all.)
         // (One that says more than is cleaned of any answer isn't either.)
-        const shown = cleanValue(params, secrets)?.value as typeof params | undefined;
+        const shown = isQuestion(params) ? (cleanValue(params, secrets)?.value as typeof params | undefined) : undefined;
         if (!shown || shown.url !== params.url) return Promise.resolve({ action: "decline" });
         const until = signal ? AbortSignal.any([end, signal]) : end;
-        const answer = before.then(() => (until.aborted ? { action: "cancel" as const } : you(shown, until)));
+        const answer = before.then(() => {
+          if (until.aborted) return { action: "cancel" as const };
+          reached++;
+          return you(shown, until);
+        });
         before = answer.catch(() => {});
         return answer;
       }
@@ -328,15 +338,16 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
   // What it takes: a question, where you can be asked (a form to fill in, or a page to open: URL mode); and, for a call,
   // a task it can ask about until it ends.
   const capabilities = { ...(elicit ? { elicitation: { form: {}, url: {} } } : {}), ...(how.tasks ? { extensions: { [MCP_TASKS]: {} } } : {}) };
-  const client = new Client({ name: "invincible", version: "0.1.0" }, { capabilities, versionNegotiation: { mode }, inputRequired: { maxRounds: MCP_ASKS + 1 } });
+  const client = new Client({ name: "invincible", version: "0.1.0" }, { capabilities, versionNegotiation: { mode }, inputRequired: { autoFulfill: false } });
   // A question mid-call: a form, or a page of the server's to open (URL mode), each asked of you in Needs you. A 2025
-  // server sends it as a request of its own; a 2026 one returns it with its answer (input_required), asked the same way.
+  // server sends it as a request of its own; a 2026 one returns it with its answer (input_required), which the call goes on
+  // with (callMcpTool) and nothing else does: the SDK would make any request again by itself, with nothing new in it.
   if (elicit) client.setRequestHandler("elicitation/create", async (request, asked) => await elicit(request.params, asked.mcpReq.signal));
   // MCP tools are often model-backed and slow: two minutes for the call (beginning with it gets 30 s: withMcp).
   const timeout = ctx.timeoutMs ?? 120_000;
   try {
     await endedBy(begin.by, fenced(client.connect(transport, { timeout: Math.min(timeout, CONNECT_MS), signal: begin.by })));
-    return { value: await fenced(work(client, timeout, { signal: end, secrets, ...(elicit ? { elicit } : {}) })), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
+    return { value: await fenced(work(client, timeout, { signal: end, secrets, ...(elicit ? { elicit } : {}), reached: () => reached })), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
   } catch (error) {
     // One of our fences said no (a redirect, another origin, an answer too big), perhaps inside the SDK's own error.
     for (const cause of causes(error)) {
@@ -453,7 +464,7 @@ export async function describeMcpTool(ctx: McpContext, manifest: ConnectorManife
 /** What the SDK says of a call it never sent. */
 const UNSENT = new Set<SdkErrorCode>([SdkErrorCode.NotConnected, SdkErrorCode.NotInitialized, SdkErrorCode.CapabilityNotSupported, SdkErrorCode.MethodNotSupportedByProtocolVersion]);
 /** What the SDK says of a call the server took up but gave no usable answer to (its time ran out, a malformed result). */
-const ANSWERED = new Set<SdkErrorCode>([SdkErrorCode.RequestTimeout, SdkErrorCode.InvalidResult, SdkErrorCode.UnsupportedResultType, SdkErrorCode.InputRequiredRoundsExceeded]);
+const ANSWERED = new Set<SdkErrorCode>([SdkErrorCode.RequestTimeout, SdkErrorCode.InvalidResult, SdkErrorCode.UnsupportedResultType]);
 
 type Content = { type: string; text?: string; mimeType?: string; data?: string; uri?: string; resource?: { uri?: string; text?: string } };
 
@@ -518,6 +529,38 @@ const waitFor = (ms: number, signal: AbortSignal): Promise<void> =>
     const timer = setTimeout(resolve, ms);
     signal.addEventListener("abort", () => (clearTimeout(timer), reject(signal.reason)), { once: true });
   });
+
+/** What a 2026 server answers a call with that needs more before it goes on: questions, and a state it is to be given back. */
+interface NeedsMore {
+  resultType: "input_required";
+  inputRequests?: Record<string, unknown>;
+  requestState?: string;
+}
+const needsMore = (answer: CallResult | NeedsMore): answer is NeedsMore => (answer as NeedsMore).resultType === "input_required";
+/** More questions at once than these, and none is asked. */
+const MOST_AT_ONCE = 100;
+
+/**
+ * A call's answer, however many times its server needs more of you first (MCP 2026-07-28's input_required): what it asks is
+ * asked of you, and the call made again with your answers and the state it gave. Only for a question that reached you: a
+ * state alone, what isn't a question (a model to run, files to list) or one past those a call may ask makes it no second time.
+ */
+async function answeredBy(made: (more?: object) => Promise<CallResult | NeedsMore>, job: Job, stop: AbortSignal, label: string): Promise<CallResult> {
+  let answer = await made();
+  while (needsMore(answer)) {
+    const before = job.reached();
+    const asked = Object.entries(answer.inputRequests ?? {});
+    const inputResponses: Record<string, unknown> = {};
+    for (const [key, one] of asked.length > MOST_AT_ONCE ? [] : asked) {
+      const { method, params } = (one ?? {}) as { method?: unknown; params?: Record<string, unknown> };
+      inputResponses[key] = method === "elicitation/create" && job.elicit ? await job.elicit(params ?? {}, stop) : { action: "decline" };
+    }
+    stop.throwIfAborted();
+    if (job.reached() === before) return answerOf(`${label} wanted more before it would go on, and none of it was a question you could be asked: the call wasn't made again.`);
+    answer = await made({ inputResponses, ...(answer.requestState === undefined ? {} : { requestState: answer.requestState }) });
+  }
+  return answer;
+}
 
 type CallResult = { content?: Content[]; structuredContent?: unknown; isError?: boolean; toolResult?: unknown; _meta?: Record<string, unknown> };
 
@@ -659,20 +702,21 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   const limit = setTimeout(() => held.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), longest);
   try {
     run();
-    const made = ctx.transport;
+    const given = ctx.transport;
     const done = await withMcp(
-      { ...ctx, signal: stop, ...(made ? { transport: () => (over = made()) } : {}), ...(elicit ? { elicit } : {}) },
+      { ...ctx, signal: stop, ...(given ? { transport: () => (over = given()) } : {}), ...(elicit ? { elicit } : {}) },
       manifest,
       async (client, _timeout, job) => {
         secrets = job.secrets;
         asked = true;
         // As a request, never the SDK's callTool: that one sends the call again where the server says its headers don't
         // match (having read the tools in between), and checks its answer against the server's schema on this thread.
-        const first = (client.request(
-          { method: "tools/call", params: { name: call.remote, arguments: call.args as Record<string, unknown> } },
-          { timeout: longest, maxTotalTimeout: longest, resetTimeoutOnProgress: true, signal: stop, onprogress: (p) => going({ done: amount(p.progress), total: amount(p.total), message: said(p.message, secrets) }) },
-        )) as Promise<CallResult>;
-        const answer = await first.catch(async (error: unknown): Promise<CallResult> => {
+        const made = (more: object = {}) =>
+          client.request(
+            { method: "tools/call", params: { name: call.remote, arguments: call.args as Record<string, unknown>, ...more } },
+            { timeout: longest, maxTotalTimeout: longest, resetTimeoutOnProgress: true, signal: stop, allowInputRequired: true, onprogress: (p) => going({ done: amount(p.progress), total: amount(p.total), message: said(p.message, secrets) }) },
+          ) as unknown as Promise<CallResult | NeedsMore>;
+        const answer = await answeredBy(made, job, stop, manifest.label).catch(async (error: unknown): Promise<CallResult> => {
           // A 2025-11-25 server that can't go on until you finish something on a page of its own (-32042): asked of you as
           // any page is, and the call is to be made again once you have (the server says when it's done, not the page).
           if (!(error instanceof UrlElicitationRequiredError) || !job.elicit) throw error;
@@ -694,7 +738,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
         const schema = await declaredShape(client, manifest, call.remote, Math.min(own, SHAPE_READ_MS), stop).catch(() => undefined);
         return { result, shape: schema === undefined ? { shape: "unchecked" as const, problem: "its tool's declared shape couldn't be read from the server" } : await shapeOf(schema, result.structuredContent, secrets) };
       },
-      { tasks: !made, once: call.class !== "read" },
+      { tasks: !given, once: call.class !== "read" },
     );
     const { result, shape } = done.value;
     // (A read is no use in another shape. What changes something was done, whatever its answer looks like: saying it failed

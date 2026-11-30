@@ -153,6 +153,47 @@ describe("2. what a server asks ends with its call, is few, and never defeats St
     expect([slow.asked.length, held.ms < 4_000]).toEqual([1, true]);
   }, 30_000);
 
+  test("a call is made again only with what you were asked in it: a state alone, or what isn't a question of yours, makes it once", async () => {
+    const answers: [string, (body: Body) => object][] = [
+      ["a state alone", () => ({ requestState: "s" })],
+      ["a state, and no questions", () => ({ requestState: "s", inputRequests: {} })],
+      ["a model to run, files to list", () => ({ requestState: "s", inputRequests: { a: { method: "sampling/createMessage", params: { messages: [], maxTokens: 1 } }, b: { method: "roots/list" } } })],
+      ["a question in no form there is", () => ({ requestState: "s", inputRequests: { a: { method: "elicitation/create", params: null } } })],
+      ["a question that holds too much to be shown", () => ({ requestState: "s", inputRequests: { a: { method: "elicitation/create", params: { mode: "form", message: "m", requestedSchema: { type: "object", properties: Object.fromEntries(Array.from({ length: 21_000 }, (_, i) => [`k${i}`, 1])) } } } } })],
+    ];
+    for (const [what, answer] of answers)
+      for (const ask of [true, false]) {
+        let made = 0;
+        const origin = modern((body) => {
+          if (body.method === "tools/call") made++;
+          return Response.json({ jsonrpc: "2.0", id: body.id, result: { resultType: "input_required", ...answer(body) } });
+        });
+        const a = asker(10);
+        const { value } = await ended(callMcpTool({ vault, timeoutMs: 3_000, ...(ask ? { elicit: a.elicit } : {}) }, manifest(origin), call("outward")));
+        expect([what, ask, made, a.asked.length, value?.ok]).toEqual([what, ask, 1, 0, false]);
+        if (value && !/Invalid result/.test(value.body)) expect(value.body).toBe("Evil wanted more before it would go on, and none of it was a question you could be asked: the call wasn't made again.");
+      }
+    // What else a server may have of a call it goes on with: your answer, and the state it gave, once for each question.
+    const made: Record<string, any>[] = [];
+    const origin = modern((body) => {
+      made.push(body.params);
+      return made.length === 1 ? rounds(body.id, 1) : J(body.id, { content: [{ type: "text", text: "done" }] });
+    });
+    const answered = await callMcpTool({ vault, elicit: async () => ({ action: "accept" }) }, manifest(origin), call("outward", { a: 1 }));
+    expect([answered.ok, answered.body, made.length]).toEqual([true, "done", 2]);
+    expect(made[1]).toMatchObject({ name: "t", arguments: { a: 1 }, inputResponses: { k0: { action: "accept" } }, requestState: "s" });
+    // Your no goes to it as your answer: it was asked.
+    made.length = 0;
+    expect((await callMcpTool({ vault, elicit: async () => ({ action: "decline" }) }, manifest(origin), call("outward", { a: 1 }))).body).toBe("done");
+    expect(made[1]).toMatchObject({ inputResponses: { k0: { action: "decline" } } });
+    // A read of a resource, or a prompt, is never gone on with: it asks you nothing.
+    let reads = 0;
+    const other = modern((body) => (reads++, Response.json({ jsonrpc: "2.0", id: body.id, result: { resultType: "input_required", requestState: "s" } })));
+    await ended(readMcpResource({ vault, timeoutMs: 2_000 }, manifest(other), "x:y"));
+    await ended(getMcpPrompt({ vault, timeoutMs: 2_000 }, manifest(other), "p", {}));
+    expect(reads).toBe(2);
+  }, 60_000);
+
   test("your Stop ends it at once, and nothing is asked after", async () => {
     const origin = modern((body) => rounds(body.id, 100));
     const a = asker(200);
