@@ -360,6 +360,16 @@ describe("a device of yours allows an app", () => {
     expect((await as<AppsView>("apps")).body.grants.find((g) => g.id === grant.id)?.state).toBe("revoked");
   });
 
+  test("one that holds fleet:admin approves only a scope it holds itself; declining needs no more", async () => {
+    const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "connect", "sandbox"] });
+    const mine = await phone(["mind:read", "fleet:admin", "connect"]);
+    expect((await mine.ask("approveApp", { id: grant.id, approve: true })).status).toBe(403);
+    expect((await mine.ask("approveApp", { id: grant.id, approve: true, scopes: ["sandbox"] })).status).toBe(403);
+    expect((await mine.ask("approveApp", { id: grant.id, approve: true, scopes: ["connect"] })).body).toMatchObject({ scopes: ["mind:read", "connect"], waiting: ["sandbox"] });
+    expect((await mine.ask("approveApp", { id: grant.id, approve: false, scopes: ["sandbox"] })).body).toMatchObject({ scopes: ["mind:read", "connect"], waiting: [] });
+    await client.close();
+  });
+
   test("one that lacks a scope can't give it", async () => {
     const reader = await phone(["mind:read"]);
     const request = await asking(new Provider(CIMD));

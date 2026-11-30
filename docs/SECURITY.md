@@ -1868,7 +1868,7 @@ internet, so it is off until you open it, and small.
   400, never a 500. The token and revocation endpoints read forms, which don't nest. Tested with 20,000 deep on `/mcp`
   (the body, a tool's arguments in each era, `_meta`), on registration (past its size, and within it but too deep), and
   in a metadata document, the node answering after (`apps.e2e.test.ts`, `auth-server.test.ts`, `mcp-remote.test.ts`,
-  core's `json-bounded.test.ts`; four mutations, each red).
+  core's `json-bounded.test.ts`).
 - **An app at work is one more agent, with less.** Its principal is `arm:app.<grant>`, a name no arm can be minted
   under and no stored arm token authenticates as. Its tools are the primary's own (`tools.ts`, as stdio's), cut to its
   scopes and what it reads, run in the node through the same routes, scope checks and input validation as every
@@ -1887,7 +1887,7 @@ internet, so it is off until you open it, and small.
   - with no limit above zero (the default), nothing it does spends: its archive searches go by words alone, so a query
     reaches no embedder; what it would write (`remember`, `note_idea`, `sandbox_save`, `skill_write`) is refused while a
     model that isn't on a machine of yours indexes the archive; the tasks it asks for are charged as they are asked. The
-    refusal says how to raise the limit (tested end to end, with three mutations, each red);
+    refusal says how to raise the limit (tested end to end);
   - its sandboxes have no network and no models whatever it asks, and are never kept, so nothing it runs reaches out
     or spends;
   - your mail, Drive, Home Assistant and books (the private connectors) are refused to it, a call or a tool's
@@ -1904,26 +1904,26 @@ internet, so it is off until you open it, and small.
 - **Your control.** Settings → Permissions → Connected apps (any device of yours sees each app's grant, last use,
   calls today and what it committed; a device that holds `fleet:admin` turns apps on and off, approves, and sets a
   limit; any of yours revokes), and `invincible apps list|on|off|approve|decline|limit|revoke`.
-- **The tests.** `packages/node/test/auth-server.test.ts` (each rule of the authorization server: PKCE, plain refused,
-  the metadata document's id and redirects, private hosts, resources, codes, expiry, revocation, rotation and reuse,
-  registration; nine of ten mutations that take a rule out turn its test red, the tenth a redirect check that `!ok`
-  already covers), `packages/node/test/apps.e2e.test.ts` (the MCP SDK's own client through the whole flow by its
-  metadata document and by registration, a 2025-06-18 client and a 2026-07-28 one over raw requests, Origin, method,
-  token, the scopes cut, a wider scope waiting, an outward call asking, a private connector refused, the spend limit, a
-  revocation, a refresh token used twice, the notices, an app's sandbox isolated, a consent from another origin
-  refused; fourteen mutations, each red), `auth-server-strangers.test.ts` (a loopback redirect's port, a metadata document's fields, its host's addresses and the
-  one it is fetched at, the caps over all sources, a request you have open, and what ends a grant), in `apps.e2e.test.ts`
-  a real device of yours that holds the everyday scopes alone (its key signs its consent; it gives no scope it lacks and
-  no money, approves nothing, and revoked takes what it allowed with it; three more mutations, each red),
-  `packages/node/test/app-asks.test.ts` (the primary can't approve an app's
-  ask; what an app committed), `apps-list.test.ts` (an A2A grant listed beside an MCP one, each saying which, and a
-  consent split as its resource says), `apps-cli.test.ts`, and the web app's `views/apps.test.ts`. The
-  consent page was pressed in a real Chrome by a paired browser (30 November 2026, light and dark): Allow, the choices
-  reaching the grant as picked, Deny, the approval step's Not now and Approve, each back at a loopback app with its code or
-  refusal and `iss`. Signing in first and coming back to the consent was not. The authorization
-  server's tests also hold a grant to its resource both ways (an MCP grant's token refused at `/a2a`, an A2A grant's at
-  `/mcp`), what `verify` hands a resource, a resource's own metadata, and one day's money across charges and spends;
-  five more mutations, each red.
+- **The tests** (`packages/node/test/` unless said).
+  - `auth-server.test.ts`: the authorization server rule by rule, a grant held to its resource both ways (an MCP grant's
+    token refused at `/a2a`, an A2A grant's at `/mcp`), what `verify` hands a resource, and one day's money across charges
+    and spends. `auth-server-strangers.test.ts`: a loopback redirect's port, a metadata document's fields, its host's
+    addresses and the one it is fetched at, the caps over all sources, a request you have open, and what ends a grant.
+  - `apps.e2e.test.ts`, over real HTTP: the MCP SDK's own client through the whole flow by a metadata document and by
+    registration, a 2025-06-18 client and a 2026-07-28 one over raw requests; a device of yours that holds the everyday
+    scopes alone (its key signs its consent; it gives no scope it lacks and no money, approves nothing, and revoked takes
+    what it allowed with it), and one that approves only what it holds; Origin, method, token and listener, the scopes cut,
+    a wider scope waiting, an outward call asking, a private connector refused, the spend limit, a revocation, a refresh
+    token used twice, the notices, an app's sandbox isolated, a stranger's deep JSON.
+  - `mcp-remote.test.ts`: 2026-07-28's headers, methods and codes, and a RangeError. `apps-said.test.ts`: the ledger
+    lines, the notices told once, and $0. `apps-list.test.ts`: an A2A grant beside an MCP one, and every tool decided.
+    `app-asks.test.ts`: the primary can't approve an app's ask. `apps-cli.test.ts`, and the web app's `views/apps.test.ts`.
+  - 55 rules were taken out one at a time (30 November 2026), and each turned its test red. One more, that a route of an
+    app's own checks its grant is still in force, stayed green: the token's check comes first, so it is a second lock that
+    nothing reaches alone.
+  - The consent page was pressed in a real Chrome by a paired browser (30 November 2026, light and dark): Allow, the choices
+    reaching the grant as picked, Deny, the approval step's Not now and Approve, each back at a loopback app with its code
+    or refusal and `iss`. Signing in first and coming back to the consent was not.
 - **Residual risk.**
   - **What it reads goes to the app's company.** `mind:read` is your memory and the ledger, and the ledger can hold
     words of private things already noted there (a mail's first lines). The page says so; "the ledger alone" narrows it.
@@ -1931,7 +1931,7 @@ internet, so it is off until you open it, and small.
     app's model into calling its tools: what that can do is what its grant allows, and every outward or spending step
     still waits for you.
   - **An app's name is its claim.** Anyone can call a client "Claude". The page shows what it can't fake: its metadata
-    document's host, and where it returns, matched exactly. A registered client has no host of its own, and the page
+    document's host, and where it returns, matched as above. A registered client has no host of its own, and the page
     says so. Allow only what you just started yourself.
   - **A bearer token is good to whoever holds it** for fifteen minutes; a stolen refresh token is good until either side
     uses it twice, which ends them all.

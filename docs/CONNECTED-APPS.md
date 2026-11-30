@@ -50,7 +50,7 @@ which spends model money outside any budget.
 ## How you consent
 
 1. The client sends your browser to `/oauth/authorize` on the node's public origin. The node checks the client, its
-   redirect URI (exact), PKCE (`S256` only: none, or `plain`, is refused), and the resource (this node's MCP endpoint,
+   redirect URI (exact, but for a native app's loopback port), PKCE (`S256` only: none, or `plain`, is refused), and the resource (this node's MCP endpoint,
    RFC 8707). A bad client or redirect gets a page of the node's, never a redirect.
 2. The node sends your browser to its own web app's consent page at the same origin. You are signed in there already,
    or you sign in as Easy Connect has it (a provider of yours, or an invite).
@@ -60,7 +60,7 @@ which spends model money outside any budget.
    device holds itself. The client gets a code (single use, five minutes, bound to it, its redirect, its PKCE challenge
    and the resource), with `iss` (RFC 9207).
 5. Its tokens: an access token for 15 minutes, bound to this node's MCP endpoint; a refresh token that rotates at each
-   use, and whose reuse ends every token of the grant. Tokens are kept as hashes.
+   use, and whose reuse ends the grant. Tokens are kept as hashes.
 6. A new connection is a notice to every device of yours, and a ledger line. So are a refresh token used twice (every
    token of the grant ends) and an app reaching its spend or rate limit.
 
