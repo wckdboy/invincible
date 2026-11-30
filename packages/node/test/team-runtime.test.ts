@@ -745,6 +745,8 @@ test("a coding tool on a task with a budget is offered only the models it can co
  * counts at more than $0, never on one it counts as nothing, nor on a coding tool's own sign-in (a seat), whose spend
  * isn't counted at all. */
 const handedTask = { ...task, budgetUsd: 2, givenBy: `node:n_${"A".repeat(43)}` };
+/** A connected app's, which runs as another node's does: in a VM of its own, its commands under the handed helper. */
+const appTask: TeamTask = { ...task, budgetUsd: 2, app: { id: `ag_${"A".repeat(22)}`, name: "Example App" } };
 
 test("another node's task runs only on a model its budget counts at more than $0, and with none nothing is called", async () => {
   const script = () => [say("1. Make the change."), say("```sh\necho one\n```"), say("DONE\nBuilt."), say("PASS\nFine.")];
@@ -985,7 +987,7 @@ test("another node's task runs each command under the handed helper: its gates' 
 /* Nor do its `desktop` commands go round the helper (the third re-review's R3-3): main's shortcut, which hands a plain
  * `desktop <verb>` to the VM's desktop process as its words alone, came first, so `desktop start` and `desktop app …`,
  * its giver's gates among them, started what no gate's end, task's end or deadline reached. */
-test("another node's task runs its `desktop` commands under the handed helper too, its giver's gates among them", async () => {
+for (const [whose, theirs] of [["another node's", handedTask], ["a connected app's", appTask]] as const) test(`${whose} task runs its \`desktop\` commands under the handed helper too, its giver's gates among them`, async () => {
   const words: string[][] = [];
   const commands: string[] = [];
   let gateRuns = 0;
@@ -998,10 +1000,10 @@ test("another node's task runs its `desktop` commands under the handed helper to
   const script = () => [say("1. Open a terminal on the desktop."), say("```sh\ndesktop app xterm\n```"), say("DONE\nOpened."), say("PASS\nFine.")];
   const f = fixture(script(), { exec, execArgv });
   f.store.emit(f.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
-  await f.runtime.executeTask(member, { ...handedTask, gates: ["desktop start"] }, f.context);
+  await f.runtime.executeTask(member, { ...theirs, gates: ["desktop start"] }, f.context);
   expect(words).toEqual([]);
   // (The helper is the command's first word, never inside the gateway's: its mode, then the task; a gate's copy last.)
-  const as = (mode: string) => (command: string) => command.startsWith("/usr/bin/python3 -I -c ") && command.includes(`sys.argv[4:6]))' ${mode} '${handedTask.id}' `) && (mode === "gate") === / \/gates\/[0-9a-f]{32}$/.test(command);
+  const as = (mode: string) => (command: string) => command.startsWith("/usr/bin/python3 -I -c ") && command.includes(`sys.argv[4:6]))' ${mode} '${theirs.id}' `) && (mode === "gate") === / \/gates\/[0-9a-f]{32}$/.test(command);
   const gates = commands.filter((c) => c.includes("desktop start"));
   expect(gates.length).toBeGreaterThan(1);
   expect(gates.every(as("gate"))).toBe(true);
@@ -3543,6 +3545,10 @@ test("an agent's task in a repository starts from the repository as it is now, i
   // the command), makes the task's worktree from what it fetched, and writes down the commit it started from. The
   // agent's own task carries the node's word that it is (its worktree may come from a spare: warm-worktree.test.ts).
   expect(start).toStartWith("INVINCIBLE_TASK_WARM=1 python3 -I -c '");
+  // (A connected app's doesn't, as another node's doesn't: its worktree is made fresh.)
+  const its = repoTask({ task: { ...task, app: appTask.app! } });
+  await its.run().catch(() => {});
+  expect(plain(its.commands[0]!)).toStartWith("python3 -I -c '");
   expect(start).toEndWith(` '/work/tasks/${task.id}' '/work/.agent/base/${task.id}'`);
   for (const part of ["'fetch'", "INVINCIBLE_REPO_URL", "os.path.expanduser('~'), '.invincible-gateway.json'", "'worktree','add','--detach'", "origin/HEAD"]) expect(start).toContain(part);
   expect(start).not.toMatch(/gw_[A-Za-z0-9]/);
@@ -3840,6 +3846,7 @@ test("light by default holds for every other task: no desktop starts for one tha
   expect(await starts(true, { ...task, goal: "Fix the crash reported in https://github.com/example/app/issues/12, and verify the fix." })).toBe(0);
   expect(await starts(true, { ...task, goal: "Open https://example.test/status and find the build's number." })).toBe(1);
   expect(await starts(false, { ...task, goal: DESKTOP_GOAL })).toBe(0);
+  expect(await starts(true, { ...appTask, goal: DESKTOP_GOAL }, true)).toBe(0);
   // (Another node's task's commands all run under the handed helper, bounded with it: nothing of it starts outside them.)
   expect(await starts(true, { ...handedTask, goal: DESKTOP_GOAL }, true)).toBe(0);
 });
@@ -4039,7 +4046,7 @@ test("a steer's line on the trail: yours as You, your agent's as Your agent, its
   expect(progress({ type: "steered", step: 0, by: "primary", text: "Keep the old reader.\nIt still has users." })).toBe("Steered · Your agent: Keep the old reader.\nIt still has users.");
 });
 
-test("a task another node handed over has its gates bounded in all, every round counted (its gates are that node's commands); yours as before", async () => {
+for (const [whose, theirs] of [["another node handed over", { ...task, givenBy: handedTask.givenBy }], ["a connected app asked for", { ...appTask, budgetUsd: undefined }]] as const) test(`a task ${whose} has its gates bounded in all, every round counted (its gates are that node's commands); yours as before`, async () => {
   // Its gate takes 600 s each time it runs and fails: 600 s before the work, what is left after it, then none.
   const slow = (timeouts: number[], limits: number[] = []): TeamRuntimeDeps["exec"] => async (_m, command, timeoutSec) => {
     if (!command.includes("bun test required-check")) return result();
@@ -4054,7 +4061,7 @@ test("a task another node handed over has its gates bounded in all, every round 
   const handed = fixture(script(), { exec: slow(handedTimeouts, handedLimits) });
   // (Another node's task runs only on a model its budget counts above $0: priced, the fixture's local/fake is one.)
   handed.store.emit(handed.identity, "price.set", { model: "local/fake", price: { input: 1, output: 2 } });
-  const outcome = await handed.runtime.executeTask(member, { ...task, givenBy: `node:n_${"A".repeat(43)}` }, handed.context);
+  const outcome = await handed.runtime.executeTask(member, theirs, handed.context);
   expect(outcome.verified).toBe(false);
   // (Each gate's copy of its tree is counted with it: 1 ms in this fake, so after one gate's 600 s, 299 s are left whole.)
   const left = Math.floor(HANDED_GATE_SECONDS - 600 - 0.001);
@@ -4322,6 +4329,8 @@ describe("a task a connected app asked for", () => {
       expect(outcome.verified).toBe(true);
       for (const part of ["mkdir -p '/work/tasks/", "echo built", "bun test required-check", "end_task(sys.argv[1])"]) expect([part, inVm.some((c) => plain(c).includes(part) || c.includes(part))]).toEqual([part, true]);
       expect(inAgents).toEqual([]);
+      // (What it left running is ended as it ends, after the last of its gates.)
+      expect(inVm.findLastIndex((c) => c.includes("end_task(sys.argv[1])"))).toBeGreaterThan(inVm.findLastIndex((c) => c.includes("bun test required-check") || c.includes("echo built")));
       // Leased its agent's models that a budget counts, and let go.
       expect(made).toEqual([{ task: task.id, models: ["paid/m"], released: true }]);
       expect(seats).toBe(0);

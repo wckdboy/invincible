@@ -44,12 +44,12 @@ function world(document: Record<string, unknown> = {}) {
   const idOf = (r: Response) => r.headers.get("location")!.split("/#/apps/allow/")[1]!;
   const raw = async (form: Record<string, string>, source = "198.51.100.1") => (await auth.handle(new Request(`${ORIGIN}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: CIMD, ...form }).toString() }), "/oauth/token", source))!;
   const token = async (form: Record<string, string>) => (await (await raw(form)).json()) as Record<string, string>;
-  const allow = async (redirect = "https://app.example.test/cb", by = "c_phone", waiting: string[] = []) => {
-    const { redirect: back, grant } = auth.consent(idOf(await authorize({ redirect_uri: redirect })), { allow: true, scopes: ["mind:read"], waiting, agents: [], dailyUsd: 0, terms: {}, expiresAt: clock.now + 30 * 86_400_000, by }, ORIGIN);
+  const allow = async (redirect = "https://app.example.test/cb", by = "c_phone", waiting: string[] = [], dailyUsd = 0) => {
+    const { redirect: back, grant } = auth.consent(idOf(await authorize({ redirect_uri: redirect })), { allow: true, scopes: ["mind:read"], waiting, agents: [], dailyUsd, terms: {}, expiresAt: clock.now + 30 * 86_400_000, by }, ORIGIN);
     return { code: new URL(back).searchParams.get("code")!, grant: grant!.id, redirect };
   };
-  const connect = async (redirect?: string, by?: string, waiting?: string[]) => {
-    const a = await allow(redirect, by, waiting);
+  const connect = async (redirect?: string, by?: string, waiting?: string[], dailyUsd?: number) => {
+    const a = await allow(redirect, by, waiting, dailyUsd);
     return { ...a, ...((await token({ grant_type: "authorization_code", code: a.code, redirect_uri: a.redirect, code_verifier: VERIFIER })) as { access_token: string; refresh_token: string }) };
   };
   return { auth, db, clock, yours, fetched, addresses, doc, authorize, idOf, raw, token, allow, connect, events };
@@ -277,6 +277,21 @@ describe("what a device approved", () => {
     for (const sets of [order, order.slice(0, 4), order.slice(1), [...order].reverse()]) {
       for (const gone of [["c_tablet", "c_laptop"], ["c_laptop", "c_tablet"]]) expect(await limits(sets, gone, true)).toEqual(await limits(sets, gone, false));
     }
+  });
+
+  test("a limit one of them lowered below what the consent gave stays there once swept, and its lowering another's is kept with that one", async () => {
+    const w = world();
+    for (const d of ["c_laptop", "c_tablet"]) w.yours.add(d);
+    const a = await w.connect(undefined, undefined, undefined, 30);
+    const now = () => (w.auth.sweep(), w.auth.grant(a.grant)!.dailyUsd);
+    expect(now()).toBe(30);
+    w.auth.setDaily(a.grant, 5, "c_laptop");
+    w.yours.delete("c_laptop");
+    expect([now(), now()]).toEqual([5, 5]);
+    w.auth.setDaily(a.grant, 20, "c_tablet");
+    expect(now()).toBe(20);
+    w.yours.delete("c_tablet");
+    expect(now()).toBe(5);
   });
 
   test("however often it was set, a removal of everyone who set it falls to what the consent gave, or lower", async () => {

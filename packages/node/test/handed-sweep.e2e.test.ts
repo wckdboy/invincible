@@ -178,6 +178,26 @@ test("as the node comes back, what runs of handed tasks cut off left on an agent
 }, 60_000);
 
 /*
+ * A connected app's task runs the same way (docs/CONNECTED-APPS.md), with the fabric on or off: an agent of whom it knows
+ * one is asked.
+ */
+test("a node whose fabric is off asks an agent a connected app's task was given to", async () => {
+  daemon ??= await start();
+  expect(await until(() => daemon!.store.lww(`calibration:${daemon!.identity.id}`) !== null)).toBe(true);
+  await api("saveAgent", { id: "ivy", name: "Ivy", role: "engineer", repository: "https://github.com/you/project" });
+  const { workspace } = await api<{ workspace: { id: string } }>("provisionAgent", { id: "ivy" });
+  await daemon.stop();
+  daemon = null;
+  const team = new TeamStore(join(home.dir, "team.db"));
+  const app = team.createTask({ room: team.direct("ivy").id, assignee: "ivy", title: "Asked for", goal: "Asked for" }, { words: { of: "app", app: { id: `ag_${"A".repeat(22)}`, name: "Claude" } } }).id;
+  team.finish(app, "stopped", "Stopped by you.");
+  team.close();
+  docker.execs.length = 0;
+  daemon = await start();
+  expect(await until(() => docker.execs.some((e) => e.container === containerName(workspace.id) && e.cmd.join(" ").includes("found = set()")))).toBe(true);
+}, 60_000);
+
+/*
  * And only where there can be any (the eighth fabric review's R8-2): on a node whose fabric is off, an agent of whom it
  * knows no task another node handed is asked nothing of handed leftovers as the node starts. Her VM is asked what handed
  * tasks left running there (endLeftovers, since R3-5), as every agent's is, and nothing more. (This node's fabric is off:

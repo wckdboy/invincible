@@ -1026,6 +1026,7 @@ try {
       if (!said.ok || body.result?.isError) throw new Error(`an app's ${params.name}: ${said.status} ${body.result?.content?.[0]?.text ?? ""}`);
     }
   };
+  let declinedAsk: string | null = null;
   if (routes.switchApps && routes.appConsent) {
     await admin("setPublicOrigin", { origin });
     await admin("switchApps", { on: true, asks: 1 });
@@ -1035,10 +1036,14 @@ try {
     // Its asks, so Needs you and a task's thread show a connected app's beside your agents'.
     await admin("setConnector", { id: "notes", manifest: { id: "notes", label: "Notes", origin: "https://notes.example.test", tools: { post: { description: "Post a note.", method: "POST", path: "/notes", params: { text: { type: "string", required: true } }, class: "outward" } } } });
     await askAsApp(claude.client, claudeAt, claudes, [
-      { name: "team_ask", arguments: { agent: "ada", title: "Summarise the importer's open questions", goal: "Read the importer's notes and list what is still open, with who it waits on.", budgetUsd: 1 } },
+      // (Declined below, where pictures are taken: its work given again says whose it is.)
+      ...(SHOTS && !SHIFTS ? [{ name: "team_ask", arguments: { agent: "ada", title: "Tidy the importer's fixtures", goal: "Remove the fixtures no test reads any more, and say which.", budgetUsd: 0.5 } }] : []),
+      { name: "team_ask", arguments: { agent: "ada", title: "Summarise the importer's open questions", goal: "Read the importer's notes and list what is still open, with who it waits on.\n\nFor each one, say where it was raised, what has been tried since, and what would settle it. Leave out what a later note already answers.\n\nKeep it to a page, grouped by who it waits on, the oldest first.", budgetUsd: 1 } },
       { name: "connector_call", arguments: { connector: "notes", tool: "post", args: { text: "Draft for the team" }, why: "The user asked me to share this." } },
     ]);
     await allowApp((await appAt("Cursor", "http://localhost:8787/callback", "mind:read sandbox")).request, { scopes: ["mind:read", "sandbox"], reads: "ledger", days: 7 });
+    declinedAsk = ((await admin("team")).tasks as { id: string; title: string }[]).find((task) => task.title === "Tidy the importer's fixtures")?.id ?? null;
+    if (declinedAsk) await admin("controlTeam", { task: declinedAsk, action: "stop" });
   }
   const gaveIn = await fetch(`http://127.0.0.1:${port}${routes.chat!.path}`, {
     method: "POST",
@@ -1615,17 +1620,24 @@ try {
     /** A connected app's row in Needs you, opened once its list has loaded (a phone's sheet opens before it has). */
     const openApps = (kind: string) =>
       `new Promise((done) => { const until = performance.now() + 15000; const look = () => { const row = document.querySelector(".decision[data-app][data-kind=${kind}] .decision-open"); if (row) { row.click(); done(); } else if (performance.now() > until) done(); else setTimeout(look, 50); }; look(); })`;
+    /** Its one answer pressed there, the same. */
+    const answerApps = (kind: string) => openApps(kind).replace(".decision-open", ".answer");
+    /** Waits until something of this selector begins or ends with these words (an app's name is quoted text, with no mark of its own). */
+    const saying = (selector: string, words: string) =>
+      `new Promise((done) => { const until = performance.now() + 15000; const look = () => { if ([...document.querySelectorAll(${JSON.stringify(selector)})].some((el) => el.textContent.trim().startsWith(${JSON.stringify(words)}) || el.textContent.trim().endsWith(${JSON.stringify(words)})) || performance.now() > until) done(); else setTimeout(look, 50); }; look(); })`;
     const views: View[] = [
       // Connected apps (views/apps.ts): the consent page an app sends your browser to, and the apps in Settings → Permissions.
       ...(asking
         ? [
             { name: "apps-consent", hash: `#/apps/allow/${asking}`, wait: ".solo-card.consent .consent-scope" },
             // (Allowed, from a device that may approve what it asked for too: that step, a request of its own each time.)
-            { name: "apps-approve", hash: "", request: () => appAt("ChatGPT", "https://chatgpt.example.test/connector/oauth_callback", "mind:read chat connect sandbox").then((one) => `#/apps/allow/${one.request}`), steps: ["new Promise((done) => setTimeout(done, 1200))", press("Allow")], wait: ".solo-card.consent .consent-head q" },
-            { name: "settings-apps", hash: "#/settings/permissions", wait: ".settings-panel .item-title q" },
-            // (An app's ask: its task's thread, and its call's whole card.)
+            { name: "apps-approve", hash: "", request: () => appAt("ChatGPT", "https://chatgpt.example.test/connector/oauth_callback", "mind:read chat connect sandbox").then((one) => `#/apps/allow/${one.request}`), steps: ["new Promise((done) => setTimeout(done, 1200))", press("Allow"), saying(".consent-head h1", "is allowed")], wait: ".solo-card.consent .consent-head" },
+            { name: "settings-apps", hash: "#/settings/permissions", steps: [saying(".settings-panel .item-title", "“")], wait: ".settings-panel .item-title" },
+            // (An app's ask: its task's thread, the whole of it before a yes, and its call's whole card; and its work given again.)
             { name: "apps-ask-task", hash: "#/inbox", steps: [openApps("proposal")], wait: ".thread-ask .callout" },
+            { name: "apps-ask-whole", hash: "#/inbox", steps: [answerApps("proposal")], wait: "dialog .ask-whole" },
             { name: "apps-ask-call", hash: "#/inbox", steps: [openApps("action")], wait: "dialog .quote" },
+            ...(declinedAsk ? [{ name: "apps-again", hash: `#/task/${declinedAsk}`, steps: ["new Promise((done) => setTimeout(done, 1200))", press("Give again…")], wait: "dialog .callout" }] : []),
           ]
         : []),
       { name: "agents", hash: "#/team" },

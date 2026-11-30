@@ -1995,10 +1995,10 @@ internet, so it is off until you open it, and small.
     `lib/roster.test.ts`: what each surface says. `connectors.e2e.test.ts`: a yes here alone, naming the app.
     `merge-proven.e2e.test.ts`: no ship or merge of its own. `apps-backup.e2e.test.ts`: a restored backup.
     `team-runtime.test.ts` and `key-gateway.test.ts`: the fence, and no key. `wire-bombs.test.ts`: above. `apps-cli.test.ts`, and the web app's `views/apps.test.ts`.
-  - Rules were taken out one at a time (30 November 2026), 62 before the first independent review and 170 of those its
-    findings brought, and each turned its test red but where said here. One, that a route of an
-    app's own checks its grant is still in force, stayed green: the token's check comes first, so it is a second lock that
-    nothing reaches alone.
+  - Rules were taken out one at a time (30 November 2026), 62 before the first independent review, 170 of those its
+    findings brought and 125 of those its re-review's did, and each turned its test red but two, second locks that nothing
+    reaches alone: that a route of an app's own checks its grant is still in force (the token's check comes first), and
+    that a yes to a proposal names its app though its work was approved (a proposal never carries that approval).
   - The consent page was pressed in a real Chrome by a paired browser (30 November 2026, light and dark): Allow, the choices
     reaching the grant as picked, Deny, the approval step's Not now and Approve, each back at a loopback app with its code
     or refusal and `iss`. Signing in first and coming back to the consent was not.

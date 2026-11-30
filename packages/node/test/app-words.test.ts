@@ -94,11 +94,20 @@ describe("N1: given again, an app's work is the app's still", () => {
     const w = world();
     const before = w.ask();
     w.team.control({ task: before.id, action: "approve", app: APP.id });
+    w.store.claim(before.id);
+    expect(w.store.task(before.id)!.app!.began).toBe(w.clock.now);
     w.store.finish(before.id, "failed", "Its gates failed.");
     const given = again(w, w.store.task(before.id)!);
     expect(given).toMatchObject({ status: "queued", budgetUsd: 2, app: APP });
     expect(given.app!.began).toBeUndefined();
     expect(again(w, w.store.task(before.id)!, undefined, { budgetUsd: 1 }).budgetUsd).toBe(1);
+  });
+
+  test("work that isn't here is no work to give again, and nothing is made of it", () => {
+    const w = world();
+    const gone = { room: "workshop", assignee: "ada", title: "Gone", goal: "Gone." };
+    expect(w.said(() => w.store.createTask(gone, { words: { of: "you", after: "task-nosuchtask00" } }))).toBe("No such team task to give again.");
+    expect(w.store.tasks()).toEqual([]);
   });
 
   test("your own work given again names no app and is none's", () => {
@@ -126,11 +135,13 @@ describe("N3: an app's words nobody said yes to aren't the primary's to start, w
   test("its whole words with more around them, its spelling changed by case and marks, and its title as a goal", () => {
     const w = world();
     const { goal } = w.ask("Tidy the importer's notes");
-    for (const words of [`${goal} Please.`, `Do this: ${goal}`, goal.toUpperCase().replace(/[.,]/g, " -- "), "tidy the importer’s notes", "Please tidy the importer's notes, all of them."]) {
+    for (const words of [`${goal} Please.`, `Do this: ${goal}`, goal.toUpperCase().replace(/[.,]/g, " -- "), "tidy the importer’s notes", "Tidy the importers notes", "Please tidy the importer's notes, all of them."]) {
       expect([words, w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal: words, budgetUsd: 1 }, { words: its }))]).toEqual([words, expect.stringContaining("An app you connected asked for that work")]);
       expect(w.said(() => w.team.approveOwnOrSay(propose(w, words).id, "small"))).toContain("An app you connected asked for that work");
     }
     expect(w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Tidy the importer's notes", goal: "Go on.", budgetUsd: 1 }, { words: its }))).toContain("An app you connected asked for that work");
+    // (Beginning alike isn't holding the whole of it.)
+    expect(w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal: "Tidy the importer's changelog.", budgetUsd: 1 }, { words: its }))).toBe("queued");
     // Its words put another way can't be told from the primary's own: SECURITY.md says so.
     expect(w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal: "Clean up what the importer wrote.", budgetUsd: 1 }, { words: its }))).toBe("queued");
   });
@@ -272,6 +283,20 @@ describe("N11: a resume gives each piece of work a conversation of its own", () 
     w.clock.now += 60_000;
     expect(w.store.resumeRestarted()).toBe(1);
     expect(w.store.appOfChain(w.store.job(heard.id)!.chainId)).toMatchObject(APP);
+  });
+
+  test("proposed in a conversation of yours, after an app's work you approved: the app's, not yet approved, and its own conversation once it is", () => {
+    const w = world();
+    const first = w.team.createTask({ room: "workshop", assignee: "ada", title: "Tidy", goal: "Tidy the notes.", budgetUsd: 1 }, { words: asked });
+    w.team.control({ task: first.id, action: "approve", app: APP.id });
+    const chain = w.chat();
+    const then = w.store.createTask({ room: "workshop", assignee: "lin", title: "Then", goal: "Then this.", budgetUsd: 1, dependsOn: [first.id] }, { words: { of: "agent", agent: "lin", chainId: chain } });
+    expect(then.app).toEqual(APP);
+    expect(w.store.appOfChain(chain)).toBeNull();
+    w.team.control({ task: then.id, action: "stop" });
+    expect(w.said(() => w.team.control({ task: then.id, action: "resume" }))).toContain("asked for this");
+    w.team.control({ task: then.id, action: "resume", app: APP.id });
+    expect(w.store.appOfChain(w.store.task(then.id)!.chainId)).toEqual(APP);
   });
 
   test("passed on, declined and named nowhere: your resume of it is its first yes, though you approved what it came from", () => {

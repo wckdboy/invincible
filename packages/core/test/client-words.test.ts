@@ -9,6 +9,10 @@ describe("a client's own words", () => {
       expect(appName(clientWords(blank))).toBe("“an app”");
     }
     expect(clientWords("Cl\u3164au\u2800de\u200d")).toBe("Cl au de");
+    // Inside a name, too; a mark stands on a letter, and what no font has a shape for is nothing to see.
+    expect(clientWords("Cl\ufe0fau\u034fde\u17b4")).toBe("Claude");
+    expect([clientWords("\u0301Claude"), clientWords("My \u0301Claude")]).toEqual(["Claude", "My Claude"]);
+    expect(clientWords("\ue000\ue001")).toBe("");
   });
 
   test("a name of any script stays as it is, its accents too", () => {

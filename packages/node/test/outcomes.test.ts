@@ -111,6 +111,17 @@ describe("an outcome it owns", () => {
     expect(w.prompts[0]).toContain("Done when: not said yet");
     expect(w.prompts[0]).toContain("@ada");
   });
+  // The connected apps' re-review, N3: an app's words nobody said yes to, as a step of an outcome, by its title as by its goal.
+  test("a look gives no task in the words of a connected app's ask you haven't approved", async () => {
+    const w = world([{ calls: [give("ada", "Tidy the importer's notes", 1, { goal: "Something of its own." }), give("ada", "Set up the Gradle project", 1)] }], undefined, new Promise(() => {}));
+    w.store.createTask({ room: w.store.direct("ada").id, assignee: "ada", title: "Tidy the importer's notes", goal: "An app's own words.", budgetUsd: 1 }, { words: { of: "app", app: { id: `ag_${"A".repeat(22)}`, name: "Claude" } } });
+    // (Only its title is the app's: its goal is the look's.)
+    w.runner.create({ title: "Android app", goal: "Port the iPhone app to Android.", agents: ["ada"], budgetUsd: 20 });
+    await until(() => w.results.length === 2);
+    expect(w.results[0]).toMatch(/^Not done: An app you connected asked for that work \(“Tidy the importer's notes”, task-[\w-]+\) and you haven't approved it: giving it is yours\.$/);
+    expect(w.results[1]).toMatch(/^Given: task-.+ to @ada/);
+  });
+
   // The re-check of 27 November, U1 (R11a, R11b): an outcome's look gives no work behind a pause of yours, as nothing it
   // gives on its own word does (TeamService.whyYours); it is told an agent you paused is paused, not free.
   test("a look gives no task to an agent you paused, nor in its room once you paused it: it is told so, and nothing waits behind your pause", async () => {
