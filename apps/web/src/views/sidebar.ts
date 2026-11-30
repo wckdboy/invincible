@@ -90,11 +90,21 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
     const face = kept && kept.look === row.look ? kept.face : h("span", { class: "roster-face" }, row.face());
     const label = `${withState(row.name, row.state)}${row.line ? `: ${row.line}` : ""}${row.end?.mark ? `, ${row.end.mark}` : ""}${row.end?.time ? `, ${row.end.time}` : ""}`;
     const attrs = { class: "roster-row", "data-state": row.state, title: label, "aria-label": row.end ? label : null, "aria-current": current === row.key ? "page" : null };
+    const name = h("span", { class: "roster-name" }, row.name);
+    const line = h("span", { class: "roster-line" }, row.line);
     const parts = [
       face,
-      h("span", { class: "roster-text" }, h("span", { class: "roster-name" }, row.name), h("span", { class: "roster-line" }, row.line)),
-      // (Its dot's place is kept whether or not it shows, so a row never moves as its dot comes and goes.)
-      row.end ? h("span", { class: "roster-end", "aria-hidden": "true" }, h("span", { class: "roster-time tnum" }, row.end.time), h("span", { class: "roster-mark", "data-on": row.end.mark ? "" : null })) : null,
+      row.end
+        ? // A list's row, as the iPhone's: when, on its name's line; its dot on its line's, so the line runs to the dot,
+          // not to a column of times. (Its dot's place is kept whether or not it shows, so a row never moves as its dot
+          // comes and goes; both are in the row's name for a screen reader.)
+          h(
+            "span",
+            { class: "roster-text" },
+            h("span", { class: "roster-top" }, name, h("span", { class: "roster-time tnum", "aria-hidden": "true" }, row.end.time)),
+            h("span", { class: "roster-bottom" }, line, h("span", { class: "roster-mark", "aria-hidden": "true", "data-on": row.end.mark ? "" : null })),
+          )
+        : h("span", { class: "roster-text" }, name, line),
     ];
     const el = row.run
       ? h("button", { ...attrs, type: "button", onclick: () => (picked(), row.run?.()) }, ...parts)

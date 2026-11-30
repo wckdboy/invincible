@@ -33,3 +33,16 @@ describe("a phone's list, at its foot", () => {
     expect(await listSheet()).not.toMatch(/\bdescription:/);
   });
 });
+
+describe("a row of a phone's list", () => {
+  test("says when on its name's line and puts its dot on its line's, as the iPhone's, so its line runs to the dot and not to a column of times", async () => {
+    const sidebar = await source("./sidebar.ts");
+    expect(sidebar).toMatch(/h\("span", \{ class: "roster-top" \}, name, [^\n]*roster-time/);
+    expect(sidebar).toMatch(/h\("span", \{ class: "roster-bottom" \}, line, [^\n]*roster-mark/);
+    expect(sidebar).not.toContain('class: "roster-end"');
+    const css = (await source("../index.html")).replace(/\/\*[^]*?\*\//g, "").replace(/\s+/g, " ");
+    // (The line takes what the row has but the dot; the dot keeps its place at the end whether or not it shows.)
+    expect(css).toMatch(/\.roster-bottom > \.roster-line \{[^}]*flex: 1;/);
+    expect(css).toMatch(/\.roster-bottom > \.roster-mark \{[^}]*margin-left: auto;/);
+  });
+});
