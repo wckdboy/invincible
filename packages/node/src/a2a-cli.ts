@@ -1,5 +1,5 @@
 import { plainLine, plainText, shownExactly, type RouteName } from "@invincible/core";
-import { type OutsideAgentView, outsideCalled, outsideGivenBy, outsideKeyProvider, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a";
+import { type A2AServeStatus, type OutsideAgentView, outsideCalled, outsideGivenBy, outsideKeyProvider, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a";
 import { outsideAskLines } from "./app-ask-lines.ts";
 
 /*
@@ -33,7 +33,15 @@ checked; sending one a task is outward, and waits for your yes unless you allowe
   a2a key <agent> [--header x-api-key]   a key for it, typed into a hidden prompt: sealed in the vault, pinned to its
                                     origin and entered for it alone; --clear takes it off
   a2a refresh <agent>               read its card again (its service still at its origin, its signing key the one pinned)
-  a2a remove <agent> [--yes]        remove it: its tasks stay as they ended`;
+  a2a remove <agent> [--yes]        remove it: its tasks stay as they ended
+
+Your agents over A2A (this node's A2A server: its signed card at its public origin; each caller authorized by
+this node's authorization server and held to its grant: which agents, a spend limit a day)
+  a2a serve [on|off]                serve them, or stop (off until you say); with none, where it stands and why
+  a2a expose <agent> on|off ["<what its skill says>"]
+                                    offer one of your agents to connected apps, or take it back (none until you say;
+                                    one holding your keys, or in sensitive mode, never). Its card is public: the words
+                                    are yours, never its job's`;
 
 const indent = (text: string) => plainText(text).trimEnd().split("\n").map((l) => `    ${l}`).join("\n");
 
@@ -68,6 +76,12 @@ function showTask(t: OutsideTaskView, print: (s: string) => void): void {
   if (t.state === "asks") print(`  waits for your yes: invincible a2a approve ${t.id} (or decline)`);
 }
 
+function printServing(s: A2AServeStatus, print: (line: string) => void): void {
+  print(s.served ? `Serving your exposed agents over A2A: its card is at ${s.card}` : `Not serving over A2A${s.why ? `: ${s.why}` : ""}.${s.on ? "" : " Turn it on with invincible a2a serve on."}`);
+  if (!s.exposed.length) print("No agent is exposed: invincible a2a expose <agent> on");
+  for (const e of s.exposed) print(`  ${e.agent} · ${plainLine(e.description)}`);
+}
+
 export async function a2aCommand(api: Api, sub: string | undefined, args: string[], flags: Flags, write: (s: string) => void = console.log, readSecret?: (prompt: string) => Promise<string>, confirm: (question: string) => boolean = () => false): Promise<void> {
   const print = write;
   const need = (value: string | undefined, usage: string): string => {
@@ -79,6 +93,20 @@ export async function a2aCommand(api: Api, sub: string | undefined, args: string
     if (!agents.length) print("No outside agents yet: invincible agents add https://agent.example.com");
     for (const a of agents) print(agentLine(a));
     for (const t of tasks.slice(0, 30)) print(taskLine(t));
+    return;
+  }
+  if (sub === "serve") {
+    const said = args[0];
+    if (said !== undefined && said !== "on" && said !== "off") throw new Error("usage: invincible a2a serve [on|off]");
+    const status = said === undefined ? await api.call<A2AServeStatus>("a2aServing") : await api.call<A2AServeStatus>("setA2aServing", { on: said === "on" });
+    printServing(status, print);
+    return;
+  }
+  if (sub === "expose") {
+    const agent = need(args[0], 'a2a expose <agent> on|off ["<what its skill says>"]');
+    if (args[1] !== "on" && args[1] !== "off") throw new Error('usage: invincible a2a expose <agent> on|off ["<what its skill says>"]');
+    const description = args.slice(2).join(" ").trim();
+    printServing(await api.call<A2AServeStatus>("exposeToA2a", { agent, on: args[1] === "on", ...(description ? { description } : {}) }), print);
     return;
   }
   if (sub === "help") {

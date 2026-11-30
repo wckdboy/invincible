@@ -67,6 +67,18 @@ function api() {
 }
 
 describe("invincible a2a", () => {
+  test("serve and expose say where it stands, and why it serves nothing", async () => {
+    const calls: { name: string; input: unknown }[] = [];
+    const status = { on: true, served: false, why: "this node has no authorization server yet", origin: "https://node.example.test", card: "https://node.example.test/.well-known/agent-card.json", exposed: [{ agent: "ada", description: "Ada fixes imports.", exposedAt: 0 }] };
+    const api = { call: async <T,>(name: string, input?: unknown): Promise<T> => (calls.push({ name, input }), status as T) };
+    const out: string[] = [];
+    await a2aCommand(api, "serve", ["on"], {}, (s) => out.push(s));
+    await a2aCommand(api, "expose", ["ada", "on", "Ada", "fixes", "imports."], {}, (s) => out.push(s));
+    expect(calls).toEqual([{ name: "setA2aServing", input: { on: true } }, { name: "exposeToA2a", input: { agent: "ada", on: true, description: "Ada fixes imports." } }]);
+    expect(out[0]).toBe("Not serving over A2A: this node has no authorization server yet.");
+    await expect(a2aCommand(api, "serve", ["maybe"], {}, () => {})).rejects.toThrow(/usage/);
+  });
+
   test("agents add <url> adds an outside agent; agents add <id> stays your own", async () => {
     const a = api();
     const out: string[] = [];
