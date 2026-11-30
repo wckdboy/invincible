@@ -90,7 +90,9 @@ import {
   type NoticeView,
   type DeviceView,
   equalBytes,
+  argStrings,
   findSecrets,
+  holdsHidden,
   SECRET_REDIRECT,
   type FleetView,
   type NodeIdentity,
@@ -1519,6 +1521,8 @@ export function createApp(ctx: AppContext) {
   /** The agents a seat here may serve: this node's team's, each as it made them (none here when this node has no team). */
   const seatRoster = (id: string) => ctx.team?.store.agent(id) ?? null;
 
+  /** What is scanned of what isn't text: its JSON, and each text in it that holds what is never drawn as it is (JSON spells a control character out). */
+  const wordsOf = (value: unknown): string[] => [JSON.stringify(value), ...argStrings(value).filter(holdsHidden)];
   function guardAgainstSecrets(...texts: string[]): void {
     for (const text of texts) {
       const finding = findSecrets(text, scanOptions)[0];
@@ -2095,7 +2099,7 @@ export function createApp(ctx: AppContext) {
   function prepareAnswer(input: ChatInput, p: Principal, about?: string, zone?: string | null) {
     // Every message goes to a provider, whoever "said" it, so all of them are scanned: what tools came to and how they
     // were called among them.
-    guardAgainstSecrets(...input.messages.flatMap((m) => [m.content, ...(m.results ?? []).map((r) => r.content), ...(m.calls ?? []).map((c) => JSON.stringify(c.input))]));
+    guardAgainstSecrets(...input.messages.flatMap((m) => [m.content, ...(m.results ?? []).map((r) => r.content), ...(m.calls ?? []).flatMap((c) => wordsOf(c.input))]));
     const { tools: wantTools, save, conversation: continued, project: projectId, retry, archive: wantArchive, memories: wantMemories, attempt, run, ...request } = input;
     if (run && !hisOwnRun(p)) throw new HttpError(403, "only its own runs are given its skills");
     const asked = request.messages.at(-1)!;
@@ -5130,7 +5134,7 @@ export function createApp(ctx: AppContext) {
     investigations: () => ({ investigations: investigationViews() }),
     registerInvestigation: (input) => {
       // Recorded before anything runs, with its digest: what was promised can't drift afterwards.
-      guardAgainstSecrets(JSON.stringify(input.registration));
+      guardAgainstSecrets(...wordsOf(input.registration));
       const id = `inv_${randomId(16)}`;
       ctx.store.emit(ctx.identity, "investigation.registered", {
         id,
@@ -5259,7 +5263,7 @@ export function createApp(ctx: AppContext) {
     },
     decide: async (input) => {
       // The state and questions go to a provider, like chat: nothing credential-shaped.
-      guardAgainstSecrets(JSON.stringify(input));
+      guardAgainstSecrets(...wordsOf(input));
       try {
         return await decide({ store: ctx.store, vault: ctx.vault, ...(ctx.fetch ? { fetch: ctx.fetch } : {}) }, input);
       } catch (error) {
@@ -5466,7 +5470,7 @@ export function createApp(ctx: AppContext) {
         throw new HttpError(400, (error as Error).message);
       }
       // What it wrote is shown to you, and becomes a loop's text if you add it: no keys in it.
-      guardAgainstSecrets(JSON.stringify(input.task), JSON.stringify(input.wakes ?? []), input.label ?? "", input.why ?? "");
+      guardAgainstSecrets(...wordsOf(input.task), ...wordsOf(input.wakes ?? []), input.label ?? "", input.why ?? "");
       const on = input.on ? fullNode(input.on).id : null;
       const draft = ctx.loopDrafts.add({
         name: input.name,
@@ -5505,7 +5509,7 @@ export function createApp(ctx: AppContext) {
         throw new HttpError(400, (error as Error).message);
       }
       // Loops replicate in plaintext and their text reaches models: no keys in them.
-      guardAgainstSecrets(JSON.stringify(task), JSON.stringify(wakes), input.label ?? "");
+      guardAgainstSecrets(...wordsOf(task), ...wordsOf(wakes), input.label ?? "");
       const keep = existing && ctx.store.activeDevice(existing.on) ? existing.on : null;
       const on = input.on ? fullNode(input.on).id : (keep ?? defaultRunner(task).id);
       const label: string | undefined = input.label ?? existing?.label ?? undefined;
@@ -5647,7 +5651,7 @@ export function createApp(ctx: AppContext) {
       // entry it names is checked on its own: inside the JSON ("secret":"cloudflare") a name reads as a password.
       const { auth, ...described } = manifest;
       guardAgainstSecrets(
-        JSON.stringify({ ...described, ...(auth ? { auth: { ...auth, secret: undefined } } : {}), tools: Object.fromEntries(Object.entries(manifest.tools).map(([k, t]) => [k, t.description])) }),
+        ...wordsOf({ ...described, ...(auth ? { auth: { ...auth, secret: undefined } } : {}), tools: Object.fromEntries(Object.entries(manifest.tools).map(([k, t]) => [k, t.description])) }),
         auth?.secret ?? "",
       );
       ctx.store.emit(ctx.identity, "connector.set", { id: manifest.id, manifest: manifest as unknown as Record<string, unknown> });

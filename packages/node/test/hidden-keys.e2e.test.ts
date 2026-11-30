@@ -32,6 +32,7 @@ const SPELLED: readonly (readonly [name: string, key: string])[] = [
   ["a variation selector between every two", apart("\u{e0100}")],
   ["the emoji's", apart("\ufe0f")],
   ["a soft hyphen", apart("\u00ad")],
+  ["a control", apart("\u0007")],
 ];
 
 const root = mkdtempSync(join(tmpdir(), "invincible-hidden-keys-"));
@@ -89,6 +90,10 @@ const DOORS: readonly (readonly [RouteName, (words: string) => unknown])[] = [
   ["callConnector", (w) => ({ connector: "forge", tool: "post", args: { text: w } })],
   ["setOrder", (w) => ({ connector: "forge", tool: "post", args: { text: w }, label: "words" })],
   ["writeSkill", (w) => ({ doc: { title: "Tidy notes", when: "often", steps: [w], proof: [], pitfalls: [] } })],
+  ["chat", (w) => ({ messages: [{ role: "user", content: "go on" }, { role: "assistant", content: "", calls: [{ id: "c1", name: "look", input: { at: { words: [w] } } }] }, { role: "user", content: "", results: [{ id: "c1", content: "ok" }] }] })],
+  ["registerInvestigation", (w) => ({ registration: { question: w, hypothesis: "h", alternative: "a", predictions: [{ id: "P1", statement: "s", quantity: "q", expected: "e", refutedIf: "r" }], method: "m", verification: ["v"], uncertainty: "u", decision: "d" } })],
+  ["draftLoop", run],
+  ["setConnector", (w) => ({ id: "shop", manifest: { id: "shop", label: "Shop", origin: "https://shop.example.test", tools: { look: { description: w, method: "GET", path: "/", class: "read" } } } })],
   ["decide", (w) => ({ state: w, questions: { which: { type: "noul", instructions: "Which?" } } })],
 ];
 
@@ -97,7 +102,8 @@ describe("a key with what is never drawn between its characters, at the routes",
     expect([(await call(name, input(KEY))).status, "as it is written"]).toEqual([422, "as it is written"]);
     for (const [how, spelled] of SPELLED) {
       const said = await call(name, input(`use ${spelled} for it`));
-      expect([how, said.status]).toEqual([how, 422]);
+      // (A rule's words hold no control at all: its schema says so first.)
+      expect([how, said.status]).toEqual([how, name === "setRule" && how === "a control" ? 400 : 422]);
     }
     const plain = await call(name, input("use the forge for it"));
     expect([422, 400]).not.toContain(plain.status);
