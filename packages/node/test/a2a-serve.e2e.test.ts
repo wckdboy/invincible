@@ -87,6 +87,7 @@ describe("the node's A2A server", () => {
     const apps: A2AApps = {
       on: () => true,
       count: () => null,
+      record: () => {},
       ask: (by, { agent, ...task }) => ({ ok: true, task: store.createTask({ room: room.id, assignee: agent, ...task }, { words: { of: "app", app: { id: by.id, name: by.client.name } } }) }),
     };
     daemon.a2aServer.attach({ authority: () => authority, apps: () => apps });

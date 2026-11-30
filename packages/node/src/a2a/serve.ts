@@ -27,7 +27,7 @@ import {
   type InvincibleReceipt,
   nestsWithin,
 } from "@invincible/core/a2a";
-import { appName, asShown, b64u, canonical, CONNECTED_APP, type NodeIdentity, plainLine, plainText, sameOrigin, signingPublicKey, type TeamTask } from "@invincible/core";
+import { appArm, appName, asShown, b64u, canonical, CONNECTED_APP, type NodeIdentity, plainLine, plainText, sameOrigin, signingPublicKey, type TeamTask } from "@invincible/core";
 import type { LedgerEntryInput } from "@invincible/sandbox";
 import { z } from "zod";
 import { encoded } from "../jwks.ts";
@@ -87,7 +87,19 @@ export interface A2AApps {
   /** Counts a call against its grant's limits: why it is past them, or null. */
   count(grant: A2AGrant): string | null;
   /** Asks one of your agents for a task, as `teamAsk` does: a proposal, its budget charged against the grant's day. */
-  ask(grant: A2AGrant, input: { agent: string; title: string; goal: string; budgetUsd: number }): { ok: true; task: TeamTask } | { ok: false; why: string };
+  ask(grant: A2AGrant, input: { agent: string; title: string; goal: string; budgetUsd: number }): { ok: true; task: TeamTask } | { ok: false; status: number; why: string };
+  /** The ledger line of one call, as every app's is written: by its name and how it ended, and no word of its. */
+  record(grant: A2AGrant, line: A2ALine): void;
+}
+
+/** One call of an app's, as its ledger line says it. */
+export interface A2ALine {
+  class: "create" | "modify";
+  name: string;
+  outcome: "ok" | "failed" | "refused";
+  agent?: string;
+  usd?: number;
+  status?: number;
 }
 
 /** Your agents, as A2A reads them and stops a task a caller asked for (TeamService, through server.ts). */
@@ -595,8 +607,9 @@ export class A2AServer {
     const reached = (): string => {
       const reachable = this.offered().map((o) => o.agent.id).filter((id) => grant.agents.includes(id));
       const agent = named === undefined ? reachable[0] : reachable.find((id) => id === named);
-      if (agent === undefined) throw new Forbidden();
-      return agent;
+      if (agent !== undefined) return agent;
+      this.record(grant, { class: "create", name: "SendMessage", outcome: "refused", ...(named !== undefined && this.ports.team?.()?.agent(named) ? { agent: named } : {}), status: 403 });
+      throw new Forbidden();
     };
     let agent = reached();
     const push = request.configuration?.taskPushNotificationConfig;
@@ -630,7 +643,7 @@ export class A2AServer {
     }));
     this.db.query("UPDATE served SET team_task = ?, rejected = ? WHERE id = ?").run(asked.ok ? asked.task.id : null, asked.ok ? null : asked.said, id);
     if (!asked.ok) this.db.query("DELETE FROM served WHERE grant = ?1 AND rejected IS NOT NULL AND id NOT IN (SELECT id FROM served WHERE grant = ?1 AND rejected IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT ?2)").run(grant.id, SERVE_LIMITS.rejected);
-    this.record(grant, agent, asked.ok ? "ask" : "deny", asked.ok ? "a connected app asked an agent you offer for a task: a proposal that waits for you" : "a connected app asked past what its grant allows", `SendMessage ${id}${asked.ok ? ` → ${asked.task.id} · $${budgetUsd}` : ""}`);
+    this.record(grant, { class: "create", name: "SendMessage", agent, ...(asked.ok ? { outcome: "ok", usd: budgetUsd } : { outcome: asked.status === 403 || asked.status === 429 ? "refused" : "failed", status: asked.status }) });
     this.changed();
     const row = this.mine(id, grant);
     if (push && asked.ok) this.pushKeep(row, grant, push);
@@ -639,22 +652,29 @@ export class A2AServer {
 
   /** An ask, made as connected apps make it: the task, or which of this node's fixed words say it wasn't. Why is yours
    * to read, in this node's log: it can name a grant, its money, an agent's node or a path. */
-  private asking(grant: A2AGrant, ask: () => ReturnType<A2AApps["ask"]>): { ok: true; task: TeamTask } | { ok: false; said: string } {
+  private asking(grant: A2AGrant, ask: () => ReturnType<A2AApps["ask"]>): { ok: true; task: TeamTask } | { ok: false; said: string; status: number } {
     let reason: string;
     let said: string;
+    let status: number;
     try {
       const asked = ask();
       if (asked.ok) return asked;
-      [reason, said] = [why(asked.why), REJECTED.limits];
+      [reason, said, status] = [why(asked.why), REJECTED.limits, asked.status];
     } catch (error) {
-      [reason, said] = [why(error), REJECTED.failed];
+      const thrown = (error as { status?: unknown } | null)?.status;
+      [reason, said, status] = [why(error), REJECTED.failed, Number.isInteger(thrown) ? (thrown as number) : 500];
     }
     this.deps.log(`a2a serve: ${grant.principal} asked, and wasn't taken: ${reason}`);
-    return { ok: false, said };
+    return { ok: false, said, status };
   }
 
-  private record(grant: A2AGrant, target: string, verdict: LedgerEntryInput["verdict"], reason: string, detail: string): void {
-    this.deps.ledger?.({ class: "create", resource: "app", target: `${grant.principal} ${target}`, verdict, run: `arm:${grant.principal}`, reason, detail });
+  /** A line of connected apps' own. (One that can't be written stops nothing: what it says was done, or refused, is.) */
+  private record(grant: A2AGrant, line: A2ALine): void {
+    try {
+      this.ports.apps?.()?.record(grant, line);
+    } catch (error) {
+      this.deps.log(`a2a serve: a line of ${grant.principal}'s wasn't written: ${why(error)}`);
+    }
   }
 
   /** A served task as the protocol says it: its state, and words of the node's own alone, until it ended. */
@@ -719,8 +739,8 @@ export class A2AServer {
   private cancel(id: string, grant: A2AGrant): A2ATask {
     const row = this.mine(id, grant);
     if (A2A_TERMINAL.has(this.view(row).status.state)) throw new ProtocolError("taskNotCancelable", "that task has ended");
-    this.ports.team?.()?.stop(row.team_task!, `The connected app that asked for it (${grant.principal}) canceled it.`);
-    this.record(grant, row.agent, "allow", "a connected app canceled a task it asked for", `CancelTask ${id}`);
+    this.ports.team?.()?.stop(row.team_task!, "Canceled by the connected app that asked for it.");
+    this.record(grant, { class: "modify", name: "CancelTask", outcome: "ok", agent: row.agent });
     this.changed();
     return this.view(row);
   }
@@ -847,7 +867,7 @@ export class A2AServer {
     this.db
       .query("INSERT INTO served_push (id, task, grant, url, token, scheme, credentials, ver) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(task, id) DO UPDATE SET url = excluded.url, token = excluded.token, scheme = excluded.scheme, credentials = excluded.credentials, last = NULL, failures = 0, next = 0, ver = excluded.ver")
       .run(id, row.id, grant.id, url.href, config.token ?? null, config.authentication?.scheme ?? null, config.authentication?.credentials ?? null, randomUUID());
-    this.record(grant, url.host, "allow", "a connected app asked to be told of its task at this address", `CreateTaskPushNotificationConfig ${row.id}`);
+    this.record(grant, { class: "modify", name: "CreateTaskPushNotificationConfig", outcome: "ok", agent: row.agent });
     return this.pushView(this.pushRow(row.id, id)!);
   }
 
@@ -871,7 +891,8 @@ export class A2AServer {
   }
 
   private pushDelete(task: string, id: string, grant: A2AGrant): void {
-    this.db.query("DELETE FROM served_push WHERE task = ? AND id = ?").run(this.mine(task, grant).id, id);
+    const row = this.mine(task, grant);
+    if (this.db.query("DELETE FROM served_push WHERE task = ? AND id = ?").run(row.id, id).changes > 0) this.record(grant, { class: "modify", name: "DeleteTaskPushNotificationConfig", outcome: "ok", agent: row.agent });
   }
 
   /**
@@ -933,7 +954,7 @@ export class A2AServer {
         { fetch: this.fetch, resolve: this.resolve, yours: false, timeoutMs: 10_000, still: () => this.wanted(p) },
       );
       await response.body?.cancel().catch(() => {});
-      this.deps.ledger?.({ class: "outward", resource: "app", target: `app.${p.grant} ${host}`, verdict: "allow", reason: "a connected app told of its task, where it asked", detail: `${p.task} · ${response.status}` });
+      this.deps.ledger?.({ class: "outward", resource: "app", target: host, verdict: "allow", run: appArm(p.grant), reason: "a connected app told of its task, where it asked", detail: `app=${p.grant} push=${p.task} ${response.status}` });
       return response.status >= 200 && response.status < 300;
     } catch (error) {
       this.deps.log(`a2a push to ${host}: ${why(error)}`);

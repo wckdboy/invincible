@@ -64,7 +64,7 @@ describe("a stream over A2A, at a listener with a short idle timer", () => {
     store = new TeamStore(join(home.dir, "team.db"));
     const grant: A2AGrant = { id: "g1", client: { id: "https://acme.example.test/c.json", name: "Acme" }, scopes: ["chat"], agents: ["ada"], principal: "app.g1", expiresAt: Date.now() + 3600_000 };
     const authority: A2AAuthority = { verify: (bearer, resource) => (bearer === TOKEN && resource === "/a2a" ? { ok: true, grant } : { ok: false, why: "unknown" }), grant: (id) => (id === grant.id ? grant : null), alive: () => true, resourceMetadataUrl: (at, path) => `${at}/.well-known/oauth-protected-resource${path}` };
-    const apps: A2AApps = { on: () => true, count: () => null, ask: (by, { agent, ...task }) => ({ ok: true, task: store.createTask({ room: room.id, assignee: agent, ...task }, { words: { of: "app", app: { id: by.id, name: by.client.name } } }) }) };
+    const apps: A2AApps = { on: () => true, count: () => null, record: () => {}, ask: (by, { agent, ...task }) => ({ ok: true, task: store.createTask({ room: room.id, assignee: agent, ...task }, { words: { of: "app", app: { id: by.id, name: by.client.name } } }) }) };
     daemon.a2aServer.attach({ authority: () => authority, apps: () => apps });
   });
   afterAll(async () => {

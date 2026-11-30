@@ -90,16 +90,19 @@ function world(opts: Options = {}) {
     alive: (grant) => !revoked.has(grant.id),
     resourceMetadataUrl: (at, path) => (meets("resourceMetadataUrl"), `${at}/.well-known/oauth-protected-resource${path}`),
   };
+  /** Each line written of a call, as connected apps write them. */
+  const lines: ({ grant: string } & Parameters<A2AApps["record"]>[1])[] = [];
   const rules: A2AApps = {
     on: () => apps,
+    record: (grant, line) => void lines.push({ grant: grant.id, ...line }),
     count: () => (meets("count"), ++counted > 1000 ? "this app made its most calls in a minute" : null),
     ask: (grant, input) => {
       const thrown = opts.throws?.();
       if (thrown) throw thrown;
-      if (!grant.agents.includes(input.agent)) return { ok: false, why: "this app may ask only its own agents" };
+      if (!grant.agents.includes(input.agent)) return { ok: false, status: 403, why: "this app may ask only its own agents" };
       const used = charged.get(grant.id) ?? 0;
       const daily = opts.dailyUsd ?? 2;
-      if (used + input.budgetUsd > daily) return { ok: false, why: `that budget ($${input.budgetUsd.toFixed(2)}) is more than this app has left of its $${daily.toFixed(2)} a day ($${(daily - used).toFixed(2)})` };
+      if (used + input.budgetUsd > daily) return { ok: false, status: 403, why: `that budget ($${input.budgetUsd.toFixed(2)}) is more than this app has left of its $${daily.toFixed(2)} a day ($${(daily - used).toFixed(2)})` };
       charged.set(grant.id, used + input.budgetUsd);
       asked.push({ grant: grant.id, ...input });
       const task = { id: `task-${String(tasks.size).padStart(12, "0")}`, room: "r", assignee: input.agent, title: input.title, goal: input.goal, dependsOn: [], gates: ["bun test packages/secret-place"], budgetUsd: input.budgetUsd, status: "proposed", verified: false, progress: "", output: "", error: null, chainId: "c", createdAt: Date.now(), updatedAt: Date.now() } as unknown as TeamTask;
@@ -135,7 +138,7 @@ function world(opts: Options = {}) {
     rpc(token, "SendMessage", { message: { messageId: more.id ?? crypto.randomUUID(), role: "ROLE_USER", parts: [{ text: words }], ...(more.skill ? { metadata: { skill: more.skill } } : {}) }, ...(more.metadata ? { metadata: more.metadata } : {}), ...(more.configuration ? { configuration: more.configuration } : {}) });
   const send = async (token: string, words: string, more: Parameters<typeof say>[2] = {}) => ((await (await say(token, words, more)).json()) as any).result.task;
   const call = async (token: string, method: string, params: unknown) => (await (await rpc(token, method, params)).json()) as any;
-  return { fail: (at: string, error: Error) => void failing.set(at, error), unhandled: () => unhandled, grants, failures: () => new Database(opts.path!, { readonly: true }).query<{ failures: number }, []>("SELECT failures FROM served_push").all().map((r) => r.failures), rows: (table: string) => new Database(opts.path!, { readonly: true }).query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n, server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
+  return { fail: (at: string, error: Error) => void failing.set(at, error), unhandled: () => unhandled, grants, lines, failures: () => new Database(opts.path!, { readonly: true }).query<{ failures: number }, []>("SELECT failures FROM served_push").all().map((r) => r.failures), rows: (table: string) => new Database(opts.path!, { readonly: true }).query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n, server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
 }
 const done: Partial<TeamTask> = { status: "done", verified: true, progress: "", output: "Fixed the import of ISO dates; four tests cover it.\n\nReview: PASS", record: { startedAt: 0, endedAt: 42_000, ended: "done", commands: 3, revisions: 0, spent: [], proof: { before: [1], after: [0], review: "pass", sameModel: false } } };
 
@@ -343,7 +346,7 @@ describe("what a caller's message becomes", () => {
     const named = world({ grants: { good: grantOf("g1", { client: { id: "c", name: "Acme” · Outside agent “Ada" } }) } });
     await named.send("good", "Fix it");
     expect(named.asked[0]!.title).toBe("Asked by Connected app “Acme' · Outside agent 'Ada”");
-    expect(w.ledger.find((l) => l.resource === "app")).toMatchObject({ verdict: "ask", target: "app.g1 ada" });
+    expect(w.lines).toEqual([{ grant: "g1", class: "create", name: "SendMessage", outcome: "ok", agent: "ada", usd: 1 }]);
   });
 
   test("is called in your lists by this node's own words, never the stranger's, and holds nothing you can't see (M3)", async () => {
@@ -525,6 +528,33 @@ describe("what a caller's message becomes", () => {
       else w.agents.ada![end] = true;
       expect([end, w.server.mayStart(task), w.server.mayStart("task-of-nobodys")]).toEqual([end, expect.stringContaining("no longer offered"), null]);
     }
+  });
+
+  test("each call that asks, changes or is refused is a line of connected apps' own, by its name and its status and no word of its; a read is none", async () => {
+    const w = world({ dailyUsd: 2, throws: () => (w.asked.length >= 2 ? Object.assign(new Error("moss's VM is on tower"), { status: 409 }) : null) });
+    const push = { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook", id: "one" } } };
+    const task = await w.send("good", "Fix it, says someone", push);
+    await w.send("good", "And that");
+    await w.send("good", "Past its VM");
+    expect((await w.say("good", "Reach Lin", { skill: "lin" })).status).toBe(403);
+    expect((await w.say("good", "Reach it", { skill: "someone's secret words" })).status).toBe(403);
+    await w.call("good", "GetTask", { id: task.id });
+    await w.call("good", "ListTasks", {});
+    await w.call("good", "DeleteTaskPushNotificationConfig", { taskId: task.id, id: "one" });
+    await w.call("good", "CancelTask", { id: task.id });
+    expect(w.lines).toEqual([
+      { grant: "g1", class: "create", name: "SendMessage", outcome: "ok", agent: "ada", usd: 1 },
+      { grant: "g1", class: "modify", name: "CreateTaskPushNotificationConfig", outcome: "ok", agent: "ada" },
+      { grant: "g1", class: "create", name: "SendMessage", outcome: "ok", agent: "ada", usd: 1 },
+      { grant: "g1", class: "create", name: "SendMessage", outcome: "failed", agent: "ada", status: 409 },
+      { grant: "g1", class: "create", name: "SendMessage", outcome: "refused", agent: "lin", status: 403 },
+      { grant: "g1", class: "create", name: "SendMessage", outcome: "refused", status: 403 },
+      { grant: "g1", class: "modify", name: "DeleteTaskPushNotificationConfig", outcome: "ok", agent: "ada" },
+      { grant: "g1", class: "modify", name: "CancelTask", outcome: "ok", agent: "ada" },
+    ]);
+    const past = world({ dailyUsd: 0 });
+    await past.send("good", "One");
+    expect(past.lines).toEqual([{ grant: "g1", class: "create", name: "SendMessage", outcome: "refused", agent: "ada", status: 403 }]);
   });
 
   test("cut off as it was asked, a message is never asked again: it is told that it may have been, in this node's fixed words", async () => {
@@ -808,7 +838,7 @@ describe("push notifications", () => {
       const task = await w.send("good", "Fix it");
       const answer = await w.rpc("good", "CreateTaskPushNotificationConfig", { taskId: task.id, url: "https://push.example.test/hook", authentication: { scheme: "Bearer", credentials: "fake-push-credential" } });
       expect([end, answer.status]).toEqual([end, 401]);
-      expect([end, w.ledger.filter((l) => l.detail?.startsWith("CreateTaskPushNotificationConfig"))]).toEqual([end, []]);
+      expect([end, w.lines.filter((l) => l.name === "CreateTaskPushNotificationConfig")]).toEqual([end, []]);
       expect([end, w.rows("served_push")]).toEqual([end, 0]);
     }
   });
