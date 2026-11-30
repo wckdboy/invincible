@@ -10,7 +10,7 @@
 
 import { EMOJI, HIDDEN, HIDES } from "./hidden.ts";
 
-export { HIDDEN_RANGES, holdsHidden, withoutHidden } from "./hidden.ts";
+export { EMOJI_SELECTOR, HIDDEN_RANGES, holdsHidden, spacedLine, withoutHidden } from "./hidden.ts";
 
 /** Every kind of line break: CRLF, a bare carriage return, NEL, the line and paragraph separators. */
 const BREAKS = /\r\n?|[\u0085\u2028\u2029]/g;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { codeTokenShaped, ConnectorManifest, credentialsIn, findSecrets, notifyLine, redact, SeatLabel, type SecretFinding, type SkillDoc, skillSecret, tokenShaped } from "../src/index.ts";
+import { codeTokenShaped, ConnectorManifest, credentialsIn, findSecrets, GENERIC_NOTIFICATION, notifyClean, notifyLine, readNotifyPayload, redact, SeatLabel, type SecretFinding, type SkillDoc, skillSecret, tokenShaped } from "../src/index.ts";
 import { holdsSecret } from "../src/a2a-words.ts";
 import { marked } from "../src/secret-scan.ts";
 
@@ -136,5 +136,16 @@ describe("at core's doors", () => {
     expect(ConnectorManifest.safeParse({ ...manifest, headers: { "x-app": "words" } }).success).toBe(true);
     const said = ConnectorManifest.safeParse({ ...manifest, headers: { "x-app": apart(key, "\u00ad") } });
     expect(said.success ? [] : said.error.issues.map((issue) => issue.message)).toContain("keys go in the vault, never in a manifest");
+  });
+
+  test("a notification that holds anything hidden is never ours as it stands, and its words are cleaned with a space for each", () => {
+    const payload = { ...GENERIC_NOTIFICATION, body: `use ${key}` };
+    expect(readNotifyPayload(payload)).not.toBeNull();
+    for (const [name, hidden] of UNDRAWN) {
+      expect([name, readNotifyPayload({ ...payload, body: `use ${apart(key.slice(0, 20), hidden)}` })]).toEqual([name, null]);
+      expect([name, notifyClean(`one${hidden}two`, 60)]).toEqual([name, "one two"]);
+    }
+    // (An emoji is drawn with its own selector.)
+    expect(notifyClean("done ❤\ufe0f 1\ufe0f\u20e3", 60)).toBe("done ❤\ufe0f 1\ufe0f\u20e3");
   });
 });

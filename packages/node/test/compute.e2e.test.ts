@@ -401,3 +401,8 @@ describe("adapting when the compute changes", () => {
     expect(more.some((line) => /Another machine like ultra would carry 6 slots instead of 3/.test(line))).toBe(true);
   });
 });
+
+test("a run's label is one line, a space where anything hid in it", async () => {
+  await call("effort", { run: "q-hidden0001", effort: 2, label: "write\u{e0041}hi\u202eto\u{e0100}a\n file" });
+  expect((await call<{ entries: LedgerEntry[] }>("ledger")).entries.find((one) => one.run === "q-hidden0001")?.detail).toBe("write hi to a file");
+});

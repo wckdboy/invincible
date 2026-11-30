@@ -1,4 +1,4 @@
-import { type ForgeKind, ForgeLogin, type ForgeRepositoryView, ForgeScope, parseRemote } from "@invincible/core";
+import { type ForgeKind, ForgeLogin, type ForgeRepositoryView, ForgeScope, parseRemote, spacedLine } from "@invincible/core";
 import { plainly } from "@invincible/models";
 import { bytesWithin } from "./bounded.ts";
 
@@ -90,16 +90,14 @@ export async function whoAmI(fetchFn: typeof fetch, kind: ForgeKind, url: string
   return { login: login.data, scopes };
 }
 
-/** What a terminal or a page would take for more than text: controls, and the marks that turn text's direction or hide it. */
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 /**
  * A forge's text, held to its shape and shown as text alone (a title, a description, a name, an address): each
- * character that isn't text a space, a run of space one. A forge's answer is anyone's words: a collaborator's
+ * character that hides (core's hidden.ts) a space, a run of space one, so no name reads as another's for what is in it. A forge's answer is anyone's words: a collaborator's
  * repository, a pull request's title, may carry a terminal's escapes (`invincible account repos` and `chat` print it).
  */
 const text = (value: unknown, max = 300): string | null => {
   if (typeof value !== "string" || value.length === 0 || value.length > max) return null;
-  return value.replace(HIDDEN, " ").replace(/\s+/g, " ").trim() || null;
+  return spacedLine(value) || null;
 };
 
 /** One repository as a forge says it, held to its shape; null when it isn't one (no https address a remote can take). */

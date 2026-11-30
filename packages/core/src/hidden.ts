@@ -20,10 +20,15 @@ export const HIDDEN_RANGES: readonly (readonly [first: number, last: number])[] 
 const classOf = (ranges: typeof HIDDEN_RANGES): string => ranges.map(([first, last]) => `\\u{${first.toString(16)}}-\\u{${last.toString(16)}}`).join("");
 /** What hides, as a pattern's class has it. */
 export const HIDES = classOf(HIDDEN_RANGES);
-/** The emoji variation selector where it is what makes an emoji one (❤️, 1️⃣): kept there, and hidden anywhere else. */
+/** The emoji variation selector. */
+export const EMOJI_SELECTOR = 0xfe0f;
+/** It, where it is what makes an emoji one (❤️, 1️⃣): kept there, and hidden anywhere else. */
 export const EMOJI = "(\\p{Extended_Pictographic}\\ufe0f|[0-9#*]\\ufe0f\\u20e3)";
 /** Anything hidden, and (its first group) an emoji with its own selector, to be kept as it is. */
 export const HIDDEN = new RegExp(`${EMOJI}|[${HIDES}\\ufe0f]`, "gu");
+/** One line, a space where anything hidden was: for words that must not read as others for what is in them, or that are cut to a length. */
+export const spacedLine = (text: string): string => text.replace(HIDDEN, (_, emoji?: string) => emoji ?? " ").replace(/\s+/g, " ").trim();
+
 /** What hides, and ends no line (an emoji's selector too): what stands between two characters shown one after the other. */
 const BETWEEN = `${classOf(HIDDEN_RANGES.filter(([first]) => first !== 0x0d && first !== 0x85))}\\ufe0f`;
 const ANY_HIDDEN = new RegExp(`[${BETWEEN}\\u0085]`, "u");

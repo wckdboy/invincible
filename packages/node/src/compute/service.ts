@@ -36,6 +36,7 @@ import {
   policyOf,
   redact,
   SELF_ACTION_RUN,
+  spacedLine,
   whatMoreBuys,
 } from "@invincible/core";
 import { roster } from "@invincible/models";
@@ -155,13 +156,8 @@ interface Tracked {
 const RUN_KEPT_MS = 2 * 60 * 60_000;
 const MAX_TRACKED = 64;
 
-const clean = (text: string, max: number): string =>
-  redact(text)
-    // Control and bidirectional-override characters never reach a screen through a label.
-    .replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, max);
+/** (Nothing that hides or reorders reaches a screen through a label.) */
+const clean = (text: string, max: number): string => spacedLine(redact(text)).slice(0, max);
 
 const NO_BODY: NodeCapacity = { cores: 1, memoryGb: 1, sandboxes: 0, modelCalls: MODEL_CALLS_DEFAULT, strength: null, speed: null, measured: false, reasons: ["No capability profile yet."] };
 

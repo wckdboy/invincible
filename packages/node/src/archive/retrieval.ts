@@ -1,4 +1,4 @@
-import { type ArchiveContextEntry, type ArchiveHit, randomId } from "@invincible/core";
+import { type ArchiveContextEntry, type ArchiveHit, plainText, randomId } from "@invincible/core";
 
 /*
  * Retrieval: what the primary is given from its archive when a chat, run or investigation
@@ -9,7 +9,7 @@ import { type ArchiveContextEntry, type ArchiveHit, randomId } from "@invincible
  *     none can close it early and speak outside it;
  *   - each record one line of JSON: its text is a JSON string, so a newline, a quote or
  *     a fake "System:" line inside it stays inside the string; "<" is escaped too;
- *   - control, bidirectional and zero-width characters removed (they can hide text);
+ *   - what hides in a text removed (core's plain.ts);
  *   - every record labelled with its trust, untrusted ones said to be strangers' words;
  *   - the instructions around the fence say plainly that nothing inside is an order.
  *
@@ -17,10 +17,8 @@ import { type ArchiveContextEntry, type ArchiveHit, randomId } from "@invincible
  * destructive actions ask the owner; after private data, egress and record tools are refused.
  */
 
-/** Characters that can hide or reorder text: controls (but tab and newline), bidirectional overrides, zero-width. */
-const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
-
-export const clean = (text: string): string => text.replace(HIDDEN, "");
+/** A text with nothing in it that hides or reorders, its lines kept. */
+export const clean = plainText;
 
 export interface ContextRecord {
   hit: ArchiveHit;

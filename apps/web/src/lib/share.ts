@@ -1,3 +1,5 @@
+import { plainText } from "@invincible/core/plain";
+
 /*
  * Something shared to the primary from another app. Android's share sheet opens the installed app at
  * /?share-title=…&share-text=…&share-url=… (the manifest's share_target), and what was shared lands in a
@@ -11,13 +13,10 @@ export const SHARE_PARAMS = { title: "share-title", text: "share-text", url: "sh
 /** No more of it lands in the message box than this. */
 export const SHARE_MAX = 8000;
 
-// Control characters but the line break and the tab, bidirectional overrides and isolates, zero-width characters.
-const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g;
-
 /** What was shared, as the message box takes it: the title, the text, the link (each once), or null if there's nothing. */
 export function readShare(search: string): string | null {
   const query = new URLSearchParams(search);
-  const part = (name: string) => (query.get(name) ?? "").replace(/\r\n?/g, "\n").replace(HIDDEN, "").trim();
+  const part = (name: string) => plainText(query.get(name) ?? "").trim();
   const title = part(SHARE_PARAMS.title);
   const text = part(SHARE_PARAMS.text);
   // Only a web link: anything else (javascript:, a file) is no link of the page's.

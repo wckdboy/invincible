@@ -1,8 +1,9 @@
 /*
  * A notification's payload: the small JSON the node encrypts to a browser and the service
- * worker turns into a notification. Its own file, with no imports, because the service
- * worker reads it at its boundary and should carry nothing else.
+ * worker turns into a notification. Its own file, with no import but what text hides (hidden.ts),
+ * because the service worker reads it at its boundary and should carry nothing else.
  */
+import { spacedLine } from "./hidden.ts";
 
 export const NOTIFY_KINDS = ["needs-you", "approval", "finished", "question", "told"] as const;
 export type NotifyKind = (typeof NOTIFY_KINDS)[number];
@@ -61,12 +62,10 @@ export const isQuietKind = (kind: string): boolean => (NOTIFY_QUIET_KINDS as rea
 export const GENERIC_NOTIFICATION: NotifyPayload = { v: 1, kind: "needs-you", title: "Invincible", body: "Something needs you. Open the app to see it.", open: "inbox", tag: "primary" };
 
 const KINDS = new Set<string>([...NOTIFY_KINDS, "summary", "limit", "test"]);
-// Control characters, bidirectional overrides and isolates, zero-width characters: nothing a lock screen should act on.
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g;
 
-/** Text as a notification may carry it: one line, nothing hidden, cut to `max`. */
+/** Text as a notification may carry it: one line, nothing hidden (core's plain.ts), cut to `max`. */
 export function notifyClean(text: string, max: number): string {
-  const line = text.replace(HIDDEN, " ").replace(/\s+/g, " ").trim();
+  const line = spacedLine(text);
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 
