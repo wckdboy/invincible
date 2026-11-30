@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { asShown, cleanSkillText, codePointLabel, plainLine, plainStream, plainText, shownExactly, visibleText } from "../src/index.ts";
+import { asShown, cleanSkillText, codePointLabel, drawnText, isDrawn, onlyDrawn, plainLine, plainStream, plainText, shownExactly, visibleText } from "../src/index.ts";
 
 /* Words as written, with nothing in them that hides, reorders or steers (plain.ts). */
 
@@ -241,5 +241,32 @@ describe("words as they are shown", () => {
     expect(shownExactly("a\ue000b\ud800c\u2028d\u2029e\rf")).toBe("a⟨U+E000⟩b⟨U+D800⟩c⟨U+2028⟩d⟨U+2029⟩e⟨U+000D⟩f");
     expect(shownExactly("\u{1f600}\u200d\u{1f600}")).toBe("\u{1f600}⟨U+200D⟩\u{1f600}");
     expect(shownExactly(shownExactly("a\u200b\u202e"))).toBe("a⟨U+200B⟩⟨U+202E⟩");
+  });
+});
+
+describe("text of which every character must be seen", () => {
+  const all = Array.from({ length: 0x110000 }, (_, code) => code);
+  test("every character that may be drawn as nothing is shown in its place: each control, format, unassigned and ignorable one, every separator", () => {
+    const of = (property: RegExp) => all.filter((code) => property.test(String.fromCodePoint(code)));
+    const hidden = new Set([...of(/\p{Default_Ignorable_Code_Point}/u), ...of(/\p{Cf}/u), ...of(/\p{Cc}/u), ...of(/\p{Zl}|\p{Zp}/u), ...of(/\p{Co}|\p{Cn}/u), ...of(/\p{Zs}/u), 0x2800, 0x1d159]);
+    hidden.delete(0x20);
+    hidden.delete(0x0a);
+    const passed = [...hidden].filter((code) => drawnText(`a${String.fromCodePoint(code)}b`) !== `a${codePointLabel(String.fromCodePoint(code))}b`);
+    expect(passed.map((code) => code.toString(16)).slice(0, 10)).toEqual([]);
+    expect([...hidden].filter((code) => isDrawn(String.fromCodePoint(code))).length).toBe(0);
+    // (The variation selectors, all 256, and the tags among them: text can be carried in them.)
+    for (const code of [0xfe00, 0xfe0f, 0xe0100, 0xe01ef, 0xe0041, 0x34f, 0x200d, 0x202e, 0x3164]) expect([code.toString(16), hidden.has(code)]).toEqual([code.toString(16), true]);
+    expect(drawnText("a\ud800b")).toBe("a⟨U+D800⟩b");
+  });
+
+  test("what is drawn is as it is: words of any script, their accents, emoji and signs, and a line's end", () => {
+    const words = "plain words, Überraschung, 日本語, עברית, हिन्दी, 👍 ⚠ — “quotes” {\"a\": [1]}\n  and a second line";
+    expect(drawnText(words)).toBe(words);
+    expect(isDrawn(words.replace("\n", " "))).toBe(true);
+    expect(onlyDrawn(words)).toBe(words);
+  });
+
+  test("with none of them in it, for what can't see them shown", () => {
+    expect(onlyDrawn("a\u200bb\ufe0fc\u{e0041}d\te\u00a0f\u2028g")).toBe("abcd e f g");
   });
 });

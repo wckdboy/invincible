@@ -52,6 +52,24 @@ export function visibleText(text: string): { text: string; hidden: string[] } {
   return { text: shown, hidden };
 }
 
+/**
+ * What isn't drawn as itself, or may be drawn as nothing: every control, format, unassigned and private-use character, a
+ * lone half of a pair, every line and paragraph separator, every space that isn't a plain one, and everything Unicode says
+ * is ignored where it isn't known (the variation selectors, the tags and the fillers among them).
+ */
+const UNDRAWN = /[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}]|(?! )\p{Zs}/gu;
+
+/**
+ * Someone else's text a person must see all of before they trust it (a package's tools as its review shows them): each
+ * character that isn't drawn as itself is shown in its place as ⟨U+XXXX⟩, but a line's end. Wider than visibleText, which
+ * leaves what words and emoji are written with.
+ */
+export const drawnText = (text: string): string => text.replace(UNDRAWN, (char) => (char === "\n" ? char : codePointLabel(char)));
+/** Whether every character of it is drawn as itself, on one line. */
+export const isDrawn = (text: string): boolean => text.search(UNDRAWN) < 0;
+/** The same text with none of them in it: what is read by what can't see them shown (its lines kept). */
+export const onlyDrawn = (text: string): string => text.replace(UNDRAWN, (char) => (char === "\n" ? char : char === "\t" || /\p{Z}/u.test(char) ? " " : ""));
+
 /** Text that arrives in pieces (an answer as it is written), each piece made plain as it comes: a line break split
  * between two pieces is still one line break, and an emoji whose variation selector comes in the next is still one (but a
  * keycap's, whose digit is words until its box comes: it is shown without). */
