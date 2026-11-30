@@ -5585,7 +5585,8 @@ export function createApp(ctx: AppContext) {
       }
       return selfActionView();
     },
-    connectors: () => ({ connectors: connectorViews() }),
+    // (To an app, none that isn't an app's: a package's, whose definitions are its own words, or a private one.)
+    connectors: (_input, p) => ({ connectors: connectorViews().filter((view) => !isApp(p) || (!view.package && !view.private)) }),
     setConnector: async (input) => {
       if (input.mcp) {
         if (input.manifest || input.origin) throw new HttpError(400, "give an MCP server's url, or a manifest, not both");

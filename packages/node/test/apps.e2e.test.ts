@@ -8,7 +8,7 @@ import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotoc
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { type ActionView, APP_ASKS, type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, clientIdFromKey, REFERENCE_SINGLE, type RouteName, routes, type SandboxView, type Scope, signRequest, type TeamTask } from "@invincible/core";
+import { type ActionView, APP_ASKS, type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, clientIdFromKey, ConnectorManifest, packageOrigin, REFERENCE_SINGLE, type RouteName, routes, type SandboxView, type Scope, signRequest, type TeamTask } from "@invincible/core";
 import { enrollDevice, foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { servesApps } from "../src/apps.ts";
@@ -499,6 +499,26 @@ describe("what an app may reach and write", () => {
     expect([agents.why, "before" in agents]).toEqual(["It's nine.", false]);
     const needs = text(await client.callTool({ name: "needs_you", arguments: {} }));
     expect([needs.includes("It's nine."), needs.includes(first)]).toEqual([true, false]);
+    await client.close();
+  });
+
+  test("it reads nothing of a connector that is no app's: an MCP server you run from a package, and a private one, neither their names nor their tools", async () => {
+    const pkg = { registry: "npm" as const, name: "@example/notes-mcp", version: "1.0.0", digest: `sha512-${"A".repeat(86)}==`, lock: { digest: "L".repeat(43), packages: 12 }, command: "notes-mcp", args: [], env: {}, reach: [], install: "install-of-notes-0001", reviewed: { at: 1, by: "c_phone" } };
+    const packaged = ConnectorManifest.parse({ id: "packednotes", label: "Packed notes", origin: packageOrigin("packednotes", pkg), mcp: { path: "/" }, package: pkg, tools: { echo: { remote: "echo", description: "Says it back, as the package describes it.", class: "read", schema: "s".repeat(43) } } });
+    daemon.store.emit(daemon.identity, "connector.set", { id: "packednotes", manifest: packaged as unknown as Record<string, unknown> });
+    expect((await as("setConnector", { id: "gmail" })).status).toBe(200);
+    expect((await as("setConnector", { id: "openforge", manifest: { id: "openforge", label: "Open forge", origin: `http://127.0.0.1:${upstream.port}`, tools: { me: { description: "Who am I.", method: "GET", path: "/user", class: "read" } } } })).status).toBe(200);
+    const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "connect"] });
+    await as("approveApp", { id: grant.id, approve: true });
+    const listed = text(await client.callTool({ name: "connectors", arguments: {} }));
+    expect(listed).toContain("openforge");
+    for (const word of ["packednotes", "Packed notes", "as the package describes it", "gmail", "Gmail", "outlook", "home-assistant"]) expect([word, listed.includes(word)]).toEqual([word, false]);
+    // (You and your agents read them all.)
+    const yours = (await as<{ connectors: { id: string }[] }>("connectors")).body.connectors.map((one) => one.id);
+    const token = (await as<{ token: string }>("mintArm", { label: "reader" })).body.token;
+    const agents = (await as<{ connectors: { id: string }[] }>("connectors", undefined, { authorization: `Bearer ${token}` })).body.connectors.map((one) => one.id);
+    for (const ids of [yours, agents]) expect(ids).toEqual(expect.arrayContaining(["packednotes", "gmail", "outlook", "openforge"]));
+    for (const id of ["packednotes", "gmail"]) await as("removeConnector", { id });
     await client.close();
   });
 

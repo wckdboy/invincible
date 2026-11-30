@@ -1969,7 +1969,8 @@ internet, so it is off until you open it, and small.
   - your mail, Drive, Home Assistant and books (the private connectors) are refused to it, a call or a tool's
     description alike, and the page and Connected apps say so;
   - an MCP server shipped as a package is none of its, in this version: neither a call of one nor a tool's definition, whatever
-    its class, and no sandbox starts for it; a call that waits for a connector that becomes a package's is never sent
+    its class, and no sandbox starts for it, nor is one, or a private connector, named to it where it lists your connectors
+    (`apps.e2e.test.ts`); a call that waits for a connector that becomes a package's is never sent
     (`packages/node/test/mcp-packages.e2e.test.ts`);
   - **a service never asks you a question in the middle of its call**: nothing there would show that an app's call asks, so
     an MCP server's elicitation is declined at once, whether the call only reads or you approved it, and the app reads that

@@ -1,4 +1,4 @@
-import { taskAppAsk, yesLabel } from "../lib/app-asks.ts";
+import { yesLabel } from "../lib/app-asks.ts";
 import type { SandboxView } from "@invincible/core";
 import { outcomeBar, isOutcomeRoom } from "./outcome-bar.ts";
 import { findSecrets } from "@invincible/core/secret-scan";

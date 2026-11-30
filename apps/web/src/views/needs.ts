@@ -1,4 +1,4 @@
-import { actionAppAsk, namesIn, taskAppAsk, yesLabel } from "../lib/app-asks.ts";
+import { actionAppAsk, namesIn, yesLabel } from "../lib/app-asks.ts";
 import type { ActionView, ConnectorView, MemoryView, NoticeView } from "@invincible/core";
 import { beforeLine } from "@invincible/core/before-words";
 import { handedFrom } from "@invincible/core/handoff-words";
