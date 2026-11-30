@@ -1810,12 +1810,20 @@ internet, so it is off until you open it, and small.
   that address while TLS verifies the host's own name, so a name whose answer changes in between changes nothing; taken
   only if its `client_id` is that URL exactly, it gives a `client_name`, it names no shared secret, and its
   `redirect_uris` hold the one asked, and kept at most an hour (its `Cache-Control`). Registration
-  is the fallback, rate limited, and a registered client's id (`dcr_…`) is never an https URL. A redirect must be
-  https, plain http at this computer's own address, or an app's own scheme (RFC 8252), never `javascript:`, `data:`,
-  `file:` or the like, with no fragment or credentials; it is matched exactly, but for a native app's loopback redirect,
+  is the fallback, rate limited, and a registered client's id (`dcr_…`) is never an https URL. **A redirect is https, or
+  plain http at this computer's own address as it is spelled (`localhost`, `127.0.0.1`, `[::1]`), or has a scheme on a
+  short list that is empty** (core's `oauth-redirects.ts`: no scheme is refused by name where it counts, so whatever
+  isn't on the list isn't one; a scheme goes on it in a reviewed change, with that app's own documentation naming it.
+  None does: VS Code's and Zed's client documents, and Cursor's documentation, name https and this computer alone, read
+  30 November 2026). No fragment, credentials or wildcard; matched exactly, but for a native app's loopback redirect,
   which is the registered one at whatever port the app has (OAuth 2.1 requires it: its host and everything after the port
-  stay exact, and the code is bound to the port asked). An app's own scheme goes past MCP's "localhost or https" on
-  purpose: Cursor returns to `cursor://`, and the page says so loudly. Until the client and its redirect are
+  stay exact, the code is bound to the port asked, and where it returns names one). One on the list, were there any, is
+  taken in one form: `scheme://host/path` exactly as it is written back, with no port, dot or empty segment, or
+  percent-encoding. A client that names an app's own scheme not on the list has it left out of what is registered
+  (Cursor's staff say it registers one beside its others), and its answer says what was kept; with nothing left, or
+  naming what no app returns to (`javascript:`, `data:`, plain http elsewhere), it is refused whole. Held at the
+  registration, the metadata document, the authorization and the return itself, and by the page before it opens it.
+  Until the client and its redirect are
   known good, a failure is a page of the node's, never a redirect; after, every answer carries the client's `state`
   and `iss` (RFC 9207). Each parameter is taken once: a repeated one is refused.
 - **Bytes as they were sent** (the A2A re-review, 30 November 2026; `packages/node/src/wire.ts`). Bun's fetch decodes gzip
@@ -1917,7 +1925,8 @@ internet, so it is off until you open it, and small.
 - **The tests** (`packages/node/test/` unless said).
   - `auth-server.test.ts`: the authorization server rule by rule, a grant held to its resource both ways (an MCP grant's
     token refused at `/a2a`, an A2A grant's at `/mcp`), what `verify` hands a resource, and one day's money across charges
-    and spends. `auth-server-strangers.test.ts`: a loopback redirect's port, a metadata document's fields, its host's
+    and spends. `auth-server-redirects.test.ts` and core's `oauth-redirects.test.ts`: where an app
+    may return, at each door. `auth-server-strangers.test.ts`: a loopback redirect's port, a metadata document's fields, its host's
     addresses and the one it is fetched at, the caps over all sources, a request you have open, and what ends a grant.
   - `apps.e2e.test.ts`, over real HTTP: the MCP SDK's own client through the whole flow by a metadata document and by
     registration, a 2025-06-18 client and a 2026-07-28 one over raw requests; a device of yours that holds the everyday

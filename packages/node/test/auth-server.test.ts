@@ -395,8 +395,6 @@ describe("registration (RFC 7591), the fallback", () => {
     for (const uri of ["http://app.example.test/callback", "javascript:alert(1)", "https://app.example.test/cb#frag", "https://user:pw@app.example.test/cb", "data:text/html,x"]) {
       expect((await register(w, { client_name: "Bad", redirect_uris: [uri] }))!.status).toBe(400);
     }
-    // An app's own scheme (RFC 8252) is one.
-    expect((await register(w, { client_name: "IDE", redirect_uris: ["cursor://anysphere.cursor-mcp/oauth/callback"] }))!.status).toBe(201);
   });
 
   test("a registration nested 20,000 deep is a 400, never a parse of it", async () => {

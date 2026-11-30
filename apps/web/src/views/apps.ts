@@ -1,5 +1,6 @@
 import type { AppConsentView, AppGrantView, AppRequestView, AppsView } from "@invincible/core";
 import { APP_DAYS, APP_LIMITS, APP_NOT_PRIVATE, APP_SCOPE_WORDS, type AppScopeName } from "@invincible/core/apps-words";
+import { mayOpen } from "@invincible/core/oauth-redirects";
 import type { Api } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import type { WhoAmI } from "../types.ts";
@@ -194,9 +195,10 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
   readsChoice.disable("ledger", !chosen.has("mind:read"));
 }
 
-/** Back to the app: where its redirect goes (its own return, with the code or the refusal). */
-function leave(to: string): void {
-  location.assign(to);
+/** Back to the app, where its redirect goes (its own return, with the code or the refusal), or on in this app: nothing else is opened. */
+export function leave(to: string, page = { go: (there: string) => location.assign(there), refuse: () => void toast("Where it asked to return can't be opened.", { tone: "error" }) }): void {
+  if (to.startsWith("/#/") || mayOpen(to)) page.go(to);
+  else page.refuse();
 }
 
 /**

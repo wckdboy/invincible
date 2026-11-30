@@ -19,6 +19,7 @@
     "./apps": "./src/apps.ts",
     "./apps-words": "./src/apps-words.ts",
     "./oauth": "./src/oauth.ts",
+    "./oauth-redirects": "./src/oauth-redirects.ts",
     "./crypto": "./src/crypto.ts",
     "./desktop-frames": "./src/desktop-frames.ts",
     "./doctor": "./src/doctor.ts",

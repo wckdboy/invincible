@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export * from "./oauth-redirects.ts";
+
 /*
  * The node's OAuth 2.1 authorization server, as a contract (docs/CONNECTED-APPS.md; the server is
  * packages/node/src/auth-server.ts). It knows nothing of MCP: it grants protected resources registered with it (the MCP
@@ -45,67 +47,6 @@ export function clientWords(text: string, max = 120): string {
     .replace(/\s+/g, " ")
     .trim();
   return plain.length > max ? `${plain.slice(0, max - 1)}…` : plain;
-}
-
-/** Schemes a redirect may never use, as an app's own scheme: each opens something other than an app's return. */
-const NOT_AN_APP = new Set([
-  "javascript", "data", "file", "blob", "about", "vbscript", "ftp", "ws", "wss", "mailto", "tel", "sms", "filesystem",
-  "view-source", "intent", "chrome", "chrome-extension", "edge", "moz-extension", "ms-browser-extension", "jar",
-  "content", "resource", "res", "http", "https",
-]);
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/** A loopback redirect, apart from its port: its host, then everything after the port, as written. */
-const LOOPBACK_REDIRECT = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(\/[^#]*)?$/;
-
-/**
- * Whether an authorization may return to `asked`: one of the redirects its client registered, exactly; or, for a native
- * app's loopback redirect, that same one at another port, which the app takes from its system as it signs in (OAuth 2.1
- * requires any port there: §4.1.2.1 and RFC 8252 §7.3). Its host and everything after the port stay exact, and nothing
- * else of a redirect is loosened.
- */
-export function redirectRegistered(registered: readonly string[], asked: string): boolean {
-  if (registered.includes(asked)) return true;
-  const at = LOOPBACK_REDIRECT.exec(asked);
-  return at !== null && registered.some((uri) => {
-    const one = LOOPBACK_REDIRECT.exec(uri);
-    return one !== null && one[1] === at[1] && one[2] === at[2];
-  });
-}
-
-/** Where a redirect returns: a site (https), this computer (http at a loopback address), or an app's own scheme. */
-export type Returns = "web" | "this-computer" | "app";
-
-/**
- * Whether a redirect URI may be one (MCP 2026-07-28's security considerations: localhost or https; RFC 8252's private-use
- * schemes for apps on your device): why not, or null. No fragment, no credentials, no relative form.
- */
-export function redirectProblem(raw: string): string | null {
-  if (raw.length > 2048 || /[\s\p{Cc}\\]/u.test(raw)) return "it isn't a plain address";
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return "it isn't an absolute address";
-  }
-  if (url.hash || raw.includes("#")) return "it has a fragment";
-  if (url.username || url.password) return "it carries credentials";
-  const scheme = url.protocol.slice(0, -1).toLowerCase();
-  if (scheme === "https") return url.hostname ? null : "it names no host";
-  if (scheme === "http") return LOOPBACK.has(url.hostname.toLowerCase()) ? null : "plain http is taken only at this computer's own address (localhost, 127.0.0.1, [::1])";
-  if (!/^[a-z][a-z0-9+.-]{1,63}$/.test(scheme) || NOT_AN_APP.has(scheme)) return `its scheme (${scheme}:) isn't an app's own`;
-  return null;
-}
-
-export function returnsOf(raw: string): Returns {
-  const url = new URL(raw);
-  return url.protocol === "https:" ? "web" : url.protocol === "http:" ? "this-computer" : "app";
-}
-
-/** A redirect's place, as a page says it in full: the host (and port) of a site, or an app's scheme. */
-export function placeOf(raw: string): string {
-  const url = new URL(raw);
-  return url.protocol === "https:" || url.protocol === "http:" ? url.host : `${url.protocol}//${url.host}`;
 }
 
 /**

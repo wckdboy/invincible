@@ -54,7 +54,7 @@ function world(document: Record<string, unknown> = {}) {
 describe("a native app's loopback redirect", () => {
   test("at whatever port it has, its code bound to that very one; its path, its host and a site's port stay exact", async () => {
     const w = world();
-    for (const ok of ["http://127.0.0.1:51234/callback", "http://127.0.0.1/callback", "http://localhost:49152/cb"]) expect([ok, (await w.authorize({ redirect_uri: ok })).status]).toEqual([ok, 303]);
+    for (const ok of ["http://127.0.0.1:51234/callback", "http://localhost:49152/cb"]) expect([ok, (await w.authorize({ redirect_uri: ok })).status]).toEqual([ok, 303]);
     for (const no of ["http://127.0.0.1:51234/other", "http://localhost:51234/callback", "http://127.0.0.1:51234/callback?x=1", "https://app.example.test:8443/cb", "http://[::1]:51234/callback"]) expect([no, (await w.authorize({ redirect_uri: no })).status]).toEqual([no, 400]);
     const a = await w.allow("http://127.0.0.1:51234/callback");
     expect((await w.token({ grant_type: "authorization_code", code: a.code, redirect_uri: "http://127.0.0.1:51235/callback", code_verifier: VERIFIER })).error).toBe("invalid_grant");

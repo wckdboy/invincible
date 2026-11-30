@@ -18,6 +18,8 @@ import {
   appArm,
   redirectProblem,
   redirectRegistered,
+  redirectsKept,
+  returnProblem,
   returnsOf,
   type Returns,
   sha256B64u,
@@ -451,9 +453,10 @@ export class AuthServer {
     // What a document must hold, and must not (MCP 2026-07-28, client registration; the document's own draft, §4.1).
     if (!meta.client_name || !clientWords(meta.client_name)) throw new Error("its metadata document gives no client_name");
     if ("client_secret" in meta || "client_secret_expires_at" in meta || /^client_secret/.test(meta.token_endpoint_auth_method ?? "")) throw new Error("its metadata document names a shared secret, which one can't hold");
-    const bad = meta.redirect_uris.find((uri) => redirectProblem(uri) !== null);
-    if (bad) throw new Error(`a redirect it names can't be one: ${redirectProblem(bad)}`);
-    const client: AuthClient = { id: url, kind: "metadata", name: nameOf(meta), redirectUris: meta.redirect_uris };
+    // An app's own scheme in it is ignored, where something usable is beside it (core's redirectsKept).
+    const { kept: redirects, problem } = redirectsKept(meta.redirect_uris);
+    if (problem) throw new Error(`a redirect it names can't be one: ${problem}`);
+    const client: AuthClient = { id: url, kind: "metadata", name: nameOf(meta), redirectUris: redirects };
     const maxAge = Number(/max-age=(\d+)/.exec(response.headers.get("cache-control") ?? "")?.[1] ?? Number.NaN) * 1000;
     const { least, most, unsaid } = OAUTH_LIMITS.metadataKeepMs;
     const keep = /no-store|no-cache/.test(response.headers.get("cache-control") ?? "") ? 0 : Number.isFinite(maxAge) ? Math.min(most, Math.max(least, maxAge)) : unsaid;
@@ -497,13 +500,14 @@ export class AuthServer {
     } catch {
       return json({ error: "invalid_client_metadata", error_description: "a registration is JSON with redirect_uris, within 16 KB and 16 levels deep" }, 400);
     }
-    const bad = meta.redirect_uris.find((uri) => redirectProblem(uri) !== null);
-    if (bad) return json({ error: "invalid_redirect_uri", error_description: `that redirect can't be one: ${redirectProblem(bad)}` }, 400);
+    // What is registered is what its answer says (RFC 7591 §3.2.1): an app's own scheme is left out of it.
+    const { kept: redirects, problem } = redirectsKept(meta.redirect_uris);
+    if (problem) return json({ error: "invalid_redirect_uri", error_description: `that redirect can't be one: ${problem}` }, 400);
     if (meta.grant_types?.some((g) => g !== "authorization_code" && g !== "refresh_token")) return json({ error: "invalid_client_metadata", error_description: "only authorization_code and refresh_token" }, 400);
     if (meta.response_types?.some((r) => r !== "code")) return json({ error: "invalid_client_metadata", error_description: "only the code response type" }, 400);
     const id = `dcr_${randomId(16)}`;
     const now = this.now();
-    const kept = { client_name: nameOf(meta), redirect_uris: meta.redirect_uris, ...(meta.client_uri ? { client_uri: meta.client_uri } : {}) };
+    const kept = { client_name: nameOf(meta), redirect_uris: redirects, ...(meta.client_uri ? { client_uri: meta.client_uri } : {}) };
     this.db.query("INSERT INTO oauth_clients (id, metadata, created_at, used_at) VALUES (?, ?, ?, NULL)").run(id, JSON.stringify(kept), now);
     const count = this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM oauth_clients").get()!.n;
     if (count > OAUTH_LIMITS.registeredMax) this.db.query("DELETE FROM oauth_clients WHERE id IN (SELECT id FROM oauth_clients WHERE used_at IS NULL ORDER BY created_at LIMIT ?)").run(count - OAUTH_LIMITS.registeredMax);
@@ -536,7 +540,9 @@ export class AuthServer {
     }
     // The redirect exactly as the app's own metadata names it (a native app's loopback one at whatever port it has): never
     // one that only starts like it. The code is bound to this very one.
-    if (!redirectRegistered(client.redirectUris, redirect) || redirectProblem(redirect) !== null) return page("This app can't connect", "Where it asked to return isn't one of the addresses its own metadata names.", 400);
+    const cannot = returnProblem(redirect);
+    if (cannot) return page("This app can't connect", `Where it asked to return can't be opened: ${cannot}.`, 400);
+    if (!redirectRegistered(client.redirectUris, redirect)) return page("This app can't connect", "Where it asked to return isn't one of the addresses its own metadata names.", 400);
     const state = one("state");
     const back = (error: AuthorizeError, description: string): Response => {
       const to = new URL(redirect);
@@ -618,6 +624,8 @@ export class AuthServer {
     const p = this.pending.get(id);
     if (!p || p.expiresAt <= this.now()) throw new Error("that request to connect has ended: start again from the app");
     this.pending.delete(id);
+    // Where your browser goes next: the one redirect this authorization asked for, held to the rule once more.
+    if (returnProblem(p.redirect)) throw new Error("where it asked to return can't be opened");
     const to = new URL(p.redirect);
     if (p.state !== null) to.searchParams.set("state", p.state);
     to.searchParams.set("iss", origin);

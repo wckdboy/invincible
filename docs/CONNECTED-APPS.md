@@ -55,7 +55,7 @@ which spends model money outside any budget.
 2. The node sends your browser to its own web app's consent page at the same origin. You are signed in there already,
    or you sign in as Easy Connect has it (a provider of yours, or an invite).
 3. The page shows the client's name (its claim, quoted), its `client_id` and where it returns, each host in full,
-   warning when it returns to this computer or to an app's own scheme. You choose the scopes, agents, spend and expiry.
+   warning when it returns to this computer (or to an app's own scheme, were one on the list: none is). You choose the scopes, agents, spend and expiry.
 4. Your device signs the consent, from a page at the node's public origin (its `Origin`). It grants only what that
    device holds itself. The client gets a code (single use, five minutes, bound to it, its redirect, its PKCE challenge
    and the resource), with `iss` (RFC 9207).

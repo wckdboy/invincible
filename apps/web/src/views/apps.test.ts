@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { AppRequestView } from "@invincible/core";
-import { consentOf, keepConsent, returnsWords, scopeWords, takeConsent } from "./apps.ts";
+import { consentOf, keepConsent, leave, returnsWords, scopeWords, takeConsent } from "./apps.ts";
 
 /*
  * The consent page's helpers (views/apps.ts): the address the node sends your browser to, the request kept while you sign
@@ -36,6 +36,19 @@ describe("kept while you sign in", () => {
     expect(takeConsent(Date.now() + 10 * 60_000 + 1)).toBeNull();
     kept.set("invincible.app-consent", JSON.stringify({ request: "javascript:alert(1)", at: Date.now() }));
     expect(takeConsent()).toBeNull();
+  });
+});
+
+describe("where the page goes at the end", () => {
+  test("to the app's own return, if it is one this node returns to; nothing else is ever opened", () => {
+    const opened: string[] = [];
+    let refused = 0;
+    const page = { go: (to: string) => void opened.push(to), refuse: () => void refused++ };
+    const goes = ["https://app.example.test/cb?code=x", "http://127.0.0.1:5000/cb?error=access_denied", "/#/settings/permissions"];
+    for (const to of goes) leave(to, page);
+    const never = ["javascript:alert(1)", "data:text/html,x", "cursor://h/cb?code=x", "facetime:x", "//app.example.test", "/\\app.example.test", "http://app.example.test/cb"];
+    for (const to of never) leave(to, page);
+    expect({ opened, refused }).toEqual({ opened: goes, refused: never.length });
   });
 });
 
