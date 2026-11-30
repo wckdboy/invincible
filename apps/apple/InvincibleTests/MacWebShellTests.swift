@@ -554,13 +554,51 @@ import Testing
         let head = try await shell.web.callAsyncJavaScript("""
             window.parts = [];
             window.__invincibleMacStream = (id, part) => window.parts.push(id);
-            return await window.webkit.messageHandlers.invincibleMac.postMessage({ kind: 'request', id: 'h1', method: 'GET', path: '/api/live', body: null, stream: true });
+            return await window.webkit.messageHandlers.invincibleMac.postMessage({ kind: 'request', id: 'h1', method: 'GET', path: '/api/live?mine=1', body: null, stream: true });
             """, in: nil, contentWorld: .page) as? [String: Any]
         #expect(head?["status"] as? Int == 200)
         #expect(head?["body"] == nil)
         // And cancelled in its body, it ends on the network as well.
         #expect(await pageSays(shell, "JSON.stringify(window.parts)") { $0.contains("h1") })
+        #expect(!node.givenUp().contains("/api/live?mine=1"))
         _ = try await shell.web.callAsyncJavaScript("await window.webkit.messageHandlers.invincibleMac.postMessage({ kind: 'cancel', id: 'h1' });", in: nil, contentWorld: .page)
+        #expect(await holds(within: 5) { node.givenUp().contains("/api/live?mine=1") }, "its body went on on the network after the page cancelled it")
+    }
+
+    // A page's time for an answer to begin counts from when its request leaves, never while its node hasn't proved itself to
+    // the app yet: a change that never left would be said to may have gone through.
+    @Test func aPageIsToldAsItsRequestLeavesOnceItsNodeProvedItselfAndOnlyIfItAsksToBe() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        node.serve(page: Self.page)
+        node.serve(team: Data(#"{"members":[]}"#.utf8))
+        let tag = "sh.invincible.bot.tests.shell.sent"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await title(shell, becomes: "the node's own") == "the node's own")
+        func ask(_ id: String, _ sent: String) async throws {
+            _ = try await shell.web.callAsyncJavaScript("""
+                window.told ??= [];
+                window.__invincibleMacStream = (id, part) => window.told.push(id + (part.sent ? ' sent' : part.chunk ? ' chunk' : part.end ? ' end' : ' error'));
+                await window.webkit.messageHandlers.invincibleMac.postMessage({ kind: 'request', id, method: 'GET', path: '/api/team', body: null, stream: true, \(sent) });
+                """, arguments: ["id": id], in: nil, contentWorld: .page)
+        }
+        try await ask("t1", "sent: true")
+        #expect(await pageSays(shell, "JSON.stringify(window.told)") { $0.contains("t1 sent") && $0.contains("t1 end") })
+        // A page from before doesn't ask, and is told nothing it would take for the answer's end.
+        try await ask("t2", "")
+        #expect(await pageSays(shell, "JSON.stringify(window.told)") { $0.contains("t2 end") })
+        let told = try await shell.web.evaluateJavaScript("JSON.stringify(window.told)") as? String
+        #expect(told?.contains("t2 sent") == false)
+        // Its node seen gone, none has proved itself again yet: the next waits for that, and hasn't left.
+        node.holdsWhoami = true
+        shell.session.client.pin.reset()
+        let before = node.seen().filter { $0.path == "/api/team" }.count
+        Task { try? await ask("t3", "sent: true") }
+        try await Task.sleep(for: .milliseconds(600))
+        let waiting = try await shell.web.evaluateJavaScript("JSON.stringify(window.told)") as? String
+        #expect(waiting?.contains("t3") == false)
+        #expect(node.seen().filter { $0.path == "/api/team" }.count == before)
     }
 
     private func holds(within seconds: Double, _ check: () -> Bool) async -> Bool {

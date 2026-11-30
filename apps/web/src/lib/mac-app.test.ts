@@ -9,7 +9,7 @@ import { macApp, macForget, macRequest, macVoiceOver, nodeHost, nodeOrigin, regi
  * version) is no app.
  */
 
-type Sent = { kind: string; id?: string; method?: string; path?: string; body?: string | null; stream?: boolean };
+type Sent = { kind: string; id?: string; method?: string; path?: string; body?: string | null; stream?: boolean; sent?: boolean };
 
 const bridge = (answer: (body: Sent) => unknown) => {
   const sent: Sent[] = [];
@@ -98,7 +98,7 @@ describe("macRequest", () => {
   test("asks the app to make the request, and answers as fetch does: the node's status, its headers, its body", async () => {
     const { b, host } = answering({ status: 200, headers: { "content-type": "application/json", date: "Sat, 28 Nov 2026 15:00:00 GMT" } }, chunk('{"ok":'), chunk("true}"), { end: true });
     const response = await macRequest("POST", "/api/chat/new", utf8('{"a":1}'), undefined, host);
-    expect(b.sent).toEqual([{ kind: "request", id: b.sent[0]!.id!, method: "POST", path: "/api/chat/new", body: b64u(utf8('{"a":1}')), stream: true }]);
+    expect(b.sent).toEqual([{ kind: "request", id: b.sent[0]!.id!, method: "POST", path: "/api/chat/new", body: b64u(utf8('{"a":1}')), stream: true, sent: true }]);
     expect(fromB64u(b.sent[0]!.body!)).toEqual(utf8('{"a":1}'));
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/json");
@@ -136,6 +136,22 @@ describe("macRequest", () => {
       hand(b.sent[0]!.id!, part);
     }
     expect(await body).toBe('  {"ok":true}');
+  });
+
+  test("it is told as its request leaves for its node, by an app that says so: one its node hasn't proved itself to hasn't left", async () => {
+    let left = 0;
+    const b = bridge((sent) => {
+      if (sent.kind !== "request") return null;
+      setTimeout(() => (host.__invincibleMacStream as (id: string, part: unknown) => void)(sent.id!, { sent: true }), 5);
+      return new Promise((resolve) => setTimeout(() => resolve({ status: 200 }), 20));
+    });
+    const host = appWith(b, { ...said, sends: true });
+    expect(macApp(host)?.sends).toBe(true);
+    expect(macApp(appWith(b))?.sends).toBeUndefined();
+    const asking = macRequest("GET", "/api/team", undefined, undefined, host, () => void (left += 1));
+    expect(left).toBe(0);
+    await asking;
+    expect(left).toBe(1);
   });
 
   test("called off before its head, it fails at once, and the app is asked to stop it: nobody waits for the app's own patience", async () => {

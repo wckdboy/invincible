@@ -23,14 +23,16 @@ export interface MacApp {
   origin?: string;
   /** VoiceOver was on as the page started (the app says each change after: macVoiceOver). */
   voiceOver?: true;
+  /** It says when each request leaves it for its node (macRequest's `left`): an app from before doesn't. */
+  sends?: true;
 }
 
 interface Bridge {
   postMessage(body: unknown): Promise<unknown>;
 }
 
-/** A part of a streamed answer, as the app hands it over: bytes (base64url), its end, or why it ended. */
-type Part = { chunk?: unknown; end?: unknown; error?: unknown };
+/** A part of an answer, as the app hands it over: that its request left, bytes (base64url), its end, or why it ended. */
+type Part = { sent?: unknown; chunk?: unknown; end?: unknown; error?: unknown };
 
 type Host = {
   __invincibleMac?: unknown;
@@ -61,6 +63,7 @@ export function macApp(from: Host = host()): MacApp | null {
     ...(typeof said.node === "string" && said.node ? { node: said.node } : {}),
     ...(typeof said.origin === "string" && ORIGIN.test(said.origin) ? { origin: said.origin } : {}),
     ...(said.voiceOver === true ? { voiceOver: true as const } : {}),
+    ...(said.sends === true ? { sends: true as const } : {}),
   };
 }
 
@@ -102,13 +105,14 @@ export async function macForget(from: Host = host()): Promise<void> {
 
 /** The answers the app is handing over, by the id the page gave each request: where each goes, and what is let go of once
  * it has ended. */
-const streams = new Map<string, { into: ReadableStreamDefaultController<Uint8Array>; done(): void }>();
+const streams = new Map<string, { into: ReadableStreamDefaultController<Uint8Array>; done(): void; left(): void }>();
 let asked = 0;
 
 /** Each part of an answer's body as the app hands it over: its bytes, then its end, or why it ended. */
 function receive(id: string, part: Part): void {
   const one = streams.get(id);
   if (!one || !part || typeof part !== "object") return;
+  if (part.sent === true) return one.left();
   if (typeof part.chunk === "string") {
     try {
       one.into.enqueue(fromB64u(part.chunk));
@@ -130,9 +134,10 @@ const aborted = () => new DOMException("The request was aborted.", "AbortError")
  * answered as `fetch` answers, a Response with the node's status and the headers the page reads as soon as the app has
  * its head, and its body as it comes. So what begins within a second there begins within one here (api.ts' LIMITS). A
  * request nothing answered fails as `fetch` fails (a TypeError); one called off by `signal`, as `fetch` does (an
- * AbortError), at once, whatever the app has come to: it is asked to stop the request it makes.
+ * AbortError), at once, whatever the app has come to: it is asked to stop the request it makes. `left`: told as the
+ * request leaves the app for its node (once its node has proved itself to it), by an app that says so (`sends`).
  */
-export async function macRequest(method: "GET" | "POST", path: string, body: Uint8Array | undefined, signal: AbortSignal | undefined, from: Host = host()): Promise<Response> {
+export async function macRequest(method: "GET" | "POST", path: string, body: Uint8Array | undefined, signal: AbortSignal | undefined, from: Host = host(), left: () => void = () => {}): Promise<Response> {
   const bridge = bridgeOf(from);
   from.__invincibleMacStream ??= receive;
   if (signal?.aborted) throw aborted();
@@ -154,7 +159,7 @@ export async function macRequest(method: "GET" | "POST", path: string, body: Uin
     done();
   };
   const readable = new ReadableStream<Uint8Array>({
-    start: (into) => void streams.set(id, { into, done }),
+    start: (into) => void streams.set(id, { into, done, left }),
     cancel: () => {
       end();
       stop();
@@ -163,7 +168,7 @@ export async function macRequest(method: "GET" | "POST", path: string, body: Uin
   signal?.addEventListener("abort", abort, { once: true });
   let head: { status?: unknown; headers?: unknown; network?: unknown; aborted?: unknown };
   try {
-    head = ((await Promise.race([bridge.postMessage({ kind: "request", id, method, path, body: body?.length ? b64u(body) : null, stream: true }), calledOff])) ?? {}) as typeof head;
+    head = ((await Promise.race([bridge.postMessage({ kind: "request", id, method, path, body: body?.length ? b64u(body) : null, stream: true, sent: true }), calledOff])) ?? {}) as typeof head;
   } catch (error) {
     end();
     if (signal?.aborted) throw aborted();

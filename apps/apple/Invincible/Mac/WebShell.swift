@@ -486,6 +486,8 @@ struct WebGo: Equatable {
     /// whether VoiceOver is on (each change after is said too).
     static func identity(_ session: Session, origin: URL, voiceOver: Bool = NSWorkspace.shared.isVoiceOverEnabled) -> String {
         var said: [String: Any] = ["v": 1, "device": session.key.device, "name": session.node.name, "node": session.client.pin.node ?? session.node.nodeId ?? "", "origin": origin.absoluteString]
+        // (It says when a request leaves for its node, to a page that asks to be told: request's `sent`.)
+        said["sends"] = true
         if voiceOver { said["voiceOver"] = true }
         let json = (try? JSONSerialization.data(withJSONObject: said, options: [.withoutEscapingSlashes])).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
         return "window.__invincibleMac = Object.freeze(\(json));"
@@ -572,7 +574,14 @@ struct WebGo: Equatable {
         let relay = RelayedAsk()
         relays.updateValue(relay, forKey: id)?.stop()
         let client = session.client
-        let asking = Task { try await client.relay(method, path, body: sent) }
+        let tells = streams && body["sent"] as? Bool ?? false
+        let asking = Task { [weak self] in
+            // (Told as it leaves, once its node has proved itself here: the page's time for an answer to begin counts from
+            // then, and one that never left is never said to have gone through. NodeClient.relay waits for the same proof.)
+            if path != NodeClient.reachPath { try await client.pin.ready() }
+            if tells { self?.tellLeft(id) }
+            return try await client.relay(method, path, body: sent)
+        }
         relay.runs { asking.cancel() }
         let relayed: NodeClient.Relayed
         do {
@@ -615,6 +624,13 @@ struct WebGo: Equatable {
         }
         relay.runs { handing.cancel() }
         return (head, nil)
+    }
+
+    /// The page is told that its request leaves (and nobody waits for it to have heard).
+    private func tellLeft(_ id: String) {
+        Task { [weak self] in
+            _ = try? await self?.web.callAsyncJavaScript("window.__invincibleMacStream?.(id, part)", arguments: ["id": id, "part": ["sent": true]], in: nil, contentWorld: .page)
+        }
     }
 
     /// What the page is told of a request that gave no answer: that it was aborted, or why.

@@ -231,7 +231,7 @@ final class LocalNode: @unchecked Sendable {
     /// Answers nothing at `path` from now on, refusing nothing either.
     func hold(_ path: String) { lock.withLock { _ = silent.insert(path) } }
 
-    /// The paths it answered nothing at whose asker closed its connection.
+    /// The paths it answered nothing at, and its streams, whose asker closed its connection.
     func givenUp() -> [String] { lock.withLock { left } }
 
     private func wait(_ connection: NWConnection, _ path: String) {
@@ -345,6 +345,7 @@ final class LocalNode: @unchecked Sendable {
             if !kept { send(connection, status: 200, body: whoami(path, mode)) }
         } else if path.hasPrefix("/api/live") {
             stream(connection)
+            wait(connection, path)
         } else {
             send(connection, status: 404, body: Data(#"{"error":"not here"}"#.utf8))
         }
