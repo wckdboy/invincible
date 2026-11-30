@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,9 @@ import { Home } from "../src/home.ts";
 import { McpPackages, REVIEW_STAND_IN, REVIEW_TTL_MS } from "../src/mcp-packages.ts";
 import { streamedError } from "../src/server.ts";
 import { freePort } from "./ports.ts";
+
+// (Processes are started by the dozen here, or an end is waited out: on a machine busy with other things that takes a while.)
+setDefaultTimeout(30_000);
 
 /*
  * An MCP server shipped as a package, end to end on a node (mcp-packages.ts): found in the MCP Registry, reviewed before

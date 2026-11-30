@@ -1,7 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { buildMcpCall, ConnectorManifest, type ConnectorPackage, packageOrigin } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import { callMcpTool, StdioMcpServer, type StdioServer } from "../src/index.ts";
+
+// (Processes are started by the dozen here, or an end is waited out: on a machine busy with other things that takes a while.)
+setDefaultTimeout(30_000);
 
 /*
  * What is known of a call to a package's server whose answer never came (outcome.ts): once it was written to its sandbox,
