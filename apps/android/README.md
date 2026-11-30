@@ -71,7 +71,7 @@ Needs JDK 17 and the Android SDK (platform 37, build tools); Gradle comes with t
 
 ```sh
 cd apps/android
-./gradlew testDebugUnitTest        # against apps/apple's parity vectors, the rest of its pure logic, and where a composable's parts land (ui/LayoutProbe.kt)
+./gradlew testDebugUnitTest        # against apps/apple's parity vectors, the rest of its pure logic, and where a composable's parts land (ui/LayoutProbe.kt); with lint's word that nothing is called that the oldest Android lacks (NewApiTest)
 ./gradlew assembleDebug            # app/build/outputs/apk/debug/app-debug.apk (sh.invincible.bot.debug)
 ./gradlew assembleBenchmark        # app/build/outputs/apk/benchmark/app-benchmark.apk (sh.invincible.bot.benchmark): the release, debug-signed
 scripts/make-key.sh                # once, the owner's: the release key, outside the repository, its password in the keychain

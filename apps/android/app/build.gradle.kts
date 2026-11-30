@@ -16,6 +16,16 @@ val code = build?.let { ((LocalDateTime.parse(it, stamp).toEpochSecond(ZoneOffse
 // The release key lives outside the repository: scripts/release.sh hands its path and password over in the environment.
 val keystore: String? = providers.environmentVariable("INVINCIBLE_ANDROID_KEYSTORE").orNull
 
+// A call newer than the oldest Android this app runs on stops the app there, and no test sees one. Lint does, and follows each
+// check of the version, so its word on that (NewApi) is read with the unit tests, wherever they run (NewApiTest). Where they are
+// all that is asked for, lint checks that alone (seconds; all of it, minutes); where anything else is, a release or lint itself,
+// nothing of lint's is narrowed. A run of named tests waits for it only where it names it.
+val unitTests = "testDebugUnitTest"
+val asked = gradle.startParameter.taskNames
+val named = asked.filterIndexed { i, _ -> i > 0 && asked[i - 1] == "--tests" }
+val testsAlone = asked.isNotEmpty() && asked.filterIndexed { i, it -> it != "--tests" && asked.getOrNull(i - 1) != "--tests" }.all { it.substringAfterLast(':') == unitTests }
+val newApi = named.isEmpty() || named.any { "NewApi" in it }
+
 android {
     namespace = "sh.invincible.bot"
     compileSdk = 37
@@ -83,10 +93,25 @@ android {
             excludes += setOf("META-INF/*.version", "META-INF/**/*.kotlin_module", "kotlin/**", "**/*.kotlin_builtins", "DebugProbesKt.bin")
         }
     }
+    lint {
+        if (testsAlone) {
+            checkOnly += "NewApi"
+            ignoreTestSources = true
+        }
+    }
     // Nothing about its libraries goes into the app for a store to read: what it's built from is in this repository.
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
+    }
+}
+
+tasks.withType<Test>().matching { it.name == unitTests }.configureEach {
+    if (newApi) {
+        val report = layout.buildDirectory.file("reports/lint-results-debug.xml")
+        dependsOn("lintReportDebug")
+        inputs.file(report).withPathSensitivity(PathSensitivity.NONE)
+        systemProperty("invincible.lint", report.get().asFile.path)
     }
 }
 
