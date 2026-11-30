@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ABOUT_YOU_TAG, assignGlass, exportIdentity, glassProfile, newNodeIdentity, nodeIdentity, sha256Bytes, teamArmLabel, utf8 } from "@invincible/core";
+import { ABOUT_YOU_TAG, assignGlass, ConnectorManifest, exportIdentity, glassProfile, newNodeIdentity, nodeIdentity, packageOrigin, sha256Bytes, teamArmLabel, utf8 } from "@invincible/core";
 import { LedgerStore, Vault } from "@invincible/ledger";
 import { CATALOG, resolveProvider } from "@invincible/models";
 import { ChatStore } from "../../src/chats.ts";
@@ -470,6 +470,20 @@ describe("what can't come is said by name, and the rest comes", () => {
       "  agents       3 brought: builder",
     ]) expect(out).toContain(line);
     expect(out).not.toContain("FAKE");
+  });
+
+  test("an MCP server run from a package stays behind, whatever its row says of a review: it is added here through a review of its own", async () => {
+    const old = oldHome(join(root, "galahad"));
+    const pkg = { registry: "npm" as const, name: "@example/notes-mcp", version: "1.0.0", digest: `sha512-${"A".repeat(86)}==`, lock: { digest: "L".repeat(43), packages: 1 }, command: "notes-mcp", args: [], env: {}, reach: ["https://api.example.com"], reviewed: { at: 1, by: "owner" } };
+    const manifest = ConnectorManifest.parse({ id: "weather", label: "Notes", origin: packageOrigin("weather", pkg), mcp: { path: "/" }, package: pkg, tools: { read: { remote: "read", description: "Read.", class: "read", schema: "s".repeat(43) } } });
+    damage(join(old, "mind.db"), `UPDATE v_lww SET v = '${JSON.stringify(manifest)}' WHERE k = 'connector:weather';`);
+    const home = await newHome(join(root, "invincible"));
+    const { code, out } = await runImport(old, home);
+    expect(code).toBe(2);
+    expect(out).toContain("skipped weather: it runs from a package, which is reviewed on the node that runs it: add it here through a review");
+    const { store } = await opened(home);
+    expect(store.lww("connector:weather")).toBeNull();
+    store.close();
   });
 
   test("its node running beside: the latest of its log is read through its index, and not a byte of its files changes", async () => {

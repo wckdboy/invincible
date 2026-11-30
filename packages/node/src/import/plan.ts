@@ -307,6 +307,11 @@ export function makePlan(source: GalahadHome, target: TargetView, opts: { node: 
       continue;
     }
     const { id, manifest: old } = row.value;
+    // (Code of someone else's, run where it was reviewed: a review is of this node's own, and `reviewed` is set by nothing else.)
+    if (old.package !== undefined) {
+      skip("connectors", id, "it runs from a package, which is reviewed on the node that runs it: add it here through a review");
+      continue;
+    }
     const access = old.access === undefined ? undefined : OldAccess.safeParse(old.access);
     if (access && !access.success) {
       skip("connectors", id, "who may use it doesn't read");
