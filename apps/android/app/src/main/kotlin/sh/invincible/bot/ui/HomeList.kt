@@ -359,15 +359,19 @@ internal fun RoomFace(size: Dp = 44.dp) {
     }
 }
 
+/** What a row of the list is on: nothing; your agent's, its card; the chosen one, whoever's, a step past that. */
+internal fun homeRowFill(brand: Brand, pinned: Boolean, selected: Boolean): Color = if (selected) brand.active else if (pinned) brand.raised else Color.Transparent
+
 /**
  * A row, as a messaging app's: its face, its name, its line in the quiet ink (never a colour, never bold), and at its end
  * when that was, and a small ink dot where something waits on you or is new ([mark], its words to a screen reader; never
  * a number). At least 72 dp tall. [pinned]: your agent's, set apart as a card one step off the page (the polish plan's
  * subtle tint, 29 November 2026, in our own look: DESIGN.md's cards are filled, never outlined, and colour means only
- * status), inset so its face lines up with every other row's; chosen, one step further.
+ * status), inset so its face lines up with every other row's. Chosen (its page beside the list, on a tablet), a row is a card
+ * one step further, your agent's as any other's: one row looks chosen, and choosing it moves nothing.
  */
 @Composable
-private fun HomeRowView(
+internal fun HomeRowView(
     name: String,
     line: String,
     time: String?,
@@ -379,12 +383,12 @@ private fun HomeRowView(
     onClick: () -> Unit,
 ) {
     val brand = LocalBrand.current
-    val fill = if (pinned && selected) brand.active else if (pinned || selected) brand.raised else Color.Transparent
+    val card = pinned || selected
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (pinned) Modifier.padding(horizontal = CARD_INSET, vertical = Space.s1).clip(MaterialTheme.shapes.medium) else Modifier)
-            .background(fill)
+            .then(if (card) Modifier.padding(horizontal = CARD_INSET, vertical = if (pinned) Space.s1 else 0.dp).clip(MaterialTheme.shapes.medium) else Modifier)
+            .background(homeRowFill(brand, pinned, selected))
             .clickable(onClick = onClick)
             .clearAndSetSemantics {
                 role = Role.Button
@@ -392,7 +396,7 @@ private fun HomeRowView(
                 if (selected) this.selected = true
             }
             .heightIn(min = 72.dp)
-            .padding(horizontal = if (pinned) Space.margin - CARD_INSET else Space.margin, vertical = Space.s2),
+            .padding(horizontal = if (card) Space.margin - CARD_INSET else Space.margin, vertical = Space.s2),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s3),
     ) {
