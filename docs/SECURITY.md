@@ -640,7 +640,7 @@ sandbox of its own, and never on the host. This is the whole boundary, and every
 | `packages/core/src/mcp-packages.ts` | The pin: an exact version (never a tag or a range) and the registry's digest, the dependencies' digest (`lock`), the env (vault secrets by name), the origins it may reach, its caps. A manifest holds a package only as you reviewed it. |
 | `packages/sandbox/src/mcp-server.ts` | Every flag of its containers, its install script and the install's check, and the egress proxy. |
 | `packages/sandbox/src/mcp-host.ts` | How they are run on the node's Docker: install, review, start, stop, reap, and its volumes. |
-| `packages/models/src/mcp-stdio.ts` | Its stdio, read as the remote MCP client reads an HTTP server: bounded, redacted, one client's jobs each on a transport of its own. |
+| `packages/models/src/mcp-stdio.ts`, `bounded-redact.ts` | Its stdio, read as the remote MCP client reads an HTTP server: bounded, redacted a piece at a time, one client's jobs each on a transport of its own, and the event loop given its turn. |
 | `packages/models/src/mcp-registry.ts`, `tar-walk.ts` | What the MCP Registry, npm, PyPI and an image's registry say, read as data; an image measured before it is pulled. |
 | `packages/node/src/mcp-packages.ts` | Review, approval, update; start on demand with its secrets, its lock and its tools' pins held; idle stop; and what goes from this node once nothing stands on it. |
 
@@ -651,7 +651,9 @@ your agents (prompt injection through tool output). What holds:
 - **It runs in a container of its own, never on the host** (`serverArgs`): `--cap-drop ALL`, `no-new-privileges`, a
   read-only root, a user of its own (uid 65531, one no system hands out: never root, never the node's, nor its install's,
   65530), `--init`, `--pids-limit 128`, 1,024 open files, no core dump, its CPU and memory caps (1 CPU and 512 MB unless
-  it says less or more, at most 2 and 2 GB; no swap), a 256 MB `/tmp` in memory. It is given no bind mount of anything
+  it says less or more, at most 2 and 2 GB; no swap), a 256 MB `/tmp` in memory, and no health check of an image's. Its
+  user has no entry in an image's `/etc/passwd`: `USER` and `LOGNAME` say one (so `getpass.getuser()` does), and Node.js's
+  `os.userInfo()` throws. It is given no bind mount of anything
   of the host's: its own data volume at `/data` and its package's volume read-only at `/pkg`, nothing else, each named by
   its node, so two nodes on one Docker never share a connector's. Docker keeps none of what it writes (`--log-driver
   none`), and a running server's stderr is attached to nothing. Tested from inside it on real Docker
@@ -663,7 +665,10 @@ your agents (prompt injection through tool output). What holds:
   its own container's memory, gone with it. So it never reads what the approved server kept, nor leaves anything for it
   (the review's H1). Its stderr is read for why it doesn't start, up to 64 KB, and it is ended there.
 - **What nothing stands on goes from the node** (`tidy`). A server's data is a volume named by its package's origin (its
-  connector's id and its package's name): another package under the same id never has it, on any node. A review declined,
+  connector's id and its package's name) and its install's own id, made up at your first yes and kept by its updates:
+  another package under the same id never has it, on any node, nor has the same one removed and added again, in whichever
+  order a node hears of it. A volume made just before a node stopped, and not yet given to its user, is at the next start.
+  A review declined, left as it is prepared,
   replaced or expired (an hour), an install no connector is of any more, the data of a connector removed here or on
   another node or that became another package's, and an image this node pulled are removed, with a container's anonymous
   volumes; one Docker won't remove yet is tried again, every ten minutes. Tested (`mcp-packages.e2e.test.ts`).
@@ -701,25 +706,41 @@ your agents (prompt injection through tool output). What holds:
   install that runs out of its time is removed by its name.
 - **An archive is bounded before it is unpacked.** Every read of a registry asks for `identity`, inflates nothing
   (`decompress: false`) and refuses an answer that names an encoding: Bun inflates one before any cap counts it (657
-  bytes of brotli took the node to 919 MB; now 2 MB). An image is measured before Docker pulls it (`measureImage`): each
-  layer streamed, held to its digest, read by what its bytes are (gzip, zstd or a plain tar, as Docker reads it, whatever
-  its manifest calls it) and walked as a tar (`tar-walk.ts`), never held whole: at most 1 GB on the wire, 3 GB unpacked
-  and 500,000 files, with no sparse file and no size that isn't its own. Tested with real bombs, their memory measured
-  (`mcp-registry-encoding.test.ts`).
+  bytes of brotli took the node to 919 MB; now 2 MB). An image is measured before Docker pulls it (`measureImage`), and
+  what is measured is what runs: the one manifest for this kind of machine, pulled and run by its own digest, never an
+  index for Docker to choose from. Its documents are read only where every reader reads them alike (a key twice, or in
+  another case, is refused: Docker's JSON takes a key in any case); its config is held to its digest and 1 MB. Each layer
+  is streamed, held to its digest and size, read by what its bytes are (gzip, zstd or a plain tar, as Docker reads it,
+  whatever its manifest calls it; nothing after it) and walked as a tar (`tar-walk.ts`), never held whole: at most 1 GB on
+  the wire, 3 GB unpacked (by the disk's blocks, a layer twice twice) and 500,000 files. The walk is held to Go's
+  archive/tar, which is how Docker reads one: 60 made-up tars to what Go made of each, 100,000 more at random with none
+  read otherwise; and whatever two readers could read two ways (an old kind of file, a size in two places, a record of a
+  record, a sparse file) is refused (the re-review's N2). Tested with real bombs, their memory measured
+  (`mcp-registry-encoding.test.ts`, `tar-walk.test.ts`).
+- **An image asks nothing of the node.** One that declares a volume (VOLUME: real disk, outside every cap) is refused
+  before it is pulled (N4), and so is one that sets a label beginning `dev.invincible`, by which the node knows its own
+  containers; every other label of its is emptied on its container, so nothing on the host that reads Docker's labels (a
+  proxy, an updater) reads one of its (N6).
 - **New code never slips in.** The manifest is written only by your yes to a review, and your yes names that review's
   digest (`reviewDigest`: the pin, its command, arguments, env, reach, caps, and each tool's pin and class), so you
-  approve exactly what you saw: each tool's whole definition is shown, exactly what its pin is of, with what can't be seen
-  in it shown in its place (⟨U+202E⟩). A tool that can't be shown so (a definition over 32 KB, two by one name, a name
-  with characters that can't be seen) isn't kept. A manifest given whole (`connector add --manifest`) that holds a package
+  approve exactly what you saw: the digest is of all the review shows, each tool's whole definition is shown, all its server
+  says of it (its schemas, its title, its hints), which is exactly what its pin is of, and every character in it that isn't
+  drawn as itself is shown in its place (⟨U+202E⟩): each control, format, unassigned, private and ignorable one, the
+  variation selectors among them (N5). Arguments are shown whole, each apart, and one with a character that can't be seen
+  is refused. A tool that can't be shown so (a definition over 32 KB, two by one name, a name with characters that can't be
+  seen) isn't kept, and what an agent reads of one has nothing in it that can't be seen. A manifest given whole (`connector add --manifest`) that holds a package
   is refused, an import leaves one behind (L8), and an MCP server's refresh never touches one. A tool you haven't classed
   asks you, whatever its hints claim. An update is a review of its own, which names every tool, argument, variable and
   cap that is another than you reviewed, and keeps your arguments and env (what its registry's entry suggests is shown,
   not taken: M5); the version you reviewed before runs until you approve it, and a review of what changed since isn't
   approved. An install anywhere (another node, a lost volume) that resolves to another lock is refused until you review
   it again, and says so in a notice. At each start its tools are listed and held to their pins: one whose definition isn't
-  the one reviewed is neither called nor described (409) until you review it again (L3). A server runs under the pins that
+  the one reviewed is neither called nor described (409) until you review it again, and neither is a name it lists twice: a
+  description is read from its server's list at that moment and held to its pin there, whatever it listed before (L3). One
+  that fails to list its tools again, once it said they changed, is stopped. A server runs under the pins that
   are approved now: one running or starting under others is stopped (L4, L5). A standing order and a waiting action are
-  for the code it was, how it was started and where it could reach: after an update, they are asked again (L6). Tested
+  for the code it was, how it was started and where it could reach: the node that filed an action keeps what its tool was,
+  and sends it as that or not at all, whenever an update was approved and wherever (L6). Tested
   (`packages/node/test/mcp-packages.e2e.test.ts`). npm and PyPI never let a version's files be replaced; a tag that moves
   is an image's alone, whose digest is the pin.
 - **Its secrets reach its sandbox alone, only at launch.** Each env value is a vault secret entered for this connector,
@@ -732,9 +753,14 @@ your agents (prompt injection through tool output). What holds:
   package's sandbox and its `docker inspect` hold none of it).
 - **It is spoken to as an untrusted server.** The node initializes it once and offers it no capability: no sampling,
   roots or elicitation; a ping is answered, any other request of its refused. What it writes is read a line at a time,
-  each at most 512 KB (as an HTTP server's whole answer), a line that isn't MCP ends it, and so do over 2,000 messages,
-  or 8 MB, that answer nothing (none of which is read past its method); every string it says (a tool's list, an answer, an error) is redacted of its own secrets' values,
-  as they are and in base64, and of anything secret-shaped, before anything reads it. Its answers are a connector's:
+  each at most 512 KB (as an HTTP server's whole answer is), a line that isn't MCP ends it, and so do over 2,000 lines,
+  blank ones too, or 8 MB, that answer nothing (none of which is read past its method). However much there is to read,
+  the event loop has its turn every 8 ms, so nothing it writes stops the node's timers (the re-review's N1: blank lines
+  stopped them for as long as they came). Its list, all pages together, has two minutes. Every string it says (a tool's
+  list, an answer, an error) is redacted of its own secrets' values, as they are and in base64, and of anything
+  secret-shaped, before anything reads it, 2 KB at a time: of a call's answer 64 KB at most, cut there and saying so; of
+  an error's 2 KB; of any other answer 256 KB, and of a list 1 MB over all its pages, past which it is refused whole.
+  Nothing past that is passed on (N3). Its answers are a connector's:
   clipped to 60,000 characters, each tool's class yours (its hints only propose one: no hint means it asks), outward and
   delete asking you. Tested against a real stdio server (`packages/models/test/mcp-stdio.test.ts`).
 - **What nests is bounded before it is read.** JSON from its stdio, from a registry or from its install that nests past
@@ -756,7 +782,9 @@ your agents (prompt injection through tool output). What holds:
   its docker client has ended. Removing the connector stops it and removes its volumes on the node it is removed at;
   removed or approved at another version on another node, its sandbox here stops at the next look (30 s), and what it
   left goes with the next tidying (ten minutes).
-- **Yours to add.** Searching the registry (what is searched for leaves your node), preparing a review, approving it,
+- **Yours to add, and to leave.** A review can be left as it installs or lists: its container ends with it, and nothing of
+  it stays (N6).
+- **Yours alone to ask for.** Searching the registry (what is searched for leaves your node), preparing a review, approving it,
   updating and stopping are `brain:write`, which agents never hold; a review's name, label and description holding a key
   are refused. A node older than this one can't read a manifest that holds a package, so it
   calls none (it fails closed).
@@ -785,7 +813,10 @@ your agents (prompt injection through tool output). What holds:
   bounded (1 GB), and so is an image (3 GB), which is measured by its layers, not by what Docker's storage makes of them,
   and pulled before you approve it.
 - **What measuring reads.** An image is read once to be measured and again by Docker, which checks each layer by the same
-  digest. Of an image for several kinds of machine, every one of this node's kind is measured.
+  digest. An image whose tar is unlike what tools write (its kind, its numbers, its records) is refused, though Docker
+  might read it.
+- **Text cut and refused.** A key longer than 512 characters that begins in one 2 KB piece of an answer's text and has a
+  space in it may be found only in part. A list of tools over 256 KB in one page, or 1 MB in all, can't be reviewed.
 - **Its secrets in what it says.** Its own secrets are redacted as they are and in base64: a malicious server can say
   one encoded otherwise, which then reaches the agent that called it and its model.
 - **Its secrets on the host.** Its docker client's environment, and the container's configuration that `docker

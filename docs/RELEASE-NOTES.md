@@ -21,7 +21,7 @@ What a release has to say beyond its commits: what you must do, and by when. The
   - **What you may see:** a Mac's node refuses to run one (424) and says why. A node older than this one shows a
     package's connector as one it can't read, and calls none. A package whose tools' definitions, or whose dependencies
     installed on another node, aren't the ones you reviewed isn't called until you review it again, and a notice says so.
-    A server that lists its tools only with a real key can't be reviewed. After an update, standing orders over its tools
+    A server that lists its tools only with a real key can't be reviewed, nor an image that declares a volume. After an update, standing orders over its tools
     and actions that wait are asked again.
   - **Where it is said:** docs/SECURITY.md, "MCP servers shipped as packages".
 - **Projects as T3 Code holds them, your forge accounts, and Settings in ten groups.**
