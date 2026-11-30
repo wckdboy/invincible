@@ -375,7 +375,7 @@ export interface Bytes {
  * for Easy Connect.
  * api.test.ts holds the list to the routes. Kept here, not read from the routes, so the app's bundle carries no schema.
  */
-export const READS_UNDER_OTHER_SCOPES = ["/api/doctor", "/api/turns/attach", "/api/conversations/get", "/api/sandboxes/list", "/api/team/trail", "/api/team/steps", "/api/team/room", "/api/team/desktop/stream", "/api/accounts/repositories", "/api/accounts/sign-in/state", "/api/connect/sso/github-user"] as const;
+export const READS_UNDER_OTHER_SCOPES = ["/api/doctor", "/api/turns/attach", "/api/conversations/get", "/api/sandboxes/list", "/api/team/trail", "/api/team/steps", "/api/team/room", "/api/team/desktop/stream", "/api/accounts/repositories", "/api/accounts/sign-in/state", "/api/connect/sso/github-user", "/api/connectors/registry"] as const;
 export const READING_POSTS: ReadonlySet<string> = new Set([
   ...READS_UNDER_OTHER_SCOPES,
   "/api/team/overview",
@@ -384,8 +384,6 @@ export const READING_POSTS: ReadonlySet<string> = new Set([
   "/api/providers/models",
   "/api/place",
   "/api/loops/runs",
-  // (The MCP Registry searched, from the node's cache: views/packages.ts.)
-  "/api/connectors/registry",
   "/api/away",
   "/api/heartbeat",
   "/api/usage",

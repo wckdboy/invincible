@@ -1302,12 +1302,13 @@ export const routes = {
   },
   /**
    * The official MCP Registry searched (by name, three characters or more), from the node's cache: never waiting on the
-   * registry longer than a moment; a fresh answer on its way is said (pending), and asked for again.
+   * registry longer than a moment; a fresh answer on its way is said (pending), and asked for again. What is searched for
+   * leaves this node, so it is yours (brain:write): never an agent's way out.
    */
   connectorRegistry: {
     method: "POST",
     path: "/api/connectors/registry",
-    scope: "mind:read",
+    scope: "brain:write",
     input: z.strictObject({ query: z.string().trim().max(100), cursor: z.string().max(300).optional() }),
   },
   /**

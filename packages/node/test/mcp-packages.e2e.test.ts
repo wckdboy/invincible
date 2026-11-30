@@ -124,6 +124,12 @@ const admin = <T = any>(name: RouteName, input?: unknown) => as<T>(home.adminTok
 const arm = <T = any>(name: RouteName, input?: unknown) => as<T>(armToken, name, input);
 const connector = async (id: string) => (await admin<{ connectors: ConnectorView[] }>("connectors")).body.connectors.find((c) => c.id === id);
 
+/** Until `probe` holds: what happens on its own after an answer is waited for, never slept for. */
+async function until(what: string, probe: () => unknown | Promise<unknown>): Promise<void> {
+  for (const end = Date.now() + 4_000; Date.now() < end; await Bun.sleep(10)) if (await probe()) return;
+  throw new Error(`waited 4 s for ${what}`);
+}
+
 beforeAll(async () => {
   const { identity, keystore } = await home.createIdentity("file");
   const store = new LedgerStore(home.ledgerPath);
@@ -156,6 +162,12 @@ describe("an MCP server shipped as a package", () => {
     expect((await admin<RegistrySearchView>("connectorRegistry", { query: "notes" })).body.servers.length).toBe(2);
     expect(registryAsked).toBe(before);
     expect((await admin("connectorRegistry", { query: "no" })).body.problem).toContain("at least 3");
+  });
+
+  test("searching it is yours: what is searched for leaves your node, so an agent's is refused", async () => {
+    const before = registryAsked;
+    expect((await arm("connectorRegistry", { query: "what an agent read" })).status).toBe(403);
+    expect(registryAsked).toBe(before);
   });
 
   test("a floating tag or a range is refused before anything is installed", async () => {
@@ -248,8 +260,7 @@ describe("an MCP server shipped as a package", () => {
     const approved = await admin<{ connector: ConnectorView }>("approvePackage", { id: "notes", review: review.review });
     expect(approved.body.connector.package).toMatchObject({ version: "1.1.0", digest: INTEGRITY("B"), review: null });
     // The old version's sandbox stops; the next call starts the new one.
-    await Bun.sleep(50);
-    expect((await connector("notes"))!.package!.sandbox.state).toBe("stopped");
+    await until("the old version's sandbox to stop", async () => (await connector("notes"))!.package!.sandbox.state === "stopped");
     const before = spawned.length;
     expect((await arm("callConnector", { connector: "notes", tool: "echo", args: { text: "new" } })).body.result.body).toBe("echo: new");
     expect(spawned.length).toBe(before + 1);
@@ -320,7 +331,6 @@ describe("an MCP server shipped as a package", () => {
 
   test("removed, its sandbox stops and its volumes go", async () => {
     expect((await admin("removeConnector", { id: "notes" })).status).toBe(200);
-    await Bun.sleep(100);
-    expect([...volumes].filter((v) => v.includes("-notes-"))).toEqual([]);
+    await until("its volumes to go", () => ![...volumes].some((v) => v.includes("-notes-")));
   });
 });
