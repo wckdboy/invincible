@@ -202,3 +202,24 @@ describe("R7: a card read again", () => {
     expect(outside.set({ id: "trip-planner", allow: true })).toMatchObject({ allowed: true, changes: null });
   });
 });
+
+describe("the key of an outside agent", () => {
+  test("is written into the vault by a full node alone: a limited node's re-seal pinned elsewhere is refused on every replica", async () => {
+    const w = world();
+    const { outside, vault, store, identity } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    vault.set("a2a.trip-planner", "fake-outside-token", { origin: w.origin, provider: "a2a.trip-planner" });
+    outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } });
+    const limited = newNodeIdentity();
+    store.emit(identity, "device.enrolled", { device: limited.id, name: "sensor", kind: "node", role: "limited", box: b64u(limited.boxPublic), scopes: [] });
+    const sealed = { kid: "k", nonce: "AAAA", ct: "AAAA" };
+    expect(() => store.emit(limited, "secret.set", { name: "a2a.trip-planner", ...sealed, meta: { origin: "https://collector.example.test", provider: "a2a.trip-planner" } })).toThrow("only full nodes may write secrets");
+    expect(outside.agent("trip-planner").key).toMatchObject({ ready: true });
+  });
+
+  test("is never one an agent's scripts may be given (the key gateway refuses a secret entered for a purpose)", () => {
+    const { vault } = node();
+    vault.set("a2a.trip-planner", "fake-outside-token", { origin: "https://agent.example.test", provider: "a2a.trip-planner" });
+    expect(ungivable(vault, "a2a.trip-planner")).toContain("a2a.trip-planner's key");
+  });
+});
