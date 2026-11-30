@@ -214,7 +214,7 @@ describe("an MCP call that changes something", () => {
         if (body.method !== "tools/call") return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "no such method" } });
         return new Promise<Response>((resolve) => {
           onCall(body.id!, {
-            answer: (text, status = "200") => resolve(new Response(text, { status: Number(status), headers: { "content-type": text.startsWith("{") ? "application/json" : "text/html" } })),
+            answer: (text, status = "200") => resolve(new Response(text, { status: Number(status), headers: { "content-type": text.startsWith("{") ? "application/json" : "text/html", ...(status.startsWith("3") ? { location: "/elsewhere" } : {}) } })),
             destroy: () => void server.stop(true),
           });
         });
@@ -274,6 +274,46 @@ describe("an MCP call that changes something", () => {
     expect([big.error instanceof OutcomeUnknown, big.error?.message]).toEqual([true, "its answer couldn't be read (the answer was over 512 KB)"]);
     const gateway = await ended(await mcp((_id, socket) => socket.answer("<html>Bad gateway</html>", "502")));
     expect([gateway.error instanceof OutcomeUnknown, gateway.error?.message]).toEqual([true, "it answered 502 and no result"]);
+  });
+
+  describe("an answer to it that is no result is judged by its status alone, whatever it says", () => {
+    const answered = async (status: string, text: string) => ended(await mcp((_id, socket) => socket.answer(text, status)));
+    /** A proxy's page that happens to hold the number or the word of a refusal: nothing of it decides. */
+    const pages = ["<html>Ray 401 gateway timeout</html>", "<html>upstream said: forbidden</html>", "nginx: unauthorized upstream", '{"error":"403 Forbidden"}'];
+    for (const status of ["301", "302", "303", "408", "500", "502", "503", "504", "524"])
+      test(`${status}: nobody knows`, async () => {
+        for (const page of pages) {
+          const { error } = await answered(status, page);
+          expect([page, error instanceof OutcomeUnknown, error?.message]).toEqual([page, true, `it answered ${status} and no result`]);
+        }
+      });
+    for (const status of ["307", "308", "400", "404", "409", "422", "429", "501", "505"])
+      test(`${status}: not done`, async () => {
+        for (const page of pages) {
+          const { error } = await answered(status, page);
+          expect([page, error instanceof Error, error instanceof OutcomeUnknown, /valid key|isn't allowed/.test(error!.message)]).toEqual([page, true, false, false]);
+        }
+      });
+    test("401 and 403: not done, and which of the two it was", async () => {
+      for (const page of pages) {
+        for (const [status, said] of [["401", "Server refused the request without a valid key (401)"], ["403", "Server refused: the key isn't allowed to do that (403)"]] as const) {
+          const { error } = await answered(status, page);
+          expect([page, error instanceof ConnectorError, error?.message]).toEqual([page, true, said]);
+        }
+      }
+    });
+    test("an answer of 200 that is no JSON-RPC, or that couldn't be read: nobody knows", async () => {
+      for (const text of ["<html>401</html>", "{", '{"jsonrpc":"2.0"}']) expect([text, (await answered("200", text)).error ?? (await answered("200", text)).result?.unknown]).toEqual([text, expect.anything()]);
+      expect((await answered("200", "{")).error).toBeInstanceOf(OutcomeUnknown);
+    });
+  });
+
+  test("a JSON-RPC error is its server's word, but that it failed inside (-32603, JSON-RPC's 500): nobody knows what it had done", async () => {
+    const said = async (code: number, message: string) => (await ended(await mcp((id, socket) => socket.answer(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }))))).result;
+    for (const code of [-32600, -32601, -32602, -32002, -32042]) expect([code, (await said(code, "no; 403 Forbidden"))?.unknown, (await said(code, "no; 403 Forbidden"))?.ok]).toEqual([code, undefined, false]);
+    const inside = await said(-32603, "stored it; then telling you failed: 403 Forbidden");
+    expect([inside?.ok, inside?.unknown]).toEqual([false, "it answered that it failed inside"]);
+    expect(inside?.body).toContain("stored it; then telling you failed");
   });
 
   test("what the server itself said is known: its tool's error, its refusal, no key; and a server that isn't there was never asked", async () => {

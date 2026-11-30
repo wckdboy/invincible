@@ -1,5 +1,5 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ElicitRequestSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import {
   type BuiltMcpCall,
@@ -78,6 +78,16 @@ const clip = (text: string, max: number) => {
 /** An answer that came and couldn't be taken (over the cap, compressed): what was asked may have been done. */
 class UnreadAnswer extends ConnectorError {}
 
+/** An answer that only points elsewhere, where nothing here goes. */
+class Redirected extends ConnectorError {
+  constructor(readonly status: number) {
+    super(`the server redirected (${status}); redirects are never followed`);
+  }
+}
+
+/** The HTTP status a server answered with, where that is what went wrong: never read from words it gave with it. */
+const statusOf = (error: unknown): number | null => (error instanceof Redirected ? error.status : error instanceof StreamableHTTPError && typeof error.code === "number" && error.code >= 100 && error.code < 600 ? error.code : null);
+
 function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, once: boolean, signal?: AbortSignal): (url: string | URL, init?: RequestInit) => Promise<Response> {
   const origin = new URL(manifest.origin).origin;
   const asking = plainly(base, (why) => new UnreadAnswer(why));
@@ -87,7 +97,7 @@ function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, once: boo
     if (target.origin !== origin) throw new ConnectorError("refusing a request off the connector's origin");
     const signals = [init?.signal, signal].filter((s): s is AbortSignal => !!s);
     const response = await asking(target, { ...init, redirect: "manual", ...(once ? SENT_ONCE : {}), ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
-    if (response.status >= 300 && response.status < 400) throw new ConnectorError(`the server redirected (${response.status}); redirects are never followed`);
+    if (response.status >= 300 && response.status < 400) throw new Redirected(response.status);
     if (!response.body) return response;
     let size = 0;
     const capped = response.body.pipeThrough(
@@ -123,9 +133,9 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
     return { value: await work(client, timeout), key };
   } catch (error) {
     if (error instanceof ConnectorError) throw error;
-    const message = redact(String((error as Error)?.message ?? error), key ? [key] : []);
-    if (/\b401\b|unauthori[sz]ed/i.test(message)) throw new ConnectorError(`${manifest.label} refused the request without a valid key (401)`);
-    if (/\b403\b|forbidden/i.test(message)) throw new ConnectorError(`${manifest.label} refused: the key isn't allowed to do that (403)`);
+    const status = statusOf(error);
+    if (status === 401) throw new ConnectorError(`${manifest.label} refused the request without a valid key (401)`);
+    if (status === 403) throw new ConnectorError(`${manifest.label} refused: the key isn't allowed to do that (403)`);
     throw error;
   } finally {
     await transport.terminateSession().catch(() => {});
@@ -209,17 +219,24 @@ export async function describeMcpTool(ctx: McpContext, manifest: ConnectorManife
 
 type Content = { type: string; text?: string; mimeType?: string; data?: string; uri?: string; resource?: { uri?: string; text?: string } };
 
+const TIMED_OUT = "no answer came in time";
+
 /**
  * How a call whose request left was lost (its answer may have been, not what it asked), or null where its server said what
- * came of it: its tool's error or its refusal, the key refused, a redirect.
+ * came of it: its tool's error, its refusal, the key refused. What it said is never read for it: only the kind of answer.
  */
 function lostCall(error: unknown): string | null {
+  const status = statusOf(error);
+  if (status !== null) return outcomeOf(status) === "not done" ? null : `it answered ${status} and no result`;
   if (error instanceof UnreadAnswer) return `its answer couldn't be read (${error.message})`;
   if (error instanceof ConnectorError || neverLeft(error)) return null;
-  // (The SDK's own words for no answer in time, and for a connection that went; any other MCP error is the server's.)
-  if (error instanceof McpError) return error.code === ErrorCode.RequestTimeout ? "no answer came in time" : error.code === ErrorCode.ConnectionClosed && /Connection closed$/.test(error.message) ? "the connection was lost before an answer came" : null;
-  const status = (error as { code?: unknown }).code;
-  if (typeof status === "number" && status >= 100 && status < 600) return outcomeOf(status) === "not done" ? null : `it answered ${status} and no result`;
+  if (error instanceof McpError) {
+    // (The SDK's own words for no answer in time, and for a connection that went; any other MCP error is the server's.)
+    if (error.code === ErrorCode.RequestTimeout) return TIMED_OUT;
+    if (error.code === ErrorCode.ConnectionClosed && /Connection closed$/.test(error.message)) return "the connection was lost before an answer came";
+    return error.code === ErrorCode.InternalError ? "it answered that it failed inside" : null;
+  }
+  if (error instanceof StreamableHTTPError || error instanceof SyntaxError || (error as Error | null)?.name === "ZodError") return "its answer was no result";
   return lostWords(error);
 }
 
@@ -275,7 +292,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     // The server answered, but refused the call (unknown tool, bad arguments): that is its answer.
     if (name === "McpError" || /MCP error/.test(String((error as Error)?.message))) {
       ok = false;
-      text = unknown ? `[${manifest.label}: ${unknown}, so it may have gone through: look before you send it again]` : String((error as Error).message);
+      text = unknown === TIMED_OUT ? "" : String((error as Error).message);
     } else throw error;
   } finally {
     clearTimeout(clock);
