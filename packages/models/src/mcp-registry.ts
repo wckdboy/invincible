@@ -470,7 +470,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
   if (labels.length > IMAGE_MAX_LABELS || labels.some((label) => !/^[\x21-\x3c\x3e-\x7e]{1,200}$/.test(label))) throw new RegistryError(`${repo}'s image has labels that can't be read`);
   if (labels.some((label) => folded(label).startsWith("dev.invincible"))) throw new RegistryError(`${repo}'s image sets a label that is this node's own`);
 
-  const measured = new Map<string, { unpacked: number; files: number }>();
+  const measured = new Map<string, { unpacked: number; files: number; links: number }>();
   /** The links of every layer so far: a later one's files aren't placed through them. */
   const links = new Set<bigint>();
   for (const layer of image.layers) {
@@ -478,6 +478,8 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     // (The same one again comes once, and is unpacked again.)
     const again = measured.get(layer.digest);
     if (again) {
+      // (With links since, what it places could go through one, and make more than it did: it isn't read a second time.)
+      if (again.files > 0 && links.size !== again.links) throw new RegistryError(`${repo} has a layer of it again after links it could go through`);
       unpacked += again.unpacked;
       files += again.files;
       const why = past();
@@ -509,7 +511,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     if (`sha256:${hash.digest("hex")}` !== layer.digest) throw new RegistryError(`${host} gave another layer than ${layer.digest}`);
     if (wire - before.wire !== layer.size) throw new RegistryError(`a layer of ${repo} is another size than it says`);
     for (const link of walk.links) links.add(link);
-    measured.set(layer.digest, { unpacked: unpacked - before.unpacked, files: files - before.files });
+    measured.set(layer.digest, { unpacked: unpacked - before.unpacked, files: files - before.files, links: links.size });
   }
   return { wire, unpacked, manifest: one, labels };
 }

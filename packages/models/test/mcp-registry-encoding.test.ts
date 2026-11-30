@@ -189,6 +189,24 @@ describe("an image's layers", () => {
     expect(await ask(image([link, layer(entry({ name: "s", type: "5" }), entry({ name: "s/f" }))]))).toMatchObject({ unpacked: 4096 * 2 });
   });
 
+  test("a layer again is the same again only where no link came between: what it places could go through one", async () => {
+    const layer = (...entries: Buffer[]) => ({ body: gz(new Uint8Array(Buffer.concat([...entries, END]))) });
+    const files = layer(...Array.from({ length: 20 }, (_, i) => entry({ name: `s/${i}/x/y/z` })));
+    const link = layer(entry({ name: "s", type: "2", link: "t/a/b/c" }));
+    const other = layer(entry({ name: "g" }));
+    const empty = layer();
+    const unlinked = layer(entry({ name: "k", type: "2", link: "t" }), entry({ name: "own" }));
+    expect(await ask(image([files, link, files]))).toContain("a layer of it again");
+    expect(await ask(image([files, unlinked, files]))).toContain("a layer of it again");
+    expect(await ask(image([files, files, link, files]))).toContain("a layer of it again");
+    // Again at once, or with no link between; one with a link of its own; and one that holds nothing, however often.
+    const once = (await ask(image([files]))) as { unpacked: number };
+    expect(await ask(image([files, files]))).toMatchObject({ unpacked: 2 * once.unpacked });
+    expect(await ask(image([files, other, files]))).toMatchObject({ unpacked: 2 * once.unpacked + 1536 });
+    expect(await ask(image([unlinked, unlinked, other, unlinked]))).toMatchObject({ unpacked: expect.any(Number) });
+    expect(await ask(image([empty, files, empty, link, empty, empty]))).toMatchObject({ unpacked: expect.any(Number) });
+  });
+
   test("each layer a tool makes is measured as what it unpacks to; each that is two things is refused", async () => {
     for (const [name, layer] of Object.entries(PLAIN)) {
       const asked = (files: number) => ask(image([layer]), { max: { wire: 1 << 22, unpacked: 1 << 30, files } });
