@@ -955,8 +955,8 @@ were taken out one at a time on 30 November 2026, and each one's test went red.
   address its host resolves to is on the internet: never this machine, a private or shared (tailnet) network, a
   link-local one (a cloud's metadata service) or anything reserved (tested, by name and by address, in IPv4's other
   spellings, IPv6 and mapped, asked for apart or with the message, which then asks for nothing). Refused, it says one
-  sentence whatever for, so it answers nothing about the names and networks inside (tested; S2; how long a lookup took can
-  still be told). It is judged again at
+  sentence whatever for, so it answers nothing about the names and networks inside (tested; S2; but for how
+  long it took: Residual risk). It is judged again at
   every send, and made to the very address judged (tested). No redirect is followed, ten seconds a send, three addresses
   a task and sixty an app (tested), let go of after three failures (tested); one that never answers holds up no other, nor an app's many another app's
   (tested). None goes once its grant ended or it is served no longer, and an ended grant's addresses and credentials are kept no
@@ -978,8 +978,10 @@ were taken out one at a time on 30 November 2026, and each one's test went red.
 - **Residual risk.** A task you approve does what its caller's words ask, within your agent's job, its VM, its gates and
   its budget: whatever that agent can read (the shared mind, its repository, the web from an online VM) its caller can
   ask it to say back, and nothing reviews its answer before it goes. Offer an agent with no repository you'd keep
-  private, or none. A caller's push credentials are kept in this node's `a2a.db` (600) as it gave them. Connected apps
-  and their authorization server have a review of their own.
+  private, or none. A caller's push credentials are kept in this node's `a2a.db` (600) as it gave them. **Not held:** how
+  long a push address took to be refused. Which names resolve here, and to what, is never said (S2), but a connected app
+  that asks many times, within its calls a minute, may tell by the time a name that resolves on your network from one that
+  doesn't. Connected apps and their authorization server have a review of their own.
 
 ## Self-action (tested)
 
