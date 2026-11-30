@@ -1,0 +1,278 @@
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { isJSONRPCErrorResponse, isJSONRPCNotification, isJSONRPCRequest, isJSONRPCResultResponse, type JSONRPCMessage, JSONRPCMessageSchema, LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { redact } from "@invincible/core";
+import { MAX_RESPONSE_BYTES } from "./connectors.ts";
+
+/*
+ * An MCP server spoken to over its stdio, as a package's server is from its sandbox (packages/sandbox mcp-host.ts): one
+ * JSON-RPC message a line each way. The node is its one client:
+ *
+ * - What it writes is read a line at a time, each line at most MAX_RESPONSE_BYTES (as an HTTP server's whole answer is):
+ *   a longer one, or one that isn't JSON-RPC, breaks the channel and the server is ended. Every string in each message
+ *   is redacted (its own secrets' values among what is redacted) before anything else reads it: a tool's list, a tool's
+ *   answer and an error alike.
+ * - It is initialized once, by this, declaring no capability of the client's (no sampling, no roots, no elicitation): so
+ *   it can only answer. A request of its own is answered here: a ping, and anything else refused.
+ * - Each job (mcp-connectors.ts withMcp: list the tools, describe one, call one) is a Transport of its own over it: its
+ *   initialize answered from the one the server gave, its requests sent with ids of the channel's own, and only its own
+ *   answers back to it. So the remote MCP client's code, and every fence it holds, runs unchanged over a sandbox's stdio.
+ */
+
+/** Where the server's stdio is: lines to it, bytes from it, and how it ends. */
+export interface StdioServer {
+  write(line: string): void;
+  stdout: ReadableStream<Uint8Array>;
+  exited: Promise<number>;
+  stop(): Promise<unknown>;
+  /** The last of what it wrote on stderr (redacted), for why it stopped. */
+  stderr?(): string;
+}
+
+export class StdioBroken extends Error {}
+
+/** How many messages it may write that answer nothing in flight (its notifications, its own asks), between two answers. */
+export const UNASKED_MAX = 2000;
+
+/** Every string in a message, its keys' too, with `known` and anything secret-shaped replaced (core's redact). */
+function redacted(value: unknown, known: readonly string[]): unknown {
+  if (typeof value === "string") return redact(value, known as string[]);
+  if (Array.isArray(value)) return value.map((item) => redacted(item, known));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [redact(key, known as string[]), redacted(item, known)]));
+  return value;
+}
+
+type Job = { onmessage?: (message: JSONRPCMessage) => void; pending: Map<string, string | number> };
+
+export class StdioMcpServer {
+  private readonly jobs = new Set<Job>();
+  /** The channel's own id of each request in flight, to the job and the id it asked with. */
+  private readonly routes = new Map<string, { job: Job; id: string | number }>();
+  private readonly waiting = new Map<string, (message: JSONRPCMessage) => void>();
+  private next = 0;
+  private initialized: Record<string, unknown> | null = null;
+  private broken: Error | null = null;
+  private readonly known: string[];
+  /** What it wrote since its last answer that answered nothing (UNASKED_MAX). */
+  private unasked = 0;
+  /** When it last had nothing in flight (ms), or null while it has. */
+  private quietSince: number | null;
+  /** Told when the server says its tools changed (it is held to its pins again: the node's mcp-packages.ts). */
+  onToolsChanged?: () => void;
+  /** Told once when the channel ends, however it ends. */
+  onEnd?: (why: Error) => void;
+
+  constructor(
+    private readonly server: StdioServer,
+    secrets: readonly string[],
+    private readonly now: () => number = Date.now,
+  ) {
+    // Each secret as it is and as base64, as a key is redacted from an HTTP server's answer.
+    this.known = secrets.flatMap((s) => [s, Buffer.from(s).toString("base64")]);
+    this.quietSince = now();
+    void this.read();
+    void server.exited.then((code) => this.end(new StdioBroken(`the server ended (exit ${code})${server.stderr?.() ? `: ${server.stderr().trim().slice(-300)}` : ""}`)));
+  }
+
+  /** In flight now: how many requests of its jobs wait for an answer. */
+  get inFlight(): number {
+    return this.routes.size;
+  }
+  /** Since when nothing has been in flight (ms), or null while something is. */
+  get idleSince(): number | null {
+    return this.quietSince;
+  }
+  get ended(): boolean {
+    return this.broken !== null;
+  }
+  /** What it said it is, as it answered initialize. */
+  get serverInfo(): { name: string; version: string } | null {
+    const info = (this.initialized as { serverInfo?: { name?: unknown; version?: unknown } } | null)?.serverInfo;
+    return info && typeof info.name === "string" ? { name: info.name.slice(0, 64), version: String(info.version ?? "").slice(0, 64) } : null;
+  }
+
+  private send(message: JSONRPCMessage): void {
+    if (this.broken) throw this.broken;
+    this.server.write(`${JSON.stringify(message)}\n`);
+  }
+
+  private async read(): Promise<void> {
+    const reader = this.server.stdout.getReader();
+    const decoder = new TextDecoder();
+    let line = "";
+    let size = 0;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        let at = 0;
+        while (at < value.length) {
+          const end = value.indexOf(10, at);
+          const piece = value.subarray(at, end < 0 ? value.length : end);
+          size += piece.length;
+          if (size > MAX_RESPONSE_BYTES) throw new StdioBroken(`it wrote a message over ${MAX_RESPONSE_BYTES / 1024} KB`);
+          line += decoder.decode(piece, { stream: end >= 0 ? false : true });
+          if (end < 0) break;
+          this.take(line);
+          line = "";
+          size = 0;
+          at = end + 1;
+          if (this.broken) return;
+        }
+      }
+      this.end(new StdioBroken("it closed its output"));
+    } catch (error) {
+      this.end(error instanceof Error ? error : new StdioBroken(String(error)));
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  /** One line it wrote: a JSON-RPC message, or the channel is broken. Blank lines are nothing. */
+  private take(text: string): void {
+    if (!text.trim()) return;
+    let parsed: unknown;
+    try {
+      parsed = JSONRPCMessageSchema.parse(JSON.parse(text));
+    } catch {
+      this.end(new StdioBroken("it wrote something that isn't an MCP message"));
+      return;
+    }
+    const message = redacted(parsed, this.known) as JSONRPCMessage;
+    const answers = (isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message)) && (this.routes.has(String(message.id)) || this.waiting.has(String(message.id)));
+    if (answers) this.unasked = 0;
+    else if (++this.unasked > UNASKED_MAX) {
+      this.end(new StdioBroken(`it wrote over ${UNASKED_MAX} messages nobody asked for`));
+      return;
+    }
+    if (isJSONRPCRequest(message)) {
+      // Its own requests: a ping is answered; nothing else is (it was offered no capability that would ask one).
+      const answer: JSONRPCMessage = message.method === "ping" ? { jsonrpc: "2.0", id: message.id, result: {} } : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "this client offers nothing to ask" } };
+      try {
+        this.send(answer);
+      } catch {
+        // (Ended meanwhile.)
+      }
+      return;
+    }
+    if (isJSONRPCNotification(message)) {
+      if (message.method === "notifications/tools/list_changed") this.onToolsChanged?.();
+      return; // progress, logging and the rest are nobody's here
+    }
+    if (isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message)) {
+      const key = String(message.id);
+      const own = this.waiting.get(key);
+      if (own) {
+        this.waiting.delete(key);
+        own(message);
+        return;
+      }
+      const route = this.routes.get(key);
+      if (!route) return; // an answer to nothing in flight (cancelled, or made up) is dropped
+      this.routes.delete(key);
+      route.job.pending.delete(key);
+      if (this.routes.size === 0) this.quietSince = this.now();
+      route.job.onmessage?.({ ...message, id: route.id } as JSONRPCMessage);
+    }
+  }
+
+  private end(why: Error): void {
+    if (this.broken) return;
+    this.broken = why;
+    for (const route of this.routes.values()) route.job.onmessage?.({ jsonrpc: "2.0", id: route.id, error: { code: -32000, message: why.message } } as JSONRPCMessage);
+    this.routes.clear();
+    for (const resolve of this.waiting.values()) resolve({ jsonrpc: "2.0", id: "", error: { code: -32000, message: why.message } } as JSONRPCMessage);
+    this.waiting.clear();
+    void this.server.stop();
+    this.onEnd?.(why);
+  }
+
+  /** Its initialize, once, before any job: the client declares no capability. */
+  async open(timeoutMs = 60_000): Promise<void> {
+    if (this.initialized) return;
+    const id = `init-${this.next++}`;
+    const answer = await new Promise<JSONRPCMessage>((resolve) => {
+      const timer = setTimeout(() => {
+        this.waiting.delete(id);
+        resolve({ jsonrpc: "2.0", id, error: { code: -32001, message: `it didn't answer in ${Math.round(timeoutMs / 1000)} s` } } as JSONRPCMessage);
+      }, timeoutMs);
+      this.waiting.set(id, (message) => {
+        clearTimeout(timer);
+        resolve(message);
+      });
+      try {
+        this.send({ jsonrpc: "2.0", id, method: "initialize", params: { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "invincible", version: "0.1.0" } } });
+      } catch (error) {
+        clearTimeout(timer);
+        this.waiting.delete(id);
+        resolve({ jsonrpc: "2.0", id, error: { code: -32000, message: (error as Error).message } } as JSONRPCMessage);
+      }
+    });
+    if (!isJSONRPCResultResponse(answer)) {
+      const why = new StdioBroken(`it didn't start: ${(answer as { error?: { message?: string } }).error?.message ?? "no answer"}`);
+      this.end(why);
+      throw why;
+    }
+    this.initialized = answer.result as Record<string, unknown>;
+    this.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+  }
+
+  /** A job's own Transport over it (open() first): its initialize answered from the server's, its answers its own. */
+  transport(): Transport {
+    if (!this.initialized) throw new StdioBroken("it isn't open yet");
+    const job: Job = { pending: new Map() };
+    const server = this;
+    const transport: Transport = {
+      async start() {
+        if (server.broken) throw server.broken;
+        server.jobs.add(job);
+      },
+      async send(message) {
+        if (isJSONRPCRequest(message)) {
+          if (message.method === "initialize") {
+            const result = server.initialized!;
+            queueMicrotask(() => job.onmessage?.({ jsonrpc: "2.0", id: message.id, result } as JSONRPCMessage));
+            return;
+          }
+          const key = `j${server.next++}`;
+          server.routes.set(key, { job, id: message.id });
+          job.pending.set(key, message.id);
+          server.quietSince = null;
+          try {
+            server.send({ ...message, id: key });
+          } catch (error) {
+            server.routes.delete(key);
+            job.pending.delete(key);
+            throw error;
+          }
+          return;
+        }
+        if (isJSONRPCNotification(message)) {
+          if (message.method === "notifications/initialized") return;
+          if (message.method === "notifications/cancelled") {
+            // Its cancel names its own id: said to the server by the channel's.
+            const asked = (message.params as { requestId?: string | number } | undefined)?.requestId;
+            const key = [...job.pending].find(([, id]) => id === asked)?.[0];
+            if (key) server.send({ ...message, params: { ...message.params, requestId: key } });
+            return;
+          }
+          return;
+        }
+        // (Answers to the server's requests are the channel's to give: a job has none.)
+      },
+      async close() {
+        for (const key of job.pending.keys()) server.routes.delete(key);
+        job.pending.clear();
+        if (server.routes.size === 0 && server.quietSince === null) server.quietSince = server.now();
+        server.jobs.delete(job);
+        transport.onclose?.();
+      },
+    };
+    Object.defineProperty(job, "onmessage", { get: () => transport.onmessage });
+    return transport;
+  }
+
+  /** Ends it, and its server. */
+  async close(): Promise<void> {
+    this.end(new StdioBroken("stopped"));
+  }
+}
