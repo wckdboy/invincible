@@ -23,6 +23,7 @@ import {
   a2aRestError,
   a2aRpcError,
   INVINCIBLE_RECEIPT_EXTENSION,
+  inQuotes,
   type InvincibleReceipt,
   nestsWithin,
 } from "@invincible/core/a2a";
@@ -932,7 +933,7 @@ export class A2AServer {
 
 /** What a connected app is called: what it is, then its own name, quoted (an outside agent is “Outside agent …”: the two
  * never read alike, whatever either calls itself). */
-const appCalled = (name: string): string => `Connected app “${plainLine(name).slice(0, 80).replace(/[“”„‟«»"]/g, "'")}”`;
+const appCalled = (name: string): string => `Connected app “${inQuotes(plainLine(name).slice(0, 80).replace(/[\ud800-\udbff]$/, ""))}”`;
 
 /** Why something failed, as this node's log has it: a line, plain, whatever was thrown. */
 const why = (error: unknown): string => plainLine(String((error as Error | null)?.message ?? error)).slice(0, 300);
