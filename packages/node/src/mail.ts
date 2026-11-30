@@ -1,5 +1,5 @@
 import type { ArgValue, BuiltRequest, ConnectorManifest } from "@invincible/core";
-import type { ConnectorResult } from "@invincible/models";
+import { type ConnectorResult, withoutScripts, withoutTags } from "@invincible/models";
 import type { NativeTool } from "./connectors.ts";
 
 /*
@@ -112,10 +112,7 @@ const messageId = (args: Record<string, ArgValue>): string => {
 
 /** HTML as its words: what a person reads, without markup, scripts or styles. */
 export function wordsOf(html: string): string {
-  return html
-    .replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-    .replace(/<[^>]*>/g, " ")
+  return withoutTags(withoutScripts(html).replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6])>/gi, "\n"))
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")

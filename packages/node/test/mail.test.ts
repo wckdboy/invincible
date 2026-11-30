@@ -67,6 +67,36 @@ describe("a message's parts", () => {
     expect(gmailWords({ mimeType: "multipart/mixed", parts: [part("text/html", "<style>p{}</style><p>Hello <b>you</b></p><script>steal()</script>"), { mimeType: "application/pdf", filename: "invoice.pdf", body: { size: 2048, attachmentId: "x" } }] })).toEqual({ body: "Hello you", attachments: [{ name: "invoice.pdf", size: 2048 }] });
     expect(wordsOf("a<br>b&amp;c &lt;d&gt;")).toBe("a\nb&c <d>");
   });
+
+  test("HTML's words are what they were, on 30,000 made messages, and take time in step with its length, whatever it says", () => {
+    const before = (html: string): string =>
+      html
+        .replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, " ")
+        .replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6])>/gi, "\n")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&amp;/gi, "&")
+        .replace(/&lt;/gi, "<")
+        .replace(/&gt;/gi, ">")
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n\s*\n\s*\n+/g, "\n\n")
+        .trim();
+    const pieces = ["<", ">", "<script>", "</script>", "<STYLE", "</style>", "<head>", "</head>", "<p>", "</p>", "<br>", "<br />", "</h1>", "</div>", "&nbsp;", "&amp;", "&lt;", "&#39;", " ", "\t", "\n", "\n\n", "\r", "\u00a0", "word", "é", "İ"];
+    let state = 20261130;
+    const next = (n: number) => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0), Math.floor((state / 2 ** 32) * n));
+    for (let i = 0; i < 30_000; i++) {
+      const html = Array.from({ length: next(20) }, () => pieces[next(pieces.length)]).join("");
+      if (wordsOf(html) !== before(html)) expect({ html, got: wordsOf(html) }).toEqual({ html, got: before(html) });
+    }
+    for (const unit of ["<", "<script>", "<head ", "<br ", "<style></head>", "\n \r", "\n\u00a0", "<a><", "&lt;"]) {
+      const from = process.cpuUsage();
+      wordsOf(`x${unit.repeat(Math.ceil(250_000 / unit.length))}x`);
+      const spent = process.cpuUsage(from);
+      expect({ unit, slow: (spent.user + spent.system) / 1000 > 800 }).toEqual({ unit, slow: false });
+    }
+  }, 300_000);
 });
 
 describe("Gmail", () => {

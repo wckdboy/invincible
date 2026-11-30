@@ -1,6 +1,7 @@
 import { type BuiltRequest, ConnectorError, ConnectorManifest, redact } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { privateConnector, publicIds } from "./connector-catalog.ts";
+import { withoutScripts, withoutTags } from "./html-text.ts";
 import { accessToken, type OAuthContext, readKeep } from "./oauth.ts";
 import { PackedAnswer, plainly } from "./plain-answers.ts";
 
@@ -195,9 +196,7 @@ export function excerpt(result: ConnectorResult, max = 600): string {
   }
   // HTML becomes its text, and text collapses to one line: summaries, receipts and ledger rows stay readable.
   if (!json && result.contentType?.includes("html")) {
-    body = body
-      .replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, " ")
-      .replace(/<[^>]*>/g, " ")
+    body = withoutTags(withoutScripts(body))
       .replace(/&nbsp;/g, " ")
       .replace(/&amp;/g, "&")
       .replace(/&lt;/g, "<")
