@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./a2a": "./src/a2a.ts",
     "./attachments": "./src/attachments.ts",
     "./agent-mark": "./src/agent-mark.ts",
     "./glass": "./src/glass.ts",

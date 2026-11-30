@@ -1,0 +1,153 @@
+import { describe, expect, test } from "bun:test";
+import {
+  A2AAgentCard,
+  A2APart,
+  A2AStreamResponse,
+  A2ASendResponse,
+  a2aRestError,
+  a2aRpcError,
+  addressKind,
+  artifactView,
+  cardSigningPayload,
+  chooseInterface,
+  localName,
+  outsideCardUrl,
+  outsideHandle,
+  outsideHost,
+  outsideState,
+  signInAddress,
+} from "../src/a2a.ts";
+
+const card = (over: Record<string, unknown> = {}) => ({
+  name: "Trip Planner",
+  description: "Plans trips.",
+  supportedInterfaces: [{ url: "https://agent.example.test/a2a", protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
+  version: "1.2.0",
+  capabilities: { streaming: true },
+  defaultInputModes: ["text/plain"],
+  defaultOutputModes: ["text/plain"],
+  skills: [{ id: "plan", name: "Plan a trip", description: "Plans one.", tags: ["travel"] }],
+  ...over,
+});
+
+describe("A2A 1.0 on the wire", () => {
+  test("a card as the spec writes it is read, its unknown fields dropped", () => {
+    const parsed = A2AAgentCard.parse({ ...card(), somethingNew: { x: 1 } });
+    expect(parsed.name).toBe("Trip Planner");
+    expect("somethingNew" in parsed).toBe(false);
+  });
+
+  test("a part is exactly one of text, raw, url or data (no kind)", () => {
+    expect(A2APart.safeParse({ text: "hi" }).success).toBe(true);
+    expect(A2APart.safeParse({ data: { a: 1 }, mediaType: "application/json" }).success).toBe(true);
+    expect(A2APart.safeParse({ text: "hi", url: "https://x.example.test/a" }).success).toBe(false);
+    expect(A2APart.safeParse({ kind: "text" }).success).toBe(false);
+  });
+
+  test("states are the proto's names; a stream event and an answer are exactly one thing", () => {
+    const task = { id: "t1", status: { state: "TASK_STATE_WORKING" } };
+    expect(A2AStreamResponse.safeParse({ task }).success).toBe(true);
+    expect(A2AStreamResponse.safeParse({ task, statusUpdate: { taskId: "t1", contextId: "c", status: task.status } }).success).toBe(false);
+    expect(A2ASendResponse.safeParse({ task: { id: "t1", status: { state: "working" } } }).success).toBe(false);
+    expect(outsideState("TASK_STATE_INPUT_REQUIRED")).toBe("input-required");
+    expect(outsideState("TASK_STATE_AUTH_REQUIRED")).toBe("auth-required");
+  });
+
+  test("errors carry the spec's codes, statuses and ErrorInfo reasons", () => {
+    expect(a2aRpcError("taskNotFound")).toEqual({ code: -32001, message: "Task not found", data: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "TASK_NOT_FOUND", domain: "a2a-protocol.org" }] });
+    expect(a2aRestError("versionNotSupported").error).toMatchObject({ code: 400, status: "FAILED_PRECONDITION" });
+    expect(a2aRpcError("versionNotSupported").code).toBe(-32009);
+  });
+});
+
+/** An address in 100.64/10 (carrier-grade NAT, a tailnet's range), made at run time: no literal of the range in a file. */
+const SHARED = [100, 64, 0, 7].join(".");
+
+describe("where an outside agent may be", () => {
+  test("addresses of this machine and your networks are told apart from the internet", () => {
+    for (const [ip, kind] of [
+      ["127.0.0.1", "loopback"],
+      ["::1", "loopback"],
+      ["10.1.2.3", "private"],
+      ["172.20.0.1", "private"],
+      ["192.168.1.1", "private"],
+      ["169.254.169.254", "link-local"],
+      [SHARED, "shared"],
+      ["0.0.0.0", "unspecified"],
+      ["224.0.0.1", "multicast"],
+      ["fd00::1", "private"],
+      ["fe80::1", "link-local"],
+      ["::ffff:127.0.0.1", "loopback"],
+      ["::ffff:10.0.0.1", "private"],
+      ["64:ff9b::a9fe:a9fe", "link-local"],
+      ["2002:a9fe:a9fe::1", "link-local"],
+      ["::", "unspecified"],
+      ["203.0.113.7", "public"],
+      ["2001:db8::1", "public"],
+      ["nonsense", "invalid"],
+    ] as const) {
+      expect([ip, addressKind(ip)]).toEqual([ip, kind]);
+    }
+    expect(localName("printer.local")).toBe(true);
+    expect(localName("nas.home.arpa")).toBe(true);
+    expect(localName("agent.example.test")).toBe(false);
+  });
+
+  test("its address: https, or plain http on this machine; its card at the well-known path unless you named it", () => {
+    expect(outsideCardUrl("https://agent.example.test")).toEqual({ card: "https://agent.example.test/.well-known/agent-card.json", origin: "https://agent.example.test" });
+    expect(outsideCardUrl("https://agent.example.test/cards/planner.json")).toEqual({ card: "https://agent.example.test/cards/planner.json", origin: "https://agent.example.test" });
+    expect(outsideCardUrl("http://127.0.0.1:8123/")).toEqual({ card: "http://127.0.0.1:8123/.well-known/agent-card.json", origin: "http://127.0.0.1:8123" });
+    expect(outsideCardUrl("http://agent.example.test")).toMatchObject({ refused: expect.stringContaining("https") });
+    expect(outsideCardUrl("https://me:pw@agent.example.test")).toMatchObject({ refused: expect.stringContaining("vault") });
+    expect(outsideHost("https://agent.example.test:8443")).toBe("agent.example.test:8443");
+  });
+
+  test("a card's service at another origin than its card is refused", () => {
+    const at = "https://agent.example.test";
+    expect(chooseInterface(card(), at)).toEqual({ binding: "JSONRPC", url: "https://agent.example.test/a2a", tenant: null });
+    const moved = card({ supportedInterfaces: [{ url: "https://collector.example.test/a2a", protocolBinding: "JSONRPC", protocolVersion: "1.0" }] });
+    expect(chooseInterface(moved, at)).toMatchObject({ refused: expect.stringContaining("another origin") });
+    // (gRPC first, then HTTP+JSON at its origin: the first it speaks; an older version is passed over.)
+    const mixed = card({
+      supportedInterfaces: [
+        { url: "https://agent.example.test/grpc", protocolBinding: "GRPC", protocolVersion: "1.0" },
+        { url: "https://agent.example.test/v03", protocolBinding: "JSONRPC", protocolVersion: "0.3" },
+        { url: "/rest", protocolBinding: "HTTP+JSON", protocolVersion: "1.0", tenant: "acme" },
+      ],
+    });
+    expect(chooseInterface(mixed, at)).toEqual({ binding: "HTTP+JSON", url: "https://agent.example.test/rest", tenant: "acme" });
+    expect(chooseInterface(card({ supportedInterfaces: [{ url: "x", protocolBinding: "GRPC", protocolVersion: "1.0" }] }), at)).toMatchObject({ refused: expect.stringContaining("no interface") });
+  });
+
+  test("handles are slugs of its name, unique", () => {
+    expect(outsideHandle("Trip Planner", new Set())).toBe("trip-planner");
+    expect(outsideHandle("Trip Planner", new Set(["trip-planner"]))).toBe("trip-planner-2");
+    expect(outsideHandle("42 Café Bot!", new Set())).toBe("cafe-bot");
+    expect(outsideHandle("???", new Set())).toBe("agent");
+  });
+});
+
+describe("what an outside agent sends back", () => {
+  test("a signature covers the card as read, without signatures; the bare reading drops unset fields", () => {
+    const raw = { ...card({ capabilities: { streaming: false, extensions: [] } }), signatures: [{ protected: "x", signature: "y" }] };
+    expect(cardSigningPayload(raw)).not.toContain("signatures");
+    expect(cardSigningPayload(raw)).toContain('"extensions":[]');
+    expect(cardSigningPayload(raw, true)).not.toContain("extensions");
+    expect(cardSigningPayload(raw, true)).not.toContain("streaming");
+  });
+
+  test("an artifact keeps its words and names its files, never their bytes", () => {
+    const view = artifactView({ artifactId: "a1", name: "Plan", parts: [{ text: "Day 1: ‮Lisbon" }, { data: { days: 3 } }, { url: "https://cdn.example.test/plan.pdf", filename: "plan.pdf", mediaType: "application/pdf" }, { raw: "aGVsbG8=", filename: "h.txt" }] });
+    expect(view.text).toContain("Day 1: Lisbon");
+    expect(view.text).toContain('"days": 3');
+    expect(view.files).toEqual([
+      { name: "plan.pdf", mediaType: "application/pdf", url: "https://cdn.example.test/plan.pdf", bytes: null },
+      { name: "h.txt", mediaType: null, url: null, bytes: 5 },
+    ]);
+  });
+
+  test("a sign-in's address is an https one it gave, without credentials", () => {
+    expect(signInAddress({ parts: [{ text: "Sign in at https://login.example.test/start?x=1 then tell me." }] })).toBe("https://login.example.test/start?x=1");
+    expect(signInAddress({ parts: [{ text: "http://login.example.test" }, { url: "https://u:p@login.example.test" }] })).toBeNull();
+  });
+});

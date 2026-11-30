@@ -1,3 +1,4 @@
+export * from "./a2a.ts";
 export * from "./api.ts";
 export * from "./attachments.ts";
 export * from "./avatar.ts";
