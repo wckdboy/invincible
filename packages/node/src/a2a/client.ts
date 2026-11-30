@@ -62,14 +62,13 @@ export class A2ADepthError extends A2ACallError {}
 /** JSON as an outside agent wrote it, read only where it nests no deeper than A2A_LIMITS.depth (and a little for its
  * envelope): a part 20,000 deep is 40 KB on the wire and costs nothing to refuse here. */
 function readJson(text: string, what: string): unknown {
-  let value: unknown;
+  // (Counted over the text, before anything is made of it: core's json-bounded.ts.)
+  if (!nestsWithin(text, A2A_LIMITS.depth + 8)) throw new A2ADepthError(`${what} nests deeper than ${A2A_LIMITS.depth} levels: not read`);
   try {
-    value = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
     throw new A2ACallError(`${what} isn't JSON`);
   }
-  if (!nestsWithin(value, A2A_LIMITS.depth + 8)) throw new A2ADepthError(`${what} nests deeper than ${A2A_LIMITS.depth} levels: not read`);
-  return value;
 }
 
 const CALL_MS = 60_000;

@@ -475,7 +475,7 @@ back is a stranger's words, and everything sent to it leaves your machines. Test
 `packages/node/test/a2a-outside.test.ts` (against an in-process reference agent built from the spec's text,
 `packages/node/test/a2a-world.ts`), `a2a-review.test.ts` and `a2a-review-own.test.ts` (an independent review's findings
 on 30 November 2026, and what attacking their fixes found), `a2a-net.test.ts`, `a2a-routes.e2e.test.ts` and
-`a2a-cli.test.ts`. A rule marked tested has a test; 45 of them were taken out one at a time on 30 November, and each
+`a2a-cli.test.ts`. A rule marked tested has a test; 44 of them were taken out one at a time on 30 November, and each
 one's test went red.
 
 - **Only you add, allow, answer and cancel.** Adding one, reading its card again and removing it need `brain:write`;
