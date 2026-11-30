@@ -40,6 +40,8 @@ export interface WorldOptions {
   name?: string;
   /** Its words of itself on its card. */
   description?: string;
+  version?: string;
+  provider?: { organization: string; url: string };
   binding?: "JSONRPC" | "HTTP+JSON";
   streaming?: boolean;
   /** Sign its card (ES256, its key at its own /jwks.json, or at `jku`). */
@@ -97,7 +99,8 @@ export function startWorld(options: WorldOptions = {}): World {
       name: options.name ?? "Trip Planner",
       description: options.description ?? "Plans trips, and asks what it must know.",
       supportedInterfaces: [bindingOf() === "JSONRPC" ? { url: `${at}/rpc`, protocolBinding: "JSONRPC", protocolVersion: "1.0" } : { url: `${at}/rest`, protocolBinding: "HTTP+JSON", protocolVersion: "1.0" }],
-      version: "1.0.0",
+      version: options.version ?? "1.0.0",
+      ...(options.provider ? { provider: options.provider } : {}),
       capabilities: options.streaming ? { streaming: true } : {},
       defaultInputModes: ["text/plain"],
       defaultOutputModes: ["text/plain", "application/json"],

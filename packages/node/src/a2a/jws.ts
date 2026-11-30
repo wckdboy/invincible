@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, type KeyObject, verify } from "node:crypto";
 import { cardSigningPayload, type OutsideSignature } from "@invincible/core/a2a";
-import { b64u, canonical, fromB64u, utf8 } from "@invincible/core";
+import { b64u, canonical, fromB64u, plainLine, utf8 } from "@invincible/core";
 
 /*
  * An Agent Card's signatures (A2A §8.4): JWS, each over the card as it was read without `signatures`, canonical
@@ -140,7 +140,7 @@ export async function verifyCard(raw: Record<string, unknown>, origin: string, k
     mismatched = true;
   }
   if (mismatched) throw new CardSignatureError("its card's signature doesn't match the card: it was changed on the way, or isn't the agent's");
-  return { state: "unverifiable", why: whys[0] ?? "its signature couldn't be checked" };
+  return { state: "unverifiable", why: plainLine(whys[0] ?? "its signature couldn't be checked") };
 }
 
 /** The node's own key, as a JWKS publishes it. */

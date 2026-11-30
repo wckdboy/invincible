@@ -66,7 +66,8 @@ export class OutsideError extends Error {
     readonly status: number,
     message: string,
   ) {
-    super(message);
+    // (A card's or an answer's words may be in it: plain, a line, whatever it is printed on.)
+    super(line(message, 1000));
   }
 }
 
