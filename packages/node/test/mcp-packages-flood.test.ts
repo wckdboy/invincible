@@ -41,6 +41,36 @@ const host = (argv: string[]) =>
   });
 const start = (of: McpServerHost, id = "fixture") => of.start(id, pkg, { volume: "vol", secrets: {} });
 
+/** A server that lists no tools. */
+    const LISTS = `let rest = "";
+for await (const chunk of process.stdin) {
+  const lines = (rest + chunk).split("\\n");
+  rest = lines.pop();
+  for (const line of lines) {
+    const { id, method } = JSON.parse(line);
+    const result = { initialize: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } }, "tools/list": { tools: [] } }[method];
+    if (result) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+  }
+}
+`;
+const manifest = ConnectorManifest.parse({ id: "fixture", label: "Fixture", origin: packageOrigin("fixture", pkg), mcp: { path: "/" }, package: pkg, tools: {} });
+/** A node's packages with it installed, over this host. */
+function node(of: McpServerHost, ledger: (reason: string) => void) {
+  const local = new Database(":memory:");
+  const identity = newNodeIdentity();
+  const store = new LedgerStore(":memory:", new HlcClock(() => Date.now()));
+  foundFleet(store, identity, { fleetName: "homelab", nodeName: "solo" });
+  store.emit(identity, "connector.set", { id: "fixture", manifest: manifest as unknown as Record<string, unknown> });
+  of.install = async () => ({ lock: pkg.lock!, command: "fixture", volume: "vol", pins: null });
+  const packages = new McpPackages({ host: of, vault: { info: () => null } as never, store, identity, node: "box", local, log: () => {}, ledger: (entry) => ledger(entry.reason ?? "") });
+  const close = async () => {
+    await packages.close();
+    store.close();
+    local.close();
+  };
+  return { packages, close };
+}
+
 describe("what a package's server leaves to nobody", () => {
   test("nothing, as it floods this node with what it must answer, and is ended in the middle of it", async () => {
     for (const kind of ["ping", "request", "answered:ping", "answered:request", "list changed", "junk"]) {
@@ -119,30 +149,13 @@ writeSync(1, JSON.stringify({ jsonrpc: "2.0", id, result: { protocolVersion: "20
   });
 
   test("nor where what is kept of its end can't be: this node's own database has gone, as it stops", async () => {
-    const local = new Database(":memory:");
-    const identity = newNodeIdentity();
-    const store = new LedgerStore(":memory:", new HlcClock(() => Date.now()));
-    foundFleet(store, identity, { fleetName: "homelab", nodeName: "solo" });
-    const answers = `let rest = "";
-for await (const chunk of process.stdin) {
-  const lines = (rest + chunk).split("\\n");
-  rest = lines.pop();
-  for (const line of lines) {
-    const { id, method } = JSON.parse(line);
-    const result = { initialize: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } }, "tools/list": { tools: [] } }[method];
-    if (result) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
-  }
-}
-`;
-    const manifest = ConnectorManifest.parse({ id: "fixture", label: "Fixture", origin: packageOrigin("fixture", pkg), mcp: { path: "/" }, package: pkg, tools: {} });
-    store.emit(identity, "connector.set", { id: "fixture", manifest: manifest as unknown as Record<string, unknown> });
     for (const how of ["its channel broke", "it was stopped", "it was left on its way up"]) {
       let gone = false;
-      const logged: string[] = [];
-      const of = host([process.execPath, "-e", answers]);
-      of.install = async () => ({ lock: pkg.lock!, command: "fixture", volume: "vol", pins: null });
-      const packages = new McpPackages({ host: of, vault: { info: () => null } as never, store, identity, node: "box", local, log: (said) => void logged.push(said), ledger: () => { if (gone) throw new Error("LEDGER"); } });
-      const { transport } = await packages.transport(manifest);
+      const of = host([process.execPath, "-e", LISTS]);
+      const { packages, close } = node(of, () => {
+        if (gone) throw new Error("LEDGER");
+      });
+      await packages.transport(manifest);
       gone = true;
       if (how === "its channel broke") {
         (packages as unknown as { running: Map<string, { channel: StdioMcpServer }> }).running.get("fixture")!.channel.fail("it broke");
@@ -161,10 +174,23 @@ for await (const chunk of process.stdin) {
       await Bun.sleep(30);
       expect([how, unhandled]).toEqual([how, []]);
       expect(packages.sandbox("fixture").state).not.toBe("running");
-      expect(typeof transport).toBe("function");
-      await packages.close();
+      await close();
     }
-    store.close();
-    local.close();
+  }, 20_000);
+
+  test("one that ended is started anew at its next call, and why it was stopped is that it ended, however soon that comes", async () => {
+    // (Something of it holds its output open, so its channel reads on for a moment.)
+    const reasons: string[] = [];
+    const { packages, close } = node(host([process.execPath, "-e", `require("node:child_process").spawn("sleep", ["1"], { stdio: ["ignore", "inherit", "ignore"] });\n${LISTS}`]), (reason) => void reasons.push(reason));
+    await packages.transport(manifest);
+    const first = procs.at(-1)!;
+    first.kill("SIGKILL");
+    await first.exited;
+    await packages.transport(manifest);
+    expect(procs.at(-1)).not.toBe(first);
+    expect(reasons).toContain("its server ended");
+    expect(reasons).not.toContain("it ran its time: started anew");
+    await close();
+    expect(unhandled).toEqual([]);
   }, 20_000);
 });

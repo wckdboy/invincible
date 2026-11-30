@@ -945,7 +945,7 @@ export class McpPackages {
       return live;
     }
     if (live) {
-      await this.stopRun(live, live.key !== key ? "you approved another version" : "it ran its time: started anew");
+      await this.stopRun(live, live.key !== key ? "you approved another version" : live.channel.ended ? "its server ended" : "it ran its time: started anew");
       // (What is here is looked at again: another call may have started it.)
       return await this.ensure(manifest);
     }

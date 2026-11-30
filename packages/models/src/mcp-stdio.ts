@@ -65,6 +65,9 @@ const ASKED_MAX = 500;
 const ID_MAX = 256;
 /** The most that is sent to it and not read by it. */
 const UNREAD_BYTES = 1024 * 1024;
+/** How long what it wrote is still read once it ended, where its output doesn't end with it; and how long its end is waited for once its output did. */
+const READ_AFTER_MS = 500;
+const END_AFTER_MS = 50;
 /** And the most that one job's answers come to as they are written (a list's pages), whatever they are made of. */
 const JOB_BYTES = 2 * 1024 * 1024;
 
@@ -109,6 +112,8 @@ export class StdioMcpServer {
   private readonly waiting = new Map<string, (message: JSONRPCMessage) => void>();
   private initialized: Record<string, unknown> | null = null;
   private broken: Error | null = null;
+  /** Its server has ended: nothing more is sent to it, and what it wrote is read to its end, until which it isn't broken. Resolves then. */
+  private over: Promise<void> | null = null;
   private readonly known: string[];
   /** What it wrote that is being read now, all that came at once. */
   private reading: Promise<void> = Promise.resolve();
@@ -136,8 +141,13 @@ export class StdioMcpServer {
     // Each secret as it is and as base64, as a key is redacted from an HTTP server's answer.
     this.known = secrets.flatMap((s) => [s, Buffer.from(s).toString("base64")]);
     this.quietSince = now();
-    void this.read();
-    void server.exited.then((code) => this.end(new StdioBroken(`the server ended (exit ${code})`, server.stderr?.().trim().slice(-300))));
+    const read = this.read();
+    // (What it answered before it ended is what came of it, whichever of the two is heard first.)
+    void server.exited.then((code) => {
+      this.over = Promise.race([read, Bun.sleep(READ_AFTER_MS)])
+        .then(() => this.end(new StdioBroken(`the server ended (exit ${code})`, server.stderr?.().trim().slice(-300))))
+        .catch(() => {});
+    });
   }
 
   /** In flight now: how many requests of its jobs wait for an answer. */
@@ -149,7 +159,7 @@ export class StdioMcpServer {
     return this.quietSince;
   }
   get ended(): boolean {
-    return this.broken !== null;
+    return this.broken !== null || this.over !== null;
   }
   /** What it said it is, as it answered initialize. */
   get serverInfo(): { name: string; version: string } | null {
@@ -160,7 +170,7 @@ export class StdioMcpServer {
   private send(message: JSONRPCMessage): void {
     const line = `${JSON.stringify(message)}\n`;
     if (!this.broken && this.unread + line.length > UNREAD_BYTES) this.end(new StdioBroken(`it reads nothing of what it is sent (${Math.round(this.unread / 1024)} KB of it)`));
-    if (this.broken) throw new StdioUnsent(this.broken.message);
+    if (this.broken || this.over) throw new StdioUnsent(this.broken?.message ?? "the server ended");
     const held = this.server.write(line);
     if (!(held instanceof Promise)) return;
     this.unread += line.length;
@@ -203,7 +213,9 @@ export class StdioMcpServer {
           settle();
         }
       }
-      this.end(new StdioBroken("it closed its output"));
+      // (Its output ends as it does: where it does, that it ended is why.)
+      const ended = await Promise.race([this.server.exited.then(() => true), Bun.sleep(END_AFTER_MS).then(() => false)]);
+      if (!ended) this.end(new StdioBroken("it closed its output"));
     } catch (error) {
       this.end(error instanceof Error ? error : new StdioBroken(String(error)));
     } finally {
@@ -321,6 +333,7 @@ export class StdioMcpServer {
   /** Its initialize, once, before any job: the client declares no capability. */
   async open(timeoutMs = 60_000): Promise<void> {
     if (this.initialized) return;
+    await this.over; // (One that ended before it was asked says how.)
     const id = `init-${randomId(16)}`;
     const answer = await new Promise<JSONRPCMessage>((resolve) => {
       const timer = setTimeout(() => {
@@ -362,7 +375,7 @@ export class StdioMcpServer {
         return job.lost;
       },
       async start() {
-        if (server.broken) throw server.broken;
+        if (server.broken || server.over) throw server.broken ?? new StdioBroken("the server ended");
         server.jobs.add(job);
       },
       async send(message) {
@@ -411,8 +424,9 @@ export class StdioMcpServer {
     this.end(new StdioBroken(why));
   }
 
-  /** Ends it, and its server. */
+  /** Ends it, and its server: where that has ended, once what it wrote is read. */
   async close(): Promise<void> {
+    await this.over;
     this.end(new StdioBroken("stopped"));
   }
 }

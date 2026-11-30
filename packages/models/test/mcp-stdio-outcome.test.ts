@@ -141,6 +141,67 @@ describe("a call to a package's server whose answer never came", () => {
     expect(await call(await open(both.server))).toMatchObject({ ok: true, body: "done" });
   });
 
+  test("what it answered before it ended is what came of it, however soon it ended; nothing is sent to one that has", async () => {
+    const answer = (say: (line: string) => void, id: string, text = "done") => say(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } }));
+    // It answers, and ends in the same breath: one call, and one of several, in whichever order they are heard of.
+    for (let round = 0; round < 20; round++) {
+      const one = serving((end, say, id) => {
+        answer(say, id);
+        end(0);
+      });
+      expect(await call(await open(one.server))).toMatchObject({ ok: true, body: "done" });
+    }
+    const s = serving((end, say, id) => {
+      if (s.called.length < 3) answer(say, id, `did ${s.called.at(-1)}`);
+      else end(137);
+    });
+    const channel = await open(s.server);
+    const all = await Promise.all(["a", "b", "c"].map((text) => call(channel, "outward", text)));
+    expect(all.map((said) => said.unknown ?? said.body)).toEqual(["did a", "did b", "its server was gone before an answer came (the server ended (exit 137))"]);
+    // From the moment it ended: not sent, where what it wrote is still being read.
+    const gone = serving(() => {});
+    const late = await open(gone.server);
+    const transport = late.transport();
+    await transport.start();
+    void gone.server.stop();
+    await gone.server.exited;
+    await Bun.sleep(0);
+    expect([late.ended, await transport.send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "outward" } }).then(() => "sent", (error: Error) => error.constructor.name)]).toEqual([true, "StdioUnsent"]);
+    expect(gone.called).toEqual([]);
+    // Its output never ends with it (something of it holds it open): it has ended within a moment all the same, once.
+    let ends = 0;
+    late.onEnd = () => ends++;
+    for (const until = Date.now() + 5_000; ends === 0 && Date.now() < until; ) await Bun.sleep(5);
+    await late.close();
+    expect(ends).toBe(1);
+    // Stopped here as it ends, what it answered is still what came of it.
+    const stopped = serving((end, say, id) => {
+      answer(say, id);
+      end(137);
+    });
+    const stopping = await open(stopped.server);
+    const said = call(stopping);
+    await stopped.server.exited;
+    await stopping.close();
+    expect(await said).toMatchObject({ ok: true, body: "done" });
+  });
+
+  test("why it ended is that it did, where its output only ended with it, or before it was asked anything", async () => {
+    const s = serving((end) => {
+      s.close();
+      setTimeout(() => end(9), 5);
+    });
+    expect((await call(await open(s.server))).unknown).toBe("its server was gone before an answer came (the server ended (exit 9))");
+    const closes = serving(() => closes.close());
+    expect((await call(await open(closes.server))).unknown).toBe("its server was gone before an answer came (it closed its output)");
+    const never = serving(() => {});
+    const channel = new StdioMcpServer(never.server, []);
+    void never.server.stop();
+    await never.server.exited;
+    await Bun.sleep(0);
+    await expect(channel.open()).rejects.toThrow("the server ended (exit 137): SERVER-SAYS");
+  });
+
   test("no answer in time is unknown", async () => {
     const said = await call(await open(serving(() => {}).server), "outward", "once", 1_000);
     expect(said.unknown).toBe("no answer came in time");
