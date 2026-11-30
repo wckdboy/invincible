@@ -227,6 +227,8 @@ describe("an image's layers", () => {
     expect(await asked(gz(tar({ type: "x", body: pax(`${"d/".repeat(99)}f`) }, { body: "" })), 100)).toMatchObject({ unpacked: 99 * 4096 });
     for (const depth of [100, 1_990]) expect([depth, await asked(gz(tar({ type: "x", body: pax(`${"d/".repeat(depth)}f`) }, { body: "" })), 10_000)]).toEqual([depth, expect.stringContaining("can't be read")]);
     expect(await asked(gz(tar({ type: "x", body: pax("n".repeat(300)) }, { body: "" })), 10)).toContain("can't be read");
+    // (A path is 4,096 characters at most, however few folders that is.)
+    for (const [n, read] of [[16, true], [17, false]] as const) expect([n, (await asked(gz(tar({ type: "x", body: pax(Array(n).fill("n".repeat(250)).join("/")) }, { body: "" })), 100)).toString().includes("can't be read")]).toEqual([n, !read]);
     // (A layer's folders are its own: another layer's are made again in its place.)
     expect(await ask(image([{ body: apart }, { body: gz(tar({ name: "0/x/y/z/g", body: "" })) }]), { max: { wire: 1 << 22, unpacked: 1 << 30, files: 154 } })).toContain("files");
   });
