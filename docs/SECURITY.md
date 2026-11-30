@@ -1814,7 +1814,9 @@ internet, so it is off until you open it, and small.
   short list that is empty** (core's `oauth-redirects.ts`: no scheme is refused by name where it counts, so whatever
   isn't on the list isn't one; a scheme goes on it in a reviewed change, with that app's own documentation naming it.
   None does: VS Code's and Zed's client documents, and Cursor's documentation, name https and this computer alone, read
-  30 November 2026). No fragment, credentials or wildcard; matched exactly, but for a native app's loopback redirect,
+  30 November 2026). An https one is taken only as a browser writes it back (its host in no other spelling, two slashes
+  and no more before it, no dot segments), so what is read of it, checked of it and opened is one place. No fragment,
+  credentials or wildcard; matched exactly, but for a native app's loopback redirect,
   which is the registered one at whatever port the app has (OAuth 2.1 requires it: its host and everything after the port
   stay exact, the code is bound to the port asked, and where it returns names one). One on the list, were there any, is
   taken in one form: `scheme://host/path` exactly as it is written back, with no port, dot or empty segment, or

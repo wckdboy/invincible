@@ -23,7 +23,7 @@ const LEFT_OUT = [
   "facetime:x", "shell:x", "ssh://h", "ms-settings:x", "x-apple.systempreferences:x",
 ];
 /** What no app returns to: they refuse the whole client. */
-const REFUSED = ["javascript:alert(1)", "data:text/html,x", "intent://h/x", "https://*.example.test/cb", "https://app.example.test/*", "http://127.0.0.1:5000/*", "http://app.example.test/cb", "https://u:p@app.example.test/cb", "https://app.example.test/cb#f"];
+const REFUSED = ["javascript:alert(1)", "data:text/html,x", "intent://h/x", "https://*.example.test/cb", "https://app.example.test/*", "http://127.0.0.1:5000/*", "http://app.example.test/cb", "https://u:p@app.example.test/cb", "https://app.example.test/cb#f", "https:///app.example.test@evil.example.test/cb", "https:////app.example.test:x@evil.example.test/cb", "https://app.example.test%2eevil.example.test/cb"];
 
 function world(redirects: string[] = [SITE]) {
   const clock = { now: Date.UTC(2026, 10, 30, 12) };

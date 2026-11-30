@@ -18,6 +18,12 @@ const NEVER = [
   "https://user@app.example.test/cb", "https://@app.example.test/cb", "https:app.example.test/cb", "https://user:pw@app.example.test/cb", "https://app.example.test/cb#f", "https://app.example.test/cb#", "http://127.0.0.1:5000/cb#f", "http://a@127.0.0.1:5000/cb", "http://127.0.0.1:0/cb",
   "https:\\\\app.example.test/cb", "https://app.example.test/c b", "https://app.example.test/‮cb", "//app.example.test/cb", "/cb", "not an address", "",
 ];
+/** https written so that a page's reader, or a check of the words, sees one place and a browser goes to another (the re-review's N6). */
+const DISGUISED = [
+  "https:///app.example.test@evil.example.test/cb", "https:////app.example.test:x@evil.example.test/cb", "https:///evil.example.test/cb", "https://///evil.example.test/cb", "https:/evil.example.test/cb",
+  "https://app.example.test%2eevil.example.test/cb", "https://app.example.test%2Fcb@evil.example.test/", "https://app.example.test。evil.example.test/cb", "https://аpp.example.test/cb",
+  "https://app.example.test/a/../../cb", "https://app.example.test/%2e%2e/cb", "https://app.example.test/./cb", "HTTPS://app.example.test/cb", "https://APP.example.test/cb", "https://app.example.test:443/cb", "https://app.example.test:/cb", "https://app.example.test?x=1", "https://app.example.test./cb/../x",
+];
 
 describe("a redirect", () => {
   test("the list of apps' own schemes is empty: a scheme goes on it in a reviewed change, with the app's documentation", () => {
@@ -29,6 +35,10 @@ describe("a redirect", () => {
       expect([ok, redirectProblem(ok), returnProblem(ok)]).toEqual([ok, null, null]);
     }
     for (const no of NEVER) expect([no, redirectProblem(no) === null, returnProblem(no) === null]).toEqual([no, false, false]);
+  });
+
+  test("https is taken as a browser writes it and no other way: no credentials however many slashes, no other spelling of its host", () => {
+    for (const no of DISGUISED) expect([no, redirectProblem(no) === null, returnProblem(no) === null, mayOpen(no), redirectsKept(["https://app.example.test/cb", no]).kept]).toEqual([no, false, false, false, []]);
   });
 
   test("a native app's document may leave its port out (RFC 8252 §7.3); where it returns names one", () => {

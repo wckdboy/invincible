@@ -35,6 +35,12 @@ const parsed = (raw: string): URL | null => {
 };
 const schemeOf = (url: URL): string => url.protocol.slice(0, -1);
 
+/**
+ * An https address as a browser writes it back, so what is read of it, checked of it and opened is one place: no slashes but
+ * two before its host, its host in no other spelling, no dot segments. (Its host alone may leave out its last slash.)
+ */
+const asWritten = (raw: string, url: URL): boolean => url.href === raw || url.origin === raw;
+
 /** An app's own scheme in its one form: `scheme://host/path`, and a query it may have, exactly as they are written back. */
 function strictApp(raw: string, url: URL): boolean {
   if (url.href !== raw || url.port || raw.endsWith("?")) return false;
@@ -53,9 +59,9 @@ export function redirectProblem(raw: string, schemes: readonly string[] = APP_SC
   const scheme = schemeOf(url);
   if (scheme !== "https" && scheme !== "http" && !schemes.includes(scheme)) return `its scheme (${scheme}:) isn't one this node returns to: an app uses https, or an address on this computer (http://127.0.0.1 with its port)`;
   if (url.hash || raw.includes("#")) return "it has a fragment";
-  if (/^[a-z]+[a-z0-9+.-]*:\/\/[^/?]*@/i.test(raw)) return "it carries credentials";
+  if (url.username || url.password || /^[a-z]+[a-z0-9+.-]*:\/\/[^/?]*@/i.test(raw)) return "it carries credentials";
   if (raw.includes("*")) return "it has a wildcard";
-  if (scheme === "https") return raw.startsWith("https://") ? null : "it names no host";
+  if (scheme === "https") return asWritten(raw, url) ? null : "it isn't written as a browser writes it (https://host/path)";
   if (scheme === "http") return LOOPBACK_REDIRECT.test(raw) ? null : "plain http is taken only at this computer's own address (localhost, 127.0.0.1, [::1])";
   return strictApp(raw, url) ? null : `an app's own address is ${scheme}://host/path, exactly as it is written back`;
 }
@@ -94,7 +100,7 @@ export function mayOpen(to: string, schemes: readonly string[] = APP_SCHEMES): b
   const url = parsed(to);
   if (!url || url.username || url.password) return false;
   const scheme = schemeOf(url);
-  if (scheme === "https") return to.startsWith("https://");
+  if (scheme === "https") return asWritten(to, url);
   if (scheme === "http") return LOOPBACK_REDIRECT.test(to);
   return schemes.includes(scheme) && to.startsWith(`${scheme}://`) && url.hostname !== "";
 }
