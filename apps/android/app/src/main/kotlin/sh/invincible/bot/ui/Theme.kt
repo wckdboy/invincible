@@ -135,24 +135,26 @@ object Type {
 /** Tabular figures (OpenType tnum): every figure the same width, so a number that changes doesn't jitter. */
 private const val TNUM = "tnum"
 
-/** Material's type, its titles and headings tracked tighter (the primary's titles are set close, as the web's Geist is), and
+/** Material's type, its titles and headings tracked tighter (the primary's titles are set close, as the web's Geist is), its
+ * text and labels with no space put between their letters (as Type.body: Material spaces them out by up to 0.5 sp), and
  * every figure in it tabular, as the app's own (Type). */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private fun invincibleTypography(): Typography {
+internal fun invincibleTypography(): Typography {
     val t = Typography()
     fun TextStyle.tight(by: Double) = copy(letterSpacing = (fontSize.value * by).sp, fontFeatureSettings = TNUM)
     fun TextStyle.tnum() = copy(fontFeatureSettings = TNUM)
+    fun TextStyle.said() = copy(letterSpacing = Type.body.letterSpacing, fontFeatureSettings = TNUM)
     return t.copy(
         displayLarge = t.displayLarge.tight(-0.025), displayMedium = t.displayMedium.tight(-0.025), displaySmall = t.displaySmall.tight(-0.02),
         headlineLarge = t.headlineLarge.tight(-0.02), headlineMedium = t.headlineMedium.tight(-0.02), headlineSmall = t.headlineSmall.tight(-0.015),
         titleLarge = t.titleLarge.tight(-0.012), titleMedium = t.titleMedium.tight(-0.006), titleSmall = t.titleSmall.tight(0.0),
-        bodyLarge = t.bodyLarge.tnum(), bodyMedium = t.bodyMedium.tnum(), bodySmall = t.bodySmall.tnum(),
-        labelLarge = t.labelLarge.tnum(), labelMedium = t.labelMedium.tnum(), labelSmall = t.labelSmall.tnum(),
+        bodyLarge = t.bodyLarge.said(), bodyMedium = t.bodyMedium.said(), bodySmall = t.bodySmall.said(),
+        labelLarge = t.labelLarge.said(), labelMedium = t.labelMedium.said(), labelSmall = t.labelSmall.said(),
         displayLargeEmphasized = t.displayLargeEmphasized.tnum(), displayMediumEmphasized = t.displayMediumEmphasized.tnum(), displaySmallEmphasized = t.displaySmallEmphasized.tnum(),
         headlineLargeEmphasized = t.headlineLargeEmphasized.tnum(), headlineMediumEmphasized = t.headlineMediumEmphasized.tnum(), headlineSmallEmphasized = t.headlineSmallEmphasized.tnum(),
         titleLargeEmphasized = t.titleLargeEmphasized.tnum(), titleMediumEmphasized = t.titleMediumEmphasized.tnum(), titleSmallEmphasized = t.titleSmallEmphasized.tnum(),
-        bodyLargeEmphasized = t.bodyLargeEmphasized.tnum(), bodyMediumEmphasized = t.bodyMediumEmphasized.tnum(), bodySmallEmphasized = t.bodySmallEmphasized.tnum(),
-        labelLargeEmphasized = t.labelLargeEmphasized.tnum(), labelMediumEmphasized = t.labelMediumEmphasized.tnum(), labelSmallEmphasized = t.labelSmallEmphasized.tnum(),
+        bodyLargeEmphasized = t.bodyLargeEmphasized.said(), bodyMediumEmphasized = t.bodyMediumEmphasized.said(), bodySmallEmphasized = t.bodySmallEmphasized.said(),
+        labelLargeEmphasized = t.labelLargeEmphasized.said(), labelMediumEmphasized = t.labelMediumEmphasized.said(), labelSmallEmphasized = t.labelSmallEmphasized.said(),
     )
 }
 
