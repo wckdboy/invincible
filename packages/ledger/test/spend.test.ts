@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { b64u, type GEvent, HlcClock, newNodeIdentity, type NodeIdentity } from "@invincible/core";
 import { enrollDevice, foundFleet, LedgerStore, revokeDevice } from "../src/index.ts";
 
@@ -164,27 +164,49 @@ describe("convergence", () => {
     return { storeA, everything: [...all(storeA), ...all(storeB), ...all(storeC)], late };
   }
 
-  test("PROPERTY: any delivery order, with duplicates, yields the identical mind; a rebuild reproduces it", () => {
-    const { storeA, everything, late } = busyFleet();
-    let reference: string | null = null;
-    for (let seed = 1; seed <= 8; seed++) {
-      const random = rng(seed);
-      const replica = new LedgerStore(":memory:");
-      replica.expectFleet(storeA.fleet!);
-      const order = shuffle([...everything, ...everything.slice(0, 12)], random);
-      for (let i = 0; i < order.length; i += 1 + Math.floor(random() * 9)) replica.ingest(order.slice(i, i + 9));
-      replica.ingest(order);
-      reference ??= replica.digest();
+  // One fleet for every order, and what a replica that takes it whole holds.
+  let made: ReturnType<typeof busyFleet>;
+  let reference: string;
+  const fresh = () => {
+    const replica = new LedgerStore(":memory:");
+    replica.expectFleet(made.storeA.fleet!);
+    return replica;
+  };
+  beforeAll(() => {
+    made = busyFleet();
+    const whole = fresh();
+    whole.ingest(made.everything);
+    reference = whole.digest();
+    whole.close();
+  });
+
+  const shuffledInto = (replica: LedgerStore, seed: number) => {
+    const random = rng(seed);
+    const order = shuffle([...made.everything, ...made.everything.slice(0, 12)], random);
+    for (let i = 0; i < order.length; i += 1 + Math.floor(random() * 9)) replica.ingest(order.slice(i, i + 9));
+    replica.ingest(order);
+  };
+
+  // (A test a seed: a replica checks every event's signature as it takes it, and eight in one test were 0.9 s of CPU, past
+  // 5 s of wall on a busy machine, 30 November 2026.)
+  for (let seed = 1; seed <= 8; seed++) {
+    test(`PROPERTY seed ${seed}: any delivery order, with duplicates, yields the identical mind`, () => {
+      const replica = fresh();
+      shuffledInto(replica, seed);
       expect(replica.digest()).toBe(reference);
-      if (seed === 1) {
-        expect(replica.lwwPrefix("eval-spent:")).toHaveLength(9);
-        expect(replica.lww("price:deepseek/deepseek-v4-pro")?.value).not.toBeNull();
-        // What a revoked node said after it was revoked counts for nothing, here as anywhere.
-        expect(replica.lww(`eval-spent:${late}`)).toBeNull();
-        replica.rebuild();
-        expect(replica.digest()).toBe(reference);
-      }
       replica.close();
-    }
+    });
+  }
+
+  test("what a replica that took it in any order holds, and a rebuild reproduces it", () => {
+    const replica = fresh();
+    shuffledInto(replica, 1);
+    expect(replica.lwwPrefix("eval-spent:")).toHaveLength(9);
+    expect(replica.lww("price:deepseek/deepseek-v4-pro")?.value).not.toBeNull();
+    // What a revoked node said after it was revoked counts for nothing, here as anywhere.
+    expect(replica.lww(`eval-spent:${made.late}`)).toBeNull();
+    replica.rebuild();
+    expect(replica.digest()).toBe(reference);
+    replica.close();
   });
 });
