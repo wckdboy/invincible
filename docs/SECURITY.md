@@ -473,8 +473,10 @@ Since then, a device whose chain holds a refused event, and a revoked device, ha
 An outside agent is someone else's agent, reached over A2A at its own address ([A2A.md](A2A.md)). Everything it sends
 back is a stranger's words, and everything sent to it leaves your machines. Tested in `packages/core/test/a2a.test.ts`,
 `packages/node/test/a2a-outside.test.ts` (against an in-process reference agent built from the spec's text,
-`packages/node/test/a2a-world.ts`), `a2a-routes.e2e.test.ts` and `a2a-cli.test.ts`. Each rule below has a test that
-fails when the rule is taken out (each was taken out in turn, and its test went red).
+`packages/node/test/a2a-world.ts`), `a2a-review.test.ts` and `a2a-review-own.test.ts` (an independent review's findings
+on 30 November 2026, and what attacking their fixes found), `a2a-net.test.ts`, `a2a-routes.e2e.test.ts` and
+`a2a-cli.test.ts`. A rule marked tested has a test; 44 of them were taken out one at a time on 30 November, and each
+one's test went red.
 
 - **Only you add, allow, answer and cancel.** Adding one, reading its card again and removing it need `brain:write`;
   allowing it to be sent tasks without asking, giving it a key, answering its question, saying you signed in and
@@ -500,7 +502,8 @@ fails when the rule is taken out (each was taken out in turn, and its test went 
   one never (tested with 169.254.169.254). Every call is judged again by what its host resolves to just before it
   goes. Its service must be at the card's own origin, or the card is refused (tested), so a card can't point your words
   at another host. No redirect is ever followed; every answer is capped (a card 64 KB, an answer 1 MB, a stream 16 MB);
-  every call has a deadline. Files it names are never fetched.
+  every call has a deadline. Files it names are never fetched. (Tested: the origin, the private, loopback and link-local
+  addresses, the caps on a stream; the redirect and the deadlines aren't.)
 - **Card spoofing.** A signed card is checked with the key published at its own origin (ES256, EdDSA, RS256 of 2048
   bits or more; `crit` refused), and that key is pinned: a card signed by another key, or no longer signed, is refused
   until you add it again. A signature that doesn't match refuses the card (tested). An unsigned card is shown as
@@ -509,26 +512,39 @@ fails when the rule is taken out (each was taken out in turn, and its test went 
   moment a call goes, only while still pinned there, and never sent anywhere else (tested: pinned elsewhere, it isn't
   sent). It is never a model's to see, and no agent's scripts can be given it (the key gateway refuses a secret
   entered for a purpose).
-- **Cost runaway.** It may bill a key of yours per task: four tasks in hand with one agent, fifty sent it in 24 hours,
-  two hundred to all of them (tested), a week of following one at most, and looks that slow to a minute apart. What is
-  sent, and when, is kept before the call goes, so a call that failed after the agent read it still counts (tested; the
-  review of slice 1, R5). Your agent's turns that start on their own carry `outside_give` too: an agent you allowed is
+- **Cost runaway.** It may bill a key of yours per task: four tasks in hand with one agent and fifty sent it in 24 hours
+  (tested), two hundred to all of them, a week of following one at most, and looks that slow to a minute apart (not
+  tested). What is sent, and when, is kept before the call goes, so a call that failed after the agent read it still
+  counts (tested; the review of slice 1, R5), and the day's count is kept apart from the tasks, so forgetting one, or
+  removing its agent and adding it again, gives no place back (tested). **Nothing is sent twice**: a node stopped in the
+  middle of a send says, started again, that its words may have reached the agent, and never sends them again (tested). Your agent's turns that start on their own carry `outside_give` too: an agent you allowed is
   sent what they write to it without asking (your word: allowed means without asking, whoever drives), within these
   bounds and with each receipt.
 - **What it sends can't exhaust the node** (the review of slice 1). An answer is read only to 1 MB; one that nests
   deeper than 32 levels is refused before it is read, and its task let go of (R1: a part 20,000 deep was 40 KB on the
   wire and 800 M characters once indented); a data part is kept without indentation and cut as it is read; each
-  artifact is rendered once, as it comes or changes (R1). A stream call's answer that isn't events is read to 64 KB
-  (R3). A receipt's digests are taken once and kept, so a list never fails on one that can't be taken, which says so
-  (R2); a task that ended can be forgotten. Each with a test that fails without it.
+  artifact is rendered once, as it comes or changes (R1). A stream is followed in memory, written once a second at most,
+  5,000 events at most, its lines read once however they are cut and one event's bounded together; nothing in it takes a
+  task up again once it ended or you canceled it, and one left open never holds your answer back. (Measured before:
+  3,000 tiny updates, 498 KB on the wire, blocked the node 1.7 s; a line in 8,192 pieces took 1.5 s, and takes 23 ms.) A
+  stream call's answer that isn't events is read to 64 KB (R3). A receipt's digests are taken once and kept, so a list
+  never fails on one that can't be taken, which says so (R2). Tasks list in short (20 of the largest were 12 MB, read
+  again at each change of your agents) and each is read in full alone; of one that ended its words are kept, 100,000
+  characters at most, and its digests, for the latest 500; one can be forgotten. Each with a test that fails without it,
+  but for the count of 500. What it wrote in a refusal is plain, so nothing of it reaches a terminal (tested).
 - **Allowing is its own word.** Adding one (`brain:write`) never allows it; allowing it needs `fleet:admin` (R4). Read
-  again, a card that changed what it does (its name, service, skills, how it is called, what it can do, its signature)
-  is no longer allowed and waits in Needs you; every change is a ledger line (R7). Its name never reaches your agent in
+  again, a card that changed what it is or does (its name, what it says it is, who runs it, its service, its skills and
+  what they say, how it is called, what it can do, its signature) is no longer allowed and waits in Needs you; every
+  change is a ledger line (R7). Only its version, its links, its examples and tags and its modes are cosmetic. Its name never reaches your agent in
   a line of a tool's own, only inside the data (R6).
 - **Its key across your nodes.** The vault replicates (a `secret.set` is a ledger event), and only a full node's is
   applied, on every replica and on replay: a limited node's re-seal of `a2a.<agent>` pinned elsewhere is refused
-  (tested). Which origin an agent is at lives in this node's own `a2a.db`, never replicated, so a key re-pinned to
-  another origin is not sent at all. A full node holds the vault by design (out of scope above).
+  (tested). A full node of yours is owner-equivalent and holds the vault by design (out of scope above): one
+  compromised can read every key, and seal its own in place of `a2a.<agent>`, pinned where the agent is. That is taken
+  (tested), and your tasks there would then run in that key's account, where whoever holds it may read them. What it
+  can't do is send the key, or your words, elsewhere: which origin an agent is at lives in this node's own `a2a.db`,
+  never replicated, so a key pinned to any other origin is not sent at all (tested). No agent's scripts can be given
+  an `a2a.*` secret: the key gateway refuses one entered for a purpose (tested).
 - **Residual risk.** An agent you allowed is sent whatever your agent writes to it, within those bounds: allow only
   one you would let read it. Its card's signature proves only that its own origin published that card and key: whoever
   holds that origin can sign anything. A host's name is resolved to judge a call and again by the call itself, so a

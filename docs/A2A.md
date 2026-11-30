@@ -40,18 +40,21 @@ conversation with it (`outside_give`, its own tool, never another agent's or a l
   the task's next message (`answerOutside`, `fleet:admin`). **Its sign-in** (`auth-required`) is yours to do at the
   address it gave, which the app shows in full and never opens for you; I've signed in looks at it again.
 - **What comes back** is the task's result: each artifact's words (text, and data as JSON, without indentation), its
-  files named (never fetched), cut at 20,000 characters, rendered once as it comes or changes. An answer that nests
-  deeper than 32 levels is refused before it is read, and its task is let go of. A chat's card of what it gave shows the task among your agents' (done is its own
+  files named (never fetched), cut at 20,000 characters (100,000 for all of a task's), rendered once as it comes or
+  changes. An answer that nests deeper than 32 levels is refused before it is read, and its task is let go of. The list
+  says each task in short, and each is read in full alone; the latest 500 that ended are kept. A chat's card of what it gave shows the task among your agents' (done is its own
   word, or its proof as it says, from an Invincible node).
 - **Its receipt**: SHA-256 digests of what went (taken as it goes, before the call) and what came back (as it ended),
   each taken once and kept, its card's digest when it was sent, and its cost and
   its proof where it says them (an Invincible node does, in its task's metadata, under
   `https://invincible.sh/a2a/receipt/v1`). Every send, answer, cancel and end is a line in the ledger.
 - Bounded: four tasks in hand with one agent, fifty sent it a day, two hundred to all of them. A send counts from the
-  moment it goes, whether or not its answer came back.
-- **Its card read again** (`invincible a2a refresh`): the change is a ledger line; one beyond its words of itself (its
-  name, its service, its skills, how it is called, what it can do, its signature) turns off sending it tasks without
-  asking, and waits in Needs you (Allow again, or Keep asking). A card no longer signed by the key pinned is refused.
+  moment it goes, whether or not its answer came back, and whatever becomes of the task. Nothing is sent twice: one cut
+  off by the node stopping says so, and is yours to give again.
+- **Its card read again** (`invincible a2a refresh`): the change is a ledger line; one of what it is or does (its name,
+  what it says it is, who runs it, its service, its skills, how it is called, what it can do, its signature) turns off
+  sending it tasks without asking, and waits in Needs you (Allow again, or Keep asking). Its version, links, examples,
+  tags and modes alone don't. A card no longer signed by the key pinned is refused.
 - **Forgetting a task** that ended (`invincible a2a forget <task>`, or Forget it on its page; `fleet:admin`) takes it off
   the node's list; its ledger lines stay.
 
