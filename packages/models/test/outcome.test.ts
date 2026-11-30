@@ -309,7 +309,7 @@ describe("an MCP call that changes something", () => {
       for (const [cls, own] of [["outward", true], ["read", false]] as const) {
         from.length = 0;
         for (let i = 0; i < 2; i++) expect((await callMcpTool({ vault: vault() }, manifest, call(cls))).body).toBe("done");
-        expect([cls, from.length, new Set(from).size === from.length]).toEqual([cls, 6, own]);
+        expect([cls, from.length, new Set(from).size === from.length]).toEqual([cls, 8, own]);
       }
     } finally {
       server.stop(true);

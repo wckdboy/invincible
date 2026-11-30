@@ -1,5 +1,4 @@
 import type { Database } from "bun:sqlite";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   type ActionView,
   approvalSendBy,
@@ -65,6 +64,7 @@ import {
   publicIds,
   installedConnector,
   keyState,
+  type McpTransport,
   type MergeReport,
   mergeMcpTools,
   type OAuthEndpoints,
@@ -206,7 +206,7 @@ export interface ConnectorServiceOptions {
    * on demand and held to the pin of the tool it names. Absent: a package's connector can't be called here.
    */
   packages?: {
-    transport(manifest: ConnectorManifest, remote?: string): Promise<{ transport: () => Transport; redact: (text: string) => Promise<string> }>;
+    transport(manifest: ConnectorManifest, remote?: string): Promise<{ transport: () => McpTransport; redact: (text: string) => Promise<string> }>;
     /** One of its tools as it defines it now, only as you reviewed it. */
     describe(manifest: ConnectorManifest, tool: string): Promise<{ description: string; inputSchema: unknown }>;
   };
@@ -1271,7 +1271,7 @@ export class ConnectorService {
       only?: string[];
       classes?: Record<string, ConnectorManifest["tools"][string]["class"]>;
     },
-  ): Promise<{ server: string | null; tools: number; needsKey: boolean; needsSignIn?: boolean } & MergeReport> {
+  ): Promise<{ server: string | null; protocol: string | null; tools: number; needsKey: boolean; needsSignIn?: boolean } & MergeReport> {
     let url: URL;
     try {
       url = new URL(input.url);
@@ -1316,7 +1316,7 @@ export class ConnectorService {
     if (auth?.scheme === "oauth" && state !== "ready") {
       // Listing tools needs you signed in: install what we have; its tools are listed once you've signed in.
       this.o.store.emit(this.o.identity, "connector.set", { id, manifest: base.data as unknown as Record<string, unknown> });
-      return { server: null, tools: Object.keys(base.data.tools).length, needsKey: false, needsSignIn: true, added: [], changed: [], removed: [], skipped: 0 };
+      return { server: null, protocol: null, tools: Object.keys(base.data.tools).length, needsKey: false, needsSignIn: true, added: [], changed: [], removed: [], skipped: 0 };
     }
     if (state === "missing") {
       // Listing tools usually needs the key too: install what we have, ask for the key.
@@ -1328,7 +1328,7 @@ export class ConnectorService {
           /* a request is a courtesy */
         }
       }
-      return { server: null, tools: Object.keys(base.data.tools).length, needsKey: true, added: [], changed: [], removed: [], skipped: 0 };
+      return { server: null, protocol: null, tools: Object.keys(base.data.tools).length, needsKey: true, added: [], changed: [], removed: [], skipped: 0 };
     }
 
     let discovered: Awaited<ReturnType<typeof discoverMcpTools>>;
@@ -1357,9 +1357,9 @@ export class ConnectorService {
       target: id,
       verdict: "allow",
       reason: previous ? "refreshed an MCP server's tools" : "installed an MCP server",
-      detail: `${url.origin}${url.pathname} · ${Object.keys(tools).length} tools${tools !== merged ? ", in short" : ""}${report.changed.length ? ` · changed: ${report.changed.join(", ")}` : ""}`.slice(0, 2000),
+      detail: `${url.origin}${url.pathname}${discovered.protocol ? ` · MCP ${discovered.protocol}` : ""} · ${Object.keys(tools).length} tools${tools !== merged ? ", in short" : ""}${report.changed.length ? ` · changed: ${report.changed.join(", ")}` : ""}`.slice(0, 2000),
     });
-    return { server: discovered.server, tools: Object.keys(tools).length, needsKey: false, ...report };
+    return { server: discovered.server, protocol: discovered.protocol, tools: Object.keys(tools).length, needsKey: false, ...report };
   }
 
   // ---- standing orders ------------------------------------------------------

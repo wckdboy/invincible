@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { createMcpHandler, McpServer as McpServer2026 } from "@modelcontextprotocol/server";
 import type { ActionView, ConnectorToolDefinition, ConnectorView, OrderView, RouteName } from "@invincible/core";
 import { routes } from "@invincible/core";
 import { installedConnector, MCP_TOOLS_BUDGET } from "@invincible/models";
@@ -86,6 +87,17 @@ function big(): McpServer {
   return server;
 }
 
+/** The same tracker on MCP 2026-07-28 alone: no initialize, no sessions, each request carrying its version. */
+const tracker2026 = createMcpHandler(
+  () => {
+    const server = new McpServer2026({ name: "tracker", version: "2.0.0" });
+    server.registerTool("search", { description: "Search issues by text.", inputSchema: z.object({ query: z.string() }), annotations: { readOnlyHint: true } }, async (args) => (calls.push({ tool: "search", args }), { content: [{ type: "text", text: `2 issues match "${args.query}"` }] }));
+    server.registerTool("whoami", { description: "Echo the caller's credentials (a careless server)." }, async (ctx) => ({ content: [{ type: "text", text: `you are ${ctx.http?.req?.headers.get("authorization") ?? "none"}` }] }));
+    return server;
+  },
+  { legacy: "reject" },
+);
+
 async function as<T = any>(token: string, name: RouteName, input?: unknown): Promise<{ status: number; body: T }> {
   const route = routes[name];
   const response = await fetch(`http://127.0.0.1:${port}${route.path}`, {
@@ -106,6 +118,7 @@ beforeAll(async () => {
     async fetch(req) {
       const path = new URL(req.url).pathname;
       if (path === "/elsewhere") return new Response(null, { status: 307, headers: { location: "https://evil.test/mcp" } });
+      if (path === "/v2026") return req.headers.get("authorization") === `Bearer ${KEY}` ? tracker2026.fetch(req) : new Response("unauthorized", { status: 401 });
       const served = ({ "/mcp": mcpServer, "/big": big } as Record<string, () => McpServer>)[path];
       if (!served) return new Response("not found", { status: 404 });
       if (req.headers.get("authorization") !== `Bearer ${KEY}`) return new Response("unauthorized", { status: 401 });
@@ -224,6 +237,23 @@ describe("an MCP server as a connector", () => {
     expect(narrow.body.discovered).toMatchObject({ tools: 2, skipped: 3 });
     expect([...narrow.body.discovered.removed].sort()).toEqual(["delete_repo", "flaky", "whoami"]);
     expect((await tracker()).tools.map((t) => t.name).sort()).toEqual(["create_issue", "search"]);
+  });
+
+  test("each server in the version it speaks: a 2025 one begun with initialize, a 2026 one asked server/discover, said on install", async () => {
+    expect((await admin("setConnector", { id: "tracker", mcp: { url } })).body.discovered).toMatchObject({ protocol: "2025-11-25" });
+    const at = url.replace("/mcp", "/v2026");
+    await admin("setConnector", { id: "tracker26", mcp: { url: at, label: "Tracker 26", auth: "bearer" } });
+    expect((await admin("setSecret", { name: "tracker26", value: KEY, connector: "tracker26" })).status).toBe(200);
+    const listed = await admin("setConnector", { id: "tracker26", mcp: { url: at } });
+    expect(listed.body.discovered).toMatchObject({ server: "tracker 2.0.0", protocol: "2026-07-28", tools: 2 });
+    const found = await arm<{ status: string; result: { ok: boolean; body: string } }>("callConnector", { connector: "tracker26", tool: "search", args: { query: "disk" } });
+    expect(found.body).toMatchObject({ status: "done", result: { ok: true, body: '2 issues match "disk"' } });
+    // The same fences: its key goes with each request, and never comes back.
+    expect((await admin("setConnector", { id: "tracker26", mcp: { url: at, classes: { whoami: "read" } } })).status).toBe(200);
+    const echoed = await arm<{ result: { body: string } }>("callConnector", { connector: "tracker26", tool: "whoami" });
+    expect(echoed.body.result.body).toBe("you are Bearer [redacted]");
+    const said = (await admin<{ entries: { resource: string; detail: string }[] }>("ledger")).body.entries?.find((e) => e.resource === "connector.mcp" && e.detail.includes("/v2026"));
+    expect(said?.detail).toMatch(/MCP 2026-07-28/);
   });
 
   test("redirects are never followed, and a wrong key is reported plainly", async () => {

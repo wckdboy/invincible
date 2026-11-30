@@ -98,12 +98,12 @@ describe("an MCP server that never answers", () => {
     const { how, ms } = await ended(callMcpTool({ vault: vault() }, manifest, call));
     expect(how).toMatchObject({ ok: true, body: "done" });
     expect(ms).toBeLessThan(4_000);
-    expect(asked).toEqual(["initialize", "notifications/initialized", "tools/call", "DELETE"]);
+    expect(asked).toEqual(["server/discover", "initialize", "notifications/initialized", "tools/call", "DELETE"]);
   }, 20_000);
 
   test("one that answers is as it was", async () => {
     const { asked, manifest } = serving("nothing");
     expect((await ended(callMcpTool({ vault: vault(), timeoutMs: 2_000 }, manifest, call))).how).toMatchObject({ ok: true, body: "done" });
-    expect(asked).toEqual(["initialize", "notifications/initialized", "tools/call", "DELETE"]);
+    expect(asked).toEqual(["server/discover", "initialize", "notifications/initialized", "tools/call", "DELETE"]);
   });
 });

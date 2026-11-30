@@ -1,7 +1,4 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { ElicitRequestSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { Client, ProtocolError, ProtocolErrorCode, SdkError, SdkErrorCode, SdkHttpError, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
 import {
   type BuiltMcpCall,
   canonical,
@@ -28,6 +25,11 @@ import { plainly } from "./plain-answers.ts";
  * job (list the tools, or call one), injects the key the way every connector does
  * (only if it was pinned to this origin, for this connector), and closes again.
  *
+ * Each server is met in the version it speaks: asked server/discover first (MCP
+ * 2026-07-28, where every request carries its own version and nothing is begun), and
+ * begun with initialize where that isn't understood (2025-11-25, 2025-06-18). A
+ * package's server is begun with once, by its channel (mcp-stdio.ts), and met as that.
+ *
  * Same fences as request templates: every request stays on the pinned origin,
  * redirects are refused, answers are size-capped and redacted. The client declares
  * no capabilities but one, so a server can't ask the primary to run a model or list
@@ -35,6 +37,9 @@ import { plainly } from "./plain-answers.ts";
  * ask you a question in a form (elicitation's form mode alone), which waits in your
  * Inbox and is answered by you, never a model.
  */
+
+/** A job's own transport; `lost`: why nobody knows what came of what it sent, where that is so. */
+export type McpTransport = Transport & { readonly lost?: string | null };
 
 export interface McpContext {
   vault: Vault;
@@ -50,10 +55,9 @@ export interface McpContext {
   elicit?: (params: { message?: unknown; requestedSchema?: unknown }, signal?: AbortSignal) => Promise<{ action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean | string[]> }>;
   /**
    * A transport of its own for this job instead of streamable HTTP at the manifest's origin: a package's server, over its
-   * sandbox's stdio (mcp-stdio.ts). Everything else here holds as it does for HTTP. `lost`: why nobody knows what came of
-   * what it sent, where that is so.
+   * sandbox's stdio (mcp-stdio.ts). Everything else here holds as it does for HTTP.
    */
-  transport?: () => Transport & { readonly lost?: string | null };
+  transport?: () => McpTransport;
   /** How a call's answer is checked for keys, in place of this client's own way: a package's, its own secret among them (mcp-stdio.ts). */
   redact?: (text: string) => Promise<string>;
 }
@@ -95,8 +99,19 @@ class Redirected extends ConnectorError {
   }
 }
 
+/** An error, and what it was made of: the SDK puts another's inside its own (a fence's, a transport's). */
+function* causes(error: unknown): Generator<unknown> {
+  for (let cause: unknown = error, depth = 0; cause && depth < 4; cause = (cause as Error).cause, depth++) yield cause;
+}
+
 /** The HTTP status a server answered with, where that is what went wrong: never read from words it gave with it. */
-const statusOf = (error: unknown): number | null => (error instanceof Redirected ? error.status : error instanceof StreamableHTTPError && typeof error.code === "number" && error.code >= 100 && error.code < 600 ? error.code : null);
+function statusOf(error: unknown): number | null {
+  for (const cause of causes(error)) {
+    if (cause instanceof Redirected) return cause.status;
+    if (cause instanceof SdkHttpError && typeof cause.status === "number") return cause.status;
+  }
+  return null;
+}
 
 function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, once: boolean, signal?: AbortSignal): (url: string | URL, init?: RequestInit) => Promise<Response> {
   const origin = new URL(manifest.origin).origin;
@@ -144,7 +159,7 @@ async function endedBy<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
 }
 
 /** One job: connected, its work done, closed again. `once`: it changes something (SENT_ONCE). */
-async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number) => Promise<T>, once = false): Promise<{ value: T; key: string | null }> {
+async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number) => Promise<T>, once = false): Promise<{ value: T; key: string | null; protocol: string | null }> {
   if (!manifest.mcp) throw new ConnectorError(`${manifest.id} is not an MCP server`);
   const { headers, key } = manifest.auth?.scheme === "oauth" ? await signedIn(ctx, manifest) : authFor(ctx.vault, manifest);
   // Everything asked of the server in this job ends with it: its caller's Stop, connecting's time over, the job done.
@@ -156,20 +171,22 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
     reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
   });
   const elicit = ctx.elicit;
-  const client = new Client({ name: "invincible", version: "0.1.0" }, { capabilities: elicit ? { elicitation: {} } : {} });
-  // A question mid-call, in a form (its URL mode, which would send you to a page of the server's, is declined).
-  if (elicit) client.setRequestHandler(ElicitRequestSchema, async (request, extra) => (request.params.mode === "url" ? { action: "decline" as const } : await elicit(request.params, extra.signal)));
+  const client = new Client({ name: "invincible", version: "0.1.0" }, { capabilities: elicit ? { elicitation: {} } : {}, versionNegotiation: { mode: ctx.transport ? "legacy" : "auto" } });
+  // A question mid-call, in a form (its URL mode, which would send you to a page of the server's, is declined). A 2025
+  // server sends it as a request of its own; a 2026 one returns it with its answer (input_required), asked the same way.
+  if (elicit) client.setRequestHandler("elicitation/create", async (request, ctx) => (request.params.mode === "url" ? { action: "decline" as const } : await elicit(request.params, ctx.mcpReq.signal)));
   // MCP tools are often model-backed and slow: two minutes for the call (connecting gets 30 s, all of it: what is said
   // first and the notice after it, which the SDK itself would wait on for ever).
   const timeout = ctx.timeoutMs ?? 120_000;
   const connecting = Math.min(timeout, CONNECT_MS);
-  const late = setTimeout(() => end.abort(new McpError(ErrorCode.RequestTimeout, "Request timed out")), connecting);
+  const late = setTimeout(() => end.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), connecting);
   try {
     await endedBy(job, client.connect(transport, { timeout: connecting, ...(ctx.signal ? { signal: ctx.signal } : {}) }));
     clearTimeout(late);
-    return { value: await work(client, timeout), key };
+    return { value: await work(client, timeout), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
   } catch (error) {
-    if (error instanceof ConnectorError) throw error;
+    // One of our fences said no (a redirect, another origin, an answer too big), perhaps inside the SDK's own error.
+    for (const cause of causes(error)) if (cause instanceof ConnectorError) throw cause;
     const status = statusOf(error);
     if (status === 401) throw new ConnectorError(`${manifest.label} refused the request without a valid key (401)`);
     if (status === 403) throw new ConnectorError(`${manifest.label} refused: the key isn't allowed to do that (403)`);
@@ -216,13 +233,16 @@ function summarizeSchema(schema: unknown): { params: DiscoveredTool["params"] } 
 /** What a tool is pinned by: the digest of its server's definition (its name, description and input schema). */
 const pinOf = (tool: { name: string; description?: string; inputSchema?: unknown }): string => sha256B64u(canonical({ name: tool.name, description: tool.description ?? null, inputSchema: (tool.inputSchema ?? null) as Json }));
 
-/** List the server's tools (all pages, at most 500). */
-export async function discoverMcpTools(ctx: McpContext, manifest: ConnectorManifest): Promise<{ server: string | null; tools: DiscoveredTool[] }> {
-  const { value } = await withMcp(ctx, manifest, async (client, timeout) => {
+/** One page of the server's tools as it sent them (asked for none, the SDK would walk every page itself, uncapped by us). */
+const toolsPage = (client: Client, cursor: string | undefined, timeout: number) => client.request({ method: "tools/list", params: cursor ? { cursor } : {} }, { timeout });
+
+/** List the server's tools (all pages, at most 500), and the version of MCP it speaks. */
+export async function discoverMcpTools(ctx: McpContext, manifest: ConnectorManifest): Promise<{ server: string | null; protocol: string | null; tools: DiscoveredTool[] }> {
+  const { value, protocol } = await withMcp(ctx, manifest, async (client, timeout) => {
     const tools: DiscoveredTool[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 20 && tools.length < 500; page++) {
-      const listed = await client.listTools(cursor ? { cursor } : undefined, { timeout });
+      const listed = await toolsPage(client, cursor, timeout);
       for (const tool of listed.tools) {
         const annotations = (tool.annotations ?? {}) as { readOnlyHint?: unknown; destructiveHint?: unknown };
         tools.push({
@@ -242,7 +262,7 @@ export async function discoverMcpTools(ctx: McpContext, manifest: ConnectorManif
     const info = client.getServerVersion();
     return { server: info ? `${info.name} ${info.version}`.slice(0, 128) : null, tools };
   });
-  return value;
+  return { ...value, protocol };
 }
 
 /** One tool as its server defines it now: its whole description, its input schema and its pin; null if it has none by that name. */
@@ -250,7 +270,7 @@ export async function describeMcpTool(ctx: McpContext, manifest: ConnectorManife
   const { value } = await withMcp(ctx, manifest, async (client, timeout) => {
     let cursor: string | undefined;
     for (let page = 0; page < 20; page++) {
-      const listed = await client.listTools(cursor ? { cursor } : undefined, { timeout });
+      const listed = await toolsPage(client, cursor, timeout);
       const tool = listed.tools.find((t) => t.name === remote);
       if (tool) return { description: tool.description ?? tool.title ?? tool.name, inputSchema: tool.inputSchema ?? null, schema: pinOf(tool) };
       cursor = listed.nextCursor;
@@ -260,6 +280,11 @@ export async function describeMcpTool(ctx: McpContext, manifest: ConnectorManife
   });
   return value;
 }
+
+/** What the SDK says of a call it never sent. */
+const UNSENT = new Set<SdkErrorCode>([SdkErrorCode.NotConnected, SdkErrorCode.NotInitialized, SdkErrorCode.CapabilityNotSupported, SdkErrorCode.MethodNotSupportedByProtocolVersion]);
+/** What the SDK says of a call the server took up but gave no usable answer to (its time ran out, a malformed result). */
+const ANSWERED = new Set<SdkErrorCode>([SdkErrorCode.RequestTimeout, SdkErrorCode.InvalidResult, SdkErrorCode.UnsupportedResultType, SdkErrorCode.InputRequiredRoundsExceeded]);
 
 type Content = { type: string; text?: string; mimeType?: string; data?: string; uri?: string; resource?: { uri?: string; text?: string } };
 
@@ -272,15 +297,18 @@ const TIMED_OUT = "no answer came in time";
 function lostCall(error: unknown): string | null {
   const status = statusOf(error);
   if (status !== null) return outcomeOf(status) === "not done" ? null : `it answered ${status} and no result`;
-  if (error instanceof UnreadAnswer) return `its answer couldn't be read (${error.message})`;
-  if (error instanceof ConnectorError || error instanceof StdioUnsent || neverLeft(error)) return null;
-  if (error instanceof McpError) {
-    // (The SDK's own words for no answer in time, and for a connection that went; any other MCP error is the server's.)
-    if (error.code === ErrorCode.RequestTimeout) return TIMED_OUT;
-    if (error.code === ErrorCode.ConnectionClosed && /Connection closed$/.test(error.message)) return "the connection was lost before an answer came";
-    return error.code === ErrorCode.InternalError ? "it answered that it failed inside" : null;
+  for (const cause of causes(error)) {
+    if (cause instanceof UnreadAnswer) return `its answer couldn't be read (${cause.message})`;
+    if (cause instanceof ConnectorError || cause instanceof StdioUnsent || neverLeft(cause)) return null;
   }
-  if (error instanceof StreamableHTTPError || error instanceof SyntaxError || (error as Error | null)?.name === "ZodError") return "its answer was no result";
+  // (The SDK's own words for no answer in time, and for a connection that went; a protocol's error is the server's.)
+  if (error instanceof ProtocolError) return error.code === ProtocolErrorCode.InternalError ? "it answered that it failed inside" : null;
+  if (error instanceof SdkError) {
+    if (UNSENT.has(error.code)) return null;
+    if (error.code === SdkErrorCode.RequestTimeout) return TIMED_OUT;
+    return error.code === SdkErrorCode.ConnectionClosed ? "the connection was lost before an answer came" : "its answer was no result";
+  }
+  if (error instanceof SyntaxError || (error as Error | null)?.name === "ZodError") return "its answer was no result";
   return lostWords(error);
 }
 
@@ -292,13 +320,13 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   let text: string;
   let asked = false;
   let unknown: string | null = null;
-  let over: (Transport & { readonly lost?: string | null }) | undefined;
+  let over: McpTransport | undefined;
   // A call that may ask you is held to its own time while it works, and that time stops while its question waits on you:
   // a server that hangs is cut off as soon as ever, and one that asks you isn't for the minutes you take to answer.
   const own = ctx.timeoutMs ?? 120_000;
   const held = new AbortController();
   let clock: ReturnType<typeof setTimeout> | undefined;
-  const run = () => void (clock = setTimeout(() => held.abort(new McpError(ErrorCode.RequestTimeout, "Request timed out")), own));
+  const run = () => void (clock = setTimeout(() => held.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), own));
   const asks = ctx.elicit;
   const elicit: McpContext["elicit"] = asks
     ? async (params, signal) => {
@@ -314,7 +342,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     run();
     const work = (client: Client, timeout: number) => {
       asked = true;
-      return client.callTool({ name: call.remote, arguments: call.args as Record<string, unknown> }, undefined, elicit ? { timeout: Math.max(timeout, MCP_ELICIT_TIMEOUT_MS), signal: held.signal } : { timeout });
+      return client.callTool({ name: call.remote, arguments: call.args as Record<string, unknown> }, elicit ? { timeout: Math.max(timeout, MCP_ELICIT_TIMEOUT_MS), signal: held.signal } : { timeout });
     };
     const made = ctx.transport;
     const done = await withMcp({ ...ctx, ...(made ? { transport: () => (over = made()) } : {}), ...(elicit ? { elicit } : {}) }, manifest, work, call.class !== "read");
@@ -332,11 +360,12 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     if (!text && result.toolResult !== undefined) text = JSON.stringify(result.toolResult);
   } catch (error) {
     if (asked && call.class !== "read") unknown = over?.lost ?? lostCall(error);
-    if (unknown && !(error instanceof McpError)) throw new OutcomeUnknown(unknown);
+    // The server answered, but refused the call (unknown tool, bad arguments), or took too long, or answered what isn't
+    // an answer: that is its answer. Not reaching it at all is a failure to call it.
+    const said = error instanceof ProtocolError || (error instanceof SdkError && ANSWERED.has(error.code));
+    if (unknown && !said) throw new OutcomeUnknown(unknown);
     if (error instanceof ConnectorError) throw error;
-    const name = (error as Error)?.constructor?.name ?? "";
-    // The server answered, but refused the call (unknown tool, bad arguments): that is its answer.
-    if (name === "McpError" || /MCP error/.test(String((error as Error)?.message))) {
+    if (said) {
       ok = false;
       text = unknown === TIMED_OUT || (unknown && over?.lost) ? "" : String((error as Error).message);
     } else throw error;

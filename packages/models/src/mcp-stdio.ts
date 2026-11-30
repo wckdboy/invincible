@@ -1,5 +1,4 @@
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { isJSONRPCErrorResponse, isJSONRPCNotification, isJSONRPCRequest, isJSONRPCResultResponse, type JSONRPCMessage, JSONRPCMessageSchema, LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { isJSONRPCErrorResponse, isJSONRPCNotification, isJSONRPCRequest, isJSONRPCResultResponse, type JSONRPCMessage, LATEST_PROTOCOL_VERSION, parseJSONRPCMessage, type Transport } from "@modelcontextprotocol/client";
 import { nestsWithin, OUTSIDE_JSON_DEPTH, randomId } from "@invincible/core";
 import { ANSWER_TEXT, CALL_TEXT, ERROR_TEXT, redactValue, Share, TooLong } from "./bounded-redact.ts";
 import { MAX_RESPONSE_BYTES } from "./connectors.ts";
@@ -262,7 +261,7 @@ export class StdioMcpServer {
     }
     let parsed: unknown;
     try {
-      parsed = JSONRPCMessageSchema.parse(JSON.parse(text));
+      parsed = parseJSONRPCMessage(JSON.parse(text));
     } catch {
       this.end(new StdioBroken("it wrote something that isn't an MCP message"));
       return;

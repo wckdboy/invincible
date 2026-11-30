@@ -64,5 +64,7 @@ describe("MCP servers", () => {
   test("what a listing found, in one line", () => {
     expect(discoveredSummary("Tracker", { server: "tracker 1.2.3", tools: 5, skipped: 0 })).toBe("Tracker (tracker 1.2.3): 5 tools.");
     expect(discoveredSummary("Tracker", { server: null, tools: 1, skipped: 3 })).toBe("Tracker: 1 tool, 3 left out.");
+    expect(discoveredSummary("Tracker", { server: "tracker 2.0.0", protocol: "2026-07-28", tools: 2, skipped: 0 })).toBe("Tracker (tracker 2.0.0, MCP 2026-07-28): 2 tools.");
+    expect(discoveredSummary("Tracker", { server: null, protocol: "2025-06-18", tools: 2, skipped: 0 })).toBe("Tracker (MCP 2025-06-18): 2 tools.");
   });
 });

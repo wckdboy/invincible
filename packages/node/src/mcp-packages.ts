@@ -1,5 +1,4 @@
 import type { Database } from "bun:sqlite";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   canonical,
   type Json,
@@ -31,7 +30,7 @@ import {
   sha256B64u,
   toolPin, type ImageRuns } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
-import { type DiscoveredTool, discoverMcpTools, fitMcpTools, installedConnector, installedConnectors, latestVersion, measureImage, mergeMcpTools, pinPackage, redactShort, registryServer, RegistryError, searchRegistry, StdioBroken, StdioMcpServer } from "@invincible/models";
+import { type DiscoveredTool, discoverMcpTools, fitMcpTools, installedConnector, installedConnectors, latestVersion, type McpTransport, measureImage, mergeMcpTools, pinPackage, redactShort, registryServer, RegistryError, searchRegistry, StdioBroken, StdioMcpServer } from "@invincible/models";
 import { IMAGE_ARCH, imageName, type Installed, InstallRefused, type LedgerEntryInput, type McpServerHost, type McpServerProcess, type McpVolume, pinTag, publicName, type PulledImage, SandboxStuck } from "@invincible/sandbox";
 import type { z } from "zod";
 
@@ -1042,7 +1041,7 @@ export class McpPackages {
   }
 
   /** A job's transport to a package's server (ConnectorService's calls and descriptions): its server held to `remote`'s pin when it names one. */
-  async transport(manifest: ConnectorManifest, remote?: string): Promise<{ transport: () => Transport; redact: (text: string) => Promise<string> }> {
+  async transport(manifest: ConnectorManifest, remote?: string): Promise<{ transport: () => McpTransport; redact: (text: string) => Promise<string> }> {
     if (!manifest.package) throw new ConnectorError(`${manifest.id} isn't a package's server`);
     const run = await this.ensure(manifest);
     if (remote && run.changed.has(remote)) throw this.changed(manifest, run.changed.get(remote)!);

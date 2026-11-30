@@ -147,7 +147,7 @@ function classFlags(flags: Flags): Record<string, string> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-function printDiscovered(connector: ConnectorView, d: { server: string | null; tools: number; needsKey: boolean; needsSignIn?: boolean; added: string[]; changed: string[]; removed: string[]; skipped: number }): void {
+function printDiscovered(connector: ConnectorView, d: { server: string | null; protocol?: string | null; tools: number; needsKey: boolean; needsSignIn?: boolean; added: string[]; changed: string[]; removed: string[]; skipped: number }): void {
   if (d.needsSignIn) {
     // Its own sign-in: no app of yours, no key; its tools are listed once you've signed in.
     console.log(`Installed ${connector.label} (${connector.url}) without tools yet: sign in to it as you, and they are listed then.`);
@@ -159,7 +159,8 @@ function printDiscovered(connector: ConnectorView, d: { server: string | null; t
     console.log(`  invincible secret set ${connector.secret} --connector ${connector.id}   then   invincible connector refresh ${connector.id}`);
     return;
   }
-  console.log(`${connector.label}${d.server ? ` (${d.server})` : ""}: ${d.tools} tools${d.skipped ? `, ${d.skipped} left out` : ""}.`);
+  const about = [d.server, d.protocol ? `MCP ${d.protocol}` : null].filter(Boolean).join(", ");
+  console.log(`${connector.label}${about ? ` (${about})` : ""}: ${d.tools} tools${d.skipped ? `, ${d.skipped} left out` : ""}.`);
   if (d.added.length) console.log(`  new: ${d.added.join(", ")}`);
   if (d.changed.length) console.log(bold(`  changed on the server since you installed it: ${d.changed.join(", ")} (your classes stay; orders on them stop applying)`));
   if (d.removed.length) console.log(`  gone: ${d.removed.join(", ")}`);

@@ -76,6 +76,8 @@ export function stopsAsking(tools: { name: string; class: string }[], chosen: Re
 
 export interface Discovered {
   server: string | null;
+  /** The version of MCP it speaks (2026-07-28, 2025-11-25…); absent from a node older than this. */
+  protocol?: string | null;
   tools: number;
   needsKey: boolean;
   /** One you sign in to, not signed in yet: its tools are listed once you have. */
@@ -86,7 +88,8 @@ export interface Discovered {
   skipped: number;
 }
 
-/** "Tracker (tracker 1.2.3): 5 tools, 2 left out." */
-export function discoveredSummary(label: string, d: Pick<Discovered, "server" | "tools" | "skipped">): string {
-  return `${label}${d.server ? ` (${d.server})` : ""}: ${d.tools} tool${d.tools === 1 ? "" : "s"}${d.skipped ? `, ${d.skipped} left out` : ""}.`;
+/** "Tracker (tracker 1.2.3, MCP 2026-07-28): 5 tools, 2 left out." */
+export function discoveredSummary(label: string, d: Pick<Discovered, "server" | "protocol" | "tools" | "skipped">): string {
+  const about = [d.server, d.protocol ? `MCP ${d.protocol}` : null].filter(Boolean).join(", ");
+  return `${label}${about ? ` (${about})` : ""}: ${d.tools} tool${d.tools === 1 ? "" : "s"}${d.skipped ? `, ${d.skipped} left out` : ""}.`;
 }
