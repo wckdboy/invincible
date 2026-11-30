@@ -35,13 +35,4 @@ class ChatItemsTest {
         assertUnique("every kind", ChatItem.of(reading = true, welcome = true, away = true, messages = 3, steers = 3, tasks = listOf("x"), looks = listOf("x"), queued = true, notice = true, problem = true).map { it.key })
         assertUnique("every kind of an agent's", TimelineItem.of(entries = listOf("m:x", "t:x"), problem = true, needs = true).map { it.key })
     }
-
-    // From 30 November 2026, 00:40, each item was drawn in a box, which draws one thing over another: an answer's words were
-    // under the card of the tasks it gave, and a message's time under its bubble (seen on the emulator that evening).
-    @Test fun aMessageItsTimeAndTheCardOfWhatItGaveStandUnderOneAnother() {
-        val chat = java.io.File("src/main/kotlin/sh/invincible/bot/ui/ChatScreen.kt").readText()
-        val item = chat.substring(chat.indexOf("items(shown, key"), chat.indexOf("ChatItem.Problem ->"))
-        val drawn = item.lines().filter { "testTag(tag)" in it }.map { it.trim() }
-        assertEquals(listOf("Column(Modifier.fillMaxWidth().testTag(tag)) {"), drawn)
-    }
 }

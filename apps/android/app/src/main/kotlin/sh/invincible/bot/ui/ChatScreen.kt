@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -238,8 +239,7 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
                     ChatItem.Welcome, ChatItem.Suggestions, ChatItem.Recent -> "chat.welcome"
                     else -> "chat.other"
                 }
-                // (A column: a message has its time above it and the card of the tasks it gave under it, never one over another.)
-                Column(Modifier.fillMaxWidth().testTag(tag)) {
+                ChatItemFrame(tag) {
                 when (item) {
                 // (Its latest kept chat being read: said so, in place of the welcome, which would only be replaced.)
                 ChatItem.Reading -> Text("Reading your latest chat…", style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Space.margin, vertical = Space.s2))
@@ -266,18 +266,24 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
                 is ChatItem.Message -> {
                     val i = item.index
                     val b = bubbles[i]
-                    if (i in marks) b.at?.let { TimeMark(times.mark(it, minute * 60_000)) }
-                    Message(b, if (i == bubbles.lastIndex && !live) { choice -> chat.send(choice) } else null, retry = if (b.lost && i == bubbles.lastIndex && !live) chat::retry else null)
-                    placed[i]?.takeIf { it.isNotEmpty() }?.let { ids ->
-                        GivenCard(
-                            ids = ids,
-                            tasks = table.tasks,
-                            agents = table.snapshot?.agents ?: emptyList(),
-                            removed = table.snapshot?.removed ?: emptyList(),
-                            openTask = openTask,
-                            stop = if (app.can("fleet:admin")) ({ id -> app.stopTask(id) }) else null,
-                        )
-                    }
+                    ChatMessage(
+                        b,
+                        time = if (i in marks) b.at?.let { times.mark(it, minute * 60_000) } else null,
+                        choose = if (i == bubbles.lastIndex && !live) { choice -> chat.send(choice) } else null,
+                        retry = if (b.lost && i == bubbles.lastIndex && !live) chat::retry else null,
+                        given = placed[i]?.takeIf { it.isNotEmpty() }?.let { ids ->
+                            {
+                                GivenCard(
+                                    ids = ids,
+                                    tasks = table.tasks,
+                                    agents = table.snapshot?.agents ?: emptyList(),
+                                    removed = table.snapshot?.removed ?: emptyList(),
+                                    openTask = openTask,
+                                    stop = if (app.can("fleet:admin")) ({ id -> app.stopTask(id) }) else null,
+                                )
+                            }
+                        },
+                    )
                 }
                 // Your words on their way into its turn (a steer): your bubbles, as they went, until it takes them.
                 is ChatItem.Steer -> MyBubble(steering[item.index], pending = true)
@@ -669,6 +675,18 @@ private fun AsideSheet(app: AppModel, a: sh.invincible.bot.app.ChatModel.Aside, 
             if (a.id != null && a.answer.isNotEmpty() && !a.asking) AnswerPill("Bring back", app.chat::bringBack)
         }
     }
+}
+
+/** One item of a chat's list: its parts under one another, never one over another. */
+@Composable
+internal fun ChatItemFrame(tag: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().testTag(tag), content = content)
+
+/** A message as a chat lists it: when the chat went on with it ([time]), the message, and the card of the tasks it gave. */
+@Composable
+internal fun ColumnScope.ChatMessage(b: Bubble, time: String?, choose: ((String) -> Unit)? = null, retry: (() -> Unit)? = null, given: (@Composable () -> Unit)? = null) {
+    time?.let { TimeMark(it) }
+    Message(b, choose, retry)
+    given?.invoke()
 }
 
 /** When a chat went on, small and centred over the message it went on with (as Grok Bot's chats say it). */
