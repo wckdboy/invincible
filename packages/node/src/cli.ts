@@ -24,6 +24,7 @@ import { accountCommand, chatBranchLines, chatBranchWords, chatLinkCommand, envi
 import { skillsCommand } from "./skills-cli.ts";
 import { ruleCommand } from "./rule-cli.ts";
 import { qampCommand } from "./qamp-cli.ts";
+import { appsCommand } from "./apps-cli.ts";
 import { fabricCommand, fleetStatusLines, handCommand } from "./fabric-cli.ts";
 import { computeCommand, parseEffort } from "./compute-cli.ts";
 import { checkGates, githubConnector, githubRepo, investigateFromCli, runFromCli, shipBranch } from "./run-cli.ts";
@@ -489,6 +490,13 @@ Agents (MCP, ACP)
                                   alone, through a bridge on this node's tailnet address. Prints what its machine runs
   qamp grants | qamp revoke <id>|--all
                                   the grants in force; end one, or every one, now (each also ends by itself)
+  apps [list] | apps on|off       AI apps (claude.ai, ChatGPT, Grok, Cursor, VS Code) connected to this node as a remote
+                                  MCP server at its public origin's /mcp: off until you turn it on; you allow each on
+                                  your node's own page (docs/CONNECTED-APPS.md)
+  apps approve|decline <id> [scope…]
+                                  what an app waits for (mind:write, connect, sandbox): yours, from a device that holds it
+  apps limit <id> <dollars>       what an app may commit a day ($0 by default: nothing it asks for that spends runs)
+  apps revoke <id>                end an app's grant now: its next call is refused
   fabric on|off|status            agents across this fleet's nodes over Q-AMP, through this node's sidecar: off by
                                   default, whatever binary it has; on starts its sidecar now, off stops it (docs/FABRIC.md)
   fabric rotate                   a new transport key for this node's sidecar: its peers refuse the old one from then on
@@ -2282,6 +2290,13 @@ Evidence: invincible artifact ${i!.artifact}`));
       return;
     case "qamp":
       await qampCommand(new Admin(home), sub, rest, flags);
+      return;
+    case "apps":
+      try {
+        await appsCommand(new Admin(home), sub, rest.filter((x): x is string => typeof x === "string"));
+      } catch (error) {
+        fail((error as Error).message);
+      }
       return;
     case "hand":
     case "handed":
