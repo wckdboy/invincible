@@ -10,6 +10,7 @@ import {
   artifactView,
   cardSigningPayload,
   chooseInterface,
+  holdsSecret,
   inNetwork,
   localName,
   outsideCardUrl,
@@ -191,6 +192,15 @@ describe("what an outside agent may make the node work out", () => {
   test("the protocol's errors are named as its table names them (§5.4)", () => {
     const statuses = { taskNotFound: "NOT_FOUND", taskNotCancelable: "FAILED_PRECONDITION", pushNotSupported: "FAILED_PRECONDITION", unsupportedOperation: "FAILED_PRECONDITION", contentType: "INVALID_ARGUMENT", invalidAgentResponse: "INTERNAL", extendedCardNotConfigured: "FAILED_PRECONDITION", extensionRequired: "FAILED_PRECONDITION", versionNotSupported: "FAILED_PRECONDITION" } as const;
     for (const [name, status] of Object.entries(statuses)) expect([name, a2aRestError(name as keyof typeof statuses).error.status]).toEqual([name, status]);
+  });
+});
+
+describe("words for an outside agent (H1)", () => {
+  test("a key with something hidden in it is still a key", () => {
+    const key = ["AKIA", "FAKEFAKEFAKEFAKE"].join("");
+    const token = `ghp_${"fake".repeat(9)}`;
+    for (const words of [key, `AKIA\u200b${key.slice(4)}`, [...key].join("\u{e0100}"), `${token.slice(0, 9)}\u00ad${token.slice(9)}`, `say ${token}`]) expect([words, holdsSecret(words)]).toEqual([words, true]);
+    for (const words of ["Three days in Lisbon", "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}"]) expect(holdsSecret(words)).toBe(false);
   });
 });
 

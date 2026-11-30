@@ -67,3 +67,80 @@ export function plainStream(): (piece: string) => string {
     return selector ? `\ufe0f${plainText(rest.slice(1))}` : plainText(rest);
   };
 }
+
+/** A space of another kind than the plain one (the line separators are BREAKS). */
+const SPACES = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
+/** What an emoji is written in: one character, with what makes it what it is drawn as (a skin tone, its selector, a keycap's
+ * box, a flag's tags), and so many of those joined. */
+const ONE = "\\p{Emoji}(?:\\p{Emoji_Modifier}|\\ufe0f?\\u20e3|\\ufe0f|[\\u{e0020}-\\u{e007e}]{1,8}\\u{e007f})?";
+/** Each emoji, and each character that is drawn as nothing or as no character: what plain text takes out, half a surrogate
+ * pair, private use, what isn't assigned (one kept for an emoji to come isn't drawn as nothing: see drawn). */
+const PARTS = new RegExp(`(${ONE}(?:\\u200d${ONE}){0,9})|[${HIDES}\\ufe0f\\p{Cs}\\p{Co}\\p{Cn}]`, "gu");
+const IN_EMOJI = /[\u200d\ufe0f\u{e0020}-\u{e007f}]/u;
+const OF_EMOJI = new RegExp(IN_EMOJI, "gu");
+
+let drawnAsOne: RegExp | null | undefined;
+/** Whether it is one emoji, as Unicode recommends each be written (RGI_Emoji). (Made as it is first needed: an engine that
+ * doesn't know the property knows none.) */
+function isEmoji(text: string): boolean {
+  if (drawnAsOne === undefined) {
+    try {
+      drawnAsOne = new RegExp("^\\p{RGI_Emoji}$", "v");
+    } catch {
+      drawnAsOne = null;
+    }
+  }
+  return drawnAsOne !== null && drawnAsOne.test(text);
+}
+
+/** One of an emoji's characters (ONE) with its selector where its drawing needs it, and not where it doesn't. */
+function spelled(one: string): string {
+  const bare = one.replace(/\ufe0f/g, "");
+  if (bare.endsWith("\u20e3")) return `${bare.slice(0, -1)}\ufe0f\u20e3`;
+  return /^\p{Emoji}$/u.test(bare) && !/^\p{Emoji_Presentation}$/u.test(bare) ? `${bare}\ufe0f` : bare;
+}
+
+/** A text with every character of it that can't be seen as `unseen` has it, and its emoji each as it is drawn, however it was
+ * spelled. */
+function drawn(text: string, unseen: (char: string) => string): string {
+  return text.replace(PARTS, (part, emoji?: string) => {
+    if (emoji === undefined) return /^\p{Extended_Pictographic}$/u.test(part) ? part : unseen(part);
+    if (!IN_EMOJI.test(emoji) && !emoji.endsWith("\u20e3")) return emoji;
+    const whole = emoji.split("\u200d").map(spelled).join("\u200d");
+    if (!IN_EMOJI.test(whole) || isEmoji(whole)) return whole;
+    // (Not one emoji: each of those joined is what it is alone, and what joins them joins nothing.)
+    return emoji
+      .split("\u200d")
+      .map((one) => {
+        if (!IN_EMOJI.test(one)) return one;
+        const alone = spelled(one);
+        return !IN_EMOJI.test(alone) || isEmoji(alone) ? alone : one.replace(OF_EMOJI, unseen);
+      })
+      .join(emoji.includes("\u200d") ? unseen("\u200d") : "");
+  });
+}
+
+/**
+ * Words that are sent where nobody sees them again, as they are shown: each kind of line break a newline, each kind of space
+ * a plain one, no blanks at a line's end, each emoji as it is drawn; and what they hold that can't be seen at all (each
+ * once, in order), which isn't in `text`. Words that hold any aren't what they are shown as, so whoever sends some refuses
+ * those; the rest are sent as `text`, which is what is shown of them.
+ *
+ * An emoji's own joiners, selectors and tags are seen: they are what it is drawn as. Only in one of those Unicode
+ * recommends (RGI_Emoji: every emoji a keyboard has), written as Unicode says it is: so neither a sequence made up nor an
+ * emoji's spelling carries what its drawing doesn't show. A joiner between letters (Persian's half-space, some of India's
+ * scripts) is unseen, as plain text has it.
+ */
+export function asShown(words: string): { text: string; unseen: string[] } {
+  const unseen: string[] = [];
+  const said = drawn(words.replace(BREAKS, "\n").replace(SPACES, " "), (char) => {
+    if (!unseen.includes(char)) unseen.push(char);
+    return "";
+  });
+  const text = said.replace(/[ \t]+/g, (run, at: number) => (at + run.length === said.length || said[at + run.length] === "\n" ? "" : run));
+  return { text, unseen };
+}
+
+/** Words shown exactly: as they are where they are what they are shown as (asShown), and every character that isn't as its
+ * code point. */
+export const shownExactly = (words: string): string => drawn(words, codePointLabel).replace(SPACES, codePointLabel).replace(/[\u2028\u2029]/g, codePointLabel);

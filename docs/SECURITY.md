@@ -499,7 +499,17 @@ taken out one at a time on 30 November, and each one's test went red.
   refused once a private connector's data is in its answer (the rule every egress tool is held to; not tested for this
   tool apart).
 - **Data leaving.** Exactly the words of the task (and of your answers) go, as one text part: no file, no memory, no
-  name of yours or of your node, no metadata. Words that look like a key or a password are refused before anything is
+  name of yours or of your node, no metadata. **What is sent is what is shown** (H1 of the fourth review, 30 November
+  2026: tags and variation selectors carried a key to the wire beside "sent, exactly: Three days in Lisbon", and a
+  zero-width space hid one from the scan). Words that hold what can't be seen (what plain text takes out, half a surrogate
+  pair, private use, what isn't assigned) are refused before anything is kept (422, naming the characters and saying to
+  write it again without them), whoever wrote them, a task's and an answer's, and those a node of before kept are shown
+  with each of them as its code point and never sent. Of the rest, each kind of line break is a newline, each kind of space a plain one, blanks
+  at a line's end are gone, and that is what is kept, shown and sent. An emoji's own joiners, selectors and tags pass, only
+  in one Unicode recommends (`RGI_Emoji`) and as it says it is written, so neither a sequence made up nor an emoji's spelling
+  carries anything (`asShown` in `packages/core/src/plain.ts`, `packages/core/test/plain.test.ts`,
+  `packages/node/test/a2a-shown.test.ts`). A joiner between letters is refused, so Persian's half-space can't be sent yet.
+  Words that look like a key or a password, as they are or with what they hide taken out, are refused before anything is
   kept (422, tested), and the app and the CLI say so before you send.
 - **Prompt injection through its answers.** Its name, description, skills, status lines, questions and results are
   kept as plain text (control, bidirectional and zero-width characters removed, of its files' names, types and addresses,
@@ -606,7 +616,8 @@ taken out one at a time on 30 November, and each one's test went red.
   never replicated, so a key pinned to any other origin is not sent at all (tested). No agent's scripts can be given
   an `a2a.*` secret: the key gateway refuses one entered for a purpose (tested).
 - **Residual risk.** An agent you allowed is sent whatever your agent writes to it, within those bounds: allow only
-  one you would let read it. Its card's signature proves only that its own origin published that card and key: whoever
+  one you would let read it. What is shown is all that goes, but words can still mean what you don't read in them (a key
+  spelled out, encoded, or in the choice of words): the scan knows the shapes of keys, and nothing else. Its card's signature proves only that its own origin published that card and key: whoever
   holds that origin can sign anything. What it says it cost,
   and its proof, are its own words. An answer you send goes as you wrote it, to the agent that asked.
 

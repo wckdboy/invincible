@@ -13,6 +13,7 @@ import {
   type A2ATask,
   artifactView,
   chooseInterface,
+  holdsSecret,
   INVINCIBLE_RECEIPT_EXTENSION,
   InvincibleReceipt,
   messageWords,
@@ -33,8 +34,9 @@ import {
   type OutsideTaskState,
   type OutsideTaskView,
   signInAddress,
+  unseenNamed,
 } from "@invincible/core/a2a";
-import { b64u, canonical, findSecrets, plainLine } from "@invincible/core";
+import { asShown, b64u, canonical, plainLine, shownExactly } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
 import { A2ACallError, A2AClient, A2ADepthError, type Hide, readCard, type Target, type Wire, without } from "./client.ts";
@@ -422,8 +424,9 @@ export class OutsideAgents {
       agent: row.agent,
       agentName: row.agent_name,
       host: row.host,
-      title: row.title,
-      goal: row.goal,
+      // (Where a node of before kept them as they came: what the title hides is taken out, what the goal does is said.)
+      title: line(row.title, 200),
+      goal: shownExactly(row.goal),
       state: row.state,
       givenBy: row.given_by,
       conversation: row.conversation,
@@ -490,25 +493,31 @@ export class OutsideAgents {
     return this.update(id, fields, ` AND state NOT IN (${[...OUTSIDE_ENDED].map((state) => `'${state}'`).join(", ")})${and}`);
   }
 
-  /** Why words can't be sent to an outside agent, or null. */
-  private wordsRefused(text: string): string | null {
-    return findSecrets(text).length ? "it looks like it holds a key or a password: a key goes in the vault, never in what an outside agent is sent" : null;
+  /**
+   * Words for an outside agent, as they are kept, shown and sent: the same each time (asShown). Refused where they hold what
+   * can't be seen, which would go and never be shown, and then where they hold a secret.
+   */
+  private words(given: string): string {
+    const { text, unseen } = asShown(given);
+    const key = holdsSecret(given) ? "it looks like it holds a key or a password: a key goes in the vault, never in what an outside agent is sent" : null;
+    const hidden = unseen.length ? `it holds characters that can't be seen (${unseenNamed(unseen)}): exactly what is shown is what's sent, so write it again without them` : null;
+    if (hidden || key) throw new OutsideError(422, [hidden, key].filter(Boolean).join("; and besides, "));
+    return text;
   }
 
   give(input: OutsideGiveInput, by: Giver): OutsideTaskView {
     const agent = this.row(input.agent);
-    const refused = this.wordsRefused(input.goal);
-    if (refused) throw new OutsideError(422, refused);
+    const goal = this.words(input.goal);
     const view = this.view(agent);
     if (view.inHand >= A2A_LIMITS.inHand) throw new OutsideError(429, `${view.name} has ${view.inHand} tasks in hand already (${A2A_LIMITS.inHand} at most): one must end first`);
     this.withinDay(agent);
     const id = taskId();
     const now = this.now();
     const state: OutsideTaskState = agent.allowed === 1 ? "sending" : "asks";
-    const title = input.title ?? line(input.goal.split("\n")[0]!, 80);
+    const title = line(input.title ?? "", 200) || line(goal.split("\n")[0]!, 80);
     this.db
       .query("INSERT INTO tasks (id, agent, agent_name, host, title, goal, state, given_by, conversation, pending, card_digest, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, agent.id, agent.name, outsideHost(agent.origin), title, input.goal, state, by, input.conversation ?? null, input.goal, agent.digest, now, now);
+      .run(id, agent.id, agent.name, outsideHost(agent.origin), title, goal, state, by, input.conversation ?? null, goal, agent.digest, now, now);
     const target = `${agent.id} ${outsideHost(agent.origin)}`;
     if (state === "asks") this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "ask", reason: "sending a task to an outside agent waits for your yes", detail: `${id} · given by ${by === "owner" ? "you" : "your agent"}` });
     else this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "allow", reason: "you allowed this agent to be sent tasks without asking", detail: `${id} · given by ${by === "owner" ? "you" : "your agent"}` });
@@ -550,9 +559,8 @@ export class OutsideAgents {
   async answer(input: OutsideAnswerInput, by: string): Promise<OutsideTaskView> {
     const row = this.taskRow(input.task);
     if (row.state !== "input-required" && row.state !== "auth-required") throw new OutsideError(409, `${row.id} isn't waiting for an answer (it is ${row.state})`);
-    const refused = this.wordsRefused(input.text);
-    if (refused) throw new OutsideError(422, refused);
-    this.update(row.id, { state: "sending", pending: input.text, error: null, looks: 0 });
+    const text = this.words(input.text);
+    this.update(row.id, { state: "sending", pending: text, error: null, looks: 0 });
     this.deps.ledger?.({ class: "outward", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "approved", reason: "your answer to its question, in your words", detail: `${row.id} · ${by}` });
     void this.anew(row.id);
     return this.task(row.id);
@@ -725,10 +733,12 @@ export class OutsideAgents {
   private async send(row: TaskRow, agent: AgentRow, stop: AbortSignal): Promise<void> {
     // (Its words went out before this node stopped, and it never came to the answer: never sent twice, whatever it was.)
     if (row.pending === null) return this.cutOff(row);
-    const words = row.pending;
     const first = !row.remote_task;
-    // (A key it names that isn't ready sends nothing: said, and nothing is recorded as sent.)
+    let words: string;
+    // (A key it names that isn't ready sends nothing, nor do words kept by a node that took them as they were: said, and
+    // nothing is recorded as sent.)
     try {
+      words = this.words(row.pending);
       this.carried(agent);
     } catch (error) {
       const why = line((error as Error).message, 400);

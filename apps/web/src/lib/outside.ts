@@ -1,4 +1,5 @@
-import { type OutsideAgentView, outsideCalled, outsideNeedsYou, type OutsideSignature, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
+import { holdsSecret, type OutsideAgentView, outsideCalled, outsideNeedsYou, type OutsideSignature, outsideStateWords, type OutsideTaskView, unseenNamed } from "@invincible/core/a2a-words";
+import { asShown } from "@invincible/core/plain";
 import type { GivenRow } from "./given.ts";
 import { firstSentence } from "./result.ts";
 
@@ -12,6 +13,16 @@ import { firstSentence } from "./result.ts";
 export { outsideCalled };
 /** The same within a sentence. */
 const inWords = (name: string): string => outsideCalled(name).replace("Outside", "outside");
+
+/**
+ * Why words you are writing can't go to an outside agent, as the node would refuse them: a key among them, or what can't be
+ * seen, and what they are without that (nothing typed holds any: it comes with what is pasted, and you can't find it).
+ */
+export function outsideUnsendable(words: string): { why: string; without: string | null } | null {
+  if (holdsSecret(words)) return { why: "That looks like a key. Keys belong in the vault, never in what an outside agent is sent.", without: null };
+  const { text, unseen } = asShown(words);
+  return unseen.length ? { why: `That holds characters that can't be seen (${unseenNamed(unseen)}). Exactly what you see is what's sent.`, without: text } : null;
+}
 
 /** Its card's signature, in a word and a sentence: green only where it was checked against a key at its own origin. */
 export function signatureWords(signature: OutsideSignature): { word: string; tone: "ok" | "warn"; detail: string } {

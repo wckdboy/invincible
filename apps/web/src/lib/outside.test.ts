@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { OutsideTaskView } from "@invincible/core/a2a-words";
 import { givenHead, givenRows } from "./given.ts";
-import { outsideAsks, outsideAskWords, outsideCalled, outsideGivenRow, outsideLine, signatureWords } from "./outside.ts";
+import { outsideAsks, outsideAskWords, outsideCalled, outsideGivenRow, outsideLine, outsideUnsendable, signatureWords } from "./outside.ts";
 
 const task = (over: Partial<OutsideTaskView> = {}): OutsideTaskView => ({
   id: "ot_abcdefghijkl",
@@ -26,6 +26,13 @@ const task = (over: Partial<OutsideTaskView> = {}): OutsideTaskView => ({
 });
 
 describe("outside agents in the app", () => {
+  test("words that can't go to one are said so as they are written: a key, though something hides in it, and what can't be seen, with what they are without it", () => {
+    const token = `ghp_${"fake".repeat(9)}`;
+    for (const words of ["Three days in Lisbon", "", "one\n  two", "\u{1f468}\u200d\u{1f469}\u200d\u{1f467} \u2764\ufe0f 1\ufe0f\u20e3 \u2b50\ufe0f", "a\u00a0b\r\n"]) expect(outsideUnsendable(words)).toBeNull();
+    for (const words of [token, `${token.slice(0, 9)}\u200b${token.slice(9)}`]) expect(outsideUnsendable(words)).toEqual({ why: expect.stringContaining("looks like a key"), without: null });
+    expect(outsideUnsendable("Three\u200b days\u{e0041}\u00a0in Lisbon")).toEqual({ why: "That holds characters that can't be seen (U+200B, U+E0041). Exactly what you see is what's sent.", without: "Three days in Lisbon" });
+  });
+
   test("a card's signature is green only where it was checked; unsigned says so", () => {
     expect(signatureWords({ state: "verified", alg: "ES256", kid: "k", thumbprint: "t", keyAt: "https://agent.example.test/jwks.json" })).toMatchObject({ word: "Signed", tone: "ok" });
     expect(signatureWords({ state: "unsigned" })).toMatchObject({ word: "Unsigned", tone: "warn" });

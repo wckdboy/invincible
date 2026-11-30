@@ -1,7 +1,6 @@
 import { A2A_LIMITS, type OutsideAgentView, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
-import { findSecrets } from "@invincible/core/secret-scan";
 import { type Ctx, errorMessage } from "../context.ts";
-import { outsideAskWords, outsideCalled, outsideLine, signatureWords } from "../lib/outside.ts";
+import { outsideAskWords, outsideCalled, outsideLine, outsideUnsendable, signatureWords } from "../lib/outside.ts";
 import { relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, field, list, listRow, section, switchControl } from "../ui/controls.ts";
 import { confirmAction, openSheet } from "../ui/dialog.ts";
@@ -179,16 +178,29 @@ async function removeAgent(ctx: Ctx, agent: OutsideAgentView, sheet: { close(): 
 }
 
 /** Give it a task yourself: exactly these words are sent (after your yes, unless you allowed it). */
+/** Words for an outside agent, checked as you write them: what keeps them from going said under them, and what can't be seen
+ * in them taken out as you say. */
+function checked(words: HTMLTextAreaElement, send: HTMLButtonElement, note: HTMLElement): () => void {
+  const check = (): void => {
+    const unsendable = outsideUnsendable(words.value);
+    const without = unsendable?.without ?? null;
+    send.disabled = unsendable !== null || !words.value.trim();
+    const takeOut = () => {
+      words.value = without!;
+      words.focus();
+      check();
+    };
+    replace(note, unsendable ? callout("warn", unsendable.why, without === null ? {} : { actions: button("Take them out", { size: "sm", onClick: takeOut }) }) : null);
+  };
+  words.addEventListener("input", check);
+  return check;
+}
+
 function giveOutside(ctx: Ctx, agent: OutsideAgentView): void {
   const goal = h("textarea", { class: "input", rows: 6, required: true, maxlength: A2A_LIMITS.goal, placeholder: `What to ask of ${agent.name}` });
   const error = h("div", { role: "status" });
   const submit = button(agent.allowed ? "Send it" : "Give it", { variant: "primary", type: "submit" });
-  const check = (): void => {
-    const secret = findSecrets(goal.value).length > 0;
-    submit.disabled = secret || !goal.value.trim();
-    replace(error, secret ? callout("warn", "That looks like a key. Keys belong in the vault, never in what an outside agent is sent.") : null);
-  };
-  goal.addEventListener("input", check);
+  const check = checked(goal, submit, error);
   const form = h("form", { class: "stack" }, field("The task", goal, { hint: `Exactly these words go to ${agent.host}, and nothing else of yours.` }), error);
   const finish = () =>
     void busy(submit, async () => {
@@ -315,12 +327,7 @@ export function outsideAskBody(ctx: Ctx, task: OutsideTaskView): HTMLElement | n
       const answer = h("textarea", { class: "input", rows: 3, maxlength: A2A_LIMITS.answer, placeholder: "Your answer, sent to it as it is" });
       const send = button("Send your answer", { variant: "primary", icon: "arrow-up" });
       const problem = h("div", { role: "status" });
-      const check = () => {
-        const secret = findSecrets(answer.value).length > 0;
-        send.disabled = secret || !answer.value.trim();
-        replace(problem, secret ? callout("warn", "That looks like a key: a key goes in the vault, never to an outside agent's question.") : null);
-      };
-      answer.addEventListener("input", check);
+      const check = checked(answer, send, problem);
       send.addEventListener("click", () => void post(ctx, "/api/a2a/answer", { task: task.id, text: answer.value.trim() }, send, "Your answer wasn't sent"));
       check();
       parts.push(field("Your answer", answer), problem, h("div", { class: "outside-actions" }, send));

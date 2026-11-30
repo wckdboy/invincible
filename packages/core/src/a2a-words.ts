@@ -4,6 +4,9 @@
  * protocol's wire and its checks are a2a.ts's, which re-exports all of this.
  */
 
+import { codePointLabel, plainText } from "./plain.ts";
+import { findSecrets } from "./secret-scan.ts";
+
 export const A2A_LIMITS = {
   /** An Agent Card, as read. */
   cardBytes: 64 * 1024,
@@ -174,6 +177,17 @@ export interface OutsideTaskView {
  * the quotes it is in.
  */
 export const outsideCalled = (name: string): string => `Outside agent “${name.replace(/[“”„‟«»"]/g, "'")}”`;
+
+/** Whether words hold a secret, or would with what they hide (plain.ts) taken out: a key with something between its
+ * characters that nobody sees is the key, to whoever takes it out. */
+export const holdsSecret = (words: string): boolean => findSecrets(words).length > 0 || findSecrets(plainText(words)).length > 0;
+
+/** Characters that can't be seen, by name, so many of them: "U+200B, U+E0041 and 3 more". */
+export function unseenNamed(unseen: readonly string[]): string {
+  const named = unseen.slice(0, 5).map((char) => codePointLabel(char).slice(1, -1));
+  const more = unseen.length - named.length;
+  return `${named.join(", ")}${more ? ` and ${more} more` : ""}`;
+}
 
 /** The words a task's state is said in, beside its agent's name ("Working", "Asks you to send it", "Needs your answer"). */
 export function outsideStateWords(state: OutsideTaskState): string {

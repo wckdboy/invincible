@@ -33,7 +33,9 @@ conversation with it (`outside_give`, its own tool, never another agent's or a l
   Unanswered for a day, it is never sent. **Allowed means without asking, whoever drives**: your agent's turns that
   start on their own (it writes first, a look it set) carry `outside_give` too, so an allowed agent is sent what those
   turns write to it as well, within the same bounds below, each with its receipt and its ledger line.
-- Exactly the task's words are sent, as one text part, and nothing else of yours. Words that look like a key are refused.
+- Exactly the task's words are sent, as one text part, and nothing else of yours. Words that look like a key are refused,
+  and words that hold characters that can't be seen (but an emoji's own): what is shown is what is sent, its line breaks
+  newlines and its spaces plain ones. The same of your answers. (A joiner between letters is one of those characters.)
 - It is sent over the binding its card offers: SendStreamingMessage where it streams, else SendMessage
   (`returnImmediately`). It is followed by GetTask, two seconds apart and slowing to a minute, and where it streams by
   SubscribeToTask while it works (never by that alone: to a task that ended, A2A refuses one); a week at most.
