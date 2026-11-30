@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
-import { type ActionView, newNodeIdentity } from "@invincible/core";
+import { type ActionView, newNodeIdentity, OWNER_SCOPES } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import { accessToken, writeKeep } from "@invincible/models";
 import { type Caller, ConnectorCallError, ConnectorService } from "../src/connectors.ts";
@@ -39,10 +39,11 @@ function world(origin: string, o: { auth?: object; ask?: (connector: unknown, pa
   const tool = (cls: string) => ({ description: "d", remote: "t", class: cls, schema: "x".repeat(43) });
   store.emit(identity, "connector.set", { id: "srv", manifest: { id: "srv", label: "Server", origin, mcp: { path: "/mcp" }, ...(o.auth ? { auth: o.auth } : {}), tools: { post: tool("outward"), look: tool("read") } } });
   let late = 0;
-  const service = new ConnectorService({ store, vault, identity, local: new Database(":memory:"), ledger: () => {}, log: () => {}, now: () => Date.now() + late, ...(o.ask ? { ask: o.ask as never } : {}) });
+  const local = new Database(":memory:");
+  const service = new ConnectorService({ store, vault, identity, local, ledger: () => {}, log: () => {}, now: () => Date.now() + late, ...(o.ask ? { ask: o.ask as never } : {}) });
   const notices = () => store.lwwPrefix<{ key: string; body: string }>("notice:").flatMap((e) => (e.value ? [e.value] : []));
   const events = (kind: string) => store.eventsSince({}, 100_000).events.filter((e) => e.kind === kind).length;
-  return { identity, store, vault, service, notices, events, pass: (ms: number) => void (late += ms) };
+  return { identity, store, vault, local, service, notices, events, pass: (ms: number) => void (late += ms) };
 }
 const refused = async (work: Promise<unknown>): Promise<string> => {
   const error = await work.then((v) => new Error(`answered ${JSON.stringify(v)}`), (e: unknown) => e);
@@ -167,6 +168,70 @@ describe("3. a sign-in's code goes only to the server whose sign-in it is", () =
     expect((await own.service.callback(new URLSearchParams({ state: mine.searchParams.get("state")!, code: "c", iss: EVILAS }))).ok).toBe(false);
     const again = await start(own.service);
     expect((await own.service.callback(new URLSearchParams({ state: again.searchParams.get("state")!, code: "c", iss: EVILAS }), "/oauth/callback/app")).ok).toBe(true);
+  });
+});
+
+describe("letting agents read what a server offers is that server's alone", () => {
+  const offering = (name: string) => modern((body) => (body.method === "resources/read" ? J(body.id, { contents: [{ uri: "x:y", text: `from ${name}` }], ttlMs: 0, cacheScope: "private" }) : J(body.id, { tools: [], resources: [{ uri: "x:y", name: "n" }], ttlMs: 0, cacheScope: "private" })));
+  const set = (w: ReturnType<typeof world>, origin: string, extra: object = {}) => w.store.emit(w.identity, "connector.set", { id: "srv", manifest: { id: "srv", label: "Server", origin, mcp: { path: "/mcp" }, tools: {}, ...extra } });
+  const reads = (w: ReturnType<typeof world>) => w.service.readResource({ connector: "srv", uri: "x:y" }, agent).then((r) => r.file.type === "text/plain" && r.file.text, (e: Error) => e.message);
+  const REFUSED = expect.stringContaining("is yours to read");
+
+  test("another server under the same id isn't let, nor the same one at another address; the first again isn't either, nor one removed and added again", async () => {
+    const [a, b] = [offering("A"), offering("B")];
+    const w = world(a);
+    w.service.setAgentsRead("srv", true);
+    expect([w.service.agentsRead("srv"), await reads(w)]).toEqual([true, "from A"]);
+    // Its tools listed anew, its label changed: the same server still.
+    set(w, a, { label: "Renamed" });
+    expect([w.service.agentsRead("srv"), await reads(w)]).toEqual([true, "from A"]);
+    set(w, b);
+    expect([w.service.agentsRead("srv"), await reads(w)]).toEqual([false, REFUSED]);
+    set(w, a);
+    expect([w.service.agentsRead("srv"), await reads(w)]).toEqual([false, REFUSED]);
+    w.service.setAgentsRead("srv", true);
+    set(w, a, { mcp: { path: "/other" } });
+    set(w, a);
+    expect(w.service.agentsRead("srv")).toBe(false);
+    w.service.setAgentsRead("srv", true);
+    w.store.emit(w.identity, "connector.removed", { id: "srv" });
+    expect(w.service.agentsRead("srv")).toBe(false);
+    set(w, a);
+    expect([w.service.agentsRead("srv"), await reads(w)]).toEqual([false, REFUSED]);
+  });
+
+  test("however the change came: from another device, all at once, or while this node was off", async () => {
+    const [a, b] = [offering("A"), offering("B")];
+    const w = world(a);
+    w.service.setAgentsRead("srv", true);
+    // Another full node removes it and adds it again; this one hears of both together.
+    const other = newNodeIdentity();
+    w.store.emit(w.identity, "device.enrolled", { device: other.id, name: "keep", kind: "node", role: "full", box: Buffer.from(other.boxPublic).toString("base64url"), scopes: OWNER_SCOPES });
+    const replica = new LedgerStore(":memory:");
+    replica.expectFleet(w.store.fleet!);
+    replica.ingest(w.store.eventsSince({}, 100_000).events);
+    const manifest = replica.lww<Record<string, unknown>>("connector:srv")!.value!;
+    replica.emit(other, "connector.removed", { id: "srv" });
+    replica.emit(other, "connector.set", { id: "srv", manifest });
+    w.store.ingest(replica.eventsSince({}, 100_000).events);
+    expect(w.store.lww("connector:srv")?.device).toBe(other.id);
+    expect(w.service.agentsRead("srv")).toBe(false);
+    w.service.setAgentsRead("srv", true);
+    replica.ingest(w.store.eventsSince({}, 100_000).events);
+    replica.emit(other, "connector.set", { id: "srv", manifest: { ...manifest, origin: b } });
+    replica.emit(other, "connector.set", { id: "srv", manifest: { ...manifest, label: "Back" } });
+    w.store.ingest(replica.eventsSince({}, 100_000).events);
+    expect([w.service.agentsRead("srv"), w.store.lww<{ origin: string }>("connector:srv")?.value?.origin]).toEqual([false, a]);
+    // (Off while it was pointed elsewhere and back is what its own log says; off while it was pointed elsewhere, at its start.)
+    w.service.setAgentsRead("srv", true);
+    const restarted = new LedgerStore(":memory:");
+    restarted.expectFleet(w.store.fleet!);
+    restarted.ingest(w.store.eventsSince({}, 100_000).events);
+    restarted.emit(w.identity, "connector.set", { id: "srv", manifest: { ...manifest, origin: b } });
+    const again = new ConnectorService({ store: restarted, vault: w.vault, identity: w.identity, local: w.local, ledger: () => {}, log: () => {} } as never);
+    expect(again.agentsRead("srv")).toBe(false);
+    restarted.emit(w.identity, "connector.set", { id: "srv", manifest });
+    expect(again.agentsRead("srv")).toBe(false);
   });
 });
 

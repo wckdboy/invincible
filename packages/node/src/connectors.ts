@@ -159,6 +159,9 @@ export interface LostOutcome {
   said?: string;
 }
 
+/** Where a connector's MCP server is (null: it isn't one, or isn't installed). */
+const serverOf = (manifest: ConnectorManifest | null): string | null => (manifest?.mcp ? `${new URL(manifest.origin).origin}${manifest.mcp.path}` : null);
+
 export class ConnectorCallError extends Error {
   constructor(
     readonly status: number,
@@ -288,7 +291,18 @@ export class ConnectorService {
     o.local.exec("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, state TEXT NOT NULL, at INTEGER NOT NULL)");
     // What a package's tool was (its pin and its package's) as an action of it was filed here: it is sent as that, or not at all.
     o.local.exec("CREATE TABLE IF NOT EXISTS action_packages (id TEXT PRIMARY KEY, digest TEXT NOT NULL)");
-    o.local.exec("CREATE TABLE IF NOT EXISTS mcp_agents_read (connector TEXT PRIMARY KEY)");
+    // (Whose it is: the server at an address, installed as a connector. Another under its id, or it removed, isn't let.)
+    o.local.exec("CREATE TABLE IF NOT EXISTS mcp_agents_read (connector TEXT NOT NULL, server TEXT NOT NULL, PRIMARY KEY (connector, server))");
+    this.forgetReads();
+    o.store.onApplied((events, rebuilt) => {
+      // (Each change by itself: one that comes with the one that undoes it is a change all the same.)
+      for (const { kind, body } of events) {
+        if (kind !== "connector.set" && kind !== "connector.removed") continue;
+        const set = kind === "connector.set" ? ConnectorManifest.safeParse((body as { manifest?: unknown }).manifest) : null;
+        o.local.query("DELETE FROM mcp_agents_read WHERE connector = ? AND server <> ?").run((body as { id: string }).id, (set?.success && serverOf(set.data)) || "");
+      }
+      if (rebuilt) this.forgetReads();
+    });
   }
 
   /** Whose each key is, as GitHub said it, by connector and key version: kept FACTS_MS, said or not. */
@@ -1018,14 +1032,21 @@ export class ConnectorService {
    * resource's address and a prompt's arguments go to the server, unasked).
    */
   agentsRead(id: string): boolean {
-    return this.o.local.query("SELECT 1 FROM mcp_agents_read WHERE connector = ?").get(id) !== null;
+    const server = serverOf(installedConnector(this.o.store, id));
+    return server !== null && this.o.local.query("SELECT 1 FROM mcp_agents_read WHERE connector = ? AND server = ?").get(id, server) !== null;
+  }
+
+  /** What was said of a server that isn't installed under that connector any more is forgotten: set again, it is asked again. */
+  private forgetReads(): void {
+    for (const { connector, server } of this.o.local.query<{ connector: string; server: string }, []>("SELECT connector, server FROM mcp_agents_read").all())
+      if (serverOf(installedConnector(this.o.store, connector)) !== server) this.o.local.query("DELETE FROM mcp_agents_read WHERE connector = ? AND server = ?").run(connector, server);
   }
 
   setAgentsRead(id: string, on: boolean): void {
     const manifest = this.manifest(id);
     if (!manifest.mcp) throw new ConnectorCallError(400, `${manifest.label} isn't an MCP server: it has tools alone`);
     if (manifest.package) throw new ConnectorCallError(400, `${manifest.label} runs from a package: it has the tools you reviewed alone`);
-    if (on) this.o.local.query("INSERT OR IGNORE INTO mcp_agents_read (connector) VALUES (?)").run(id);
+    if (on) this.o.local.query("INSERT OR IGNORE INTO mcp_agents_read (connector, server) VALUES (?, ?)").run(id, serverOf(manifest)!);
     else this.o.local.query("DELETE FROM mcp_agents_read WHERE connector = ?").run(id);
     this.o.ledger({ class: "modify", resource: `connector.${id}`, target: id, verdict: "allow", reason: `${on ? "agents may" : "agents may not"} read what it offers besides its tools`, detail: "by you" });
   }
