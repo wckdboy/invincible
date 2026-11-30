@@ -220,15 +220,15 @@ export async function refreshMcp(ctx: Ctx, c: ConnectorView, deps: McpDeps): Pro
 }
 
 /** Add an MCP server: its address, a name, how its key is sent; then its key if it needs one, then its tools. */
-export function openAddMcp(ctx: Ctx, installed: ConnectorView[], deps: McpDeps, prefill: { url?: string; id?: string; label?: string } = {}): void {
+export function openAddMcp(ctx: Ctx, installed: ConnectorView[], deps: McpDeps, prefill: { url?: string; id?: string; label?: string; auth?: "none" | "bearer" | "header" | "oauth"; header?: string } = {}): void {
   // (Filled in from a hosted server found in the MCP Registry: views/packages.ts.)
   const address = h("input", { class: "input mono", type: "url", inputmode: "url", autocomplete: "off", autocorrect: "off", spellcheck: "false", autocapitalize: "off", placeholder: "https://mcp.example.com/mcp", value: prefill.url ?? "" });
   const id = h("input", { class: "input mono", type: "text", autocomplete: "off", autocorrect: "off", spellcheck: "false", autocapitalize: "off", maxlength: 40, placeholder: "e.g. tracker", value: prefill.id ?? "" });
   const label = h("input", { class: "input", type: "text", autocomplete: "off", maxlength: 64, placeholder: "e.g. Tracker", value: prefill.label ?? "" });
-  const header = h("input", { class: "input mono", type: "text", autocomplete: "off", autocorrect: "off", spellcheck: "false", autocapitalize: "off", maxlength: 64, placeholder: "x-api-key" });
+  const header = h("input", { class: "input mono", type: "text", autocomplete: "off", autocorrect: "off", spellcheck: "false", autocapitalize: "off", maxlength: 64, placeholder: "x-api-key", value: prefill.header ?? "" });
   const only = h("input", { class: "input mono", type: "text", autocomplete: "off", autocorrect: "off", spellcheck: "false", autocapitalize: "off", placeholder: "search, createIssue" });
   let idEdited = !!prefill.id;
-  let auth: "none" | "bearer" | "header" | "oauth" = "none";
+  let auth: "none" | "bearer" | "header" | "oauth" = prefill.auth ?? "none";
 
   const headerField = field("Header name", header, { hint: "The header the server reads its key from." });
   const onlyField = field("Only these tools", only, { hint: "The server's own tool names, separated by commas. Up to 64." });

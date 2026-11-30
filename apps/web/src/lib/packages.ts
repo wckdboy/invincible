@@ -69,3 +69,14 @@ export function changeWords(changes: NonNullable<PackageReviewView["changes"]>):
     ...changes.removed.map((t) => `${t} is gone`),
   ].filter((w): w is string => w !== null);
 }
+
+/**
+ * How a hosted server found in the registry takes its key, as the registry says of its headers: a secret Authorization
+ * header is a bearer key, another secret header a key in it; none said, none asked (its address answering 401 says
+ * otherwise, and Add an MCP server says what to choose then).
+ */
+export function remoteAuth(remote: RegistryServerView["remotes"][number]): { auth: "none" | "bearer" | "header"; header?: string } {
+  const secret = remote.headers.find((h) => h.secret);
+  if (!secret) return { auth: "none" };
+  return /^authorization$/i.test(secret.name) ? { auth: "bearer" } : { auth: "header", header: secret.name };
+}

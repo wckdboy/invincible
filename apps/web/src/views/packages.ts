@@ -3,7 +3,7 @@ import { findSecrets } from "@invincible/core/secret-scan";
 import { type Ctx, errorMessage } from "../context.ts";
 import { CONNECTOR_ID, stopsAsking, type ToolClass } from "../lib/connectors.ts";
 import { list } from "../lib/orders.ts";
-import { capsWords, changeWords, idFor, packageRef, publisherWords, reachWords, REGISTRY_NAMES, SANDBOX_STATE, shortDigest, waysOf } from "../lib/packages.ts";
+import { capsWords, changeWords, idFor, packageRef, publisherWords, reachWords, REGISTRY_NAMES, remoteAuth, SANDBOX_STATE, shortDigest, waysOf } from "../lib/packages.ts";
 import { plural } from "../lib/text.ts";
 import { relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, dot, field, formActions, kv, listRow, rows, secretInput, spinner } from "../ui/controls.ts";
@@ -157,7 +157,7 @@ export function openAddConnector(ctx: Ctx, connectors: ConnectorView[], deps: Mc
                 const pkg = server.packages.find((p) => p.pinned && !p.needs.length);
                 return serverRow(server, {
                   review: pkg ? () => review({ id: freeId(idFor(server.name)), server: { name: server.name, registry: pkg.registry } }, server.title) : null,
-                  connect: server.remotes[0] ? () => (sheet.close(), openAddMcp(ctx, connectors, deps, { url: server.remotes[0]!.url, id: freeId(idFor(server.name)), label: server.title.slice(0, 64) })) : null,
+                  connect: server.remotes[0] ? () => (sheet.close(), openAddMcp(ctx, connectors, deps, { url: server.remotes[0]!.url, id: freeId(idFor(server.name)), label: server.title.slice(0, 64), ...remoteAuth(server.remotes[0]!) })) : null,
                 });
               }),
             ),

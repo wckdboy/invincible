@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { changeWords, idFor, packageRef, publisherWords, reachWords, shortDigest } from "./packages.ts";
+import { changeWords, idFor, packageRef, publisherWords, reachWords, remoteAuth, shortDigest } from "./packages.ts";
 
 /* A package's MCP server in words (lib/packages.ts): what Add a connector, a review and a package's card say. */
 
@@ -30,4 +30,11 @@ test("what an update changes, each in a few words", () => {
     "Takes TOKEN too",
     "old_tool is gone",
   ]);
+});
+
+test("a hosted server's key, as the registry says of its headers", () => {
+  const remote = (headers: { name: string; secret: boolean; required: boolean }[]) => ({ url: "https://mcp.example.test/mcp", transport: "streamable-http" as const, headers });
+  expect(remoteAuth(remote([]))).toEqual({ auth: "none" });
+  expect(remoteAuth(remote([{ name: "Authorization", secret: true, required: true }]))).toEqual({ auth: "bearer" });
+  expect(remoteAuth(remote([{ name: "X-API-Key", secret: true, required: true }]))).toEqual({ auth: "header", header: "X-API-Key" });
 });
