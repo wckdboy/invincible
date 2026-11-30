@@ -111,6 +111,7 @@ import {
   type Scope,
   type SandboxView,
   type TerminalEvent,
+  type TerminalView,
   type Agent,
   type ExecResult,
   type TeamEngramStatus,
@@ -6038,6 +6039,11 @@ export function createApp(ctx: AppContext) {
     execSandbox: {
       keep: (result: ExecResult) => ({ ...result, stdout: "", stderr: "", withheld: utf8(result.stdout).length + utf8(result.stderr).length }),
       again: (result) => result,
+    },
+    openTerminal: {
+      keep: ({ terminal }: { terminal: TerminalView }) => terminal,
+      // (As it stands; closed since, or ended a while ago, its shell has ended, how nobody here knows any more.)
+      again: (terminal: TerminalView) => ({ terminal: ctx.terminals?.list().find((t) => t.id === terminal.id) ?? { ...terminal, exitCode: -1, watchers: 0 } }),
     },
     callConnector: {
       // (Its target is a path, which may name whom it was to: its connector and its tool are what is kept of it.)

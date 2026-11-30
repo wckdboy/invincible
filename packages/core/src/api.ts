@@ -1068,7 +1068,7 @@ export const routes = {
    * One stays open while it is watched and for a while after, so a phone that leaves to finish a sign-in comes back to it.
    */
   terminals: { method: "GET", path: "/api/terminals", scope: "sandbox", input: null },
-  openTerminal: { method: "POST", path: "/api/terminals", scope: "sandbox", input: z.strictObject({ sandbox: SandboxId, size: TerminalSize }) },
+  openTerminal: { method: "POST", path: "/api/terminals", scope: "sandbox", input: z.strictObject({ sandbox: SandboxId, size: TerminalSize, key: OnceKey }) },
   /** What it shows, as `TerminalEvent`s: what it showed lately first, then as it comes; its exit ends them. */
   watchTerminal: { method: "POST", path: "/api/terminals/watch", scope: "sandbox", raw: true, input: z.strictObject({ terminal: TerminalId }) },
   /** Keys typed or pasted, and the size it has now. In order: send the next when this one is answered. */

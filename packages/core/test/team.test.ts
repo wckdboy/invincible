@@ -216,5 +216,5 @@ describe("where its own merging stands", () => {
 test("a change's key is the routes' alone, never an agent's: the inputs its own tools are made from have none", () => {
   for (const input of [TeamGiveInput, TeamTaskInput, TeamPostInput, TeamSteerInput, TeamOutcomeInput, NoteIdeaInput]) expect(Object.keys(input.shape)).not.toContain("key");
   const keyed = Object.entries(routes).filter(([, route]) => isKeyed(route.input)).map(([name]) => name).sort();
-  expect(keyed).toEqual(["callConnector", "chat", "createSandbox", "createTeamTask", "execSandbox", "giveTeamTask", "noteIdea", "postTeamMessage", "queueMessage", "remember", "runLoop", "saveArtifact", "setTeamOutcome", "steerTeamTask", "steerTurn"]);
+  expect(keyed).toEqual(["callConnector", "chat", "createSandbox", "createTeamTask", "execSandbox", "giveTeamTask", "noteIdea", "openTerminal", "postTeamMessage", "queueMessage", "remember", "runLoop", "saveArtifact", "setTeamOutcome", "steerTeamTask", "steerTurn"]);
 });

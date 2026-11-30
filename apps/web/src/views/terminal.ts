@@ -2,6 +2,7 @@ import type { TerminalEvent, TerminalView } from "@invincible/core";
 import { type InputQueue, inputQueue } from "@invincible/core/terminal-input";
 import { ApiError, isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
+import { onceAt } from "../lib/once.ts";
 import type { Emulator } from "../term.ts";
 import { openSheet } from "../ui/dialog.ts";
 import { h, type Scope } from "../ui/dom.ts";
@@ -88,7 +89,13 @@ export function runTerminal(
     if (ending) return endedEarly();
     try {
       const open = (await ctx.api.get<{ terminals: TerminalView[] }>("/api/terminals", scope.signal)).terminals.find((t) => t.sandbox === sandbox.id && t.exitCode === null);
-      terminal = open ?? (await ctx.api.post<{ terminal: TerminalView }>("/api/terminals", { sandbox: sandbox.id, size: shown.fit() }, scope.signal)).terminal;
+      const opening = onceAt(`terminal ${sandbox.id}`);
+      // (One left as it opened is asked for again as it was asked for; its size is told it once it is watched.)
+      const openOne = async () => (await ctx.api.once<{ terminal: TerminalView }>(opening, "/api/terminals", opening.lostWhere(() => true)?.body ?? { sandbox: sandbox.id, size: shown.fit() }, scope.signal)).terminal;
+      if (open) opening.edited();
+      terminal = open ?? (await openOne());
+      // (That one has ended since: this is another.)
+      if (terminal.exitCode !== null) terminal = await openOne();
     } catch (error) {
       if (!isAbort(error)) say(errorMessage(error));
       return;

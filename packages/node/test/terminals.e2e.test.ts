@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bodyFingerprint, ceilingThreads, KERNEL, type LedgerEntry, REFERENCE_SINGLE, type RouteName, routes, type SandboxView, type TerminalEvent, type TerminalView } from "@invincible/core";
+import { bodyFingerprint, ceilingThreads, KERNEL, type LedgerEntry, newChangeKey, REFERENCE_SINGLE, type RouteName, routes, type SandboxView, type TerminalEvent, type TerminalView } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { containerName, spawnTerminal } from "@invincible/sandbox";
 import type { Capabilities } from "../src/capabilities.ts";
@@ -24,12 +24,13 @@ let arm: string;
 /** The one sandbox the terminals here are opened in (a node's slots are few). */
 let sandbox: SandboxView;
 
-async function call(name: RouteName, input: unknown, token = home.adminToken()): Promise<Response> {
+async function call(name: RouteName, input: unknown, token = home.adminToken(), signal?: AbortSignal): Promise<Response> {
   const route = routes[name];
   return fetch(`http://127.0.0.1:${port}${route.path}`, {
     method: route.method,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: route.method === "POST" ? JSON.stringify(input ?? {}) : undefined,
+    ...(signal ? { signal } : {}),
   });
 }
 async function api<T = any>(name: RouteName, input?: unknown): Promise<T> {
@@ -164,6 +165,26 @@ describe("a terminal in a sandbox, over the node's routes", () => {
     // Its shell ended by itself: it is still listed a while, with how it ended.
     expect((await api<{ terminals: TerminalView[] }>("terminals")).terminals.find((t) => t.id === terminal.id)?.exitCode).toBe(7);
     expect((await call("terminalInput", { terminal: terminal.id, data: "ls\n" })).status).toBe(409);
+  });
+
+  test("one is opened once: sent again with its key, it is the terminal that was opened, or that it has ended", async () => {
+    const open = { sandbox: sandbox.id, size: { cols: 80, rows: 24 }, key: newChangeKey() };
+    const before = started.length;
+    // Its answer is lost as its shell starts, and it is sent again at once, and once more when it is open.
+    const gone = new AbortController();
+    const lost = call("openTerminal", open, undefined, gone.signal).catch((e: Error) => e.name);
+    const again = api<{ terminal: TerminalView }>("openTerminal", open);
+    gone.abort();
+    await lost;
+    const { terminal } = await again;
+    const repeat = await api<{ terminal: TerminalView; repeated: { at: number } }>("openTerminal", open);
+    expect(repeat).toEqual({ terminal: { ...terminal }, repeated: { at: expect.any(Number) } });
+    expect(started.length - before).toBe(1);
+    expect((await api<{ terminals: TerminalView[] }>("terminals")).terminals.filter((t) => t.exitCode === null).map((t) => t.id)).toEqual([terminal.id]);
+    // Closed since, it is told of as ended, and no other is opened in its place.
+    await api("closeTerminal", { terminal: terminal.id });
+    expect((await api<{ terminal: TerminalView }>("openTerminal", open)).terminal).toMatchObject({ id: terminal.id, exitCode: -1, watchers: 0 });
+    expect(started.length - before).toBe(1);
   });
 
   test("a terminal is yours alone: an agent that may use sandboxes opens none and sees none", async () => {

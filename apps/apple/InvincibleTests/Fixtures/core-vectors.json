@@ -48254,6 +48254,17 @@
         }
       },
       {
+        "path": "/api/terminals",
+        "body": {
+          "sandbox": "0123456789",
+          "size": {
+            "cols": 80,
+            "rows": 24
+          },
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
         "path": "/api/loops/run",
         "body": {
           "name": "nightly",
