@@ -86,6 +86,8 @@ struct PushTests {
 
     @Test func aLostSubscriptionIsSaidAsTheWebAppSaysIt() {
         // 18 November 2026, noon UTC.
+        // (It is the app that is closed: Invincible, whatever your agent is called, as on the web and Android.)
+        #expect(Push.unreachedTitle(kind: "iPhone") == "It can't reach this iPhone when Invincible is closed.")
         #expect(Push.lostLine(at: 1_795_003_200_000, service: "Apple") == "They were on until 18 Nov: Apple's push service stopped taking them.")
         #expect(Push.lostLine(at: 1_795_003_200_000, service: "a push service you allowed") == "They were on until 18 Nov: the push service you allowed stopped taking them.")
     }

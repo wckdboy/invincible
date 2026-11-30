@@ -115,7 +115,7 @@ struct ReachCard: View {
     var body: some View {
         if (center.reach == .turnOn || center.reach == .settings) && !away {
             VStack(alignment: .leading, spacing: Space.s2) {
-                Label("\(Primary.name) can't reach this \(ThisDevice.kind) when the app is closed.", systemImage: "bell.slash").font(.headline)
+                Label(Push.unreachedTitle(kind: ThisDevice.kind), systemImage: "bell.slash").font(.headline)
                 if let lost = center.lost { Text(Push.lostLine(at: lost.at, service: lost.service)).font(.callout).foregroundStyle(.secondary) }
                 if center.reach == .settings {
                     Text("Notifications are off for Invincible in this \(ThisDevice.kind)'s Settings.").font(.callout).foregroundStyle(.secondary)

@@ -136,6 +136,10 @@ enum Push {
         delivered.compactMap { note in tag(note.userInfo).flatMap { tags.contains($0) ? note.id : nil } }
     }
 
+    /// What the card says while no notification can reach this device (the web app's reachCard): it is the app that is
+    /// closed, Invincible whatever your agent is called.
+    static func unreachedTitle(kind: String) -> String { "It can't reach this \(kind) when Invincible is closed." }
+
     /// "They were on until 18 Nov: Apple's push service stopped taking them." (the web app's lostLine).
     static func lostLine(at: Double, service: String) -> String {
         let day = Date(timeIntervalSince1970: at / 1000).formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "en_GB")))
