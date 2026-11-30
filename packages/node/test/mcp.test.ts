@@ -280,6 +280,15 @@ describe("invincible mcp (official MCP client over stdio)", () => {
       expect(covered).toMatch(/Sent under the user's standing order "Status posts"/);
       expect(covered).toContain("POST /posts → 200");
       expect(seen).toHaveLength(2);
+
+      // One like it whose answer was lost: its agent is told that this one waits for that, and that this one wasn't sent.
+      const lostOne = await call("callConnector", { connector: "forge", tool: "post", args: { text: "lost" }, ask: {} }, home.adminToken());
+      const { action } = (await lostOne.json()) as { action: string };
+      daemon.store.emit(daemon.identity, "action.decided", { id: action, verdict: "approved" }, { trust: "owner" });
+      daemon.store.emit(daemon.identity, "action.done", { id: action, ok: false, receipt: "outcome unknown: no answer came in time. It may have gone through" });
+      const repeat = text(await client.callTool({ name: "connector_call", arguments: { connector: "forge", tool: "post", args: { text: "lost" } } }));
+      expect(repeat).toMatch(new RegExp(`^Filed for the user's approval as action a_[^ ]+ \\(POST /posts\\)\\. It waits for them because of one before it\\. The same call was sent at .* UTC and nobody knows what came of it \\(${action}\\): look before you approve it\\. This one hasn't been sent\\.`));
+      expect(seen).toHaveLength(2);
     } finally {
       service.stop(true);
     }

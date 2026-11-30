@@ -753,9 +753,9 @@ export class ConnectorService {
     return any ? { said: `A call of the same tool was sent ${sentAt(any.at)} and nobody knows what came of it (${any.id}): look before you approve this one.`, same: false } : null;
   }
 
-  /** Whether an approved action is being sent, as far as this node knows: now, or as it stopped in the middle of it. */
+  /** Whether an approved action is being sent, as its outbox says: now, or as this node stopped in the middle of it. */
   private beingSent(action: ActionView): boolean {
-    return this.inFlight.has(action.id) || (action.state === "approved" && !!this.o.local.query("SELECT 1 FROM outbox WHERE id = ? AND state = 'sending'").get(action.id));
+    return action.state === "approved" && !!this.o.local.query("SELECT 1 FROM outbox WHERE id = ? AND state = 'sending'").get(action.id);
   }
 
   /** An action's call as it is built now, as `said` says it; null where its tool no longer makes it. */

@@ -307,7 +307,7 @@ test("a tap on Ship it while your agent's own ship of the task is being filed (i
     // Your tap while its own approval reads where main stands: refused, as one under way is; nothing is filed or sent.
     const tap = await request("shipTeamTask", { task: work });
     expect(tap.status).toBe(409);
-    expect(((await tap.json()) as { error: string }).error).toContain("a ship of it is being sent already");
+    expect(((await tap.json()) as { error: string }).error).toBe("a ship of it is being sent already");
   } finally {
     hold = null;
     release();
@@ -322,6 +322,8 @@ test("its own ship or merge whose answer is lost is told as one that may have go
   const first = ended("Round SI units", await keep("round", MAIN, { "src/round.ts": "export const r = 1;\n" }), true);
   const other = ended("Trim SI units", await keep("trim", MAIN, { "src/trim.ts": "export const t = 1;\n" }), true);
   const before = await shipped(ended("Scale SI units", await keep("scale", MAIN, { "src/scale.ts": "export const s = 1;\n" }), true));
+  const cubed = ended("Cube SI units", await keep("cube", MAIN, { "src/cube.ts": "export const c = 1;\n" }), true);
+  await shipped(cubed);
   const proven = (await api<TeamSnapshot>("team")).tasks.find((t) => t.title === "Scale SI units")!.id;
   lose = { method: "PUT", ends: "/merge" };
   script = [callTool("team_merge", { task: proven }), say("I don't know.")];
@@ -329,6 +331,10 @@ test("its own ship or merge whose answer is lost is told as one that may have go
   expect(merge.map((r) => [r.name, r.ok, r.summary])).toEqual([["team_merge", false, expect.stringContaining("it may have been merged: outcome unknown: the connection was lost before an answer came")]]);
   expect(merged.filter((m) => m.number === before.pr)).toHaveLength(1);
   expect(await trail(proven)).toContainEqual(expect.stringContaining("It may have been merged: outcome unknown:"));
+  lose = null;
+  script = [callTool("team_merge", { task: cubed }), say("It waits.")];
+  expect((await ask("Merge the cubing work.")).map((r) => [r.name, r.ok])).toEqual([["team_merge", true]]);
+  expect(await trail(cubed)).toContainEqual(expect.stringMatching(/^Merging it waits for you: A call of the same tool was sent at .* UTC and nobody knows what came of it \(a_[^)]+\): look before you approve this one\. \(Needs you, action a_[^)]+\)$/));
   lose = { method: "POST", ends: "/git/refs" };
   script = [callTool("team_ship", { task: first }), say("I don't know.")];
   const ship = await ask("Ship the rounding work.");
@@ -339,7 +345,9 @@ test("its own ship or merge whose answer is lost is told as one that may have go
   expect((await ask("Ship the trimming work.")).map((r) => [r.name, r.ok])).toEqual([["team_ship", true]]);
   const why = expect.stringMatching(/^Shipping it waits for you: A call of the same tool was sent at .* UTC and nobody knows what came of it \(a_[^)]+\): look before you approve this one\. \(Needs you, action a_[^)]+\)$/);
   expect(await trail(other)).toContainEqual(why);
-  // Your own tap on it is your yes to it: it isn't the one that may have gone.
+  // Your own tap on it is your yes to it: it isn't the one that may have gone. (Though an order of yours, which would have
+  // answered it, is withheld from it too.)
+  daemon.connectors.sign({ connector: "github", tool: "ship", args: { owner: "amiriteorg", repo: "shipyard", artifact: "*", branch: "*", title: "*", body: "*" }, label: "Ships" }, null);
   await api("decideAction", { id: (await actions()).find((a) => a.state === "waiting" && a.tool === "ship")!.id, approve: false });
   expect(((await (await request("shipTeamTask", { task: other })).json()) as { pr: number }).pr).toBeGreaterThan(0);
   // And on the one that may have, it isn't: said as that.

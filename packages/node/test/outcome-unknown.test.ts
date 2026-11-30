@@ -426,6 +426,31 @@ describe("the same call, after one whose outcome is unknown", () => {
     await w.asked({ text: "pay" });
   });
 
+  test("under an order, a yes to another call of the tool doesn't end it either; nor one that an order gave, or that can't be built any more", async () => {
+    const w = world();
+    const { order: signed } = order(w);
+    does = lost;
+    await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop));
+    does = answer(says("201 Created", '{"id":1}'));
+    const another = await w.asked({ text: "another" });
+    w.service.decide(another, true, null);
+    await w.service.drain();
+    expect(w.action(another).state).toBe("done");
+    expect(w.action(await w.asked({ text: "third" })).why).toStartWith("A call of the same tool was sent");
+    // (The same call, sent under the order by a node that didn't know yet, is no yes of yours.)
+    const elsewhere = `a_${"E".repeat(22)}`;
+    w.store.emit(w.identity, "action.requested", { id: elsewhere, connector: "forge", tool: "post", args: { text: "hello" }, class: "outward", target: "POST /posts", by: "loop:x", expires: START + 48 * HOUR });
+    w.store.emit(w.identity, "order.applied", { order: signed.id, action: elsewhere });
+    w.store.emit(w.identity, "action.done", { id: elsewhere, ok: true, status: 201, receipt: "201" });
+    expect(w.action(elsewhere)).toMatchObject({ state: "done", order: { label: "Posts" } });
+    expect(w.action(await w.asked({ text: "fourth" })).why).toStartWith("A call of the same tool was sent");
+    // Its tool made otherwise since, neither it nor your yes to another builds a call any more: those aren't the same one.
+    const { post } = forge().tools;
+    w.store.emit(w.identity, "connector.set", { id: "forge", manifest: { ...forge(), tools: { post: { ...post, params: { words: { type: "string", required: true } } } } } as Record<string, unknown> });
+    w.service.sign({ connector: "forge", tool: "post", args: { words: "*" }, label: "Posts anew" }, null);
+    expect(w.action(await w.asked({ words: "fifth" })).why).toStartWith("A call of the same tool was sent");
+  });
+
   test("nor does a yes to one that was asked before it was lost, or that nobody answered", async () => {
     const w = world();
     const waiting = await w.asked({ text: "hello" });
