@@ -1457,6 +1457,10 @@
       .viz-steps { list-style: none; padding: 0; display: grid; gap: 6px; }
       .viz-steps li { display: flex; align-items: flex-start; gap: 10px; }
       .viz-steps li > svg, .viz-todo { flex: none; margin-top: 3px; }
+      /* (In an answer, its lists' own indent and margins aren't this one's: its marks stood 6 px above their words.) */
+      .md .viz-steps { padding: 0; }
+      .md .viz-steps li + li, .md .viz-steps li > * { margin-top: 0; }
+      .md .viz-steps li > svg, .md .viz-steps li > .viz-todo { margin-top: 3px; }
       .viz-todo { width: 16px; height: 16px; border: 1.5px solid var(--text-3); border-radius: 50%; }
       .viz-steps li[data-state="done"] { color: var(--text-2); }
       .viz-steps li[data-state="done"] > svg { color: var(--ok); }

@@ -375,3 +375,14 @@ describe("a primary button that can't be pressed", () => {
     for (const theme of [0, 1]) expect(ratio(fg[theme]!, bg[theme]!)).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+// The lead's word, 30 November 2026: a plan's marks stood 6 px above their words, and its list 20 px in from the answer's edge.
+test("a plan's steps in an answer are the app's own list: its marks on their words' line, none of a list's own margins", () => {
+  const rule = (selector: string) => all.filter((r) => r.media.length === 0 && r.selectors.includes(selector)).map((r) => r.body).join(";");
+  // (An answer's lists and what follows in an item have margins of their own, .md ol and .md li > * + *: these are theirs back.)
+  expect(rule(".md .viz-steps")).toMatch(/padding:\s*0/);
+  expect(rule(".md .viz-steps li + li")).toMatch(/margin-top:\s*0/);
+  expect(rule(".md .viz-steps li > *")).toMatch(/margin-top:\s*0/);
+  expect(rule(".md .viz-steps li > svg")).toMatch(/margin-top:\s*3px/);
+  expect(rule(".md .viz-steps li > .viz-todo")).toMatch(/margin-top:\s*3px/);
+});
