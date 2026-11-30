@@ -289,6 +289,12 @@ describe("text made to be slow to check for keys", () => {
       expect([off, error.length > 100, said(error)]).toEqual([off, true, []]);
       expect([off, said(redactShort(`${lead}${secret} and more`, [secret]))]).toEqual([off, []]);
     }
+    // Nor of one where what is redacted of it makes it so short that it isn't cut where it ends.
+    const many = `ghp_${"0123456789abcdefghij"}${"ABCDEFGHIJ012345"} `.repeat(3_000);
+    for (let off = 0; off < 41; off += 4) {
+      const { body } = await answered({ content: [{ type: "text", text: `${"a ".repeat(21).slice(0, off)}${many}` }] });
+      expect([off, body.includes("ghp_"), body.includes("[redacted GitHub token]")]).toEqual([off, false, true]);
+    }
     // Nor one that only looks like a key.
     const key = `ghp_${"0123456789abcdefghij"}${"ABCDEFGHIJ012345"}`;
     for (let off = -40; off <= 0; off += 5) {
