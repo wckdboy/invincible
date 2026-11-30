@@ -98,9 +98,12 @@ fun HomeList(app: AppModel, open: (String) -> Unit, settings: () -> Unit, curren
     val list = rememberLazyListState()
     // (The card comes once the node has answered, after the list is drawn: put above your agent's row, it would be left
     // above the list's top, as the list holds on to its first row by its key. At the top, the top stays in view, so the
-    // card shows; scrolled down, the list stays where it is.)
+    // card shows; scrolled down, the list stays where it is. Where the list was is what it was before the card: with it, a
+    // list that just fitted is at neither.)
+    val top = remember { ListTop().also { if (reach == null) it.seen(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) } }
     LaunchedEffect(reach != null) {
-        if (reach != null && list.firstVisibleItemIndex <= 1 && list.firstVisibleItemScrollOffset == 0) list.scrollToItem(0)
+        if (reach == null) androidx.compose.runtime.snapshotFlow { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }.collect { (index, offset) -> top.seen(index, offset) }
+        else if (top.held) list.scrollToItem(0)
     }
     var makingRoom by remember { mutableStateOf(false) }
     Box(modifier.fillMaxSize()) {
@@ -357,6 +360,16 @@ internal fun RoomFace(size: Dp = 44.dp) {
     Box(Modifier.size(size).clip(CircleShape).background(LocalBrand.current.raised), contentAlignment = Alignment.Center) {
         Icon(agentsIcon, null, Modifier.size(size / 2), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** Whether the list was at its top before its card came, which is put above it: then the card shows. One drawn with its card
+ * (come back to) stays where it was. */
+internal class ListTop {
+    var held = false
+        private set
+
+    /** Where the list is, without its card. */
+    fun seen(index: Int, offset: Int) { held = index == 0 && offset == 0 }
 }
 
 /** What a row of the list is on: nothing; your agent's, its card; the chosen one, whoever's, a step past that. */

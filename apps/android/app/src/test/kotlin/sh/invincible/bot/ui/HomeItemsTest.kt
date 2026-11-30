@@ -1,6 +1,8 @@
 package sh.invincible.bot.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.Json
@@ -48,5 +50,19 @@ class HomeItemsTest {
         assertEquals(listOf("person:ada", "room:r1"), keys.sorted())
         val all = HomeItem.of(AppModel.ReachCard(Reach.Step.TURN_ON, null, false), rows).map { it.key }
         assertEquals(all.size, all.toSet().size)
+    }
+
+    /** The card that comes above the list shows where the list was at its top, and leaves one you scrolled where it is. */
+    @Test fun theCardShowsWhereTheListWasAtItsTopBeforeIt() {
+        val top = ListTop()
+        assertFalse("come back to with its card: it stays where it was", top.held)
+        top.seen(0, 0)
+        assertTrue("as it opens", top.held)
+        top.seen(0, 12)
+        assertFalse("scrolled a little", top.held)
+        top.seen(3, 0)
+        assertFalse("scrolled a row or more", top.held)
+        top.seen(0, 0)
+        assertTrue("back at its top", top.held)
     }
 }
