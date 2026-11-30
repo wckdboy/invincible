@@ -55,7 +55,10 @@ describe("a terminal", () => {
     const seen: TerminalEvent[] = [];
     const leave = service.watch(opened.id, (event) => void seen.push(event));
     service.input(opened.id, { data: "echo $((6 * 7)); stty size\n" });
-    await until(() => /42\r?\n30 100/.test(text(seen)));
+    // (Looked for in their order, with nothing said of what stands before or between them, as shells differ. Before 42: dash's
+    // prompt ("$ 42"), or bash 5's escape codes. Between the two: macOS's sh, bash 3.2, now and then says "sh: child setpgid
+    // (…): Operation not permitted" as it forks stty. What is typed is echoed too, and holds no 42.)
+    await until(() => /(?<!\d)42\r?\n[\s\S]*?(?<!\d)30 100\r?\n/.test(text(seen)));
     service.input(opened.id, { size: { cols: 120, rows: 40 }, data: "stty size\n" });
     await until(() => /40 120/.test(text(seen)));
     expect(service.list()[0]).toMatchObject({ cols: 120, rows: 40, watchers: 1 });
