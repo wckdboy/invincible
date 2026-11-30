@@ -24,6 +24,7 @@ import {
   type TokenError,
 } from "@invincible/core";
 import { readBoundedText } from "./jwks.ts";
+import { AS_SENT, encoded, IDENTITY } from "./wire.ts";
 
 /*
  * The node's OAuth 2.1 authorization server (docs/CONNECTED-APPS.md; its contract is core's oauth.ts). It knows nothing
@@ -392,6 +393,7 @@ export class AuthServer {
       );
     }
     if (req.method === "GET" && path === "/oauth/authorize") return this.authorize(req, origin, source);
+    if (req.method === "POST" && encoded(req.headers)) return json({ error: "invalid_request", error_description: "send the body as it is, not compressed" }, 415);
     if (req.method === "POST" && path === "/oauth/token") return this.token(req, origin, source);
     if (req.method === "POST" && path === "/oauth/register") return this.registerClient(req, source);
     if (req.method === "POST" && path === "/oauth/revoke") return this.revoke(req, source);
@@ -432,6 +434,10 @@ export class AuthServer {
     }
     if (response.status >= 300 && response.status < 400) throw new Error("its metadata document's address redirects, which this node never follows");
     if (!response.ok) throw new Error(`its metadata document's address answered ${response.status}`);
+    if (encoded(response.headers)) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("its metadata document came compressed, which this node never unpacks");
+    }
     let meta: ClientMetadata;
     try {
       meta = ClientMetadata.parse(parseBoundedJson(await readBoundedText(response, OAUTH_LIMITS.metadataMaxBytes), METADATA_DEPTH));
@@ -463,10 +469,11 @@ export class AuthServer {
     const at = new URL(url);
     const named = at.host;
     at.hostname = isIP(address) === 6 ? `[${address}]` : address;
-    const init: RequestInit & { tls?: { serverName: string } } = {
+    const init: RequestInit & { tls?: { serverName: string }; decompress: boolean } = {
+      ...AS_SENT,
       redirect: "manual",
       signal: AbortSignal.timeout(OAUTH_LIMITS.metadataTimeoutMs),
-      headers: { accept: "application/json", host: named },
+      headers: { accept: "application/json", ...IDENTITY, host: named },
       ...(isIP(host) ? {} : { tls: { serverName: host } }),
     };
     return this.fetch(at.toString(), init);

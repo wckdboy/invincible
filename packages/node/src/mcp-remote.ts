@@ -6,6 +6,7 @@ import { APP_RESOURCE, type Apps } from "./apps.ts";
 import type { AuthServer, Grant } from "./auth-server.ts";
 import { readBoundedText } from "./jwks.ts";
 import { type PrimaryTool, schemaOf, type ToolApi } from "./tools.ts";
+import { encoded } from "./wire.ts";
 
 /*
  * Your node as a remote MCP server for the apps you allowed (docs/CONNECTED-APPS.md): Streamable HTTP at the public
@@ -204,6 +205,7 @@ async function answerMcp(req: Request, deps: RemoteMcpDeps): Promise<Response> {
   if (!verified.ok) return rpcError(401, -32001, `Unauthorized: ${verified.why}`, null, undefined, { "www-authenticate": challenge("invalid_token", verified.why) });
   const grant = verified.grant;
 
+  if (encoded(req.headers)) return rpcError(415, -32600, "send the body as it is, not compressed");
   let body: unknown;
   try {
     body = parseBoundedJson(await readBoundedText(req as unknown as Response, MAX_BODY), MAX_DEPTH);

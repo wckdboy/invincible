@@ -1,3 +1,4 @@
+import { AS_SENT, encoded, IDENTITY } from "./wire.ts";
 import { createPublicKey, createVerify, type KeyObject } from "node:crypto";
 import { SSO_JWT_SKEW_SEC } from "@invincible/core";
 
@@ -193,16 +194,21 @@ export class JwksCache {
       let response: Response;
       try {
         response = await this.doFetch(jwksUrl, {
+          ...AS_SENT,
           method: "GET",
-          headers: { accept: "application/json" },
+          headers: { accept: "application/json", ...IDENTITY },
           redirect: "error",
           signal: AbortSignal.timeout(JWKS_TIMEOUT_MS),
-        });
+        } as RequestInit);
       } catch {
         throw new JwtVerifyError("jwks_unavailable", "failed to fetch JWKS");
       }
       if (!response.ok) {
         throw new JwtVerifyError("jwks_unavailable", `JWKS endpoint returned ${response.status}`);
+      }
+      if (encoded(response.headers)) {
+        await response.body?.cancel().catch(() => {});
+        throw new JwtVerifyError("jwks_unavailable", "JWKS response came compressed, which is never unpacked");
       }
       let text: string;
       try {

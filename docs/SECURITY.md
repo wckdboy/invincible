@@ -1818,6 +1818,16 @@ internet, so it is off until you open it, and small.
   purpose: Cursor returns to `cursor://`, and the page says so loudly. Until the client and its redirect are
   known good, a failure is a page of the node's, never a redirect; after, every answer carries the client's `state`
   and `iss` (RFC 9207). Each parameter is taken once: a repeated one is refused.
+- **Bytes as they were sent** (the A2A re-review, 30 November 2026; `packages/node/src/wire.ts`). Bun's fetch decodes gzip
+  and brotli before any byte cap counts: 317 bytes of brotli grew the process 784 MB past a 16 KB cap, measured on the
+  metadata document's fetch before this. A metadata document, and a sign-in provider's keys (Easy Connect's `jwks.ts`),
+  are asked for unencoded, taken as they were sent, and refused if they say they are encoded; a request whose body is
+  encoded is a 415 at `/mcp`, `/oauth/token`, `/oauth/register` and `/oauth/revoke` (Bun.serve decodes none, measured on
+  1.4.2, so that is a lock on what is so). Tested with bodies that unpack to 200 MB, the memory a child process's own, and
+  with a megabyte of the worst text for each reader of a stranger's strings, each read in time that grows with its length
+  (`wire-bombs.test.ts`). Google's and Cloudflare's key hosts, and VS Code's metadata document, answer unencoded (checked
+  once). **Not changed:** Easy Connect's other fetches (Google's and GitHub's tokens and user) still decode; their hosts are
+  fixed.
 - **What strangers can cost.** Each source's share of a minute (above), and over all sources 120 authorizations, 40
   registrations and 40 metadata documents fetched, 8 at once. Past a source's waiting requests, or all of them, the oldest
   of that source, or of the source holding the most, makes room; one a device of yours has opened is never pushed out.
@@ -1917,8 +1927,8 @@ internet, so it is off until you open it, and small.
     token used twice, the notices, an app's sandbox isolated, a stranger's deep JSON.
   - `mcp-remote.test.ts`: 2026-07-28's headers, methods and codes, and a RangeError. `apps-said.test.ts`: the ledger
     lines, the notices told once, and $0. `apps-list.test.ts`: an A2A grant beside an MCP one, and every tool decided.
-    `app-asks.test.ts`: the primary can't approve an app's ask. `apps-cli.test.ts`, and the web app's `views/apps.test.ts`.
-  - 55 rules were taken out one at a time (30 November 2026), and each turned its test red. One more, that a route of an
+    `app-asks.test.ts`: the primary can't approve an app's ask. `wire-bombs.test.ts`: above. `apps-cli.test.ts`, and the web app's `views/apps.test.ts`.
+  - 62 rules were taken out one at a time (30 November 2026), and each turned its test red. One more, that a route of an
     app's own checks its grant is still in force, stayed green: the token's check comes first, so it is a second lock that
     nothing reaches alone.
   - The consent page was pressed in a real Chrome by a paired browser (30 November 2026, light and dark): Allow, the choices
