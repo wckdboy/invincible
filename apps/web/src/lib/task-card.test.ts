@@ -193,6 +193,11 @@ describe("a task another node handed over (the fabric)", () => {
     expect(proposalAsk(task("proposed", { proposedBy: "ada" }), "Ada", null)).toEqual({ asker: "ada", by: null, words: "Shall I start “Fix the importer”?" });
     expect(proposalAsk(task("proposed", { proposedBy: "noa" }), "Ada", null)).toEqual({ asker: "noa", by: null, words: "Shall Ada start “Fix the importer”?" });
     expect(proposalAsk(task("proposed", { proposedBy: "primary" }), "Ada", null)).toEqual({ asker: "primary", by: null, words: "Shall Ada start “Fix the importer”?" });
+    // A connected app's: whose it is with what it asks, beside nobody's face, whoever of yours passed it on.
+    const app = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" };
+    const its = (proposedBy: string) => proposalAsk(task("proposed", { proposedBy, app }), "Ada", null, (id) => (id === "ada" ? "Ada" : "Noa"));
+    expect(its(`app:${app.id}`)).toMatchObject({ asker: null, by: null, words: "Connected app “Claude” asks Ada for a task: “Fix the importer”", app: { app: "“Claude”", mark: "Connected app", echo: app.id } });
+    expect(its("noa")).toMatchObject({ asker: null, by: null, words: "Connected app “Claude” asks Ada for a task, passed on by Noa: “Fix the importer”" });
     for (const proposedBy of [undefined, "owner"]) expect(proposalAsk(task("proposed", { proposedBy }), "Ada", null)).toEqual({ asker: "ada", by: null, words: "Shall I start “Fix the importer”?" });
   });
 
