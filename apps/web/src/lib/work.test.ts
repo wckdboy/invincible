@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { projectView } from "@invincible/core";
 import type { TeamSnapshot, TeamTask, Agent } from "@invincible/core/team";
-import { atAGlance, attended, byAttention, doingNow, failedGate, failedIn, inboxBeyond, inProject, namesProjects, NEW_FOR_MS, projectBadge, projectKey, seenOnOpen, shortSpan, spentSince, taskState, workOf } from "./work.ts";
+import { atAGlance, attended, byAttention, doingNow, failedGate, failedIn, inboxBeyond, inProject, namesProjects, NEW_FOR_MS, NEW_SHOWN, newShown, projectBadge, projectKey, seenOnOpen, shortSpan, spentSince, taskState, workOf } from "./work.ts";
 
 const NOW = 1_764_000_000_000;
 const ago = (minutes: number) => NOW - minutes * 60_000;
@@ -276,5 +276,27 @@ describe("the work by attention", () => {
     expect(spentSince([task("ada", "done", 1, { record: record(1, [line("a/m", 2, 1)]) })], "ada", ago(60), prices)).toEqual({ usd: 0.5, complete: false, atMost: false });
     expect(spentSince(tasks, "eli", ago(60), prices)).toBeNull();
     expect(spentSince([task("ada", "done", 1, { record: record(1, [line("a/m", 1, 1)]) })], "ada", ago(60), prices)).toBeNull();
+  });
+});
+
+// The desk with fresh eyes, 30 November 2026: with ninety results new to you the one task at work was the ninety-third row,
+// seven screens down.
+describe("the results new to you, above what is at work", () => {
+  const ada = agent("ada", null);
+  const work = (ended: number, working: number) =>
+    attended({ snapshot: snapshot([ada], [...Array.from({ length: ended }, (_, i) => task("ada", "failed", i + 1)), ...Array.from({ length: working }, (_, i) => task("ada", "running", i))], {}), projects: [], now: NOW });
+
+  test("are the latest few while something is at work, the rest behind a line; all of them when you ask", () => {
+    const busy = work(90, 2);
+    const few = newShown(busy, false);
+    expect([few.shown.length, few.more.length]).toEqual([NEW_SHOWN, 90 - NEW_SHOWN]);
+    expect(few.shown).toEqual(busy.active.slice(0, NEW_SHOWN));
+    expect(newShown(busy, true)).toEqual({ shown: busy.active, more: [] });
+  });
+
+  test("are all there when nothing is at work under them, and one left over is shown rather than folded behind a line", () => {
+    expect(newShown(work(90, 0), false).more).toEqual([]);
+    expect(newShown(work(NEW_SHOWN + 1, 1), false).more).toEqual([]);
+    expect(newShown(work(NEW_SHOWN + 2, 1), false).more).toHaveLength(2);
   });
 });
