@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { autoIsolation, diskUse, gatewayUse, growWords, isLab, isolationPlan, machineOf, makesSandboxes } from "./sandbox.ts";
+import { autoIsolation, diskUse, gatewayUse, growWords, isLab, isolationPlan, machineOf, makesSandboxes, sandboxTitle } from "./sandbox.ts";
 import { gb } from "./text.ts";
 
 const ultra = { name: "ultra", vm: true };
@@ -116,4 +116,30 @@ test("no page says a sandbox's machine by its id", async () => {
     for (const line of (await Bun.file(`${src}${file}`).text()).split("\n")) if (/\$\{sandbox\.node\}/.test(line)) said.push(file);
   }
   expect(said).toEqual([]);
+});
+
+// The lead's word, 30 November 2026: eight cards of eight were titled invincible-sbx-40eb831685 and the like.
+describe("a sandbox's title", () => {
+  const at = new Date(2026, 10, 30, 22, 14).getTime();
+  const box = (more: object = {}) => ({ id: "40eb831685", name: "invincible-sbx-40eb831685", run: "adhoc-40eb831685", node: "n_keep", createdAt: at, ...more });
+  const known = { agents: [{ id: "docs", name: "Docs", workspace: { id: "b67a12aa7f" } }], machine: "keep", now: at + 60_000 };
+
+  test("is what it is for: an agent's VM by its agent, or what you said it was for", () => {
+    expect(sandboxTitle(box({ id: "b67a12aa7f", run: "arm.team.f9a410eeae.docs" }), known)).toBe("Docs's VM");
+    expect(sandboxTitle(box({ run: "nightly soak" }), known)).toBe("nightly soak");
+    // (An agent's whose name the page hasn't read, by its handle; an outside agent's, by its label.)
+    expect(sandboxTitle(box({ run: "arm.team.f9a410eeae.ops" }), known)).toBe("ops's VM");
+    expect(sandboxTitle(box({ run: "arm.outside-agent" }), known)).toBe("For outside-agent");
+    expect(sandboxTitle(box({ seat: "st_1", run: "arm.team.f9a410eeae.docs" }), known)).toBe("A seat's VM");
+    expect(sandboxTitle(box({ task: "task-1" }), known)).toBe("Another node's task");
+    expect(sandboxTitle(box({ task: "task-1", gate: true }), known)).toBe("A task's gates");
+  });
+
+  test("else its machine's name and when it was made, short; never its hex name", () => {
+    expect(sandboxTitle(box(), known)).toMatch(/^keep · \D*10:14|^keep · 22:14/);
+    expect(sandboxTitle(box({ run: "" }), known)).toBe(sandboxTitle(box(), known));
+    // Made another day, the day.
+    expect(sandboxTitle(box(), { ...known, now: at + 3 * 86_400_000 })).toMatch(/^keep · .*30/);
+    for (const run of ["", "adhoc-40eb831685", "arm.team.f9a410eeae.docs", "arm.x", "soak"]) expect(sandboxTitle(box({ run }), known)).not.toMatch(/40eb831685|f9a410eeae/);
+  });
 });

@@ -1,5 +1,7 @@
+import type { SandboxView } from "@invincible/core";
 import type { Caps } from "../types.ts";
 import { gb } from "./text.ts";
+import { clockTime, dayKey } from "./time.ts";
 
 /*
  * Sandboxes as people read them: how a sandbox is isolated, what Automatic picks
@@ -10,6 +12,25 @@ import { gb } from "./text.ts";
 /** The machine a sandbox is on, by its name (a sandbox says its id): this one's, or one of your fleet's as it is known. */
 export const machineOf = (id: string, known: { self: { node: string; nodeName: string }; devices: readonly { id: string; name: string }[] | undefined }): string =>
   known.devices?.find((device) => device.id === id)?.name ?? (id === known.self.node ? known.self.nodeName : "another machine of yours");
+
+/**
+ * A sandbox's title: what it is for (an agent's VM, by its agent's name; a seat's, another node's task's or its gates'; what
+ * you said it was for, or whose run it is), else its machine's name and when it was made, short. Its own name is a hex id,
+ * which a person tells no two apart by: said small, for a command line.
+ */
+export function sandboxTitle(
+  sandbox: Pick<SandboxView, "id" | "run" | "createdAt" | "seat" | "task" | "gate">,
+  known: { agents: readonly { name: string; workspace: { id: string } | null }[]; machine: string; now: number },
+): string {
+  if (sandbox.seat) return "A seat's VM";
+  if (sandbox.task) return sandbox.gate ? "A task's gates" : "Another node's task";
+  const agent = known.agents.find((one) => one.workspace?.id === sandbox.id)?.name ?? /^arm\.team\.[a-f0-9]{10}\.([a-z][a-z0-9-]{0,31})$/.exec(sandbox.run)?.[1];
+  if (agent) return `${agent}'s VM`;
+  const run = sandbox.run.trim();
+  if (run.startsWith("arm.")) return `For ${run.slice("arm.".length)}`;
+  if (run && run !== `adhoc-${sandbox.id}`) return run;
+  return `${known.machine} · ${dayKey(sandbox.createdAt) === dayKey(known.now) ? clockTime(sandbox.createdAt) : new Date(sandbox.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
+}
 
 /** The two images: the workshop (everyday work) and the Lab (mathematics, physics, engineering). */
 export const IMAGES = {

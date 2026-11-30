@@ -20,7 +20,7 @@ import {
   tarArchive,
 } from "../lib/artifacts.ts";
 import { Once } from "../lib/once.ts";
-import { machineOf } from "../lib/sandbox.ts";
+import { machineOf, sandboxTitle } from "../lib/sandbox.ts";
 import { plural } from "../lib/text.ts";
 import { absoluteTime, relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, empty, errorState, field, formActions, pageHead, skeletonRows, spinner } from "../ui/controls.ts";
@@ -342,7 +342,7 @@ export function openKeepWork(ctx: Ctx, sandbox: SandboxView, on: string | null):
     status,
     formActions(button("Cancel", { onClick: () => sheet.close() }), keep),
   );
-  const sheet = openSheet({ title: `Keep ${sandbox.name}'s work`, description: "Its results, kept after the sandbox is gone.", body, size: "small", initialFocus: () => folder });
+  const sheet = openSheet({ title: `Keep the work of “${sandboxTitle(sandbox, { agents: ctx.live.team.value?.agents ?? [], machine: machineOf(sandbox.node, { self: ctx.whoami, devices: ctx.live.fleet.value?.devices }), now: Date.now() })}”`, description: "Its results, kept after the sandbox is gone.", body, size: "small", initialFocus: () => folder });
 }
 
 export const artifactsView: View = (root, ctx, { scope, opts }) => {

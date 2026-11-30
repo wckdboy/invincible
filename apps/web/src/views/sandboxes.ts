@@ -3,7 +3,7 @@ import { ApiError, isUnavailable } from "../api.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { bytesLabel } from "../lib/artifacts.ts";
 import { Once } from "../lib/once.ts";
-import { diskUse, gatewayUse, IMAGES, isLab, ISOLATION, type IsolationChoice, isolationPlan, machineOf, makesSandboxes } from "../lib/sandbox.ts";
+import { diskUse, gatewayUse, IMAGES, isLab, ISOLATION, type IsolationChoice, isolationPlan, machineOf, makesSandboxes, sandboxTitle } from "../lib/sandbox.ts";
 import { gb, parseCommand, plural } from "../lib/text.ts";
 import { duration, minutesLabel, relativeTime } from "../lib/time.ts";
 import { asCaps, type ExecResult, type NetworkMode } from "../types.ts";
@@ -211,7 +211,7 @@ export function openCreateSandbox(ctx: Ctx): void {
             const { sandbox } = await ctx.api.once<{ sandbox: SandboxView }>(making, "/api/sandboxes", body);
             sheet.close();
             sandboxesChanged.update((n) => n + 1);
-            toast(`${sandbox.name} is ready`, { tone: "ok", description: `On ${machineNamed(ctx, sandbox.node)}, ${NETWORK[sandbox.network]?.label.toLowerCase() ?? sandbox.network}.` });
+            toast(`${sandboxNamed(ctx, sandbox)} is ready`, { tone: "ok", description: `On ${machineNamed(ctx, sandbox.node)}, ${NETWORK[sandbox.network]?.label.toLowerCase() ?? sandbox.network}.` });
           } catch (error) {
             replace(status, isUnavailable(error) ? callout("warn", "Sandboxes aren't available on that node yet.") : callout("danger", errorMessage(error)));
           }
@@ -266,6 +266,9 @@ export function openCreateSandbox(ctx: Ctx): void {
 
 /** A sandbox's machine, by its name. */
 const machineNamed = (ctx: Ctx, id: string): string => machineOf(id, { self: ctx.whoami, devices: ctx.live.fleet.value?.devices });
+
+/** What it is called to you: what it is for, else its machine and when it was made. */
+const sandboxNamed = (ctx: Ctx, sandbox: SandboxView): string => sandboxTitle(sandbox, { agents: ctx.live.team.value?.agents ?? [], machine: machineNamed(ctx, sandbox.node), now: Date.now() });
 
 const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "");
 
@@ -332,7 +335,7 @@ export function openConsole(ctx: Ctx, sandbox: SandboxView, on: string | null): 
   });
 
   openSheet({
-    title: sandbox.name,
+    title: sandboxNamed(ctx, sandbox),
     description: h("span", { class: "row wrap" }, badge(NETWORK[sandbox.network]?.label ?? sandbox.network, NETWORK[sandbox.network]?.tone ?? "neutral", NETWORK[sandbox.network]?.icon), h("span", {}, `${plural(sandbox.cpus, "CPU")} · ${gb(sandbox.memoryGb)} · ${sandbox.image}`)),
     size: "wide",
     body: h("form", { class: "console", onsubmit: (event: Event) => void exec(event) }, out, h("div", { class: "console-in" }, h("span", { "aria-hidden": "true" }, "$"), input, run)),
@@ -342,16 +345,16 @@ export function openConsole(ctx: Ctx, sandbox: SandboxView, on: string | null): 
 
 async function destroy(ctx: Ctx, sandbox: SandboxView, on: string | null): Promise<void> {
   const ok = await confirmAction({
-    title: `Destroy ${sandbox.name}?`,
+    title: `Destroy ${sandboxNamed(ctx, sandbox)}?`,
     body: sandbox.ephemeral
-      ? "It and everything inside it are deleted. It was ephemeral, so nothing else depends on it."
-      : [h("p", {}, "It's persistent: everything inside it is deleted for good."), h("p", {}, "Under the policy, your agent may ask for your approval first.")],
+      ? [h("p", {}, "It and everything inside it are deleted. It was ephemeral, so nothing else depends on it."), h("p", { class: "tech subtle" }, sandbox.name)]
+      : [h("p", {}, "It's persistent: everything inside it is deleted for good."), h("p", {}, "Under the policy, your agent may ask for your approval first."), h("p", { class: "tech subtle" }, sandbox.name)],
     confirmLabel: "Destroy sandbox",
   });
   if (!ok) return;
   try {
     await ctx.api.post("/api/sandboxes/destroy", { id: sandbox.id, ...(on ? { on } : {}) });
-    toast(`${sandbox.name} destroyed`, { tone: "ok" });
+    toast(`${sandboxNamed(ctx, sandbox)} destroyed`, { tone: "ok" });
     sandboxesChanged.update((n) => n + 1);
   } catch (error) {
     if (error instanceof ApiError && error.status === 409) {
@@ -403,12 +406,12 @@ function sandboxCard(ctx: Ctx, sandbox: SandboxView, on: string | null): HTMLEle
         h(
           "div",
           { class: "row wrap" },
-          h("span", { class: "node-name mono" }, sandbox.name),
+          h("span", { class: "node-name", title: sandbox.name, "data-sandbox": sandbox.id }, sandboxNamed(ctx, sandbox)),
           badge(sandbox.status, statusTone(sandbox.status)),
           net ? badge(net.label, net.tone, net.icon) : badge(sandbox.network),
           isolationBadge(sandbox),
         ),
-        h("div", { class: "node-sub" }, sandbox.run ? h("span", {}, sandbox.run) : h("span", {}, "no run"), h("span", {}, "·"), expires, ...(sandbox.ephemeral || sandbox.expiresAt ? [h("span", {}, "·"), h("span", {}, sandbox.ephemeral ? "ephemeral" : "persistent")] : [])),
+        h("div", { class: "node-sub" }, h("span", { class: "tech" }, sandbox.name), h("span", {}, "·"), expires, ...(sandbox.ephemeral || sandbox.expiresAt ? [h("span", {}, "·"), h("span", {}, sandbox.ephemeral ? "ephemeral" : "persistent")] : [])),
       ),
     ),
     h(
@@ -432,7 +435,7 @@ function sandboxCard(ctx: Ctx, sandbox: SandboxView, on: string | null): HTMLEle
         { class: "row" },
         // A terminal on this node; a sandbox on another has the one-command console.
         on === null
-          ? button("Terminal", { size: "sm", icon: "terminal", onClick: () => void openTerminal(ctx, sandbox) })
+          ? button("Terminal", { size: "sm", icon: "terminal", onClick: () => void openTerminal(ctx, { id: sandbox.id, name: sandboxNamed(ctx, sandbox) }) })
           : button("Console", { size: "sm", icon: "terminal", onClick: () => openConsole(ctx, sandbox, on) }),
         /run|up/i.test(sandbox.status) && ctx.can("sandbox")
           ? button("Keep work…", { size: "sm", icon: "archive", title: "Keep its /work/out (or another folder) after it's gone", onClick: () => openKeepWork(ctx, sandbox, on) })
@@ -446,6 +449,7 @@ function sandboxCard(ctx: Ctx, sandbox: SandboxView, on: string | null): HTMLEle
 
 export const sandboxesView: View = (root, ctx, { scope, opts }) => {
   const body = h("div", { class: "stack loose" }, skeletonBlock(160));
+  let listed: SandboxView[] = [];
 
   async function load(): Promise<void> {
     if (!ctx.can("sandbox")) {
@@ -525,6 +529,7 @@ export const sandboxesView: View = (root, ctx, { scope, opts }) => {
             callout("quiet", others.length ? "This node doesn't run sandboxes (it has no Docker). Your sandbox hosts are below." : "This node doesn't run sandboxes: it has no Docker, and no other node in the fleet does either. Install Docker on one of your servers and it becomes a sandbox host.", { icon: "sandbox" }),
           ),
         );
+    listed = [...(local?.sandboxes ?? []), ...remote.flatMap((r) => r.result?.sandboxes ?? [])];
     replace(body, here, ...remote.map((r) => group(r.name, r.result?.sandboxes ?? null, r.error, r.name)));
   }
 
@@ -565,6 +570,15 @@ export const sandboxesView: View = (root, ctx, { scope, opts }) => {
   );
 
   scope.add(sandboxesChanged.subscribe(() => void load()));
+  // (An agent's VM is called by its agent, whose name may come after the list.)
+  const name = () => {
+    for (const sandbox of listed) {
+      const el = body.querySelector<HTMLElement>(`[data-sandbox="${sandbox.id}"]`);
+      const named = sandboxNamed(ctx, sandbox);
+      if (el && el.textContent !== named) el.textContent = named;
+    }
+  };
+  for (const source of [ctx.live.team, ctx.live.fleet] as { subscribe(listener: () => void): () => void }[]) scope.add(source.subscribe(name));
   if (ctx.can("sandbox")) scope.interval(() => void load(), 30_000);
   void load();
   if (opts.intent === "create") openCreateSandbox(ctx);
