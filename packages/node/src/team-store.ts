@@ -205,6 +205,9 @@ export class TeamStore {
     // A database from before files among the agents: a message of yours may carry some (kept on the node: uploads.ts).
     const fields = new Set(this.db.query<{ name: string }, []>("PRAGMA table_info(team_messages)").all().map((c) => c.name));
     if (!fields.has("attachments")) this.db.exec("ALTER TABLE team_messages ADD COLUMN attachments TEXT");
+    // A conversation from before apps: no app's words began it.
+    const chainFields = new Set(this.db.query<{ name: string }, []>("PRAGMA table_info(team_chains)").all().map((c) => c.name));
+    if (!chainFields.has("app")) this.db.exec("ALTER TABLE team_chains ADD COLUMN app TEXT");
     // A trail from before lengths were kept: a command's line gains the length of all the run showed the model (TeamTrailEntry).
     const trailFields = new Set(this.db.query<{ name: string }, []>("PRAGMA table_info(team_trail)").all().map((c) => c.name));
     if (!trailFields.has("output_chars")) this.db.exec("ALTER TABLE team_trail ADD COLUMN output_chars INTEGER");
@@ -366,10 +369,10 @@ export class TeamStore {
     this.db.query("INSERT INTO team_settings(key,value) VALUES('first',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(on ? "on" : "off");
     return on;
   }
-  /** The connected app whose words a conversation began with, if a task in it is one's (TeamTask.app). */
-  appOfChain(chain: string): TeamTaskApp | null {
-    const row = this.db.query<{ app: string }, [string]>("SELECT json_extract(data, '$.app') AS app FROM team_jobs WHERE chain_id = ? AND json_extract(data, '$.app') IS NOT NULL ORDER BY seq LIMIT 1").get(chain);
-    return row ? (JSON.parse(row.app) as TeamTaskApp) : null;
+  /** The connected app whose words a conversation began with (TeamTask.app): kept with it, whatever becomes of its task. */
+  appOfChain(chain: string): Pick<TeamTaskApp, "id" | "name"> | null {
+    const row = this.db.query<{ app: string | null }, [string]>("SELECT app FROM team_chains WHERE id = ?").get(chain);
+    return row?.app ? (JSON.parse(row.app) as Pick<TeamTaskApp, "id" | "name">) : null;
   }
   /** The tasks a connected app asked for that you haven't approved: those that wait, and those that ended since `since`. */
   appsUnapproved(since: number): TeamTask[] {
@@ -654,10 +657,15 @@ export class TeamStore {
     const existing = this.rooms().find((r) => r.direct && [...r.members].sort().join() === members.join());
     return existing ?? this.saveRoom({ name: from ? `${this.requireAgent(from).name} & ${target.name}`.slice(0, 100) : target.name, members, direct: true });
   }
-  private chain(room: TeamRoom): string {
+  /** A conversation's bounds, begun now. `app`: the connected app whose words begin it, if one's do. */
+  private chain(room: TeamRoom, app?: Pick<TeamTaskApp, "id" | "name"> | null): string {
     const chain = id("chain");
-    this.db.query("INSERT INTO team_chains(id,budget) VALUES(?,?)").run(chain, room.turnBudget);
+    this.db.query("INSERT INTO team_chains(id,budget,app) VALUES(?,?,?)").run(chain, room.turnBudget, app ? JSON.stringify({ id: app.id, name: app.name }) : null);
     return chain;
+  }
+  /** Work going on in a conversation of its own, begun now: its app's, or the one's whose words began the conversation it was in. */
+  private anew(row: JobRow): string {
+    return this.chain(this.requireRoom(row.room), (JSON.parse(row.data) as { app?: TeamTaskApp }).app ?? this.appOfChain(row.chain_id));
   }
   /** Work in sight: running, waiting its turn, or proposed and waiting for you. All of it is bounded together. */
   private pending(): number { return this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM team_jobs WHERE status IN ('proposed','queued','running')").get()!.n; }
@@ -804,7 +812,7 @@ export class TeamStore {
     if (words.of === "app") return { id: words.app.id, name: words.app.name };
     const after = words.of === "agent" || words.after === null ? null : this.task(words.after);
     if (words.of !== "agent" && words.after !== null && !after) throw new TeamError(404, "No such team task to give again.");
-    const app =
+    const app: TeamTaskApp | null | undefined =
       after?.app ??
       (words.of === "agent" ? this.appOfChain(words.chainId) : null) ??
       (input.from ? this.task(input.from.task)?.app : undefined) ??
@@ -855,8 +863,8 @@ export class TeamStore {
         if (!point) throw new TeamError(400, `Task ${source.id} has no step ${input.from.step} kept to start from.`);
         from = { task: source.id, step: point.step, commit: point.commit, command: point.command };
       }
-      const chain = words.of === "agent" ? words.chainId : this.chain(room);
       const app = this.appOf(words, input, propose);
+      const chain = words.of === "agent" ? words.chainId : this.chain(room, app);
       // An agent's task is proposed to you: it is written down where it was asked for, and waits for your approval. So
       // is the work the primary offers an idle agent from your backlog (backlog.ts): a proposal isn't a give.
       const proposed = propose ? { proposedBy: agent ?? givenBy ?? TEAM_PRIMARY } : {};
@@ -1297,7 +1305,7 @@ export class TeamStore {
         if (!room || this.closed(room) || !this.agent(row.agent)?.enabled) continue;
         if (restart) data.restart = { resumed: true };
         else data.rest = { count: data.rest.count };
-        this.db.query("UPDATE team_jobs SET status='queued',error=NULL,chain_id=?,data=?,updated_at=? WHERE id=?").run(this.chain(room), JSON.stringify(untaken(data)), now, row.id);
+        this.db.query("UPDATE team_jobs SET status='queued',error=NULL,chain_id=?,data=?,updated_at=? WHERE id=?").run(this.anew(row), JSON.stringify(untaken(data)), now, row.id);
         if (row.kind === "task") this.trailLine(row.id, now, restart ? "Taken up again by itself after Invincible restarted." : "Taken up again by itself: its plan's window has reset.");
         taken++;
       }
@@ -1345,14 +1353,15 @@ export class TeamStore {
       if (!row || row.kind !== "task") throw new TeamError(404, "No such team task.");
       if (row.status !== "proposed") throw new TeamError(409, "That task isn't waiting for your approval.");
       if (!this.agent(row.agent)) throw new TeamError(410, "That task's agent was removed. Give the work to another agent.");
-      this.db.query("UPDATE team_jobs SET status='queued',chain_id=?,updated_at=? WHERE id=? AND status='proposed'").run(this.chain(this.requireRoom(row.room)), this.now(), row.id);
+      this.db.query("UPDATE team_jobs SET status='queued',chain_id=?,updated_at=? WHERE id=? AND status='proposed'").run(this.anew(row), this.now(), row.id);
       if (own) this.db.query("INSERT INTO team_own(task,usd,at) VALUES(?,?,?)").run(row.id, (JSON.parse(row.data) as { budgetUsd?: number }).budgetUsd ?? 0, this.now());
       return this.task(row.id)!;
     })();
   }
   /** Your resume makes interrupted or stopped work runnable again (the one other way: a planned restart's own work, once,
    * by itself: resumeRestarted). Another node's hand-off is taken up again only when you name it by its id: its call
-   * has ended, so it would run with nobody following it. */
+   * has ended, so it would run with nobody following it. Each piece of work goes on in a conversation of its own, so a
+   * message of yours that was cut off is never in one an app's words began. */
   resume(select: TeamSelection): void {
     this.db.transaction(() => {
       const handed = (r: JobRow) => r.kind === "task" && String((JSON.parse(r.data) as { givenBy?: unknown }).givenBy ?? "").startsWith("node:");
@@ -1361,13 +1370,10 @@ export class TeamStore {
       const rows = found.filter((r) => this.agent(r.agent));
       if (select.task && found.length && !rows.length) throw new TeamError(410, "That task's agent was removed. Revise the task for another agent.");
       if (this.pending() + rows.length > TEAM_LIMITS.pending) throw new TeamError(429, "Too much work to resume at once.");
-      const chains = new Map<string, string>();
       for (const row of rows) {
-        let chain = chains.get(row.room);
-        if (!chain) { chain = this.chain(this.requireRoom(row.room)); chains.set(row.room, chain); }
         const data = untaken(JSON.parse(row.data));
         if (data.rest) data.rest = { count: data.rest.count };
-        this.db.query("UPDATE team_jobs SET status='queued',error=NULL,chain_id=?,data=?,updated_at=? WHERE id=?").run(chain, JSON.stringify(data), this.now(), row.id);
+        this.db.query("UPDATE team_jobs SET status='queued',error=NULL,chain_id=?,data=?,updated_at=? WHERE id=?").run(this.anew(row), JSON.stringify(data), this.now(), row.id);
       }
     })();
   }
