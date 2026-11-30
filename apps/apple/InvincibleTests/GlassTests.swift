@@ -75,6 +75,8 @@ struct GlassTests {
         let paint: JSONValue
         let glow: JSONValue
         let dot: JSONValue
+        /// Its finish (core's GLASS_FINISH): the constants, then each ramp's glassFinish in the palette's order.
+        let finish: JSONValue
         /// How a glass that waits on you knocks (core's GLASS_NUDGE), and when it does (nudgeNow), walked as an app keeps it
         /// from one drawing to the next.
         struct Nudge: Decodable { let every: Double; let ms: Double; let turn: Double; let turns: [Double]; let count: Int }
@@ -165,6 +167,63 @@ struct GlassTests {
 
     /// A glass that waits on you knocks, its motion saying it, not a colour (the lead's words of 28 November 2026): three
     /// knocks of 600 ms through its turns of 7°, one each 4 s of the clock, then rest (core's GLASS_NUDGE).
+    @Test func itsFinishIsCoresForEveryRamp() throws {
+        let f = Self.vectors.finish
+        func n(_ value: JSONValue?) -> Double? { if case .number(let x)? = value { x } else { nil } }
+        func point(_ value: JSONValue?) -> CGPoint? {
+            guard let pair = value?.array, pair.count == 2, let x = n(pair[0]), let y = n(pair[1]) else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        func forms(_ value: JSONValue?) -> AgentMark.Forms? {
+            guard let light = value?.object?["light"]?.string, let dark = value?.object?["dark"]?.string else { return nil }
+            return .init(light: light, dark: dark)
+        }
+        func opacity(_ value: JSONValue?, _ of: (AgentMark.Theme) -> Double) -> Bool { n(value?.object?["light"]) == of(.light) && n(value?.object?["dark"]) == of(.dark) }
+        let F = AgentGlass.Finish.self
+        let o = try #require(f.object)
+        #expect(point(o["light"]) == CGPoint(x: F.light.x, y: F.light.y))
+        #expect(n(o["minSize"]) == Double(F.minSize))
+        #expect(n(o["edge"]?.object?["along"]) == F.edgeAlong && o["edge"]?.object?["color"]?.string == "highlight")
+        #expect(opacity(o["edge"]?.object?["opacity"], F.edgeOpacity))
+        #expect(n(o["depth"]?.object?["along"]) == F.depthAlong && o["depth"]?.object?["color"]?.string == "deep")
+        #expect(opacity(o["depth"]?.object?["opacity"], F.depthOpacity))
+        let stops = (o["sheen"]?.object?["stops"]?.array ?? []).compactMap(point)
+        #expect(o["sheen"]?.object?["color"]?.string == "highlight")
+        #expect(stops.map { Double($0.x) } == F.sheenStops.map(\.at) && stops.map { Double($0.y) } == F.sheenStops.map(\.weight))
+        #expect(opacity(o["sheen"]?.object?["opacity"], F.sheenOpacity))
+        let ramps = o["ramps"]?.array ?? []
+        #expect(ramps.count == AgentGlass.ramps.count)
+        for (ramp, want) in zip(AgentGlass.ramps, ramps) {
+            let w = try #require(want.object)
+            #expect(w["id"]?.string == ramp.id)
+            let got = F.of(ramp)
+            #expect(point(w["edge"]?.object?["offset"]) == got.edge, "\(ramp.id): edge")
+            #expect(forms(w["edge"]?.object?["color"]) == got.edgeColor, "\(ramp.id): edge's colour")
+            #expect(point(w["depth"]?.object?["offset"]) == got.depth, "\(ramp.id): depth")
+            #expect(forms(w["depth"]?.object?["color"]) == got.depthColor, "\(ramp.id): depth's colour")
+            #expect(point(w["sheen"]?.object?["from"]) == got.sheenFrom && point(w["sheen"]?.object?["to"]) == got.sheenTo, "\(ramp.id): sheen")
+            #expect(forms(w["sheen"]?.object?["color"]) == got.sheenColor, "\(ramp.id): sheen's colour")
+            #expect(opacity(w["edge"]?.object?["opacity"], F.edgeOpacity) && opacity(w["depth"]?.object?["opacity"], F.depthOpacity) && opacity(w["sheen"]?.object?["opacity"], F.sheenOpacity))
+        }
+    }
+
+    @Test func itsFinishIsASheenAtEverySizeAndAnEdgeAndDepthFromTwentyPoints() throws {
+        // The Pill in Sky's ramp: finished, its face's colours move (the sheen) at 16 pt and at 24; only from 20 pt does
+        // anything show past the face (its edge and depth behind it), nothing at 16.
+        let pill = AgentGlass.shapes.firstIndex { $0.id == "pill" }!
+        for (size, lipped) in [(CGFloat(16), false), (24, true)] {
+            for theme in [AgentMark.Theme.light, .dark] {
+                let bare = try #require(GlassDrawing.draw(shape: AgentGlass.shapes[pill], ramp: AgentGlass.ramps[4], size: size, theme: theme, scale: 4, pad: 0.3, blur: nil))
+                let done = try #require(GlassDrawing.draw(shape: AgentGlass.shapes[pill], ramp: AgentGlass.ramps[4], size: size, theme: theme, scale: 4, pad: 0.3, blur: nil, finished: true))
+                let (a, b) = (pixels(bare), pixels(done))
+                let seen = { (p: [UInt8]) in stride(from: 3, to: p.count, by: 4).filter { p[$0] > 0 }.count }
+                let moved = stride(from: 0, to: a.count, by: 4).contains { i in a[i + 3] == 255 && (0..<3).contains { abs(Int(a[i + $0]) - Int(b[i + $0])) > 4 } }
+                #expect(moved, "\(size) pt, \(theme): no sheen on the face")
+                #expect(lipped ? seen(b) > seen(a) : seen(b) == seen(a), "\(size) pt, \(theme): \(seen(a)) pixels bare, \(seen(b)) finished")
+            }
+        }
+    }
+
     @Test func itKnocksAsCoresGlassKnocks() {
         let v = Self.vectors.nudge
         #expect(v.every == AgentGlass.Nudge.every && v.ms == AgentGlass.Nudge.ms && v.turn == AgentGlass.Nudge.turn, "\(v)")

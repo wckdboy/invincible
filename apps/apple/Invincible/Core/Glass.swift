@@ -90,6 +90,53 @@ extension AgentGlass {
         static let period = 3.6
     }
 
+    /// Its finish (core's GLASS_FINISH; the lead's word, 29 November 2026: "a richer finish on the existing faces: depth,
+    /// a soft sheen, light from one direction"), from one light at the top left (`light`, a unit vector in the box): a lit
+    /// edge, the shape again `edgeAlong` units toward the light in the ramp's highlight, and a depth, the shape again
+    /// `depthAlong` units away from it in the ramp's deep, both behind the face from `minSize` pt; and a sheen, a band
+    /// across the face square to the light in the ramp's highlight (`sheenStops`: where, and its weight), laid over the
+    /// paint's four layers at every size. Nothing of it moves. Never your agent's pearl, which stays flat.
+    enum Finish {
+        static let light = (x: -0.6, y: -0.8)
+        static let minSize: CGFloat = 20
+        static let edgeAlong = 0.9
+        static let depthAlong = 2.2
+        static let sheenStops: [(at: Double, weight: Double)] = [(0.18, 0), (0.31, 1), (0.44, 0)]
+        static func edgeOpacity(_ theme: AgentMark.Theme) -> Double { theme == .dark ? 0.75 : 0.85 }
+        static func depthOpacity(_ theme: AgentMark.Theme) -> Double { theme == .dark ? 0.9 : 0.38 }
+        static func sheenOpacity(_ theme: AgentMark.Theme) -> Double { theme == .dark ? 0.26 : 0.32 }
+
+        /// A ramp's finish as it is drawn (core's glassFinish): where its edge and depth sit in the box (to a hundredth,
+        /// as core rounds them), their colours, and the sheen's line across the box from the light's side.
+        struct Of: Equatable, Sendable {
+            let edge: CGPoint
+            let edgeColor: AgentMark.Forms
+            let depth: CGPoint
+            let depthColor: AgentMark.Forms
+            let sheenFrom: CGPoint
+            let sheenTo: CGPoint
+            let sheenColor: AgentMark.Forms
+        }
+
+        /// JavaScript's toFixed(2), back to a number: the nearest hundredth, a half away from nothing.
+        private static func hundredth(_ x: Double) -> Double { (x * 100).rounded() / 100 }
+
+        private static func along(_ k: Double) -> CGPoint { CGPoint(x: hundredth(light.x * k), y: hundredth(light.y * k)) }
+
+        static func of(_ ramp: Ramp) -> Of {
+            let toLight = along(50)
+            return Of(
+                edge: along(edgeAlong),
+                edgeColor: .init(light: ramp.light.highlight, dark: ramp.dark.highlight),
+                depth: along(-depthAlong),
+                depthColor: .init(light: ramp.light.deep, dark: ramp.dark.deep),
+                sheenFrom: CGPoint(x: 50 + toLight.x, y: 50 + toLight.y),
+                sheenTo: CGPoint(x: 50 - toLight.x, y: 50 - toLight.y),
+                sheenColor: .init(light: ramp.light.highlight, dark: ramp.dark.highlight)
+            )
+        }
+    }
+
     /// How a glass that waits on you knocks (core's GLASS_NUDGE; the lead's words of 28 November 2026: "the avatar's nudge
     /// is its motion, not a colour", "knock three times, then rest"): a knock `ms` long that turns it about its middle
     /// through `turns` (each a share of `turn` degrees, at even steps; the last at rest), `count` times, one at each

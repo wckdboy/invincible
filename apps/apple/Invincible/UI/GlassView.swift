@@ -288,7 +288,8 @@ enum GlassPictures {
     static func picture(shape: Int, ramp: Int, size: CGFloat, theme: AgentMark.Theme, scale: CGFloat) -> (image: CGImage, span: CGFloat)? {
         let key = Key(shape: shape, ramp: ramp, size: Int((size * 4).rounded()), dark: theme == .dark, scale: Int((scale * 4).rounded()))
         if let found = kept[key] { return found }
-        let drawn = GlassDrawing.draw(shape: shape < 0 ? AgentGlass.ibeam : AgentGlass.shapes[shape], ramp: ramp < 0 ? AgentGlass.pearl : AgentGlass.ramps[ramp], size: size, theme: theme, scale: scale, pad: pad, blur: size >= AgentGlass.Glow.blurFrom ? context : nil)
+        // (Your agent's pearl takes no finish: the owner's word, flat, with no shadow under it.)
+        let drawn = GlassDrawing.draw(shape: shape < 0 ? AgentGlass.ibeam : AgentGlass.shapes[shape], ramp: ramp < 0 ? AgentGlass.pearl : AgentGlass.ramps[ramp], size: size, theme: theme, scale: scale, pad: pad, blur: size >= AgentGlass.Glow.blurFrom ? context : nil, finished: ramp >= 0)
         if let drawn { kept[key] = (drawn, 1 + 2 * pad) }
         return drawn.map { ($0, 1 + 2 * pad) }
     }
