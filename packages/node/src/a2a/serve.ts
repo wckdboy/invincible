@@ -172,6 +172,8 @@ interface PushRow {
   last: string | null;
   failures: number;
   next: number;
+  /** Which of those put under its id this is: one told is settled only while it is still the one that was told. */
+  ver: string;
 }
 
 /** A caller asking for what it may not reach: a 403 in either binding, in the same words whatever exists. */
@@ -224,7 +226,7 @@ export class A2AServer {
       CREATE INDEX IF NOT EXISTS served_by_grant ON served (grant, created_at);
       CREATE TABLE IF NOT EXISTS served_push (
         id TEXT NOT NULL, task TEXT NOT NULL, grant TEXT NOT NULL, url TEXT NOT NULL, token TEXT, scheme TEXT,
-        credentials TEXT, last TEXT, failures INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (task, id));`);
+        credentials TEXT, last TEXT, failures INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL DEFAULT 0, ver TEXT NOT NULL, PRIMARY KEY (task, id));`);
     this.now = deps.now ?? Date.now;
     this.resolve = deps.resolve ?? systemResolve;
     this.fetch = deps.fetch ?? fetch;
@@ -750,8 +752,8 @@ export class A2AServer {
     if (!this.pushRow(row.id, id)) this.pushRoom(grant);
     const url = new URL(config.url);
     this.db
-      .query("INSERT INTO served_push (id, task, grant, url, token, scheme, credentials) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(task, id) DO UPDATE SET url = excluded.url, token = excluded.token, scheme = excluded.scheme, credentials = excluded.credentials, failures = 0, next = 0")
-      .run(id, row.id, grant.id, url.href, config.token ?? null, config.authentication?.scheme ?? null, config.authentication?.credentials ?? null);
+      .query("INSERT INTO served_push (id, task, grant, url, token, scheme, credentials, ver) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(task, id) DO UPDATE SET url = excluded.url, token = excluded.token, scheme = excluded.scheme, credentials = excluded.credentials, last = NULL, failures = 0, next = 0, ver = excluded.ver")
+      .run(id, row.id, grant.id, url.href, config.token ?? null, config.authentication?.scheme ?? null, config.authentication?.credentials ?? null, randomUUID());
     this.record(grant, url.host, "allow", "a connected app asked to be told of its task at this address", `CreateTaskPushNotificationConfig ${row.id}`);
     return this.pushView(this.pushRow(row.id, id)!);
   }
@@ -789,7 +791,7 @@ export class A2AServer {
     const due = this.db.query<PushRow, [number]>("SELECT * FROM served_push WHERE next <= ? ORDER BY next, rowid").all(this.now());
     const begun: Promise<void>[] = [];
     for (const p of due) {
-      const key = `${p.task}/${p.id}`;
+      const key = `${p.task}/${p.id}/${p.ver}`;
       if (this.told.has(key)) continue;
       if (this.told.size >= SERVE_LIMITS.pushAtOnce) break;
       if ([...this.told.values()].filter((grant) => grant === p.grant).length >= SERVE_LIMITS.pushAtOncePerGrant) continue;
@@ -809,8 +811,8 @@ export class A2AServer {
   private async tell(p: PushRow, row: ServedRow, task: A2ATask): Promise<void> {
     const ok = await this.deliver(p, { statusUpdate: { taskId: task.id, contextId: row.context, status: task.status, ...(task.metadata ? { metadata: task.metadata } : {}) } });
     const failures = ok ? 0 : p.failures + 1;
-    if ((ok && A2A_TERMINAL.has(task.status.state)) || failures >= SERVE_LIMITS.pushFailures) this.db.query("DELETE FROM served_push WHERE task = ? AND id = ?").run(p.task, p.id);
-    else this.db.query("UPDATE served_push SET last = ?, failures = ?, next = ? WHERE task = ? AND id = ?").run(ok ? task.status.state : p.last, failures, ok ? 0 : this.now() + 30_000 * 2 ** failures, p.task, p.id);
+    if ((ok && A2A_TERMINAL.has(task.status.state)) || failures >= SERVE_LIMITS.pushFailures) this.db.query("DELETE FROM served_push WHERE task = ? AND id = ? AND ver = ?").run(p.task, p.id, p.ver);
+    else this.db.query("UPDATE served_push SET last = ?, failures = ?, next = ? WHERE task = ? AND id = ? AND ver = ?").run(ok ? task.status.state : p.last, failures, ok ? 0 : this.now() + 30_000 * 2 ** failures, p.task, p.id, p.ver);
   }
 
   private async deliver(p: PushRow, event: A2AStreamResponse): Promise<boolean> {

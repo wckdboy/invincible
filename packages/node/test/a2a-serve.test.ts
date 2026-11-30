@@ -571,6 +571,29 @@ describe("push notifications", () => {
     expect([answers.filter((a) => a !== "refused").length, w.asked.length - before]).toEqual([1, 1]);
   }, 20_000);
 
+  test("one put in another's place while that was told isn't settled by it: it is told itself (S5)", async () => {
+    for (const status of [500, 204]) {
+      let release: () => void = () => {};
+      const { sent, stub } = sending(async (url) => {
+        if (url.includes("203.0.113.66")) await new Promise<void>((resolve) => (release = resolve));
+        return new Response(null, { status: url.includes("203.0.113.66") ? status : 204 });
+      });
+      const w = world({ fetch: stub, dailyUsd: 100, resolve: async (host) => [host.startsWith("first") ? "203.0.113.66" : "203.0.113.10"] });
+      const task = await w.send("good", "Fix it");
+      const set = (host: string) => w.call("good", "CreateTaskPushNotificationConfig", { taskId: task.id, id: "c", url: `https://${host}.example.test/hook` });
+      await set("first");
+      w.move(w.last(), done);
+      const telling = w.server.push();
+      expect(await until(() => sent.length === 1)).toBe(true);
+      await set("second");
+      release();
+      await telling;
+      expect((await w.call("good", "GetTaskPushNotificationConfig", { taskId: task.id, id: "c" })).result?.url).toBe("https://second.example.test/hook");
+      await w.server.push();
+      expect([status, sent.map((s) => s.url)]).toEqual([status, ["https://203.0.113.66/hook", "https://203.0.113.10/hook"]]);
+    }
+  });
+
   test("none goes once the grant ended, or it isn't served", async () => {
     for (const end of ["revoked", "off", "apps off"] as const) {
       const { sent, stub } = sending();
