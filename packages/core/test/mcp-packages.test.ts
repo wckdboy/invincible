@@ -97,6 +97,23 @@ describe("a package's pin", () => {
     }
   });
 
+  test("M2: the ports it may reach are https's own, or ones no system service takes (above 1023)", () => {
+    for (const [origin, ok] of [["https://api.example.test", true], ["https://api.example.test:8443", true], ["https://api.example.test:1024", true], ["https://api.example.test:22", false], ["https://api.example.test:25", false], ["https://api.example.test:1023", false], ["https://api.example.test:0", false], ["https://api.example.test:70000", false]] as const) {
+      expect([origin, ConnectorPackage.safeParse({ ...npm, reach: [origin] }).success]).toEqual([origin, ok]);
+    }
+  });
+
+  test("L1: an image is a known public registry's, by its name: never an address, a port, or a host of yours", () => {
+    const oci = { registry: "oci", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], reviewed: npm.reviewed };
+    for (const name of ["docker.io/mcp/fetch", "ghcr.io/example/notes", "quay.io/example/notes", "registry.gitlab.com/example/notes", "public.ecr.aws/example/notes", "mcr.microsoft.com/example/notes", "europe-docker.pkg.dev/example/notes/server"]) {
+      expect([name, ConnectorPackage.safeParse({ ...oci, name }).success]).toEqual([name, true]);
+    }
+    for (const name of ["127.0.0.1/mcp/fetch", "127.0.0.1:5000/mcp/fetch", "10.0.0.7:5000/x", "127.1/x", "0x7f.1/x", "registry.local:5000/x", "nas.lan/x", "ghcr.io:8443/x", "docker.io.example.test/x", "evil-ghcr.io/x", "x.y.pkg.dev.example.test/x", "example.test/x"]) {
+      expect([name, ConnectorPackage.safeParse({ ...oci, name }).success]).toEqual([name, false]);
+      expect(() => parsePackageRef(`oci:${name}:1.2.0`)).toThrow();
+    }
+  });
+
   test("its caps stay within the node's: a part of a core to two, 128 MB to 2 GB, idle for a minute to two hours", () => {
     expect(ConnectorPackage.safeParse({ ...npm, limits: { cpus: 0.5, memoryMb: 256, idleMinutes: 5 } }).success).toBe(true);
     expect(ConnectorPackage.safeParse({ ...npm, limits: { cpus: 8 } }).success).toBe(false);
@@ -109,7 +126,7 @@ describe("a package's connector", () => {
   test("is an MCP server at its own origin, which names the package (its secrets are pinned there), with no key of its own", () => {
     const parsed = ConnectorManifest.safeParse(manifestOf("everything", npm));
     expect(parsed.success).toBe(true);
-    expect(packageOrigin("everything", npm as ConnectorPackage)).toMatch(/^https:\/\/everything\.npm-[0-9a-f]{12}\.package\.invalid$/);
+    expect(packageOrigin("everything", npm as ConnectorPackage)).toMatch(/^https:\/\/everything\.npm-[0-9a-f]{32}\.package\.invalid$/);
     // Another package under the same id is another origin: a key entered for the one never reaches the other.
     expect(packageOrigin("everything", { ...npm, name: "everything-else" } as ConnectorPackage)).not.toBe(packageOrigin("everything", npm as ConnectorPackage));
     // A new version of the same package keeps its origin, so its keys stay its.

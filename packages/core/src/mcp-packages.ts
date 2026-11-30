@@ -37,8 +37,29 @@ export type PackageRegistry = z.infer<typeof PackageRegistry>;
 const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
 /** PyPI's names (PEP 508's, which PyPI takes). */
 const PYPI_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
-/** An image's name with its registry's host first (docker.io/…, ghcr.io/…): never one Docker would fill in, nor this machine's. */
-const OCI_NAME = /^(?<host>[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::[0-9]{1,5})?)\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$/;
+/**
+ * The registries an image comes from, by their hosts: public ones alone, so neither this node nor its Docker is ever sent
+ * to an address, a port, or a host of yours by an image's name. Each with where its anonymous token is asked (ociAuth).
+ */
+const OCI_HOSTS: Readonly<Record<string, string | null>> = {
+  "docker.io": "auth.docker.io",
+  "ghcr.io": "ghcr.io",
+  "quay.io": "quay.io",
+  "gcr.io": "gcr.io",
+  "public.ecr.aws": "public.ecr.aws",
+  "registry.gitlab.com": "gitlab.com",
+  "mcr.microsoft.com": null,
+};
+/** (Google's, by region: us.gcr.io, europe-docker.pkg.dev.) */
+const OCI_REGIONAL = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.gcr\.io|-docker\.pkg\.dev)$/;
+/** Where an image registry's anonymous pull token is asked, whatever its challenge says: null where it asks for none, undefined where it is no registry of these. */
+export const ociAuth = (host: string): string | null | undefined => (Object.hasOwn(OCI_HOSTS, host) ? OCI_HOSTS[host] : OCI_REGIONAL.test(host) ? host : undefined);
+/** An image's name with its registry's host first, one of OCI_HOSTS': never one Docker would fill in. */
+const OCI_PATH = /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$/;
+const ociName = (name: string): boolean => {
+  const at = name.indexOf("/");
+  return at > 0 && ociAuth(name.slice(0, at)) !== undefined && OCI_PATH.test(name.slice(at + 1));
+};
 
 /** An exact version: semver's for npm (no range, no tag), PEP 440's public one for PyPI, and a version-like tag for an image. */
 const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -51,10 +72,10 @@ const SHA256 = /^sha256:[a-f0-9]{64}$/;
 /** A wheel's file name (PEP 427): an sdist builds, so it runs its own code as it installs, and is refused. */
 const WHEEL = /^[A-Za-z0-9_.]+-[A-Za-z0-9_.!+]+(?:-[0-9][A-Za-z0-9_.]*)?-[A-Za-z0-9_.]+-[A-Za-z0-9_.]+-[A-Za-z0-9_.]+\.whl$/;
 
-export const PACKAGE_RULES: Record<PackageRegistry, { name: RegExp; version: RegExp; digest: RegExp; example: string }> = {
+export const PACKAGE_RULES: Record<PackageRegistry, { name: { test(name: string): boolean }; version: RegExp; digest: RegExp; example: string }> = {
   npm: { name: NPM_NAME, version: SEMVER, digest: SRI_SHA512, example: "npm:@modelcontextprotocol/server-everything@2.4.0" },
   pypi: { name: PYPI_NAME, version: PEP440, digest: SHA256, example: "pypi:mcp-server-fetch==2026.11.27" },
-  oci: { name: OCI_NAME, version: OCI_TAG, digest: SHA256, example: "oci:docker.io/mcp/fetch:1.2.0" },
+  oci: { name: { test: ociName }, version: OCI_TAG, digest: SHA256, example: "oci:docker.io/mcp/fetch:1.2.0" },
 };
 
 /** A bin's or a console script's name (never a path), as the package names it. */
@@ -86,11 +107,12 @@ export const ReachOrigin = z
     try {
       const url = new URL(origin);
       const host = url.hostname;
-      return url.origin === origin.toLowerCase() && host.includes(".") && !/^[0-9.]+$/.test(host) && !INTERNAL_NAME.test(host);
+      const port = Number(url.port || 443);
+      return url.origin === origin.toLowerCase() && host.includes(".") && !/(^|\.)[0-9]+$/.test(host) && !INTERNAL_NAME.test(host) && (port === 443 || port > 1023);
     } catch {
       return false;
     }
-  }, "a public name: not this machine, your network or your tailnet, and not an address");
+  }, "a public name (not this machine, your network or your tailnet, and not an address), at 443 or a port above 1023");
 
 export const PackageLimits = z.strictObject({
   /** CPUs (a part of one is fine). Default 1. */
@@ -136,10 +158,9 @@ export const ConnectorPackage = z
   })
   .superRefine((pkg, issue) => {
     const rules = PACKAGE_RULES[pkg.registry];
-    if (!rules.name.test(pkg.name) || (pkg.registry === "oci" && /^localhost(:|$)/.test(pkg.name))) {
-      issue.addIssue({ code: "custom", message: pkg.registry === "oci" ? "an image's name with its registry first, such as docker.io/mcp/fetch" : `not ${pkg.registry}'s name for a package`, path: ["name"] });
+    if (!rules.name.test(pkg.name)) {
+      issue.addIssue({ code: "custom", message: pkg.registry === "oci" ? "an image's name with its public registry first, such as docker.io/mcp/fetch or ghcr.io/example/notes" : `not ${pkg.registry}'s name for a package`, path: ["name"] });
     }
-    if (pkg.registry === "oci" && pkg.name.split("/")[0]?.match(INTERNAL_NAME)) issue.addIssue({ code: "custom", message: "an image from a public registry", path: ["name"] });
     if (!rules.version.test(pkg.version)) issue.addIssue({ code: "custom", message: `an exact version (${rules.example}), never a tag or a range`, path: ["version"] });
     if (!rules.digest.test(pkg.digest)) issue.addIssue({ code: "custom", message: pkg.registry === "npm" ? "npm's sha512 integrity (sha512-…)" : "a sha256 digest (sha256:…)", path: ["digest"] });
     if ((pkg.registry === "pypi") !== Boolean(pkg.file)) issue.addIssue({ code: "custom", message: pkg.registry === "pypi" ? "PyPI's: the wheel its digest is of" : "only PyPI's names a file", path: ["file"] });
@@ -159,7 +180,8 @@ export const PACKAGE_ORIGIN_SUFFIX = ".package.invalid";
  * secrets, and another package installed under the same id gets none of them.
  */
 export function packageOrigin(id: string, pkg: Pick<ConnectorPackage, "registry" | "name">): string {
-  const tag = [...sha256Bytes(utf8(`${pkg.registry}:${pkg.name}`)).slice(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  // (128 bits of the name's hash: no other name can be found that shares it, and with it this one's secrets and data.)
+  const tag = [...sha256Bytes(utf8(`${pkg.registry}:${pkg.name}`)).slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
   return `https://${id}.${pkg.registry}-${tag}${PACKAGE_ORIGIN_SUFFIX}`;
 }
 

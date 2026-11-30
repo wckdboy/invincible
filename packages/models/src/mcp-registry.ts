@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MCP_LIBRARY, OUTSIDE_JSON_DEPTH, nestsWithin, PACKAGE_RULES, type PackageRegistry, type RegistryServerView } from "@invincible/core";
+import { MCP_LIBRARY, OUTSIDE_JSON_DEPTH, nestsWithin, ociAuth, PACKAGE_RULES, plainLine, type PackageRegistry, type RegistryServerView } from "@invincible/core";
 
 /*
  * The official MCP Registry (registry.modelcontextprotocol.io, API v0.1, checked against its live OpenAPI on 30 November
@@ -23,9 +23,9 @@ const TIMEOUT_MS = 10_000;
 
 export class RegistryError extends Error {}
 
-/** Text from a registry, as data: control characters out, whitespace collapsed, clipped. */
+/** Text from a registry, as data: one line with nothing in it that steers a terminal, hides or reorders (core's plainLine), clipped. */
 const said = (text: unknown, max: number): string => {
-  const clean = String(text ?? "").replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g, " ").replace(/\s+/g, " ").trim();
+  const clean = plainLine(String(text ?? "").slice(0, 10_000));
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 };
 const httpsUrl = (value: unknown): string | null => {
@@ -157,13 +157,17 @@ export function serverView(raw: unknown): RegistryServerView | null {
     return [{ registry: kind, name: said(name, 255), version: said(version, 128), pinned, ref: `${kind}:${name}${kind === "pypi" ? "==" : kind === "oci" ? ":" : "@"}${version}`.slice(0, 400), args: args.slice(0, 32), env, needs }];
   });
   const updated = Date.parse(official?.updatedAt ?? official?.publishedAt ?? "");
-  const featured = MCP_LIBRARY.find((entry) => remotes.some((r) => r.url.replace(/\/$/, "") === entry.url.replace(/\/$/, "")))?.id ?? null;
+  // The library's own server, and no one else's that names its address: published under its own domain, as the registry
+  // checked, and at exactly its address, the one Connect opens.
+  const publisher = namespaceOf(server.name);
+  const own = (site: string) => publisher.verified === "domain" && (publisher.who === site || publisher.who.endsWith(`.${site}`));
+  const featured = MCP_LIBRARY.find((entry) => remotes[0]?.url === entry.url && own(entry.site))?.id ?? null;
   return {
     name: server.name,
     title: said(server.title || server.name.split("/")[1], 100),
     description: said(server.description, 300),
     version: said(server.version, 64),
-    publisher: namespaceOf(server.name),
+    publisher,
     repository: httpsUrl(server.repository?.url),
     website: httpsUrl(server.websiteUrl),
     status,
@@ -248,8 +252,13 @@ export async function pinPackage(fetcher: typeof fetch, registry: PackageRegistr
   return { digest: await ociDigest(fetcher, name, version, signal) };
 }
 
-/** An image's manifest digest for a tag, from its registry, pulled anonymously (Docker Hub's and GitHub's token flow). */
+/**
+ * An image's manifest digest for a tag, from its registry, pulled anonymously. Its name is one of the public registries'
+ * before anything is asked, and its token is asked of that registry's own host for them alone (ociAuth): a challenge that
+ * names another steers nothing.
+ */
 export async function ociDigest(fetcher: typeof fetch, name: string, tag: string, signal?: AbortSignal): Promise<string> {
+  if (!PACKAGE_RULES.oci.name.test(name) || !PACKAGE_RULES.oci.version.test(tag)) throw new RegistryError(`an image of a public registry's, at an exact version: ${PACKAGE_RULES.oci.example}`);
   const host = name.split("/")[0]!;
   const repo = name.slice(host.length + 1);
   const registry = host === "docker.io" ? "registry-1.docker.io" : host;
@@ -262,11 +271,13 @@ export async function ociDigest(fetcher: typeof fetch, name: string, tag: string
   let response = await head();
   if (response.status === 401) {
     const challenge = response.headers.get("www-authenticate") ?? "";
-    const realm = challenge.match(/realm="([^"]+)"/)?.[1];
-    const service = challenge.match(/service="([^"]+)"/)?.[1];
-    if (!realm || !httpsUrl(realm)) throw new RegistryError(`${host} asks for a sign-in an image isn't pulled with`);
+    const realm = challenge.match(/realm="([^"]{1,300})"/)?.[1];
+    const service = challenge.match(/service="([^"]{1,200})"/)?.[1];
+    const at = realm ? httpsUrl(realm) : null;
+    const asks = at ? new URL(at) : null;
+    if (!asks || asks.host !== ociAuth(host)) throw new RegistryError(`${host} asks for a sign-in an image isn't pulled with`);
     const query = new URLSearchParams({ scope: `repository:${repo}:pull`, ...(service ? { service } : {}) });
-    const { status, body } = await getJson(fetcher, `${realm}?${query}`, {}, signal);
+    const { status, body } = await getJson(fetcher, `https://${asks.host}${asks.pathname}?${query}`, {}, signal);
     const token = (body as { token?: unknown; access_token?: unknown })?.token ?? (body as { access_token?: unknown })?.access_token;
     if (status !== 200 || typeof token !== "string") throw new RegistryError(`${host} gave no token to pull ${repo}`);
     response = await head(token);

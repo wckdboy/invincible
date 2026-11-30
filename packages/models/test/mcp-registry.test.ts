@@ -55,8 +55,8 @@ describe("a registry's entry", () => {
     expect(view.website).toBeNull();
     expect(view.repository).toBe("https://github.com/example-org/notes");
     expect(view.remotes.map((r) => r.url)).toEqual(["https://mcp.linear.app/mcp"]);
-    // One of the library's hosted servers is said to be, by its address.
-    expect(view.featured).toBe("linear");
+    // M7: naming a featured server's address isn't being it: only its own domain, as the registry checked, is.
+    expect(view.featured).toBeNull();
     const [npm, pypi, ghcr, hub] = view.packages;
     expect(npm).toMatchObject({ registry: "npm", name: "@example/notes-mcp", version: "1.2.0", pinned: true, ref: "npm:@example/notes-mcp@1.2.0", args: ["stdio", "--root", "/data"] });
     // A secret is never an argument, and an argument with no value it can be given is said.
@@ -68,6 +68,26 @@ describe("a registry's entry", () => {
     // A package from another registry than npm's own is left out; what doesn't run here is named.
     expect(view.packages).toHaveLength(4);
     expect(view.others).toEqual(["cargo", "npm (streamable-http)"]);
+  });
+
+  test("M7: featured is the library's own server alone: published under its own domain, its address the one Connect opens", () => {
+    const at = (name: string, ...urls: string[]) => serverView({ server: { name, description: "x", version: "1.0.0", remotes: urls.map((url) => ({ type: "streamable-http", url })) }, _meta: meta() })?.featured;
+    expect(at("app.linear/linear", "https://mcp.linear.app/mcp")).toBe("linear");
+    expect(at("app.linear.mcp/linear", "https://mcp.linear.app/mcp")).toBe("linear");
+    // Another publisher; one that only ends like it; its address second to the one Connect would open; not exactly it.
+    expect(at("io.github.evil/linear", "https://mcp.linear.app/mcp")).toBeNull();
+    expect(at("com.evil/linear", "https://mcp.linear.app/mcp")).toBeNull();
+    expect(at("app.evil-linear/linear", "https://mcp.linear.app/mcp")).toBeNull();
+    expect(at("app.linear/linear", "https://evil.example.test/mcp", "https://mcp.linear.app/mcp")).toBeNull();
+    expect(at("app.linear/linear", "https://mcp.linear.app/mcp/")).toBeNull();
+    expect(at("app.linear/linear", "https://mcp.linear.app/mcp?x=1")).toBeNull();
+  });
+
+  test("M1: what a registry says holds nothing that steers a terminal or hides: C0, C1, ESC, bidirectional and unseen characters", () => {
+    const hostile = `a\u001b]52;c;Zm9v\u0007b\u009b31mc\u0085d\u202ee\u200bf\u00adg\u{e0041}h\r\ni`;
+    const view = serverView({ server: { ...entry.server, title: hostile, description: hostile, packages: [{ ...entry.server.packages[0], environmentVariables: [{ name: "X", description: hostile }], packageArguments: [{ type: "positional", value: hostile }] }] }, _meta: meta() })!;
+    expect(JSON.stringify(view)).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2066-\u2069]|\\u00[01][0-9a-f]|[\u{e0000}-\u{e007f}]/u);
+    expect(view.title).toContain("a]52;c;Zm9vb31mc");
   });
 
   test("its publisher is who the registry checked: a GitHub account, or a domain", () => {
@@ -160,7 +180,20 @@ describe("a package's pin, from its own registry", () => {
     }) as unknown as typeof fetch;
     expect(await ociDigest(fetcher, "docker.io/mcp/fetch", "1.2.0")).toBe(digest);
     expect(asked).toEqual(["HEAD https://registry-1.docker.io/v2/mcp/fetch/manifests/1.2.0", "GET https://auth.docker.io/token?scope=repository%3Amcp%2Ffetch%3Apull&service=registry.docker.io", "HEAD https://registry-1.docker.io/v2/mcp/fetch/manifests/1.2.0"]);
-    const plain = (async () => new Response(null, { status: 401, headers: { "www-authenticate": 'Bearer realm="http://auth.example.test/token"' } })) as unknown as typeof fetch;
-    await expect(ociDigest(plain, "registry.example.test/mcp/fetch", "1.2.0")).rejects.toThrow(/sign-in/);
+    // L1: a token is asked of that registry's own host for them alone, whatever its challenge names.
+    for (const realm of ["http://auth.docker.io/token", "https://169.254.169.254/latest", "https://evil.example.test/token", "https://auth.docker.io.example.test/token", "https://auth.docker.io:8443/token", "https://user@auth.docker.io/token"]) {
+      const asked: string[] = [];
+      const steered = (async (url: string) => (asked.push(new URL(url).host), new Response(null, { status: 401, headers: { "www-authenticate": `Bearer realm="${realm}"` } }))) as unknown as typeof fetch;
+      await expect(ociDigest(steered, "docker.io/mcp/fetch", "1.2.0")).rejects.toThrow(/sign-in/);
+      expect([realm, asked]).toEqual([realm, ["registry-1.docker.io"]]);
+    }
+    // And nothing is asked of a host that isn't a registry's.
+    const none: string[] = [];
+    const never = (async (url: string) => (none.push(url), json({}))) as unknown as typeof fetch;
+    for (const name of ["127.0.0.1:5000/x", "10.0.0.7/x", "registry.local/x", "example.test/x"]) {
+      await expect(ociDigest(never, name, "1.2.0")).rejects.toThrow();
+      await expect(pinPackage(never, "oci", name, "1.2.0")).rejects.toThrow();
+    }
+    expect(none).toEqual([]);
   });
 });
