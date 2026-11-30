@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { withoutHidden } from "./plain.ts";
+import { withoutHidden } from "./hidden.ts";
 import { findSecrets } from "./secret-scan.ts";
 import { HOMED_KINDS, SEAT_HARNESS, type SeatAgent, seatServes, servedBy } from "./seat-agents.ts";
 import { AgentId } from "./team.ts";

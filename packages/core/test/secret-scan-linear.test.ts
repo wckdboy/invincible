@@ -261,7 +261,7 @@ describe("past its bounds it finds more, never less", () => {
  */
 async function boundedAt(limit: number, each: number, besides: number): Promise<typeof now> {
   let source = readFileSync(join(import.meta.dir, "../src/secret-scan.ts"), "utf8");
-  for (const [from, to] of [["\"./plain.ts\"", JSON.stringify(join(import.meta.dir, "../src/plain.ts"))], ["export const SCAN_LIMIT = 4 * 1024 * 1024;", `export const SCAN_LIMIT = ${limit};`], ["const LOOKS = { each: 4, besides: 64 * 1024 };", `const LOOKS = { each: ${each}, besides: ${besides} };`]] as const) {
+  for (const [from, to] of [["\"./hidden.ts\"", JSON.stringify(join(import.meta.dir, "../src/hidden.ts"))], ["export const SCAN_LIMIT = 4 * 1024 * 1024;", `export const SCAN_LIMIT = ${limit};`], ["const LOOKS = { each: 4, besides: 64 * 1024 };", `const LOOKS = { each: ${each}, besides: ${besides} };`]] as const) {
     expect(source.split(from).length).toBe(2);
     source = source.replace(from, to);
   }

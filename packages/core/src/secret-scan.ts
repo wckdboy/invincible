@@ -1,4 +1,4 @@
-import { holdsHidden, withoutHidden } from "./plain.ts";
+import { holdsHidden, withoutHidden } from "./hidden.ts";
 
 /*
  * Secrets never travel through chat or memory. Chat goes to model providers and
