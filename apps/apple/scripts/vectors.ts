@@ -2908,7 +2908,8 @@ const handedRows = ([
   }),
 );
 const handoffs = {
-  from: [HANDED, "node:", "owner", "primary", "ada", "node", ""].map((by) => ({ by, from: core.handedFrom(by) })),
+  // (A connected app's, `app:<grant>`, is no node's: appAsks say it.)
+  from: [HANDED, "node:", "owner", "primary", "ada", "node", `app:ag_${"A".repeat(22)}`, ""].map((by) => ({ by, from: core.handedFrom(by) })),
   cases: HANDED_STATES.flatMap(({ name, task }) =>
     ["laptop", null].map((node) => ({ name, task, agent: "Ada", node, state: core.handedState(task), line: core.handedLine(task, node), dispatch: core.handedDispatch(task, "Ada", node) })),
   ),
