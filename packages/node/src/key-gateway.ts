@@ -1,5 +1,5 @@
 import { redact, type TeamKeyGrant } from "@invincible/core";
-import type { GatewayTokens } from "@invincible/models";
+import { type GatewayTokens, neverLeft, SENT_ONCE } from "@invincible/models";
 import type { Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
 
@@ -114,10 +114,11 @@ export async function handleKeyGateway(req: Request, ctx: KeyGatewayContext): Pr
   ctx.ledger?.({ class: READS.has(req.method) ? "read" : "modify", resource: `key.${name}`, target: `${req.method} ${origin}${rest}`, verdict: "allow", reason: "an agent's script used a key you gave it, through the key gateway", ...(by ? { detail: by } : {}) });
   let upstream: Response;
   try {
-    // The key is pinned to its address: never a Location header followed to another.
-    upstream = await (ctx.fetch ?? fetch)(target, { method: req.method, headers, body, redirect: "manual", signal: req.signal });
+    // The key is pinned to its address: never a Location header followed to another. (What changes something goes once.)
+    upstream = await (ctx.fetch ?? fetch)(target, { method: req.method, headers, body, redirect: "manual", signal: req.signal, ...(READS.has(req.method) ? {} : SENT_ONCE) });
   } catch (error) {
-    return json(502, redact(`${origin} could not be reached: ${(error as Error).message}`, [key]).slice(0, 300));
+    const how = READS.has(req.method) || neverLeft(error) ? "could not be reached" : "gave no answer, so it may have gone through (look before you send it again)";
+    return json(502, redact(`${origin} ${how}: ${(error as Error).message}`, [key]).slice(0, 300));
   }
   const out = new Headers();
   for (const [field, value] of upstream.headers) if (RETURNED.test(field)) out.set(field, value);

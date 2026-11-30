@@ -5,6 +5,7 @@ import { type ActionView, type ConnectorManifest, HlcClock, newNodeIdentity } fr
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import { CATALOG, type ConnectorResult } from "@invincible/models";
 import { type Caller, ConnectorCallError, ConnectorService, type NativeTool } from "../src/connectors.ts";
+import { mergeNative } from "../src/merge.ts";
 
 /*
  * An approved send whose answer is lost is recorded as unknown, never as "not sent": it may have gone through. It shows in
@@ -227,6 +228,42 @@ describe("a native that makes several requests", () => {
     does = lost;
     const found = await merged(native(async (_m, _a, send) => (await send(step("POST", "/merge", "outward")).catch(() => null), result(true, "200 merged: GitHub says so when asked again"))));
     expect([found.outcome, found.state]).toEqual([undefined, "done"]);
+  });
+});
+
+describe("github.merge, over the connection its reads used", () => {
+  test("its one PUT is done and its answer lost: it goes once, and is unknown, never GitHub's word on a second", async () => {
+    const PULL = { state: "open", merged: false, head: { sha: "a".repeat(40), ref: "b", repo: { full_name: "ada/app" } }, base: { ref: "main", repo: { full_name: "ada/app" } }, mergeable: true, mergeable_state: "clean" };
+    const read: string[] = [];
+    const keep = (status: string, body: unknown) => {
+      const text = JSON.stringify(body);
+      return `HTTP/1.1 ${status}\r\ncontent-type: application/json\r\ncontent-length: ${text.length}\r\nconnection: keep-alive\r\n\r\n${text}`;
+    };
+    const github = createServer((socket) => {
+      sockets.add(socket);
+      socket.on("error", () => {});
+      socket.on("data", (data) => {
+        const [method, path] = String(data).split(" ") as [string, string];
+        read.push(`${method} ${path}`);
+        if (method === "GET") return void socket.write(keep("200 OK", path.endsWith("/pulls/7") ? PULL : { default_branch: "main", allow_squash_merge: true }));
+        if (read.filter((r) => r.startsWith("PUT")).length === 1) return void socket.destroy();
+        socket.write(keep("405 Method Not Allowed", { message: "Pull Request is not mergeable" }));
+      });
+    });
+    await new Promise<void>((resolve) => github.listen(0, "127.0.0.1", resolve));
+    const before = port;
+    port = (github.address() as { port: number }).port;
+    try {
+      const w = world({ id: "github", manifest: { ...CATALOG.github!.manifest, auth: undefined }, natives: { "github.merge": mergeNative() } });
+      const id = await w.asked({ owner: "ada", repo: "app", number: 7, sha: "a".repeat(40) } as never, loop, "merge", "github");
+      w.service.decide(id, true, null);
+      await w.service.drain();
+      expect(read).toEqual(["GET /repos/ada/app/pulls/7", "GET /repos/ada/app", "PUT /repos/ada/app/pulls/7/merge"]);
+      expect(w.action(id)).toMatchObject({ state: "failed", outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: the connection was lost before an answer came \(PUT /) });
+    } finally {
+      port = before;
+      github.close();
+    }
   });
 });
 

@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { createServer } from "node:net";
 import { newNodeIdentity } from "@invincible/core";
 import { GatewayTokens } from "@invincible/models";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
@@ -136,4 +137,43 @@ test("a lease carries its agent's repository and keys for its own work, and neit
   expect(leasedScopes(member, false)).toEqual({ repository: "https://github.com/example/app", keys: ["key:stripe:authorization:read"] });
   expect(leasedScopes(member, true)).toEqual({ keys: [] });
   expect(leasedScopes({}, false)).toEqual({ keys: [] });
+});
+
+describe("a script's call that changes something, over a connection kept from one before it", () => {
+  for (const method of ["PUT", "DELETE", "PATCH", "POST"]) {
+    test(`a ${method} goes once: its answer lost, it is said so, never sent again by itself`, async () => {
+      const read: string[] = [];
+      let connections = 0;
+      const api = createServer((socket) => {
+        const nth = ++connections;
+        socket.on("error", () => {});
+        socket.on("data", (data) => {
+          const asked = String(data).split(" ")[0]!;
+          read.push(`${asked} on ${nth}`);
+          if (asked === "GET") return void socket.write("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: keep-alive\r\n\r\n{}");
+          if (read.filter((r) => !r.startsWith("GET")).length === 1) return void socket.destroy();
+          socket.end("HTTP/1.1 409 Conflict\r\ncontent-length: 0\r\n\r\n");
+        });
+      });
+      await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+      const origin = `http://127.0.0.1:${(api.address() as { port: number }).port}`;
+      const identity = newNodeIdentity();
+      const store = new LedgerStore(":memory:");
+      foundFleet(store, identity, { fleetName: "homelab", nodeName: "ultra" });
+      const vault = new Vault(store, identity);
+      vault.set("stripe", KEY, { origin: "https://api.stripe.test" });
+      const toHere = ((input: string | URL | Request, init?: RequestInit) => fetch(String(input).replace("https://api.stripe.test", origin), init)) as typeof fetch;
+      const tokens = new GatewayTokens(new Database(":memory:"));
+      const { token } = tokens.mint({ label: "sandbox:0123456789", providers: [keyScope({ header: "authorization", secret: "stripe", write: true })], ttlMinutes: 30, maxRequests: 50 });
+      const call = (asked: string) => handleKeyGateway(new Request(`http://10.0.0.1:7401/key/stripe/v1/things/7`, { method: asked, headers: { authorization: `Bearer ${token}` }, ...(asked === "GET" || asked === "DELETE" ? {} : { body: "{}" }) }), { vault, tokens, fetch: toHere });
+      try {
+        for (let i = 0; i < 2; i++) expect((await call("GET")).status).toBe(200);
+        await Bun.sleep(20);
+        expect((await call(method)).status).toBe(502);
+        expect(read).toEqual(["GET on 1", "GET on 1", `${method} on 2`]);
+      } finally {
+        api.close();
+      }
+    });
+  }
 });

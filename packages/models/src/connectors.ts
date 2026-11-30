@@ -3,7 +3,7 @@ import type { LedgerStore, Vault } from "@invincible/ledger";
 import { privateConnector, publicIds } from "./connector-catalog.ts";
 import { withoutScripts, withoutTags } from "./html-text.ts";
 import { accessToken, type OAuthContext, readKeep } from "./oauth.ts";
-import { byProxy, lostWords, neverLeft, OutcomeUnknown, refusedIt } from "./outcome.ts";
+import { byProxy, lostWords, neverLeft, OutcomeUnknown, refusedIt, SENT_ONCE } from "./outcome.ts";
 import { PackedAnswer, plainly } from "./plain-answers.ts";
 
 /*
@@ -157,6 +157,7 @@ export async function sendConnectorRequest(ctx: SendContext, manifest: Connector
     headers,
     body: request.body,
     redirect: "manual",
+    ...(changes ? SENT_ONCE : {}),
     signal: ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout,
   }).catch((error: unknown) => {
     if (error instanceof PackedAnswer) return error;

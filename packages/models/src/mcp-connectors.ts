@@ -18,7 +18,7 @@ import {
 import type { Vault } from "@invincible/ledger";
 import { authFor, type ConnectorResult, keyState, MAX_RESPONSE_BYTES } from "./connectors.ts";
 import { accessToken, type OAuthContext } from "./oauth.ts";
-import { lostWords, neverLeft, OutcomeUnknown, refusedIt } from "./outcome.ts";
+import { lostWords, neverLeft, OutcomeUnknown, refusedIt, SENT_ONCE } from "./outcome.ts";
 import { plainly } from "./plain-answers.ts";
 
 /*
@@ -78,7 +78,7 @@ const clip = (text: string, max: number) => {
 /** An answer that came and couldn't be taken (over the cap, compressed): what was asked may have been done. */
 class UnreadAnswer extends ConnectorError {}
 
-function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, signal?: AbortSignal): (url: string | URL, init?: RequestInit) => Promise<Response> {
+function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, once: boolean, signal?: AbortSignal): (url: string | URL, init?: RequestInit) => Promise<Response> {
   const origin = new URL(manifest.origin).origin;
   const asking = plainly(base, (why) => new UnreadAnswer(why));
   return async (url, init) => {
@@ -86,7 +86,7 @@ function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, signal?: 
     // Belt and braces: whatever a server says (an endpoint event, a redirect), we only ever talk to the pinned origin.
     if (target.origin !== origin) throw new ConnectorError("refusing a request off the connector's origin");
     const signals = [init?.signal, signal].filter((s): s is AbortSignal => !!s);
-    const response = await asking(target, { ...init, redirect: "manual", ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
+    const response = await asking(target, { ...init, redirect: "manual", ...(once ? SENT_ONCE : {}), ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
     if (response.status >= 300 && response.status < 400) throw new ConnectorError(`the server redirected (${response.status}); redirects are never followed`);
     if (!response.body) return response;
     let size = 0;
@@ -103,11 +103,12 @@ function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, signal?: 
   };
 }
 
-async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number) => Promise<T>): Promise<{ value: T; key: string | null }> {
+/** One job: connected, its work done, closed again. `once`: it changes something (SENT_ONCE). */
+async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number) => Promise<T>, once = false): Promise<{ value: T; key: string | null }> {
   if (!manifest.mcp) throw new ConnectorError(`${manifest.id} is not an MCP server`);
   const { headers, key } = manifest.auth?.scheme === "oauth" ? await signedIn(ctx, manifest) : authFor(ctx.vault, manifest);
   const transport = new StreamableHTTPClientTransport(new URL(`${manifest.origin}${manifest.mcp.path}`), {
-    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, ctx.signal),
+    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, once, ctx.signal),
     requestInit: { headers: { "user-agent": "invincible/0.1 (+https://invincible.sh)", ...(manifest.headers ?? {}), ...headers } },
     reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
   });
@@ -249,10 +250,11 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     : undefined;
   try {
     run();
-    const done = await withMcp({ ...ctx, ...(elicit ? { elicit } : {}) }, manifest, (client, timeout) => {
+    const work = (client: Client, timeout: number) => {
       asked = true;
       return client.callTool({ name: call.remote, arguments: call.args as Record<string, unknown> }, undefined, elicit ? { timeout: Math.max(timeout, MCP_ELICIT_TIMEOUT_MS), signal: held.signal } : { timeout });
-    });
+    };
+    const done = await withMcp({ ...ctx, ...(elicit ? { elicit } : {}) }, manifest, work, call.class !== "read");
     key = done.key;
     const result = done.value as { content?: Content[]; structuredContent?: unknown; isError?: boolean; toolResult?: unknown };
     ok = !result.isError;

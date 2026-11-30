@@ -129,6 +129,40 @@ describe("an HTTP request that changes something", () => {
   });
 });
 
+describe("over a connection kept from a request before it (Bun sends a PUT or a DELETE again, by itself, when one closes)", () => {
+  /** A service that keeps its connections: it answers what reads, and does what changes something, its answer lost. Its requests, as it read them. */
+  const keeps = async () => {
+    const read: string[] = [];
+    let connections = 0;
+    const port = await serve((socket) => {
+      const nth = ++connections;
+      socket.on("data", (data) => {
+        const method = String(data).split(" ")[0]!;
+        read.push(`${method} on ${nth}`);
+        // (Sent again, it would be refused as done already, and the refusal would be all that was said of it.)
+        if (method === "GET") return void socket.write(`HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: keep-alive\r\n\r\n{}`);
+        if (read.filter((r) => !r.startsWith("GET")).length === 1) return void socket.destroy();
+        socket.write(`HTTP/1.1 409 Conflict\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}`);
+      });
+    });
+    return { port, read };
+  };
+  const tool = (method: string, cls: string) => ({ description: method, method, path: "/thing", class: cls });
+
+  for (const [method, cls] of [["PUT", "outward"], ["PUT", "modify"], ["DELETE", "delete"], ["PATCH", "modify"], ["POST", "create"]] as const) {
+    test(`a ${method} (${cls}) goes once, on a connection of its own, and is unknown`, async () => {
+      const { port, read } = await keeps();
+      const manifest = ConnectorManifest.parse({ id: "forge", label: "Forge", origin: `http://127.0.0.1:${port}`, tools: { look: tool("GET", "read"), act: tool(method, cls) } });
+      const ctx = { vault: vault(), timeoutMs: 2_000 };
+      // (Twice, so that the first one's connection is there to be taken.)
+      for (let i = 0; i < 2; i++) expect((await sendConnectorRequest(ctx, manifest, buildRequest(manifest, "look"))).ok).toBe(true);
+      await Bun.sleep(20);
+      expect(await sendConnectorRequest(ctx, manifest, buildRequest(manifest, "act")).catch((error: unknown) => error)).toBeInstanceOf(OutcomeUnknown);
+      expect(read).toEqual(["GET on 1", "GET on 1", `${method} on 2`]);
+    });
+  }
+});
+
 describe("an MCP call that changes something", () => {
   /** A 2025 server written out here: what it does with tools/call is the test's. */
   const mcp = async (onCall: (id: number, socket: { answer(body: string, status?: string): void; destroy(): void }) => void) => {
@@ -163,6 +197,33 @@ describe("an MCP call that changes something", () => {
       server.stop(true);
     }
   };
+
+  test("goes over a connection of its own, as any request that changes something; a read's are kept", async () => {
+    // (Each request's connection, by the port it came from.)
+    const from: (number | undefined)[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req, server) {
+        if (req.method !== "POST") return new Response(null, { status: 405 });
+        const body = (await req.json()) as { id?: number; method: string };
+        from.push(server.requestIP(req)?.port);
+        if (body.id === undefined) return new Response(null, { status: 202 });
+        if (body.method === "initialize") return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } } });
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: "done" }] } });
+      },
+    });
+    const manifest = { id: "srv", label: "Server", origin: `http://127.0.0.1:${server.port}`, mcp: { path: "/mcp" }, tools: {} } as unknown as ConnectorManifest;
+    try {
+      for (const [cls, own] of [["outward", true], ["read", false]] as const) {
+        from.length = 0;
+        for (let i = 0; i < 2; i++) expect((await callMcpTool({ vault: vault() }, manifest, call(cls))).body).toBe("done");
+        expect([cls, from.length, new Set(from).size === from.length]).toEqual([cls, 6, own]);
+      }
+    } finally {
+      server.stop(true);
+    }
+  });
 
   test("no answer in time, or its connection lost: it may have gone through; a read only failed", async () => {
     expect((await ended(await mcp(() => {}), "outward", 500)).result).toMatchObject({ ok: false, unknown: "no answer came in time" });

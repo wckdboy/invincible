@@ -11,6 +11,13 @@ export class OutcomeUnknown extends Error {
   }
 }
 
+/**
+ * How a request that changes something is sent: on a connection of its own, closed after it. On one kept from a request
+ * before it, Bun sends a PUT or a DELETE again, by itself, once the connection closes with no answer (1.4.2 and 1.4.4, as
+ * measured): twice on the wire for one call, and the second's refusal all that is heard of it.
+ */
+export const SENT_ONCE = { keepalive: false } as const;
+
 /** What is said of a request that never left this machine: no name by it, nothing listening, no way there, no certificate to trust. */
 const NEVER_LEFT = new Set([
   "ConnectionRefused",
