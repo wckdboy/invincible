@@ -43,6 +43,7 @@
     "./sign-in-ask": "./src/sign-in-ask.ts",
     "./skills": "./src/skills.ts",
     "./spend": "./src/spend.ts",
+    "./structured": "./src/structured.ts",
     "./eval-reports": "./src/eval-reports.ts",
     "./turns": "./src/turns.ts",
     "./team": "./src/team.ts",
