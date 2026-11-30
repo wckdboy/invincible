@@ -13,3 +13,5 @@ export * from "./tar.ts";
 export * from "./walk.ts";
 export * from "./mac-firewall.ts";
 export * from "./images-refresh.ts";
+export * from "./mcp-server.ts";
+export * from "./mcp-host.ts";

@@ -1,0 +1,273 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { connect as tcp, createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type ConnectorPackage } from "@invincible/core";
+import { egressProxy, INSTALL_CHECK_PY, installArgs, mcpDataVolume, mcpPackageVolume, publicAddress, serverArgs, wayArgs } from "../src/index.ts";
+
+/*
+ * A package's MCP server's sandbox (mcp-server.ts): what its containers are given, its one way out (the node's egress
+ * proxy, to the origins it declared, at public addresses alone), and the check that holds an install to its review.
+ */
+
+const dirs: string[] = [];
+const scratch = () => {
+  // (Short: a unix socket's path is at most 104 bytes on a Mac.)
+  const dir = mkdtempSync(join(tmpdir(), "mcp-"));
+  dirs.push(dir);
+  return dir;
+};
+const servers: Server[] = [];
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  for (const server of servers) server.close();
+});
+
+const pkg: ConnectorPackage = {
+  registry: "npm",
+  name: "@modelcontextprotocol/server-everything",
+  version: "2.4.0",
+  digest: `sha512-${"A".repeat(86)}==`,
+  lock: { digest: "x".repeat(43), packages: 91 },
+  command: "mcp-server-everything",
+  args: ["stdio"],
+  env: { API_TOKEN: { secret: "everything.API_TOKEN" } },
+  reach: [],
+  reviewed: { at: 1, by: "n_owner" },
+};
+
+/** Every `--mount` a container is given, and every bind mount among them. */
+const mounts = (args: string[]) => args.flatMap((arg, i) => (args[i - 1] === "--mount" ? [arg] : []));
+const binds = (args: string[]) => mounts(args).filter((m) => m.startsWith("type=bind") || /^-v$|^--volume$/.test(m));
+
+describe("a package's server's container", () => {
+  test("no capability, nothing that gains one, a read-only root, not root, its caps; no network when it declares none", () => {
+    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg, secrets: ["API_TOKEN"], way: null });
+    const joined = args.join(" ");
+    for (const flag of ["--cap-drop ALL", "--security-opt no-new-privileges:true", "--read-only", "--user 1000:1000", "--network none", "--cpus 1", "--memory 512m", "--memory-swap 512m", "--pids-limit 128", "--ulimit nofile=1024:1024", "--init", "--interactive"]) {
+      expect([flag, joined.includes(flag)]).toEqual([flag, true]);
+    }
+    expect(args).not.toContain("--privileged");
+    expect(joined).not.toMatch(/(^| )--(cap-add|device|pid|ipc|userns|privileged)( |=|$)|unconfined/);
+  });
+
+  test("no host path is visible to it: its own data volume, its package read-only, and no bind mount at all", () => {
+    for (const way of [null, "invincible-mcp-everything-way-t1"]) {
+      const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg: { ...pkg, reach: way ? ["https://api.example.test"] : [] }, secrets: [], way });
+      expect(binds(args)).toEqual([]);
+      expect(args).not.toContain("-v");
+      expect(args).not.toContain("--volume");
+      expect(mounts(args)).toEqual([`type=volume,src=${mcpPackageVolume("everything", pkg)},dst=/pkg,readonly`, `type=volume,src=${mcpDataVolume("everything")},dst=/data`]);
+    }
+  });
+
+  test("its secrets go by name alone: no value is ever an argument", () => {
+    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg, secrets: ["API_TOKEN"], way: null });
+    const envs = args.flatMap((arg, i) => (args[i - 1] === "--env" ? [arg] : []));
+    expect(envs).toContain("API_TOKEN");
+    expect(envs.filter((e) => e.startsWith("API_TOKEN"))).toEqual(["API_TOKEN"]);
+  });
+
+  test("its way out, when it declares origins, is its way-out container's network: the proxy, and nothing else", () => {
+    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg: { ...pkg, reach: ["https://api.example.test"] }, secrets: [], way: "invincible-mcp-everything-way-t1" });
+    expect(args.join(" ")).toContain("--network container:invincible-mcp-everything-way-t1");
+    expect(args).toContain("HTTPS_PROXY=http://127.0.0.1:3128");
+    expect(args).toContain("NODE_USE_ENV_PROXY=1");
+    const way = wayArgs({ id: "everything", node: "n1", tag: "t1", image: "invincible/sandbox:1", user: "1000:1000", proxyDir: "/srv/inv/mcp-way/t1" });
+    expect(way.join(" ")).toContain("--network none");
+    expect(binds(way)).toEqual(["type=bind,src=/srv/inv/mcp-way/t1,dst=/proxy,readonly"]);
+    expect(way.join(" ")).toContain("--cap-drop ALL");
+  });
+
+  test("its caps are its own, as its package says", () => {
+    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg: { ...pkg, limits: { cpus: 0.5, memoryMb: 256 } }, secrets: [], way: null });
+    expect(args.join(" ")).toContain("--cpus 0.5 --memory 256m --memory-swap 256m");
+  });
+
+  test("an image runs by its digest, as its entrypoint says, with no package volume", () => {
+    const oci: ConnectorPackage = { registry: "oci", name: "docker.io/mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], reviewed: pkg.reviewed };
+    const args = serverArgs({ id: "fetch", node: "n1", tag: "t1", pkg: oci, secrets: [], way: null });
+    expect(args).toContain(`docker.io/mcp/fetch@sha256:${"b".repeat(64)}`);
+    expect(args).not.toContain("--entrypoint");
+    expect(mounts(args)).toEqual([`type=volume,src=${mcpDataVolume("fetch")},dst=/data`]);
+  });
+
+  test("its install has no secret, its registry its only way out, its package's volume its one writable mount", () => {
+    const args = installArgs({ id: "everything", node: "n1", tag: "t1", image: "invincible/sandbox:1", way: "invincible-mcp-everything-way-t1", volume: mcpPackageVolume("everything", pkg), pkg });
+    expect(args.join(" ")).toContain("--network container:invincible-mcp-everything-way-t1");
+    expect(binds(args)).toEqual([]);
+    expect(mounts(args)).toEqual([`type=volume,src=${mcpPackageVolume("everything", pkg)},dst=/pkg`]);
+    const envs = args.flatMap((arg, i) => (args[i - 1] === "--env" ? [arg.split("=")[0]] : []));
+    expect(envs).not.toContain("API_TOKEN");
+    expect(args.join(" ")).toContain("--cap-drop ALL");
+  });
+});
+
+describe("the egress proxy", () => {
+  /** A far end that answers what it is sent, as a stand-in for a declared origin. */
+  async function farEnd(): Promise<number> {
+    const server = createServer((socket) => socket.pipe(socket));
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return (server.address() as { port: number }).port;
+  }
+
+  /** Ask the proxy for `line`; its answer's first line, and what comes back through a tunnel it opened. */
+  function ask(socket: string, line: string): Promise<{ status: string; echoed: string }> {
+    return new Promise((resolve) => {
+      const client = tcp({ path: socket });
+      let text = "";
+      client.on("data", (chunk) => {
+        text += chunk.toString("latin1");
+        if (text.includes("\r\n\r\n") && text.startsWith("HTTP/1.1 200")) {
+          if (!text.includes("ping")) client.write("ping");
+          else client.end();
+        }
+      });
+      client.on("close", () => resolve({ status: text.split("\r\n")[0]!, echoed: text.includes("ping") ? "ping" : "" }));
+      client.write(`${line}\r\nHost: x\r\n\r\n`);
+      setTimeout(() => client.destroy(), 3000);
+    });
+  }
+
+  test("a tunnel to a declared origin, at a public address; anything else is refused before anything is reached", async () => {
+    const port = await farEnd();
+    const reached: string[] = [];
+    const socket = join(scratch(), "e.sock");
+    const answers: Record<string, string[]> = {
+      "api.example.test": ["1.1.1.1"],
+      "rebound.example.test": ["127.0.0.1"],
+      "metadata.example.test": ["169.254.169.254"],
+      "lan.example.test": ["192.168.1.20"],
+      "tailnet.example.test": [[100, 101, 102, 103].join(".")],
+      "mixed.example.test": ["1.1.1.1", "10.0.0.7"],
+      "mapped.example.test": ["::ffff:127.0.0.1"],
+      "v6local.example.test": ["fe80::1"],
+    };
+    const proxy = await egressProxy(
+      socket,
+      Object.keys(answers).map((host) => ({ host, port: 443 })),
+      {
+        lookup: async (host) => (answers[host] ?? []).map((address) => ({ address, family: address.includes(":") ? 6 : 4 })),
+        connect: (address, to) => {
+          reached.push(`${address}:${to}`);
+          return tcp({ host: "127.0.0.1", port });
+        },
+      },
+    );
+    expect(await ask(socket, "CONNECT api.example.test:443 HTTP/1.1")).toEqual({ status: "HTTP/1.1 200 Connection Established", echoed: "ping" });
+    // Egress to an undeclared origin: refused, and nothing is looked up or reached.
+    expect((await ask(socket, "CONNECT elsewhere.example.test:443 HTTP/1.1")).status).toBe("HTTP/1.1 403 Forbidden");
+    expect((await ask(socket, "CONNECT api.example.test:8443 HTTP/1.1")).status).toBe("HTTP/1.1 403 Forbidden");
+    expect((await ask(socket, "GET http://api.example.test/ HTTP/1.1")).status).toBe("HTTP/1.1 403 Forbidden");
+    expect((await ask(socket, "CONNECT 1.1.1.1:443 HTTP/1.1")).status).toBe("HTTP/1.1 403 Forbidden");
+    // A declared name that answers with this machine, a metadata address, your LAN or tailnet: refused.
+    for (const host of ["rebound", "metadata", "lan", "tailnet", "mixed", "mapped", "v6local"]) {
+      expect([host, (await ask(socket, `CONNECT ${host}.example.test:443 HTTP/1.1`)).status]).toEqual([host, "HTTP/1.1 403 Forbidden"]);
+    }
+    expect(reached).toEqual(["1.1.1.1:443"]);
+    const counts = proxy.close();
+    expect(counts.tunnels).toEqual({ "api.example.test:443": 1 });
+    expect(counts.refused).toBe(11);
+  });
+
+  test("an address is public only if the internet's: never loopback, private, shared, link-local, reserved or a test range", () => {
+    for (const ip of ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111", "2a00:1450:4001:80b::200e"]) expect([ip, publicAddress(ip)]).toEqual([ip, true]);
+    for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.248.1", "192.168.0.1", [100, 64, 0, 1].join("."), "169.254.169.254", "0.0.0.0", "224.0.0.1", "255.255.255.255", "192.0.2.10", "198.51.100.7", "203.0.113.9", "198.18.0.1", "::1", "::", "fe80::1", "fd00::1", "fc12::3", "ff02::1", "::ffff:10.0.0.1", "::ffff:7f00:1", "64:ff9b::a00:1", "2001:db8::1", "2002:a00:1::1", "2001::1", "not-an-address", "localhost"]) {
+      expect([ip, publicAddress(ip)]).toEqual([ip, false]);
+    }
+  });
+});
+
+describe("the install's check", () => {
+  const python = Bun.which("python3");
+  const check = (args: string[]) => {
+    const run = Bun.spawnSync([python!, "-I", "-c", INSTALL_CHECK_PY, ...args], { stdout: "pipe", stderr: "pipe" });
+    return { code: run.exitCode, out: run.stdout.toString().trim(), err: run.stderr.toString().trim() };
+  };
+  const integrity = (c: string) => `sha512-${c.repeat(86)}==`;
+
+  /** An npm install's tree, as npm leaves it: its lockfile, its package's package.json, its bin. */
+  function npmTree(lock: Record<string, unknown>, bin: unknown = { "mcp-server-everything": "dist/index.js" }): string {
+    const root = scratch();
+    writeFileSync(join(root, "package-lock.json"), JSON.stringify({ lockfileVersion: 3, packages: lock }));
+    mkdirSync(join(root, "node_modules", "@modelcontextprotocol", "server-everything"), { recursive: true });
+    writeFileSync(join(root, "node_modules", "@modelcontextprotocol", "server-everything", "package.json"), JSON.stringify({ name: pkg.name, bin }));
+    mkdirSync(join(root, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(join(root, "node_modules", ".bin", "mcp-server-everything"), "");
+    return root;
+  }
+  const good = {
+    "": { name: "invincible-mcp-package" },
+    "node_modules/@modelcontextprotocol/server-everything": { version: "2.4.0", resolved: "https://registry.npmjs.org/@modelcontextprotocol/server-everything/-/server-everything-2.4.0.tgz", integrity: integrity("A") },
+    "node_modules/zod": { version: "4.1.0", resolved: "https://registry.npmjs.org/zod/-/zod-4.1.0.tgz", integrity: integrity("B") },
+  };
+
+  test.if(!!python)("npm: what it installed is the version and digest reviewed, every dependency the registry's with its digest: its lock and command", () => {
+    const run = check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("A"), ""]);
+    expect(run.code).toBe(0);
+    const found = JSON.parse(run.out.split("\n").at(-1)!);
+    expect(found.command).toBe("mcp-server-everything");
+    expect(found.lock.packages).toBe(2);
+    expect(found.lock.digest).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // The same tree is the same lock; a dependency of another digest is another.
+    expect(JSON.parse(check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("A"), ""]).out).lock.digest).toBe(found.lock.digest);
+    const moved = { ...good, "node_modules/zod": { ...good["node_modules/zod"], integrity: integrity("C") } };
+    expect(JSON.parse(check(["npm", npmTree(moved), pkg.name, "2.4.0", integrity("A"), ""]).out).lock.digest).not.toBe(found.lock.digest);
+  });
+
+  test.if(!!python)("npm: a digest mismatch is refused (exit 3), and so is another version", () => {
+    const run = check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("Z"), ""]);
+    expect([run.code, run.err]).toEqual([3, expect.stringContaining("digest mismatch")]);
+    expect(check(["npm", npmTree(good), pkg.name, "2.4.1", integrity("A"), ""]).code).toBe(3);
+  });
+
+  test.if(!!python)("npm: a dependency from anywhere but the registry, or without a sha512 digest, is refused", () => {
+    const git = { ...good, "node_modules/zod": { version: "4.1.0", resolved: "git+ssh://git@github.com/colinhacks/zod.git#abc", integrity: integrity("B") } };
+    expect(check(["npm", npmTree(git), pkg.name, "2.4.0", integrity("A"), ""]).code).toBe(1);
+    const sha1 = { ...good, "node_modules/zod": { ...good["node_modules/zod"], integrity: "sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA=" } };
+    expect(check(["npm", npmTree(sha1), pkg.name, "2.4.0", integrity("A"), ""]).code).toBe(1);
+    const linked = { ...good, "node_modules/zod": { link: true, resolved: "../zod" } };
+    expect(check(["npm", npmTree(linked), pkg.name, "2.4.0", integrity("A"), ""]).code).toBe(1);
+  });
+
+  test.if(!!python)("npm: its command is one of its bins, named when it has several", () => {
+    const several = { a: "a.js", b: "b.js" };
+    expect(check(["npm", npmTree(good, several), pkg.name, "2.4.0", integrity("A"), ""]).err).toContain("name the one to start");
+    expect(check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("A"), "other"]).err).toContain("has no command other");
+    expect(check(["npm", npmTree(good, null), pkg.name, "2.4.0", integrity("A"), ""]).err).toContain("no command to start");
+  });
+
+  test.if(!!python)("PyPI: the wheel fetched is the one reviewed, by its sha256; then pip's report holds every dependency to PyPI's files", () => {
+    const dl = scratch();
+    const file = "mcp_server_fetch-2026.11.27-py3-none-any.whl";
+    writeFileSync(join(dl, file), "wheel bytes");
+    const sha = new Bun.CryptoHasher("sha256").update("wheel bytes").digest("hex");
+    expect(check(["wheel", dl, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, file]).code).toBe(0);
+    const mismatch = check(["wheel", dl, "mcp-server-fetch", "2026.11.27", `sha256:${"0".repeat(64)}`, file]);
+    expect([mismatch.code, mismatch.err]).toEqual([3, expect.stringContaining("digest mismatch")]);
+    expect(check(["wheel", dl, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "other-1.0-py3-none-any.whl"]).code).toBe(3);
+
+    const root = scratch();
+    const info = join(root, "venv", "lib", "python3.13", "site-packages", "mcp_server_fetch-2026.11.27.dist-info");
+    mkdirSync(info, { recursive: true });
+    writeFileSync(join(info, "entry_points.txt"), "[console_scripts]\nmcp-server-fetch = mcp_server_fetch:main\n");
+    mkdirSync(join(root, "venv", "bin"), { recursive: true });
+    writeFileSync(join(root, "venv", "bin", "mcp-server-fetch"), "");
+    const report = (items: unknown[]) => {
+      const at = join(scratch(), "report.json");
+      writeFileSync(at, JSON.stringify({ version: "1", install: items }));
+      return at;
+    };
+    const top = { metadata: { name: "mcp-server-fetch", version: "2026.11.27" }, download_info: { url: `file:///tmp/dl/${file}`, archive_info: {} } };
+    const dep = { metadata: { name: "httpx", version: "0.28.1" }, download_info: { url: "https://files.pythonhosted.org/packages/x/httpx-0.28.1-py3-none-any.whl", archive_info: { hashes: { sha256: "c".repeat(64) } } } };
+    const ok = check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, dep])]);
+    expect([ok.code, ok.err]).toEqual([0, ""]);
+    expect(JSON.parse(ok.out)).toEqual({ lock: { digest: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), packages: 2 }, command: "mcp-server-fetch" });
+    const elsewhere = { ...dep, download_info: { url: "https://pypi.example.test/httpx.whl", archive_info: { hashes: { sha256: "c".repeat(64) } } } };
+    expect(check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, elsewhere])]).code).toBe(1);
+    const unhashed = { ...dep, download_info: { url: dep.download_info.url, archive_info: {} } };
+    expect(check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, unhashed])]).code).toBe(1);
+  });
+});
