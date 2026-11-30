@@ -927,14 +927,18 @@ your agents (prompt injection through tool output). What holds:
 
 The node as an A2A server is a door from the internet into your agents' work ([A2A.md](A2A.md)). Tested in
 `packages/node/test/a2a-serve.test.ts` (against stand-ins of the authorization server and of connected apps, to their
-contracts, and of your agents), `a2a-serve.e2e.test.ts` and `a2a-stream-timer.e2e.test.ts` (a real node); and what the team asks of it in `team.test.ts`. A rule marked tested has a
+contracts, and of your agents), `a2a-apps.e2e.test.ts` (a real node and its real connected apps) and
+`a2a-stream-timer.e2e.test.ts` (a real node's listener); and what the team asks of it in `team.test.ts`. A rule marked tested has a
 test; 131 of them were taken out one at a time on 30 November 2026 (three with the rule that stands behind them, L5's), and
 each one's test went red.
 
 - **Shut until you open it.** Off until you turn it on, no agent until you offer one, and nothing served without the
   node's authorization server and connected apps, or while they are off: every address answers 404, and asking costs nothing: where this node is isn't
   looked for while it is shut, nor to push where there is nothing to push, and those who ask share one look (tested each;
-  S3). It
+  S3). Proven at the socket, every address on both listeners, for no token, the admin's, an agent's and a made-up one: 404
+  as a node comes, and with any one of a public origin, connected apps, A2A itself or an offered agent missing; with all of
+  them and no app connected, its card, its keys and where to ask to connect, and a 401 for every operation. While it isn't
+  served the authorization server has no such resource: not in its metadata, not to authorize, not to allow (tested). It
   answers on the listener the public origin reaches alone; on loopback, which takes the admin token, it is a 404, and
   the admin's token or an agent's is none where it is served (tested). Only you turn it on and choose (`fleet:admin`, a
   terminal or a device of yours; another agent of yours gets 403, tested). An agent holding your keys, or in sensitive
@@ -953,7 +957,10 @@ each one's test went red.
   never was, to get, list, cancel, stream, push and message (tested). An agent it may not reach (not offered, not its
   grant's, holding keys, sensitive, or none) is a 403 in the same words (tested). **Every ask is a proposal that waits
   for you**, made by connected apps' own rule, its budget charged against the one count of its day: past it the task is
-  rejected with nothing asked, at $0, the default, always (tested). The same message, sent again or twice at once, is
+  rejected with nothing asked, at $0, the default, always (tested). Your yes names the app; the primary gets nothing of it, by
+  its yes or no, its own approval, a resume or a give again, its words given as its own task, as a step of an outcome, or sent
+  to an outside agent you allowed (each tested through your conversation with it); nor is it an agent's, a loop's or the app's
+  own to decide (403, tested). Declined, it stays yours for a day. It is withdrawn with the app's access (tested). The same message, sent again or twice at once, is
   asked once (tested). Past a limit, or where it can't be made, it is rejected in fixed words; why (a grant's id, its money,
   an agent's node) is in this node's log alone (tested; S6, S7). A call's body is 256 KB and 32 levels deep at most, counted before anything is made of it
   (tested); a grant keeps its last twenty rejected tasks (tested).
@@ -973,13 +980,17 @@ each one's test went red.
   and ten minutes (neither tested); one there is no room for asks for nothing, its place kept before anything is asked, as a push address's is (tested; S4).
   They outlast their listener's idle timer, in either binding and however begun (tested through a real node, at a listener
   with a four-second one, on Bun 1.4.2 and 1.4.4: each is cut where nothing lets it). A call's body comes within ten seconds (tested; S11).
-- **Prompt injection by a caller.** Its words reach your agent fenced under a mark of this node's own (their digest, keyed
-  with a key kept with its database: nobody else can work one out, however many words they try; tested, S8), as a stranger's, never the owner's, granting nothing (tested), and with nothing in them you can't
+- **Prompt injection by a caller.** Its words are the whole of the task's goal (the node wrote a sentence of its own around
+  them until connected apps came, which hid them from the rule that holds the primary off an app's words: tested), and reach
+  your agent's planner, engineer and reviewer fenced as every app's do, under a mark keyed with a key of the node's process:
+  nobody else can work one out, however many words they try (tested; S8, for every app's, MCP's too). They grant nothing
+  (tested), and have nothing in them you can't
   see where you read them to approve (tested; M3). Its task is called by this node's own words ("Asked by Connected app
   “…”"), never the stranger's first line, and the app's name closes no quotes it is in, whatever in it looks like one
   (tested; M3, L6); it runs, once you approve it, in your agent's VM with
   that agent's gates and reviewer, as any task does.
-- **Data leaving.** What goes back is whether it was proven (counts and a verdict), its cost, and of work that was proven
+- **Data leaving.** You are told that what an agent says goes back, where you allow the app and beside each answer to it, and
+  so is the agent, outside the marks (tested); an app over MCP reads how its task ended and no more. What goes back is whether it was proven (counts and a verdict), its cost, and of work that was proven
   what its agent said (cut at 20,000 characters), unless that looks like it holds a key, whole or at the cut, though
   something hides in it: then a fixed sentence goes in its place, and a line of this node's log says so (tested; L7). Of any other, at work or ended, the node's own fixed words for its
   state: never its progress, an error, a gate's command, or what a run that stopped was stopped on (tested).

@@ -200,7 +200,8 @@ said only inside the OAuth layer, where it is the specification's word.
 The authorization server (`packages/node/src/auth-server.ts`, its contract `packages/core/src/oauth.ts`) knows
 nothing of MCP. What it gives a resource, the same for every one, so A2A forks nothing:
 
-- **Registration.** `register({ path: "/a2a", scopes: ["chat"], waiting: [] })`. The resource gets its own protected
+- **Registration.** `A2A_RESOURCE`: `{ path: "/a2a", scopes: ["chat"], waiting: [], answered: true }`, with `on`, which says
+  whether it is served now: not, it is in no metadata, and no app is authorized or allowed for it. The resource gets its own protected
   resource metadata (`/.well-known/oauth-protected-resource/a2a`); the authorization server's metadata and endpoints
   (issuer, authorize, token, register, revoke) are one for all. A consent is split as the resource says: its `waiting`
   scopes wait for your approval, the rest are granted at once.
@@ -215,5 +216,8 @@ nothing of MCP. What it gives a resource, the same for every one, so A2A forks n
   back if you decline that task); `spent(grant, usd, what)` keeps what was spent after the fact (a turn's model calls);
   `committed` and `left` read the day. Every resource charges here, so whatever a grant causes counts against one day,
   and reaching it is an event the apps layer says as a notice.
+- **What is said back.** A resource that answers (`answered`) says so on its consent page, and a task an app asked for there
+  says so beside your answer and to its agent (`TeamTaskApp.answered`): what the agent says at the end goes back to the app.
+  The MCP endpoint doesn't: an app there reads how its task ended.
 - **Your control.** Connected apps lists every grant, whatever its resource, and says which (MCP, A2A); revoking,
   approving and the limit are the same for all.

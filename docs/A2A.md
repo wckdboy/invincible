@@ -106,15 +106,19 @@ off until you turn it on, offers no agent until you choose one, and serves nothi
   with the agents it may ask and its dollars a day. Each call is authorized before anything of it is read: a missing,
   expired, revoked or another resource's token is a 401 that names where to learn how to get one (RFC 9728); a grant
   without `chat`, or a page of another site's, a 403. It is `app.<grant>` in the ledger, and held to every limit an app
-  is: its calls a minute and a day, its asks, its day's money. None of it is counted here.
+  is: its calls a minute and a day, its asks, its day's money. None of it is counted here. The authorization server knows
+  of A2A only while it is served: otherwise it is in no metadata, and no app is authorized or allowed for it.
 - **What a message becomes**: a task asked of the agent it names (its skill's id in the message's metadata, `skill`; with
   none, the first you offer that its grant names), exactly as an app's tool asks over MCP: **a proposal that waits for
   you**, which only you approve, its budget ($1 unless it names one, $3 at most) charged against its grant's day. Past a
   limit ($0 a day unless you gave more), or where it can't be made, the task is rejected in the node's fixed words (why is
   in this node's log) and nothing is asked. An agent it may not
   reach, offered or not, is a 403 in the same words whether that agent exists or not. The same message sent again
-  (`messageId`) is the task it was. Its words reach your agent fenced, as a stranger's, with what it may say back, and
-  nothing in them you can't see; the task is called "Asked by Connected app “…”", never by their first line. A
+  (`messageId`) is the task it was, and one this node stopped in the middle of asking is never asked again: it says that it
+  may have been. The task's goal is the app's words alone, with nothing in them you can't see, so you approve what your
+  agent is given, fenced as every app's, and the primary is held off them while you haven't; the task is called "Asked by
+  Connected app “…”", never by their first line. Your yes names the app, as to any ask of an app's, and says, as the consent
+  page did, that **what the agent says at the end goes back to the app**; so is the agent told. A
   message to a task already asked is refused: its agent works from what it was asked, and you alone steer it.
 - **Where it differs from the protocol**: SendMessage answers at once, whatever `returnImmediately` says, for what it
   asks waits for a person: its caller reads the task, streams it or is pushed to.
@@ -131,9 +135,11 @@ off until you turn it on, offers no agent until you choose one, and serves nothi
   to the internet, judged again at every send and made to the very address judged, with the caller's own credentials
   and `X-A2A-Notification-Token`, only while its grant stands (an ended grant's are let go of, served or not): three to a task, sixty to an app, eight told at once and two of any one app's, let
   go of after three failures in a row.
-- **What it needs from connected apps**: they attach themselves (`a2aServer.attach`): the authorization server
-  (`verify`, `grant`, `alive`, `resourceMetadataUrl`, with `A2A_RESOURCE` among its resources) and their rules (`on`,
-  `count`, `ask`). An A2A caller is listed among the connected apps. Until they do, nothing is served.
+- **What it needs from connected apps**: the node attaches them (`a2aServer.attach`, server.ts): the authorization server
+  (`verify`, `grant`, `alive`, `resourceMetadataUrl`, with `A2A_RESOURCE` among its resources while it is served) and their
+  rules (`on`, `count`, `ask`, `record`). An ask is `appAsk`, as `team_ask`'s: bounded in a day and in what waits, charged to
+  its grant's day, a proposal, run in a VM of its own on a Linux node with Docker, withdrawn with the app's access. Each call
+  that asks, changes or is refused is a ledger line of connected apps' own. An A2A caller is listed among the connected apps.
 
 | Route | Who | Scope |
 |---|---|---|

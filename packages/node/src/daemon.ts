@@ -104,7 +104,7 @@ export interface Daemon {
   looks: LookRunner;
   /** Your chats, on this node. */
   chats: ChatStore;
-  /** Your agents over A2A: connected apps and their authorization server attach themselves here. */
+  /** Your agents over A2A: connected apps and their authorization server are attached here (server.ts). */
   a2aServer: A2AServer;
   /** The doctor: one look at this node's whole installation (doctor.ts). */
   doctor(opts?: DoctorOptions): Promise<DoctorRun>;
