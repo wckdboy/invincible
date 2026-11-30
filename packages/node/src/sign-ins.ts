@@ -49,6 +49,9 @@ const sleeping = (ms: number, signal: AbortSignal): Promise<void> =>
 
 export type Started = { flow: "code"; url: string } | { flow: "device"; code: string; url: string; expires: number };
 
+/** The server a connector's sign-in is for: its address, and whose sign-in it is (null: it doesn't sign in). */
+const addressOf = (manifest: ConnectorManifest | null): string | null => (manifest?.auth?.scheme === "oauth" ? `${manifest.auth.oauth?.provider} ${new URL(manifest.origin).origin}${manifest.mcp?.path ?? ""}` : null);
+
 /** What went wrong at a sign-in's server: in our words where they are ours, else in its own (the SDK's error carries them), and none of what it was sent. */
 function itSaid(error: unknown, sent: (string | undefined)[], max: number): string {
   if (error instanceof OAuthError || error instanceof ConnectorError) return error.message;
@@ -89,7 +92,7 @@ export function callbackOf(redirect: string): string {
 }
 
 export class SignIns {
-  private readonly waiting = new Map<string, { connector: string; verifier: string; redirect: string; until: number; mcp?: McpPending }>();
+  private readonly waiting = new Map<string, { connector: string; label: string; at: string | null; verifier: string; redirect: string; until: number; mcp?: McpPending }>();
   private readonly polls = new Map<string, AbortController>();
   private readonly now: () => number;
 
@@ -138,7 +141,7 @@ export class SignIns {
       for (const [state, w] of this.waiting) if (w.until <= this.now()) this.waiting.delete(state);
       const state = b64u(randomBytes(32));
       const verifier = b64u(randomBytes(32));
-      this.waiting.set(state, { connector: manifest.id, verifier, redirect: back, until: this.now() + WAIT_MS });
+      this.waiting.set(state, { connector: manifest.id, label: manifest.label, at: addressOf(manifest), verifier, redirect: back, until: this.now() + WAIT_MS });
       const url = new URL(ends.authorize!);
       for (const [k, v] of Object.entries({
         client_id: keep.client,
@@ -194,7 +197,7 @@ export class SignIns {
     } catch (error) {
       throw new SignInError(502, `${manifest.label}'s sign-in couldn't start: ${itSaid(error, [state], 200)}`);
     }
-    this.waiting.set(state, { connector: manifest.id, verifier: started.verifier, redirect: started.redirect, until: this.now() + WAIT_MS, mcp: started.pending });
+    this.waiting.set(state, { connector: manifest.id, label: manifest.label, at: addressOf(manifest), verifier: started.verifier, redirect: started.redirect, until: this.now() + WAIT_MS, mcp: started.pending });
     return { flow: "code", url: started.url };
   }
 
@@ -216,10 +219,15 @@ export class SignIns {
         return { ok: false, message: "The answer didn't come from the sign-in server you were sent to, so nothing in it was used and nothing was kept. Start it again from Invincible." };
       }
     }
+    // (What comes back is kept for the server it was begun for: one under its name at another address since, or that signs
+    // in otherwise, or that is gone, is another, and neither the code nor what it is traded for is its.)
+    const changed = { ok: false, message: `${waited.label} was changed since this sign-in began, so nothing in it was used and nothing was kept. Start it again from Invincible.` };
+    const still = () => addressOf(this.d.manifest(waited.connector)) === waited.at;
+    if (!still()) return changed;
     const error = params.get("error");
     const who = waited.mcp ? (this.d.manifest(waited.connector)?.label ?? waited.connector) : "Google";
     if (error) return { ok: false, message: `${who} said ${/^[a-z_]{1,40}$/.test(error) ? error : quoted(error, [], 80)}. Nothing was kept.` };
-    if (waited.mcp) return this.finishMcp(waited.connector, waited.mcp, params.get("code"), iss, waited.verifier, waited.redirect);
+    if (waited.mcp) return this.finishMcp(waited.connector, waited.mcp, params.get("code"), iss, waited.verifier, waited.redirect, () => (still() ? null : changed));
     const code = params.get("code");
     const { manifest, provider, scopes } = this.oauthOf(waited.connector);
     const keep = this.keep(manifest);
@@ -234,6 +242,7 @@ export class SignIns {
         ...(keep.secret ? { client_secret: keep.secret } : {}),
         code_verifier: waited.verifier,
       });
+      if (!still()) return changed;
       if (!answer.refresh) return { ok: false, message: "Google gave no lasting sign-in. Remove the app's access in your Google Account's security settings, then sign in again." };
       // Google's page has a box for each thing asked, and a box left unticked is a sign-in without it: say which.
       const asked = scopes.filter((s) => s.startsWith("https://"));
@@ -251,11 +260,13 @@ export class SignIns {
     }
   }
 
-  private async finishMcp(id: string, pending: McpPending, code: string | null, iss: string | undefined, verifier: string, redirect: string): Promise<{ ok: boolean; message: string }> {
+  private async finishMcp(id: string, pending: McpPending, code: string | null, iss: string | undefined, verifier: string, redirect: string, changed: () => { ok: boolean; message: string } | null): Promise<{ ok: boolean; message: string }> {
     const { manifest } = this.oauthOf(id);
     if (!code) return { ok: false, message: "Nothing came back to sign in with. Start it again from Invincible." };
     try {
       const keep = await finishMcpSignIn(pending, { code, verifier, redirect, now: this.now(), ...(iss !== undefined ? { iss } : {}), ...(this.d.fetch ? { fetch: this.d.fetch } : {}) });
+      const other = changed();
+      if (other) return other;
       this.seal(manifest, keep);
       this.d.log(`signed in to ${manifest.id}`);
       this.d.signedIn?.(manifest.id);

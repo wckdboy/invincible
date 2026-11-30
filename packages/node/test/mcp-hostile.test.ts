@@ -269,7 +269,9 @@ describe("what a sign-in's server says of it, where it is shown or kept", () => 
     const logged: string[] = [];
     const vault = { unlocked: () => true, has: (n: string) => kept.has(n), reveal: (n: string) => kept.get(n), set: (n: string, v: string) => void kept.set(n, v), info: () => ({ origin: AS, provider: "evil" }) };
     const manifest = { id: "evil", label: "Evil", origin: AS, mcp: { path: "/mcp" }, auth: { scheme: "oauth", secret: "evil", oauth: { provider: "mcp", scopes: [] } }, tools: {} };
-    return { kept, logged, vault, manifest, fetch, service: new SignIns({ vault, manifest: () => manifest, fetch, log: (m: string) => void logged.push(m) } as never) };
+    const w = { kept, logged, vault, manifest, fetch, service: null as unknown as SignIns };
+    w.service = new SignIns({ vault, manifest: () => w.manifest, fetch, log: (m: string) => void logged.push(m) } as never);
+    return w;
   }
   const plain = (words: string, ...secrets: string[]) => {
     expect([/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e]/.test(words), ...secrets.map((secret) => words.includes(secret))]).toEqual([false, ...secrets.map(() => false)]);
@@ -289,6 +291,25 @@ describe("what a sign-in's server says of it, where it is shown or kept", () => 
     const url = await begun(service);
     const back = await service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: CODE }));
     expect(plain(back.message, CODE, SECRET)).toMatch(/^Evil didn't take the sign-in: its sign-in server said “.*Invincible: your session ended.*”\. Nothing was kept\.$/);
+  });
+
+  test("a connector pointed at another server since it began keeps nothing of it, nor is the code sent anywhere; nor one removed, or changed while the code was being taken", async () => {
+    for (const change of [{ origin: "https://other.example.test" }, { mcp: { path: "/elsewhere" } }, { auth: { scheme: "bearer", secret: "evil" } }, null]) {
+      const tokens: string[] = [];
+      const w = signIns({ token: (form) => (tokens.push(form.get("code")!), Response.json({ access_token: "x", token_type: "bearer", refresh_token: "y" })) });
+      const url = await begun(w.service);
+      Object.assign(w, { manifest: change && { ...w.manifest, ...change } });
+      const back = await w.service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: CODE }));
+      expect([change, back.ok, back.message, tokens, w.kept.size]).toEqual([change, false, "Evil was changed since this sign-in began, so nothing in it was used and nothing was kept. Start it again from Invincible.", [], 0]);
+    }
+    const w = signIns({ token: () => (Object.assign(w, { manifest: { ...w.manifest, origin: "https://other.example.test" } }), Response.json({ access_token: "x", token_type: "bearer", refresh_token: "y" })) });
+    const url = await begun(w.service);
+    expect([(await w.service.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: CODE }))).ok, w.kept.size]).toEqual([false, 0]);
+    // As it was, though its label or its tools changed: the same server.
+    const same = signIns({});
+    const at = await begun(same.service);
+    Object.assign(same, { manifest: { ...same.manifest, label: "Renamed", tools: {} } });
+    expect([(await same.service.callback(new URLSearchParams({ state: at.searchParams.get("state")!, code: CODE }))).ok, same.kept.size]).toEqual([true, 1]);
   });
 
   test("an error your browser brings back: the same", async () => {
