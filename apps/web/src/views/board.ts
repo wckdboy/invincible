@@ -13,7 +13,7 @@ import { cx, h, keepPlace, replace, type Scope } from "../ui/dom.ts";
 import { icon } from "../ui/icons.ts";
 import { openSeat, type Seat, seatFace, type Table, tableOf, tableSources } from "./roster.ts";
 import { editAgent, editRoom, giveToAgents } from "./team-forms.ts";
-import { outsideSection } from "./outside.ts";
+import { outsideSection, servingSection } from "./outside.ts";
 import { seatsLine } from "../lib/roster.ts";
 
 /*
@@ -135,8 +135,9 @@ export function agentsHome(ctx: Ctx, root: HTMLElement, scope: Scope): void {
             ? h("div", { class: "board" }, ...now.seats.map((seated) => card(seated, now)), seatNew ? h("button", { type: "button", class: "card agent-card agent-card-add", onclick: () => void editAgent(ctx) }, h("span", { class: "agent-card-plus" }, icon("plus", { size: 18 })), "Seat an agent") : null)
             : list([...now.seats.map((seated) => row(seated, now)), seatNew ? listRow({ lead: "plus", title: "Seat an agent", sub: "A name, a lasting job and a workspace of its own", onClick: () => void editAgent(ctx) }) : null]),
         ),
-        // (Someone else's agents beside yours: outside, each with its host in full, views/outside.ts.)
+        // (Someone else's agents beside yours: outside, each with its host in full, views/outside.ts; and yours, over A2A, for the apps you connect.)
         outsideSection(ctx),
+        serving,
         section(
               "Rooms",
               { count: now.rooms.length ? `${now.rooms.length}` : undefined, actions: canEdit && agents ? button("New room", { variant: "ghost", size: "sm", icon: "hash", onClick: () => editRoom(ctx) }) : null },
@@ -156,6 +157,8 @@ export function agentsHome(ctx: Ctx, root: HTMLElement, scope: Scope): void {
     );
   }
 
+  /** Your agents over A2A: one section for the page's life, filled as the node answers (views/outside.ts). */
+  const serving = servingSection(ctx, scope.signal);
   for (const source of tableSources(ctx)) scope.add(source.subscribe(render));
   scope.add(ctx.live.outside.subscribe(render));
   const media = () => render();

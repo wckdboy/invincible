@@ -1715,6 +1715,8 @@ try {
         ? [
             { name: "primary-given-outside", hash: `#/chat?c=${outsideChat}`, wait: ".turn.assistant .given-outside" },
             { name: "agents-outside", hash: "#/team", wait: '[data-key="outside:trip-planner"]', steps: [`document.querySelector('[data-key="outside:trip-planner"]')?.scrollIntoView({ block: "center" })`] },
+            // (Your agents over A2A: the A2A server's switch, why it serves nothing here, and whom it offers.)
+            { name: "agents-serving", hash: "#/team", wait: '[data-key="expose:ada"]', steps: [`document.querySelector('[data-key="expose:ada"]')?.scrollIntoView({ block: "center" })`] },
           ]
         : []),
       ...(shippedTask ? [{ name: "task-shipped", hash: `#/task/${shippedTask}`, wait: ".thread-page .proof" }] : []),

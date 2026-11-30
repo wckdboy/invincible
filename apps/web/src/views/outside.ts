@@ -1,4 +1,4 @@
-import { A2A_LIMITS, type OutsideAgentView, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
+import { A2A_LIMITS, type A2AServeStatus, type OutsideAgentView, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
 import { type Ctx, errorMessage } from "../context.ts";
 import { outsideAskWords, outsideCalled, outsideEcho, outsideGivenBy, outsideLine, outsideUnsendable, signatureWords } from "../lib/outside.ts";
 import { relativeTime } from "../lib/time.ts";
@@ -53,6 +53,63 @@ export function outsideSection(ctx: Ctx): HTMLElement | null {
       { empty: { icon: "globe", title: "No outside agents", body: "Add one by its address: its card is read from there and checked, and you see who it is before it is sent anything." } },
     ),
   );
+}
+
+/**
+ * Your agents over A2A (the node's A2A server), yours alone: whether it serves them and why not, its card's
+ * address, and which of your agents it offers (none until you say). Drawn in its place from its first frame, filled as
+ * the node answers.
+ */
+export function servingSection(ctx: Ctx, signal: AbortSignal): HTMLElement | null {
+  if (!ctx.can("fleet:admin")) return null;
+  const body = h("div", { class: "serving-body" }, h("div", { class: "skeleton sk-line" }));
+  const host = section("Your agents over A2A", { note: "Over A2A, at this node's public address: each caller allowed by you as a connected app, held to the agents and the money a day you gave it." }, body);
+  let status: A2AServeStatus | null = null;
+  const draw = (): void => {
+    if (!status) return;
+    const agents = ctx.live.team.value?.agents ?? [];
+    const exposed = new Set(status.exposed.map((e) => e.agent));
+    replace(
+      body,
+      list([
+        listRow({
+          lead: "globe",
+          title: switchControl("Serve them over A2A", status.on, (on) => void change("/api/a2a/serving", { on })),
+          sub: status.served ? h("span", {}, "Its card is at ", h("span", { class: "tech" }, status.card ?? "")) : `Not served${status.why ? `: ${status.why}` : ""}.`,
+          wrap: true,
+        }),
+        ...agents.map((agent) => {
+          const never = agent.keys?.length ? "It holds keys of yours: never offered." : agent.sensitive ? "It works in sensitive mode: never offered." : null;
+          return listRow({
+            lead: "user",
+            title: switchControl(`Offer ${agent.name}`, exposed.has(agent.id), (on) => void change("/api/a2a/expose", { agent: agent.id, on }), { disabled: Boolean(never) && !exposed.has(agent.id) }),
+            sub: never ?? (exposed.has(agent.id) ? (status!.exposed.find((e) => e.agent === agent.id)?.description ?? "") : "Not offered"),
+            wrap: true,
+            key: `expose:${agent.id}`,
+          });
+        }),
+      ]),
+    );
+  };
+  const read = (): void =>
+    void ctx.api.get<A2AServeStatus>("/api/a2a/serving", signal).then(
+      (next) => {
+        status = next;
+        draw();
+      },
+      () => replace(body, callout("quiet", "This node doesn't serve agents over A2A.")),
+    );
+  const change = async (path: string, input: unknown): Promise<void> => {
+    try {
+      status = await ctx.api.post<A2AServeStatus>(path, input);
+      draw();
+    } catch (error) {
+      toast("Not changed", { tone: "error", description: errorMessage(error) });
+      read();
+    }
+  };
+  read();
+  return host;
 }
 
 /** Add one by its address: its card is read from its own origin, and its page opens. */
