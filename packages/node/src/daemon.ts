@@ -861,7 +861,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
         ? new McpServerHost({ node: identity.id, root: join(home.dir, "mcp"), ...(opts.docker ? { runner: opts.docker } : {}), ...(opts.dockerBinary ? { bin: opts.dockerBinary } : {}), ...(opts.spawnMcp ? { spawn: opts.spawnMcp } : {}) })
         : null;
   // What a crash left of a package's server here goes before any is started; each idle one stops after its idle minutes.
-  const reaped = mcpHost?.reap().then((left) => left.length && log(`mcp: removed ${left.length} container(s) a package's server left`)).catch(() => {});
+  const reaped = mcpHost?.reap().then((left) => left.length && log(`mcp: removed ${left.length} container(s) a package's server left`)).catch((error: Error) => log(`mcp: what a package's server left couldn't be looked for, and none is started until it was: ${error.message}`));
   const packages = new McpPackages({ host: mcpHost, ...(reaped ? { ready: reaped } : {}), vault, store, identity, node: config.name, local, ledger, log, ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.mcpRegistry ? { registry: opts.mcpRegistry } : {}) });
   const packageSweep = setInterval(() => void packages.sweep().catch((error: Error) => log(`mcp sweep: ${error.message}`)), 30_000);
   packageSweep.unref?.();

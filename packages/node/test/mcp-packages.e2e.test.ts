@@ -219,7 +219,9 @@ beforeAll(async () => {
 
 afterEach(() => {
   fixtureMode = "";
-  installing = Promise.resolve();
+  installing = pulling = giving = removing = registryAnswers = npmAnswers = Promise.resolve();
+  stays = "";
+  trouble = false;
 });
 
 afterAll(async () => {
@@ -829,6 +831,38 @@ describe("a start, and what is held to what you approved", () => {
     await remove("turning");
   });
 
+  test("M2: one left on its way up is gone before it is said to be stopped, or another is started: however it was left", async () => {
+    const manifest = await approved("leftup", { classes: { "*": "read" } });
+    fixtureMode = "silent";
+    for (const how of ["by the node's look", "by you"]) {
+      const before = spawned.length;
+      const calling = arm("callConnector", { connector: "leftup", tool: "echo", args: { text: "a" } });
+      await until("its container to be up", () => spawned.length > before);
+      let go!: () => void;
+      removing = new Promise<void>((resolve) => (go = resolve));
+      if (how === "by the node's look") {
+        // (Approved at another version by another node of yours: this one's look leaves what is starting.)
+        daemon.store.emit(daemon.identity, "connector.set", { id: "leftup", manifest: { ...manifest, package: { ...manifest.package!, args: ["other"] } } as unknown as Record<string, unknown> });
+        await daemon.packages.sweep();
+      }
+      let stopped = false;
+      const stopping = admin("stopPackage", { id: "leftup" }).then(() => (stopped = true));
+      const next = arm("callConnector", { connector: "leftup", tool: "echo", args: { text: "b" } });
+      await Bun.sleep(60);
+      expect([how, stopped, spawned.length - before]).toEqual([how, false, 1]);
+      fixtureMode = "";
+      go();
+      removing = Promise.resolve();
+      await stopping;
+      expect([how, (await calling).status, (await next).status]).toEqual([how, 424, 200]);
+      expect([how, spawned.length - before]).toEqual([how, 2]);
+      await admin("stopPackage", { id: "leftup" });
+      fixtureMode = "silent";
+    }
+    fixtureMode = "";
+    await remove("leftup");
+  });
+
   test("M6: one called as its tools are being listed again waits for that: none is called by what they were", async () => {
     await approved("relisted", { classes: { "*": "read" } });
     fixtureMode = "turns";
@@ -1185,6 +1219,26 @@ describe("the node stopping", () => {
     giving = Promise.resolve();
     expect(await packages.transport(manifest).then(() => "started", (error: Error) => error.message)).toContain("stopping");
     expect(spawned.length).toBe(before);
+    local.close();
+    await remove("stopping");
+  });
+
+  test("M5: one called as the one before it is being stopped isn't started once the node stops", async () => {
+    const manifest = await approved("stopping", { classes: { "*": "read" } });
+    const { packages, local } = another();
+    await packages.transport(manifest);
+    let go!: () => void;
+    removing = new Promise<void>((resolve) => (go = resolve));
+    const before = spawned.length;
+    // (Another version of it: the one that runs is stopped first.)
+    const next = packages.transport({ ...manifest, package: { ...manifest.package!, args: ["other"] } }).then(() => "started", (error: Error) => error.message);
+    await Bun.sleep(20);
+    const closing = packages.close();
+    await Bun.sleep(20);
+    go();
+    removing = Promise.resolve();
+    await closing;
+    expect([await Promise.race([next, Bun.sleep(1_000).then(() => "goes on")]), spawned.length - before]).toEqual([expect.stringContaining("the node is stopping"), 0]);
     local.close();
     await remove("stopping");
   });

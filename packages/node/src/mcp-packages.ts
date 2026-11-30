@@ -944,10 +944,13 @@ export class McpPackages {
       if (this.running.get(manifest.id) !== live || live.channel.ended) throw new ConnectorError(`${manifest.label} was stopped as its tools were listed again: ask again`);
       return live;
     }
-    if (live) await this.stopRun(live, live.key !== key ? "you approved another version" : "it ran its time: started anew");
-    // (One being stopped is gone first; what is started, or stopped for the node's stopping, meanwhile is seen after.)
-    await this.stopping.get(manifest.id);
-    if (this.closed) throw new ConnectorError(`${manifest.label} isn't started: the node is stopping`);
+    if (live) {
+      await this.stopRun(live, live.key !== key ? "you approved another version" : "it ran its time: started anew");
+      // (What is here is looked at again: another call may have started it.)
+      return await this.ensure(manifest);
+    }
+    // (From here to its start nothing is awaited. One being stopped, or left on its way up, is waited for by its sandbox's
+    // own start: there is one at a time on what it keeps.)
     const already = this.starting.get(manifest.id);
     if (already && already.key === key && !already.cancelled) return already.promise;
     if (already) this.cancel(manifest.id, already, "you approved another version");
@@ -972,6 +975,19 @@ export class McpPackages {
     start.ending.abort(new Error(why));
     if (this.starting.get(id) === start) this.starting.delete(id);
     void start.process?.stop();
+    void this.until(id, start.promise.then(() => {}, () => {}));
+  }
+
+  /** Something of a connector's on its way out: until it is, with whatever else of it is. */
+  private async until(id: string, gone: Promise<void>): Promise<void> {
+    const before = this.stopping.get(id);
+    const done = Promise.all([before, gone]).then(() => {});
+    this.stopping.set(id, done);
+    try {
+      await done;
+    } finally {
+      if (this.stopping.get(id) === done) this.stopping.delete(id);
+    }
   }
 
   /** A job's transport to a package's server (ConnectorService's calls and descriptions): its server held to `remote`'s pin when it names one. */
@@ -986,15 +1002,12 @@ export class McpPackages {
   /** Its sandbox stopped, on its way up too (it starts again at its next call). */
   async stop(id: string, why: string): Promise<boolean> {
     const start = this.starting.get(id);
-    if (start) {
-      this.cancel(id, start, why);
-      await start.promise.catch(() => {});
-      this.ended(id, why, null, false);
-    }
+    if (start) this.cancel(id, start, why);
     const run = this.running.get(id);
     if (run) await this.stopRun(run, why);
-    // (One that is being stopped already is stopped once it is.)
+    // (One that is being stopped already, or was on its way up and is left, is stopped once it is gone.)
     else await this.stopping.get(id);
+    if (start) this.ended(id, why, null, false);
     return run !== undefined || start !== undefined;
   }
 
@@ -1003,19 +1016,14 @@ export class McpPackages {
     const id = run.manifest.id;
     if (this.running.get(id) === run) this.running.delete(id);
     run.channel.onEnd = undefined;
-    const before = this.stopping.get(id);
-    const done = (async () => {
-      const counts = await run.process.stop();
-      await run.channel.close();
-      this.ended(id, why, counts, false);
-      await before;
-    })();
-    this.stopping.set(id, done);
-    try {
-      await done;
-    } finally {
-      if (this.stopping.get(id) === done) this.stopping.delete(id);
-    }
+    await this.until(
+      id,
+      (async () => {
+        const counts = await run.process.stop();
+        await run.channel.close();
+        this.ended(id, why, counts, false);
+      })(),
+    );
   }
 
   /** Each one removed or changed since it started, idle past its idle minutes (nothing in flight), or past its life once idle: stopped. `at`: the time it judges by (now). */
