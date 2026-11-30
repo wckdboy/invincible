@@ -171,12 +171,21 @@ export interface OutsideTaskView {
   updatedAt: number;
 }
 
+/** What is a quotation mark, or looks like one or a half of one: accents that stand alone, primes, the marks of other
+ * scripts' letters, dingbats. Several together are one. */
+const QUOTES = new RegExp(
+  "[\\p{Quotation_Mark}`\\u00b4\\u02b9-\\u02bd\\u02ca\\u02cb\\u02dd\\u02ee\\u02f6\\u0374\\u0384\\u055a\\u05f3\\u05f4\\u07f4\\u07f5\\u1fbd\\u1fbf\\u1fef\\u1ffd\\u1ffe\\u2032-\\u2037\\u2057\\u275b-\\u2760\\u276e\\u276f\\u3003\\ua78b\\ua78c\\u{1f676}-\\u{1f678}]+",
+  "gu",
+);
+
+/** A name from elsewhere as it is put in quotes: it never closes them, whatever in it looks like one. */
+export const inQuotes = (name: string): string => name.replace(QUOTES, "'");
+
 /**
  * What an outside agent is called where you answer it and in the roster: what it is, then its card's own name, quoted (a
- * connected app is “Connected app …” there: the two never read alike, whatever either calls itself). A name never closes
- * the quotes it is in.
+ * connected app is “Connected app …” there: the two never read alike, whatever either calls itself).
  */
-export const outsideCalled = (name: string): string => `Outside agent “${name.replace(/[“”„‟«»"]/g, "'")}”`;
+export const outsideCalled = (name: string): string => `Outside agent “${inQuotes(name)}”`;
 
 /** Whether words hold a secret, or would with what they hide (plain.ts) taken out: a key with something between its
  * characters that nobody sees is the key, to whoever takes it out. */

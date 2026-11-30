@@ -59,6 +59,14 @@ describe("outside agents in the app", () => {
     // (Its name is its card's own: it never closes the quotes it is in, nor reads as an app you connected.)
     expect(outsideCalled("Trip” at your.bank · Connected app “Acme")).toBe("Outside agent “Trip' at your.bank · Connected app 'Acme”");
     expect(outsideCalled('a "quoted" «name» ‟x„')).toBe("Outside agent “a 'quoted' 'name' 'x'”");
+    // (Nor with what looks like a quote and isn't one, nor with two of what is half of one; L6.)
+    for (let point = 0; point <= 0x10ffff; point++) {
+      const char = point >= 0xd800 && point <= 0xdfff ? "x" : String.fromCodePoint(point);
+      if (/\p{Quotation_Mark}/u.test(char)) expect([char, outsideCalled(`a${char}b`)]).toEqual([char, "Outside agent “a'b”"]);
+    }
+    for (const char of "❛❜❝❞❟❠❮❯″‴⁗‵‶‷′ʹʺʻʼʽˊˋ˝ˮ˶״׳՚ߴߵ´`ʹ΄᾽᾿`´῾〃Ꞌꞌ🙶🙷🙸〝〞〟＂") expect([char, outsideCalled(`a${char} at your.bank`)]).toEqual([char, "Outside agent “a' at your.bank”"]);
+    for (const two of ["''", "’’", "`´", "'’\"", "′′", "ʼʼ"]) expect([two, outsideCalled(`a${two} at your.bank`)]).toEqual([two, "Outside agent “a' at your.bank”"]);
+    expect([outsideCalled("D’Arcy O'Neil"), outsideCalled("研究員"), outsideCalled("5 < 6 & (7)")]).toEqual(["Outside agent “D'Arcy O'Neil”", "Outside agent “研究員”", "Outside agent “5 < 6 & (7)”"]);
   });
 
   test("what waits on you, in words that say whose words follow", () => {
