@@ -188,6 +188,65 @@ describe("N2: an answer in a coding", () => {
   });
 });
 
+describe("N3: a node killed while a stream is open", () => {
+  test("follows the task again when it starts: its next look is kept with the task's id", async () => {
+    let looks = 0;
+    const url = agent(({ id, method }) => {
+      if (method === "GetTask") return looks++, Response.json(rpc(id, task("COMPLETED", "Done.")));
+      return held(id, [{ task: task("WORKING") }]);
+    }, streaming);
+    const path = join(folder(), "a2a.db");
+    let at = Date.now();
+    const first = node({ path }).outside;
+    await added(first, url);
+    const given = first.give({ agent: "trip-planner", goal: "go" }, "owner");
+    expect(await until(() => first.task(given.id).remote !== null)).toBe(true);
+    // (Killed there: started again on the same database, half a minute on.)
+    at += 30_000;
+    const again = node({ path, now: () => at }).outside;
+    await again.tick();
+    expect(looks).toBe(1);
+    expect(again.task(given.id).state).toBe("completed");
+  }, 20_000);
+
+  test("an answer of yours, read there, too", async () => {
+    let looks = 0;
+    const url = agent(({ id, method, params }) => {
+      if (method === "GetTask") return looks++, Response.json(rpc(id, task("COMPLETED", "Done.")));
+      return params.message.taskId ? held(id, [{ task: { ...task("WORKING"), contextId: "c2" } }]) : sse(id, [{ task: task("INPUT_REQUIRED", "Which dates?") }]);
+    }, streaming);
+    const path = join(folder(), "a2a.db");
+    let at = Date.now();
+    const first = node({ path }).outside;
+    await added(first, url);
+    const given = first.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await first.tick();
+    await first.answer({ task: given.id, text: "12 to 14 May" }, "owner");
+    expect(await until(() => ["submitted", "working"].includes(first.task(given.id).state))).toBe(true);
+    at += 30_000;
+    const again = node({ path, now: () => at }).outside;
+    await again.tick();
+    expect(looks).toBe(1);
+    expect(again.task(given.id).state).toBe("completed");
+  }, 20_000);
+
+  test("a week on it is let go of, whatever its look is doing, and its agent's place is given back", async () => {
+    const url = agent(({ id, method }) => (method === "GetTask" ? Response.json(rpc(id, task("WORKING"))) : held(id, [{ task: { ...task("WORKING"), id: crypto.randomUUID() } }])), streaming);
+    let at = Date.now();
+    const { outside } = node({ now: () => at });
+    await added(outside, url);
+    const ids = Array.from({ length: 4 }, (_, i) => outside.give({ agent: "trip-planner", goal: `go ${i}` }, "owner").id);
+    expect(await until(() => ids.every((id) => outside.task(id).remote !== null))).toBe(true);
+    expect(() => outside.give({ agent: "trip-planner", goal: "one more" }, "owner")).toThrow(/in hand/);
+    at += 8 * DAY;
+    void outside.tick();
+    expect(ids.map((id) => outside.task(id).state)).toEqual(["unreachable", "unreachable", "unreachable", "unreachable"]);
+    expect(outside.task(ids[0]!).error).toContain("after a week");
+    expect(outside.give({ agent: "trip-planner", goal: "one more" }, "owner").state).toBe("sending");
+    await outside.stop();
+  }, 20_000);
+});
+
 describe("N5: a card read again", () => {
   const slow = () => {
     let go: () => void = () => {};
@@ -295,6 +354,43 @@ describe("N6: the address to sign in at", () => {
     expect(whole.artifacts.map((a) => a.cut)).toContain(true);
     expect(JSON.stringify(outside.tasks()).length).toBeLessThan(40_000);
   });
+});
+
+describe("N9: what came back raw", () => {
+  test("isn't kept past a task's end, however it ended", async () => {
+    const big = [{ artifactId: "a", parts: [{ text: "x".repeat(200_000) }] }];
+    let gone = false;
+    const url = agent(({ id, method }) => {
+      if (method === "GetTask" && gone) return Response.json({ jsonrpc: "2.0", id, error: { code: -32001, message: "no", data: [{ reason: "TASK_NOT_FOUND" }] } });
+      if (method === "CancelTask") return Response.json(rpc(id, { ...task("CANCELED"), artifacts: big }));
+      return Response.json(rpc(id, method === "GetTask" ? { ...task("WORKING"), id: (id as string) } : { task: { ...task("WORKING", "x", { artifacts: big }), id: crypto.randomUUID() } }));
+    });
+    const path = join(folder(), "a2a.db");
+    let at = Date.now();
+    const { outside } = node({ path, now: () => at });
+    const db = new Database(path, { readonly: true });
+    const raw = () => db.query<{ n: number }, []>("SELECT COALESCE(MAX(LENGTH(raw_artifacts)), 0) AS n FROM tasks WHERE ended_at IS NOT NULL").get()!.n;
+    await added(outside, url);
+    for (const how of ["gone", "week", "removed"] as const) {
+      const given = outside.give({ agent: "trip-planner", goal: how }, "owner");
+      await outside.tick();
+      expect(db.query<{ n: number }, [string]>("SELECT LENGTH(raw_artifacts) AS n FROM tasks WHERE id = ?").get(given.id)!.n).toBeGreaterThan(100_000);
+      gone = how === "gone";
+      if (how === "gone") await outside.tick({ force: true });
+      if (how === "week") (at += 8 * DAY), await outside.tick();
+      if (how === "removed") outside.remove("trip-planner");
+      expect([how, outside.task(given.id).state, raw()]).toEqual([how, "unreachable", 2]);
+    }
+    db.close();
+  }, 20_000);
+
+  test("and the ended ones kept are the latest so many, however they ended", async () => {
+    const url = agent(() => new Response("no"));
+    const { outside } = node();
+    await added(outside, url, false);
+    for (let i = 0; i < A2A_LIMITS.kept + 20; i++) outside.decide({ task: outside.give({ agent: "trip-planner", goal: `go ${i}` }, "owner").id, approve: false }, "owner");
+    expect(outside.tasks(10_000)).toHaveLength(A2A_LIMITS.kept);
+  }, 60_000);
 });
 
 describe("N11: the day's bound", () => {

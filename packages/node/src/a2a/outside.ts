@@ -382,7 +382,7 @@ export class OutsideAgents {
   remove(id: string): void {
     const row = this.row(id);
     this.db.query("DELETE FROM agents WHERE id = ?").run(id);
-    this.db.query(`UPDATE tasks SET state = CASE WHEN state = 'asks' THEN 'declined' ELSE 'unreachable' END, error = 'its agent was removed', pending = NULL, next_look = NULL, ended_at = ?, updated_at = ? WHERE agent = ? AND state NOT IN ('declined','completed','failed','canceled','rejected','unreachable')`).run(this.now(), this.now(), id);
+    for (const task of this.db.query<{ id: string; state: OutsideTaskState }, [string]>("SELECT id, state FROM tasks WHERE agent = ? AND ended_at IS NULL").all(id)) this.end(task.id, { state: task.state === "asks" ? "declined" : "unreachable", error: "its agent was removed" });
     this.deps.ledger?.({ class: "delete", resource: "a2a.agent", target: outsideHost(row.origin), verdict: "approved", reason: "you removed an outside agent", detail: id });
     this.changed();
   }
@@ -491,7 +491,7 @@ export class OutsideAgents {
     if (row.state !== "asks") throw new OutsideError(409, `${row.id} doesn't wait for your yes (it is ${row.state})`);
     const target = `${row.agent} ${row.host}`;
     if (!input.approve) {
-      this.update(row.id, { state: "declined", pending: null, ended_at: this.now() });
+      this.end(row.id, { state: "declined" });
       this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "deny", reason: "you said no: it was never sent", detail: `${row.id} · ${by}` });
       return this.task(row.id);
     }
@@ -537,7 +537,7 @@ export class OutsideAgents {
     const row = this.taskRow(input.task);
     if (OUTSIDE_ENDED.has(row.state)) throw new OutsideError(409, `${row.id} has ended (${row.state})`);
     if (row.state === "asks" || !row.remote_task) {
-      this.update(row.id, { state: row.state === "asks" ? "declined" : "canceled", pending: null, ended_at: this.now(), next_look: null });
+      this.end(row.id, { state: row.state === "asks" ? "declined" : "canceled" });
       return this.task(row.id);
     }
     try {
@@ -581,7 +581,10 @@ export class OutsideAgents {
     if (this.stopping.signal.aborted) return;
     const now = this.now();
     const lapsed = this.db.query<{ id: string }, [number]>("SELECT id FROM tasks WHERE state = 'asks' AND created_at <= ?").all(now - ASK_TTL_MS);
-    for (const { id } of lapsed) this.update(id, { state: "declined", pending: null, error: "no answer within a day: it was never sent", ended_at: now });
+    for (const { id } of lapsed) this.end(id, { state: "declined", error: "no answer within a day: it was never sent" });
+    // (Whatever a look at it is doing, or that it has none to come: a task is followed a week and no longer.)
+    const over = this.db.query<{ id: string }, [number]>("SELECT id FROM tasks WHERE ended_at IS NULL AND sent_at IS NOT NULL AND sent_at <= ?").all(now - FOLLOW_MS);
+    for (const { id } of over) this.end(id, { state: "unreachable", error: "it hadn't ended after a week, so it is no longer followed" });
     const due = this.db
       .query<{ id: string }, [number]>(`SELECT id FROM tasks WHERE state = 'sending' OR (state IN ('submitted','working','input-required','auth-required') AND remote_task IS NOT NULL AND next_look IS NOT NULL AND next_look <= ?) ORDER BY updated_at`)
       .all(opts.force ? Number.MAX_SAFE_INTEGER : now)
@@ -600,12 +603,19 @@ export class OutsideAgents {
     return step;
   }
 
+  /** A task ends: what waited to go, its next look and what came back raw are kept no longer, whoever ended it. */
+  private end(id: string, fields: Partial<Omit<TaskRow, "id">>): boolean {
+    const wrote = this.updateLive(id, { pending: null, next_look: null, raw_artifacts: "[]", ended_at: this.now(), ...fields });
+    if (wrote) this.letGo();
+    return wrote;
+  }
+
   private async step(id: string): Promise<void> {
     try {
       const row = this.taskRow(id);
       const agent = this.db.query<AgentRow, [string]>("SELECT * FROM agents WHERE id = ?").get(row.agent);
       if (!agent) {
-        this.update(id, { state: "unreachable", error: "its agent was removed", pending: null, ended_at: this.now(), next_look: null });
+        this.end(id, { state: "unreachable", error: "its agent was removed" });
         return;
       }
       if (row.state === "sending") await this.send(row, agent);
@@ -663,11 +673,11 @@ export class OutsideAgents {
       const why = line((error as Error).message, 400);
       const at = this.taskRow(row.id);
       if (OUTSIDE_ENDED.has(at.state)) return;
-      if (error instanceof A2ADepthError) this.update(row.id, { state: "unreachable", error: why, ended_at: this.now(), next_look: null });
+      if (error instanceof A2ADepthError) this.end(row.id, { state: "unreachable", error: why });
       else if (!first && !held.heard) this.waitAgain(row.id, `your answer couldn't be sent (it may have reached it): ${why}`);
       // (A stream that broke after the task was heard of: it is followed from here.)
       else if (at.remote_task) this.update(row.id, { ...(at.state === "sending" ? { state: "working" as const } : {}), error: null, next_look: this.now() + LOOK_MIN_MS });
-      else this.update(row.id, { state: "unreachable", error: line(`${why} (what was sent may have reached it)`, 500), ended_at: this.now(), next_look: null });
+      else this.end(row.id, { state: "unreachable", error: line(`${why} (what was sent may have reached it)`, 500) });
     }
   }
 
@@ -675,7 +685,7 @@ export class OutsideAgents {
   private cutOff(row: TaskRow): void {
     const why = "this node stopped while it was being sent: what was sent may have reached it, and is never sent twice";
     if (row.remote_task) this.waitAgain(row.id, why);
-    else this.update(row.id, { state: "unreachable", error: why, ended_at: this.now(), next_look: null });
+    else this.end(row.id, { state: "unreachable", error: why });
   }
 
   /** An answer of yours that didn't go, or may not have: it waits for you again, saying why, and is looked at meanwhile. */
@@ -687,10 +697,6 @@ export class OutsideAgents {
   /** A look at a task under way: it as it stands (GetTask), and while its agent works on it and streams, its events from
    * then. (Never only its events: A2A refuses a subscription to a task that ended, which would never be brought back.) */
   private async look(row: TaskRow, agent: AgentRow): Promise<void> {
-    if (row.sent_at !== null && this.now() - row.sent_at > FOLLOW_MS) {
-      this.update(row.id, { state: "unreachable", error: "it hadn't ended after a week, so it is no longer followed", ended_at: this.now(), next_look: null });
-      return;
-    }
     const card = JSON.parse(agent.card) as A2AAgentCard;
     const held = this.hold(row.id);
     try {
@@ -701,8 +707,8 @@ export class OutsideAgents {
       this.updateLive(row.id, { looks: row.looks + 1, error: null });
     } catch (error) {
       this.write(held);
-      if (error instanceof A2ADepthError) this.updateLive(row.id, { state: "unreachable", error: line(error.message, 300), ended_at: this.now(), next_look: null });
-      else if (error instanceof A2ACallError && error.reason === "TASK_NOT_FOUND") this.updateLive(row.id, { state: "unreachable", error: "it no longer knows this task", ended_at: this.now(), next_look: null });
+      if (error instanceof A2ADepthError) this.end(row.id, { state: "unreachable", error: line(error.message, 300) });
+      else if (error instanceof A2ACallError && error.reason === "TASK_NOT_FOUND") this.end(row.id, { state: "unreachable", error: "it no longer knows this task" });
       else this.updateLive(row.id, { looks: row.looks + 1, error: `couldn't look at it: ${line((error as Error).message, 300)}` });
     }
     this.schedule(row.id);
@@ -810,7 +816,7 @@ export class OutsideAgents {
     held.remoteTask = task;
     held.remoteContext = context;
     if (held.state === "sending") held.state = "submitted";
-    this.updateLive(held.id, { remote_task: task, remote_context: context, state: held.state });
+    this.updateLive(held.id, { remote_task: task, remote_context: context, state: held.state, next_look: this.now() + LOOK_MIN_MS });
   }
 
   /** All its artifacts, as a task carries them: rendered only where they changed. */
@@ -887,21 +893,17 @@ export class OutsideAgents {
     const receipt = InvincibleReceipt.safeParse(held.end.metadata?.[INVINCIBLE_RECEIPT_EXTENSION]);
     const done = held.end.state === "completed";
     const got = done ? digestOrNull(held.raw) : null;
-    const wrote = this.updateLive(held.id, {
+    const wrote = this.end(held.id, {
       ...fields,
       state: held.end.state,
-      raw_artifacts: "[]",
       got_digest: got,
       digest_note: done && got === null ? "what came back couldn't be digested" : null,
-      ended_at: this.now(),
-      next_look: null,
       error: null,
       ...(receipt.success ? { cost_usd: receipt.data.costUsd, proof: JSON.stringify({ verified: receipt.data.verified, line: line(receipt.data.line, 200) }) } : {}),
     });
     if (!wrote) return false;
     const row = this.taskRow(held.id);
     this.deps.ledger?.({ class: "read", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "allow", reason: `an outside agent's task ended: ${held.end.state}`, detail: `${held.id} · got ${got ?? (done ? "an answer that couldn't be digested" : "nothing")}${row.cost_usd !== null ? ` · it says $${row.cost_usd}` : ""}` });
-    this.letGo();
     return true;
   }
 
