@@ -446,8 +446,7 @@ export class A2AServer {
         case "SendMessage":
           return rpcAnswer(id, { result: { task: this.view(await this.send(parse(A2ASendRequest, params), grant)) } });
         case "SendStreamingMessage":
-          this.streamable(grant);
-          return this.stream(await this.send(parse(A2ASendRequest, params), grant), grant, wrap);
+          return await this.stream(grant, wrap, () => this.send(parse(A2ASendRequest, params), grant));
         case "GetTask":
           return rpcAnswer(id, { result: this.view(this.mine(one(), grant)) });
         case "ListTasks":
@@ -455,7 +454,7 @@ export class A2AServer {
         case "CancelTask":
           return rpcAnswer(id, { result: this.cancel(one(), grant) });
         case "SubscribeToTask":
-          return this.stream(this.under(this.mine(one(), grant)), grant, wrap);
+          return await this.stream(grant, wrap, () => this.under(this.mine(one(), grant)));
         case "CreateTaskPushNotificationConfig":
           return rpcAnswer(id, { result: await this.pushCreate(parse(A2APushConfig, params), grant) });
         case "GetTaskPushNotificationConfig": {
@@ -485,8 +484,7 @@ export class A2AServer {
     const ok = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": A2A_JSON_TYPE, ...SECURITY } });
     const bare = (event: A2AStreamResponse) => event;
     if (req.method === "POST" && at === "/message:send") return ok({ task: this.view(await this.send(parse(A2ASendRequest, await this.body(req, grant)), grant)) });
-    if (req.method === "POST" && at === "/message:stream") this.streamable(grant);
-    if (req.method === "POST" && at === "/message:stream") return this.stream(await this.send(parse(A2ASendRequest, await this.body(req, grant)), grant), grant, bare);
+    if (req.method === "POST" && at === "/message:stream") return this.stream(grant, bare, async () => this.send(parse(A2ASendRequest, await this.body(req, grant)), grant));
     if (req.method === "GET" && at === "/tasks") {
       const q = Object.fromEntries(url.searchParams.entries());
       const number = (v: string | undefined) => (v === undefined ? {} : Number(v));
@@ -514,7 +512,7 @@ export class A2AServer {
     const one = /^\/tasks\/([^/:]+)(:cancel|:subscribe)?$/.exec(at);
     if (one && req.method === "GET" && !one[2]) return ok(this.view(this.mine(part(one[1]!), grant)));
     if (one && req.method === "POST" && one[2] === ":cancel") return ok(this.cancel(part(one[1]!), grant));
-    if (one && req.method === "POST" && one[2] === ":subscribe") return this.stream(this.under(this.mine(part(one[1]!), grant)), grant, bare);
+    if (one && req.method === "POST" && one[2] === ":subscribe") return this.stream(grant, bare, () => this.under(this.mine(part(one[1]!), grant)));
     return restError("methodNotFound");
   }
 
@@ -555,10 +553,7 @@ export class A2AServer {
     const agent = named === undefined ? reachable[0] : reachable.find((id) => id === named);
     if (agent === undefined) throw new Forbidden();
     const push = request.configuration?.taskPushNotificationConfig;
-    if (push) {
-      this.pushRoom(grant);
-      await this.pushable(push.url, grant);
-    }
+    if (push) await this.pushable(push.url, grant);
     const usd = request.metadata?.budgetUsd;
     const budgetUsd = typeof usd === "number" && usd > 0 ? Math.round(Math.min(usd, SERVE_LIMITS.perTaskUsd) * 100) / 100 || 0.01 : SERVE_LIMITS.defaultTaskUsd;
     // (Nothing is waited on from here to the row: a message sent twice at once is asked for once, and one whose grant ended,
@@ -567,6 +562,8 @@ export class A2AServer {
     if (!apps?.on() || !this.on() || !this.stands(grant.id)) throw new Ended();
     const raced = again();
     if (raced) return raced;
+    // (Its push address has a place, or nothing is asked: none can be taken between here and where it is kept.)
+    if (push) this.pushRoom(grant);
     const id = randomUUID();
     const context = message.contextId ?? randomUUID();
     const asked = apps.ask(grant, {
@@ -649,23 +646,36 @@ export class A2AServer {
     return !!authority && !!grant && authority.alive(grant) && grant.expiresAt > this.now() && grant.scopes.includes(ASK_SCOPE);
   }
 
-  /** Whether there is room for a stream more: said before anything is asked for with it. */
-  private streamable(grant: A2AGrant): void {
+  /** A stream's place, kept from before anything is asked for with it until it ends (what this returns gives it back). */
+  private place(grant: A2AGrant): () => void {
     const inAll = [...this.streams.values()].reduce((sum, n) => sum + n, 0);
     if ((this.streams.get(grant.id) ?? 0) >= SERVE_LIMITS.streamsPerGrant || inAll >= SERVE_LIMITS.streamsInAll) throw new ProtocolError("unsupportedOperation", `too many streams are open (${SERVE_LIMITS.streamsPerGrant} for one app): send without one (SendMessage), and read the task (GetTask)`);
-  }
-
-  /** A stream of a task's events: the task as it stands, then each change, until it ends, its grant does, or its time is up. */
-  private stream(row: ServedRow, grant: A2AGrant, wrap: (event: A2AStreamResponse) => unknown): Response {
-    this.streamable(grant);
     this.streams.set(grant.id, (this.streams.get(grant.id) ?? 0) + 1);
-    let stopped = false;
-    const ended = () => {
-      if (stopped) return;
-      stopped = true;
+    let given = false;
+    return () => {
+      if (given) return;
+      given = true;
       const n = (this.streams.get(grant.id) ?? 1) - 1;
       if (n > 0) this.streams.set(grant.id, n);
       else this.streams.delete(grant.id);
+    };
+  }
+
+  /** A stream of a task's events: the task as it stands, then each change, until it ends, its grant does, or its time is
+   * up. `of`: the task, asked for or found, once the stream has its place. */
+  private async stream(grant: A2AGrant, wrap: (event: A2AStreamResponse) => unknown, of: () => ServedRow | Promise<ServedRow>): Promise<Response> {
+    const back = this.place(grant);
+    let row: ServedRow;
+    try {
+      row = await of();
+    } catch (error) {
+      back();
+      throw error;
+    }
+    let stopped = false;
+    const ended = () => {
+      stopped = true;
+      back();
     };
     const encoder = new TextEncoder();
     const until = Date.now() + SERVE_LIMITS.streamMs;

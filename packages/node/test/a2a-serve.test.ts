@@ -413,6 +413,30 @@ describe("streams", () => {
     }
   }, 30_000);
 
+  test("one there is no room for has asked for nothing, however many ask at once: its place is kept before anything is asked (S4)", async () => {
+    const w = world({ dailyUsd: 100, resolve: async () => (await Bun.sleep(60), ["203.0.113.10"]) });
+    const streaming = (i: number) =>
+      w.rpc("good", "SendStreamingMessage", { message: { messageId: `m${i}`, role: "ROLE_USER", parts: [{ text: `Fix ${i}` }] }, configuration: { taskPushNotificationConfig: { url: `https://push.example.test/${i}` } } });
+    const answers = await Promise.all(Array.from({ length: SERVE_LIMITS.streamsPerGrant * 3 }, (_, i) => streaming(i)));
+    const open = answers.filter((a) => a.headers.get("content-type") === "text/event-stream");
+    expect([open.length, w.asked.length]).toEqual([SERVE_LIMITS.streamsPerGrant, SERVE_LIMITS.streamsPerGrant]);
+    for (const a of answers) await a.body?.cancel();
+    // (And one refused gives its place back: an agent it may not reach, a message again, an address refused.)
+    expect(await until(async () => {
+      const one = await w.rpc("good", "SubscribeToTask", { id: (await w.call("good", "ListTasks", {})).result.tasks[0].id });
+      const there = one.headers.get("content-type") === "text/event-stream";
+      await one.body?.cancel();
+      return there;
+    })).toBe(true);
+    for (let i = 0; i < SERVE_LIMITS.streamsPerGrant * 3; i++) {
+      await (await w.rpc("good", "SendStreamingMessage", { message: { messageId: `bad${i}`, role: "ROLE_USER", parts: [{ text: "x" }], metadata: { skill: "lin" } } })).text();
+      await (await fetch(`${w.origin}/a2a/message:stream`, { method: "POST", headers: w.headers("good"), body: "{}" })).text();
+    }
+    const still = await streaming(99);
+    expect(still.headers.get("content-type")).toBe("text/event-stream");
+    await still.body?.cancel();
+  }, 30_000);
+
   test("are so many at once for one app, and make room as they end", async () => {
     const w = world();
     const task = await w.send("good", "Fix it");
@@ -536,6 +560,15 @@ describe("push notifications", () => {
     expect((await w.call("good", "CreateTaskPushNotificationConfig", { taskId: plain.id, url: "https://push.example.test/x" })).error.code).toBe(-32602);
     // (Another app's are its own.)
     expect((await w.send("other", "Fix it", hook(1))).status.state).toBe("TASK_STATE_SUBMITTED");
+  }, 20_000);
+
+  test("an app's last place for one is kept before its message asks: of two at once, the one past it asks for nothing (S4)", async () => {
+    const w = world({ dailyUsd: 1000, resolve: async (host) => (await Bun.sleep(host.startsWith("slow") ? 60 : 0), ["203.0.113.10"]) });
+    const hook = (host: string) => ({ configuration: { taskPushNotificationConfig: { url: `https://${host}.example.test/h` } }, metadata: { budgetUsd: 0.01 } });
+    for (let i = 0; i < SERVE_LIMITS.pushPerGrant - 1; i++) await w.send("good", `Fix ${i}`, hook("push"));
+    const before = w.asked.length;
+    const answers = await Promise.all(Array.from({ length: 6 }, async (_, i) => ((await (await w.say("good", `Last ${i}`, hook("slow"))).json()) as any).result ?? "refused"));
+    expect([answers.filter((a) => a !== "refused").length, w.asked.length - before]).toEqual([1, 1]);
   }, 20_000);
 
   test("none goes once the grant ended, or it isn't served", async () => {
