@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { measureImage } from "../src/index.ts";
 import { join } from "node:path";
-import { createBrotliCompress, createGzip, zstdCompressSync } from "node:zlib";
+import { createBrotliCompress, createGzip, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { spawned } from "../../../bench/spawned.ts";
+import { CALLED_GZIP, PLAIN, TWO } from "./fixtures/layers.ts";
 
 /*
  * What a registry answers is never decoded: a body of a few hundred bytes that expands to 400 MB is refused by its
@@ -175,6 +176,20 @@ describe("an image's layers", () => {
     // The skippable frame the other way: a zstd layer that begins with one.
     const skip = Buffer.from([0x50, 0x2a, 0x4d, 0x18, 4, 0, 0, 0, 1, 2, 3, 4]);
     expect(await said(`${T}+zstd`, new Uint8Array(Buffer.concat([skip, zstd])))).toContain("can't be read");
+  });
+
+  test("each layer a tool makes is measured as what it unpacks to; each that is two things is refused", async () => {
+    for (const [name, layer] of Object.entries(PLAIN)) {
+      const asked = (files: number) => ask(image([layer]), { max: { wire: 1 << 22, unpacked: 1 << 30, files } });
+      expect([name, await asked(layer.things)]).toEqual([name, expect.objectContaining({ wire: layer.body.length + CONFIG.length })]);
+      expect([name, await asked(layer.things - 1)]).toEqual([name, expect.stringContaining("files")]);
+    }
+    for (const [name, layer] of Object.entries(TWO)) expect([name, await ask(image([layer]))]).toEqual([name, expect.stringContaining("can't be read")]);
+    // (They are each two things: a compression's own reader takes the first of them whole, as a tar's does.)
+    expect(zstdDecompressSync(TWO["a tar that is a zstd stream"]!.body).length).toBeGreaterThan(50 * 20_000);
+    expect(Bun.gunzipSync(TWO["a tar that is a gzip stream"]!.body).length).toBe(512 + 512 + 1024);
+    // (Called a gzip, the second is one to every reader: what is in it is what is measured.)
+    expect(await ask(image([CALLED_GZIP]))).toMatchObject({ unpacked: 2 * 4096 });
   });
 
   test("the folders its files are in are counted, named in it or not, and no file is deeper than any is", async () => {
