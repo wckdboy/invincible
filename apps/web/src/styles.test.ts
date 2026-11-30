@@ -245,6 +245,14 @@ describe("the welcome under a new chat", () => {
   });
 });
 
+describe("Settings' list of groups", () => {
+  test("names each group alone, its icon and its name, on a phone as on a desk (the iPhone's list; Grok-level simplicity)", () => {
+    const hidden = (screen: Screen) =>
+      all.some((rule) => rule.selectors.includes(".settings-groups .item-sub") && rule.media.every((query) => holds(query, screen)) && /display:\s*none/.test(rule.body));
+    expect([hidden({ width: 390, touch: true }), hidden({ width: 1280, touch: false })]).toEqual([true, true]);
+  });
+});
+
 describe("a run's timeline on a narrow screen", () => {
   test("below 440 px of its own width only its first and last marks are shown, so their words never run together", () => {
     const flat = css.replace(/\/\*[^]*?\*\//g, "").replace(/\s+/g, " ");

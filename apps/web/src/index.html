@@ -2483,7 +2483,9 @@
       .settings-sheet .settings-split { grid-template-columns: minmax(178px, 212px) minmax(0, 1fr); gap: var(--sp-4); }
       .settings-groups { position: sticky; top: var(--sp-3); min-width: 0; }
       .settings-groups .item[aria-current="page"] { background: var(--surface-3); }
-      .settings-split .settings-groups .item-sub { display: none; }
+      /* (A group's row is its icon and its name, on a phone's list as beside the open group: the iPhone's list, Grok-level
+         simplicity. What a group holds is said on its own page.) */
+      .settings-groups .item-sub { display: none; }
       .settings-panel { min-width: 0; display: flex; flex-direction: column; gap: var(--page-gap); }
       .settings-back { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 550; text-decoration: none; margin: 0 0 var(--sp-3); }
       .group-rows { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
