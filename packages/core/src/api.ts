@@ -1286,6 +1286,11 @@ export const routes = {
     scope: "brain:write",
     input: z.strictObject({ id: ConnectorId, agent: z.union([z.literal("*"), AgentLabel]), allow: z.boolean() }),
   },
+  /**
+   * Let agents read what an MCP server offers besides its tools (its resources and prompts), on this node, or stop them
+   * again: off until you say so.
+   */
+  setConnectorReads: { method: "POST", path: "/api/connectors/reads", scope: "brain:write", input: z.strictObject({ id: ConnectorId, agents: z.boolean() }) },
   callConnector: {
     method: "POST",
     path: "/api/connectors/call",
@@ -2294,6 +2299,8 @@ export interface ConnectorView {
   newTools?: string[];
   /** An MCP server run from a package in a sandbox of its own (kind mcp): its pin, its env, its reach, its sandbox. */
   package?: PackageConnectorView;
+  /** Whether agents may read an MCP server's resources and prompts on this node (setConnectorReads); absent: not an MCP server, or a node older than this. */
+  agentsRead?: boolean;
 }
 
 /**

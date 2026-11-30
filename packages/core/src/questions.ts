@@ -109,12 +109,19 @@ export function questionFields(schema: unknown): { ok: true; fields: QuestionFie
   return { ok: true, fields };
 }
 
+/** Whether a host is the machine's own that opens it, by any of its names. */
+export const isLoopbackHost = (host: string): boolean => {
+  const name = host.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+  return name === "localhost" || name.endsWith(".localhost") || name === "::" || name === "::1" || name === "0.0.0.0" || /^127\./.test(name) || /^::ffff:(127\.|7f)/.test(name);
+};
+
 /**
  * The page a URL-mode question names, or why it's no page Invincible shows you: https alone (plain http on this machine
  * only), no credentials in it and nothing that looks like a key (a server must never send one in a page's address), at
- * most 2048 characters.
+ * most 2048 characters; one on the machine you'd open it on only where its server (`of`) is on one too; and never one of
+ * the node's own (`own`), whose app acts on what its address says.
  */
-export function questionPage(address: unknown): { ok: true; page: QuestionPage } | { ok: false; why: string } {
+export function questionPage(address: unknown, at: { of?: string; own?: readonly string[] } = {}): { ok: true; page: QuestionPage } | { ok: false; why: string } {
   if (typeof address !== "string" || !address || address.length > 2048) return { ok: false, why: "it named no page" };
   let url: URL;
   try {
@@ -122,7 +129,9 @@ export function questionPage(address: unknown): { ok: true; page: QuestionPage }
   } catch {
     return { ok: false, why: "its page's address isn't one" };
   }
-  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  const local = isLoopbackHost(url.hostname);
+  if (at.own?.some((origin) => URL.canParse(origin) && new URL(origin).host === url.host)) return { ok: false, why: "its page is one of your node's own" };
+  if (local && at.of !== undefined && !(URL.canParse(at.of) && isLoopbackHost(new URL(at.of).hostname))) return { ok: false, why: "its page is on the machine you'd open it on, and it isn't" };
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return { ok: false, why: `its page isn't on https (${url.protocol.replace(":", "")})` };
   if (url.username || url.password) return { ok: false, why: "its page's address carries credentials" };
   if (findSecrets(address).length) return { ok: false, why: "its page's address looks like it carries a key" };
