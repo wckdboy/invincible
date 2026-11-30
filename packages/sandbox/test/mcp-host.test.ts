@@ -472,6 +472,36 @@ describe("one server at a time on what a connector keeps", () => {
     expect(removals.length).toBeGreaterThan(0);
   });
 
+  test("N6: one Docker won't remove is tried once for a start of its, and no second is started: a start waits for no more than that", async () => {
+    const tried: number[] = [];
+    let stays = true;
+    const { host, spawned } = slowDocker(
+      (args) => (isRm(args) ? (tried.push(args.length), undefined) : undefined),
+      (args) => (args[0] === "ps" && stays && args.some((a) => a.startsWith("name=")) ? { code: 0, stdout: args.find((a) => a.startsWith("name="))!.slice("name=^".length, -1) } : isRm(args) ? { code: 1, stderr: "could not kill container" } : { code: 0 }),
+    );
+    const server = await host.start("everything", pkg, opts);
+    // However it came to be there: it runs, it is being stopped, or Docker wouldn't remove it. (Each try of it asks Docker twice.)
+    for (const how of ["it runs", "it is there still", "again"]) {
+      const before = tried.length;
+      await expect(host.start("everything", pkg, opts)).rejects.toThrow("its last sandbox is still there");
+      expect([how, tried.length - before, spawned.length]).toEqual([how, 2, 1]);
+    }
+    stays = false;
+    await host.start("everything", pkg, opts);
+    expect(spawned.length).toBe(2);
+    await server.stop();
+    // One being stopped is waited for, and tried no second time either.
+    const gone = held();
+    const other = slowDocker((args) => (isRm(args) ? gone.promise : undefined), (args) => (args[0] === "ps" && args.some((a) => a.startsWith("name=")) ? { code: 0, stdout: args.find((a) => a.startsWith("name="))!.slice("name=^".length, -1) } : { code: isRm(args) ? 1 : 0 }));
+    const up = await other.host.start("everything", pkg, opts);
+    void up.stop();
+    const waiting = other.host.start("everything", pkg, opts).then(() => "started", (error: Error) => error.message);
+    await Bun.sleep(10);
+    gone.go();
+    expect(await waiting).toContain("still there");
+    expect([other.asked.filter(isRm).length, other.spawned.length]).toEqual([2, 1]);
+  });
+
   test("M2: however the one before ends (on its own, unasked to stop), and even if nobody stops it, there are never two", async () => {
     const gone = held();
     const { host, spawned } = slowDocker((args) => (isRm(args) ? gone.promise : undefined));

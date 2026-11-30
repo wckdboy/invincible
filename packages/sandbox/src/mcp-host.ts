@@ -401,8 +401,9 @@ export class McpServerHost {
       if (of.connector !== id || !of.keeps) continue;
       await of.end();
       signal?.throwIfAborted();
-      // (It may run still, with its secrets, on what this one would be on: tried once more, and then no second is started.)
-      if (this.there.has(name) && !(await this.clear(name, id, true))) throw new SandboxStuck(`its last sandbox is still there: Docker wouldn't remove it (${name})`);
+      // (It may run still, with its secrets, on what this one would be on: no second is started. Tried as it was ended, it is
+      // again at the next start of its, and as this node tidies.)
+      if (this.there.has(name)) throw new SandboxStuck(`its last sandbox is still there: Docker wouldn't remove it (${name})`);
       signal?.throwIfAborted();
     }
     const tag = newTag();
