@@ -3,6 +3,7 @@ import type { LedgerStore, Vault } from "@invincible/ledger";
 import { privateConnector, publicIds } from "./connector-catalog.ts";
 import { withoutScripts, withoutTags } from "./html-text.ts";
 import { accessToken, type OAuthContext, readKeep } from "./oauth.ts";
+import { byProxy, lostWords, neverLeft, OutcomeUnknown, refusedIt } from "./outcome.ts";
 import { PackedAnswer, plainly } from "./plain-answers.ts";
 
 /*
@@ -72,6 +73,8 @@ export interface ConnectorResult {
   durationMs: number;
   /** An MCP tool's answer: there is no status of its own, only ok or a tool error. */
   mcp?: boolean;
+  /** It changes something and may have gone through, though what came of it isn't known: why (outcome.ts). */
+  unknown?: string;
 }
 
 export const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -146,6 +149,8 @@ export async function sendConnectorRequest(ctx: SendContext, manifest: Connector
   const key = await signRequest(ctx, manifest, headers);
 
   const started = performance.now();
+  // (What changes something, its answer lost, may have gone through: never said to have failed, or not to have left.)
+  const changes = request.class !== "read";
   const timeout = AbortSignal.timeout(ctx.timeoutMs ?? 30_000);
   const answer = await plainly(ctx.fetch)(request.url, {
     method: request.method,
@@ -155,24 +160,35 @@ export async function sendConnectorRequest(ctx: SendContext, manifest: Connector
     signal: ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout,
   }).catch((error: unknown) => {
     if (error instanceof PackedAnswer) return error;
-    throw error;
+    throw !changes || neverLeft(error) ? error : new OutcomeUnknown(lostWords(error));
   });
   // (One that came packed isn't read, so it isn't ok, whatever its status; what was asked may have been done all the same,
   // so its status is said as it is.)
   const packed = answer instanceof PackedAnswer;
   const response = packed ? answer.response : answer;
-  const { text, truncated } = packed ? { text: `[${manifest.label}: ${answer.message}]`, truncated: true } : await readCapped(response, MAX_RESPONSE_BYTES);
+  let brokeOff = false;
+  const { text, truncated } = packed
+    ? { text: `[${manifest.label}: ${answer.message}]`, truncated: true }
+    : await readCapped(response, MAX_RESPONSE_BYTES).catch((error: unknown) => {
+        if (!changes) throw error;
+        brokeOff = true;
+        return { text: `[${manifest.label}: the answer broke off]`, truncated: true };
+      });
+  const unread = packed ? "couldn't be read" : "broke off";
+  const unknown = !changes ? null : (packed || brokeOff) && !refusedIt(response.status) ? `it answered ${response.status}, and the answer ${unread}` : byProxy(response.status, response.headers.get("content-type")) ? `a proxy before it answered ${response.status}` : null;
   const known = key ? [key, Buffer.from(key).toString("base64")] : [];
   const ids = publicIds(manifest);
-  const clean = redact(text, known, ids ? { isPublic: ids } : {});
+  const said = unknown && !packed ? `[${manifest.label}: ${unknown}, so it may have gone through: look before you send it again]\n${text}` : text;
+  const clean = redact(said, known, ids ? { isPublic: ids } : {});
   const clipped = clean.length > RETURNED_CHARS;
   return {
-    ok: response.ok && !packed,
+    ok: response.ok && !packed && !brokeOff,
     status: response.status,
     contentType: response.headers.get("content-type"),
     body: clipped ? clean.slice(0, RETURNED_CHARS) : clean,
     truncated: truncated || clipped,
     durationMs: Math.round(performance.now() - started),
+    ...(unknown ? { unknown } : {}),
   };
 }
 

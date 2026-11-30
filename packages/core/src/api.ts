@@ -2165,6 +2165,11 @@ export interface ActionView {
   /** The standing order that answered it, when one did. */
   order: { id: string; label: string } | null;
   receipt: string | null;
+  /**
+   * What came of it is unknown: it left, or may have, and its answer was lost (OUTCOME_UNKNOWN; absent: it is known). Its
+   * state stays "failed", as a client from before reads it; it may have gone through, and is never sent again by itself.
+   */
+  outcome?: "unknown";
   /** What you said with your answer; for one you edited, which it was sent as; for one the primary approved itself, why. */
   note: string | null;
   /** The primary approved it itself, as its to approve (policy.ts ownApproval; your word of 23 November 2026), not you. */

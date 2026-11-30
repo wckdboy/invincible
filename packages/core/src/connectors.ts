@@ -386,6 +386,14 @@ export function argStrings(value: unknown, out: string[] = []): string[] {
 
 export class ConnectorError extends Error {}
 
+/**
+ * How the receipt of an action begins whose outcome is unknown (action.done, not ok): the node that sent it wrote it, never
+ * the service, whose own answer's receipt begins with its status.
+ */
+export const OUTCOME_UNKNOWN = "outcome unknown: ";
+/** How long the same call asks you, after one whose outcome is unknown, whatever would have answered it. */
+export const UNKNOWN_ASKS_MS = 24 * 60 * 60_000;
+
 export interface BuiltRequest {
   kind: "http";
   method: ConnectorTool["method"];

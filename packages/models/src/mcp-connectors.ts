@@ -18,6 +18,7 @@ import {
 import type { Vault } from "@invincible/ledger";
 import { authFor, type ConnectorResult, keyState, MAX_RESPONSE_BYTES } from "./connectors.ts";
 import { accessToken, type OAuthContext } from "./oauth.ts";
+import { lostWords, neverLeft, OutcomeUnknown, refusedIt } from "./outcome.ts";
 import { plainly } from "./plain-answers.ts";
 
 /*
@@ -74,9 +75,12 @@ const clip = (text: string, max: number) => {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 };
 
+/** An answer that came and couldn't be taken (over the cap, compressed): what was asked may have been done. */
+class UnreadAnswer extends ConnectorError {}
+
 function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, signal?: AbortSignal): (url: string | URL, init?: RequestInit) => Promise<Response> {
   const origin = new URL(manifest.origin).origin;
-  const asking = plainly(base, (why) => new ConnectorError(why));
+  const asking = plainly(base, (why) => new UnreadAnswer(why));
   return async (url, init) => {
     const target = new URL(String(url));
     // Belt and braces: whatever a server says (an endpoint event, a redirect), we only ever talk to the pinned origin.
@@ -90,7 +94,7 @@ function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, signal?: 
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
           size += chunk.byteLength;
-          if (size > MAX_RESPONSE_BYTES) controller.error(new ConnectorError(`the answer was over ${MAX_RESPONSE_BYTES / 1024} KB`));
+          if (size > MAX_RESPONSE_BYTES) controller.error(new UnreadAnswer(`the answer was over ${MAX_RESPONSE_BYTES / 1024} KB`));
           else controller.enqueue(chunk);
         },
       }),
@@ -204,12 +208,28 @@ export async function describeMcpTool(ctx: McpContext, manifest: ConnectorManife
 
 type Content = { type: string; text?: string; mimeType?: string; data?: string; uri?: string; resource?: { uri?: string; text?: string } };
 
+/**
+ * How a call whose request left was lost (its answer may have been, not what it asked), or null where its server said what
+ * came of it: its tool's error or its refusal, the key refused, a redirect.
+ */
+function lostCall(error: unknown): string | null {
+  if (error instanceof UnreadAnswer) return `its answer couldn't be read (${error.message})`;
+  if (error instanceof ConnectorError || neverLeft(error)) return null;
+  // (The SDK's own words for no answer in time, and for a connection that went; any other MCP error is the server's.)
+  if (error instanceof McpError) return error.code === ErrorCode.RequestTimeout ? "no answer came in time" : error.code === ErrorCode.ConnectionClosed && /Connection closed$/.test(error.message) ? "the connection was lost before an answer came" : null;
+  const status = (error as { code?: unknown }).code;
+  if (typeof status === "number" && status >= 100 && status < 600) return refusedIt(status) ? null : `it answered ${status} and no result`;
+  return lostWords(error);
+}
+
 /** One tools/call. A tool that reports an error comes back as a result that isn't ok, not as a failure to reach it. */
 export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, call: BuiltMcpCall): Promise<ConnectorResult> {
   const started = performance.now();
   let key: string | null = null;
   let ok: boolean;
   let text: string;
+  let asked = false;
+  let unknown: string | null = null;
   // A call that may ask you is held to its own time while it works, and that time stops while its question waits on you:
   // a server that hangs is cut off as soon as ever, and one that asks you isn't for the minutes you take to answer.
   const own = ctx.timeoutMs ?? 120_000;
@@ -229,9 +249,10 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     : undefined;
   try {
     run();
-    const done = await withMcp({ ...ctx, ...(elicit ? { elicit } : {}) }, manifest, (client, timeout) =>
-      client.callTool({ name: call.remote, arguments: call.args as Record<string, unknown> }, undefined, elicit ? { timeout: Math.max(timeout, MCP_ELICIT_TIMEOUT_MS), signal: held.signal } : { timeout }),
-    );
+    const done = await withMcp({ ...ctx, ...(elicit ? { elicit } : {}) }, manifest, (client, timeout) => {
+      asked = true;
+      return client.callTool({ name: call.remote, arguments: call.args as Record<string, unknown> }, undefined, elicit ? { timeout: Math.max(timeout, MCP_ELICIT_TIMEOUT_MS), signal: held.signal } : { timeout });
+    });
     key = done.key;
     const result = done.value as { content?: Content[]; structuredContent?: unknown; isError?: boolean; toolResult?: unknown };
     ok = !result.isError;
@@ -245,12 +266,14 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     if (!text && result.structuredContent !== undefined) text = JSON.stringify(result.structuredContent);
     if (!text && result.toolResult !== undefined) text = JSON.stringify(result.toolResult);
   } catch (error) {
+    if (asked && call.class !== "read") unknown = lostCall(error);
+    if (unknown && !(error instanceof McpError)) throw new OutcomeUnknown(unknown);
     if (error instanceof ConnectorError) throw error;
     const name = (error as Error)?.constructor?.name ?? "";
     // The server answered, but refused the call (unknown tool, bad arguments): that is its answer.
     if (name === "McpError" || /MCP error/.test(String((error as Error)?.message))) {
       ok = false;
-      text = String((error as Error).message);
+      text = unknown ? `[${manifest.label}: ${unknown}, so it may have gone through: look before you send it again]` : String((error as Error).message);
     } else throw error;
   } finally {
     clearTimeout(clock);
@@ -265,6 +288,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     truncated: clipped,
     durationMs: Math.round(performance.now() - started),
     mcp: true,
+    ...(unknown ? { unknown } : {}),
   };
 }
 

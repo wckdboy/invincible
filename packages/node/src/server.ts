@@ -3041,6 +3041,7 @@ export function createApp(ctx: AppContext) {
       await connectorErrors(() => ctx.connectors.decide(asked.action, true, yours.kind === "client" ? yours.device : null));
       // (Its own send, behind any other already under way: never "not sent yet" for a ship that goes out after.)
       const action = await ctx.connectors.drainFor(asked.action);
+      if (action?.outcome === "unknown") throw new HttpError(502, `it may have been shipped: ${action.receipt}. Look on GitHub before you ship it again`);
       if (action?.state !== "done") throw new HttpError(502, `not shipped: ${action?.receipt ?? "it hasn't been sent yet (invincible action ls)"}`);
       receipt = action.receipt ?? "";
     } else {

@@ -87,8 +87,9 @@ function askedBy(by: string, agent: (id: string) => string | null): string {
   return words[kind!] && who ? `${words[kind!]} ${who}` : "your agent";
 }
 
-/** An approval that was sent (or failed): what it did and to what, who asked, who approved it, and the first line of its
- * receipt as proof. Null: not sent (waiting, declined, expired, lapsed, or approved and on its way). */
+/** An approval that was sent (or failed, or may have gone through): what it did and to what, who asked, who approved it, and
+ * the first line of its receipt as proof, or why nobody knows. Null: not sent (waiting, declined, expired, lapsed, or
+ * approved and on its way). */
 export function actionReceipt(action: ActionView, names: { device: (id: string) => string | null; agent: (id: string) => string | null }): Receipt | null {
   if (action.state !== "done" && action.state !== "failed") return null;
   const approved = action.order
@@ -99,14 +100,15 @@ export function actionReceipt(action: ActionView, names: { device: (id: string) 
         ? `by you, from ${names.device(action.decidedVia)}`
         : "by you";
   const proof = (action.receipt ?? "").split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+  const unknown = action.outcome === "unknown";
   return {
-    title: action.state === "done" ? "Sent" : "Failed",
+    title: action.state === "done" ? "Sent" : unknown ? "It may have gone through" : "Failed",
     passed: action.state === "done",
     line: `${action.connector}.${action.tool} → ${action.target}`,
     rows: [
       { label: "Asked by", value: askedBy(action.by, names.agent), tech: false },
       { label: "Approved", value: approved, tech: false },
-      ...(proof ? [{ label: "Proof", value: proof.slice(0, 200), tech: true }] : []),
+      ...(proof ? [unknown ? { label: "Why", value: proof.replace(/^outcome unknown: /, "").slice(0, 200), tech: false } : { label: "Proof", value: proof.slice(0, 200), tech: true }] : []),
       // What you said with your answer; for one you edited, which it was sent as; for one it approved itself, why.
       ...(action.note ? [{ label: "Said", value: action.note, tech: false }] : []),
     ],

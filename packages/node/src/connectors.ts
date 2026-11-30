@@ -7,6 +7,7 @@ import {
   type BuiltRequest,
   buildCall,
   buildMcpCall,
+  canonical,
   ConnectorArgs,
   ConnectorError,
   ConnectorManifest,
@@ -16,12 +17,14 @@ import {
   decodeHlc,
   findSecrets,
   isMcpTool,
+  type Json,
   MAX_CLOCK_DRIFT_MS,
   MAIL_SENDS,
   MAX_ORDER_DAYS,
   mayCall,
   type NativeName,
   type NodeIdentity,
+  OUTCOME_UNKNOWN,
   orderCovers,
   orderProblems,
   type OrderTerms,
@@ -39,6 +42,7 @@ import {
   sha256B64u,
   supposedFacts,
   toolDigest,
+  UNKNOWN_ASKS_MS,
   utf8,
 } from "@invincible/core";
 import {
@@ -54,6 +58,7 @@ import {
   type MergeReport,
   mergeMcpTools,
   type OAuthEndpoints,
+  OutcomeUnknown,
   sendConnectorRequest,
   sized,
 } from "@invincible/models";
@@ -72,7 +77,10 @@ import { callerOfLoops, connectorIsPrivate, privateLoops } from "./private-data.
  * Approved actions leave through an outbox. The node that filed the request is the
  * only one that sends it, it marks the send in local storage before the request
  * goes out, and writes the receipt to the mind afterwards. A crash in between is
- * reported as "outcome unknown", never retried: an approval sends at most once.
+ * reported as "outcome unknown", never retried: an approval sends at most once. So is
+ * one whose answer was lost (it may have gone through, so it is never said not to have
+ * been sent): it shows in Needs you, and for a day the same call asks you, whatever
+ * would have answered it.
  *
  * A standing order is your answer given in advance. An agent's call that one covers
  * is still filed as an action (so you see it), answered by the order on the spot,
@@ -97,12 +105,26 @@ const DAY_MS = 24 * 60 * 60_000;
  */
 export type ShipGate = (args: Record<string, unknown>) => { task: string; refused: string | null } | null;
 
+/** A call that left, or may have, and whose outcome nobody knows: why, the request it was, and what its native said of it. */
+export interface LostOutcome {
+  why: string;
+  at: string;
+  status?: number;
+  said?: string;
+}
+
 export class ConnectorCallError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** It may have gone through (null: it is known that it didn't). */
+    readonly lost: LostOutcome | null = null,
   ) {
     super(message);
+  }
+
+  get unknown(): boolean {
+    return this.lost !== null;
   }
 }
 
@@ -556,13 +578,16 @@ export class ConnectorService {
       const digest = toolDigest(manifest, input.tool);
       // Whether it is its own, judged before it is filed (ownAnswer); and whether an order of yours covers it, as your
       // orders stand once that is known. From here to its answer nothing awaits.
-      const own = await this.ownAnswer(manifest, input.tool, request.class, args, caller);
+      // (The same call as one whose outcome is unknown asks you, for a day: an order, or its own approval, answered the
+      // first, and neither knows that it may have gone through.)
+      const before = this.lostBefore(manifest.id, input.tool, args);
+      const own = before ? null : await this.ownAnswer(manifest, input.tool, request.class, args, caller);
       const defined = manifest.tools[input.tool];
       const native = defined && !isMcpTool(defined) ? defined.native : undefined;
       // A send of mail goes only where its order names, from now on here (sendCovered), whatever the date the replicas
       // read it by: what this node applies is so on every replica, before SENDS_NAME_RECIPIENTS_FROM and after.
       const order = this.activeOrders().find(
-        (o) => orderCovers(o, { connector: manifest.id, tool: input.tool, class: request.class, args, by: caller.by, digest, ...(native ? { native } : {}) }, this.now()) && (native === undefined || !MAIL_SENDS.has(native) || sendCovered(o, args)),
+        (o) => !before && orderCovers(o, { connector: manifest.id, tool: input.tool, class: request.class, args, by: caller.by, digest, ...(native ? { native } : {}) }, this.now()) && (native === undefined || !MAIL_SENDS.has(native) || sendCovered(o, args)),
       );
       this.o.store.emit(this.o.identity, "action.requested", {
         id,
@@ -572,7 +597,7 @@ export class ConnectorService {
         class: request.class,
         target: request.target,
         by: caller.by,
-        ...(input.why ? { why: redact(input.why).slice(0, 500) } : {}),
+        ...(input.why || before ? { why: [before, input.why ? redact(input.why) : ""].filter(Boolean).join(" ").slice(0, 500) } : {}),
         expires,
       });
       if (order) {
@@ -584,7 +609,7 @@ export class ConnectorService {
         const filed = this.actions(10_000).find((a) => a.id === id);
         if (filed?.state === "approved") {
           const sent = await this.sendApproved(filed, `under your standing order "${order.label}"`);
-          if (!sent.result) throw new ConnectorCallError(sent.status ?? 502, sent.receipt);
+          if (!sent.result) throw this.notDone(sent);
           // (Answered by your order or by your agent's own approval, a private connector's answer is still yours: the
           // chat's gate and a loop's record hold it as they hold any of its answers. The re-review's B3.)
           return { status: "done", class: request.class, target: request.target, result: sent.result, order: { id: order.id, label: order.label }, action: id, ...(this.secretCall(manifest.id, by) ? { private: true as const } : {}) };
@@ -595,7 +620,7 @@ export class ConnectorService {
         const filed = this.actions(10_000).find((a) => a.id === id);
         if (filed?.state === "approved") {
           const sent = await this.sendApproved(filed, `on your agent's own approval: ${own.why}`, { own: true, facts: own.facts, call: own.call });
-          if (!sent.result) throw new ConnectorCallError(sent.status ?? 502, sent.receipt);
+          if (!sent.result) throw this.notDone(sent);
           return { status: "done", class: request.class, target: request.target, result: sent.result, own: own.why, ...(own.facts.pullCommits ? { commits: [...own.facts.pullCommits] } : {}), action: id, ...(this.secretCall(manifest.id, by) ? { private: true as const } : {}) };
         }
       }
@@ -604,9 +629,22 @@ export class ConnectorService {
     }
 
     const approved = decision.verdict === "ask"; // the owner asked: that is the approval
-    const result = await this.send(manifest, request);
     // What a private connector answered stays in the answer that read it: its line says only how it went, and its size.
     const secret = this.secretCall(manifest.id, by);
+    const result = await this.send(manifest, request).catch((error: unknown) => {
+      if (error instanceof ConnectorCallError && error.lost) {
+        this.o.ledger({
+          class: request.class,
+          resource,
+          target: this.said(manifest.id, input.tool, request.target, by),
+          verdict: approved ? "approved" : "allow",
+          reason: `${approved ? "you asked for it" : decision.reason}; what came of it is unknown`,
+          run,
+          detail: `${caller.kind === "owner" ? "by you" : `by ${caller.by}`} · ${error.lost.why}`,
+        });
+      }
+      throw error;
+    });
     this.o.ledger({
       class: request.class,
       resource,
@@ -657,13 +695,72 @@ export class ConnectorService {
     };
   }
 
+  /** A call whose outcome nobody knows, as its caller is told it. */
+  private lostCall(manifest: ConnectorManifest, lost: LostOutcome): ConnectorCallError {
+    return new ConnectorCallError(502, `${manifest.label}: ${lost.why}, so it may have gone through. Look before you send it again.`, lost);
+  }
+
+  /** An approved send that wasn't done, as whoever asked for it is told: not sent, or nobody knows (it isn't theirs to send again). */
+  private notDone(sent: { status?: number; receipt: string; lost?: LostOutcome }): ConnectorCallError {
+    if (!sent.lost) return new ConnectorCallError(sent.status ?? 502, sent.receipt);
+    return new ConnectorCallError(sent.status ?? 502, `${OUTCOME_UNKNOWN}${sent.lost.why}. Don't send it again: it may have gone through, and your owner is told.`, sent.lost);
+  }
+
+  /**
+   * The same call (connector, tool and arguments) sent within a day, its outcome unknown, said for whoever is asked now;
+   * null: none. From the log, so whichever node sent it.
+   */
+  private lostBefore(connector: string, tool: string, args: Record<string, ArgValue>): string | null {
+    const same = canonical(args as Json);
+    for (const action of this.actions(10_000)) {
+      if (action.outcome !== "unknown" || action.connector !== connector || action.tool !== tool || canonical(action.args as Json) !== same) continue;
+      const hlc = this.o.store.lww(`action-done:${action.id}`)?.hlc;
+      const at = hlc ? decodeHlc(hlc).ms : 0;
+      if (this.now() - at >= UNKNOWN_ASKS_MS) continue;
+      return `The same call was sent at ${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC and nobody knows what came of it (${action.id}): look before you approve it.`;
+    }
+    return null;
+  }
+
+  /**
+   * In Needs you: an approved send that may have gone through, as every client shows a notice. It names the service and the
+   * tool, when, and how its answer was lost: never a word of what was sent, since agents read notices too.
+   */
+  private mayHaveGone(action: ActionView, why: string): void {
+    const label = installedConnector(this.o.store, action.connector)?.label ?? action.connector;
+    const under = action.order ? "under your standing order" : action.self ? "on your agent's own approval" : "after your approval";
+    const at = `${new Date(this.now()).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    try {
+      this.o.store.emit(this.o.identity, "notice.raised", {
+        key: `action-unknown:${action.id}`,
+        severity: "warn",
+        title: `It may have gone through: ${label} ${action.tool}`.slice(0, 200),
+        body: `It left for ${label} ${under}, at ${at}, and ${why}, so nobody knows what came of it. Look in ${label} before you send it again: nothing is sent again by itself, and the same call asks you for a day (action ${action.id}).`,
+        source: "outbox",
+        at: this.now(),
+      });
+    } catch (error) {
+      this.o.log(`action ${action.id}: that it may have gone through couldn't be said: ${(error as Error).message}`);
+    }
+  }
+
   /** One that signs in keeps a rotated sign-in sealed and pinned as before. */
   private readonly keepRotated = (name: string, value: string): void => {
     const info = this.o.vault.info(name);
     this.o.vault.set(name, value, { ...(info?.origin ? { origin: info.origin } : {}), ...(info?.provider ? { provider: info.provider } : {}), ...(info?.label ? { label: info.label } : {}) });
   };
 
+  /**
+   * A request sent, and the service's answer. One that changes something and whose answer was lost throws as that (`lost`):
+   * an HTTP request's or an MCP call's own, or that of a native's step that changes something, whatever the native makes of
+   * it; or a native that stopped after one of its steps had.
+   */
   private async send(manifest: ConnectorManifest, request: ConnectorRequest, context?: NativeContext): Promise<ConnectorResult> {
+    const steps: { done: boolean; lost: LostOutcome | null } = { done: false, lost: null };
+    const answered = (result: ConnectorResult, at: string): ConnectorResult => {
+      if (result.unknown) throw this.lostCall(manifest, { why: result.unknown, at, ...(result.mcp ? {} : { status: result.status }) });
+      return result;
+    };
     try {
       const ctx = { vault: this.o.vault, ...(this.o.fetch ? { fetch: this.o.fetch } : {}), oauth: { save: this.keepRotated, ...(this.o.oauthEndpoints ? { endpoints: this.o.oauthEndpoints } : {}) } };
       if (request.kind === "native") {
@@ -671,22 +768,36 @@ export class ConnectorService {
         if (!native) throw new ConnectorCallError(501, `${request.native} isn't available on this node`);
         // Whatever a native asks to send goes to the connector's own origin, or nowhere: its key is pinned there.
         const own = new URL(manifest.origin).origin;
-        return await native(
+        const result = await native(
           manifest,
           request.args,
-          (step) => {
+          async (step) => {
             if (new URL(step.url).origin !== own) throw new ConnectorError(`refusing a request off ${manifest.label}'s origin`);
-            return sendConnectorRequest(ctx, manifest, step);
+            try {
+              const said = await sendConnectorRequest(ctx, manifest, step);
+              if (said.unknown) steps.lost = { why: said.unknown, at: step.target, status: said.status };
+              else if (step.class !== "read" && said.ok) steps.done = true;
+              return said;
+            } catch (error) {
+              if (error instanceof OutcomeUnknown) steps.lost = { why: error.message, at: step.target };
+              throw error;
+            }
           },
           context,
         );
+        if (steps.lost && !result.ok) throw this.lostCall(manifest, { ...steps.lost, said: result.body });
+        return result;
       }
       // An MCP server may ask you a question mid-call: it waits in your Inbox (questions.ts), answered by you alone.
       const ask = this.o.ask;
-      if (request.kind === "mcp") return await callMcpTool({ ...ctx, ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request);
-      return await sendConnectorRequest(ctx, manifest, request);
+      if (request.kind === "mcp") return answered(await callMcpTool({ ...ctx, ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request), request.target);
+      return answered(await sendConnectorRequest(ctx, manifest, request), request.target);
     } catch (error) {
       if (error instanceof ConnectorCallError) throw error;
+      // (A native's step that was lost, or one that had changed something before the native stopped: part of it was done.)
+      if (steps.lost) throw this.lostCall(manifest, steps.lost);
+      if (steps.done) throw this.lostCall(manifest, { why: "it stopped after part of it was done", at: request.target });
+      if (error instanceof OutcomeUnknown) throw this.lostCall(manifest, { why: error.message, at: request.target });
       if (error instanceof ConnectorError) {
         // Missing key: ask for it once, in the vault, never in chat.
         if (manifest.auth && keyState(this.o.vault, manifest) === "missing" && !this.o.vault.requests().some((r) => r.name === manifest.auth!.secret)) {
@@ -747,6 +858,7 @@ export class ConnectorService {
           decidedVia: decision?.value?.via ?? decision?.device ?? null,
           order: orderId ? { id: orderId, label: order?.label ?? orderId } : null,
           receipt: done?.receipt ?? null,
+          ...(done && !done.ok && done.receipt.startsWith(OUTCOME_UNKNOWN) ? { outcome: "unknown" as const } : {}),
           note: decision?.value?.note ?? null,
           self: decision?.value?.self === true,
         };
@@ -863,7 +975,10 @@ export class ConnectorService {
       const row = this.o.local.query<{ state: string }, [string]>("SELECT state FROM outbox WHERE id = ?").get(action.id);
       if (row) {
         // Marked before sending and never cleared: the node stopped mid-send. Don't guess, don't resend.
-        if (row.state === "sending") this.receipt(action.id, false, undefined, "outcome unknown: this node stopped while sending it, so it was not retried");
+        if (row.state === "sending") {
+          this.receipt(action.id, false, undefined, `${OUTCOME_UNKNOWN}this node stopped while sending it, so it was not retried`);
+          this.mayHaveGone(action, "this node stopped while sending it");
+        }
         continue;
       }
       await this.sendApproved(action, "after your approval");
@@ -903,7 +1018,7 @@ export class ConnectorService {
   }
 
   /** Send one approved action at most once, through the outbox, and write its receipt. */
-  private async sendApproved(action: ActionView, why: string, context?: NativeContext): Promise<{ ok: boolean; status?: number; receipt: string; result?: ConnectorResult }> {
+  private async sendApproved(action: ActionView, why: string, context?: NativeContext): Promise<{ ok: boolean; status?: number; receipt: string; result?: ConnectorResult; lost?: LostOutcome }> {
     if (this.inFlight.has(action.id) || this.o.local.query("SELECT 1 FROM outbox WHERE id = ?").get(action.id)) {
       return { ok: false, status: 409, receipt: "already sent or being sent" };
     }
@@ -922,6 +1037,7 @@ export class ConnectorService {
     // say how it went and nothing it said.
     const secret = this.secretCall(action.connector, action.by);
     let sending = false;
+    let lost: LostOutcome | undefined;
     try {
       const manifest = this.manifest(action.connector);
       const request = buildCall(manifest, action.tool, ConnectorArgs.parse(action.args));
@@ -933,22 +1049,28 @@ export class ConnectorService {
       status = result.status;
       receipt = secret ? sized(result) : excerpt(result, 1500);
     } catch (error) {
-      if (error instanceof ConnectorCallError) status = error.status;
+      if (error instanceof ConnectorCallError) {
+        status = error.status;
+        lost = error.lost ?? undefined;
+      }
       // (Before it went, the words are this node's own; from the service, a private one's are kept out.)
-      receipt = (secret && sending ? `not sent: failed (${status ?? "an error"})` : `not sent: ${(error as Error).message}`).slice(0, 2000);
+      receipt = lost
+        ? `${OUTCOME_UNKNOWN}${lost.why}${secret ? "" : ` (${lost.at})`}. It may have gone through: nothing is sent again by itself${lost.said && !secret ? `. What it made of it: ${lost.said}` : ""}`.slice(0, 2000)
+        : (secret && sending ? `not sent: failed (${status ?? "an error"})` : `not sent: ${(error as Error).message}`).slice(0, 2000);
     }
     this.o.local.query("UPDATE outbox SET state = 'sent' WHERE id = ?").run(action.id);
     this.inFlight.delete(action.id);
-    this.receipt(action.id, ok, result?.status, receipt);
+    this.receipt(action.id, ok, result?.status ?? lost?.status, receipt);
+    if (lost) this.mayHaveGone(action, lost.why);
     this.o.ledger({
       class: action.class as LedgerEntryInput["class"],
       resource: `connector.${action.connector}`,
       target: this.said(action.connector, action.tool, action.target, action.by),
       verdict: "approved",
-      reason: ok ? `sent ${why}` : `failed ${why}`,
+      reason: ok ? `sent ${why}` : lost ? `sent ${why}; what came of it is unknown` : `failed ${why}`,
       detail: `action ${action.id}, asked by ${action.by} · ${receipt}`.slice(0, 2000),
     });
-    return { ok, ...(status !== undefined ? { status } : {}), receipt, ...(result ? { result } : {}) };
+    return { ok, ...(status !== undefined ? { status } : {}), receipt, ...(result ? { result } : {}), ...(lost ? { lost } : {}) };
   }
 
   // ---- MCP servers ----------------------------------------------------------

@@ -89,6 +89,9 @@ describe("a receipt: what was done, by whom, with what proof and at what cost, i
     ]);
     const failed = actionReceipt(action({ state: "failed", receipt: "422 Unprocessable Entity: a pull request already exists" }), NONE)!;
     expect([failed.title, failed.passed, failed.rows.at(-1)]).toEqual(["Failed", false, { label: "Proof", value: "422 Unprocessable Entity: a pull request already exists", tech: true }]);
+    // One whose outcome is unknown is neither sent nor failed: it may have gone through, and says why nobody knows.
+    const lost = actionReceipt(action({ state: "failed", outcome: "unknown", receipt: "outcome unknown: no answer came in time (POST /posts). It may have gone through: nothing is sent again by itself" }), NONE)!;
+    expect([lost.title, lost.passed, lost.rows.at(-1)]).toEqual(["It may have gone through", false, { label: "Why", value: "no answer came in time (POST /posts). It may have gone through: nothing is sent again by itself", tech: false }]);
     for (const state of ["waiting", "approved", "denied", "expired", "lapsed"] as const) expect(actionReceipt(action({ state }), NONE)).toBeNull();
     // What you said with your answer (or, for one it approved itself, why) is kept on it.
     expect(actionReceipt(action({ note: "Draft only, please." }), NONE)!.rows.at(-1)).toEqual({ label: "Said", value: "Draft only, please.", tech: false });

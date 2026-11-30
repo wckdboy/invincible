@@ -1,0 +1,301 @@
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createServer, type Server, type Socket } from "node:net";
+import { type ActionView, type ConnectorManifest, HlcClock, newNodeIdentity } from "@invincible/core";
+import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
+import { CATALOG, type ConnectorResult } from "@invincible/models";
+import { type Caller, ConnectorCallError, ConnectorService, type NativeTool } from "../src/connectors.ts";
+
+/*
+ * An approved send whose answer is lost is recorded as unknown, never as "not sent": it may have gone through. It shows in
+ * Needs you, it is never sent again by itself, and the same call asks you for a day, whatever would have answered it. One
+ * that certainly didn't leave is still said so. Real sockets on this machine; nothing leaves it.
+ */
+
+const HOUR = 60 * 60_000;
+const START = Date.UTC(2026, 11, 1, 9);
+const loop: Caller = { kind: "agent", by: "loop:x" };
+const primary: Caller = { kind: "agent", by: "primary" };
+let server: Server;
+let port: number;
+/** What the service does with each request: an answer's bytes, or nothing at all. */
+let does: (socket: Socket, request: string) => void = () => {};
+const got: string[] = [];
+const sockets = new Set<Socket>();
+const says = (status: string, body = "{}", type = "application/json") => `HTTP/1.1 ${status}\r\ncontent-type: ${type}\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`;
+const lost = (socket: Socket) => void socket.destroy();
+const answer = (bytes: string) => (socket: Socket) => void socket.end(bytes);
+
+beforeAll(async () => {
+  server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.once("data", (data) => {
+      got.push(String(data).split("\r\n")[0]!);
+      does(socket, String(data));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  port = (server.address() as { port: number }).port;
+});
+afterAll(() => {
+  for (const socket of sockets) socket.destroy();
+  server.close();
+});
+
+const forge = (origin = `http://127.0.0.1:${port}`) => ({
+  id: "forge",
+  label: "Forge",
+  origin,
+  tools: {
+    post: { description: "Post publicly.", method: "POST", path: "/posts", params: { text: { type: "string", required: true } }, class: "outward" },
+    create: { description: "Create a note.", method: "POST", path: "/notes", params: { text: { type: "string", required: true } }, class: "create" },
+    read: { description: "Read it.", method: "GET", path: "/posts", class: "read" },
+  },
+});
+
+function world(o: { natives?: Record<string, NativeTool>; manifest?: unknown; id?: string; timeoutMs?: number } = {}) {
+  let now = START;
+  const identity = newNodeIdentity();
+  const store = new LedgerStore(":memory:", new HlcClock(() => now));
+  foundFleet(store, identity, { fleetName: "homelab", nodeName: "solo" });
+  const vault = new Vault(store, identity);
+  store.emit(identity, "connector.set", { id: o.id ?? "forge", manifest: (o.manifest ?? forge()) as Record<string, unknown> });
+  const ledger: { verdict: string; reason?: string; detail?: string; target?: string }[] = [];
+  const local = new Database(":memory:");
+  // (A catalog's connector goes to its own origin, which is the service on this machine here.)
+  const fetchHere = ((input: string | URL | Request, init?: RequestInit) => fetch(String(input).replace(/^https:\/\/(api\.github\.com|gmail\.googleapis\.com)/, `http://127.0.0.1:${port}`), init)) as typeof fetch;
+  const make = () => new ConnectorService({ fetch: fetchHere, store, vault, identity, local, ledger: (e) => void ledger.push(e), log: () => {}, now: () => now, ...(o.natives ? { natives: o.natives } : {}) });
+  const service = make();
+  const notices = () => store.lwwPrefix<{ key: string; title: string; body: string; severity: string; source: string; dismissed?: boolean }>("notice:").flatMap((e) => (e.value ? [e.value] : []));
+  const action = (id: string): ActionView => service.actions(10_000).find((a) => a.id === id)!;
+  const asked = async (args: Record<string, string> = { text: "hello" }, by: Caller = loop, tool = "post", connector = o.id ?? "forge") => {
+    const outcome = await service.call({ connector, tool, args }, by);
+    if (outcome.status !== "asked") throw new Error(`not asked: ${JSON.stringify(outcome)}`);
+    return outcome.action;
+  };
+  const approved = async (args?: Record<string, string>, by?: Caller, tool?: string) => {
+    const id = await asked(args, by, tool);
+    service.decide(id, true, null);
+    await service.drain();
+    return action(id);
+  };
+  return { store, identity, vault, local, service, make, ledger, notices, action, asked, approved, pass: (ms: number) => void (now += ms) };
+}
+const thrown = async (work: Promise<unknown>): Promise<ConnectorCallError> => {
+  const error = await work.then(
+    (value) => new Error(`answered ${JSON.stringify(value)}`),
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(ConnectorCallError);
+  return error as ConnectorCallError;
+};
+
+describe("an approved send whose answer is lost", () => {
+  test("is recorded as unknown, once, and never as not sent; it shows in Needs you, and is never sent again by itself", async () => {
+    const w = world();
+    does = lost;
+    got.length = 0;
+    const action = await w.approved();
+    expect(action).toMatchObject({ state: "failed", outcome: "unknown", receipt: "outcome unknown: the connection was lost before an answer came (POST /posts). It may have gone through: nothing is sent again by itself" });
+    expect(w.ledger.at(-1)).toMatchObject({ verdict: "approved", reason: "sent after your approval; what came of it is unknown" });
+    expect(w.notices()).toEqual([expect.objectContaining({ key: `action-unknown:${action.id}`, severity: "warn", title: "It may have gone through: Forge post", source: "outbox" })]);
+    expect(w.notices()[0]!.body).toContain("Look in Forge before you send it again");
+    expect(w.notices()[0]!.body).toContain(action.id);
+    await w.service.drain();
+    await w.make().drain();
+    expect(got).toEqual(["POST /posts HTTP/1.1"]);
+  });
+
+  test("with the status a service or a proxy gave, where one came", async () => {
+    const w = world();
+    does = answer(says("502 Bad Gateway", "<html>bad</html>", "text/html"));
+    expect(await w.approved()).toMatchObject({ state: "failed", outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: a proxy before it answered 502 \(POST \/posts\)/) });
+    does = (socket) => {
+      socket.write("HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: 400\r\n\r\n{");
+      setTimeout(() => socket.destroy(), 20);
+    };
+    expect(await w.approved({ text: "two" })).toMatchObject({ outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: it answered 201, and the answer broke off/) });
+  });
+
+  test("one that certainly didn't leave is still said so, and one the service refused or failed is what it said", async () => {
+    const free = createServer();
+    const nowhere = await new Promise<number>((resolve) => free.listen(0, "127.0.0.1", () => { const { port: at } = free.address() as { port: number }; free.close(() => resolve(at)); }));
+    const w = world({ manifest: forge(`http://127.0.0.1:${nowhere}`) });
+    const refused = await w.approved();
+    expect(refused.outcome).toBeUndefined();
+    expect(refused.receipt).toStartWith("not sent: ");
+    expect(w.notices()).toEqual([]);
+    const v = world();
+    does = answer(says("422 Unprocessable Entity", '{"why":"no"}'));
+    expect(await v.approved()).toMatchObject({ state: "failed", receipt: expect.stringContaining("422") });
+    expect((await v.approved({ text: "b" })).outcome).toBeUndefined();
+    does = answer(says("201 Created", '{"id":1}'));
+    expect(await v.approved({ text: "c" })).toMatchObject({ state: "done" });
+    expect(v.notices()).toEqual([]);
+  });
+
+  test("a crash while sending is said the same way, in Needs you too", async () => {
+    const w = world();
+    const id = await w.asked();
+    w.local.query("INSERT INTO outbox (id, state, at) VALUES (?, 'sending', 0)").run(id);
+    w.service.decide(id, true, null);
+    await w.service.drain();
+    expect(w.action(id)).toMatchObject({ state: "failed", outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: this node stopped while sending it/) });
+    expect(w.notices().map((n) => n.key)).toEqual([`action-unknown:${id}`]);
+  });
+
+  test("of a private connector, and of a private loop's call, neither its receipt nor its notice says a word of it", async () => {
+    let fail = false;
+    const natives: Record<string, NativeTool> = {
+      "gmail.send": async (_m, _args, send) => {
+        fail = true;
+        return send({ kind: "http", method: "POST", url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", headers: {}, body: "{}", class: "outward", target: "POST /gmail/v1/users/me/messages/send?secret=words" });
+      },
+    };
+    const w = world({ id: "gmail", manifest: { ...CATALOG.gmail!.manifest, auth: undefined }, natives });
+    does = lost;
+    const id = await w.asked({ to: "anna@example.test", subject: "Our plan", body: "The words of it." }, primary, "send", "gmail");
+    w.service.decide(id, true, null);
+    await w.service.drain();
+    expect(fail).toBe(true);
+    const action = w.action(id);
+    expect(action).toMatchObject({ outcome: "unknown", receipt: "outcome unknown: the connection was lost before an answer came. It may have gone through: nothing is sent again by itself" });
+    const said = JSON.stringify([w.notices(), w.ledger.at(-1)]);
+    for (const word of ["anna", "Our plan", "words", "messages/send"]) expect([word, said.includes(word)]).toEqual([word, false]);
+    expect(w.notices()[0]!.title).toBe("It may have gone through: Gmail send");
+  });
+});
+
+describe("a native that makes several requests", () => {
+  const step = (method: "GET" | "POST", path: string, cls: "read" | "create" | "outward") => ({ kind: "http" as const, method, url: `https://api.github.com${path}`, headers: {}, ...(method === "POST" ? { body: "{}" } : {}), class: cls, target: `${method} ${path}` });
+  const github = { ...CATALOG.github!.manifest, auth: undefined };
+  const native = (work: NativeTool) => world({ id: "github", manifest: github, natives: { "github.merge": work } });
+  const merged = async (w: ReturnType<typeof world>) => {
+    const id = await w.asked({ owner: "ada", repo: "app", number: 7, sha: "a".repeat(40) } as never, loop, "merge", "github");
+    w.service.decide(id, true, null);
+    await w.service.drain();
+    return w.action(id);
+  };
+  const result = (ok: boolean, body: string, status = ok ? 200 : 500): ConnectorResult => ({ ok, status, contentType: "text/plain", body, truncated: false, durationMs: 1 });
+
+  test("one whose changing step's answer was lost is unknown, whatever it makes of it: \"not merged\", \"nothing more was shipped\"", async () => {
+    const w = native(async (_m, _a, send) => {
+      await send(step("GET", "/pull", "read"));
+      const said = await send(step("POST", "/merge", "outward")).catch(() => null);
+      return result(false, `not merged: ${said?.status ?? "no answer"}`);
+    });
+    does = (socket, request) => (request.startsWith("GET") ? socket.end(says("200 OK")) : socket.destroy());
+    expect(await merged(w)).toMatchObject({ outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: the connection was lost before an answer came \(POST \/merge\)/) });
+    // (Left to throw, or thrown on as the native's own: the same, and it names the step.)
+    for (const own of [false, true]) {
+      const thrown = await merged(native(async (_m, _a, send) => {
+        await send(step("POST", "/merge", "outward")).catch((error: unknown) => {
+          throw own ? new Error("GitHub didn't say") : error;
+        });
+        return result(true, "never");
+      }));
+      expect([own, thrown.outcome, thrown.receipt?.startsWith("outcome unknown: the connection was lost before an answer came (POST /merge)")]).toEqual([own, "unknown", true]);
+    }
+    does = (socket, request) => socket.end(request.startsWith("GET") ? says("200 OK") : says("502 Bad Gateway", "<html>bad</html>", "text/html"));
+    expect(await merged(native(async (_m, _a, send) => (await send(step("GET", "/pull", "read")), result(false, `not merged: ${(await send(step("POST", "/merge", "outward"))).status}`))))).toMatchObject({ outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: a proxy before it answered 502 \(POST \/merge\)/) });
+  });
+
+  test("one that broke after a step of its had changed something is unknown: part of it was done", async () => {
+    does = (socket, request) => (request.startsWith("POST /branch") ? socket.end(says("201 Created")) : socket.destroy());
+    const w = native(async (_m, _a, send) => {
+      await send(step("POST", "/branch", "create"));
+      await send(step("GET", "/check", "read"));
+      return result(true, "never");
+    });
+    expect(await merged(w)).toMatchObject({ outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: it stopped after part of it was done/) });
+  });
+
+  test("one that ended before any step changed something, or that says how it ended, is what it says", async () => {
+    does = (socket, request) => (request.startsWith("GET") ? socket.destroy() : socket.end(says("201 Created")));
+    const before = await merged(native(async (_m, _a, send) => (await send(step("GET", "/pull", "read")), result(true, "never"))));
+    expect([before.outcome, before.receipt?.startsWith("not sent: ")]).toEqual([undefined, true]);
+    // (Reads that went through changed nothing, whatever stops it then.)
+    does = (socket) => void socket.end(says("200 OK"));
+    const read = await merged(native(async (_m, _a, send) => {
+      await send(step("GET", "/pull", "read"));
+      throw new Error("it has no branch");
+    }));
+    expect([read.outcome, read.receipt]).toEqual([undefined, "not sent: GitHub unreachable: it has no branch"]);
+    const said = await merged(native(async (_m, _a, send) => (await send(step("POST", "/branch", "create")), result(false, "422 the branch was made; the pull request was refused", 422))));
+    expect([said.outcome, said.receipt]).toEqual([undefined, "422 422 the branch was made; the pull request was refused"]);
+    does = lost;
+    const found = await merged(native(async (_m, _a, send) => (await send(step("POST", "/merge", "outward")).catch(() => null), result(true, "200 merged: GitHub says so when asked again"))));
+    expect([found.outcome, found.state]).toEqual([undefined, "done"]);
+  });
+});
+
+describe("the same call, after one whose outcome is unknown", () => {
+  const order = (w: ReturnType<typeof world>) => w.service.sign({ connector: "forge", tool: "post", args: { text: "*" }, label: "Posts" }, null);
+
+  test("asks you for a day, though your standing order covers it, and says why; another call, and another day's, don't", async () => {
+    const w = world();
+    order(w);
+    does = lost;
+    const refused = await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop));
+    expect(refused.message).toMatch(/^outcome unknown: .* Don't send it again: it may have gone through, and your owner is told\.$/);
+    const first = w.service.actions().find((a) => a.outcome === "unknown")!;
+    expect(first.order?.label).toBe("Posts");
+    does = answer(says("201 Created", '{"id":1}'));
+    got.length = 0;
+    w.pass(23 * HOUR);
+    const again = await w.asked({ text: "hello" });
+    expect(w.action(again)).toMatchObject({ state: "waiting", why: expect.stringMatching(new RegExp(`^The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it \\(${first.id}\\): look before you approve it`)) });
+    expect(got).toEqual([]);
+    expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "another" } }, loop)).status).toBe("done");
+    w.pass(2 * HOUR);
+    expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop)).status).toBe("done");
+  });
+
+  test("whoever asks, and keeps what they said of why; your yes to it sends it, and your own call is your word", async () => {
+    const w = world();
+    order(w);
+    does = lost;
+    await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop));
+    does = answer(says("201 Created", '{"id":1}'));
+    const outcome = await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" }, why: "It's nine." }, { kind: "agent", by: "arm:team.0123456789.ada" });
+    expect(outcome.status).toBe("asked");
+    const id = (outcome as { action: string }).action;
+    expect(w.action(id).why).toEndWith("It's nine.");
+    w.service.decide(id, true, null);
+    await w.service.drain();
+    expect(w.action(id).state).toBe("done");
+    expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, { kind: "owner", device: "c_phone" })).status).toBe("done");
+  });
+
+  test("as another node holds it too: what came of it is in the log every node replays", async () => {
+    const w = world();
+    does = lost;
+    const action = await w.approved();
+    const other = newNodeIdentity();
+    const replica = new LedgerStore(":memory:", new HlcClock(() => START + HOUR));
+    replica.expectFleet(w.store.fleet!);
+    replica.ingest(w.store.eventsSince({}, 10_000).events);
+    const elsewhere = new ConnectorService({ store: replica, vault: new Vault(replica, other), identity: other, local: new Database(":memory:"), ledger: () => {}, log: () => {}, now: () => START + HOUR });
+    expect(elsewhere.actions().find((a) => a.id === action.id)).toMatchObject({ outcome: "unknown", state: "failed" });
+    // (The event is the one every node knows: an older one reads it as failed, with those words.)
+    expect(w.store.eventsSince({}, 10_000).events.filter((e) => e.kind === "action.done").map((e) => Object.keys(e.body as object).sort())).toEqual([["id", "ok", "receipt"]]);
+  });
+});
+
+describe("a call that runs at once", () => {
+  test("your own, and an agent's that needs no yes: its answer lost, it says that it may have gone through, and the ledger says so", async () => {
+    const w = world();
+    does = lost;
+    for (const [tool, by] of [["post", { kind: "owner", device: "c_phone" }], ["create", primary]] as const) {
+      const error = await thrown(w.service.call({ connector: "forge", tool, args: { text: "hello" } }, by));
+      expect([tool, error.status, error.unknown, error.message]).toEqual([tool, 502, true, "Forge: the connection was lost before an answer came, so it may have gone through. Look before you send it again."]);
+      expect([tool, w.ledger.at(-1)?.reason?.endsWith("what came of it is unknown")]).toEqual([tool, true]);
+    }
+    expect((await thrown(w.service.call({ connector: "forge", tool: "read" }, primary))).unknown).toBe(false);
+    expect(w.notices()).toEqual([]);
+  });
+});
+
+/** (Only so that the manifest above is held to its type.) */
+void (forge() as unknown as ConnectorManifest);
