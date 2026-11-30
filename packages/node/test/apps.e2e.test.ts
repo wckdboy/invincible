@@ -614,6 +614,40 @@ describe("what an app may reach and write", () => {
     await client.close();
   });
 
+  // The scan for keys reads words as they are shown (core's secret-scan.ts, hidden-keys.test.ts): at an app's doors too.
+  test("a key in its words, with what is never drawn between its characters, is refused at each door, and taken out of why it says it asks", async () => {
+    expect((await as("saveAgent", { id: "ada", name: "Ada" })).status).toBe(200);
+    expect((await as("setConnector", { id: "forge", manifest: { id: "forge", label: "Forge", origin: `http://127.0.0.1:${upstream.port}`, tools: { post: { description: "Post.", method: "POST", path: "/posts", params: { text: { type: "string", required: true } }, class: "outward" } } } })).status).toBe(200);
+    const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "mind:write", "chat", "connect"], agents: ["ada"], dailyUsd: 5 });
+    expect((await as("approveApp", { id: grant.id, approve: true })).status).toBe(200);
+    await as("limitApp", { id: grant.id, dailyUsd: 5 });
+    // (A fake, made here: the repository holds no token-shaped text.)
+    const key = ["sk", "ant", "api03", "FAKE".repeat(8)].join("-");
+    const doors: [string, (words: string) => Record<string, unknown>][] = [
+      ["team_ask", (w) => ({ agent: "ada", title: "Tidy", goal: w, budgetUsd: 0.1 })],
+      ["team_ask", (w) => ({ agent: "ada", title: w.slice(0, 200), goal: "Tidy it.", budgetUsd: 0.1 })],
+      ["remember", (w) => ({ text: w })],
+      ["note_idea", (w) => ({ title: "An idea", text: w })],
+      ["connector_call", (w) => ({ connector: "forge", tool: "post", args: { text: w } })],
+    ];
+    const spellings = [`${key.slice(0, 4)}\u200b${key.slice(4)}`, [...key].join("\u{e0041}"), [...key].join("\u{e0100}"), [...key].join("\ufe0f"), [...key].join("\u00ad")];
+    for (const [tool, input] of doors) {
+      for (const words of [key, ...spellings]) {
+        const said = await client.callTool({ name: tool, arguments: input(`use ${words}`) });
+        expect([tool, words, said.isError ?? false, /looks like|credential/.test(text(said))]).toEqual([tool, words, true, true]);
+      }
+      expect([tool, (await client.callTool({ name: tool, arguments: input("use the forge") })).isError ?? false]).toEqual([tool, false]);
+    }
+    for (const [n, words] of [key, ...spellings].entries()) {
+      expect((await client.callTool({ name: "connector_call", arguments: { connector: "forge", tool: "post", args: { text: `words ${n}` }, why: `with ${words} of mine` } })).isError ?? false).toBe(false);
+      const waiting = (await as<{ actions: ActionView[] }>("actions")).body.actions.find((a) => a.state === "waiting" && a.args.text === `words ${n}`)!;
+      expect([words, waiting.why]).toEqual([words, "with [redacted Anthropic API key] of mine"]);
+    }
+    const kept = JSON.stringify([daemon.store.eventsSince({}, 100_000), (await as("team")).body, (await as("ledger")).body]);
+    for (const words of [key, ...spellings]) expect([words, kept.includes(words)]).toEqual([words, false]);
+    await client.close();
+  });
+
   test("it reads the kept work of its own tasks, and of what followed from them, and its own sandboxes': none else, the archive's copies too", async () => {
     const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "chat"], agents: ["ada"], dailyUsd: 5 });
     const keep = async (label: string, run?: string) =>
