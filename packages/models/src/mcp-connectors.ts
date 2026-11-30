@@ -52,6 +52,8 @@ export interface McpContext {
    * sandbox's stdio (mcp-stdio.ts). Everything else here holds as it does for HTTP.
    */
   transport?: () => Transport;
+  /** The transport's answers are checked for keys by it, each as it comes (a package's: mcp-stdio.ts). */
+  clean?: boolean;
 }
 
 /** How long a call that may ask you a question is held at most: the question's wait, and the call's own time beside it. */
@@ -337,7 +339,8 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   } finally {
     clearTimeout(clock);
   }
-  const clean = redact(text, key ? [key, Buffer.from(key).toString("base64")] : []);
+  // (A transport that has checked each of its answers already, a bounded piece of it at a time, is taken at its word.)
+  const clean = ctx.clean ? text : redact(text, key ? [key, Buffer.from(key).toString("base64")] : []);
   const clipped = clean.length > 60_000;
   return {
     ok,
