@@ -43,13 +43,12 @@ export class A2ANetError extends Error {
 /**
  * Whether a call may go to `url` now, and the addresses it may be made to: every one its host resolves to is judged, and
  * one that may not be called refuses the call, whatever the others are. `yours`: you said the agent is on a network of
- * yours (its addresses may be private); `httpsOnly`: plain http isn't taken even on this machine (a push notification's
- * address).
+ * yours (its addresses may be private); without it plain http is never taken (it is this machine's alone).
  */
-export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve; links?: Links; httpsOnly?: boolean; signal?: AbortSignal }): Promise<string[]> {
+export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve; links?: Links; signal?: AbortSignal }): Promise<string[]> {
   if (url.username || url.password) throw new A2ANetError("an address with a name or password in it is never called", 400);
   if (url.protocol !== "https:") {
-    if (opts.httpsOnly || url.protocol !== "http:" || !loopbackHost(url.hostname)) throw new A2ANetError(`${url.origin} isn't https: refused`, 400);
+    if (url.protocol !== "http:" || !loopbackHost(url.hostname)) throw new A2ANetError(`${url.origin} isn't https: refused`, 400);
   }
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const literal = addressKind(host) !== "invalid";
@@ -158,7 +157,6 @@ export interface CallOptions {
   links?: Links;
   /** Whether an address takes a connection (`connects`, unless a test says). */
   connects?: (address: string, port: number, signal: AbortSignal) => Promise<boolean>;
-  httpsOnly?: boolean;
   timeoutMs: number;
   cap: number;
   signal?: AbortSignal;
