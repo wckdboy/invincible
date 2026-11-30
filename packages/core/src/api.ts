@@ -893,6 +893,12 @@ export const routes = {
   attachTurn: { method: "POST", path: "/api/turns/attach", scope: "chat", raw: true, input: z.strictObject({ turn: TurnId }) },
   /** Stop a turn: the only thing that does, besides the node's own limit for one turn. */
   stopTurn: { method: "POST", path: "/api/turns/stop", scope: "chat", input: z.strictObject({ turn: TurnId }) },
+  /**
+   * Stop one tool call of a turn while it runs (a long MCP call, say): only it, and the turn goes on with the call's
+   * answer saying you stopped it. Whoever may stop the turn may stop its calls; its server is told (and asked to stop its
+   * task, where it answered with one).
+   */
+  cancelToolCall: { method: "POST", path: "/api/turns/tool/cancel", scope: "chat", input: z.strictObject({ turn: TurnId, call: z.string().min(1).max(128) }) },
   /** Steer: your message reaches it at the next safe point, and the turn goes on with it. */
   steerTurn: { method: "POST", path: "/api/turns/steer", scope: "chat", input: z.strictObject({ turn: TurnId, text: QueuedText, key: OnceKey }) },
   /** Queue: kept on the node behind a kept chat, sent as its next turn when the one before it ends well. */
@@ -2431,6 +2437,12 @@ export type ChatStreamEvent =
   | { type: "text"; text: string }
   /** The primary calls one of its tools (input: a short summary of the arguments). */
   | { type: "tool"; id: string; name: string; title: string; input: string }
+  /**
+   * How a call still running is going, as its service says it (an MCP server's progress, or its task's standing): how far
+   * of how much (null where it doesn't say) and its words (the service's, clipped; null where it says none). The latest
+   * stands for those before it; a client that knows nothing of it ignores it.
+   */
+  | { type: "tool_progress"; id: string; done: number | null; total: number | null; message: string | null }
   /** How it went, in a line (never the whole result). */
   | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string }
   /** Archived entries offered to the model as context for this answer (data, never instructions). */
