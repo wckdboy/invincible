@@ -98,9 +98,13 @@ class Provider implements OAuthClientProvider {
   }
 }
 
+/** A browser's visit to where an app sent it, through the proxy in front of the node: each from an address of its own (a node takes so many a minute from one). */
+let visitors = 0;
+const visits = (at: URL): Promise<Response> => fetch(at, { redirect: "manual", headers: { "x-forwarded-for": `198.51.100.${++visitors}` } });
+
 /** Your consent, on the node's page, for the authorization a client sent your browser to. */
 async function consent(provider: Provider, choice: Record<string, unknown>): Promise<AppConsentView> {
-  const visit = await fetch(provider.authorizeAt!, { redirect: "manual" });
+  const visit = await visits(provider.authorizeAt!);
   expect(visit.status).toBe(303);
   const location = visit.headers.get("location")!;
   expect(location.startsWith(`${origin}/#/apps/allow/ar_`)).toBe(true);
@@ -162,6 +166,9 @@ beforeAll(async () => {
   store.close();
   home.writeConfig({ v: 1, name: "alpha", fleet, port, keystore, advertise: "127.0.0.1" });
   const metadata = { client_id: CIMD, client_name: "Test App", redirect_uris: [REDIRECT], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
+  // (The proxy in front of it is believed of where each visit came from: see visits.)
+  const { INVINCIBLE_TRUSTED_PROXIES: before } = process.env;
+  process.env.INVINCIBLE_TRUSTED_PROXIES = "127.0.0.1";
   daemon = await startDaemon(home, {
     proxyPort,
     capabilities: caps,
@@ -178,6 +185,9 @@ beforeAll(async () => {
     docker: docker.runner,
     measure,
     log: () => {},
+  }).finally(() => {
+    if (before === undefined) delete process.env.INVINCIBLE_TRUSTED_PROXIES;
+    else process.env.INVINCIBLE_TRUSTED_PROXIES = before;
   });
   expect((await as("setPublicOrigin", { origin })).status).toBe(200);
 });
@@ -338,7 +348,7 @@ describe("an app connects", () => {
     const provider = new Provider(CIMD);
     const first = new Client({ name: "test-app", version: "1.0.0" });
     await expect(first.connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: provider }))).rejects.toBeInstanceOf(UnauthorizedError);
-    const visit = await fetch(provider.authorizeAt!, { redirect: "manual" });
+    const visit = await visits(provider.authorizeAt!);
     const request = visit.headers.get("location")!.split("/#/apps/allow/")[1];
     expect((await as("appConsent", { request, allow: true }, { origin: "https://relay.example.test" })).status).toBe(403);
     expect((await as("appConsent", { request, allow: true })).status).toBe(403);
@@ -364,7 +374,7 @@ async function phone(scopes: Scope[]) {
 /** A client sent to sign in, and the request its visit made. */
 async function asking(provider: Provider): Promise<string> {
   await expect(new Client({ name: "test-app", version: "1.0.0" }).connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: provider }))).rejects.toBeInstanceOf(UnauthorizedError);
-  return (await fetch(provider.authorizeAt!, { redirect: "manual" })).headers.get("location")!.split("/#/apps/allow/")[1]!;
+  return (await visits(provider.authorizeAt!)).headers.get("location")!.split("/#/apps/allow/")[1]!;
 }
 
 describe("a device of yours allows an app", () => {
