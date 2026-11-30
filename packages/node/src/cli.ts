@@ -847,6 +847,10 @@ async function main(): Promise<void> {
       chats: { type: "string" },
       // `import … --skip agents,outlook`: what the import leaves behind, by kind or by name.
       skip: { type: "string" },
+      // Outside agents (a2a-cli.ts): `agents add <url> [--without-asking] [--private-network]`, `a2a approve <task> [--always]`.
+      "without-asking": { type: "boolean" },
+      "private-network": { type: "boolean" },
+      always: { type: "boolean" },
       // The doctor: `doctor [--offline] [--quick] [--json]`.
       offline: { type: "boolean" },
       quick: { type: "boolean" },

@@ -69,7 +69,7 @@ describe("invincible a2a", () => {
   test("agents add <url> adds an outside agent; agents add <id> stays your own", async () => {
     const a = api();
     const out: string[] = [];
-    await teamCommand(a, "add", ["https://agent.example.test", "--allow"], { allow: true, network: true }, (s) => out.push(s));
+    await teamCommand(a, "add", ["https://agent.example.test"], { "without-asking": true, "private-network": true }, (s) => out.push(s));
     expect(a.calls[0]).toEqual({ name: "addOutsideAgent", input: { url: "https://agent.example.test", allow: true, network: true } });
     expect(out[0]).toContain("outside, at agent.example.test · unsigned");
     const b = api();

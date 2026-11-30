@@ -15,10 +15,10 @@ type Flags = Record<string, unknown>;
 
 export const A2A_HELP = `Outside agents (someone else's agents, over A2A: each added by its address, its card read from its own origin and
 checked; sending one a task is outward, and waits for your yes unless you allowed it)
-  agents add <https://…> [--allow] [--network]
+  agents add <https://…> [--without-asking] [--private-network]
                                     add one by its address (or its card's): its skills, its host in full, whether its card
-                                    is signed. --allow: send it tasks without asking. --network: it is on a network of
-                                    yours (only then may its address be a private one)
+                                    is signed. --without-asking: send it tasks without asking you. --private-network: it
+                                    is on a network of yours (only then may its address be a private one)
   a2a                               the outside agents, and the tasks given them
   a2a show <agent>                  one in full: its card, its skills, its key
   a2a give <agent> "<goal>"         give it a task: exactly these words are sent (after your yes, unless you allowed it)
@@ -84,8 +84,8 @@ export async function a2aCommand(api: Api, sub: string | undefined, args: string
     return;
   }
   if (sub === "add") {
-    const url = need(args[0], "agents add <https://…> [--allow] [--network]");
-    const { agent } = await api.call<{ agent: OutsideAgentView }>("addOutsideAgent", { url, ...(flags.allow === true ? { allow: true } : {}), ...(flags.network === true ? { network: true } : {}) });
+    const url = need(args[0], "agents add <https://…> [--without-asking] [--private-network]");
+    const { agent } = await api.call<{ agent: OutsideAgentView }>("addOutsideAgent", { url, ...(flags["without-asking"] === true ? { allow: true } : {}), ...(flags["private-network"] === true ? { network: true } : {}) });
     print(`Added ${agentLine(agent)}`);
     for (const s of agent.skills) print(`  skill: ${plainLine(s.name)}: ${plainLine(s.description)}`);
     print(agent.allowed ? `It is sent tasks without asking you: invincible a2a allow ${agent.id} off to be asked again.` : `Give it a task with invincible a2a give ${agent.id} "…": it asks you before it is sent.`);

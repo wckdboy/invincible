@@ -15,7 +15,7 @@ outside, its host in full, with a face of its own (a globe, never an agent's gla
 - Its card is read from `/.well-known/agent-card.json` at the address you gave (or the card's own address, if you gave
   that), over https; plain http only on this machine. No redirect is followed; a card is 64 KB at most.
 - Its address must resolve to the internet. One on your LAN or tailnet is added only when you say it is on a network of
-  yours (`--network`), and a link-local address (a cloud's metadata service) never is.
+  yours (`--private-network`), and a link-local address (a cloud's metadata service) never is.
 - The card must be A2A 1.0's, and its service (the first interface Invincible speaks: JSON-RPC or HTTP+JSON at 1.0;
   never gRPC) must be at the card's own origin. A card that names its service anywhere else is refused.
 - **Its signature** (§8.4: JWS over the card, canonical): checked with the key its `jku` names, only where that is the
@@ -29,7 +29,7 @@ outside, its host in full, with a face of its own (a globe, never an agent's gla
 conversation with it (`outside_give`, its own tool, never another agent's or a loop's; the `giveOutside` route,
 `mind:write`).
 - **It is outward, so it asks you**, in Needs you, with exactly the words that would go, unless you allowed that agent
-  to be sent tasks without asking (its switch, or `--allow`; `fleet:admin`). Unanswered for a day, it is never sent.
+  to be sent tasks without asking (its switch, or `--without-asking`; `fleet:admin`). Unanswered for a day, it is never sent.
 - Exactly the task's words are sent, as one text part, and nothing else of yours. Words that look like a key are refused.
 - It is sent over the binding its card offers: SendStreamingMessage where it streams (then SubscribeToTask to follow
   it), else SendMessage (`returnImmediately`) and GetTask, two seconds apart and slowing to a minute; a week at most.
