@@ -103,6 +103,38 @@ describe("R2: a receipt's digest", () => {
     expect(outside.tasks().map((t) => [t.id, t.receipt.got])).toEqual([[given.id, done.receipt.got]]);
   });
 
+  test("that can't be taken is said so, and the task still ends and lists", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "invincible-a2a-review-"));
+    dirs.push(dir);
+    const path = join(dir, "a2a.db");
+    let origin = "";
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        if (new URL(req.url).pathname === "/.well-known/agent-card.json") return Response.json({ name: "Trip Planner", description: "Plans trips.", supportedInterfaces: [{ url: `${origin}/rpc`, protocolBinding: "JSONRPC", protocolVersion: "1.0" }], version: "1", capabilities: {}, defaultInputModes: ["text/plain"], defaultOutputModes: ["text/plain"], skills: [] });
+        const body = (await req.json()) as { id: unknown; method: string };
+        const task = (state: string) => ({ id: "t", contextId: "c", status: { state } });
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: body.method === "GetTask" ? task("TASK_STATE_COMPLETED") : { task: task("TASK_STATE_WORKING") } });
+      },
+    });
+    origin = `http://127.0.0.1:${server.port}`;
+    try {
+      const { outside } = node({ path });
+      await outside.add({ url: origin, network: true }, "owner");
+      outside.set({ id: "trip-planner", allow: true });
+      const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+      while (outside.task(given.id).state === "sending") await Bun.sleep(5);
+      // (As an answer past what canonical() recurses through would have been kept: the wire refuses one now, R1.)
+      new Database(path).query("UPDATE tasks SET raw_artifacts = ? WHERE id = ?").run(`[{"artifactId":"x","parts":[{"data":${"[".repeat(20_000)}${"]".repeat(20_000)}}]}]`, given.id);
+      const done = await settle(outside, given.id);
+      expect(done).toMatchObject({ state: "completed", receipt: { got: null, note: "what came back couldn't be digested" } });
+      expect(outside.tasks().map((t) => t.id)).toEqual([given.id]);
+    } finally {
+      server.stop(true);
+    }
+  });
+
   test("a finished task can be forgotten; one under way can't", async () => {
     const w = world();
     const { outside } = node();
