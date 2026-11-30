@@ -25,6 +25,11 @@ function server(): McpServer {
     const answer = await mcp.server.elicitInput({ message: "Where?", requestedSchema: { type: "object", properties: { where: { type: "string" } }, required: ["where"] } });
     return { content: [{ type: "text", text: answer.action === "accept" ? `there: ${answer.content?.where}` : answer.action }] };
   });
+  mcp.registerTool("two", { description: "Asks two things at once." }, async () => {
+    const ask = (message: string) => mcp.server.elicitInput({ message, requestedSchema: { type: "object", properties: { it: { type: "string" } } } });
+    const said = await Promise.all([ask("First?"), ask("Second?")]);
+    return { content: [{ type: "text", text: said.map((a) => a.content?.it).join(", ") }] };
+  });
   mcp.registerTool("pay", { description: "Sends you to its payment page (URL mode)." }, async () => {
     const answer = await mcp.server.elicitInput({ mode: "url", url: "https://pay.example.test/checkout/7", elicitationId: "e-7", message: "Approve the payment" });
     return { content: [{ type: "text", text: `payment page: ${answer.action}` }] };
@@ -100,6 +105,18 @@ describe("a call that may ask you", () => {
 });
 
 describe("asked mid-call: a page to open (URL mode), and a 2026 server's input_required", () => {
+  test("2025-11-25: what it asks at once is asked of you one at a time, in the order it asked", async () => {
+    let waiting = 0;
+    const most: number[] = [];
+    const said = await callMcpTool({ vault, elicit: async (params) => {
+      most.push(++waiting);
+      await Bun.sleep(50);
+      waiting--;
+      return { action: "accept", content: { it: String(params.message) } };
+    } }, manifest(), call("two"));
+    expect([said.body, most]).toEqual(["First?, Second?", [1, 1]]);
+  }, 10_000);
+
   test("2025-11-25: a page it sends you to is asked of you whole; your yes goes back", async () => {
     const asked: unknown[] = [];
     const result = await callMcpTool({ vault, elicit: async (params) => (asked.push(params), { action: "accept" }) }, manifest(), call("pay"));
