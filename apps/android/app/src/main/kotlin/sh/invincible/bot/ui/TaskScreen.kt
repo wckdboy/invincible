@@ -91,6 +91,7 @@ import sh.invincible.bot.core.list
 import sh.invincible.bot.core.long
 import sh.invincible.bot.core.string
 import sh.invincible.bot.core.Primary
+import sh.invincible.bot.core.ProofSummary
 import sh.invincible.bot.core.AgentMark
 
 /*
@@ -214,8 +215,20 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
     val asks = if (running) inbox.actions.filter { Roster.agentOfCaller(it["by"].string ?: "") == task.assignee && (it["expires"].long ?: Long.MAX_VALUE) > System.currentTimeMillis() } else emptyList()
     val proof = remember(trail, task.status, task.gates) { Steps.proofOf(task.status, task.gates, trail.entries) }
     val sideBySide = wide && roomy && detailsShown
+    // (Once it has ended, its proof's summary leads the details beside the thread, and the thread's line has no answers: the
+    // one in the ink is the summary's.)
+    val summarised = sideBySide && trailRead && (task.status == "done" || task.status == "failed")
+    val ships by app.ships.tasks.collectAsState()
+    val held = task.id in ships
     val details: @Composable () -> Unit = {
-        Details(app, task, name, proof, changes, prices, agent?.workspace, snapshot.rooms.firstOrNull { it.direct && it.members == listOf(task.assignee) }?.id, nav)
+        Details(
+            task, name, proof, changes, prices, agent,
+            dependents = table.tasks.filter { task.id in it.dependsOn },
+            direct = snapshot.rooms.any { it.direct && it.members == listOf(task.assignee) },
+            summarised = summarised,
+            held = held,
+            go = { nav.go(it) },
+        )
     }
 
     Row(Modifier.fillMaxSize()) {
@@ -242,15 +255,16 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                     TaskWords.saidBesideProof(TaskWords.end(task)?.said)?.let { said -> item(key = "said") { Said(task, name, agent?.avatar, said) } }
                     if (task.status == "done" || task.status == "failed") item(key = "proof") {
                         ProofStrip(
-                            app = app,
                             task = task,
                             proof = proof,
                             changes = changes,
-                            onOpen = { proofSheet = true },
+                            held = held,
+                            onOpen = { if (wide && roomy) detailsShown = true else proofSheet = true },
                             ship = { shipping = true },
                             again = { giving = true },
                             resume = { answer("resume") },
                             lead = asks.isEmpty(),
+                            showActions = !summarised,
                             // When shipped, the ReceiptCard directly below carries Open pull request / Open its branch.
                             showShippedLink = task.shipped == null,
                         )
@@ -304,6 +318,21 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
         if (sideBySide) {
             Column(Modifier.width(Space.details).fillMaxHeight().padding(top = Space.s3, end = Space.s3, bottom = Space.s3)) {
                 Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).border(BorderStroke(1.dp, LocalBrand.current.line), MaterialTheme.shapes.large).background(LocalBrand.current.raised).verticalScroll(rememberScrollState())) {
+                    if (summarised) {
+                        ProofSummaryBeside(
+                            task = task,
+                            proof = proof,
+                            changes = changes,
+                            held = held,
+                            prices = prices,
+                            where = vmNodeName(app, agent?.workspace),
+                            ship = { shipping = true },
+                            again = { giving = true },
+                            resume = { answer("resume") },
+                            approve = { answer("approve") },
+                        )
+                        Hairline()
+                    }
                     details()
                 }
             }
@@ -319,10 +348,10 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
     }
     if (proofSheet) {
         ProofSummarySheet(
-            app = app,
             task = task,
             proof = proof,
             changes = changes,
+            held = held,
             prices = prices,
             where = vmNodeName(app, agent?.workspace),
             ship = { shipping = true },
@@ -737,19 +766,19 @@ private fun LiveLine(entries: List<TrailEntry>, stop: () -> Unit) {
 
 /**
  * The details: the agent's VM (Peek, Terminal), where its work began, its changes, its gates as they run, the reviewer,
- * its cost against its budget, and what waits on it. Beside the thread on a wide screen; a sheet on a phone.
+ * its cost against its budget, and what waits on it. Beside the thread on a wide screen; a sheet on a phone. Under its
+ * proof's summary ([summarised]) they say none of what that says: each thing once.
  */
 @Composable
-private fun Details(app: AppModel, task: TeamTask, name: String, proof: Steps.Proof, changes: Json?, prices: Map<String, sh.invincible.bot.core.Price>?, vm: Json?, direct: String?, nav: Nav) {
-    val table by app.table.collectAsState()
+internal fun Details(task: TeamTask, name: String, proof: Steps.Proof, changes: Json?, prices: Map<String, sh.invincible.bot.core.Price>?, agent: sh.invincible.bot.core.Agent?, dependents: List<TeamTask>, direct: Boolean, summarised: Boolean, held: Boolean, go: (String) -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val brand = LocalBrand.current
+    val vm = agent?.workspace
     val files = changes?.get("files")?.list?.size ?: task.changes?.files
     val added = changes?.get("files")?.list?.sumOf { it["added"].int ?: 0 }
     val removed = changes?.get("files")?.list?.sumOf { it["removed"].int ?: 0 }
-    val dependents = table.tasks.filter { task.id in it.dependsOn }
     val reviewer = mapOf("passed" to "passed it", "sent back" to "sent it back", "reading" to "is reading it", "waits" to "waits for the gates", "none" to "not reached")[proof.reviewer] ?: proof.reviewer
-    val agent = table.snapshot?.agents?.firstOrNull { it.id == task.assignee }
+    val says = ProofSummary.detailsSay(task, summarised, offered = !held)
     val shipWords = when {
         task.shipped != null -> if (!task.shipped.pull) "Sent: its branch" else task.shipped.pr?.let { "Pull request #$it" } ?: "Shipped"
         task.status == "done" && task.verified && task.changes != null && task.fix == null -> "Ready to ship"
@@ -776,8 +805,8 @@ private fun Details(app: AppModel, task: TeamTask, name: String, proof: Steps.Pr
         val sandbox = vm?.get("id")?.string
         row(MonitorIcon, { Text(if (vm != null) "$name's VM" else "$name has no VM yet", style = Type.meta.copy(fontSize = Type.body.fontSize), color = if (vm != null) MaterialTheme.colorScheme.onSurface else quiet) }) {
             if (vm != null) Row {
-                TextButton(onClick = { nav.go("desktop:${task.assignee}") }) { Text("Peek") }
-                if (sandbox != null) TextButton(onClick = { nav.go("terminal:$sandbox:${task.assignee}") }) { Text("Terminal") }
+                TextButton(onClick = { go("desktop:${task.assignee}") }) { Text("Peek") }
+                if (sandbox != null) TextButton(onClick = { go("terminal:$sandbox:${task.assignee}") }) { Text("Terminal") }
             }
         }
         row(CodeIcon, {
@@ -796,20 +825,22 @@ private fun Details(app: AppModel, task: TeamTask, name: String, proof: Steps.Pr
         }, if (added != null && removed != null && (files ?: 0) > 0) ({
             Text(buildAnnotatedString { withStyle(SpanStyle(color = brand.done)) { append("+$added") }; append(" "); withStyle(SpanStyle(color = brand.failed)) { append("−$removed") } }, style = Type.meta)
         }) else null)
-        Hairline(Modifier.padding(top = Space.s1))
-        label(if (proof.gates.isNotEmpty()) "Gates · ${proof.passed} of ${proof.gates.size} passed" else "No gates", "Reviewer $reviewer")
-        for (gate in proof.gates) {
-            // (While it works, a gate not run yet is next; after, it was not run.)
-            val end = when (gate.state) {
-                Steps.GateState.RUNNING -> "running"
-                Steps.GateState.WAITING -> if (task.status == "running") "next" else "not run"
-                else -> gate.ms?.let(TaskWords::took) ?: "exit ${gate.exit}"
+        if (!summarised) {
+            Hairline(Modifier.padding(top = Space.s1))
+            label(if (proof.gates.isNotEmpty()) "Gates · ${proof.passed} of ${proof.gates.size} passed" else "No gates", "Reviewer $reviewer")
+            for (gate in proof.gates) {
+                // (While it works, a gate not run yet is next; after, it was not run.)
+                val end = when (gate.state) {
+                    Steps.GateState.RUNNING -> "running"
+                    Steps.GateState.WAITING -> if (task.status == "running") "next" else "not run"
+                    else -> gate.ms?.let(TaskWords::took) ?: "exit ${gate.exit}"
+                }
+                Box(Modifier.padding(horizontal = Space.s4, vertical = 4.dp)) { GateLine(gate, end = end) }
             }
-            Box(Modifier.padding(horizontal = Space.s4, vertical = 4.dp)) { GateLine(gate, end = end) }
+            if (proof.gates.isEmpty()) Text("No commands were given to prove it: the independent reviewer decides alone.", style = Type.meta, color = quiet, modifier = Modifier.padding(horizontal = Space.s4))
         }
-        if (proof.gates.isEmpty()) Text("No commands were given to prove it: the independent reviewer decides alone.", style = Type.meta, color = quiet, modifier = Modifier.padding(horizontal = Space.s4))
-        Hairline(Modifier.padding(top = Space.s3))
-        Row(
+        if (says.cost || says.ship || dependents.isNotEmpty()) Hairline(Modifier.padding(top = Space.s3, bottom = if (says.cost) 0.dp else Space.s1))
+        if (says.cost) Row(
             Modifier.fillMaxWidth().padding(horizontal = Space.s4).padding(top = Space.s3, bottom = Space.s1).semantics(mergeDescendants = true) { heading() },
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -818,8 +849,8 @@ private fun Details(app: AppModel, task: TeamTask, name: String, proof: Steps.Pr
             Text(if (prices != null || task.record == null) Steps.costWords(task.budgetUsd, task.record, prices ?: emptyMap()).ifEmpty { "no budget" } else "", style = Type.meta, color = quiet)
         }
         for (d in dependents) row(LayersIcon, { Text("“${d.title}” waits on it", style = Type.meta, maxLines = 1, overflow = TextOverflow.Ellipsis) }) { Text(d.status, style = Type.small, color = quiet) }
-        row(ExternalIcon, { Text(shipWords, style = Type.meta.copy(fontSize = Type.body.fontSize)) })
-        if (direct != null) TextButton(onClick = { nav.go(Nav.agent(task.assignee)) }, modifier = Modifier.padding(horizontal = Space.s2)) { Text("$name's page") }
+        if (says.ship) row(ExternalIcon, { Text(shipWords, style = Type.meta.copy(fontSize = Type.body.fontSize)) })
+        if (direct) TextButton(onClick = { go(Nav.agent(task.assignee)) }, modifier = Modifier.padding(horizontal = Space.s2)) { Text("$name's page") }
     }
 }
 

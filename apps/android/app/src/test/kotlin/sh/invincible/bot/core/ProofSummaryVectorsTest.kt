@@ -64,4 +64,28 @@ class ProofSummaryVectorsTest {
             assertEquals(name, c["summary"]!!.canonical(), summaryJson(got).canonical())
         }
     }
+
+    /**
+     * A tablet's details say each thing once (the iPad's detailsSay, its test's cases): with the summary over them, its cost
+     * and where its work went (or that there is work to ship) are the summary's alone; what the summary never says stays theirs.
+     */
+    @Test fun detailsSayWhatTheirSummaryDoesnt() {
+        fun task(status: String, verified: Boolean = false, vararg more: Pair<String, Json>) =
+            TeamTask.of(Json.Obj(linkedMapOf("status" to Json.of(status), "verified" to Json.of(verified), *more)))
+        val changes = "changes" to Json.obj("files" to 2, "artifact" to "a")
+        val toShip = task("done", true, changes)
+        val cases = listOf(
+            Triple("shipped", task("done", true, changes, "shipped" to Json.obj("url" to "https://github.com/o/r/pull/1", "pr" to 1)), false),
+            Triple("to ship", toShip, false),
+            Triple("a fix, onto its own branch", task("done", true, changes, "fix" to Json.obj("branch" to "fix/dates")), true),
+            Triple("nothing kept", task("done", true), true),
+            Triple("failed", task("failed"), true),
+        )
+        for ((name, one, ship) in cases) {
+            assertEquals(name, ProofSummary.Companion.DetailsSay(cost = false, ship = ship), ProofSummary.detailsSay(one, summarised = true))
+            assertEquals("$name, alone", ProofSummary.Companion.DetailsSay(cost = true, ship = true), ProofSummary.detailsSay(one, summarised = false))
+        }
+        // (Not offered there, its ship under way: the details still say it.)
+        assertEquals(ProofSummary.Companion.DetailsSay(cost = false, ship = true), ProofSummary.detailsSay(toShip, summarised = true, offered = false))
+    }
 }

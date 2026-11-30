@@ -33,10 +33,11 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,7 +73,7 @@ import java.util.Locale
 
 /*
  * A task's proof, summarised (DESIGN.md "The proof summary", core/ProofSummary.kt): on the thread, one calm line with
- * its verdict that opens this sheet; in the sheet, the verdict first, a segmented bar of every check, each gate and the
+ * its verdict that opens it, in a sheet, or beside the thread on a tablet (the iPad's); in it, the verdict first, a segmented bar of every check, each gate and the
  * review with its result word, caveats, changed files with Inspect diff, cost, and its one next step in ink. Still:
  * nothing moves.
  */
@@ -97,14 +98,14 @@ internal fun vmNodeName(app: AppModel, vm: Json?): String? {
 /**
  * The one-line proof strip in a task's thread: verdict mark, headline, gates/files summary, warning mark if any, and a
  * chevron opening the Proof summary sheet. Under it: its actions (Ship it…, Resume, Give again…), unless the summary is
- * already open beside it.
+ * already open beside it. [held]: its ship is under way, so it isn't offered.
  */
 @Composable
 internal fun ProofStrip(
-    app: AppModel,
     task: TeamTask,
     proof: Steps.Proof,
     changes: Json?,
+    held: Boolean,
     onOpen: () -> Unit,
     ship: () -> Unit,
     again: () -> Unit,
@@ -118,8 +119,7 @@ internal fun ProofStrip(
     val verified = task.status == "done" && task.verified
     val summary = remember(task, proof, changes) { ProofSummary.of(task, proof, files = changedFilesOf(changes)) }
     val failed = summary.passed == false
-    val held by app.ships.tasks.collectAsState()
-    val actions = TaskWords.actions(task).filter { it != "ship" || task.id !in held }
+    val actions = TaskWords.actions(task).filter { it != "ship" || !held }
     val warned = summary.caveats.isNotEmpty() || proof.sameModel
     val files = summary.files
     val parts = listOfNotNull(
@@ -218,10 +218,10 @@ private fun ProofMark(passed: Boolean?) {
 /** The Proof summary modal bottom sheet: opens straight to the summary, with Inspect diff in-sheet. */
 @Composable
 internal fun ProofSummarySheet(
-    app: AppModel,
     task: TeamTask,
     proof: Steps.Proof,
     changes: Json?,
+    held: Boolean,
     prices: Map<String, Price>?,
     where: String?,
     ship: () -> Unit,
@@ -240,10 +240,10 @@ internal fun ProofSummarySheet(
             DiffSheetContent(changes = changes, onBack = { inspecting = false })
         } else {
             ProofSummaryContent(
-                app = app,
                 task = task,
                 proof = proof,
                 changes = changes,
+                held = held,
                 prices = prices,
                 where = where,
                 onInspectDiff = if (!changes?.get("diff")?.string.isNullOrEmpty()) ({ inspecting = true }) else null,
@@ -251,7 +251,50 @@ internal fun ProofSummarySheet(
                 again = { onDismiss(); again() },
                 resume = { onDismiss(); resume() },
                 approve = { onDismiss(); approve() },
+                modifier = Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = Space.s6),
             )
+        }
+    }
+}
+
+/**
+ * The proof's summary beside the thread, where a wide screen has the room (the iPad's): the first of the task's details, on
+ * their raised card, so its own lists are on the paper there; its diff opens over the thread.
+ */
+@Composable
+internal fun ProofSummaryBeside(
+    task: TeamTask,
+    proof: Steps.Proof,
+    changes: Json?,
+    held: Boolean,
+    prices: Map<String, Price>?,
+    where: String?,
+    ship: () -> Unit,
+    again: () -> Unit,
+    resume: () -> Unit,
+    approve: () -> Unit,
+) {
+    var inspecting by rememberSaveable(task.id) { mutableStateOf(false) }
+    val brand = LocalBrand.current
+    CompositionLocalProvider(LocalBrand provides brand.copy(raised = brand.paper)) {
+        ProofSummaryContent(
+            task = task,
+            proof = proof,
+            changes = changes,
+            held = held,
+            prices = prices,
+            where = where,
+            onInspectDiff = if (!changes?.get("diff")?.string.isNullOrEmpty()) ({ inspecting = true }) else null,
+            ship = ship,
+            again = again,
+            resume = resume,
+            approve = approve,
+            modifier = Modifier.padding(vertical = Space.s3),
+        )
+    }
+    if (inspecting) {
+        ModalBottomSheet(onDismissRequest = { inspecting = false }, sheetState = rememberFullSheet(), containerColor = MaterialTheme.colorScheme.surface) {
+            DiffSheetContent(changes = changes, onBack = { inspecting = false })
         }
     }
 }
@@ -263,10 +306,10 @@ internal fun ProofSummarySheet(
  */
 @Composable
 internal fun ProofSummaryContent(
-    app: AppModel,
     task: TeamTask,
     proof: Steps.Proof,
     changes: Json?,
+    held: Boolean,
     prices: Map<String, Price>?,
     where: String?,
     onInspectDiff: (() -> Unit)?,
@@ -274,10 +317,10 @@ internal fun ProofSummaryContent(
     again: () -> Unit,
     resume: () -> Unit,
     approve: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val brand = LocalBrand.current
     val context = LocalContext.current
-    val held by app.ships.tasks.collectAsState()
     val s = remember(task, proof, changes, where) {
         ProofSummary.of(task, proof, where = where, files = changedFilesOf(changes))
     }
@@ -286,12 +329,7 @@ internal fun ProofSummaryContent(
     val shownFiles = allFiles.take(6)
 
     Column(
-        Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .navigationBarsPadding()
-            .padding(horizontal = Space.margin)
-            .padding(bottom = Space.s6),
+        Modifier.fillMaxWidth().then(modifier).padding(horizontal = Space.margin),
         verticalArrangement = Arrangement.spacedBy(Space.s4),
     ) {
         // ---- Head: PROOF eyebrow, verdict headline, line + node, reason, segmented N / N ----
@@ -468,7 +506,7 @@ internal fun ProofSummaryContent(
 
         // ---- Footer: cost + one full-width next action in ink ----
         val nextAction: Pair<String, () -> Unit>? = when (s.next) {
-            ProofSummary.Next.SHIP -> if (task.id !in held) "Ship it…" to ship else null
+            ProofSummary.Next.SHIP -> if (!held) "Ship it…" to ship else null
             ProofSummary.Next.AGAIN -> "Give again…" to again
             ProofSummary.Next.RESUME -> "Resume" to resume
             ProofSummary.Next.APPROVE -> "Approve" to approve

@@ -104,6 +104,21 @@ data class ProofSummary(
             else -> null
         }
 
+        /** What a task's details say under its summary (the iPad's detailsSay). */
+        data class DetailsSay(val cost: Boolean, val ship: Boolean)
+
+        /**
+         * What a task's details say under its summary, each thing once: its cost is the summary's, and so is where its work
+         * went, or that it is there to ship ([offered]: the summary has Ship it… to press); the rest of where its work goes
+         * ("Nothing to ship: no repository", "Onto fix/dates when verified") is the details' alone. Without the summary, both
+         * are the details'.
+         */
+        fun detailsSay(task: TeamTask, summarised: Boolean, offered: Boolean = true): DetailsSay {
+            if (!summarised) return DetailsSay(cost = true, ship = true)
+            val said = task.shipped != null || (offered && prominentAnswer(task) == Next.SHIP)
+            return DetailsSay(cost = false, ship = !said)
+        }
+
         fun of(task: TeamTask, proof: Steps.Proof, where: String? = null, files: Files? = null): ProofSummary {
             val running = task.status == "running"
             fun gateWord(state: Steps.GateState): String = when (state) {

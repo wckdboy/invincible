@@ -1,0 +1,83 @@
+package sh.invincible.bot.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import sh.invincible.bot.core.Agent
+import sh.invincible.bot.core.Fixture
+import sh.invincible.bot.core.Json
+import sh.invincible.bot.core.ProofSummary
+import sh.invincible.bot.core.Steps
+import sh.invincible.bot.core.TeamTask
+import sh.invincible.bot.core.TrailEntry
+import sh.invincible.bot.core.get
+import sh.invincible.bot.core.list
+import sh.invincible.bot.core.string
+
+/**
+ * A task's details beside its thread on a tablet, measured: its proof's summary first, once it has ended (the iPad's), then
+ * what the summary doesn't say, in the details' own width, at every text size: nothing over anything, nothing past the edge,
+ * and each thing once. The tasks are the vectors' own (`proofSummaries`).
+ */
+class TaskDetailsLayoutTest {
+    private class Case(val name: String, val task: TeamTask, val proof: Steps.Proof, val where: String?)
+
+    private val ended = Fixture.vectors["proofSummaries"]!!.list.map { c ->
+        val task = TeamTask.of(c["task"]!!)
+        val entries = c["lines"].list.mapIndexed { i, line -> TrailEntry(i + 1L, 1_764_000_000_000L + i * 10_000L, line.string!!) }
+        Case(c["name"].string!!, task, Steps.proofOf(task.status, task.gates, entries), c["known"]["where"].string)
+    }.filter { it.task.status == "done" || it.task.status == "failed" }
+
+    private val changes = Json.obj(
+        "files" to Json.Arr(listOf("apps/site/src/pages/index.astro", "packages/core/src/proof.ts", "a.md").mapIndexed { i, path -> Json.obj("path" to path, "added" to 12 + i, "removed" to i) }),
+        "diff" to "+one\n-two",
+    )
+    private val agent = Agent("cole", "Cole", "", "", true, 0, 0, null, null, workspace = Json.obj("id" to "vm-1", "node" to "node-1"), repository = "https://example.test/o/r")
+
+    private fun beside(c: Case, fontScale: Float, summarised: Boolean = true, held: Boolean = false) = LayoutProbe(1000, fontScale) {
+        Column(Modifier.width(Space.details)) {
+            if (summarised) ProofSummaryBeside(c.task, c.proof, changes, held, emptyMap(), c.where, {}, {}, {}, {})
+            Details(c.task, "Cole", c.proof, changes, emptyMap(), agent, dependents = listOf(c.task), direct = true, summarised = summarised, held = held, go = {})
+        }
+    }
+
+    @Test fun theSummaryAndWhatItDoesntSayFitBesideTheThreadAtEveryTextSize() {
+        assertTrue("$ended", ended.size >= 8)
+        for (c in ended) for (fontScale in listOf(1f, 1.3f, 1.75f, 2f)) {
+            val probe = beside(c, fontScale)
+            assertEquals("${c.name}, text $fontScale", emptyList<String>(), probe.overlaps)
+            for (w in probe.words) assertTrue("${c.name}, text $fontScale: $w is past the edge", w.at.left >= 0 && w.at.right <= 320)
+        }
+    }
+
+    @Test fun eachThingIsSaidOnceBesideItsSummary() {
+        for (c in ended) {
+            val words = beside(c, 1f).words.map { it.words!! }
+            val summary = ProofSummary.of(c.task, c.proof, where = c.where, files = changedFilesOf(changes))
+            assertEquals("${c.name}: the summary is first", listOf("PROOF", summary.headline), words.take(2))
+            assertEquals("${c.name}: its cost, its gates and its reviewer are the summary's: $words", emptyList<String>(), words.filter { it == "THIS TASK" || it.startsWith("Gates ·") || it == "No gates" || it.startsWith("Reviewer ") })
+            for (check in summary.checks) assertEquals("${c.name}: ${check.title}", summary.checks.count { it.title == check.title }, words.count { it == check.title })
+            assertEquals("${c.name}: whether it is there to ship, or where it went", 1, words.count { it == "Ship it…" || it == "Ready to ship" || it == summary.shipped?.text || it.startsWith("Nothing to ship") || it.startsWith("Ship it when") })
+            assertTrue("${c.name}: what waits on it and its agent's page are the details': $words", words.any { "waits on it" in it } && "Cole's page" in words)
+            val alone = beside(c, 1f, summarised = false).words.map { it.words!! }
+            assertTrue("${c.name}, alone: $alone", "THIS TASK" in alone && "PROOF" !in alone && alone.any { it.startsWith("Reviewer ") })
+        }
+    }
+
+    /** Its ship under way, the summary doesn't offer it: the details say it is there. */
+    @Test fun aShipUnderWayIsNotOfferedBeside() {
+        val words = beside(ended.first { it.name == "proven" }, 1f, held = true).words.map { it.words!! }
+        assertTrue("$words", "Ready to ship" in words && "Ship it…" !in words)
+    }
+
+    /** The thread's line of it says no answers while the summary is beside it, so the page has one in the ink. */
+    @Test fun itsLineHasNoAnswersWhileItsSummaryIsBeside() {
+        for (c in ended) {
+            val words = LayoutProbe(600) { ProofStrip(c.task, c.proof, changes, held = false, onOpen = {}, ship = {}, again = {}, resume = {}, showActions = false) }.words.map { it.words!! }
+            assertEquals(c.name, 1, words.size)
+        }
+    }
+}
