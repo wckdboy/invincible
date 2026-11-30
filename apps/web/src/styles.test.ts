@@ -281,6 +281,13 @@ describe("a desk's chat header", () => {
   });
 });
 
+describe("a phone's list", () => {
+  test("sets your agent's row, pinned at its top, apart with a subtle tint, a card's ground, as Android's (the polish plan's item 8); the row you are on keeps its mark", () => {
+    const pinned = all.filter((rule) => rule.media.length === 0 && rule.selectors.some((s) => s.startsWith(".roster[data-phone] .roster-primary > .roster-row")));
+    expect(pinned.some((rule) => rule.selectors.some((s) => s.includes(':not([aria-current="page"])')) && /background: var\(--surface-2\)/.test(rule.body))).toBe(true);
+  });
+});
+
 describe("Settings' list of groups", () => {
   test("names each group alone, its icon and its name, on a phone as on a desk (the iPhone's list; Grok-level simplicity)", () => {
     const hidden = (screen: Screen) =>

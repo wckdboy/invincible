@@ -367,6 +367,9 @@
          line, when, and an ink dot; no colour or weight in a line, no dot on a face (its glass still moves as it stands),
          the latest first. */
       .roster[data-phone] .roster-row { gap: var(--sp-3); min-height: 72px; padding: var(--sp-2); }
+      /* (Your agent's row, pinned at its top, set apart with a subtle tint: a card's ground, as Android's; the polish plan's
+         item 8. The row you are on keeps its own mark.) */
+      .roster[data-phone] .roster-primary > .roster-row:not([aria-current="page"]):not(:active):not(:hover) { background: var(--surface-2); }
       .roster[data-phone] .roster-face { width: 44px; height: 44px; }
       .roster[data-phone] .gl-dot { display: none; }
       .roster[data-phone] .roster-name { font-size: var(--fs-16, 16px); font-weight: 600; line-height: 22px; }
