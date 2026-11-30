@@ -375,6 +375,54 @@ describe("N6: the address to sign in at", () => {
   });
 });
 
+describe("N7: an agent that answers your answer with a message, no task", () => {
+  for (const how of ["call", "stream"] as const) {
+    test(`is followed from there (${how}): the answer isn't taken as cut off, nor asked of you again`, async () => {
+      let answers = 0;
+      let looks = 0;
+      const url = agent(({ id, method, params }) => {
+        if (method === "GetTask") return Response.json(rpc(id, ++looks > 1 ? task("COMPLETED", "Booked.") : task("WORKING")));
+        if (method === "SubscribeToTask") return sse(id, [{ task: task("WORKING") }]);
+        if (params.message.taskId) {
+          answers++;
+          const message = { message: { ...said("Thanks, on it."), taskId: "t", contextId: "c" } };
+          return method === "SendStreamingMessage" ? held(id, [message]) : Response.json(rpc(id, message));
+        }
+        const asks = { task: task("INPUT_REQUIRED", "Which dates?") };
+        return method === "SendStreamingMessage" ? sse(id, [asks]) : Response.json(rpc(id, asks));
+      }, how === "stream" ? streaming : {});
+      let at = Date.now();
+      const { outside } = node({ now: () => at });
+      await added(outside, url);
+      const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+      await outside.tick();
+      expect(outside.task(given.id).state).toBe("input-required");
+      await outside.answer({ task: given.id, text: "12 to 14 May" }, "owner");
+      expect(await until(() => outside.task(given.id).state === "working")).toBe(true);
+      expect(outside.task(given.id)).toMatchObject({ said: "Thanks, on it.", question: null, error: null });
+      for (let i = 0; i < 3 && outside.task(given.id).state !== "completed"; i++) {
+        at += 90_000;
+        await outside.tick();
+        expect(outside.task(given.id).state).not.toBe("input-required");
+      }
+      expect([answers, outside.task(given.id).state]).toEqual([1, "completed"]);
+    }, 20_000);
+  }
+
+  test("and an answer about another task, or a message of one, is said so, and waits for you again", async () => {
+    for (const other of [{ task: { ...task("COMPLETED"), id: "another" } }, { message: { ...said("Booked."), taskId: "another" } }]) {
+      const url = agent(({ id, params }) => Response.json(rpc(id, params.message?.taskId ? other : { task: task("INPUT_REQUIRED", "Which dates?") })));
+      const { outside } = node();
+      await added(outside, url);
+      const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+      await outside.tick();
+      await outside.answer({ task: given.id, text: "12 to 14 May" }, "owner");
+      expect(await until(() => outside.task(given.id).state === "input-required")).toBe(true);
+      expect(outside.task(given.id)).toMatchObject({ error: expect.stringContaining("another task"), said: "Which dates?" });
+    }
+  });
+});
+
 describe("N9: what came back raw", () => {
   test("isn't kept past a task's end, however it ended", async () => {
     const big = [{ artifactId: "a", parts: [{ text: "x".repeat(200_000) }] }];

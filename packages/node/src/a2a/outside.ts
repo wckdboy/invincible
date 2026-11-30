@@ -660,13 +660,13 @@ export class OutsideAgents {
     const held = this.hold(row.id);
     try {
       const client = this.client(agent);
-      if (card.capabilities.streaming === true) {
-        if (!(await this.follow(held, client.stream(request)))) throw new A2ACallError("its stream ended with nothing in it");
-      } else {
+      if (card.capabilities.streaming === true) await this.follow(held, client.stream(request));
+      else {
         const answer = await client.send(request);
         this.apply(held, answer.task ? { task: answer.task } : { message: answer.message! });
         this.write(held);
       }
+      if (!held.heard) throw new A2ACallError("what it answered was nothing, or of another task");
       this.schedule(row.id);
     } catch (error) {
       this.write(held);
@@ -785,10 +785,17 @@ export class OutsideAgents {
       return this.status(held, task.status.state, task.status.message, task.metadata);
     }
     if ("message" in event && event.message) {
+      if (held.remoteTask && event.message.taskId !== undefined && event.message.taskId !== held.remoteTask) return true;
       const words = messageWords(event.message, A2A_LIMITS.artifactText);
       held.heard = held.dirty = true;
       held.said = words ? line(words, A2A_LIMITS.said) : held.said;
-      if (held.remoteTask) return true;
+      if (held.remoteTask) {
+        if (held.state !== "sending") return true;
+        // (Your answer, answered with words and no task: the task goes on, and where it stands is looked at.)
+        held.state = "working";
+        held.question = held.signIn = null;
+        return false;
+      }
       // (It answered at once, with no task: its answer is the result.)
       this.takeArtifacts(held, [{ artifactId: "answer", name: "Its answer", parts: event.message.parts }]);
       held.end = { state: "completed", metadata: event.message.metadata };
