@@ -3003,6 +3003,13 @@ export function createApp(ctx: AppContext) {
    * it at once; on your agent's (null), it is its own approval where its rule allows (policy.ts ownApproval: a repository
    * you gave an agent, when it changes nothing the repository's CI runs), and otherwise it waits for you. Only from this
    * node, which keeps the work. */
+  /** A ship's or a merge's failure, as it is told: one that may have gone through says so first, and nothing of it says otherwise. */
+  const mayHave = (done: "shipped" | "merged", note?: (said: string) => void) => (error: unknown): never => {
+    if (!(error instanceof ConnectorCallError) || !error.lost) throw error;
+    const said = `it may have been ${done}: ${error.message}`;
+    note?.(said);
+    throw new ConnectorCallError(error.status, said, error.lost);
+  };
   async function shipTask(input: { task: string; title?: string }, yours: Principal | null): Promise<{ receipt: string; url: string | null; pr: number | null } | { asked: string }> {
     const task = ctx.team!.store.task(input.task);
     if (!task) throw new HttpError(404, `no task ${input.task}`);
@@ -3031,7 +3038,7 @@ export function createApp(ctx: AppContext) {
       ctx.connectors.call(
         { connector, tool: "ship", args: { owner: where.owner, repo: where.repo, artifact, branch: taskBranch(title, task.id), title, body }, why: yours ? `Your word, in the app, on @${task.assignee}'s verified work (task ${task.id}).` : `Your agent's word, on @${task.assignee}'s work (task ${task.id}), which its gates and an independent reviewer passed.` },
         { kind: "agent", by: agentLabel(task.assignee), ...(yours ? { yours: true as const } : {}) },
-      ),
+      ).catch(mayHave("shipped")),
     );
     let receipt: string;
     if (asked.status === "done") {
@@ -3050,7 +3057,8 @@ export function createApp(ctx: AppContext) {
       receipt = action.receipt ?? "";
     } else {
       // Not its to approve there (policy.ts ownApproval): it waits for you, as any of its agents' ships does.
-      teamOf().noteTask(task.id, `Shipping it waits for you: its pull request there isn't your agent's to open (Needs you, action ${asked.action})`.slice(0, 500));
+      // (Or one like it may have gone through, and it is yours to look first.)
+      teamOf().noteTask(task.id, `Shipping it waits for you: ${asked.before?.said ?? "its pull request there isn't your agent's to open"} (Needs you, action ${asked.action})`.slice(0, 500));
       return { asked: asked.action };
     }
     // (Its mark was left as it went, by its action's receipt: markShipOf. What you're told is the receipt's own, read as
@@ -3097,10 +3105,10 @@ export function createApp(ctx: AppContext) {
       ctx.connectors.call(
         { connector: where.connector, tool: "merge", args: { owner: where.owner, repo: where.repo, number: task.shipped!.pr!, sha: where.head! }, why: `Your agent's word, on @${task.assignee}'s work (task ${task.id}), which its gates and an independent reviewer passed and which it shipped.` },
         { kind: "agent", by: "primary" },
-      ),
+      ).catch(mayHave("merged", (said) => teamOf().noteTask(task.id, `I${said.slice(1)}`.slice(0, 500)))),
     );
     if (filed.status === "asked") {
-      teamOf().noteTask(task.id, `Merging it waits for you: a merge there isn't your agent's own (Needs you, action ${filed.action})`.slice(0, 500));
+      teamOf().noteTask(task.id, `Merging it waits for you: ${filed.before?.said ?? "a merge there isn't your agent's own"} (Needs you, action ${filed.action})`.slice(0, 500));
       return { asked: filed.action };
     }
     if (!filed.result.ok) {

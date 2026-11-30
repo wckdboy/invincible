@@ -36,9 +36,16 @@ let nextPull = 7;
 let made = 0;
 /** A read GitHub holds until the test lets it go (its path; once): to come between a call and what it waits on. */
 let hold: { path: string; reached: () => void; released: Promise<void> } | null = null;
+/** GitHub does what it is asked by this method at a path that ends so, and its answer is lost. */
+let lose: { method: string; ends: string } | null = null;
 /** Each commit GitHub makes gets its own sha: 0x01ccc…, 0x02ccc…, … */
 const newCommit = () => `${(++made).toString(16).padStart(2, "0")}${"c".repeat(38)}`;
 const github = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const answer = await answered(input, init);
+  if (lose && init?.method === lose.method && new URL(String(input)).pathname.endsWith(lose.ends)) throw Object.assign(new TypeError("The socket connection was closed unexpectedly"), { code: "ECONNRESET" });
+  return answer;
+}) as unknown as typeof fetch;
+const answered = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   if (url.origin !== "https://api.github.com") return fetch(input, init);
   const method = init?.method ?? "GET";
@@ -309,3 +316,33 @@ test("a tap on Ship it while your agent's own ship of the task is being filed (i
   expect(pulls.size).toBe(before + 1);
   expect((await api<TeamSnapshot>("team")).tasks.find((t) => t.id === work)!.shipped).toMatchObject({ pull: true, by: "primary" });
 }, 30_000);
+
+// The re-check of 30 November 2026 (F2): its own ship and merge, their answers lost, and what waits for you because of it.
+test("its own ship or merge whose answer is lost is told as one that may have gone through; one that then waits for you says why it does", async () => {
+  const first = ended("Round SI units", await keep("round", MAIN, { "src/round.ts": "export const r = 1;\n" }), true);
+  const other = ended("Trim SI units", await keep("trim", MAIN, { "src/trim.ts": "export const t = 1;\n" }), true);
+  const before = await shipped(ended("Scale SI units", await keep("scale", MAIN, { "src/scale.ts": "export const s = 1;\n" }), true));
+  const proven = (await api<TeamSnapshot>("team")).tasks.find((t) => t.title === "Scale SI units")!.id;
+  lose = { method: "PUT", ends: "/merge" };
+  script = [callTool("team_merge", { task: proven }), say("I don't know.")];
+  const merge = await ask("Merge the scaling work.");
+  expect(merge.map((r) => [r.name, r.ok, r.summary])).toEqual([["team_merge", false, expect.stringContaining("it may have been merged: outcome unknown: the connection was lost before an answer came")]]);
+  expect(merged.filter((m) => m.number === before.pr)).toHaveLength(1);
+  expect(await trail(proven)).toContainEqual(expect.stringContaining("It may have been merged: outcome unknown:"));
+  lose = { method: "POST", ends: "/git/refs" };
+  script = [callTool("team_ship", { task: first }), say("I don't know.")];
+  const ship = await ask("Ship the rounding work.");
+  expect(ship.map((r) => [r.name, r.ok, r.summary])).toEqual([["team_ship", false, expect.stringContaining("it may have been shipped: outcome unknown: the connection was lost before an answer came")]]);
+  lose = null;
+  // Another's, which would have been its own: it waits for you, and says that that is why.
+  script = [callTool("team_ship", { task: other }), say("It waits.")];
+  expect((await ask("Ship the trimming work.")).map((r) => [r.name, r.ok])).toEqual([["team_ship", true]]);
+  const why = expect.stringMatching(/^Shipping it waits for you: A call of the same tool was sent at .* UTC and nobody knows what came of it \(a_[^)]+\): look before you approve this one\. \(Needs you, action a_[^)]+\)$/);
+  expect(await trail(other)).toContainEqual(why);
+  // Your own tap on it is your yes to it: it isn't the one that may have gone.
+  await api("decideAction", { id: (await actions()).find((a) => a.state === "waiting" && a.tool === "ship")!.id, approve: false });
+  expect(((await (await request("shipTeamTask", { task: other })).json()) as { pr: number }).pr).toBeGreaterThan(0);
+  // And on the one that may have, it isn't: said as that.
+  const tap = await request("shipTeamTask", { task: first });
+  expect([tap.status, ((await tap.json()) as { error: string }).error]).toEqual([409, expect.stringMatching(/^it may have been shipped already\. The same call was sent at/)]);
+}, 60_000);

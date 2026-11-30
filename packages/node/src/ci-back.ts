@@ -1,4 +1,4 @@
-import { type ActionView, type ArgValue, capLabel, TEAM_LIMITS, TEAM_PRIMARY, type TeamOutcomeStatus, type TeamTask, type TeamTaskFix, usdLabel } from "@invincible/core";
+import { type ActionView, type ArgValue, capLabel, OUTCOME_UNKNOWN, TEAM_LIMITS, TEAM_PRIMARY, type TeamOutcomeStatus, type TeamTask, type TeamTaskFix, usdLabel } from "@invincible/core";
 import type { CiFailure, CiReview, ShippedPull } from "./ci-watch.ts";
 import { fenced } from "./fence.ts";
 import type { OutcomeRunner } from "./outcomes.ts";
@@ -244,7 +244,7 @@ export function reviewBack(deps: CiBackDeps, pull: ShippedPull, review: CiReview
 
 export interface OfferDeps {
   /** One call of the GitHub connector's, as the agent's own: it asks you (an approval card) unless a standing order answers, or it is the primary's own to approve (`own`, why). */
-  call: (input: { connector: string; tool: string; args: Record<string, ArgValue>; why: string }) => Promise<{ status: "asked" } | { status: "done"; result: { ok: boolean; body: string }; own?: string }>;
+  call: (input: { connector: string; tool: string; args: Record<string, ArgValue>; why: string }) => Promise<{ status: "asked"; before?: { said: string } } | { status: "done"; result: { ok: boolean; body: string }; own?: string }>;
   note: (task: string, text: string) => void;
   log: (message: string) => void;
 }
@@ -261,10 +261,14 @@ export async function offerFix(deps: OfferDeps, task: TeamTask): Promise<void> {
       args: { owner: fix.owner, repo: fix.repo, artifact: task.changes.artifact, branch: fix.branch, title: task.title.slice(0, 120), body: `Made by @${task.assignee} in task ${task.id}: its gates passed, and an independent reviewer passed it.` },
       why: `@${task.assignee} ${fix.conflict ? "merged the base branch in and resolved the conflicts" : "fixed the failing checks"} on ${where} (task ${task.id}), and the independent reviewer passed it: one commit on top of ${fix.branch}, where the fix began. The pull request updates and its checks run again. Its patch: ${task.changes.artifact}, changes.patch.`.slice(0, 500),
     });
-    if (sent.status === "asked") deps.note(task.id, `Push · onto ${fix.branch}: it waits for your approval (Needs you)`);
+    if (sent.status === "asked") deps.note(task.id, `Push · onto ${fix.branch}: it waits for your approval (Needs you)${sent.before ? `. ${sent.before.said}` : ""}`.slice(0, 500));
     else deps.note(task.id, `Push · onto ${fix.branch}, ${sent.own ? "approved by your agent itself" : "under your standing order"}: ${sent.result.body}`.slice(0, 500));
   } catch (error) {
     const message = (error as Error).message;
+    if (message.startsWith(OUTCOME_UNKNOWN)) {
+      deps.note(task.id, `Push · onto ${fix.branch} may have gone through: ${message.slice(OUTCOME_UNKNOWN.length)}`.slice(0, 500));
+      return;
+    }
     deps.note(task.id, `Push · not offered: ${/has no tool "ship\.update"/.test(message) ? `the GitHub connector can't push fixes yet; add it again (invincible connector add ${fix.connector})` : message}`.slice(0, 500));
     deps.log(`ci: ${task.id}'s fix wasn't offered: ${message}`);
   }

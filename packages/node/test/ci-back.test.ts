@@ -505,6 +505,15 @@ describe("a fix that ended verified", () => {
     expect(o.notes).toEqual(["Push · onto invincible/units, approved by your agent itself: 1 file pushed onto invincible/units, commit 9f2c1d0e4b7a: pull request #12 updated"]);
   });
 
+  test("one whose answer was lost may have been pushed, and is never said not to have been offered; one that asks because of it says so", async () => {
+    const lost = offer(new Error("outcome unknown: the connection was lost before an answer came. Don't send it again: it may have gone through, and your owner is told."));
+    await offerFix(lost.deps, fixTask());
+    expect(lost.notes).toEqual(["Push · onto invincible/units may have gone through: the connection was lost before an answer came. Don't send it again: it may have gone through, and your owner is told."]);
+    const asked = offer({ status: "asked", before: { said: "The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_x): look before you approve it." } });
+    await offerFix(asked.deps, fixTask());
+    expect(asked.notes).toEqual(["Push · onto invincible/units: it waits for your approval (Needs you). The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it (a_x): look before you approve it."]);
+  });
+
   test("a GitHub connector from before fixes could be pushed says to add it again; nothing else is tried", async () => {
     const o = offer(new Error('github-amiriteorg has no tool "ship.update" (it has: me, repo, ship)'));
     await offerFix(o.deps, fixTask());

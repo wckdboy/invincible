@@ -9,6 +9,7 @@ import {
   type FleetView,
   MAX_RUN_GATES,
   type NamedRule,
+  OUTCOME_UNKNOWN,
   type ProviderView,
   RunGates,
   redact,
@@ -944,6 +945,9 @@ export async function runOnNode(
   return { outcome, run, artifact, ...(shipped ? { shipped } : {}), ...(effort ? { effort } : {}), learned, usage: spentAll };
 }
 
+/** Why a run's ship gave no pull request: it couldn't be filed, or it may have gone and its answer was lost. */
+export const shipProblem = (message: string): string => (message.startsWith(OUTCOME_UNKNOWN) ? `the pull request may have been opened: ${message.slice(OUTCOME_UNKNOWN.length)}` : `couldn't file the pull request: ${message}`);
+
 /** Passed work on a GitHub clone: file github.ship for your approval (a standing order may answer it at once). */
 async function shipRun(node: NodeClient, options: DoOptions, done: { outcome: RunOutcome; run: string; artifact: ArtifactView | null }): Promise<Shipped> {
   const where = options.agent?.repo ? githubRepo(options.agent.repo) : null;
@@ -980,7 +984,7 @@ async function shipRun(node: NodeClient, options: DoOptions, done: { outcome: Ru
     });
     return result.status === "asked" ? { action: result.action! } : { receipt: result.result?.body ?? "sent" };
   } catch (error) {
-    return { problem: `couldn't file the pull request: ${(error as Error).message}` };
+    return { problem: shipProblem((error as Error).message) };
   }
 }
 

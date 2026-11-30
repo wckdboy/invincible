@@ -9,7 +9,7 @@ import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
-import { githubRepo, shipBranch, taskBranch } from "../src/run-cli.ts";
+import { githubRepo, shipBranch, shipProblem, taskBranch } from "../src/run-cli.ts";
 import { sameRepository, SHIPMENT_SCRIPT, type ShipDeps, shipToGitHub } from "@invincible/agents";
 import { TeamStore } from "../src/team-store.ts";
 import { freePort } from "./ports.ts";
@@ -250,6 +250,13 @@ const have = async (cmd: string[]) => {
   }
 };
 const python = await have(["python3", "--version"]) && await have(["git", "--version"]);
+
+describe("a run's ship that couldn't be filed, or may have gone", () => {
+  test("says which", () => {
+    expect(shipProblem("outcome unknown: no answer came in time. Don't send it again: it may have gone through, and your owner is told.")).toBe("the pull request may have been opened: no answer came in time. Don't send it again: it may have gone through, and your owner is told.");
+    expect(shipProblem("GitHub unreachable: timed out")).toBe("couldn't file the pull request: GitHub unreachable: timed out");
+  });
+});
 
 describe("the shipment the sandbox leaves", () => {
 
