@@ -334,3 +334,21 @@ describe("a desk's title bars", () => {
     expect(all.filter((r) => r.selectors.some((s) => /\.(chat|thread|team)-head$/.test(s) && s.includes("data-shell")) && /(?:^|;)\s*(min-)?height\s*:/.test(r.body)).map((r) => r.selectors)).toEqual([]);
   });
 });
+
+// The desk with fresh eyes, 30 November 2026: 56 px stood between your words and their answer and 60 between that and your
+// next, most of them kept for buttons that show under the pointer alone; a desk 900 px high held 1.9 exchanges.
+describe("a conversation's density on a desk", () => {
+  const desk = all.filter((rule) => rule.media.every((query) => holds(query, { width: 1440, touch: false })));
+  const last = (selector: string, property: string) => desk.filter((r) => r.selectors.includes(selector)).map((r) => r.body.match(new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`))?.[1]?.trim()).filter(Boolean).at(-1);
+
+  test("a turn's buttons lie in the gap under it, which is as tall as they are, and take no room of their own", () => {
+    expect([last(".thread", "gap"), last(".turn-actions", "min-height")]).toEqual(["28px", "28px"]);
+    expect([last(".turn:not(.last) .turn-actions", "position"), last(".turn:not(.last) .turn-actions", "top")]).toEqual(["absolute", "100%"]);
+    for (const holder of [".turn-col", ".turn.assistant .turn-body"]) expect([holder, last(holder, "position")]).toEqual([holder, "relative"]);
+  });
+
+  test("a touch screen's keep theirs in the flow: nothing there shows under a pointer", () => {
+    const touch = all.filter((rule) => rule.media.every((query) => holds(query, { width: 1180, touch: true })));
+    expect(touch.some((r) => r.selectors.includes(".turn:not(.last) .turn-actions") && /position:\s*absolute/.test(r.body))).toBe(false);
+  });
+});

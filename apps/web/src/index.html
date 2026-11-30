@@ -2049,6 +2049,15 @@
         .turn:hover .turn-actions, .turn:focus-within .turn-actions, .turn.last .turn-actions { opacity: 1; }
       }
       .turn.user .turn-actions { justify-content: flex-end; }
+      /* On a desk a turn's buttons lie in the gap under it, which is as tall as they are: kept their own room, 56 to 60 px
+         stood empty between one's words and the other's. (The last answer's always show, in the flow.) */
+      @media (hover: hover) and (min-width: 1024px) {
+        .thread { gap: 28px; }
+        .turn-col, .turn.assistant .turn-body { position: relative; }
+        .turn:not(.last) .turn-actions { position: absolute; top: 100%; }
+        .turn.user:not(.last) .turn-actions { right: 0; }
+        .turn.assistant:not(.last) .turn-actions { left: 0; }
+      }
       /* A phone's chat, as Grok Bot's (I10's phone-gaps, the lead's word of 28 November 2026): its bar back, the name pill
          and •••; theirs in a quiet grey bubble beside its face, yours in the ink; nothing else beside a finished answer
          (how it went, copy and again are a wide screen's; a failed one keeps them); while it writes, one muted line. What
