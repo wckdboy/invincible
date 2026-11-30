@@ -1,4 +1,4 @@
-import { APP_ASKS, APP_LIMITS, APP_NOT_PRIVATE, APP_SCOPES, type AppGrantView, type AppsView, AppScope, plainLine } from "@invincible/core";
+import { APP_ASKS, appName, APP_LIMITS, APP_NOT_PRIVATE, APP_SCOPES, type AppGrantView, type AppsView, AppScope, plainLine } from "@invincible/core";
 import type { Api } from "./loop-cli.ts";
 
 /*
@@ -29,7 +29,7 @@ export function grantLines(g: AppGrantView, now: number): string[] {
   const from = g.client.idHost ?? `registered here (${g.client.id})`;
   const state = g.state === "active" ? `ends ${until(g.expiresAt, now)}` : g.state;
   return [
-    `  ${bold(g.id)}  "${plainLine(g.client.name)}"  ${g.resource.label}  ${dim(`${from} · returns to ${g.client.returnsTo}`)}`,
+    `  ${bold(g.id)}  ${plainLine(appName(g.client.name))}  ${g.resource.label}  ${dim(`${from} · returns to ${g.client.returnsTo}`)}`,
     `      ${g.scopes.join(", ") || "nothing"}${g.waiting.length ? `  · waits for your approval: ${g.waiting.join(", ")}` : ""}${g.reads === "ledger" ? "  · reads the ledger alone" : ""}`,
     `      ${g.agents.length ? `may ask ${g.agents.join(", ")}` : "may ask no agent"} · $${g.committedUsd.toFixed(2)} of $${g.dailyUsd.toFixed(2)} a day · ${g.lastUsedAt ? `used ${ago(g.lastUsedAt, now)}` : "never used"}, ${g.callsToday} calls today · ${state}${g.state === "active" ? `, and ends if ${plainLine(g.byName ?? "the device that allowed it")} is removed` : ""}`,
   ];
@@ -54,7 +54,7 @@ export async function appsCommand(api: Api, sub: string | undefined, rest: strin
     const [id, ...words] = rest;
     if (!id) throw new Error(APPS_USAGE);
     const g = await api.call<AppGrantView>("approveApp", { id, approve: sub === "approve", ...(words.length ? { scopes: scopesOf(words) } : {}) });
-    console.log(`"${plainLine(g.client.name)}" holds ${g.scopes.join(", ") || "nothing"}${g.waiting.length ? `, and still waits for ${g.waiting.join(", ")}` : ""}. It has the change at its next call.`);
+    console.log(`${plainLine(appName(g.client.name))} holds ${g.scopes.join(", ") || "nothing"}${g.waiting.length ? `, and still waits for ${g.waiting.join(", ")}` : ""}. It has the change at its next call.`);
     return;
   }
   if (sub === "limit") {
@@ -62,13 +62,13 @@ export async function appsCommand(api: Api, sub: string | undefined, rest: strin
     const usd = Number(dollars);
     if (!id || dollars === undefined || !/^\d+(\.\d{1,2})?$/.test(dollars) || usd > APP_LIMITS.dailyMaxUsd) throw new Error(`usage: invincible apps limit <id> <dollars a day, 0 to ${APP_LIMITS.dailyMaxUsd}>`);
     const g = await api.call<AppGrantView>("limitApp", { id, dailyUsd: usd });
-    console.log(usd === 0 ? `"${plainLine(g.client.name)}" may commit nothing: nothing it asks for that spends runs.` : `"${plainLine(g.client.name)}" may commit $${usd.toFixed(2)} a day ($${g.committedUsd.toFixed(2)} committed in the last day).`);
+    console.log(usd === 0 ? `${plainLine(appName(g.client.name))} may commit nothing: nothing it asks for that spends runs.` : `${plainLine(appName(g.client.name))} may commit $${usd.toFixed(2)} a day ($${g.committedUsd.toFixed(2)} committed in the last day).`);
     return;
   }
   if (sub === "revoke") {
     if (!rest[0]) throw new Error("usage: invincible apps revoke <id>");
     const g = await api.call<AppGrantView>("revokeApp", { id: rest[0] });
-    console.log(`Revoked "${plainLine(g.client.name)}": its tokens are gone, and its next call is refused.`);
+    console.log(`Revoked ${plainLine(appName(g.client.name))}: its tokens are gone, and its next call is refused.`);
     return;
   }
   if (sub !== undefined && sub !== "list") throw new Error(APPS_USAGE);

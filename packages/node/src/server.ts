@@ -256,7 +256,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync as fileExists, readFileSync as readFile } from "node:fs";
 import { dirname as dirOf, resolve as resolvePath } from "node:path";
 import { fileURLToPath as pathOfUrl } from "node:url";
-import { APP_ASKS, APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appGiver, appOfCaller, fitLedger, grantOfArm, type TeamTask as AskedTask } from "@invincible/core";
+import { APP_ASKS, APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appName, appGiver, appOfCaller, fitLedger, grantOfArm, type TeamTask as AskedTask } from "@invincible/core";
 import { AuthServer } from "./auth-server.ts";
 import { APP_RESOURCE, AppError, Apps, servesApps } from "./apps.ts";
 import { appTools } from "./app-tools.ts";
@@ -3716,7 +3716,7 @@ export function createApp(ctx: AppContext) {
         teamMember(input.agent);
         const room = teamOf().direct(input.agent);
         const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, { words: { of: "app", app: { id: grant.id, name: grant.client.name } } });
-        team.store.noteTask(made.id, `Asked by the app "${grant.client.name}" you connected (${grant.id}), within its spend limit of $${grant.dailyUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.`.slice(0, 500));
+        team.store.noteTask(made.id, `Asked by the app ${appName(grant.client.name)} you connected (${grant.id}), within its spend limit of $${grant.dailyUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.`.slice(0, 500));
         task = made;
         return made.id;
       });

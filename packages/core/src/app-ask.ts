@@ -31,10 +31,13 @@ export interface AppAsk {
   echo: string;
 }
 
-/** An app's name as it is shown: quoted (with no double quote of its own), on one line, at most 60 characters. */
-export function appName(name: string): string {
-  const plain = [...name.replace(/["\u201c\u201d]/g, "'").replace(/\s+/g, " ").trim()];
-  return `“${plain.length > 60 ? `${plain.slice(0, 59).join("")}…` : plain.join("") || "an app"}”`;
+/** Double quotes in any script's form, and what is read as one: none stands in a name that is quoted. */
+const QUOTES = /["\u00ab\u00bb\u02ba\u201c-\u201f\u2033\u275d\u275e\u301d-\u301f\uff02\u{1f676}\u{1f677}]/gu;
+
+/** An app's name as it is shown: quoted (with no double quote of its own), on one line, at most 60 characters (or `max`). */
+export function appName(name: string, max = 60): string {
+  const plain = [...name.replace(QUOTES, "'").replace(/\s+/g, " ").trim()];
+  return `“${plain.length > max ? `${plain.slice(0, max - 1).join("")}…` : plain.join("") || "an app"}”`;
 }
 
 /** An app where it isn't asking just now: "connected app “Claude”". */

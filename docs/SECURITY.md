@@ -1921,7 +1921,8 @@ internet, so it is off until you open it, and small.
     hasn't run.)
   - **a task of its is no way to what you keep private**: its lease has its agent's repository and none of the keys you
     gave that agent; in a conversation its words began, an agent's tools are the app's, as the app's own principal; its
-    goal reaches its planner, engineer and reviewer fenced as the app's words; and it teaches no skill. It reads the kept
+    goal, and the name the app calls itself by, reach its planner, engineer and reviewer fenced as the app's words; and it
+    teaches no skill. It reads the kept
     work of its own tasks, what followed from them and its own sandboxes, and of the archive your ideas and the teachings
     alone (an artifact's copy, a model file in one and a lesson drawn from either are kept from it);
   - **it overwrites nothing of yours or your agent's**: it asks for no key, drafts no loop, writes no skill and asks for no
@@ -1990,7 +1991,9 @@ internet, so it is off until you open it, and small.
   - **Its words are data to its model, and yours to it.** A memory or a ledger line written by a stranger can steer the
     app's model into calling its tools: what that can do is what its grant allows, and every outward or spending step
     still waits for you.
-  - **An app's name is its claim.** Anyone can call a client "Claude". The page shows what it can't fake: its metadata
+  - **An app's name is its claim.** Anyone can call a client "Claude". It is kept as one line of what can be seen
+    (`clientWords`: no blank that is a letter, no marks piled up), and wherever it is said (an ask, a notice, a ledger line,
+    the consent page, a prompt) it is quoted, with no double quote of its own in any script's form (`appName`). The page shows what it can't fake: its metadata
     document's host, and where it returns, matched as above. A registered client has no host of its own, and the page
     says so. Allow only what you just started yourself.
   - **A bearer token is good to whoever holds it** for fifteen minutes; a stolen refresh token is good until either side

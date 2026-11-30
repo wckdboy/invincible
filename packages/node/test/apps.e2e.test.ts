@@ -243,7 +243,7 @@ describe("an app connects", () => {
     for (const t of ["decide", "remember", "sandbox_run", "connector_call", "team_give", "team", "computer", "team_ask"]) expect(tools).not.toContain(t);
     // Its own connection is a notice to you, which it can read and never answer.
     const needs = text(await client.callTool({ name: "needs_you", arguments: {} }));
-    expect(needs).toContain('Alert: "Test App" connected to your node');
+    expect(needs).toContain('Alert: “Test App” connected to your node');
     expect(needs).toContain("can't approve or dismiss any of them");
     await client.close();
   });
@@ -429,7 +429,7 @@ describe("its asks for work, and its money", () => {
     const past = await client.callTool({ name: "team_ask", arguments: { agent: "ada", title: "More", goal: "And more.", budgetUsd: 1 } });
     expect(text(past)).toContain("more than this app has left");
     // Reaching its limit is a notice to you.
-    expect((await notices()).get(`app-limit:${grant.id}`)?.title).toBe('"Test App" reached a limit');
+    expect((await notices()).get(`app-limit:${grant.id}`)?.title).toBe("“Test App” reached a limit");
     // Only the agents you named.
     expect(text(await client.callTool({ name: "team_ask", arguments: { agent: "lin", title: "x", goal: "y", budgetUsd: 0.1 } }))).toContain("may ask only ada");
 
@@ -446,7 +446,7 @@ describe("its asks for work, and its money", () => {
     // Its ledger line: the app, the tool, the agent asked and what it committed; never its words.
     const lines = (await as<{ entries: { resource: string; target: string; verdict: string; reason?: string; detail?: string; run?: string }[] }>("ledger")).body.entries;
     const line = lines.find((l) => l.resource === "app" && l.target === "team_ask" && l.verdict === "allow" && l.detail?.endsWith(" ok") === true)!;
-    expect(line).toMatchObject({ run: `app.${grant.id}`, reason: "Test App", detail: `app=${grant.id} client=app.example.test tool=team_ask agent=ada usd=1.50 ok` });
+    expect(line).toMatchObject({ run: `app.${grant.id}`, reason: "“Test App”", detail: `app=${grant.id} client=app.example.test tool=team_ask agent=ada usd=1.50 ok` });
     expect(JSON.stringify(lines)).not.toContain("Tidy the README");
     // A refused one is a refusal, saying why in the node's words.
     expect(lines.find((l) => l.resource === "app" && l.target === "team_ask" && l.detail?.includes("agent=lin"))).toMatchObject({ verdict: "deny", detail: `app=${grant.id} client=app.example.test tool=team_ask agent=lin usd=0.00 refused 403` });

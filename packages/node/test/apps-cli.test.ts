@@ -54,7 +54,7 @@ describe("invincible apps", () => {
     await appsCommand(a, undefined, [], () => at);
     const out = printed.join("\n");
     expect(out).toContain("https://node.example.test/mcp");
-    expect(out).toContain('"Evil[2JApp"');
+    expect(out).toContain("“Evil[2JApp”");
     expect(out).not.toContain("\u001b[2J");
     expect(out).not.toContain("‮");
     expect(out).toContain("waits for your approval: sandbox");
@@ -64,7 +64,7 @@ describe("invincible apps", () => {
     expect(out).toContain("returns to https://app.example.test/cb");
     expect(out).toContain("ends if Ada's phone is removed");
     // Which resource each is for.
-    expect(out).toContain('"Evil[2JApp"  MCP');
+    expect(out).toContain("“Evil[2JApp”  MCP");
     expect(out).toContain("can't use your mail, Drive, Home Assistant or books");
   });
 

@@ -41,14 +41,23 @@ const PKCE = /^[A-Za-z0-9._~-]{43,128}$/;
 export const CodeChallenge = z.string().regex(/^[A-Za-z0-9_-]{43}$/, "must be an S256 challenge (43 base64url characters)");
 export const CodeVerifier = z.string().regex(PKCE, "must be 43 to 128 unreserved characters (RFC 7636)");
 
-/** What a page for people may say of a client's own words: one line, no controls, bidirectional or invisible marks. */
+/**
+ * What a page for people may say of a client's own words: one line of what can be seen. No controls, bidirectional or
+ * invisible marks; the letters and signs that are drawn as nothing (Hangul's fillers, braille's blank) are spaces; marks
+ * stand on a letter, three at most on one; and with nothing left to see, nothing.
+ */
 export function clientWords(text: string, max = 120): string {
   const plain = text
     .normalize("NFC")
-    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, "")
+    .replace(/[\u115f\u1160\u2800\u3164\uffa0]/g, " ")
+    .replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029]/gu, (c) => (/\s/.test(c) ? " " : ""))
     .replace(/\s+/g, " ")
+    .replace(/(^| )\p{M}+/gu, "$1")
+    .replace(/(\p{M}{3})\p{M}+/gu, "$1")
     .trim();
-  return plain.length > max ? `${plain.slice(0, max - 1)}…` : plain;
+  if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(plain)) return "";
+  const letters = plain.length > max ? [...plain] : null;
+  return letters && letters.length > max ? `${letters.slice(0, max - 1).join("")}…` : plain;
 }
 
 /**

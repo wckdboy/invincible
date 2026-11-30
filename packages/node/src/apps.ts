@@ -17,6 +17,7 @@ import {
   appArm,
   appConnectedNotice,
   appLimitNotice,
+  appName,
   appReusedNotice,
   appWaitingNotice,
   metadataUrlProblem,
@@ -135,21 +136,21 @@ export class Apps {
       return;
     }
     if (event.kind === "ended") {
-      this.opts.ledger({ class: "delete", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} ended: ${event.why}` });
+      this.opts.ledger({ class: "delete", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: appName(grant.client.name), detail: `app=${grant.id} ended: ${event.why}` });
       this.clear(grant.id);
       this.opts.withdraw?.();
       return;
     }
     if (event.kind === "undone") {
-      this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} undone=${event.scopes.join(",") || "-"} usd/day=${grant.dailyUsd} (the device that gave it was removed)` });
+      this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: appName(grant.client.name), detail: `app=${grant.id} undone=${event.scopes.join(",") || "-"} usd/day=${grant.dailyUsd} (the device that gave it was removed)` });
       if (grant.waiting.length) this.waitingNotice(grant);
       return;
     }
     if (event.kind === "reused") {
-      this.opts.ledger({ class: "modify", target: grant.id, verdict: "deny", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} ${event.what} used twice: its grant ended` });
-      this.opts.notice(appReusedNotice(grant.id), "alert", `"${grant.client.name}" had its sign-in used twice`, `A ${event.what} of the app "${grant.client.name}" was used twice, so someone else may hold one: its grant has ended, with every token it had, and it must be allowed again to connect.`);
+      this.opts.ledger({ class: "modify", target: grant.id, verdict: "deny", run: appArm(grant.id), reason: appName(grant.client.name), detail: `app=${grant.id} ${event.what} used twice: its grant ended` });
+      this.opts.notice(appReusedNotice(grant.id), "alert", `${appName(grant.client.name)} had its sign-in used twice`, `A ${event.what} of the app ${appName(grant.client.name)} was used twice, so someone else may hold one: its grant has ended, with every token it had, and it must be allowed again to connect.`);
     } else {
-      this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} signed out: its grant ended` });
+      this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: appName(grant.client.name), detail: `app=${grant.id} signed out: its grant ended` });
       this.clear(grant.id);
     }
   }
@@ -233,9 +234,9 @@ export class Apps {
     const days = input.days ?? APP_LIMITS.defaultDays;
     const { redirect, grant } = this.opts.auth.consent(input.request, { allow: true, scopes: now, waiting, agents, dailyUsd, terms: { ...terms }, expiresAt: this.now() + days * 86_400_000, by: p.device }, origin);
     if (!grant) return { redirect, grant: null };
-    const name = grant.client.name;
+    const name = appName(grant.client.name);
     this.opts.ledger({ class: "create", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: name, detail: `app=${grant.id} client=${clientPlace(grant)} resource=${grant.resource} connected by=${p.device} scopes=${now.join(",") || "-"} waiting=${waiting.join(",") || "-"} reads=${terms.reads} agents=${agents.join(",") || "-"} usd/day=${dailyUsd} days=${days}` });
-    this.opts.notice(appConnectedNotice(grant.id), "alert", `"${name}" connected to your node`, `An app calling itself "${name}" (${clientPlace(grant)}) was allowed to reach this node through its ${resourceLabel(resource)} endpoint, for ${days} days, with ${now.join(", ") || "nothing"} now${waiting.length ? ` and ${waiting.join(", ")} waiting for your approval` : ""}. If that wasn't you, revoke it in Settings → Permissions → Connected apps.`);
+    this.opts.notice(appConnectedNotice(grant.id), "alert", `${name} connected to your node`, `An app calling itself ${name} (${clientPlace(grant)}) was allowed to reach this node through its ${resourceLabel(resource)} endpoint, for ${days} days, with ${now.join(", ") || "nothing"} now${waiting.length ? ` and ${waiting.join(", ")} waiting for your approval` : ""}. If that wasn't you, revoke it in Settings → Permissions → Connected apps.`);
     if (waiting.length) this.waitingNotice(grant);
     return { redirect, grant: this.view(grant) };
   }
@@ -251,7 +252,7 @@ export class Apps {
       if (lacking.length) throw new AppError(403, `this device doesn't hold ${lacking.join(", ")}, so it can't approve it for an app`);
     }
     const after = this.opts.auth.decide(grant.id, deciding, input.approve, p.device);
-    this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} ${input.approve ? "approved" : "declined"}=${deciding.join(",")} by=${p.device}` });
+    this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: appName(grant.client.name), detail: `app=${grant.id} ${input.approve ? "approved" : "declined"}=${deciding.join(",")} by=${p.device}` });
     if (after.waiting.length) this.waitingNotice(after);
     else this.opts.clearNotice(appWaitingNotice(grant.id));
     return this.view(after);
@@ -261,7 +262,7 @@ export class Apps {
     this.yours(p);
     const grant = this.live(input.id);
     const after = this.opts.auth.setDaily(grant.id, input.dailyUsd, p.device);
-    this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} usd/day=${input.dailyUsd} by=${p.device}` });
+    this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: appName(grant.client.name), detail: `app=${grant.id} usd/day=${input.dailyUsd} by=${p.device}` });
     this.opts.clearNotice(appLimitNotice(grant.id));
     this.told.delete(`${grant.id}:spend`);
     return this.view(after);
@@ -271,7 +272,7 @@ export class Apps {
     this.yours(p);
     const grant = this.opts.auth.grant(id);
     if (!grant) throw new AppError(404, "no such app");
-    if (this.opts.auth.end(id, "you")) this.opts.ledger({ class: "delete", target: id, verdict: "allow", run: appArm(id), reason: grant.client.name, detail: `app=${id} revoked by=${p.device}` });
+    if (this.opts.auth.end(id, "you")) this.opts.ledger({ class: "delete", target: id, verdict: "allow", run: appArm(id), reason: appName(grant.client.name), detail: `app=${id} revoked by=${p.device}` });
     this.clear(id);
     return this.view(this.opts.auth.grant(id)!);
   }
@@ -282,7 +283,7 @@ export class Apps {
   }
 
   private waitingNotice(grant: Grant): void {
-    this.opts.notice(appWaitingNotice(grant.id), "warn", `"${grant.client.name}" waits for your approval`, `The app "${grant.client.name}" asks for more than it was given at once: ${grant.waiting.join(", ")}. Approve or decline it in Settings → Permissions → Connected apps, from a device that holds fleet:admin. It works with what it holds meanwhile.`);
+    this.opts.notice(appWaitingNotice(grant.id), "warn", `${appName(grant.client.name)} waits for your approval`, `The app ${appName(grant.client.name)} asks for more than it was given at once: ${grant.waiting.join(", ")}. Approve or decline it in Settings → Permissions → Connected apps, from a device that holds fleet:admin. It works with what it holds meanwhile.`);
   }
 
   private live(id: string): Grant {
@@ -366,7 +367,7 @@ export class Apps {
     const today = day(this.now());
     if (this.told.get(key) === today) return;
     this.told.set(key, today);
-    this.opts.notice(appLimitNotice(grant.id), "warn", `"${grant.client.name}" reached a limit`, `The app "${grant.client.name}" ${words}`);
+    this.opts.notice(appLimitNotice(grant.id), "warn", `${appName(grant.client.name)} reached a limit`, `The app ${appName(grant.client.name)} ${words}`);
   }
 
   /**
@@ -380,7 +381,7 @@ export class Apps {
       target: name,
       verdict: outcome === "refused" ? "deny" : "allow",
       run: appArm(grant.id),
-      reason: grant.client.name,
+      reason: appName(grant.client.name),
       detail: `app=${grant.id} client=${clientPlace(grant)} tool=${name} agent=${extra.agent ?? "-"} usd=${(extra.usd ?? 0).toFixed(2)} ${outcome}${extra.status === undefined ? "" : ` ${extra.status}`}`,
     });
   }

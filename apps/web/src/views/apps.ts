@@ -1,4 +1,5 @@
 import type { AppConsentView, AppGrantView, AppRequestView, AppsView } from "@invincible/core";
+import { appName } from "@invincible/core/app-ask";
 import { APP_DAYS, APP_LIMITS, APP_NOT_PRIVATE, APP_SCOPE_WORDS, type AppScopeName } from "@invincible/core/apps-words";
 import { mayOpen } from "@invincible/core/oauth-redirects";
 import type { Api } from "../api.ts";
@@ -57,7 +58,7 @@ const SHORT: Record<AppScopeName, string> = {
 };
 
 /** What a scope lets an app do, in plain words, with its name where the words say "{app}". */
-export const scopeWords = (scope: AppScopeName, app: string): string => APP_SCOPE_WORDS[scope].replace("{app}", `“${app}”`);
+export const scopeWords = (scope: AppScopeName, app: string): string => APP_SCOPE_WORDS[scope].replace("{app}", () => appName(app));
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
@@ -220,9 +221,9 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
 
   replace(
     body,
-    h("div", { class: "consent-head" }, h("h1", {}, "Allow ", h("q", {}, name), " to reach your agent?"), h("p", { class: "muted" }, "An app asks to use your node as a connector. Nothing is given until you choose here.")),
+    h("div", { class: "consent-head" }, h("h1", {}, `Allow ${appName(name)} to reach your agent?`), h("p", { class: "muted" }, "An app asks to use your node as a connector. Nothing is given until you choose here.")),
     kv([
-      ["It calls itself", h("q", { class: "strong" }, name)],
+      ["It calls itself", h("span", { class: "strong" }, appName(name, 120))],
       ["It asks to reach", asked.resource.label === "MCP" ? "your agent's tools, as a remote MCP server" : `your agent, as an ${asked.resource.label} agent`],
       ["Its address", asked.client.idHost ? h("span", { class: "mono" }, asked.client.idHost) : h("span", {}, "registered here, with no address of its own")],
       ["Its id", h("span", { class: "mono wrap-anywhere" }, asked.client.id)],
@@ -256,7 +257,7 @@ function afterConsent(body: HTMLElement, deps: { api: Api; whoami: WhoAmI }, ans
   const grant = answer.grant;
   const mayApprove = grant ? grant.waiting.filter((s) => deps.whoami.scopes.includes(s)) : [];
   if (!grant || !mayApprove.length || !deps.whoami.scopes.includes("fleet:admin")) {
-    replace(body, h("div", { class: "consent-head" }, h("h1", {}, "Allowed"), h("p", { class: "muted" }, `Returning you to “${name}”…`)), grant?.waiting.length ? note(`It waits for your approval of ${grant.waiting.join(", ")}, in Needs you.`) : null);
+    replace(body, h("div", { class: "consent-head" }, h("h1", {}, "Allowed"), h("p", { class: "muted" }, `Returning you to ${appName(name)}…`)), grant?.waiting.length ? note(`It waits for your approval of ${grant.waiting.join(", ")}, in Needs you.`) : null);
     leave(answer.redirect);
     return;
   }
@@ -283,7 +284,7 @@ function afterConsent(body: HTMLElement, deps: { api: Api; whoami: WhoAmI }, ans
   });
   replace(
     body,
-    h("div", { class: "consent-head" }, h("h1", {}, h("q", {}, name), " is allowed"), h("p", { class: "muted" }, "It also asked for more. Approve it now from this device, which holds it, or later in Needs you.")),
+    h("div", { class: "consent-head" }, h("h1", {}, `${appName(name)} is allowed`), h("p", { class: "muted" }, "It also asked for more. Approve it now from this device, which holds it, or later in Needs you.")),
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Also approve"), ...rows),
     problem,
     formActions(button("Not now", { onClick: () => leave(answer.redirect) }), approve),
@@ -315,7 +316,7 @@ function grantRow(ctx: Ctx, g: AppGrantView, redraw: () => void): HTMLElement {
     : null;
   return listRow({
     lead: "plug",
-    title: h("q", {}, g.client.name),
+    title: appName(g.client.name),
     sub: h("span", {}, `${g.resource.label} · `, g.client.idHost ? h("span", { class: "mono" }, g.client.idHost) : "registered here", " · returns to ", h("span", { class: "mono wrap-anywhere" }, g.client.returnsTo)),
     meta: [holds],
     body: h(
@@ -340,7 +341,7 @@ function grantRow(ctx: Ctx, g: AppGrantView, redraw: () => void): HTMLElement {
 async function decide(ctx: Ctx, g: AppGrantView, approve: boolean, redraw: () => void): Promise<void> {
   try {
     await ctx.api.post("/api/apps/approve", { id: g.id, approve });
-    toast(approve ? `“${g.client.name}” has it at its next call` : "Declined");
+    toast(approve ? `${appName(g.client.name)} has it at its next call` : "Declined");
     redraw();
   } catch (error) {
     toast(errorMessage(error), { tone: "error" });
@@ -348,7 +349,7 @@ async function decide(ctx: Ctx, g: AppGrantView, approve: boolean, redraw: () =>
 }
 
 async function revoke(ctx: Ctx, g: AppGrantView, redraw: () => void): Promise<void> {
-  const ok = await confirmAction({ title: `Revoke “${g.client.name}”?`, body: "Its tokens are gone at once and its next call is refused. To use it again, connect it again from the app.", confirmLabel: "Revoke" });
+  const ok = await confirmAction({ title: `Revoke ${appName(g.client.name)}?`, body: "Its tokens are gone at once and its next call is refused. To use it again, connect it again from the app.", confirmLabel: "Revoke" });
   if (!ok) return;
   try {
     await ctx.api.post("/api/apps/revoke", { id: g.id });
@@ -363,7 +364,7 @@ function openLimit(ctx: Ctx, g: AppGrantView, redraw: () => void): void {
   const input = h("input", { class: "input", type: "number", min: "0", max: String(APP_LIMITS.dailyMaxUsd), step: "0.5", value: String(g.dailyUsd), inputmode: "decimal" });
   const problem = h("div", { class: "hint", "aria-live": "polite" });
   const sheet = openSheet({
-    title: `What “${g.client.name}” may commit`,
+    title: `What ${appName(g.client.name)} may commit`,
     description: "In dollars a day: the budgets of the tasks it asks for, counted as it asks. $0: nothing that spends runs.",
     size: "small",
     body: h("div", { class: "stack" }, field("Dollars a day", input, { hint: `0 to ${APP_LIMITS.dailyMaxUsd}` }), problem),
