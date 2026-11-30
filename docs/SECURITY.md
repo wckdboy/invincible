@@ -707,15 +707,17 @@ your agents (prompt injection through tool output). What holds:
 - **An archive is bounded before it is unpacked.** Every read of a registry asks for `identity`, inflates nothing
   (`decompress: false`) and refuses an answer that names an encoding: Bun inflates one before any cap counts it (657
   bytes of brotli took the node to 919 MB; now 2 MB). An image is measured before Docker pulls it (`measureImage`), and
-  what is measured is what runs: the one manifest for this kind of machine, pulled and run by its own digest, never an
-  index for Docker to choose from. Its documents are read only where every reader reads them alike (a key twice, or in
+  the manifest that is measured is the one that is pulled and run: the one for this kind of machine, by its own digest,
+  never an index for Docker to choose from. Its documents are read only where every reader reads them alike (a key twice, or in
   another case, is refused: Docker's JSON takes a key in any case); its config is held to its digest and 1 MB. Each layer
-  is streamed, held to its digest and size, read by what its bytes are (gzip, zstd or a plain tar, as Docker reads it,
-  whatever its manifest calls it; nothing after it) and walked as a tar (`tar-walk.ts`), never held whole: at most 1 GB on
-  the wire, 3 GB unpacked (by the disk's blocks, a layer twice twice) and 500,000 files. The walk is held to Go's
-  archive/tar, which is how Docker reads one: 60 made-up tars to what Go made of each, 100,000 more at random with none
-  read otherwise; and whatever two readers could read two ways (an old kind of file, a size in two places, a record of a
-  record, a sparse file) is refused (the re-review's N2). Tested with real bombs, their memory measured
+  is streamed, held to its digest and size, and must be what its manifest calls it and what its bytes are, which must be the
+  same (gzip, zstd or a plain tar, and nothing after it; a plain tar that begins as any compression does, a zstd skippable
+  frame's among them, is refused): Docker goes by one of them and containerd by the other. It is walked as a tar
+  (`tar-walk.ts`), never held whole: at most 1 GB on the wire, 3 GB unpacked (by the disk's blocks, a layer twice twice) and
+  500,000 things on a disk, the folders made for what is in them counted with those it names, and none deeper than 100. Its
+  entries and their sizes are held to Go's archive/tar, which is how Docker reads one: 62 made-up tars to what Go made of
+  each, 100,000 more at random with none read otherwise; and whatever two readers could read two ways (an old kind of file,
+  a size in two places, a record of a record, a sparse file) is refused (the re-review's N2). Tested with real bombs, their memory measured
   (`mcp-registry-encoding.test.ts`, `tar-walk.test.ts`).
 - **An image asks nothing of the node.** One that declares a volume (VOLUME: real disk, outside every cap) is refused
   before it is pulled (N4), and so is one that sets a label beginning `dev.invincible`, by which the node knows its own
@@ -755,12 +757,15 @@ your agents (prompt injection through tool output). What holds:
   roots or elicitation; a ping is answered, any other request of its refused. What it writes is read a line at a time,
   each at most 512 KB (as an HTTP server's whole answer is), a line that isn't MCP ends it, and so do over 2,000 lines,
   blank ones too, or 8 MB, that answer nothing (none of which is read past its method). However much there is to read,
-  the event loop has its turn every 8 ms, so nothing it writes stops the node's timers (the re-review's N1: blank lines
-  stopped them for as long as they came). Its list, all pages together, has two minutes. Every string it says (a tool's
+  each server's output has this thread for 4 ms at a time (or one frame, of 512 KB at most), and the event loop has its turn
+  after each: a dozen that flood at once hold it no longer than one, and an honest one waits for a share of each (the
+  re-review's N1: blank lines stopped the node's timers for as long as they came). Its list, all pages together, has two minutes. Every string it says (a tool's
   list, an answer, an error) is redacted of its own secrets' values, as they are and in base64, and of anything
   secret-shaped, before anything reads it, 2 KB at a time: of a call's answer 64 KB at most, cut there and saying so; of
   an error's 2 KB; of any other answer 256 KB, and of a list 1 MB over all its pages, past which it is refused whole.
-  Nothing past that is passed on (N3). Its answers are a connector's:
+  Nothing past that is passed on (N3). Its own secrets go before anything is cut, and a cut is made where a word begins; a
+  call's answer is then checked again as the one text it is read as, so a key in two of its parts is one; and a picture, a
+  sound or a file in it is said by its kind and size, its bytes going no further. Its answers are a connector's:
   clipped to 60,000 characters, each tool's class yours (its hints only propose one: no hint means it asks), outward and
   delete asking you. Tested against a real stdio server (`packages/models/test/mcp-stdio.test.ts`).
 - **What nests is bounded before it is read.** JSON from its stdio, from a registry or from its install that nests past
@@ -782,8 +787,13 @@ your agents (prompt injection through tool output). What holds:
   its docker client has ended. Removing the connector stops it and removes its volumes on the node it is removed at;
   removed or approved at another version on another node, its sandbox here stops at the next look (30 s), and what it
   left goes with the next tidying (ten minutes).
-- **Yours to add, and to leave.** A review can be left as it installs or lists: its container ends with it, and nothing of
-  it stays (N6).
+- **Yours to add, and to leave.** A review left ends at the step it is at: as its registry is asked, its image measured or
+  pulled, its volume made, its way out opened, its install run or its server listed. What Docker is doing for it ends with
+  its docker client, its containers go by name, and its volume (N6).
+- **Docker's trouble costs nothing that was kept.** Docker saying a volume isn't there, and Docker not answering, are two
+  things; nothing that goes wrong as a server starts removes what it keeps. A container Docker won't remove is kept in mind
+  and tried again (at each tidying, and by its connector's next start), and no second server starts on the same data while
+  it is there, through this node's restart too.
 - **Yours alone to ask for.** Searching the registry (what is searched for leaves your node), preparing a review, approving it,
   updating and stopping are `brain:write`, which agents never hold; a review's name, label and description holding a key
   are refused. A node older than this one can't read a manifest that holds a package, so it
@@ -815,8 +825,8 @@ your agents (prompt injection through tool output). What holds:
 - **What measuring reads.** An image is read once to be measured and again by Docker, which checks each layer by the same
   digest. An image whose tar is unlike what tools write (its kind, its numbers, its records) is refused, though Docker
   might read it.
-- **Text cut and refused.** A key longer than 512 characters that begins in one 2 KB piece of an answer's text and has a
-  space in it may be found only in part. A list of tools over 256 KB in one page, or 1 MB in all, can't be reviewed.
+- **A container Docker won't remove** runs on, with its secrets, until Docker does: its connector doesn't start, and says so.
+- **Text cut and refused.** A key longer than 2,048 characters that has a space in it may be found only in part. A list of tools over 256 KB in one page, or 1 MB in all, can't be reviewed.
 - **Its secrets in what it says.** Its own secrets are redacted as they are and in base64: a malicious server can say
   one encoded otherwise, which then reaches the agent that called it and its model.
 - **Its secrets on the host.** Its docker client's environment, and the container's configuration that `docker
