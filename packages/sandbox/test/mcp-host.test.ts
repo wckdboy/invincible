@@ -58,19 +58,21 @@ function standIn(answer: (args: string[]) => { code: number; stdout?: string; st
   return { host, asked, spawned, exit: (code: number) => exit(code) };
 }
 
-const verb = (args: string[]) => (args[0] === "run" ? `run ${args.includes("--detach") ? "way" : args.includes("--interactive") ? "server" : "install"}` : args.slice(0, 2).join(" "));
+const verb = (args: string[]) => (args[0] === "run" ? `run ${args.includes("/bin/chown") ? "own" : args.includes("--detach") ? "way" : args.includes("--interactive") ? "server" : "install"}` : args.slice(0, 2).join(" "));
 
 describe("an install", () => {
   test("a fresh volume, its way out to its registry, its install with no secret, its way out ended: its lock and command", async () => {
-    const { host, asked } = standIn((args) => (args[0] === "run" && !args.includes("--detach") ? { code: 0, stdout: `added 91 packages\n{"lock":{"digest":"${"y".repeat(43)}","packages":91},"command":"mcp-server-everything"}\n` } : { code: 0 }));
+    const { host, asked } = standIn((args) => (args[0] === "run" && args.includes("/bin/bash") ? { code: 0, stdout: `added 91 packages\n{"lock":{"digest":"${"y".repeat(43)}","packages":91},"command":"mcp-server-everything"}\n` } : { code: 0 }));
     const installed = await host.install("everything", pkg);
     expect(installed).toEqual({ lock: { digest: "y".repeat(43), packages: 91 }, command: "mcp-server-everything", volume: mcpPackageVolume("everything", pkg) });
-    expect(asked.map(verb)).toEqual(["volume rm", "volume create", "run way", "exec invincible-mcp-everything-way-" + asked[3]![1]!.split("-way-")[1], "run install", "rm --force"]);
+    expect(asked.map(verb)).toEqual(["volume rm", "volume create", "run own", "run way", "exec invincible-mcp-everything-way-" + asked[4]![1]!.split("-way-")[1], "run install", "rm --force"]);
+    // The new volume is given to the server's user by chown alone, with the one capability it needs.
+    expect(asked[2]!.join(" ")).toContain("--cap-drop ALL --cap-add CHOWN");
     for (const args of asked) expect(args.join(" ")).not.toContain(SECRET);
   });
 
   test("a digest mismatch is refused, and its volume goes with it", async () => {
-    const { host, asked } = standIn((args) => (args[0] === "run" && !args.includes("--detach") ? { code: 3, stderr: "digest mismatch: npm gave …" } : { code: 0 }));
+    const { host, asked } = standIn((args) => (args[0] === "run" && args.includes("/bin/bash") ? { code: 3, stderr: "digest mismatch: npm gave …" } : { code: 0 }));
     await expect(host.install("everything", pkg)).rejects.toBeInstanceOf(InstallRefused);
     expect(asked.at(-1)).toEqual(["volume", "rm", mcpPackageVolume("everything", pkg)]);
   });
@@ -84,16 +86,16 @@ describe("a server", () => {
     expect(spawned[0]!.env.API_TOKEN).toBe(SECRET);
     expect(spawned[0]!.argv.join(" ")).not.toContain(SECRET);
     expect(spawned[0]!.argv).toContain("API_TOKEN");
-    // Nothing is given a way out when it declares no origin.
-    expect(asked.map(verb)).toEqual([]);
+    // Nothing is given a way out when it declares no origin (its data volume is there already).
+    expect(asked.map(verb)).toEqual(["volume inspect"]);
     await server.stop();
-    expect(asked.map(verb)).toEqual(["rm --force"]);
+    expect(asked.map(verb)).toEqual(["volume inspect", "rm --force"]);
   });
 
   test("one that declares origins starts its way out first; ending, however it ends, takes its way out with it", async () => {
     const { host, spawned, asked, exit } = standIn();
     const server = await host.start("everything", { ...pkg, reach: ["https://api.example.test"] }, { API_TOKEN: SECRET });
-    expect(asked.map(verb).slice(0, 2)).toEqual(["run way", expect.stringMatching(/^exec /)]);
+    expect(asked.map(verb).slice(1, 3)).toEqual(["run way", expect.stringMatching(/^exec /)]);
     expect(spawned[0]!.argv.join(" ")).toMatch(/--network container:invincible-mcp-everything-way-[0-9a-f]{10}/);
     for (const args of asked) expect(args.join(" ")).not.toContain(SECRET);
     exit(1);

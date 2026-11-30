@@ -58,7 +58,7 @@ describe("a package's server's container", () => {
       expect(binds(args)).toEqual([]);
       expect(args).not.toContain("-v");
       expect(args).not.toContain("--volume");
-      expect(mounts(args)).toEqual([`type=volume,src=${mcpPackageVolume("everything", pkg)},dst=/pkg,readonly`, `type=volume,src=${mcpDataVolume("everything")},dst=/data`]);
+      expect(mounts(args)).toEqual([`type=volume,src=${mcpPackageVolume("everything", pkg)},dst=/pkg,readonly,volume-nocopy`, `type=volume,src=${mcpDataVolume("everything")},dst=/data,volume-nocopy`]);
     }
   });
 
@@ -90,14 +90,14 @@ describe("a package's server's container", () => {
     const args = serverArgs({ id: "fetch", node: "n1", tag: "t1", pkg: oci, secrets: [], way: null });
     expect(args).toContain(`docker.io/mcp/fetch@sha256:${"b".repeat(64)}`);
     expect(args).not.toContain("--entrypoint");
-    expect(mounts(args)).toEqual([`type=volume,src=${mcpDataVolume("fetch")},dst=/data`]);
+    expect(mounts(args)).toEqual([`type=volume,src=${mcpDataVolume("fetch")},dst=/data,volume-nocopy`]);
   });
 
   test("its install has no secret, its registry its only way out, its package's volume its one writable mount", () => {
     const args = installArgs({ id: "everything", node: "n1", tag: "t1", image: "invincible/sandbox:1", way: "invincible-mcp-everything-way-t1", volume: mcpPackageVolume("everything", pkg), pkg });
     expect(args.join(" ")).toContain("--network container:invincible-mcp-everything-way-t1");
     expect(binds(args)).toEqual([]);
-    expect(mounts(args)).toEqual([`type=volume,src=${mcpPackageVolume("everything", pkg)},dst=/pkg`]);
+    expect(mounts(args)).toEqual([`type=volume,src=${mcpPackageVolume("everything", pkg)},dst=/pkg,volume-nocopy`]);
     const envs = args.flatMap((arg, i) => (args[i - 1] === "--env" ? [arg.split("=")[0]] : []));
     expect(envs).not.toContain("API_TOKEN");
     expect(args.join(" ")).toContain("--cap-drop ALL");

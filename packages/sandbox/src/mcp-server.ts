@@ -148,7 +148,7 @@ export function installArgs(o: { id: string; node: string; tag: string; image: s
     `container:${o.way}`,
     ...hardening(MCP_SERVER_USER, 1024),
     "--mount",
-    `type=volume,src=${o.volume},dst=/pkg`,
+    `type=volume,src=${o.volume},dst=/pkg,volume-nocopy`,
     "--workdir",
     "/pkg",
     "--cpus",
@@ -190,9 +190,9 @@ export function serverArgs(o: { id: string; node: string; tag: string; pkg: Conn
     "--network",
     o.way ? `container:${o.way}` : "none",
     ...hardening(MCP_SERVER_USER, 256),
-    ...(o.pkg.registry === "oci" ? [] : ["--mount", `type=volume,src=${mcpPackageVolume(o.id, o.pkg)},dst=/pkg,readonly`]),
+    ...(o.pkg.registry === "oci" ? [] : ["--mount", `type=volume,src=${mcpPackageVolume(o.id, o.pkg)},dst=/pkg,readonly,volume-nocopy`]),
     "--mount",
-    `type=volume,src=${mcpDataVolume(o.id)},dst=/data`,
+    `type=volume,src=${mcpDataVolume(o.id)},dst=/data,volume-nocopy`,
     "--workdir",
     "/data",
     "--cpus",
@@ -212,6 +212,37 @@ export function serverArgs(o: { id: string; node: string; tag: string; pkg: Conn
     ...start,
     image,
     ...o.pkg.args,
+  ];
+}
+
+/**
+ * A new volume given to the server's user (a fresh Docker volume is root's): `chown` alone, as root with the one
+ * capability it needs, no network and nothing of any package's, in the workshop image. Every mount of a package's volume
+ * is `volume-nocopy`: Docker would otherwise give an empty volume the owner of the folder it is mounted on (root's, where
+ * a `--workdir` made it), whatever this gave it (seen on Ultra, 30 November 2026).
+ */
+export function ownArgs(o: { volume: string; image: string }): string[] {
+  return [
+    "run",
+    "--rm",
+    "--network",
+    "none",
+    "--user",
+    "0:0",
+    "--cap-drop",
+    "ALL",
+    "--cap-add",
+    "CHOWN",
+    "--security-opt",
+    "no-new-privileges:true",
+    "--read-only",
+    "--mount",
+    `type=volume,src=${o.volume},dst=/v,volume-nocopy`,
+    "--entrypoint",
+    "/bin/chown",
+    o.image,
+    MCP_SERVER_USER,
+    "/v",
   ];
 }
 

@@ -15,6 +15,7 @@ import {
   mcpDataVolume,
   mcpPackageVolume,
   newTag,
+  ownArgs,
   proxyFolder,
   runImage,
   serverArgs,
@@ -164,10 +165,17 @@ export class McpServerHost {
     }
   }
 
-  private async freshVolume(id: string, volume: string): Promise<void> {
-    await this.docker(["volume", "rm", volume], 30_000);
+  /** A volume of its own, made and given to the server's user (ownArgs). `fresh`: whatever was there before is gone first. */
+  private async volume(id: string, volume: string, fresh: boolean): Promise<void> {
+    if (fresh) await this.docker(["volume", "rm", volume], 30_000);
+    else if (await this.hasVolume(volume)) return;
     const made = await this.docker(["volume", "create", "--label", `${MCP_LABEL}=${id}`, "--label", `${MCP_LABEL}.node=${this.o.node}`, volume], 30_000);
     if (made.code !== 0) throw new Error(`its volume couldn't be made: ${redact(made.stderr.trim()).slice(-300)}`);
+    const owned = await this.docker(ownArgs({ volume, image: this.image }), 60_000);
+    if (owned.code !== 0) {
+      await this.docker(["volume", "rm", volume], 30_000);
+      throw new Error(`its volume couldn't be given to its user: ${redact(owned.stderr.trim()).slice(-300)}`);
+    }
   }
 
   /**
@@ -178,7 +186,7 @@ export class McpServerHost {
     if (pkg.registry === "oci") throw new Error("an image is pulled, not installed");
     const volume = mcpPackageVolume(id, pkg);
     const tag = newTag();
-    await this.freshVolume(id, volume);
+    await this.volume(id, volume, true);
     const out = await this.wayOut(id, tag, INSTALL_HOSTS[pkg.registry]);
     let ran: { code: number; stdout: string; stderr: string };
     try {
@@ -225,6 +233,7 @@ export class McpServerHost {
       const url = new URL(origin);
       return { host: url.hostname, port: Number(url.port || 443) };
     });
+    await this.volume(id, mcpDataVolume(id), false);
     const out = allowed.length ? await this.wayOut(id, tag, allowed) : null;
     const name = mcpContainer(id, "server", tag);
     let proc: ServerProcess;
