@@ -5,7 +5,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APP_ASKS, type AppConsentView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, type ChatStreamEvent, REFERENCE_SINGLE, type RouteName, routes, type TeamTask } from "@invincible/core";
-import type { A2AServeStatus } from "@invincible/core/a2a";
+import type { A2AServeStatus, OutsideTaskView } from "@invincible/core/a2a";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { ARM_DEFAULT_SCOPES } from "../src/arms.ts";
 import type { Capabilities } from "../src/capabilities.ts";
@@ -435,6 +435,41 @@ describe("an app you connect over A2A", () => {
       expect((await as("controlTeam", { task: mine.id, action: "resume" })).status).toBe(400);
     });
   });
+
+  test("approved by you, its words given to an outside agent by the primary ask you still, as the app's, whatever you allowed; once its access has ended, they are refused and what waited is withdrawn (F2)", async () => {
+    const brief = await connected("/a2a", { agents: ["ada"], dailyUsd: 5 });
+    const world = startWorld();
+    try {
+      const { mine } = await asks(brief, "Compare three ferry timetables for Porto in June");
+      // (Paused, so that it waits its turn and runs nothing here.)
+      expect((await as("controlTeam", { agent: "ada", action: "pause" })).status).toBe(200);
+      expect((await as("controlTeam", { task: mine.id, action: "approve", app: brief.grant })).status).toBe(200);
+      const agent = (await as<{ agent: { id: string } }>("addOutsideAgent", { url: world.url, network: true })).body.agent.id;
+      expect((await as("setOutsideAgent", { id: agent, allow: true })).status).toBe(200);
+      const waiting = async () => (await as<{ tasks: OutsideTaskView[] }>("outsideTasks")).body.tasks.filter((t) => t.state === "asks");
+      const sent = () => world.taken.filter((one) => one.method === "POST").length;
+      for (const goal of [mine.goal, `Please: ${mine.goal.toUpperCase()}!`]) {
+        const tried = await primary("outside_give", { agent, goal });
+        expect([goal, tried.ok, tried.told]).toEqual([goal, true, expect.stringContaining("as a connected app's")]);
+      }
+      expect((await waiting()).map((t) => t.app)).toEqual(Array(2).fill({ id: brief.grant, name: "Trip “Planner" }));
+      expect(sent()).toBe(0);
+      const [one, two] = await waiting();
+      for (const over of [{}, { app: app.grant }, { app: brief.grant, always: true }]) expect([over, (await as("decideOutside", { task: one!.id, approve: true, ...over })).status]).toEqual([over, 400]);
+      expect(sent()).toBe(0);
+      expect((await as("decideOutside", { task: one!.id, approve: true, app: brief.grant })).status).toBe(200);
+      await until(() => sent() > 0);
+      expect((await as("revokeApp", { id: brief.grant })).status).toBe(200);
+      expect((await as<{ task: OutsideTaskView }>("outsideTask", { task: two!.id })).body.task).toMatchObject({ state: "declined", error: "Withdrawn: the app that asked for it no longer has access." });
+      const gone = await primary("outside_give", { agent, goal: mine.goal });
+      expect([gone.ok, gone.told]).toEqual([false, expect.stringContaining("no longer has access: giving it is yours")]);
+      expect((await as("controlTeam", { task: mine.id, action: "stop" })).status).toBe(200);
+      expect((await as("controlTeam", { agent: "ada", action: "resume" })).status).toBe(200);
+      expect((await as("removeOutsideAgent", { id: agent })).status).toBe(200);
+    } finally {
+      world.stop();
+    }
+  }, 20_000);
 
   test("approved once you offer its agent no longer, it isn't started, and says why (M2)", async () => {
     const { mine } = await asks(app, "List the open pull requests by age");
