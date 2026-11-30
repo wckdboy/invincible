@@ -1916,7 +1916,10 @@ internet, so it is off until you open it, and small.
   no money, approves nothing, and revoked takes what it allowed with it; three more mutations, each red),
   `packages/node/test/app-asks.test.ts` (the primary can't approve an app's
   ask; what an app committed), `apps-list.test.ts` (an A2A grant listed beside an MCP one, each saying which, and a
-  consent split as its resource says), `apps-cli.test.ts`, and the web app's `views/apps.test.ts`. The authorization
+  consent split as its resource says), `apps-cli.test.ts`, and the web app's `views/apps.test.ts`. The
+  consent page was pressed in a real Chrome by a paired browser (30 November 2026, light and dark): Allow, the choices
+  reaching the grant as picked, Deny, the approval step's Not now and Approve, each back at a loopback app with its code or
+  refusal and `iss`. Signing in first and coming back to the consent was not. The authorization
   server's tests also hold a grant to its resource both ways (an MCP grant's token refused at `/a2a`, an A2A grant's at
   `/mcp`), what `verify` hands a resource, a resource's own metadata, and one day's money across charges and spends;
   five more mutations, each red.

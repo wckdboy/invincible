@@ -1581,6 +1581,8 @@ try {
     interface View {
       name: string;
       hash: string;
+      /** Its address made anew each time it is opened, where one is used up by it. */
+      request?: () => Promise<string>;
       wait?: string;
       prefs?: Record<string, string>;
       steps?: string[];
@@ -1596,6 +1598,8 @@ try {
       ...(asking
         ? [
             { name: "apps-consent", hash: `#/apps/allow/${asking}`, wait: ".solo-card.consent .consent-scope" },
+            // (Allowed, from a device that may approve what it asked for too: that step, a request of its own each time.)
+            { name: "apps-approve", hash: "", request: () => appAt("ChatGPT", "https://chatgpt.example.test/connector/oauth_callback", "mind:read chat connect sandbox").then((one) => `#/apps/allow/${one.request}`), steps: [press("Allow")], wait: ".solo-card.consent .consent-head q" },
             { name: "settings-apps", hash: "#/settings/permissions", wait: ".settings-panel .item-title q" },
           ]
         : []),
@@ -1799,7 +1803,7 @@ try {
           await evaluate(`try { localStorage.removeItem("invincible:open-chat"); ${Object.entries(view.prefs ?? {}).map(([name, value]) => `localStorage.setItem(${JSON.stringify(name)}, ${JSON.stringify(value)});`).join(" ")} } catch {}`);
           try {
             if (view.around) await admin(view.around.route, view.around.before);
-            await open(view.hash, false).catch((error) => console.error(`${view.name}: ${(error as Error).message}`));
+            await open(view.request ? await view.request() : view.hash, false).catch((error) => console.error(`${view.name}: ${(error as Error).message}`));
             if (view.steps) {
               await sleep(500);
               for (const step of view.steps) {
