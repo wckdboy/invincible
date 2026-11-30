@@ -64,18 +64,23 @@ interface Active {
 const ANSWERS = { atOnce: 3, timeoutMs: 10 * 60_000 } as const;
 /** A goal as giving it again is judged: its words, whatever their spacing and case. */
 const sameGoal = (goal: string): string => goal.replace(/\s+/g, " ").trim().toLowerCase();
-/** Words asked for elsewhere, as finding them again is judged: their letters and numbers, whatever is between them. */
-const plainWords = (words: string): string => words.normalize("NFKC").toLowerCase().replace(/['’]/g, "").replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
-/** The fewest letters of words asked for elsewhere that count wherever they are found: fewer are a word or two of everyone's. */
+/** Words asked for elsewhere, as finding them again is judged: their letters and numbers alone, with nothing that isn't seen among them. */
+const letters = (words: string): string => words.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}\p{M}]|\p{Default_Ignorable_Code_Point}/gu, "");
+/** The fewest letters of a goal asked for elsewhere that count inside other words: fewer are a word or two of everyone's. */
 const OWN_WORDS = 16;
+type Words = { goal: string; title?: string };
 /**
- * Whether work is made of words asked for elsewhere: its goal or its title is the goal or the title asked, or holds the
- * whole of one. The same thing asked in other words can't be told from the primary's own (SECURITY.md says so).
+ * Whether work is made of words asked for elsewhere: its goal holds the whole goal asked, or its goal or its title is the
+ * goal or the title asked. (A title is a few words of everyone's: inside other words it says nothing.) The same thing asked
+ * in other words can't be told from the primary's own, nor can letters that only look alike (SECURITY.md says so).
  */
-function inWords(work: { goal: string; title?: string }, asked: { goal: string; title: string }): boolean {
-  const ours = [work.goal, work.title ?? ""].map(plainWords);
-  return [asked.goal, asked.title].map(plainWords).some((theirs) => theirs !== "" && ours.some((said) => said === theirs || (theirs.length >= OWN_WORDS && ` ${said} `.includes(` ${theirs} `))));
+function inWords(work: Words, asked: Words): boolean {
+  const [goal, title, theirs, named] = [work.goal, work.title ?? "", asked.goal, asked.title ?? ""].map(letters) as [string, string, string, string];
+  const whole = (words: string) => words !== "" && (words === goal || words === title);
+  return whole(theirs) || whole(named) || (theirs.length >= OWN_WORDS && goal.includes(theirs));
 }
+/** Whether work's goal is the whole goal asked for elsewhere. */
+const inGoal = (work: Words, asked: Words): boolean => letters(work.goal) !== "" && letters(work.goal) === letters(asked.goal);
 /** A verb of yours on a connected app's work, as a refusal says it. */
 const YES_TO = { approve: "approve it", resume: "take it up", again: "give it again" } as const;
 /** How a refusal of its own word names what it would have done (TeamService.whyYours). */
@@ -245,7 +250,7 @@ export class TeamService {
    * as that work is never given again (againOwn; S9). Nor words somebody else asked for that you haven't said yes to
    * (whyTheirs), whoever made the work of them.
    */
-  whyYours(work: { assignee: string; room: string; goal: string; title?: string; id?: string; createdAt?: number }, doing: keyof typeof YOURS_DOING): string | null {
+  whyYours(work: { assignee: string; room: string } & Parameters<TeamService["whyTheirs"]>[0], doing: keyof typeof YOURS_DOING): string | null {
     const words = YOURS_DOING[doing];
     if (this.store.agent(work.assignee)?.enabled === false) return `You paused @${work.assignee}: ${words.agent} is yours.`;
     if (this.store.room(work.room)?.paused) return `Its conversation is paused: ${words.room} is yours.`;
@@ -256,17 +261,23 @@ export class TeamService {
     return ended ? `${YOURS_STOPPED.get(ended.error!)!.replace(/ it$/, "")} that work in the last day (“${ended.title}”, ${ended.id}): ${words.goal} is yours.` : null;
   }
   /**
-   * Why work is yours to start because its words were asked for elsewhere, and you haven't said yes to them: a connected
-   * app's, or another node's beyond your grant, waiting for you or ended so in the last day. Work from before they were
-   * asked for isn't made of them.
+   * Why work is yours to start because its words were asked for elsewhere, and you haven't said yes to them. A connected
+   * app's that waits for you is found in work that holds it (inWords); one you declined, or that was withdrawn, in the last
+   * day, and another node's beyond your grant, by its whole goal alone. Words from before they were asked for aren't theirs:
+   * work made earlier, and what gives it again or fixes it (`after`) where that was in those words already. It is never
+   * asked of your own giving.
    */
-  whyTheirs(work: { goal: string; title?: string; id?: string; createdAt?: number }, doing: keyof typeof YOURS_DOING): string | null {
-    const since = this.store.now() - 86_400_000;
-    const among = (tasks: TeamTask[]) => tasks.find((task) => task.id !== work.id && (work.createdAt === undefined || task.createdAt <= work.createdAt) && inWords(work, task));
+  whyTheirs(work: Words & { id?: string; createdAt?: number; since?: number; after?: string | null }, doing: keyof typeof YOURS_DOING): string | null {
+    const day = this.store.now() - 86_400_000;
+    const before = work.after ? this.store.task(work.after) : null;
+    /** Whether work was made before these words were asked for, itself or what it gives again or fixes. */
+    const earlier = (task: { createdAt?: number; since?: number }, asked: TeamTask) => task.createdAt !== undefined && (task.since ?? task.createdAt) < asked.createdAt;
+    const among = (tasks: TeamTask[], same: (work: Words, asked: TeamTask) => boolean) =>
+      tasks.find((asked) => asked.id !== work.id && same(work, asked) && !earlier(work, asked) && !(before && earlier(before, asked) && same(before, asked)));
     const verb = { give: "giving it", approve: "approving it", resume: "taking it up" }[doing];
-    const asked = among(this.store.appsUnapproved(since));
+    const asked = among(this.store.appsUnapproved(day), (mine, theirs) => (theirs.status === "proposed" ? inWords : inGoal)(mine, theirs));
     if (asked) return `An app you connected asked for that work (“${asked.title}”, ${asked.id}) and you haven't approved it: ${verb} is yours.`;
-    const handed = among(this.store.handedUnrun(since));
+    const handed = among(this.store.handedUnrun(day), inGoal);
     return handed ? `Another node handed that work over (“${handed.title}”, ${handed.id}) beyond your grant, and it hasn't run: ${verb} is yours.` : null;
   }
   /**
@@ -276,7 +287,7 @@ export class TeamService {
    */
   giveOwn(input: TeamTaskInput, by: { words: TaskWords; said?: string; fix?: TeamTaskFix }): TeamTask {
     this.accepting();
-    const yours = this.whyYours(input, "give");
+    const yours = this.whyYours({ ...input, after: "after" in by.words ? by.words.after : null }, "give");
     if (yours) throw new TeamError(409, yours);
     const bound = this.mayGiveOwn(input.budgetUsd);
     const task = this.store.createTask(input, { words: by.words, own: true, ...(by.fix ? { fix: by.fix } : {}) });
@@ -520,11 +531,14 @@ export class TeamService {
   /**
    * Work you give again (Give again, invincible agents again), as it was or in words you changed. A connected app's is its
    * work still: given only where you were shown whose it is, unless you approved it before (yesToApp), and within its budget
-   * when you name none.
+   * when you name none. It counts as your yes to the ask itself.
    */
   giveAgain(input: TeamTaskInput, before: TeamTask, named?: string): TeamTask {
     this.yesToApp(before, named, "again");
-    return this.createTask({ ...input, ...(before.app && input.budgetUsd === undefined && before.budgetUsd !== undefined ? { budgetUsd: before.budgetUsd } : {}) }, { words: { of: "you", after: before.id } });
+    const task = this.createTask({ ...input, ...(before.app && input.budgetUsd === undefined && before.budgetUsd !== undefined ? { budgetUsd: before.budgetUsd } : {}) }, { words: { of: "you", after: before.id } });
+    // Your yes to the work is a yes to what was asked: its words are held from the primary no longer (whyTheirs).
+    this.store.markAppApproved(before.id);
+    return task;
   }
   createTask(input: TeamTaskInput, by: Pick<TaskBy, "words" | "fix" | "said">): TeamTask { this.accepting(); const task = this.store.createTask(input, { words: by.words, ...(by.fix ? { fix: by.fix } : {}), ...(by.said ? { said: true } : {}) }); this.changed(); this.kick(); return task; }
   /**

@@ -865,11 +865,12 @@ export class TeamStore {
         from = { task: source.id, step: point.step, commit: point.commit, command: point.command };
       }
       const app = this.appOf(words, input, propose);
+      const before = "after" in words && words.after !== null ? this.task(words.after) : null;
       const chain = words.of === "agent" ? words.chainId : this.chain(room, app);
       // An agent's task is proposed to you: it is written down where it was asked for, and waits for your approval. So
       // is the work the primary offers an idle agent from your backlog (backlog.ts): a proposal isn't a give.
       const proposed = propose ? { proposedBy: agent ?? givenBy ?? TEAM_PRIMARY } : {};
-      const key = this.insertJob("task", room.id, input.assignee, chain, { title: input.title, goal: input.goal, dependsOn: input.dependsOn ?? [], gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}), verified: false, progress: "", output: "", ...(givenBy ? { givenBy } : {}), ...(input.outcome ? { outcome: input.outcome } : {}), ...(models ? { models: [...models] } : {}), ...(from ? { from } : {}), ...(by.fix ? { fix: by.fix } : {}), ...(app ? { app } : {}), ...proposed }, propose ? "proposed" : "queued");
+      const key = this.insertJob("task", room.id, input.assignee, chain, { title: input.title, goal: input.goal, dependsOn: input.dependsOn ?? [], gates: input.gates ?? [], ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}), verified: false, progress: "", output: "", ...(givenBy ? { givenBy } : {}), ...(input.outcome ? { outcome: input.outcome } : {}), ...(models ? { models: [...models] } : {}), ...(from ? { from } : {}), ...(by.fix ? { fix: by.fix } : {}), ...(app ? { app } : {}), ...(before ? { since: before.since ?? before.createdAt } : {}), ...proposed }, propose ? "proposed" : "queued");
       if (by.own) this.db.query("INSERT INTO team_own(task,usd,at) VALUES(?,?,?)").run(key, input.budgetUsd ?? 0, this.now());
       return this.task(key)!;
     })();
@@ -954,7 +955,7 @@ export class TeamStore {
   private jobRow(id: string): JobRow | null { return this.db.query<JobRow, [string]>("SELECT * FROM team_jobs WHERE id = ?").get(id); }
   job(id: string): TeamJob | null { const row = this.jobRow(id); return row ? jobOf(row) : null; }
   private taskOf(row: JobRow): TeamTask {
-    const data = JSON.parse(row.data) as Pick<TeamTask, "title" | "goal" | "dependsOn" | "gates" | "budgetUsd" | "verified" | "progress" | "output" | "record" | "changes" | "givenBy" | "proposedBy" | "interventions" | "outcome" | "models" | "from" | "fix" | "app" | "shipped" | "steers">;
+    const data = JSON.parse(row.data) as Pick<TeamTask, "title" | "goal" | "dependsOn" | "gates" | "budgetUsd" | "verified" | "progress" | "output" | "record" | "changes" | "givenBy" | "proposedBy" | "interventions" | "outcome" | "models" | "from" | "fix" | "app" | "since" | "shipped" | "steers">;
     return { ...data, id: row.id, room: row.room, assignee: row.agent, chainId: row.chain_id, status: row.status, error: row.error, createdAt: row.created_at, updatedAt: row.updated_at };
   }
   task(id: string): TeamTask | null { const row = this.jobRow(id); return row?.kind === "task" ? this.taskOf(row) : null; }

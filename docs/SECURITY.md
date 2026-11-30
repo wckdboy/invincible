@@ -1920,11 +1920,14 @@ internet, so it is off until you open it, and small.
     was signed on (`connectors.e2e.test.ts`). Apps are turned
     on only from what shows this (`asks`);
   - **the primary gets no task of its run**: it neither approves nor declines one, nor takes up or gives again one you
-    haven't approved, nor ships or merges what came of one on its own word. Nor does it start its words from anywhere else:
-    for as long as they wait, and for a day after they ended without your yes (declined, or withdrawn as the app's access
-    ended), giving, approving and taking up work whose goal or title is the goal or title asked, or holds the whole of one,
-    is yours (`whyTheirs`: an agent's proposal, the primary's own, an outcome's step; another node's words the same way).
-    What the primary reads of a room marks an app's work;
+    haven't approved, nor ships or merges what came of one on its own word. Nor does it start its words from anywhere else
+    (`whyTheirs`: an agent's proposal, the primary's own, an outcome's step, work taken up): while they wait, work whose goal
+    holds the whole goal asked, or whose goal or title is the goal or title asked, is yours to give, approve or take up; for
+    a day after they ended without your yes (declined, or withdrawn as the app's access ended), work whose goal is the whole
+    goal asked; and another node's beyond your grant, by its whole goal too. Words are their letters and numbers alone, with
+    nothing that isn't seen among them. Work made before they were asked for is the primary's still, and so is what gives it
+    again or fixes it in words it had already. Your own giving is never held, and your Give again of an ask is your yes to
+    it. What the primary reads of a room marks an app's work;
   - **the app follows its work** (`TeamTask.app`): what an agent proposes while it works for an app or in a conversation
     its words began (kept with the conversation, through a resume and a restart), what is started from or after its task,
     what gives it again, and a fix of what it had shipped (its checks, a review, a conflict). One door makes a task
@@ -2024,9 +2027,12 @@ internet, so it is off until you open it, and small.
     in its prompt, its agent's repository is what it works on (a clone of its own, its changes back as a patch), and its VM
     has the network its agent's has. Its goal is fenced, and a model can still be steered by what a fence holds; its title
     isn't fenced, and is shown as the app's.
-  - **An app's words said another way can't be told.** The primary starts nothing in an app's own words, whole or with more
-    around them; the same thing asked in other words, by a turn that read them, looks like its own work. What it commits is
-    still within its own money, and fenced by nothing. (A goal or title under 16 letters counts only as the whole of one.)
+  - **An app's words said another way can't be told.** The primary starts nothing in the goal an app asked, whole or with
+    more around it; the same thing in other words, a word of it dropped, or with letters that only look alike (a Cyrillic
+    а for a Latin one), by a turn that read it, looks like its own work. What it commits is still within its own money, and
+    fenced by nothing. (A goal under 16 letters, and any title, counts only as the whole of one.)
+  - **An app's waiting words hold the primary's same ones**, made after they were asked: an app that asks first for what
+    the primary would do next makes it yours until you answer it, at most 5 asks waiting.
   - **What follows from its work isn't in its day.** Its limit counts what it asks for itself, as it asks. What an agent
     passes on is on your approval, what you give again on your word, and a fix of what it had shipped on your agent's own
     money.

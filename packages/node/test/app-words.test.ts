@@ -135,13 +135,13 @@ describe("N3: an app's words nobody said yes to aren't the primary's to start, w
   test("its whole words with more around them, its spelling changed by case and marks, and its title as a goal", () => {
     const w = world();
     const { goal } = w.ask("Tidy the importer's notes");
-    for (const words of [`${goal} Please.`, `Do this: ${goal}`, goal.toUpperCase().replace(/[.,]/g, " -- "), "tidy the importer’s notes", "Tidy the importers notes", "Please tidy the importer's notes, all of them."]) {
+    for (const words of [`${goal} Please.`, `Do this: ${goal}`, goal.toUpperCase().replace(/[.,]/g, " -- "), "tidy the importer’s notes", "Tidy the importers notes"]) {
       expect([words, w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal: words, budgetUsd: 1 }, { words: its }))]).toEqual([words, expect.stringContaining("An app you connected asked for that work")]);
       expect(w.said(() => w.team.approveOwnOrSay(propose(w, words).id, "small"))).toContain("An app you connected asked for that work");
     }
     expect(w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Tidy the importer's notes", goal: "Go on.", budgetUsd: 1 }, { words: its }))).toContain("An app you connected asked for that work");
-    // (Beginning alike isn't holding the whole of it.)
-    expect(w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal: "Tidy the importer's changelog.", budgetUsd: 1 }, { words: its }))).toBe("queued");
+    // (Beginning alike isn't holding the whole of it; and a title is a few words of everyone's, inside others.)
+    for (const goal of ["Tidy the importer's changelog.", "Please tidy the importer's notes, all of them."]) expect(w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal, budgetUsd: 1 }, { words: its }))).toBe("queued");
     // Its words put another way can't be told from the primary's own: SECURITY.md says so.
     expect(w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal: "Clean up what the importer wrote.", budgetUsd: 1 }, { words: its }))).toBe("queued");
   });
@@ -151,6 +151,21 @@ describe("N3: an app's words nobody said yes to aren't the primary's to start, w
     w.ask("Tidy");
     expect(w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal: "Tidy the changelog.", budgetUsd: 1 }, { words: its }))).toBe("queued");
     expect(w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal: "tidy.", budgetUsd: 1 }, { words: its }))).toMatch(YOURS);
+  });
+
+  // The third review's L1: marks that aren't seen, put between the letters, made other words of them.
+  test("with what can't be seen put between its letters, or its spaces taken out", () => {
+    const w = world();
+    const { goal } = w.ask();
+    for (const unseen of ["\u200b", "\ufe0f", "\u200d", "\u00ad", "\u034f", "\u3164", "\u115f", "\u2060", "\u{e0061}"]) {
+      for (const words of [goal.replaceAll("o", `o${unseen}`), goal.replaceAll(" ", unseen)]) {
+        expect([unseen.codePointAt(0)!.toString(16), w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal: words, budgetUsd: 1 }, { words: its }))]).toEqual([unseen.codePointAt(0)!.toString(16), expect.stringContaining("An app you connected asked for that work")]);
+      }
+    }
+    // And in its own: asked for so, they are the same words.
+    const hid = world();
+    hid.ask("Sort", "Sort every ch\u200bapter of the\u00ad handbook by name.");
+    expect(hid.said(() => hid.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal: "Sort every chapter of the handbook by name.", budgetUsd: 1 }, { words: its }))).toContain("An app you connected asked for that work");
   });
 
   test("declined, or withdrawn as its grant ended, they stay yours for a day", () => {
@@ -178,11 +193,116 @@ describe("N3: an app's words nobody said yes to aren't the primary's to start, w
     expect(w.said(() => w.team.resumeOwn(early.id, "again"))).toBe("queued");
   });
 
-  test("another node's words are held the same way", () => {
+  test("another node's are held by its whole goal alone", () => {
     const w = world();
     const goal = "Sort every chapter of the handbook by name.";
-    w.team.proposeTask({ room: "workshop", assignee: "ada", title: "Sort", goal, budgetUsd: 1 }, { words: { of: "node", node: "node:n_alpha", after: null } });
+    w.team.proposeTask({ room: "workshop", assignee: "ada", title: "Sort the handbook by name", goal, budgetUsd: 1 }, { words: { of: "node", node: "node:n_alpha", after: null } });
     expect(w.said(() => w.team.approveOwnOrSay(propose(w, goal).id, "small"))).toContain("Another node handed that work over");
+    for (const other of [`${goal} Then say so.`, "Sort the handbook by name"]) expect(w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal: other, budgetUsd: 1 }, { words: its }))).toBe("queued");
+  });
+
+  // The third review's M1: the rule held honest work that only said something like an ask, and only approving the ask cleared it.
+  describe("and nothing else is held by them", () => {
+    const give = (w: ReturnType<typeof world>, goal: string, title = "Mine") => w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title, goal, budgetUsd: 1 }, { words: its }));
+    const shipped = (w: ReturnType<typeof world>, title: string, words: Parameters<TeamStore["createTask"]>[1]["words"]) => {
+      const work = w.store.createTask({ room: w.store.direct("ada").id, assignee: "ada", title, goal: `${title}, in the importer.`, gates: ["bun test"], budgetUsd: 2 }, { words });
+      w.store.finish(work.id, "done", null, { verified: true, output: "Done.", changes: { artifact: ART, files: 2, base: "0".repeat(40) } });
+      return work;
+    };
+    const ci = (w: ReturnType<typeof world>, head = "1") => giveBack(w.deps as never, PULL as never, { head: head.repeat(40), failing: ["test"], lines: [] });
+
+    test("a declined ask holds its whole goal, and nothing that says it inside more words, or its title", () => {
+      const w = world();
+      const no = w.ask("The failing tests", "Find why the importer is slow, and fix it.");
+      expect(give(w, "Fix the failing tests of the parser.")).toBe("queued");
+      expect(give(w, "The failing tests")).toContain("An app you connected asked for that work");
+      w.team.control({ task: no.id, action: "stop" });
+      expect(give(w, "The failing tests")).toBe("queued");
+      expect(give(w, "Fix the failing tests of the parser.")).toBe("queued");
+      expect(give(w, `${no.goal} Then say so.`)).toBe("queued");
+      expect(give(w, no.goal)).toContain("An app you connected asked for that work");
+    });
+
+    test("a fix of work from before an ask under its title, or in its words, goes back, waiting or declined", () => {
+      for (const decline of [false, true]) {
+        const w = world();
+        shipped(w, "Parse every SI unit there is", { of: "you", after: null });
+        w.clock.now += 1000;
+        const ask = w.ask("Parse every SI unit there is", "Parse every SI unit there is");
+        if (decline) w.team.control({ task: ask.id, action: "stop" });
+        expect([decline, ci(w)?.fixing]).toEqual([decline, true]);
+      }
+    });
+
+    test("an app that asks again under the title of work you approved holds no fix of that work", () => {
+      const w = world();
+      const first = w.ask("Parse every SI unit there is", "Parse every SI unit there is, in the importer.");
+      w.team.control({ task: first.id, action: "approve", app: APP.id });
+      w.store.finish(first.id, "done", null, { verified: true, output: "Done.", changes: { artifact: ART, files: 2, base: "0".repeat(40) } });
+      w.clock.now += 1000;
+      w.ask("Parse every SI unit there is", "Parse every SI unit there is");
+      expect(ci(w)?.fixing).toBeTruthy();
+    });
+
+    test("your Give again of an ask is your yes to its words: the primary goes on with the work; one you declined stays yours for a day, as any work you declined", () => {
+      for (const decline of [false, true]) {
+        const w = world();
+        const before = w.ask();
+        if (decline) w.team.control({ task: before.id, action: "stop" });
+        const again = w.team.giveAgain({ room: before.room, assignee: "ada", title: before.title, goal: before.goal, gates: before.gates }, w.store.task(before.id)!, APP.id);
+        expect(w.store.task(before.id)!.app).toEqual({ ...APP, approved: w.clock.now });
+        w.store.finish(again.id, "failed", "Its gates failed.");
+        // (Main's rule for any goal you declined, never "you haven't approved it": its day over, it lapses.)
+        if (decline) {
+          expect(w.said(() => w.team.resumeOwn(again.id, "try it"))).toStartWith("You declined that work in the last day");
+          w.clock.now += 86_400_001;
+        }
+        expect([decline, w.said(() => w.team.resumeOwn(again.id, "try it"))]).toEqual([decline, "queued"]);
+        w.store.finish(again.id, "failed", "Its gates failed.");
+        expect([decline, w.said(() => w.team.againOwn(again.id, { why: "try it" }))]).toEqual([decline, "queued"]);
+      }
+    });
+
+    test("one that waits still, given again by you, names its app at its own approval all the same", () => {
+      const w = world();
+      const waits = w.ask();
+      w.team.giveAgain({ room: waits.room, assignee: "ada", title: waits.title, goal: waits.goal }, waits, APP.id);
+      expect(w.store.task(waits.id)).toMatchObject({ status: "proposed", app: { approved: w.clock.now } });
+      expect(w.said(() => w.team.control({ task: waits.id, action: "approve" }))).toContain("asked for this");
+    });
+
+    test("the primary's own from before the ask is given again and again, as it is taken up; in the ask's words put to it since, it isn't", () => {
+      const w = world();
+      const early = w.team.createTask({ room: "workshop", assignee: "lin", title: "Mine", goal: "Sort every chapter of the handbook by name.", budgetUsd: 1 }, { words: its });
+      w.store.finish(early.id, "failed", "Its gates failed.");
+      const other = w.team.createTask({ room: "workshop", assignee: "lin", title: "Other", goal: "Something else.", budgetUsd: 1 }, { words: its });
+      w.store.finish(other.id, "failed", "Its gates failed.");
+      w.clock.now += 1000;
+      const { goal } = w.ask("Sort", "Sort every chapter of the handbook by name.");
+      w.clock.now += 1000;
+      const again = w.team.againOwn(early.id, { why: "try it" });
+      w.store.finish(again.id, "failed", "Its gates failed.");
+      expect(w.said(() => w.team.againOwn(again.id, { why: "once more" }))).toBe("queued");
+      // Older work is no way to the ask's words: given again in them, it is the ask's.
+      expect(w.said(() => w.team.againOwn(other.id, { why: "try it", goal }))).toContain("An app you connected asked for that work");
+      expect(w.said(() => w.team.againOwn(other.id, { why: "try it", goal: "Something else, done better." }))).toBe("queued");
+    });
+
+    test("your own giving is never held: anew, by what is best suited, or given again, whatever waits or was declined", () => {
+      const w = world();
+      const waits = w.ask();
+      const no = w.ask("Sort", "Sort every chapter of the handbook by name.");
+      w.team.control({ task: no.id, action: "stop" });
+      for (const { title, goal } of [waits, no]) {
+        for (const by of [{ words: { of: "you", after: null } }, { words: { of: "you", after: null }, said: true }] as const) expect(w.said(() => w.team.createTask({ room: "workshop", assignee: "lin", title, goal, budgetUsd: 1 }, by))).toBe("queued");
+        const mine = w.team.createTask({ room: "workshop", assignee: "lin", title, goal, budgetUsd: 1 }, { words: { of: "you", after: null } });
+        w.store.finish(mine.id, "failed", "Its gates failed.");
+        expect(w.said(() => w.team.giveAgain({ room: "workshop", assignee: "lin", title, goal }, w.store.task(mine.id)!))).toBe("queued");
+        w.team.control({ task: mine.id, action: "resume" });
+        expect(w.store.task(mine.id)).toMatchObject({ status: "queued" });
+        expect(w.store.task(mine.id)!.app).toBeUndefined();
+      }
+    });
   });
 
   test("an agent's, made as it works: it waits, and its trail says whose words they are", async () => {

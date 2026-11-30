@@ -643,6 +643,8 @@ export interface TeamTask {
   proposedBy?: string;
   /** The connected app whose words it began with, its own ask or any that followed from one (TeamTaskApp); absent: none's. */
   app?: TeamTaskApp;
+  /** When the work it gives again or fixes was first made; absent: it is neither. */
+  since?: number;
   /** Each time you stepped in on it, by how (absent: never). */
   interventions?: Partial<Record<InterventionKind, number>>;
   /** The outcome it is a step of (PLAN #43); absent: none. */
