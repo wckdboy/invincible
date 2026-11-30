@@ -247,7 +247,7 @@ import Testing
         chat.retry(with: client)
         #expect(await until { chat.thread.turns.last?.status == .done })
         #expect(chat.thread.turns.map(\.content) == ["Tidy the logs.", "Tidied."] && !chat.canRetry)
-        let chats = node.taken.filter { $0.path == "/api/chat" }
+        let chats = node.taken.filter { $0.route == "/api/chat" }
         #expect(chats.count == 2 && key(chats[0]) != nil && chats[0].body == chats[1].body, "\(chats.map { String(decoding: $0.body, as: UTF8.self) })")
     }
 
@@ -266,7 +266,7 @@ import Testing
         chat.retry(with: client)
         #expect(await until { chat.thread.turns.last?.status == .done })
         #expect(chat.thread.turns.map(\.content) == ["Tidy the logs.", "Tidied."])
-        let chats = node.taken.filter { $0.path == "/api/chat" }
+        let chats = node.taken.filter { $0.route == "/api/chat" }
         #expect(chats.count == 2 && key(chats[0]) != nil && chats[0].body == chats[1].body)
     }
 
@@ -292,8 +292,8 @@ import Testing
         await chat.noticed(chats: "1", turns: [], with: client)
         #expect(chat.canRetry)
         chat.retry(with: client)
-        #expect(await until { node.taken.filter { $0.path == "/api/chat" }.count == 2 })
-        let chats = node.taken.filter { $0.path == "/api/chat" }
+        #expect(await until { node.taken.filter { $0.route == "/api/chat" }.count == 2 })
+        let chats = node.taken.filter { $0.route == "/api/chat" }
         #expect(key(chats[0]) != nil && chats[0].body == chats[1].body)
         // Kept after all, it is there once, with nothing to retry.
         let took = try await TestNode(detail(before), silent, detail(before + [("user", "Continue."), ("assistant", "Done again.")]))
@@ -336,9 +336,9 @@ import Testing
         #expect(await until { !chat.answering && node.taken.count == 3 })
         chat.send(with: client)
         #expect(await until { chat.notice?.title.hasPrefix("Already done at ") == true }, "\(chat.notice?.title ?? "nothing")")
-        let steers = node.taken.filter { $0.path == "/api/turns/steer" }
+        let steers = node.taken.filter { $0.route == "/api/turns/steer" }
         #expect(steers.count == 2 && key(steers[0]) != nil && steers[0].body == steers[1].body)
-        #expect(chat.draft.isEmpty && node.taken.filter { $0.path == "/api/chat" }.count == 1)
+        #expect(chat.draft.isEmpty && node.taken.filter { $0.route == "/api/chat" }.count == 1)
     }
 
     /// One queued whose answer was lost is queued again, though Steer is pressed now: it isn't said twice, each way once.
@@ -355,7 +355,7 @@ import Testing
         #expect(await until { chat.notice?.title == "It may have gone through" })
         chat.deliver(.steer, enter: .steer, with: client)
         #expect(await until { chat.notice?.title.hasPrefix("Already done at ") == true }, "\(chat.notice?.title ?? "nothing")")
-        #expect(node.taken.map(\.path) == ["/api/chat", "/api/conversations/queue", "/api/conversations/queue"] && node.taken[1].body == node.taken[2].body)
+        #expect(node.taken.map(\.route) == ["/api/chat", "/api/conversations/queue", "/api/conversations/queue"] && node.taken[1].body == node.taken[2].body)
     }
 
     /// Edited since, the same words are another message.
@@ -374,7 +374,7 @@ import Testing
         chat.typed = "Shorter, please."
         chat.deliver(.steer, enter: .steer, with: client)
         #expect(await until { node.taken.count == 3 })
-        let steers = node.taken.filter { $0.path == "/api/turns/steer" }
+        let steers = node.taken.filter { $0.route == "/api/turns/steer" }
         #expect(key(steers[0]) != key(steers[1]))
     }
 
@@ -394,7 +394,7 @@ import Testing
         #expect(model.problem == nil && model.unsent != nil)
         await model.send(with: client)
         #expect(model.draft.isEmpty && model.unsent == nil && model.repeated?.hasPrefix("Already done at ") == true, "\(model.repeated ?? "nothing")")
-        let messages = node.taken.filter { $0.path == "/api/team/messages" }
+        let messages = node.taken.filter { $0.route == "/api/team/messages" }
         #expect(messages.count == 2 && key(messages[0]) != nil && messages[0].body == messages[1].body)
     }
 }

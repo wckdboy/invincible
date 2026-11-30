@@ -179,6 +179,9 @@ struct NodeClientTests {
         #expect(NodeError.late(in: Data(#"{"error":"the sandbox couldn't start","status":424}"#.utf8))?.status == 424)
         #expect(NodeError.late(in: Data(#"{"error":"x","status":424,"more":1}"#.utf8)) == nil)
         #expect(NodeError.late(in: Data(#"{"ok":true}"#.utf8)) == nil)
+        // (All a quick one says, to one that says it reads it: what each field was refused for, or that nobody knows.)
+        #expect(NodeError.late(in: Data(#" {"error":"invalid input","issues":[{"path":["goal"],"message":"too short"}],"status":400}"#.utf8))?.status == 400)
+        #expect(NodeError.late(in: Data(#" {"error":"rack stopped answering","unknown":true,"status":502}"#.utf8))?.unknownByNode == true)
     }
 
     @Test func serverSentEventsAreReadAsThePWAReadsThem() {

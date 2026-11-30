@@ -185,13 +185,20 @@ struct NodeClient: Sendable {
     let pin: NodePin
     private let clock: @Sendable () -> Date
     private let nonce: @Sendable () -> String
+    /// How long the next of an answer at a path is waited for, whatever the whole takes (wait(for:)).
+    private let wait: @Sendable (String) -> TimeInterval
+    /// The same for a change sent with a key, so to a node that begins every answer within a second: three of its spaces
+    /// missed, as the web waits.
+    private let keyedWait: TimeInterval
 
-    init(origin: URL, signer: any RequestSigner, pin: NodePin = NodePin(), clock: @escaping @Sendable () -> Date = { .now }, nonce: @escaping @Sendable () -> String = { RequestAuth.newNonce() }) {
+    init(origin: URL, signer: any RequestSigner, pin: NodePin = NodePin(), clock: @escaping @Sendable () -> Date = { .now }, nonce: @escaping @Sendable () -> String = { RequestAuth.newNonce() }, wait: @escaping @Sendable (String) -> TimeInterval = { NodeClient.wait(for: $0) }, keyedWait: TimeInterval = 30) {
         self.origin = origin
         self.signer = signer
         self.pin = pin
         self.clock = clock
         self.nonce = nonce
+        self.wait = wait
+        self.keyedWait = keyedWait
     }
 
     /// A session as every request of this device's goes over: nothing cached, no cookie kept, never a redirect followed.
@@ -215,10 +222,11 @@ struct NodeClient: Sendable {
         static let lookSeconds: TimeInterval = 60
     }
 
-    /// How long a request waits for the node's answer: a minute, or, where the node holds the request open while it works,
-    /// as long as it lets that work run and a minute more. A project's first clone is one: the node clones inside the
-    /// request and stops the clone if the request goes, so a clone longer than a minute was cut short (until 27 November
-    /// 2026).
+    /// How long a request waits for the next of the node's answer: a minute (the node begins one within a second and says a
+    /// space every ten until it is whole, #184; a node from before only a POST's), or, where a node from before holds the
+    /// request open while it works, as long as it lets that work run and a minute more. A project's first clone is one: the
+    /// node clones inside the request and stops the clone if the request goes, so a clone longer than a minute was cut short
+    /// (until 27 November 2026).
     static func wait(for path: String) -> TimeInterval {
         path == ProjectGit.clonePath ? ProjectGit.cloneSeconds + ProjectGit.lookSeconds + 60 : 60
     }
@@ -232,7 +240,7 @@ struct NodeClient: Sendable {
         guard path.hasPrefix("/"), let url = URL(string: path, relativeTo: origin)?.absoluteURL else {
             throw NodeError(status: 0, message: "\(path) isn't a path on the node")
         }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout ?? Self.wait(for: path))
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout ?? wait(String(path.prefix { $0 != "?" })))
         request.httpMethod = method
         let headers = try RequestAuth.headers(signer: signer, method: method, path: path, body: body ?? Data(), ts: RequestAuth.timestamp(clock()), nonce: nonce(), node: named ? pin.node : nil)
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
@@ -245,8 +253,7 @@ struct NodeClient: Sendable {
     }
 
     func get<T: Decodable>(_ path: String, as type: T.Type = T.self) async throws -> T {
-        try await pin.ready()
-        return try decode(T.self, from: await send(request("GET", path, body: nil)))
+        try await read(path, as: type).value
     }
 
     /// Whoami, asked with `challenge`, which the node answers with its proof of which node it is (NodeProof). Signed for
@@ -294,15 +301,23 @@ struct NodeClient: Sendable {
     /// A GET answered as `T`, and the bytes it came in (to keep a part of them: KeptTable).
     func read<T: Decodable>(_ path: String, as type: T.Type = T.self) async throws -> (value: T, bytes: Data) {
         try await pin.ready()
-        let data = try await send(request("GET", path, body: nil))
+        let data = try await answer("GET", path, body: nil)
         return (try decode(T.self, from: data), data)
+    }
+
+    /// The node's JSON answer, asked so that it begins within a second and says a late failure whole (RequestAuth.readsLate): one
+    /// that came late is thrown, as a quick one is.
+    private func answer(_ method: String, _ path: String, body: Data?, timeout: TimeInterval? = nil) async throws -> Data {
+        let data = try await send(request(method, RequestAuth.readsLate(path), body: body, timeout: timeout))
+        // (A GET's failure comes late only to an answer that began early, with a space: any other isn't read twice to find out.
+        // A POST's answer may have begun early at a node from before, its first space yet to come.)
+        if method == "POST" || data.first == UInt8(ascii: " "), let late = NodeError.late(in: data) { throw late }
+        return data
     }
 
     func post<T: Decodable>(_ path: String, _ body: some Encodable, as type: T.Type = T.self) async throws -> T {
         try await pin.ready()
-        let data = try await send(request("POST", path, body: JSONEncoder().encode(body)))
-        if let late = NodeError.late(in: data) { throw late }
-        return try decode(T.self, from: data)
+        return try decode(T.self, from: await answer("POST", path, body: JSONEncoder().encode(body)))
     }
 
     /// A change that isn't safe to repeat, sent with a key so that it happens once however often it is sent (`one`, its
@@ -321,8 +336,7 @@ struct NodeClient: Sendable {
         var lost = true
         defer { one.end(sent, lost: lost) }
         do {
-            let data = try await send(request("POST", path, body: Self.encoded(keyed ? sent.keyed : sent.body)))
-            if let late = NodeError.late(in: data) { throw late }
+            let data = try await answer("POST", path, body: Self.encoded(keyed ? sent.keyed : sent.body), timeout: keyed ? min(keyedWait, wait(path)) : nil)
             let value = try decode(T.self, from: data)
             lost = false
             return (value, ChangeKey.alreadyDone(data))
@@ -638,6 +652,8 @@ struct NodeClient: Sendable {
         } catch {
             let mended = wellFormed(data)
             if mended != data, let value = try? JSONDecoder().decode(T.self, from: mended) { return value }
+            // (Begun and cut off in its spaces: the network takes a connection's end for the answer's.)
+            if !data.isEmpty, data.allSatisfy({ $0 == UInt8(ascii: " ") }) { throw NodeError(status: 0, message: "The node's answer stopped before its end.", unreachable: true, unknown: true) }
             // (Not JSON at all is no word of the node's: something on the way answered, or cut it short.)
             throw NodeError(status: 200, message: "The node's answer wasn't what this app reads (\(error.localizedDescription)).", unknown: (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) == nil)
         }
@@ -841,11 +857,13 @@ struct NodeError: LocalizedError, Sendable, Equatable {
         return NodeError(status: status, message: said?.error ?? "The node answered \(status).", serverTime: serverTime, unknown: unknown, unknownByNode: unknown)
     }
 
-    /// A long-running answer has already sent 200 when its work fails, so the failure arrives as exactly `{ error, status }`.
+    /// An answer that has begun can't change its status: a failure after that arrives as `{ error, status }` at 200, with a
+    /// refused input's `issues`, or that nobody knows what came of it (`unknown`), and nothing else.
     static func late(in body: Data) -> NodeError? {
-        guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any], object.count == 2,
-              let error = object["error"] as? String, let status = object["status"] as? Int else { return nil }
-        return NodeError(status: status, message: error)
+        guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let error = object["error"] as? String, let status = object["status"] as? Int, Set(object.keys).isSubset(of: ["error", "status", "issues", "unknown"]) else { return nil }
+        let unknown = object["unknown"] as? Bool == true
+        return NodeError(status: status, message: error, unknown: unknown, unknownByNode: unknown)
     }
 
     private struct Said: Decodable { let error: String?; let unknown: Bool? }

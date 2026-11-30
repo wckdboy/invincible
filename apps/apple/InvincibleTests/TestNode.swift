@@ -9,6 +9,8 @@ final class TestNode: @unchecked Sendable {
         let path: String
         let head: String
         let body: Data
+        /// Its path alone.
+        var route: String { path.components(separatedBy: "?")[0] }
         var json: [String: Any] { (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:] }
     }
 

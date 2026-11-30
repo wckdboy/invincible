@@ -39,6 +39,8 @@ import { spawned } from "../../../bench/spawned.ts";
  *                                  app's streams ended, as the node taking the name ends them: { name }
  *   POST /__dev/lose?path=<p>      the next answer of the node's at that path lost on its way back: the node did what it was
  *                                  asked, and the app never hears: { path }
+ *   POST /__dev/slow?route=<r>&ms=<n>  the next answer of the node's at that route (core's name for it, one that takes no
+ *                                  input) is that long in its work, begun as the node begins any: { route, ms }
  *   POST /__dev/poke               something that needs you, at once (a device asking to join): { label, at }
  *   POST /__dev/say?agent=<id>     your words in that agent's own room, written on the node as from another device of
  *                                  yours (the agent answers after): { room, at }
@@ -488,8 +490,16 @@ const github = `http://127.0.0.1:${standInGithub.port}`;
 
 // ---------- start ----------
 const proxyPort = freePort();
+/** The routes whose next answer is long in its work (POST /__dev/slow), each for how many ms. */
+const slow = new Map<string, number>();
 const started = await startDaemon(home, {
   ...liveDesktop,
+  routeWork: (name) => {
+    const ms = slow.get(name);
+    if (ms === undefined) return undefined;
+    slow.delete(name);
+    return Bun.sleep(ms).then(() => admin(name));
+  },
   ssoEndpoints: { githubAuthorize: `${github}/login/oauth/authorize`, githubToken: `${github}/login/oauth/access_token`, githubApi: github },
   capabilities: caps,
   proxyPort,
@@ -845,6 +855,13 @@ const front = Bun.serve({
         const path = url.searchParams.get("path") ?? "";
         losing.add(path);
         return Response.json({ path });
+      }
+      if (control === "slow" && req.method === "POST") {
+        const route = url.searchParams.get("route") ?? "";
+        const ms = Number(url.searchParams.get("ms") ?? 0) || 0;
+        if (!(route in routes)) return new Response("no such route", { status: 404 });
+        slow.set(route, ms);
+        return Response.json({ route, ms });
       }
       if (control === "blackhole" && req.method === "POST") {
         blackhole = url.searchParams.get("on") === "1";

@@ -50,6 +50,11 @@ enum RequestAuth {
         return Data("\(node == nil ? domain : domainNamed)\n\(parts.joined(separator: "\n"))".utf8)
     }
 
+    /// How a request says that its asker reads a failure that comes after its answer has begun, and all a quick one would say
+    /// (core's readsLate, the vectors' changeKeys): the node then begins a GET's answer within a second too, whatever its work
+    /// takes. In the path, so it is signed; a node from before reads past it.
+    static func readsLate(_ path: String) -> String { "\(path)\(path.contains("?") ? "&" : "?")late=1" }
+
     static func bodyHash(_ body: Data) -> String { Data(SHA256.hash(data: body)).base64URLEncodedString() }
 
     /// The Security framework signs in DER (X9.62); the node reads r || s.
