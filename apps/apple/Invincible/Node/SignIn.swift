@@ -145,11 +145,13 @@ struct SignIn: Sendable {
         // this device asked, forwarding to your node, can't rewrite it (docs/SECURITY.md, "a relay"). Nothing is sent on
         // unless it is that address, and never for an answer that names none.
         let asked = Connect.place(transport.origin)
-        guard let origin, let said = URL(string: origin) else {
+        guard let origin, URL(string: origin) != nil else {
             throw Stop.refused("Your node's answer didn't say which address it came from, so this app can't tell it came from \(asked). Nothing was connected. Update your node, or use an invite.")
         }
         guard Self.samePlace(origin, transport.origin) else {
-            throw Stop.refused("This sign-in came back from \(Connect.place(said)), but this app asked \(asked). Something at \(asked) may be passing your node's answers on, so nothing was connected. Use your node's own address.")
+            // (Never the address the answer named: whoever answers at the address asked picks that one, and could name a
+            // lookalike to send you to.)
+            throw Stop.refused("This sign-in's answer named another address than the one this app asked, \(asked). Something there may be passing your node's answers on, so nothing was connected. Use the address you know is your node's own.")
         }
         if let error { throw Stop.callback(error) }
         guard let ticket else { throw Stop.callback(.invalidState) }

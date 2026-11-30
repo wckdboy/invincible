@@ -385,8 +385,11 @@ describe("inv connect (client CLI)", () => {
       expect(code).toBe(30);
       // The provider sent your browser to the node's own address, the node's return named it, and inv's page said no.
       expect(saw[0]).toEqual({ redirect: proxyOrigin, named: [proxyOrigin], answered: 403 });
-      expect(getStderr()).toContain(new URL(proxyOrigin).host);
-      expect(getStderr()).toContain(new URL(relayOrigin).host);
+      // Its words name the address inv asked, never the one the answer named: whoever answers there picks that one, and
+      // could name a lookalike to send you to (the re-check of 30 November 2026, L-a).
+      const refusal = getStderr().split("\n").find((line) => line.includes("Nothing was connected")) ?? "";
+      expect(refusal).toContain(new URL(relayOrigin).host);
+      expect(refusal).not.toContain(new URL(proxyOrigin).host);
       // Nothing was finished through the relay, and nothing is kept.
       expect(seen).not.toContain("POST /connect/sso/finish");
       expect(new CliHome(cliDir).pairing()).toBeNull();

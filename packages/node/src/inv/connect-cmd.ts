@@ -291,8 +291,9 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
             return new Response(LOOPBACK_ERR_HTML, { status: 403, headers: LOOPBACK_HEADERS });
           }
           if (named.length > 1 || !sameOrigin(named[0]!, origin)) {
-            const said = named.length === 1 && URL.canParse(named[0]!) ? new URL(named[0]!).host : "another address";
-            finishCb({ ok: false, error: "other_origin", words: `the sign-in came back from ${said}, but inv asked ${asked}: something at ${asked} may be passing a node's answers on. Nothing was connected: connect to your node's own address` });
+            // (Never the address the answer named: whoever answers at the address asked picks that one, and could name a
+            // lookalike to send you to.)
+            finishCb({ ok: false, error: "other_origin", words: `the sign-in's answer named another address than the one inv asked, ${asked}: something there may be passing a node's answers on. Nothing was connected: connect to the address you know is your node's own` });
             return new Response(LOOPBACK_ERR_HTML, { status: 403, headers: LOOPBACK_HEADERS });
           }
           if (err) {

@@ -157,14 +157,16 @@ struct SignInTests {
         node.answers["/connect/sso/finish"] = (200, enrolled(signIn.signer.device, proof.node, proof.proof))
         let sent = node.sent.count
 
-        // From another address than the one asked: refused in plain words, naming both, and nothing is sent on.
+        // From another address than the one asked: refused in plain words, naming the address asked and never the one the
+        // answer named (whoever answers there picks it, and could name a lookalike: the re-check of 30 November 2026, L-a),
+        // and nothing is sent on.
         node.origin = URL(string: "https://keep-example.test")!
         do {
             _ = try await signIn.finish(start, callback: callback(ticket: ticket))
             Issue.record("a sign-in that came back from another address was finished")
         } catch let stop as SignIn.Stop {
             let words = stop.errorDescription ?? ""
-            #expect(words.contains("keep.example.test") && words.contains("keep-example.test"), "\(words)")
+            #expect(words.contains("keep-example.test") && !words.contains("keep.example.test"), "\(words)")
         }
         // One that doesn't say where it came from is refused too: no node of this app's era sends one so (no downgrade).
         node.origin = URL(string: "https://keep.example.test")!
