@@ -29,20 +29,31 @@ outside, its host in full, with a face of its own (a globe, never an agent's gla
 conversation with it (`outside_give`, its own tool, never another agent's or a loop's; the `giveOutside` route,
 `mind:write`).
 - **It is outward, so it asks you**, in Needs you, with exactly the words that would go, unless you allowed that agent
-  to be sent tasks without asking (its switch, or `--without-asking`; `fleet:admin`). Unanswered for a day, it is never sent.
+  to be sent tasks without asking (its switch, or `--without-asking`; `fleet:admin`, and never part of adding it).
+  Unanswered for a day, it is never sent. **Allowed means without asking, whoever drives**: your agent's turns that
+  start on their own (it writes first, a look it set) carry `outside_give` too, so an allowed agent is sent what those
+  turns write to it as well, within the same bounds below, each with its receipt and its ledger line.
 - Exactly the task's words are sent, as one text part, and nothing else of yours. Words that look like a key are refused.
 - It is sent over the binding its card offers: SendStreamingMessage where it streams (then SubscribeToTask to follow
   it), else SendMessage (`returnImmediately`) and GetTask, two seconds apart and slowing to a minute; a week at most.
 - **Its question** (`input-required`) waits for your answer in Needs you, quoted as its words; your answer goes to it as
   the task's next message (`answerOutside`, `fleet:admin`). **Its sign-in** (`auth-required`) is yours to do at the
   address it gave, which the app shows in full and never opens for you; I've signed in looks at it again.
-- **What comes back** is the task's result: each artifact's words (text, and data as JSON), its files named (never
-  fetched), cut at 20,000 characters. A chat's card of what it gave shows the task among your agents' (done is its own
+- **What comes back** is the task's result: each artifact's words (text, and data as JSON, without indentation), its
+  files named (never fetched), cut at 20,000 characters, rendered once as it comes or changes. An answer that nests
+  deeper than 32 levels is refused before it is read, and its task is let go of. A chat's card of what it gave shows the task among your agents' (done is its own
   word, or its proof as it says, from an Invincible node).
-- **Its receipt**: SHA-256 digests of what went and what came back, its card's digest when it was sent, and its cost and
+- **Its receipt**: SHA-256 digests of what went (taken as it goes, before the call) and what came back (as it ended),
+  each taken once and kept, its card's digest when it was sent, and its cost and
   its proof where it says them (an Invincible node does, in its task's metadata, under
   `https://invincible.sh/a2a/receipt/v1`). Every send, answer, cancel and end is a line in the ledger.
-- Bounded: four tasks in hand with one agent, fifty sent it a day, two hundred to all of them.
+- Bounded: four tasks in hand with one agent, fifty sent it a day, two hundred to all of them. A send counts from the
+  moment it goes, whether or not its answer came back.
+- **Its card read again** (`invincible a2a refresh`): the change is a ledger line; one beyond its words of itself (its
+  name, its service, its skills, how it is called, what it can do, its signature) turns off sending it tasks without
+  asking, and waits in Needs you (Allow again, or Keep asking). A card no longer signed by the key pinned is refused.
+- **Forgetting a task** that ended (`invincible a2a forget <task>`, or Forget it on its page; `fleet:admin`) takes it off
+  the node's list; its ledger lines stay.
 
 **Its key**: `invincible a2a key <agent>`, typed into a hidden prompt: sealed in the vault as `a2a.<agent>`, pinned to
 its origin and entered for it alone, as a connector's key is. It is put into a call at the moment it goes (in
@@ -60,7 +71,7 @@ their tasks, what was sent and what came back.
 | `POST /api/a2a/agents/remove` | you | `brain:write` |
 | `GET /api/a2a/tasks`, `POST /api/a2a/task` | you, your agent | `mind:read` |
 | `POST /api/a2a/give` | you, your agent in your conversation | `mind:write` |
-| `POST /api/a2a/decide`, `/answer`, `/signed-in`, `/cancel` | you | `fleet:admin` |
+| `POST /api/a2a/decide`, `/answer`, `/signed-in`, `/cancel`, `/forget` | you | `fleet:admin` |
 
 ## Not yet
 

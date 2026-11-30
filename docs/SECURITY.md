@@ -510,7 +510,25 @@ fails when the rule is taken out (each was taken out in turn, and its test went 
   sent). It is never a model's to see, and no agent's scripts can be given it (the key gateway refuses a secret
   entered for a purpose).
 - **Cost runaway.** It may bill a key of yours per task: four tasks in hand with one agent, fifty sent it in 24 hours,
-  two hundred to all of them (tested), a week of following one at most, and looks that slow to a minute apart.
+  two hundred to all of them (tested), a week of following one at most, and looks that slow to a minute apart. What is
+  sent, and when, is kept before the call goes, so a call that failed after the agent read it still counts (tested; the
+  review of slice 1, R5). Your agent's turns that start on their own carry `outside_give` too: an agent you allowed is
+  sent what they write to it without asking (your word: allowed means without asking, whoever drives), within these
+  bounds and with each receipt.
+- **What it sends can't exhaust the node** (the review of slice 1). An answer is read only to 1 MB; one that nests
+  deeper than 32 levels is refused before it is read, and its task let go of (R1: a part 20,000 deep was 40 KB on the
+  wire and 800 M characters once indented); a data part is kept without indentation and cut as it is read; each
+  artifact is rendered once, as it comes or changes (R1). A stream call's answer that isn't events is read to 64 KB
+  (R3). A receipt's digests are taken once and kept, so a list never fails on one that can't be taken, which says so
+  (R2); a task that ended can be forgotten. Each with a test that fails without it.
+- **Allowing is its own word.** Adding one (`brain:write`) never allows it; allowing it needs `fleet:admin` (R4). Read
+  again, a card that changed what it does (its name, service, skills, how it is called, what it can do, its signature)
+  is no longer allowed and waits in Needs you; every change is a ledger line (R7). Its name never reaches your agent in
+  a line of a tool's own, only inside the data (R6).
+- **Its key across your nodes.** The vault replicates (a `secret.set` is a ledger event), and only a full node's is
+  applied, on every replica and on replay: a limited node's re-seal of `a2a.<agent>` pinned elsewhere is refused
+  (tested). Which origin an agent is at lives in this node's own `a2a.db`, never replicated, so a key re-pinned to
+  another origin is not sent at all. A full node holds the vault by design (out of scope above).
 - **Residual risk.** An agent you allowed is sent whatever your agent writes to it, within those bounds: allow only
   one you would let read it. Its card's signature proves only that its own origin published that card and key: whoever
   holds that origin can sign anything. A host's name is resolved to judge a call and again by the call itself, so a
