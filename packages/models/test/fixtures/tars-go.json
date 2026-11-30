@@ -1,0 +1,260 @@
+{
+ "files, a folder, links": {
+  "bytes": 700,
+  "files": 5
+ },
+ "a long name, gnu's": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a long name and a long link": {
+  "bytes": 0,
+  "files": 1
+ },
+ "a long name, pax's": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a size in a pax record": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a global record": {
+  "bytes": 700,
+  "files": 1
+ },
+ "no end": {
+  "bytes": 700,
+  "files": 1
+ },
+ "an old file named as a folder, with a size": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "an old file named as a folder by a long name": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "an old file named as a folder by a pax record": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "an old file named as a folder by its prefix": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "an old file": {
+  "bytes": 700,
+  "files": 1
+ },
+ "an old file, v7's": {
+  "bytes": 700,
+  "files": 1
+ },
+ "v7's": {
+  "bytes": 700,
+  "files": 1
+ },
+ "star's": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a global size": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "a global size of none": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a size, and then a global record": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "a size, and then another record without one": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "a size in another record's value": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "a size in another record's value, its lines the right length": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "an empty size": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a size with a plus": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a size with zeros before it": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a size below none": {
+  "bytes": 0,
+  "files": 0,
+  "error": "archive/tar: invalid tar header"
+ },
+ "a size that is no number": {
+  "bytes": 0,
+  "files": 0,
+  "error": "archive/tar: invalid tar header"
+ },
+ "a size twice": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a size of a folder's": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "a folder with a size": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "a link with a size": {
+  "bytes": 20000000000,
+  "files": 2
+ },
+ "a folder with a size, and a file": {
+  "bytes": 20,
+  "files": 3
+ },
+ "a link with a size, and a file": {
+  "bytes": 20,
+  "files": 3
+ },
+ "sparse, old gnu's": {
+  "bytes": 0,
+  "files": 1
+ },
+ "sparse, pax's 1.0": {
+  "bytes": 20000000000,
+  "files": 1
+ },
+ "sparse, pax's 0.1": {
+  "bytes": 20000000000,
+  "files": 1
+ },
+ "sparse, pax's 0.0": {
+  "bytes": 20000000000,
+  "files": 1
+ },
+ "sparse, in a global record": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a contiguous file": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a kind no one knows": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a volume's name": {
+  "bytes": 700,
+  "files": 2
+ },
+ "a size in base 256": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a size below none in base 256": {
+  "bytes": 0,
+  "files": 0,
+  "error": "archive/tar: invalid tar header"
+ },
+ "a size with spaces about it": {
+  "bytes": 448,
+  "files": 1
+ },
+ "a size with a space in it": {
+  "bytes": 0,
+  "files": 0,
+  "error": "archive/tar: invalid tar header"
+ },
+ "a size that isn't octal": {
+  "bytes": 0,
+  "files": 0,
+  "error": "archive/tar: invalid tar header"
+ },
+ "a size that ends at a nul": {
+  "bytes": 56,
+  "files": 1
+ },
+ "one block of zeros, and more": {
+  "bytes": 700,
+  "files": 1,
+  "error": "archive/tar: invalid tar header"
+ },
+ "past its end": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a checksum of signed bytes": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a checksum that isn't its": {
+  "bytes": 0,
+  "files": 0,
+  "error": "archive/tar: invalid tar header"
+ },
+ "a record of no length": {
+  "bytes": 0,
+  "files": 0,
+  "error": "archive/tar: invalid tar header"
+ },
+ "a record past its end": {
+  "bytes": 0,
+  "files": 0,
+  "error": "archive/tar: invalid tar header"
+ },
+ "a record with no line's end": {
+  "bytes": 0,
+  "files": 0,
+  "error": "archive/tar: invalid tar header"
+ },
+ "a record with no equals": {
+  "bytes": 0,
+  "files": 0,
+  "error": "archive/tar: invalid tar header"
+ },
+ "a record of zeros after": {
+  "bytes": 0,
+  "files": 0,
+  "error": "archive/tar: invalid tar header"
+ },
+ "two long names": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a long name and a pax record": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a long name, and then a global record": {
+  "bytes": 700,
+  "files": 1
+ },
+ "a record with nothing after it": {
+  "bytes": 0,
+  "files": 0
+ },
+ "a file cut short": {
+  "bytes": 5000,
+  "files": 1,
+  "error": "unexpected EOF"
+ },
+ "a header cut short": {
+  "bytes": 700,
+  "files": 1,
+  "error": "unexpected EOF"
+ }
+}

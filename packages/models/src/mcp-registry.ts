@@ -3,7 +3,7 @@ import { pipeline } from "node:stream/promises";
 import { createGunzip, createZstdDecompress } from "node:zlib";
 import { z } from "zod";
 import { TarWalk } from "./tar-walk.ts";
-import { MCP_LIBRARY, OUTSIDE_JSON_DEPTH, nestsWithin, ociAuth, PACKAGE_RULES, plainLine, type PackageRegistry, type RegistryServerView } from "@invincible/core";
+import { MCP_LIBRARY, OUTSIDE_JSON_DEPTH, nestsWithin, ociAuth, PACKAGE_RULES, parseStrictJson, plainLine, type PackageRegistry, type RegistryServerView } from "@invincible/core";
 
 /*
  * The official MCP Registry (registry.modelcontextprotocol.io, API v0.1, checked against its live OpenAPI on 30 November
@@ -64,22 +64,7 @@ async function asked(fetcher: typeof fetch, url: string, init: RequestInit, sign
 async function getJson(fetcher: typeof fetch, url: string, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<{ status: number; body: unknown; headers: Headers; bytes: Uint8Array }> {
   const response = await asked(fetcher, url, { headers: { accept: "application/json", ...headers } }, signal);
   if (response.status >= 300 && response.status < 400) throw new RegistryError(`${new URL(url).host} redirected (${response.status}); redirects are never followed`);
-  const reader = response.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  if (reader) {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > MAX_ANSWER) {
-        await reader.cancel().catch(() => {});
-        throw new RegistryError(`${new URL(url).host}'s answer was over ${MAX_ANSWER / 1024 / 1024} MB`);
-      }
-      chunks.push(value);
-    }
-  }
-  const bytes = new Uint8Array(Buffer.concat(chunks));
+  const bytes = response.body ? await bounded(response, MAX_ANSWER, `${new URL(url).host}'s answer`) : new Uint8Array();
   const text = new TextDecoder().decode(bytes);
   if (!nestsWithin(text, OUTSIDE_JSON_DEPTH)) throw new RegistryError(`${new URL(url).host} answered JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels`);
   let body: unknown = null;
@@ -314,7 +299,10 @@ async function withToken(fetcher: typeof fetch, host: string, repo: string, ask:
   return { response: await ask(token), token };
 }
 
-/** A layer's tar out of what it comes as, told by its first bytes as Docker tells it: gzip, zstd, or the tar itself. */
+/**
+ * A layer's tar out of what it comes as, told by its first bytes as Docker tells it: gzip, zstd, or the tar itself. All of it
+ * is that one stream (`took`: how much of it was read into it): bytes after it, which another reader may go on to, are refused.
+ */
 async function* inflated(source: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
   const from = source[Symbol.asyncIterator]();
   let head = Buffer.alloc(0);
@@ -326,15 +314,17 @@ async function* inflated(source: AsyncIterable<Buffer>): AsyncGenerator<Buffer> 
   }
   const starts = (hex: string) => head.subarray(0, hex.length / 2).toString("hex") === hex;
   if (starts("425a68") || starts("fd377a585a00")) throw new Error("it is compressed another way than gzip or zstd");
+  let came = 0;
   const rest = async function* () {
-    if (head.length) yield head;
-    for (let next = done ? null : await from.next(); next && !next.done; next = await from.next()) yield next.value;
+    if (head.length) yield ((came += head.length), head);
+    for (let next = done ? null : await from.next(); next && !next.done; next = await from.next()) yield ((came += next.value.length), next.value);
   };
   const zip = starts("1f8b") ? createGunzip() : starts("28b52ffd") ? createZstdDecompress() : null;
   if (!zip) return yield* rest();
   const read = Readable.from(rest());
   read.on("error", (error) => zip.destroy(error));
   yield* read.pipe(zip) as AsyncIterable<Buffer>;
+  if (zip.bytesWritten !== came) throw new Error("it goes on past its end");
 }
 
 /** The most an image may be: its layers as they come, and as they unpack on this node's disk. */
@@ -342,76 +332,156 @@ export const IMAGE_MAX_BYTES = 1024 * 1024 * 1024;
 export const IMAGE_MAX_UNPACKED = 3 * 1024 * 1024 * 1024;
 const IMAGE_MAX_FILES = 500_000;
 const IMAGE_MAX_LAYERS = 128;
+const IMAGE_MAX_CONFIG = 1024 * 1024;
+const IMAGE_MAX_LABELS = 64;
 /** How long one layer may take to come. */
 const LAYER_MS = 10 * 60_000;
 
-const Manifest = z.looseObject({
-  manifests: z.array(z.looseObject({ digest: z.string(), platform: z.looseObject({ os: z.string(), architecture: z.string(), variant: z.string().optional() }).optional() })).max(64).optional(),
-  layers: z.array(z.looseObject({ digest: z.string(), size: z.number().int().min(0), mediaType: z.string() })).max(IMAGE_MAX_LAYERS).optional(),
-});
 const IMAGE_DIGEST = /^sha256:[a-f0-9]{64}$/;
+/** The kinds of layer that are read: a tar, plain, gzip or zstd. Never one kept at an address of its own (a foreign one). */
+const LAYER_TYPES = ["application/vnd.oci.image.layer.v1.tar", "application/vnd.oci.image.layer.v1.tar+gzip", "application/vnd.oci.image.layer.v1.tar+zstd", "application/vnd.docker.image.rootfs.diff.tar", "application/vnd.docker.image.rootfs.diff.tar.gzip"];
+const Descriptor = z.looseObject({ digest: z.string().regex(IMAGE_DIGEST), size: z.number().int().min(0), mediaType: z.string().optional() });
+const Index = z.looseObject({ manifests: z.array(z.looseObject({ digest: z.string(), platform: z.looseObject({ os: z.string(), architecture: z.string() }).optional() })).max(64), layers: z.never().optional(), config: z.never().optional() });
+const Manifest = z.looseObject({ config: Descriptor, layers: z.array(Descriptor.extend({ mediaType: z.string(), urls: z.never().optional() })).min(1).max(IMAGE_MAX_LAYERS), manifests: z.never().optional() });
+const Config = z.looseObject({ os: z.string(), architecture: z.string(), config: z.looseObject({ Volumes: z.record(z.string(), z.unknown()).nullish(), Labels: z.record(z.string(), z.unknown()).nullish() }).nullish() });
+
+/** A key as Go's JSON compares it with a field's name: in any case. */
+const folded = (key: string): string => key.toUpperCase().toLowerCase();
+/** Whether every key of it, at any depth, is one to Go's JSON, which reads a key in any case, and says a known name as it is written. */
+function oneReading(value: unknown, known: ReadonlySet<string>, depth = 0): boolean {
+  if (depth > OUTSIDE_JSON_DEPTH) return false;
+  if (Array.isArray(value)) return value.every((item) => oneReading(item, known, depth + 1));
+  if (!value || typeof value !== "object") return true;
+  const seen = new Set<string>();
+  for (const [key, item] of Object.entries(value)) {
+    const as = folded(key);
+    if (seen.has(as) || (known.has(as) && !KNOWN_KEYS.includes(key))) return false;
+    seen.add(as);
+    if (!oneReading(item, known, depth + 1)) return false;
+  }
+  return true;
+}
+const KNOWN_KEYS = ["manifests", "layers", "config", "digest", "size", "mediaType", "urls", "platform", "os", "architecture", "Volumes", "Labels"];
+const KNOWN = new Set(KNOWN_KEYS.map(folded));
+
+/** What an image came to, the manifest of it that is pulled (by its own digest), and the labels it sets on what runs from it. */
+export interface MeasuredImage {
+  wire: number;
+  unpacked: number;
+  manifest: string;
+  labels: string[];
+}
 
 /**
- * An image measured before this node's Docker is asked to pull it, which unpacks whatever its layers hold: each layer read
- * as it comes (never decoded whole, never kept), its bytes counted and held to its own digest, so that what is measured is
- * what Docker pulls by that digest, and what it unpacks to counted as it streams by: read by what its bytes are, as Docker
- * reads it, whatever its manifest calls it, and walked as a tar, with no file of it larger on a disk than in it. Past
- * IMAGE_MAX_BYTES on the wire, IMAGE_MAX_UNPACKED unpacked or IMAGE_MAX_FILES it is refused, where it stands. A layer is read where its registry keeps it: one redirect,
- * to an https name `allow` says is the internet's, with no token. Says what it came to.
+ * An image measured before this node's Docker is asked to pull it, which unpacks whatever its layers hold. One manifest of
+ * it is chosen, the one for this kind of machine, and that one is what is pulled, by its own digest: no index is left for
+ * Docker to choose from. Its documents are read only where every reader reads them alike (a key twice, or in another case,
+ * is refused: Docker's JSON takes a key in any case). Its config is read for what its image would ask of a node: one that
+ * keeps a volume (real disk, outside every cap) or sets one of this node's own labels is refused. Each layer is read as it
+ * comes (never decoded whole, never kept), its bytes counted and held to its own digest and size, so that what is measured
+ * is what Docker pulls, and what it unpacks to counted as it streams by: read by what its bytes are, as Docker reads it,
+ * whatever its manifest calls it, and walked as a tar (tar-walk.ts), by what it takes on a disk. Past IMAGE_MAX_BYTES on
+ * the wire, IMAGE_MAX_UNPACKED unpacked or IMAGE_MAX_FILES it is refused, where it stands. A layer is read where its
+ * registry keeps it: one redirect, to an https name `allow` says is the internet's, with no token.
  */
-export async function measureImage(fetcher: typeof fetch, name: string, digest: string, o: { arch: "amd64" | "arm64"; allow: (host: string) => Promise<boolean>; max?: { wire: number; unpacked: number; files?: number }; signal?: AbortSignal }): Promise<{ wire: number; unpacked: number }> {
+export async function measureImage(fetcher: typeof fetch, name: string, digest: string, o: { arch: "amd64" | "arm64"; allow: (host: string) => Promise<boolean>; max?: { wire: number; unpacked: number; files?: number }; signal?: AbortSignal }): Promise<MeasuredImage> {
   if (!PACKAGE_RULES.oci.name.test(name) || !IMAGE_DIGEST.test(digest)) throw new RegistryError("an image of a public registry's, by its digest");
   const max = { files: IMAGE_MAX_FILES, ...(o.max ?? { wire: IMAGE_MAX_BYTES, unpacked: IMAGE_MAX_UNPACKED }) };
   const host = name.split("/")[0]!;
   const repo = name.slice(host.length + 1);
   const base = `https://${host === "docker.io" ? "registry-1.docker.io" : host}/v2/${repo}`;
+  const held = (what: string, bytes: Uint8Array, to: string) => {
+    if (`sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}` !== to) throw new RegistryError(`${host} gave another ${what} than ${to}`);
+  };
+  /** A document of it as JSON every reader reads alike. */
+  const read = <T>(schema: z.ZodType<T>, bytes: Uint8Array, what: string): T => {
+    let parsed: z.ZodSafeParseResult<T> | null = null;
+    try {
+      const value = parseStrictJson(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
+      if (oneReading(value, KNOWN)) parsed = schema.safeParse(value);
+    } catch {
+      // (Said below, with every other way it can't be read.)
+    }
+    if (!parsed?.success) throw new RegistryError(`${repo}'s ${what} can't be read`);
+    return parsed.data;
+  };
   let token: string | undefined;
   /** A manifest by its digest, held to it. */
-  const manifest = async (at: string): Promise<z.infer<typeof Manifest>> => {
+  const manifest = async (at: string): Promise<Uint8Array> => {
     const url = `${base}/manifests/${at}`;
     const first = token ? null : await withToken(fetcher, host, repo, (t) => asked(fetcher, url, { method: "HEAD", headers: { accept: OCI_ACCEPT, ...(t ? { authorization: `Bearer ${t}` } : {}) } }, o.signal), o.signal);
     token ??= first?.token;
-    const { status, body, bytes } = await getJson(fetcher, url, { accept: OCI_ACCEPT, ...(token ? { authorization: `Bearer ${token}` } : {}) }, o.signal);
+    const { status, bytes } = await getJson(fetcher, url, { accept: OCI_ACCEPT, ...(token ? { authorization: `Bearer ${token}` } : {}) }, o.signal);
     if (status !== 200) throw new RegistryError(`${host} answered ${status} for ${repo}'s manifest`);
-    if (`sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}` !== at) throw new RegistryError(`${host} gave another manifest than ${at}`);
-    const read = Manifest.safeParse(body);
-    if (!read.success) throw new RegistryError(`${repo}'s manifest can't be read`);
-    return read.data;
+    held("manifest", bytes, at);
+    return bytes;
   };
-  let layers = [] as NonNullable<z.infer<typeof Manifest>["layers"]>;
-  const image = await manifest(digest);
-  if (image.manifests) {
-    // (Every one of this kind of machine: which of several Docker takes is Docker's to choose.)
-    const own = image.manifests.filter((m) => m.platform?.os === "linux" && m.platform.architecture === o.arch);
-    if (!own.length || own.some((m) => !IMAGE_DIGEST.test(m.digest))) throw new RegistryError(`${repo} has no image for linux/${o.arch}`);
-    if (own.length > 4) throw new RegistryError(`${repo} has ${own.length} images for linux/${o.arch}`);
-    for (const one of own) layers.push(...((await manifest(one.digest)).layers ?? []));
-  } else layers = image.layers ?? [];
-  if (!layers.length) throw new RegistryError(`${repo}'s manifest names no layers`);
-  if (layers.reduce((sum, layer) => sum + layer.size, 0) > max.wire) throw new RegistryError(`${repo} is over ${Math.round(max.wire / 1024 / 1024)} MB`);
-  let wire = 0;
-  let unpacked = 0;
-  let files = 0;
-  for (const layer of new Map(layers.map((l) => [l.digest, l])).values()) {
-    if (!IMAGE_DIGEST.test(layer.digest)) throw new RegistryError(`${repo}'s manifest names a layer by no digest`);
-    if (!/\.tar(?:\.gzip|\+gzip|\+zstd)?$/.test(layer.mediaType)) throw new RegistryError(`${repo} has a layer of a kind that isn't read (${plainLine(layer.mediaType).slice(0, 60)})`);
-    let response = await asked(fetcher, `${base}/blobs/${layer.digest}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }, o.signal, LAYER_MS);
+  /** A blob of it, where its registry keeps it. */
+  const blob = async (at: string, what: string): Promise<Response> => {
+    let response = await asked(fetcher, `${base}/blobs/${at}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }, o.signal, LAYER_MS);
     if (response.status >= 300 && response.status < 400) {
       const to = httpsUrl(response.headers.get("location"), 8192);
       await response.body?.cancel().catch(() => {});
-      if (!to || new URL(to).port || !(await o.allow(new URL(to).hostname))) throw new RegistryError(`${host} sends a layer's reader somewhere that isn't read`);
+      if (!to || new URL(to).port || !(await o.allow(new URL(to).hostname))) throw new RegistryError(`${host} sends ${what}'s reader somewhere that isn't read`);
       response = await asked(fetcher, to, {}, o.signal, LAYER_MS);
     }
-    if (response.status !== 200 || !response.body) throw new RegistryError(`${host} answered ${response.status} for a layer of ${repo}`);
+    if (response.status !== 200 || !response.body) throw new RegistryError(`${host} answered ${response.status} for ${what} of ${repo}`);
+    return response;
+  };
+  let wire = 0;
+  let unpacked = 0;
+  let files = 0;
+  const past = (): RegistryError | null =>
+    wire > max.wire ? new RegistryError(`${repo} is over ${Math.round(max.wire / 1024 / 1024)} MB`) : unpacked > max.unpacked ? new RegistryError(`${repo} unpacks to over ${Math.round(max.unpacked / 1024 / 1024)} MB`) : files > max.files ? new RegistryError(`${repo} has over ${max.files} files`) : null;
+
+  // The one manifest: what its digest is of, or the one of this kind of machine in the index its digest is of.
+  let one = digest;
+  let bytes = await manifest(digest);
+  if ("manifests" in (read(z.looseObject({}), bytes, "manifest") as object)) {
+    const own = read(Index, bytes, "index").manifests.find((m) => m.platform?.os === "linux" && m.platform.architecture === o.arch);
+    if (!own || !IMAGE_DIGEST.test(own.digest)) throw new RegistryError(`${repo} has no image for linux/${o.arch}`);
+    one = own.digest;
+    bytes = await manifest(one);
+  }
+  const image = read(Manifest, bytes, "manifest");
+  if (image.config.size > IMAGE_MAX_CONFIG) throw new RegistryError(`${repo}'s config is over ${IMAGE_MAX_CONFIG / 1024 / 1024} MB`);
+  if (image.layers.reduce((sum, layer) => sum + layer.size, image.config.size) > max.wire) throw new RegistryError(`${repo} is over ${Math.round(max.wire / 1024 / 1024)} MB`);
+
+  // Its config, for what it would have of a node.
+  const said = await bounded(await blob(image.config.digest, "the config"), image.config.size, `${repo}'s config`);
+  if (said.length !== image.config.size) throw new RegistryError(`${repo}'s config is another size than it says`);
+  held("config", said, image.config.digest);
+  wire += said.length;
+  const config = read(Config, said, "config");
+  if (config.os !== "linux" || config.architecture !== o.arch) throw new RegistryError(`${repo}'s image isn't for linux/${o.arch}`);
+  if (Object.keys(config.config?.Volumes ?? {}).length) throw new RegistryError(`${repo}'s image keeps a volume of its own (VOLUME), which is disk outside its caps`);
+  const labels = Object.keys(config.config?.Labels ?? {});
+  if (labels.length > IMAGE_MAX_LABELS || labels.some((label) => !/^[\x21-\x3c\x3e-\x7e]{1,200}$/.test(label))) throw new RegistryError(`${repo}'s image has labels that can't be read`);
+  if (labels.some((label) => folded(label).startsWith("dev.invincible"))) throw new RegistryError(`${repo}'s image sets a label that is this node's own`);
+
+  const measured = new Map<string, { unpacked: number; files: number }>();
+  for (const layer of image.layers) {
+    if (!LAYER_TYPES.includes(layer.mediaType)) throw new RegistryError(`${repo} has a layer of a kind that isn't read (${plainLine(layer.mediaType).slice(0, 60)})`);
+    // (The same one again comes once, and is unpacked again.)
+    const again = measured.get(layer.digest);
+    if (again) {
+      unpacked += again.unpacked;
+      files += again.files;
+      const why = past();
+      if (why) throw why;
+      continue;
+    }
+    const response = await blob(layer.digest, "a layer");
     const hash = new Bun.CryptoHasher("sha256");
-    const past = (): RegistryError | null =>
-      wire > max.wire ? new RegistryError(`${repo} is over ${Math.round(max.wire / 1024 / 1024)} MB`) : unpacked > max.unpacked ? new RegistryError(`${repo} unpacks to over ${Math.round(max.unpacked / 1024 / 1024)} MB`) : files > max.files ? new RegistryError(`${repo} has over ${max.files} files`) : null;
     const walk = new TarWalk(() => void files++);
+    const before = { unpacked, files, wire };
+    let tar = 0;
     const count = new Writable({
       highWaterMark: 256 * 1024,
       write: (chunk: Buffer, _enc, done) => {
-        unpacked += chunk.length;
+        tar += chunk.length;
         const why = walk.take(chunk);
+        unpacked = before.unpacked + Math.max(tar, walk.disk);
         done(past() ?? (why ? new Error(why) : null));
       },
       final: (done) => done(walk.ended ? null : new Error("its tar is cut short")),
@@ -424,8 +494,27 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
       throw error instanceof RegistryError ? error : new RegistryError(`a layer of ${repo} can't be read: ${plainLine(String((error as Error).message)).slice(0, 120)}`);
     }
     if (`sha256:${hash.digest("hex")}` !== layer.digest) throw new RegistryError(`${host} gave another layer than ${layer.digest}`);
+    if (wire - before.wire !== layer.size) throw new RegistryError(`a layer of ${repo} is another size than it says`);
+    measured.set(layer.digest, { unpacked: unpacked - before.unpacked, files: files - before.files });
   }
-  return { wire, unpacked };
+  return { wire, unpacked, manifest: one, labels };
+}
+
+/** An answer's bytes, at most `most` of them. */
+async function bounded(response: Response, most: number, what: string): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body!.getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return new Uint8Array(Buffer.concat(chunks));
+    size += value.length;
+    if (size > most) {
+      await reader.cancel().catch(() => {});
+      throw new RegistryError(`${what} was over ${most >= 1024 * 1024 ? `${Math.round(most / 1024 / 1024)} MB` : `${most} bytes`}`);
+    }
+    chunks.push(value);
+  }
 }
 
 /** A package's newest version as its own registry says (npm's latest tag, PyPI's); an image's has none to say. */

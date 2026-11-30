@@ -79,7 +79,7 @@ const standInFetch: typeof fetch = (async (input: string | URL | Request, init?:
   // An image registry that holds one image: a manifest, and a layer that is a tar of one small file.
   if (url.host === "ghcr.io") {
     imageAsked.push(url.pathname);
-    if (url.pathname.includes("/blobs/")) return new Response(layer);
+    if (url.pathname.includes("/blobs/")) return new Response(url.pathname.endsWith(sha(imageConfig)) ? imageConfig : layer);
     return new Response(init?.method === "HEAD" ? null : imageManifest, { headers: { "docker-content-digest": imageDigest } });
   }
   return fetch(input, init);
@@ -90,12 +90,14 @@ const layer = (() => {
   head.write("a");
   head.write("00000000000\0", 124);
   head.write("0", 156);
+  head.write("ustar\x0000", 257);
   head.write("        ", 148);
   head.write(`${[...head].reduce((sum, b) => sum + b, 0).toString(8).padStart(6, "0")}\0 `, 148);
   return new Uint8Array(Buffer.concat([head, Buffer.alloc(1024)]));
 })();
 const sha = (bytes: Uint8Array | string) => `sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`;
-const imageManifest = JSON.stringify({ layers: [{ digest: sha(layer), size: layer.length, mediaType: "application/vnd.oci.image.layer.v1.tar" }] });
+let imageConfig = JSON.stringify({ os: "linux", architecture: process.arch === "arm64" ? "arm64" : "amd64", config: { Labels: { "traefik.enable": "true" } } });
+const imageManifest = JSON.stringify({ config: { digest: sha(imageConfig), size: imageConfig.length, mediaType: "application/vnd.oci.image.config.v1+json" }, layers: [{ digest: sha(layer), size: layer.length, mediaType: "application/vnd.oci.image.layer.v1.tar" }] });
 const imageDigest = sha(imageManifest);
 const imageAsked: string[] = [];
 
