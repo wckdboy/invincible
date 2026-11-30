@@ -21,7 +21,7 @@ const DECIDED: Record<string, string[]> = {
   "packages/node/src/outcomes.ts": [`createTask ← { of: "primary", after: null }`],
   "packages/node/src/server.ts": [
     // A connected app's ask, over MCP or A2A (appAsk).
-    `proposeTask ← { of: "app", app: { id: grant.id, name: grant.client.name } }`,
+    `proposeTask ← { of: "app", app: { id: grant.id, name: grant.client.name, ...(answered ? { answered } : {}) } }`,
     // giveTask, whose own callers say (below): as a proposal, on the primary's own word, or given.
     `proposeTask ← words`,
     `giveOwn ← words`,

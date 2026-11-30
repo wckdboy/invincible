@@ -266,7 +266,7 @@ import { APP_RESOURCE, AppError, Apps, appTaskUnrun, servesApps } from "./apps.t
 import { appTools } from "./app-tools.ts";
 import { serveMcp } from "./mcp-remote.ts";
 import { sourceOf } from "./sso.ts";
-import { A2AServer, ServeError } from "./a2a/serve.ts";
+import { A2A_RESOURCE, A2AServer, ServeError } from "./a2a/serve.ts";
 
 /**
  * loopback  127.0.0.1:<port>         local processes only: CLI (admin token), model gateway
@@ -1689,7 +1689,7 @@ export function createApp(ctx: AppContext) {
         db: ctx.appsDb,
         origin: publicOrigin,
         on: () => apps?.on() ?? false,
-        resources: [APP_RESOURCE],
+        resources: [APP_RESOURCE, ...(ctx.a2aServer ? [{ ...A2A_RESOURCE, on: () => ctx.a2aServer!.open() }] : [])],
         // The node's own web app, at the same origin: it signs your consent with this device's key (or signs you in first).
         consentPath: (request) => `/#/apps/allow/${request}`,
         ...(ctx.fetch ? { fetch: ctx.fetch } : {}),
@@ -1843,9 +1843,10 @@ export function createApp(ctx: AppContext) {
    * A task an app asks for, however it asks (its tool over MCP, a message over A2A): bounded in a day and in what waits,
    * charged against the grant's day (the module's one count, whatever resource the grant acts at), and made only once it
    * fits: a proposal, which waits for you, and only you approve (TeamService.approveOwn refuses an app's). Declined before
-   * it runs, its charge is given back (the authorization server's `released`).
+   * it runs, its charge is given back (the authorization server's `released`). `answered`: what the agent says at the end
+   * goes back to it (A2A's).
    */
-  const appAsk = (grant: AppGrant, input: { agent: string; title: string; goal: string; budgetUsd: number }): { ok: true; task: AskedTask } | { ok: false; status: number; why: string } => {
+  const appAsk = (grant: AppGrant, input: { agent: string; title: string; goal: string; budgetUsd: number }, answered = false): { ok: true; task: AskedTask } | { ok: false; status: number; why: string } => {
     const known = appsOf();
     if (!ctx.team) return { ok: false, status: 503, why: "the team controller is unavailable" };
     const team = ctx.team;
@@ -1859,13 +1860,41 @@ export function createApp(ctx: AppContext) {
       const unrun = appTaskUnrun({ makes: ctx.sandbox?.makesGateRounds() === true, agent: member.name, elsewhere: at !== undefined && at !== ctx.identity.id ? (ctx.store.device(at)?.name ?? "another node") : null });
       if (unrun) throw new HttpError(409, unrun);
       const room = teamOf().direct(input.agent);
-      const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, { words: { of: "app", app: { id: grant.id, name: grant.client.name } } });
-      team.store.noteTask(made.id, `Asked by the app ${appName(grant.client.name)} you connected (${grant.id}), within its spend limit of $${grant.dailyUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.`.slice(0, 500));
+      const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, { words: { of: "app", app: { id: grant.id, name: grant.client.name, ...(answered ? { answered } : {}) } } });
+      team.store.noteTask(made.id, `Asked by the app ${appName(grant.client.name)} you connected (${grant.id}), within its spend limit of $${grant.dailyUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.${answered ? ` What @${input.agent} says at the end goes back to it.` : ""}`.slice(0, 500));
       task = made;
       return made.id;
     });
     return why || !task ? { ok: false, status: 403, why: why ?? "it couldn't be asked" } : { ok: true, task };
   };
+  // A2A's callers are connected apps, at a resource of their own (a2a/serve.ts): the same authorization server, the same
+  // rules, the same count of a grant's day, the same lines. Each is asked of its grant as it is now.
+  ctx.a2aServer?.attach({
+    authority: () => authServer,
+    apps: () => {
+      const known = apps;
+      if (!authServer || !known) return null;
+      const live = (id: string): AppGrant | null => {
+        const grant = authServer.grant(id);
+        return grant && authServer.alive(grant) ? grant : null;
+      };
+      return {
+        on: () => known.on(),
+        count: (grant) => {
+          const now = live(grant.id);
+          return now ? known.count(now) : "its grant has ended";
+        },
+        ask: (grant, input) => {
+          const now = live(grant.id);
+          return now ? appAsk(now, input, true) : { ok: false, status: 401, why: "its grant has ended" };
+        },
+        record: (grant, line) => {
+          const now = authServer.grant(grant.id);
+          if (now) known.record(now, line.class, line.name, line.outcome, { ...(line.agent ? { agent: line.agent } : {}), ...(line.usd === undefined ? {} : { usd: line.usd }), ...(line.status === undefined ? {} : { status: line.status }) });
+        },
+      };
+    },
+  });
 
   // Signing in to a connector as you (sign-ins.ts): its app, its consent page or code, Google's return.
   const signIns = new SignIns({
@@ -6339,8 +6368,7 @@ export function createApp(ctx: AppContext) {
 
   // A run another node runs for this one calls back one of the tools its task was given (fabric/handoff.ts, once its
   // chain checked): run here as that run alone, with the scopes those tools' routes need and nothing more.
-  // Your agents, as connected apps over A2A are told of them (a2a/serve.ts). What a caller may do, and how it asks for
-  // work, is connected apps' own to say (its authorization server and apps attach themselves): until they do, nothing is served.
+  // Your agents, as connected apps over A2A are told of them (a2a/serve.ts).
   ctx.a2aServer?.attach({
     team: () => {
       const service = ctx.team?.service;

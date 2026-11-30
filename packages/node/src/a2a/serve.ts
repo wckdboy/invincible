@@ -326,6 +326,11 @@ export class A2AServer {
     return !row || this.offers(row.agent) ? null : "A connected app asked for this of an agent that is no longer offered to connected apps, so it isn't started: give the work in your own words.";
   }
 
+  /** Whether it would be served, where this node is found: the authorization server grants for it then, and only then. */
+  open(): boolean {
+    return this.shut() === null;
+  }
+
   /** Why nothing is served, as far as this node knows without looking for where it is; null where that is all that is left. */
   private shut(): string | null {
     const apps = this.ports.apps?.();

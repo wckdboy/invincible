@@ -373,10 +373,11 @@ export class Apps {
 
   /**
    * The ledger line of one call: the app, the tool, the agent it asked, what it committed and how it ended, by its status
-   * alone. Never its arguments, and no word of an error, which may quote them: the line replicates to every node.
+   * alone. Never its arguments, and no word of an error, which may quote them: the line replicates to every node. (A call
+   * that is none of a tool's, as one over A2A, says its class itself.)
    */
-  record(grant: Grant, tool: PrimaryTool | null, name: string, outcome: "ok" | "failed" | "refused", extra: { agent?: string; usd?: number; status?: number } = {}): void {
-    const cls = !tool ? "read" : tool.annotations?.readOnlyHint ? "read" : tool.annotations?.destructiveHint ? "delete" : tool.name === "team_ask" ? "create" : "modify";
+  record(grant: Grant, tool: PrimaryTool | "create" | "modify" | null, name: string, outcome: "ok" | "failed" | "refused", extra: { agent?: string; usd?: number; status?: number } = {}): void {
+    const cls = typeof tool === "string" ? tool : !tool ? "read" : tool.annotations?.readOnlyHint ? "read" : tool.annotations?.destructiveHint ? "delete" : tool.name === "team_ask" ? "create" : "modify";
     this.opts.ledger({
       class: cls,
       target: name,
