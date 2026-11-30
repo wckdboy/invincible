@@ -38,10 +38,10 @@ export class Share {
   }
 }
 
-/** `known` replaced, all of them, before anything else is done to a text: what is cut after holds none of one. */
+/** `known` replaced, all of them, the longest first (one may begin with another), before anything else is done to a text: what is cut after holds none of one. */
 function unknown(text: string, known: readonly string[]): string {
   let out = text;
-  for (const value of known) if (value.length >= 6) out = out.split(value).join("[redacted]");
+  for (const value of [...known].sort((a, b) => b.length - a.length)) if (value.length >= 6) out = out.split(value).join("[redacted]");
   return out;
 }
 

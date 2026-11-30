@@ -315,6 +315,15 @@ describe("text made to be slow to check for keys", () => {
     }
   }, 60_000);
 
+  test("one of its secrets that another begins with is replaced whole, whichever is given first", async () => {
+    const [short, longer] = [["fixture", "q7Zt".repeat(2)].join("_"), ["fixture", "q7Zt".repeat(2), "tail-of-it"].join("_")];
+    for (const secrets of [[short, longer], [longer, short]]) {
+      const { body } = await answered({ content: [{ type: "text", text: `a ${longer} b ${short} c ${Buffer.from(longer).toString("base64")} d ${Buffer.from(short).toString("base64")}` }] }, secrets);
+      expect([secrets[0] === short, body]).toEqual([secrets[0] === short, "a [redacted] b [redacted] c [redacted] d [redacted]"]);
+      expect(redactShort(`a ${longer} b`, secrets)).toBe("a [redacted] b");
+    }
+  });
+
   test("a key of several words that goes on over a cut is found whole, where an answer is cut and an error is", async () => {
     const phrase = ["plain", "horse", "fixture", "staple"].join(" ");
     const before = `db_password="`;
