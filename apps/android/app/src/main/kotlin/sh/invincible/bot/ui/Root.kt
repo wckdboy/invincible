@@ -68,7 +68,7 @@ import sh.invincible.bot.core.string
 fun Root(app: AppModel) {
     val stack = rememberSaveable { mutableStateOf(listOf(Nav.ROOT)) }
     val nav = remember { Nav(stack) }
-    var giving by remember { mutableStateOf(false) }
+    var giving by rememberSaveable { mutableStateOf(false) }
     // On a tablet Settings opens as a sheet over the list and the chat (I10's structure, §4); its page, "" its list.
     var settingsSheet by rememberSaveable { mutableStateOf<String?>(null) }
     val focus = LocalFocusManager.current

@@ -425,7 +425,7 @@ private fun WaitingSheet(app: AppModel, openTask: (String) -> Unit, go: (String)
 internal fun ChatComposer(app: AppModel, live: Boolean, offered: Pair<Int, String>? = null, sent: (() -> Unit)? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var text by remember { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") }
     var files by remember { mutableStateOf<List<Attachments.Prepared>>(emptyList()) }
     var said by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }

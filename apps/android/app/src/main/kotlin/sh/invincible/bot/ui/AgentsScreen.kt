@@ -69,7 +69,7 @@ fun AgentsScreen(app: AppModel, back: () -> Unit, openChat: () -> Unit, openAgen
     val paired by app.paired.collectAsState()
     val usage by app.usage.collectAsState()
     val prices by app.prices.collectAsState()
-    var giving by remember { mutableStateOf(false) }
+    var giving by rememberSaveable { mutableStateOf(false) }
     var usageOpen by remember { mutableStateOf(false) }
     // The last team this phone saw is drawn at once (app/KeptTable.kt). If the node hasn't answered in a moment,
     // a still line says what you're looking at, the node away or not; on a quick answer it never shows, so nothing comes
@@ -256,8 +256,8 @@ private fun RoomSeat(row: RosterRow, onClick: () -> Unit) {
 /** A task given to the agents: the agent best suited to it takes it, in its conversation with you. */
 @Composable
 internal fun GiveDialog(app: AppModel, done: () -> Unit) {
-    var goal by remember { mutableStateOf("") }
-    val giving = remember { Once() }
+    var goal by rememberSaveable { mutableStateOf("") }
+    val giving = Once.at("give")
     var said by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()

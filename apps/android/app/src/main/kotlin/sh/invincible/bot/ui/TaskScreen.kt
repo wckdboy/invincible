@@ -125,10 +125,11 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
     var room by remember(id) { mutableStateOf<Json?>(null) }
     var changes by remember(id) { mutableStateOf<Json?>(null) }
     var problem by remember(id) { mutableStateOf<String?>(null) }
-    var sheet by remember { mutableStateOf(false) }
-    var proofSheet by remember(id) { mutableStateOf(false) }
-    var giving by remember { mutableStateOf(false) }
-    var shipping by remember { mutableStateOf(false) }
+    // (What is open over it stays as the screen is drawn anew, turned or in another theme.)
+    var sheet by rememberSaveable(id) { mutableStateOf(false) }
+    var proofSheet by rememberSaveable(id) { mutableStateOf(false) }
+    var giving by rememberSaveable(id) { mutableStateOf(false) }
+    var shipping by rememberSaveable(id) { mutableStateOf(false) }
     // Ship it… on its notification (behind the phone's unlock): its ship is asked as the page opens, where it can be.
     val shipAsked by app.shipAsked.collectAsState()
     LaunchedEffect(shipAsked, task) {
@@ -818,7 +819,7 @@ internal fun GiveAgainDialog(app: AppModel, task: TeamTask, opened: (String) -> 
     val scope = rememberCoroutineScope()
     var said by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
-    val giving = remember(task) { Once() }
+    val giving = Once.at("again ${task.id}")
     val body = remember(task) { TaskWords.giveAgain(task) }
     AlertDialog(
         onDismissRequest = done,
