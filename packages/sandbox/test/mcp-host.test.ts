@@ -132,7 +132,7 @@ describe("a server", () => {
     for (const args of removed) expect(args).toContain("--volumes");
   });
 
-  test("one stopped as it starts leaves nothing: its container is removed again once its docker client has ended", async () => {
+  test("one stopped as it starts leaves nothing: its docker client ends first, and its container is removed, and again where it wasn't there yet", async () => {
     const order: string[] = [];
     let exit: (code: number) => void = () => {};
     const host = new McpServerHost({
@@ -143,7 +143,7 @@ describe("a server", () => {
       spawn: (): ServerProcess => ({ stdin: { write: () => 0, end: () => {} }, stdout: new ReadableStream({}), stderr: new ReadableStream({ start: (c) => c.close() }), exited: new Promise((resolve) => (exit = resolve)), kill: () => (order.push("kill"), setTimeout(() => (order.push("ended"), exit(137)), 5)) }),
     });
     await (await host.start("everything", pkg, opts)).stop();
-    expect(order).toEqual(["rm", "kill", "ended", "rm"]);
+    expect(order).toEqual(["kill", "ended", "rm", "rm"]);
   });
 
   test("M8: a review's that floods its stderr is ended at its cap, its pipe never read past it, and this node's own turns keep coming", async () => {
@@ -155,7 +155,8 @@ describe("a server", () => {
       root,
       bin: "/usr/bin/docker",
       pause: async () => {},
-      runner: async () => ({ code: 0, stdout: "", stderr: "" }),
+      // (As Docker does: a container whose client reads no more of it isn't removed while that client is there.)
+      runner: async (args) => (args[0] === "rm" && !killed ? await new Promise<never>(() => {}) : { code: 0, stdout: "", stderr: "" }),
       spawn: (): ServerProcess => ({
         stdin: { write: () => 0, end: () => {} },
         stdout: new ReadableStream({}),

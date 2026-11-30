@@ -322,11 +322,16 @@ export class McpServerHost {
         } catch {
           // (Already closed.)
         }
-        await this.docker(["rm", "--force", "--volumes", name], 30_000).catch(() => null);
+        // Its client first: Docker waits for a client that reads no more of what its container writes (one that floods) before
+        // it removes that container, and the client is what it was started with, not what keeps it.
         proc.kill("SIGKILL");
-        // Its client stopped as it started may have had its container made after that: once it has ended, by name again.
         await Promise.race([proc.exited, this.pause(5_000)]);
-        await this.docker(["rm", "--force", "--volumes", name], 30_000).catch(() => null);
+        const gone = await this.docker(["rm", "--force", "--volumes", name], 30_000).catch(() => null);
+        // (One whose client was stopped as it started may be made a moment after that: not there yet, it is removed again.)
+        if (!gone?.stdout.includes(name)) {
+          await this.pause(500);
+          await this.docker(["rm", "--force", "--volumes", name], 30_000).catch(() => null);
+        }
         return out ? await out.end() : null;
       })());
     // Read up to its cap, then no further: what is past it stays in the pipe, so its client waits, and it is ended. (A

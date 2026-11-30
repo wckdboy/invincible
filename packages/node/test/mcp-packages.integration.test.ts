@@ -164,7 +164,7 @@ describe.if(enabled)("a real package's MCP server, from the registry to a chat",
     const at = Date.now();
     const loud = await call<{ review: PackageReviewView }>("reviewPackage", { id: "floods", ref, args: server("flood()", "pass") });
     expect([loud.status, loud.body.review?.problem]).toEqual([200, expect.stringContaining("didn't list its tools")]);
-    expect(Date.now() - at < 60_000 ? "ended at once" : "ran on").toBe("ended at once");
+    expect(Date.now() - at < 20_000 ? "ended at once" : `${Date.now() - at} ms`).toBe("ended at once");
     const quiet = await call<{ review: PackageReviewView }>("reviewPackage", { id: "floods", ref, args: server("pass", run) });
     expect([quiet.status, quiet.body.review?.problem]).toEqual([200, null]);
     expect((await call("approvePackage", { id: "floods", review: quiet.body.review.review, classes: { flood: "read" } })).status).toBe(200);
