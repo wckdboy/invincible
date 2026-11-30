@@ -232,6 +232,19 @@ describe("the look: monochrome, with colour only for the agents and for what wen
   });
 });
 
+describe("the welcome under a new chat", () => {
+  test("its recent chats, what happened while you were away and what it asks stand in one column of 520 px, the away card padded as a card is", () => {
+    const flat = css.replace(/\/\*[^]*?\*\//g, "").replace(/\s+/g, " ");
+    const body = (selector: string) => all.filter((rule) => rule.media.length === 0 && rule.selectors.includes(selector)).map((rule) => rule.body).join(";");
+    expect(body(".recent-chats")).toContain("width: min(100%, 520px)");
+    // The away card's host is a flex item of the centred hero: unless it takes the column's width, the card shrinks to its words.
+    expect(body(".away-host")).toContain("width: min(100%, 520px)");
+    expect(body(".away")).toMatch(/padding: var\(--card-pad\)/);
+    expect(body(".primary-asks")).toContain("max-width: 520px");
+    expect(flat).not.toMatch(/\.primary-asks \{[^}]*max-width: 640px/);
+  });
+});
+
 describe("a run's timeline on a narrow screen", () => {
   test("below 440 px of its own width only its first and last marks are shown, so their words never run together", () => {
     const flat = css.replace(/\/\*[^]*?\*\//g, "").replace(/\s+/g, " ");

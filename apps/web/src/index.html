@@ -2017,8 +2017,11 @@
       .chat-row:hover, .chat-row[aria-current="true"] { background: var(--surface-2); }
       .chat-row-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
       .recent-chats { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: min(100%, 520px); margin: var(--sp-6) auto 0; text-align: left; }
-      /* While you were away (PLAN #37): under the welcome, as wide as your recent chats; each line led by its state's dot. */
-      .away { display: flex; flex-direction: column; gap: var(--sp-2); width: min(100%, 520px); margin: var(--sp-4) auto 0; text-align: left; }
+      /* While you were away (PLAN #37): under the welcome, as wide as your recent chats (its host a flex item of the centred
+         hero, so it takes the column's width, or the card shrinks to its words), padded as a card is; each line led by its
+         state's dot. */
+      .away-host { width: min(100%, 520px); }
+      .away { display: flex; flex-direction: column; gap: var(--sp-2); width: 100%; margin: var(--sp-4) auto 0; padding: var(--card-pad); text-align: left; }
       .away ul { list-style: none; padding-left: 0; }
       .away li { align-items: baseline; }
       .away li .dot { flex: none; }
@@ -2350,8 +2353,9 @@
          I-beam (ui/glass.ts' guardianMark), whose stylesheet comes with the glass's sprite. */
       .ibeam polygon { fill: var(--accent); }
       /* An agent's glass (ui/glass.ts) brings its own stylesheet with its sprite, once a page. */
-      /* What it asks you, under its orb (views/primary-asks.ts): the Inbox's own cards, read left to right. */
-      .primary-asks { width: 100%; max-width: 640px; text-align: left; margin-top: var(--sp-2); }
+      /* What it asks you, under its orb (views/primary-asks.ts): the Inbox's own cards, read left to right, in the welcome's
+         one column (as wide as the recent chats and the away card). */
+      .primary-asks { width: 100%; max-width: 520px; text-align: left; margin-top: var(--sp-2); }
       .chat-hero p { color: var(--text-2); max-width: 46ch; }
 
       /* ---------- timeline (ledger) ---------- */
