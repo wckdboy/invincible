@@ -3,7 +3,7 @@ import type { LedgerStore, Vault } from "@invincible/ledger";
 import { privateConnector, publicIds } from "./connector-catalog.ts";
 import { withoutScripts, withoutTags } from "./html-text.ts";
 import { accessToken, type OAuthContext, readKeep } from "./oauth.ts";
-import { lostWords, neverLeft, OutcomeUnknown, outcomeOf, SENT_ONCE } from "./outcome.ts";
+import { handedOver, lostWords, neverLeft, OutcomeUnknown, outcomeOf, SENT_ONCE } from "./outcome.ts";
 import { PackedAnswer, plainly } from "./plain-answers.ts";
 
 /*
@@ -160,17 +160,20 @@ export async function sendConnectorRequest(ctx: SendContext, manifest: Connector
   const started = performance.now();
   // (What changes something, its answer lost, may have gone through: never said to have failed, or not to have left.)
   const changes = request.class !== "read";
+  // (A stand-in for fetch takes its body as a text.)
+  const handed = changes && request.body !== undefined && !ctx.fetch ? handedOver(request.body) : null;
+  if (handed) headers.set("content-length", String(handed.length));
   const timeout = AbortSignal.timeout(ctx.timeoutMs ?? 30_000);
   const answer = await plainly(ctx.fetch)(request.url, {
     method: request.method,
     headers,
-    body: request.body,
+    body: handed ? handed.body : request.body,
     redirect: "manual",
     ...(changes ? SENT_ONCE : {}),
     signal: ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout,
   }).catch((error: unknown) => {
     if (error instanceof PackedAnswer) return error;
-    throw !changes || neverLeft(error) ? error : new OutcomeUnknown(lostWords(error));
+    throw !changes || neverLeft(error) || handed?.left() === false ? error : new OutcomeUnknown(lostWords(error));
   });
   // (One that came packed isn't read, so it isn't ok, whatever its status; what was asked may have been done all the same,
   // so its status is said as it is.)

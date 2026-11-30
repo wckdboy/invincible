@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createServer, type Server, type Socket } from "node:net";
 import { type BuiltMcpCall, buildRequest, ConnectorError, ConnectorManifest, newNodeIdentity } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
-import { callMcpTool, OutcomeUnknown, sendConnectorRequest } from "../src/index.ts";
+import { callMcpTool, neverLeft, OutcomeUnknown, sendConnectorRequest } from "../src/index.ts";
 
 /*
  * What is known of a request that changes something once its answer is lost: that it didn't leave (and only where that is
@@ -86,6 +86,47 @@ describe("an HTTP request that changes something", () => {
       const { error } = await send(at);
       expect([at, error instanceof Error, error instanceof OutcomeUnknown]).toEqual([at, true, false]);
     }
+  });
+
+  test("didn't leave, though a connection was begun: none came to be, so its body was never handed over", async () => {
+    // (TLS asked of one that never answers, that hangs up, that speaks plain HTTP: no word of the request left.)
+    const plain = await serve((socket) => void socket.on("data", () => socket.end("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")));
+    for (const at of [ports.silent!, ports.closes!, plain]) {
+      const { error } = await send(`https://127.0.0.1:${at}`);
+      expect([at, error instanceof Error, error instanceof OutcomeUnknown]).toEqual([at, true, false]);
+    }
+    const off = new AbortController();
+    setTimeout(() => off.abort(), 100);
+    expect((await send(`https://127.0.0.1:${ports.silent}`, "say", { signal: off.signal })).error).not.toBeInstanceOf(OutcomeUnknown);
+  });
+
+  test("its body is on the wire as it was, its length said, however long it is", async () => {
+    for (const size of [2, 5 * 1024 * 1024]) {
+      const read: Buffer[] = [];
+      const port = await serve((socket) =>
+        socket.on("data", (data) => {
+          read.push(Buffer.from(data));
+          const all = Buffer.concat(read);
+          const head = all.indexOf("\r\n\r\n");
+          const length = Number(/content-length: (\d+)/i.exec(all.subarray(0, head).toString())?.[1]);
+          if (head > 0 && all.length - head - 4 >= length) socket.end(http("201 Created", '{"id":7}'));
+        }),
+      );
+      const manifest = forge(`http://127.0.0.1:${port}`);
+      const body = JSON.stringify({ text: `é${"x".repeat(size)}` });
+      const request = { ...buildRequest(manifest, "say", { text: "hi" }), body };
+      expect(await sendConnectorRequest({ vault: vault(), timeoutMs: 10_000 }, manifest, request)).toMatchObject({ ok: true, status: 201 });
+      const [head, sent] = Buffer.concat(read).toString().split("\r\n\r\n") as [string, string];
+      expect([head.toLowerCase().includes(`content-length: ${Buffer.byteLength(body)}`), head.toLowerCase().includes("transfer-encoding"), sent === body]).toEqual([true, false, true]);
+    }
+  });
+
+  test("what never left is told by what is sure: no such host, nobody there, a certificate not trusted; never a connection that broke", () => {
+    const code = (c: unknown) => neverLeft(Object.assign(new TypeError("words"), { code: c }));
+    for (const sure of ["ConnectionRefused", "ECONNREFUSED", "ENOTFOUND", "FailedToOpenSocket", "EADDRNOTAVAIL", "CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID", "CERT_REVOKED", "CERT_UNTRUSTED", "CERT_REJECTED", "CERT_SIGNATURE_FAILURE", "CERT_CHAIN_TOO_LONG", "DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "INVALID_CA", "INVALID_PURPOSE", "PATH_LENGTH_EXCEEDED", "HOSTNAME_MISMATCH", "ERR_TLS_CERT_ALTNAME_INVALID"]) expect([sure, code(sure)]).toEqual([sure, true]);
+    // (EPROTO: Bun 1.4.4 gives it, and says that the handshake failed, after a service had read the request too. ETIMEDOUT:
+    // a connection that came to be can end with it.)
+    for (const unsure of ["ECONNRESET", "EPIPE", "EPROTO", "ETIMEDOUT", "UNKNOWN_CERTIFICATE_VERIFICATION_ERROR", 23, 20, "", undefined]) expect([unsure, code(unsure)]).toEqual([unsure, false]);
   });
 
   test("may have gone through: the connection closed, no answer came in time, it was called off on its way", async () => {

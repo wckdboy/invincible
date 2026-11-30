@@ -18,7 +18,11 @@ export class OutcomeUnknown extends Error {
  */
 export const SENT_ONCE = { keepalive: false } as const;
 
-/** What is said of a request that never left this machine: no name by it, nothing listening, no way there, no certificate to trust. */
+/**
+ * What is said of a request that never left this machine: no name by it, nobody there, no way there, no certificate to
+ * trust. (Not among them, though they may be: EPROTO, which Bun 1.4.4 gives of a connection that broke after a service had
+ * read the request too, ETIMEDOUT, and Bun 1.4.2's UNKNOWN_CERTIFICATE_VERIFICATION_ERROR. handedOver tells of those.)
+ */
 const NEVER_LEFT = new Set([
   "ConnectionRefused",
   "ECONNREFUSED",
@@ -26,19 +30,54 @@ const NEVER_LEFT = new Set([
   "EAI_AGAIN",
   "EHOSTUNREACH",
   "ENETUNREACH",
+  "EADDRNOTAVAIL",
   "FailedToOpenSocket",
   "ERR_INVALID_URL",
   "ERR_INVALID_ARG_VALUE",
+  "CERT_CHAIN_TOO_LONG",
   "CERT_HAS_EXPIRED",
   "CERT_NOT_YET_VALID",
+  "CERT_REJECTED",
+  "CERT_REVOKED",
+  "CERT_SIGNATURE_FAILURE",
+  "CERT_UNTRUSTED",
   "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "ERROR_IN_CERT_NOT_AFTER_FIELD",
+  "ERROR_IN_CERT_NOT_BEFORE_FIELD",
+  "HOSTNAME_MISMATCH",
+  "INVALID_CA",
+  "INVALID_PURPOSE",
+  "PATH_LENGTH_EXCEEDED",
   "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_DECRYPT_CERT_SIGNATURE",
   "UNABLE_TO_GET_ISSUER_CERT",
   "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
   "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
   "ERR_TLS_CERT_ALTNAME_INVALID",
 ]);
 export const neverLeft = (error: unknown): boolean => NEVER_LEFT.has(String((error as { code?: unknown } | null)?.code ?? ""));
+
+/**
+ * A request's body, handed over only as it is sent: Bun takes it once the connection is made (and trusted) and the
+ * request's head is on it, so one it never took never left, whatever went wrong and however that is said: no connection in
+ * time, a handshake that failed. What was never handed over can't have been sent. Its length is said, so it goes over the
+ * wire as a text does.
+ */
+export function handedOver(text: string): { body: ReadableStream<Uint8Array>; length: number; left(): boolean } {
+  const bytes = new TextEncoder().encode(text);
+  let left = false;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        left = true;
+        controller.enqueue(bytes);
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { body, length: bytes.byteLength, left: () => left };
+}
 
 /** How an answer was lost, in words of its own: never the service's. */
 export function lostWords(error: unknown): string {
