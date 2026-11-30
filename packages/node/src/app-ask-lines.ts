@@ -1,8 +1,9 @@
-import { connectedApp, plainLine, taskAppAsk, type TeamSnapshot, type TeamTask, visibleText } from "@invincible/core";
+import { actionAppAsk, type ActionView, connectedApp, plainLine, taskAppAsk, type TeamSnapshot, type TeamTask, visibleText } from "@invincible/core";
 
 /*
- * A connected app's task at a terminal, whole, before a yes to it (core's app-ask.ts; invincible agents, inv): the app
- * first and marked, then every line of what it asks, each in from the edge so none can pass for a line of the CLI's own.
+ * What a connected app asks at a terminal, whole, before a yes to it (core's app-ask.ts; invincible agents and action,
+ * inv): the app first and marked, then every line of what it asks, each in from the edge so none can pass for a line of
+ * the CLI's own.
  */
 
 /** Each line of words an app wrote: what can't be seen shown, in from the edge. */
@@ -18,6 +19,19 @@ export function appAskLines(task: TeamTask, snapshot: Pick<TeamSnapshot, "agents
     ...within(task.goal),
     ...(task.gates.length ? ["Done when these pass:", ...task.gates.flatMap(within)] : []),
     ...(task.budgetUsd !== undefined ? [`It may spend $${task.budgetUsd} at your prices.`] : []),
+  ];
+}
+
+/** The whole of an app's call that waits, or null (no app's): what it would call, and everything it would send. */
+export function appCallLines(action: ActionView): string[] | null {
+  const ask = actionAppAsk(action, action.connector);
+  if (!ask) return null;
+  return [
+    plainLine(ask.line),
+    plainLine(ask.note),
+    plainLine(`${action.connector}.${action.tool} (${action.class}), ${action.target}`),
+    ...Object.entries(action.args).flatMap(([name, value]) => within(`${name}: ${typeof value === "string" ? value : JSON.stringify(value)}`)),
+    ...(action.why ? ["Why, it says:", ...within(action.why)] : []),
   ];
 }
 

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { actionAppAsk, type ActionView, type ArgValue, connectedApp, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, onlyDrawn, type OrderView, type PackageReviewView, plainLine, plainText, type RegistrySearchView, type RouteName, type SelfActionView, zonedParts } from "@invincible/core";
+import { type ActionView, type ArgValue, connectedApp, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, onlyDrawn, type OrderView, type PackageReviewView, plainLine, plainText, type RegistrySearchView, type RouteName, type SelfActionView, zonedParts } from "@invincible/core";
 import { CATALOG } from "@invincible/models";
+import { appCallLines } from "./app-ask-lines.ts";
 
 /*
  * The terminal side of loops, the heartbeat, notices, connectors and approvals.
@@ -829,10 +830,7 @@ export async function actionCommand(api: Api, sub: string | undefined, rest: str
     if (edited && sub !== "approve") throw new Error("an edit goes with a yes: invincible action approve <id> --edit key=text");
     // (A connected app's is said as the app's before your yes names it.)
     const asked = sub === "approve" ? (await api.call<{ actions: ActionView[] }>("actions")).actions.find((a) => a.id === rest[0]) : undefined;
-    if (asked?.app) {
-      const ask = actionAppAsk(asked, asked.connector)!;
-      console.log(`${plainLine(ask.line)}\n${plainLine(ask.note)}`);
-    }
+    if (asked?.app) for (const line of appCallLines(asked)!) console.log(line);
     const { action } = await api.call<{ action: ActionView }>("decideAction", { id: rest[0], approve: sub === "approve", ...(asked?.app ? { app: asked.app.id } : {}), ...(str(flags, "note") ? { note: str(flags, "note") } : {}), ...(edited ? { edits } : {}) });
     console.log(sub === "approve" ? `Approved${edited ? ` as you edited it (sent as ${action.id})` : ""}: ${action.target}. The node that asked sends it once.` : "Declined. Nothing was sent.");
     return;

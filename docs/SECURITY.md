@@ -1909,7 +1909,8 @@ internet, so it is off until you open it, and small.
   - **an ask of its is never shown as your agent's**, and your yes names it back. What each surface says is core's
     (`app-ask.ts`, held by the vectors' `appAsks`): marked as a connected app's, then the name you consented to, then
     whom or what it would reach. A yes to what you haven't approved opens the whole of it first (its title, its goal, its
-    gates and budget; a call's arguments) on the web, and the CLIs print it, each line in from the edge. A yes carries the app's grant (`app`), checked by the node: without it, as every app and
+    gates and budget; a call's arguments) on the web, and the CLIs print it, each line in from the edge; `inv` gives none
+    where it would show nothing (`--json`, `--stream`). A yes carries the app's grant (`app`), checked by the node: without it, as every app and
     CLI from before this would send it, a 400 says to update. So at a task's approval and its resume, giving its work again, a call's approval
     and its edit, and an order signed over one or naming an app. An app's call is approved on the node it is connected to
     (another node's record of a yes sends nothing: an older one's names no app; the refusal names that node), never from a

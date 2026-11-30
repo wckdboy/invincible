@@ -1,6 +1,6 @@
-import { actionAppAsk, type ActionView, callerName, connectedApp, plainLine, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { type ActionView, callerName, connectedApp, plainLine, type TeamSnapshot, type TeamTask } from "@invincible/core";
 import { hlcMs } from "../../../../apps/web/src/lib/time.ts";
-import { appAskLines } from "../app-ask-lines.ts";
+import { appAskLines, appCallLines } from "../app-ask-lines.ts";
 import { CliError, EXIT, usageError } from "./exit.ts";
 import type { Command } from "./io.ts";
 import { askLines, type AskView, hiddenIn } from "./render.ts";
@@ -113,9 +113,11 @@ export const allowCommand: Command = async (conn, args, flags, io) => {
   const { client } = await conn();
   const { snapshot, actions } = await waitingNow(client);
   const item = named(args[0], actions, snapshot.tasks, usage);
+  // (What an app asks is allowed only where it is shown first.)
+  if (item.app && flags.json && ("assignee" in item || item.state === "waiting")) throw new CliError(`${plainLine(connectedApp(item.app.name))} asked for this, and you haven't approved it: run inv allow ${item.id} without --json, which shows what it asks first`);
   if ("assignee" in item) {
     if (flags.forTask) throw usageError("--for-task is for an approval; a proposal is allowed to start: inv allow <task>");
-    if (item.app && !flags.json) io.out(`${appAskLines(item, snapshot)!.join("\n")}\n`);
+    if (item.app) io.out(`${appAskLines(item, snapshot)!.join("\n")}\n`);
     await client.call("controlTeam", { task: item.id, action: "approve", ...(item.app ? { app: item.app.id } : {}) });
     if (flags.json) io.out(`${JSON.stringify({ task: item.id, state: "queued" })}\n`);
     else io.out(`Allowed: ${plainLine(item.title)} starts when ${item.assignee} is free (${item.id}).\n`);
@@ -129,7 +131,7 @@ export const allowCommand: Command = async (conn, args, flags, io) => {
     state = action?.state ?? "approved";
     if (!flags.json) io.out(`Allowed: ${item.connector}.${item.tool}. ${askingAgent(item)}'s same call goes out without asking for a day (order ${order.id}: invincible order revoke ${order.id} ends it).\n`);
   } else {
-    if (item.app && !flags.json) io.out(`${plainLine(actionAppAsk(item, item.connector)!.line)}: from an app you connected, not your agent.\n`);
+    if (item.app) io.out(`${appCallLines(item)!.join("\n")}\n`);
     const { action } = await client.call<{ action: ActionView }>("decideAction", { id: item.id, approve: true, ...(item.app ? { app: item.app.id } : {}) });
     state = action.state;
     if (!flags.json) io.out(`Allowed: ${item.connector}.${item.tool}. The node that asked sends it once.\n`);
