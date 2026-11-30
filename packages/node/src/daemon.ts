@@ -61,6 +61,7 @@ import type { OutcomeRunner } from "./outcomes.ts";
 import type { BacklogRunner } from "./backlog.ts";
 import { loadEnv } from "./env.ts";
 import type { Home } from "./home.ts";
+import { ChangeKeys } from "./change-keys.ts";
 import { createApp, listening } from "./server.ts";
 import { type OriginInfo, type SsoEndpoints, SsoLocalStore } from "./sso.ts";
 import { shipmentFiles, shipNative } from "./ship.ts";
@@ -1069,6 +1070,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
 
   const app = createApp({
     ...(opts.routeWork ? { routeWork: opts.routeWork } : {}),
+    changeKeys: new ChangeKeys(local, { log }),
     identity,
     nodeName: config.name,
     port,

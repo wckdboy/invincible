@@ -14,6 +14,7 @@
     "./avatar": "./src/avatar.ts",
     "./blocks": "./src/blocks.ts",
     "./bytes": "./src/bytes.ts",
+    "./change-key": "./src/change-key.ts",
     "./connect": "./src/connect.ts",
     "./crypto": "./src/crypto.ts",
     "./desktop-frames": "./src/desktop-frames.ts",

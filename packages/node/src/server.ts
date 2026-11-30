@@ -5,6 +5,7 @@ import {
   handoffOnPlans,
   type TeamWorkspace,
   ZONE_HEADER,
+  isKeyed,
   LATE,
   type FabricSettingView,
   type SandboxLayoutView,
@@ -195,6 +196,7 @@ import { ArchiveError } from "./archive/store.ts";
 import { type GivenSkills, SkillError, type SkillsService, type SkillWriter } from "./skills.ts";
 import type { Assets } from "./assets.ts";
 import { compressedJson, compressing, pickEncoding } from "./compress.ts";
+import { ChangeKeyError, type ChangeKeys } from "./change-keys.ts";
 import { type Capabilities, isAlwaysOn } from "./capabilities.ts";
 import { accountGitScope, handleGitGateway } from "./git-gateway.ts";
 import { AGENT_REPOSITORY_CLONE } from "./agent-repository.ts";
@@ -284,6 +286,8 @@ export interface AppContext {
   caps: () => Capabilities | null;
   presence: () => Promise<Presence>;
   log: (message: string) => void;
+  /** What this node remembers of the changes it was asked for with a key (change-keys.ts). */
+  changeKeys: ChangeKeys;
   /** A route's work stood in for (tests): undefined, its own. */
   routeWork?: (name: RouteName) => Promise<unknown> | undefined;
   /** Present when this node is a sandbox host: every sandbox it creates takes a slot first (compute/governed-host.ts). */
@@ -396,7 +400,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...SECURITY_HEADERS } });
 
 const statusOf = (error: unknown): number =>
-  error instanceof HttpError || error instanceof SandboxError || error instanceof PairingError || error instanceof TeamError || error instanceof SsoError ? error.status : 500;
+  error instanceof HttpError || error instanceof SandboxError || error instanceof PairingError || error instanceof TeamError || error instanceof SsoError || error instanceof ChangeKeyError ? error.status : 500;
 
 /** How soon a route's answer begins, whatever its work takes (core's RouteShape): its work may settle first. */
 export const HEAD_WITHIN_MS = 800;
@@ -877,7 +881,7 @@ export function createApp(ctx: AppContext) {
       const input = route.input ? route.input.parse(raw ?? {}) : undefined;
       const req = new Request("http://invincible.internal/", { signal });
       if (opts.held) heldRequests.add(req);
-      return handlers[name](input, p, req);
+      return perform(name, input, p, req);
     };
     const failure = async (response: Response) => {
       const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -5927,7 +5931,7 @@ export function createApp(ctx: AppContext) {
 
   /** A failure as whoever asked is told it: its status, and its words (an unexpected one's inside goes to the log alone). */
   function refusal(error: unknown, req: Request): { status: number; body: { error: string; issues?: unknown } } {
-    if (error instanceof HttpError || error instanceof SsoError || error instanceof PairingError || error instanceof SandboxError || error instanceof TeamError) {
+    if (error instanceof HttpError || error instanceof SsoError || error instanceof PairingError || error instanceof SandboxError || error instanceof TeamError || error instanceof ChangeKeyError) {
       return { status: error.status, body: { error: error.message } };
     }
     if (error instanceof ZodError) return { status: 400, body: { error: "invalid input", issues: error.issues } };
@@ -5936,6 +5940,23 @@ export function createApp(ctx: AppContext) {
     if (/not authorized|already|unknown or|refusing|no secret|not configured/.test(message)) return { status: 409, body: { error: message } };
     ctx.log(`error ${req.method} ${new URL(req.url).pathname}: ${message}`);
     return { status: 500, body: { error: "internal error" } };
+  }
+
+  /** A route's work. A change sent with a key is done once, whatever becomes of the request it came in (core's
+   * change-key.ts): its caller gone away, it goes on, and a repeat is answered with what came of it. */
+  function perform(name: RouteName, input: any, p: Principal, req: Request): unknown {
+    if (!isKeyed(routes[name].input)) return handlers[name](input, p, req);
+    const { key, ...rest } = input as { key?: string };
+    if (key === undefined) return handlers[name](input, p, req);
+    const on = new Request(req.url, { headers: req.headers });
+    return ctx.changeKeys.once(
+      { who: `${p.kind}:${p.device}`, key, route: name, input: rest },
+      async () => jsonOf(name, await handlers[name](rest, p, on)),
+      (error) => {
+        const { status, body } = refusal(error, req);
+        return { status, error: body.error };
+      },
+    );
   }
 
   /** What a JSON route answered with, as its value: a Response's read to its end, and its failure thrown as one. */
@@ -6024,7 +6045,7 @@ export function createApp(ctx: AppContext) {
       let work: unknown = ctx.routeWork?.(name);
       if (!work) {
         const input = route.input ? route.input.parse(body.length ? JSON.parse(new TextDecoder().decode(body)) : {}) : undefined;
-        work = handlers[name](input, principal, req);
+        work = perform(name, input, principal, req);
       }
       // What the PWA reads goes compressed. Answers that carry a credential (an invite, a token) never do.
       const compressed = route.method === "GET" || COMPRESSED_READS.has(name);

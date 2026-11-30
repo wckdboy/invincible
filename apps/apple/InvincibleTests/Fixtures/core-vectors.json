@@ -47910,5 +47910,284 @@
         "ask": null
       }
     ]
+  },
+  "changeKeys": {
+    "keys": [
+      {
+        "key": "aaaaaaaaaaaaaaaaaaaaaa",
+        "takes": true
+      },
+      {
+        "key": "aaaaaaaaaaaaaaaaaa-_Z9",
+        "takes": true
+      },
+      {
+        "key": "",
+        "takes": false
+      },
+      {
+        "key": "aaaaaaaaaaaaaaaaaaaaa",
+        "takes": false
+      },
+      {
+        "key": "aaaaaaaaaaaaaaaaaaaaaaa",
+        "takes": false
+      },
+      {
+        "key": "aaaaaaaaaaaaaaaaaaaa+/",
+        "takes": false
+      },
+      {
+        "key": "aaaaaaaaaaaaaaaaaaaaa=",
+        "takes": false
+      }
+    ],
+    "keptMs": 86400000,
+    "routes": [
+      {
+        "path": "/api/team/messages",
+        "body": {
+          "room": "forge",
+          "text": "Please look at the importer.",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "path": "/api/team/tasks",
+        "body": {
+          "room": "forge",
+          "assignee": "ada",
+          "title": "Notes",
+          "goal": "Write the notes of the week.",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "path": "/api/team/give",
+        "body": {
+          "goal": "Write the notes of the week.",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "path": "/api/team/steer",
+        "body": {
+          "agent": "ada",
+          "text": "Use the new schema.",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "path": "/api/team/primary-give",
+        "body": {
+          "goal": "Write the notes of the week.",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "path": "/api/team/primary-steer",
+        "body": {
+          "agent": "ada",
+          "text": "Use the new schema.",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "path": "/api/turns/steer",
+        "body": {
+          "turn": "tn_0123456789abcdefghijkl",
+          "text": "Shorter, please.",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "path": "/api/conversations/queue",
+        "body": {
+          "conversation": "cv_0123456789abcdefghijkl",
+          "text": "And then this.",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "path": "/api/loops/run",
+        "body": {
+          "name": "nightly",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "path": "/api/connectors/call",
+        "body": {
+          "connector": "forge",
+          "tool": "post",
+          "args": {
+            "text": "Released."
+          },
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "path": "/api/artifacts/save",
+        "body": {
+          "sandbox": "0123456789",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "outcomes": [
+      {
+        "status": 200,
+        "byNode": true,
+        "known": true
+      },
+      {
+        "status": 204,
+        "byNode": true,
+        "known": true
+      },
+      {
+        "status": 400,
+        "byNode": true,
+        "known": true
+      },
+      {
+        "status": 401,
+        "byNode": true,
+        "known": true
+      },
+      {
+        "status": 409,
+        "byNode": true,
+        "known": true
+      },
+      {
+        "status": 500,
+        "byNode": true,
+        "known": true
+      },
+      {
+        "status": 502,
+        "byNode": true,
+        "known": true
+      },
+      {
+        "status": 502,
+        "byNode": false,
+        "known": false
+      },
+      {
+        "status": 503,
+        "byNode": false,
+        "known": false
+      },
+      {
+        "status": 504,
+        "byNode": false,
+        "known": false
+      },
+      {
+        "status": 0,
+        "byNode": false,
+        "known": false
+      }
+    ],
+    "sends": [
+      {
+        "name": "lost, lost again, then answered: one change; the same words after that are another",
+        "steps": [
+          {
+            "send": "hello",
+            "status": 0,
+            "byNode": false,
+            "key": 0
+          },
+          {
+            "send": "hello",
+            "status": 0,
+            "byNode": false,
+            "key": 0
+          },
+          {
+            "send": "hello",
+            "status": 200,
+            "byNode": true,
+            "key": 0
+          },
+          {
+            "send": "hello",
+            "status": 200,
+            "byNode": true,
+            "key": 1
+          }
+        ]
+      },
+      {
+        "name": "refused by the node, its outcome is known",
+        "steps": [
+          {
+            "send": "hello",
+            "status": 409,
+            "byNode": true,
+            "key": 0
+          },
+          {
+            "send": "hello",
+            "status": 200,
+            "byNode": true,
+            "key": 1
+          }
+        ]
+      },
+      {
+        "name": "a proxy answering for a node that's away says nothing of it",
+        "steps": [
+          {
+            "send": "hello",
+            "status": 502,
+            "byNode": false,
+            "key": 0
+          },
+          {
+            "send": "hello",
+            "status": 200,
+            "byNode": true,
+            "key": 0
+          }
+        ]
+      },
+      {
+        "name": "other words are another change, and the first ones again too",
+        "steps": [
+          {
+            "send": "hello",
+            "status": 0,
+            "byNode": false,
+            "key": 0
+          },
+          {
+            "send": "hello, all",
+            "status": 0,
+            "byNode": false,
+            "key": 1
+          },
+          {
+            "send": "hello",
+            "status": 200,
+            "byNode": true,
+            "key": 2
+          }
+        ]
+      }
+    ],
+    "late": [
+      {
+        "path": "/api/team",
+        "asked": "/api/team?late=1"
+      },
+      {
+        "path": "/api/whoami?challenge=abc",
+        "asked": "/api/whoami?challenge=abc&late=1"
+      }
+    ]
   }
 }

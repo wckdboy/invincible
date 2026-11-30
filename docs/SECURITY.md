@@ -190,6 +190,12 @@ The review also confirmed what held up:
 - **What a request proves.** Every request of a device or a node is signed by its key over its method, path, time,
   nonce and the hash of its body (`packages/core/src/request-auth.ts`). The node takes it only within a minute of its
   time, only from an active device, and only once: it remembers each device's nonces for two minutes.
+- **A request repeated on purpose** (30 November 2026) is another request, signed anew: the nonces keep a captured one
+  from being played again, and a change's key (`packages/node/src/change-keys.ts`) keeps one of yours, sent again after
+  its answer was lost, from happening twice. A key is the asker's own (by kind and device): another device's same key is
+  another change, and a key used for something else is refused. What came of a keyed change stays in local.db for a day,
+  beside your chats, never in the log; of what was asked, only a digest. Checked by
+  `packages/node/test/change-keys.test.ts` and `change-once.e2e.test.ts`.
 - **The node it is for.** What a request signs names the node it is for, last: `invincible-req/v2`, the node's id.
   - **At another node:** a request for one node is refused, so a node that was sent one can't relay it to another of
     yours within its minute.

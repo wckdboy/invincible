@@ -37,6 +37,7 @@ import {
   PRIMARY_FIELD, PRIMARY_BEAM, agentField, beamAt, beamLine, RIM_ANGLE, RIM_DIM, strokeLight, type FieldClock, type FieldIdentity,
 } from "../../web/src/lib/field-orb.ts";
 import { ORB_ARRIVE, ORB_BURST, ORB_BURST_MOTES, ORB_EASE, ORB_LONGEST_STEP, ORB_MOODS, ORB_MOTION, ORB_MOVES, ORB_STAGES, orbBursts, orbClock, orbFrame, orbMoodOfExpression, orbMoodOfState, orbRand, orbSeed, orbStep, type OrbClock, type OrbMood } from "../../web/src/lib/orb-motion.ts";
+import { Once } from "../../web/src/lib/once.ts";
 import { namePrimary } from "../../web/src/lib/primary.ts";
 import { connectorState } from "../../web/src/lib/connector-state.ts";
 import { noticeFrom } from "../../web/src/lib/notices.ts";
@@ -2775,6 +2776,63 @@ const signInAsks = {
   ].map((c) => ({ ...c, ask: core.signInAsk(c.row as Parameters<typeof core.signInAsk>[0], c.holds) })),
 };
 
+// ---- changes that happen once (core's change-key.ts), and how long an answer has to begin -----------------------------
+// A change that isn't safe to repeat goes with a key made for it; while nobody knows what came of it, the same thing sent
+// again goes with the same key, and the node does it once. What an app holds to: the key's shape, the routes that take one
+// (with a body the node reads), which answers say what came of a change, the keys a place sends, step by step (numbered as
+// they are made), and how a GET says it reads a failure that comes after its answer began (`{ error, status }` at 200).
+const CHANGE_BODIES: Partial<Record<core.RouteName, Record<string, unknown>>> = {
+  postTeamMessage: { room: "forge", text: "Please look at the importer." },
+  giveTeamTask: { goal: "Write the notes of the week." },
+  giveToTeam: { goal: "Write the notes of the week." },
+  createTeamTask: { room: "forge", assignee: "ada", title: "Notes", goal: "Write the notes of the week." },
+  steerTeamTask: { agent: "ada", text: "Use the new schema." },
+  primarySteer: { agent: "ada", text: "Use the new schema." },
+  queueMessage: { conversation: "cv_0123456789abcdefghijkl", text: "And then this." },
+  steerTurn: { turn: "tn_0123456789abcdefghijkl", text: "Shorter, please." },
+  runLoop: { name: "nightly" },
+  callConnector: { connector: "forge", tool: "post", args: { text: "Released." } },
+  saveArtifact: { sandbox: "0123456789" },
+};
+const CHANGE_KEY_SAMPLE = "a".repeat(22);
+const changeRoutes = (Object.keys(core.routes) as core.RouteName[])
+  .filter((name) => core.isKeyed(core.routes[name].input))
+  .map((name) => {
+    const body = CHANGE_BODIES[name];
+    if (!body) throw new Error(`${name} takes a change's key: give it a body here`);
+    const keyed = { ...body, key: CHANGE_KEY_SAMPLE };
+    const read = core.routes[name].input!.safeParse(keyed);
+    if (!read.success) throw new Error(`${name}: ${read.error.message}`);
+    return { path: core.routes[name].path, body: keyed };
+  });
+const CHANGE_STEPS: { name: string; steps: { send: string; status: number; byNode: boolean }[] }[] = [
+  { name: "lost, lost again, then answered: one change; the same words after that are another", steps: [{ send: "hello", status: 0, byNode: false }, { send: "hello", status: 0, byNode: false }, { send: "hello", status: 200, byNode: true }, { send: "hello", status: 200, byNode: true }] },
+  { name: "refused by the node, its outcome is known", steps: [{ send: "hello", status: 409, byNode: true }, { send: "hello", status: 200, byNode: true }] },
+  { name: "a proxy answering for a node that's away says nothing of it", steps: [{ send: "hello", status: 502, byNode: false }, { send: "hello", status: 200, byNode: true }] },
+  { name: "other words are another change, and the first ones again too", steps: [{ send: "hello", status: 0, byNode: false }, { send: "hello, all", status: 0, byNode: false }, { send: "hello", status: 200, byNode: true }] },
+];
+const changeKeys = {
+  keys: [CHANGE_KEY_SAMPLE, `${"a".repeat(18)}-_Z9`, "", "a".repeat(21), "a".repeat(23), `${"a".repeat(20)}+/`, `${"a".repeat(21)}=`].map((key) => ({ key, takes: core.CHANGE_KEY.test(key) })),
+  keptMs: core.CHANGE_KEPT_MS,
+  routes: changeRoutes,
+  outcomes: ([[200, true], [204, true], [400, true], [401, true], [409, true], [500, true], [502, true], [502, false], [503, false], [504, false], [0, false]] as const).map(([status, byNode]) => ({ status, byNode, known: core.outcomeKnown(status, byNode) })),
+  sends: CHANGE_STEPS.map(({ name, steps }) => {
+    const place = new Once();
+    const made: string[] = [];
+    return {
+      name,
+      steps: steps.map(({ send, status, byNode }) => {
+        const key = place.keyFor("/api/team/messages", { room: "forge", text: send });
+        if (!core.CHANGE_KEY.test(key)) throw new Error(`a key made here isn't one: ${key}`);
+        if (!made.includes(key)) made.push(key);
+        if (core.outcomeKnown(status, byNode)) place.settled();
+        return { send, status, byNode, key: made.indexOf(key) };
+      }),
+    };
+  }),
+  late: ["/api/team", "/api/whoami?challenge=abc"].map((path) => ({ path, asked: core.readsLate(path) })),
+};
+
 const vectors = {
   about: "Made by apps/apple/scripts/vectors.ts from packages/core (and the PWA's roster). Every key here is a fake made for these tests.",
   auth: {
@@ -2848,6 +2906,7 @@ const vectors = {
   projectGit,
   connect,
   signInAsks,
+  changeKeys,
 };
 const text = `${JSON.stringify(vectors, null, 2)}\n`;
 if (Bun.argv.includes("--check")) {

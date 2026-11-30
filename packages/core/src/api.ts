@@ -3,6 +3,7 @@ import { OutsideAddInput, OutsideAnswerInput, OutsideDecideInput, OutsideGiveInp
 import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { AttachmentId, AttachmentName, AttachmentRef, AttachmentType } from "./attachment-ref.ts";
 export { AttachmentId, AttachmentName, AttachmentRef, AttachmentType };
+import { OnceKey } from "./change-key-input.ts";
 import { AgentLabel, ConnectorArgs, ToolName } from "./connectors.ts";
 import { GithubUsername, PublicOrigin, SsoProvider, SsoSetInput } from "./connect.ts";
 import { ActionId, ArtifactId, ConnectorId, LoopName, LoopStatus, NoticeKey, NoticeSeverity, SCREEN_SESSION_MAX_MINUTES, ScreenSessionId, THINKING_EFFORTS } from "./events.ts";
@@ -886,9 +887,9 @@ export const routes = {
   /** Stop a turn: the only thing that does, besides the node's own limit for one turn. */
   stopTurn: { method: "POST", path: "/api/turns/stop", scope: "chat", input: z.strictObject({ turn: TurnId }) },
   /** Steer: your message reaches it at the next safe point, and the turn goes on with it. */
-  steerTurn: { method: "POST", path: "/api/turns/steer", scope: "chat", input: z.strictObject({ turn: TurnId, text: QueuedText }) },
+  steerTurn: { method: "POST", path: "/api/turns/steer", scope: "chat", input: z.strictObject({ turn: TurnId, text: QueuedText, key: OnceKey }) },
   /** Queue: kept on the node behind a kept chat, sent as its next turn when the one before it ends well. */
-  queueMessage: { method: "POST", path: "/api/conversations/queue", scope: "chat", input: z.strictObject({ conversation: ConversationId, text: QueuedText, role: Name.optional() }) },
+  queueMessage: { method: "POST", path: "/api/conversations/queue", scope: "chat", input: z.strictObject({ conversation: ConversationId, text: QueuedText, role: Name.optional(), key: OnceKey }) },
   editQueued: { method: "POST", path: "/api/conversations/queue/edit", scope: "chat", input: z.strictObject({ conversation: ConversationId, id: QueuedId, text: QueuedText }) },
   /** Remove one queued message, or (no id) discard them all. */
   removeQueued: { method: "POST", path: "/api/conversations/queue/remove", scope: "chat", input: z.strictObject({ conversation: ConversationId, id: QueuedId.optional() }) },
@@ -1168,7 +1169,7 @@ export const routes = {
   draftLoop: { method: "POST", path: "/api/loops/drafts", scope: "chat", input: LoopDraftInput },
   dismissLoopDraft: { method: "POST", path: "/api/loops/drafts/dismiss", scope: "brain:write", input: z.strictObject({ id: LoopDraftId }) },
   removeLoop: { method: "POST", path: "/api/loops/remove", scope: "brain:write", input: z.strictObject({ name: LoopName }) },
-  runLoop: { method: "POST", path: "/api/loops/run", scope: "brain:write", input: z.strictObject({ name: LoopName }) },
+  runLoop: { method: "POST", path: "/api/loops/run", scope: "brain:write", input: z.strictObject({ name: LoopName, key: OnceKey }) },
   loopRuns: {
     method: "POST",
     path: "/api/loops/runs",
@@ -1276,6 +1277,8 @@ export const routes = {
        * you started), instead of running it now. Standing orders still answer it.
        */
       ask: z.strictObject({ run: z.string().regex(/^q-[a-z0-9]{1,16}$/).optional() }).optional(),
+      /** Sent again with the same key, the tool runs (or is filed) once (change-key.ts). */
+      key: OnceKey,
     }),
   },
   /** One tool's whole definition, for a call: an MCP server's read from it now and held to its pin; a template's as installed. */
@@ -1468,6 +1471,8 @@ export const routes = {
       on: z.string().min(1).max(128).optional(),
       /** Set by a full node relaying an arm's request: the arm may only keep its own sandboxes' work. */
       run: z.string().max(64).optional(),
+      /** Sent again with the same key, it is kept once (change-key.ts). */
+      key: OnceKey,
     }),
   },
   /** One file of an artifact, as bytes (text and raster images inline, the rest as a download). */
@@ -1712,6 +1717,7 @@ export const routes = {
  * What a route says of itself. `raw`: it answers as it answers, not with one JSON value (a file's bytes, events as they
  * come), so the node can't begin its answer for it; every other route's answer begins within a second, whatever its
  * work takes (the node's server.ts, HEAD_WITHIN_MS), and one that answers anything else without saying so is refused.
+ * One whose input takes a key does a change once however often it is sent (change-key.ts).
  */
 interface RouteShape {
   method: "GET" | "POST";

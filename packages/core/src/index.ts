@@ -21,6 +21,8 @@ export * from "./plain.ts";
 export * from "./skills.ts";
 export * from "./skills-input.ts";
 export * from "./bytes.ts";
+export * from "./change-key.ts";
+export * from "./change-key-input.ts";
 export * from "./canonical.ts";
 export * from "./connect.ts";
 export * from "./connectors.ts";
