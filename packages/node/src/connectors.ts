@@ -709,8 +709,9 @@ export class ConnectorService {
     }
     let live: Awaited<ReturnType<typeof describeMcpTool>>;
     try {
-      // (A package's server: over its sandbox's stdio, started if it isn't running.)
-      const transport = manifest.package ? await this.packageTransport(manifest) : undefined;
+      // (A package's server: over its sandbox's stdio, started if it isn't running, and held to this tool's pin: a definition
+      // you haven't reviewed is read to nobody.)
+      const transport = manifest.package ? await this.packageTransport(manifest, tool.remote) : undefined;
       live = await describeMcpTool({ vault: this.o.vault, ...(this.o.fetch ? { fetch: this.o.fetch } : {}), oauth: { save: this.keepRotated }, ...(transport ? { transport } : {}) }, manifest, tool.remote);
     } catch (error) {
       if (error instanceof ConnectorCallError) throw error;

@@ -361,6 +361,9 @@ describe("an MCP server shipped as a package", () => {
     await admin("stopPackage", { id: "notes" });
     const held = await arm("callConnector", { connector: "notes", tool: "echo", args: { text: "x" } });
     expect([held.status, held.body.error]).toEqual([409, expect.stringContaining("isn't what you reviewed")]);
+    // Nor is its new definition read to an agent.
+    const described = await arm("connectorTool", { connector: "notes", tool: "echo" });
+    expect([described.status, described.body.error]).toEqual([409, expect.stringContaining("isn't what you reviewed")]);
     expect((await connector("notes"))!.package!.sandbox.changed).toEqual(["echo"]);
     expect((await admin<{ notices: { key: string }[] }>("notices")).body.notices.map((n) => n.key)).toContain("mcp-tools:notes");
     // The tools it still has as reviewed are called as ever.
