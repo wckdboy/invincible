@@ -18,7 +18,7 @@ import {
 import { b64u, canonical } from "@invincible/core";
 import type { z } from "zod";
 import { verifyCard } from "./jws.ts";
-import { A2ANetError, call, events, open, type Resolve } from "./net.ts";
+import { A2ANetError, call, events, open, readCapped, type Resolve } from "./net.ts";
 
 /*
  * Invincible as an A2A client: an outside agent's card read and checked, and the protocol's calls to it over the binding
@@ -73,6 +73,8 @@ function readJson(text: string, what: string): unknown {
 }
 
 const CALL_MS = 60_000;
+/** What is read of a stream call's answer that isn't its events: an error's words, no more. */
+const ERROR_BYTES = 64 * 1024;
 /** A send may wait while the agent works where it ignores returnImmediately; a stream holds while the work goes on. */
 const SEND_MS = 10 * 60_000;
 const STREAM_MS = 60 * 60_000;
@@ -224,18 +226,19 @@ export class A2AClient {
     );
     const type = response.headers.get("content-type") ?? "";
     if (response.status !== 200 || !type.startsWith("text/event-stream")) {
-      const text = await response.text().catch(() => "");
+      // (Read no further than an error's worth, however much it sends: a stream's answer that isn't events is one.)
+      const text = await readCapped(response, ERROR_BYTES).catch(() => "");
       if (response.status === 200) {
         // (A JSON-RPC error comes back as JSON, not as a stream.)
         try {
-          const body = A2ARpcAnswer.safeParse(JSON.parse(text.slice(0, A2A_LIMITS.answerBytes)));
+          const body = A2ARpcAnswer.safeParse(JSON.parse(text));
           if (body.success && body.data.error) throw new A2ACallError(`it answered with an error (${body.data.error.code}): ${body.data.error.message.slice(0, 300)}`);
         } catch (error) {
           if (error instanceof A2ACallError) throw error;
         }
         throw new A2ACallError(`it answered a stream with ${type.split(";")[0] || "no type"}, not events`);
       }
-      throw refusal(response.status, text.slice(0, 64 * 1024));
+      throw refusal(response.status, text);
     }
     for await (const data of events(response, { eventCap: A2A_LIMITS.answerBytes, totalCap: STREAM_TOTAL, idleMs: STREAM_IDLE_MS })) {
       let body = readJson(data, "an event of its stream");

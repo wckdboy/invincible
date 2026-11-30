@@ -114,3 +114,16 @@ describe("R2: a receipt's digest", () => {
     expect(outside.tasks()).toEqual([]);
   });
 });
+
+describe("R3: a stream call's answer that isn't events", () => {
+  test("is read no further than a cap, however large it is", async () => {
+    const w = world({ streaming: true, hugeAnswer: 64 * 1024 * 1024 });
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+    const ended = await settle(outside, given.id);
+    expect(ended.state).toBe("unreachable");
+    expect(w.pulled()).toBeLessThan(2 * 1024 * 1024);
+  });
+});
