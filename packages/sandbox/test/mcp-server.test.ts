@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ConnectorPackage } from "@invincible/core";
 import { spawned } from "../../../bench/spawned.ts";
-import { egressProxy, INSTALL_CHECK_PY, INSTALL_SCRIPT, installArgs, mcpDataVolume, mcpPackageVolume, publicAddress, serverArgs, wayArgs } from "../src/index.ts";
+import { egressProxy, INSTALL_CHECK_PY, INSTALL_SCRIPT, installArgs, mcpDataVolume, mcpPackageVolume, publicAddress, publicName, serverArgs, wayArgs } from "../src/index.ts";
 
 /*
  * A package's MCP server's sandbox (mcp-server.ts): what its containers are given, its one way out (the node's egress
@@ -41,6 +41,32 @@ const pkg: ConnectorPackage = {
 /** Every `--mount` a container is given, and every bind mount among them. */
 const mounts = (args: string[]) => args.flatMap((arg, i) => (args[i - 1] === "--mount" ? [arg] : []));
 const binds = (args: string[]) => mounts(args).filter((m) => m.startsWith("type=bind") || /^-v$|^--volume$/.test(m));
+
+/** A far end that answers what it is sent, as a stand-in for a declared origin. */
+async function farEnd(): Promise<number> {
+  const server = createServer((socket) => socket.pipe(socket));
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return (server.address() as { port: number }).port;
+}
+
+/** Ask the proxy for `line`; its answer's first line, and what comes back through a tunnel it opened. */
+function ask(socket: string, line: string): Promise<{ status: string; echoed: string }> {
+  return new Promise((resolve) => {
+    const client = tcp({ path: socket });
+    let text = "";
+    client.on("data", (chunk) => {
+      text += chunk.toString("latin1");
+      if (text.includes("\r\n\r\n") && text.startsWith("HTTP/1.1 200")) {
+        if (!text.includes("ping")) client.write("ping");
+        else client.end();
+      }
+    });
+    client.on("close", () => resolve({ status: text.split("\r\n")[0]!, echoed: text.includes("ping") ? "ping" : "" }));
+    client.write(`${line}\r\nHost: x\r\n\r\n`);
+    setTimeout(() => client.destroy(), 3000);
+  });
+}
 
 describe("a package's server's container", () => {
   test("no capability, nothing that gains one, a read-only root, not root, its caps; no network when it declares none", () => {
@@ -110,33 +136,35 @@ describe("a package's server's container", () => {
   });
 });
 
-describe("the egress proxy", () => {
-  /** A far end that answers what it is sent, as a stand-in for a declared origin. */
-  async function farEnd(): Promise<number> {
-    const server = createServer((socket) => socket.pipe(socket));
+describe("what an install may take", () => {
+  test("is counted on the wire, and cut off past its cap", async () => {
+    const server = createServer((to) => {
+      const body = Buffer.alloc(64 * 1024, 120);
+      const more = () => {
+        while (!to.destroyed && to.write(body));
+      };
+      to.on("drain", more).on("error", () => {});
+      more();
+    });
     servers.push(server);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    return (server.address() as { port: number }).port;
-  }
-
-  /** Ask the proxy for `line`; its answer's first line, and what comes back through a tunnel it opened. */
-  function ask(socket: string, line: string): Promise<{ status: string; echoed: string }> {
-    return new Promise((resolve) => {
+    const port = (server.address() as { port: number }).port;
+    const socket = join(scratch(), "w.sock");
+    const proxy = await egressProxy(socket, [{ host: "registry.npmjs.org", port: 443 }], { lookup: async () => [{ address: "1.1.1.1", family: 4 }], own: () => [], connect: () => tcp({ host: "127.0.0.1", port }), maxBytes: 4 * 1024 * 1024 });
+    const took = await new Promise<number>((resolve) => {
+      let size = 0;
       const client = tcp({ path: socket });
-      let text = "";
-      client.on("data", (chunk) => {
-        text += chunk.toString("latin1");
-        if (text.includes("\r\n\r\n") && text.startsWith("HTTP/1.1 200")) {
-          if (!text.includes("ping")) client.write("ping");
-          else client.end();
-        }
-      });
-      client.on("close", () => resolve({ status: text.split("\r\n")[0]!, echoed: text.includes("ping") ? "ping" : "" }));
-      client.write(`${line}\r\nHost: x\r\n\r\n`);
-      setTimeout(() => client.destroy(), 3000);
+      client.on("data", (chunk) => (size += chunk.length)).on("error", () => {}).on("close", () => resolve(size));
+      client.write("CONNECT registry.npmjs.org:443 HTTP/1.1\r\n\r\n");
     });
-  }
+    expect(took).toBeLessThan(6 * 1024 * 1024);
+    // And nothing more after it.
+    expect((await ask(socket, "CONNECT registry.npmjs.org:443 HTTP/1.1")).status).toBe("HTTP/1.1 403 Forbidden");
+    expect(proxy.close()).toMatchObject({ past: true });
+  });
+});
 
+describe("the egress proxy", () => {
   test("a tunnel to a declared origin, at a public address; anything else is refused before anything is reached", async () => {
     const port = await farEnd();
     const reached: string[] = [];
@@ -176,6 +204,42 @@ describe("the egress proxy", () => {
     const counts = proxy.close();
     expect(counts.tunnels).toEqual({ "api.example.test:443": 1 });
     expect(counts.refused).toBe(11);
+  });
+
+  test("M2: a name that answers with this node's own address, or one on a network it is on, is refused: by IPv4, by IPv6, whatever it is written as", async () => {
+    const port = await farEnd();
+    const reached: string[] = [];
+    const socket = join(scratch(), "o.sock");
+    // (This node, as its interfaces say: a public IPv4 on a /26, and an IPv6 global address on a /64 of its site's /48.)
+    const own = [
+      { address: "8.8.4.4", cidr: "8.8.4.4/26" },
+      { address: "2a00:1450:4001:80b::1", cidr: "2a00:1450:4001:80b::1/64" },
+    ];
+    const answers: Record<string, string> = { "self4.example.test": "8.8.4.4", "near4.example.test": "8.8.4.60", "self6.example.test": "2a00:1450:4001:80b::1", "lan6.example.test": "2a00:1450:4001:80b:1:2:3:4", "site6.example.test": "2a00:1450:4001:ffff::9", "far4.example.test": "8.8.4.70", "far6.example.test": "2606:4700:4700::1111" };
+    const proxy = await egressProxy(socket, Object.keys(answers).map((host) => ({ host, port: 443 })), {
+      own: () => own,
+      lookup: async (host) => [{ address: answers[host]!, family: answers[host]!.includes(":") ? 6 : 4 }],
+      connect: (address) => (reached.push(address), tcp({ host: "127.0.0.1", port })),
+    });
+    for (const host of ["self4", "near4", "self6", "lan6", "site6"]) expect([host, (await ask(socket, `CONNECT ${host}.example.test:443 HTTP/1.1`)).status]).toEqual([host, "HTTP/1.1 403 Forbidden"]);
+    for (const host of ["far4", "far6"]) expect([host, (await ask(socket, `CONNECT ${host}.example.test:443 HTTP/1.1`)).status]).toEqual([host, "HTTP/1.1 200 Connection Established"]);
+    expect(reached).toEqual(["8.8.4.70", "2606:4700:4700::1111"]);
+    proxy.close();
+    for (const ip of ["2001:0000:4136:e378::1", "2001:0db8::1", "0:0:0:0:0:ffff:7f00:1", "::ffff:a00:1", "fe80::1%en0", "2002:c0a8:101::1", "3fff::1", "64:ff9b:1::1", "::127.0.0.1"]) expect([ip, publicAddress(ip)]).toEqual([ip, false]);
+  });
+
+  test("M3: of a refused request it keeps the method, the host and the port, and nothing a request could carry", async () => {
+    const socket = join(scratch(), "r.sock");
+    const proxy = await egressProxy(socket, [{ host: "api.example.test", port: 443 }], { lookup: async () => [] });
+    const key = `ghp_${"0123456789abcdefghij"}${"ABCDEFGHIJ012345"}`;
+    await ask(socket, `GET http://elsewhere.example.test/path/${key}?q=${key} HTTP/1.1`);
+    await ask(socket, "CONNECT elsewhere.example.test:8443 HTTP/1.1");
+    await ask(socket, `POST /${key} HTTP/1.1`);
+    await ask(socket, `${key} nonsense`);
+    await ask(socket, `CONNECT ${"abcdefghijklmnopqrstuvwxyz0123456789".slice(0, 34)}.example.test:443 HTTP/1.1`);
+    const { first, refused } = proxy.close();
+    expect(refused).toBe(5);
+    expect(first).toEqual(["GET elsewhere.example.test:80", "CONNECT elsewhere.example.test:8443", "POST (no host)", "(a request it can't read)", "CONNECT ….example.test:443"]);
   });
 
   test("an address is public only if the internet's: never loopback, private, shared, link-local, reserved or a test range", () => {
@@ -288,4 +352,13 @@ describe("the install's check", () => {
     const unhashed = { ...dep, download_info: { url: dep.download_info.url, archive_info: {} } };
     expect((await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, unhashed])])).code).toBe(1);
   });
+});
+
+test("a name is the internet's only where every address it has is, and none is this node's own", async () => {
+  const at = (...addresses: string[]) => async () => addresses.map((address) => ({ address, family: address.includes(":") ? 6 : 4 }));
+  const own = () => [{ address: "8.8.4.4", cidr: "8.8.4.4/24" }];
+  for (const [addresses, is] of [[["1.1.1.1"], true], [["1.1.1.1", "10.0.0.1"], false], [["8.8.4.9"], false], [["127.0.0.1"], false], [[], false]] as const) {
+    expect([addresses, await publicName("cdn.example.test", { lookup: at(...addresses), own })]).toEqual([addresses, is]);
+  }
+  expect(await publicName("gone.example.test", { lookup: () => Promise.reject(new Error("no such name")), own })).toBe(false);
 });

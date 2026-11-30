@@ -1,8 +1,9 @@
 import { chownSync, mkdirSync, rmdirSync, unlinkSync } from "node:fs";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP, connect as tcp, createServer, type Socket } from "node:net";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
-import { canonical, type ConnectorPackage, PACKAGE_DEFAULTS, randomBytes, redact, sha256Bytes, utf8 } from "@invincible/core";
+import { canonical, type ConnectorPackage, PACKAGE_DEFAULTS, randomBytes, sha256Bytes, utf8 } from "@invincible/core";
 import { FORWARD_PY } from "./install-cache.ts";
 import { DEFAULT_IMAGE } from "./spec.ts";
 
@@ -428,39 +429,91 @@ const MOST_HEAD = 8192;
 const MOST_OPEN = 64;
 const IDLE_MS = 120_000;
 
-/** Whether an address is one anyone may reach over the internet: never this machine, a private, shared, link-local, reserved or documentation range. */
-export function publicAddress(ip: string): boolean {
-  const kind = isIP(ip);
-  if (kind === 4) {
-    const [a, b, c] = ip.split(".").map(Number) as [number, number, number, number];
-    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
-    if (a === 100 && b >= 64 && b <= 127) return false; // shared (CGNAT), a tailnet's
-    if (a === 169 && b === 254) return false; // link-local, the metadata address
-    if (a === 172 && b >= 16 && b <= 31) return false;
-    if (a === 192 && b === 168) return false;
-    if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
-    if (a === 198 && (b === 18 || b === 19)) return false;
-    if (a === 198 && b === 51 && c === 100) return false;
-    if (a === 203 && b === 0 && c === 113) return false;
-    return true;
+/** An address's bytes (4 or 16), however it is written; null where it isn't one (a zone names an interface of this machine's). */
+function ipBytes(ip: string): Uint8Array | null {
+  if (isIP(ip) === 4) return Uint8Array.from(ip.split(".").map(Number));
+  if (isIP(ip) !== 6 || ip.includes("%")) return null;
+  // (The dotted end, where it has one, as its two groups.)
+  const text = ip.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_, a, b, c, d) => `${((Number(a) << 8) | Number(b)).toString(16)}:${((Number(c) << 8) | Number(d)).toString(16)}`);
+  const [left, right] = text.split("::") as [string, string | undefined];
+  const groups = (part: string | undefined) => (part ? part.split(":").map((g) => Number.parseInt(g, 16)) : []);
+  const [head, tail] = [groups(left), groups(right)];
+  const all = right === undefined ? head : [...head, ...Array<number>(8 - head.length - tail.length).fill(0), ...tail];
+  return Uint8Array.from(all.flatMap((g) => [g >> 8, g & 255]));
+}
+/** Whether two addresses of one kind share their first `bits` bits. */
+function shares(a: Uint8Array, b: Uint8Array, bits: number): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < bits; i++) if (((a[i >> 3]! ^ b[i >> 3]!) >> (7 - (i & 7))) & 1) return false;
+  return true;
+}
+const within = (ip: Uint8Array, cidr: string): boolean => {
+  const [base, bits] = cidr.split("/") as [string, string];
+  const at = ipBytes(base);
+  return at !== null && shares(ip, at, Number(bits));
+};
+/** IPv4 that is never the internet's: this machine's, private, shared (CGNAT, a tailnet's), link-local (the metadata
+ * address), reserved, test and benchmark ranges, multicast. */
+const NEVER_4 = ["0.0.0.0/8", "10.0.0.0/8", `100.${64}.0.0/10`, "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3"];
+/** IPv6 within 2000::/3 that is never the internet's either: what carries an IPv4 address (Teredo, 6to4), and documentation. */
+const NEVER_6 = ["2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20"];
+
+/** This node's own addresses, with the network each is on, as its interfaces say them. */
+export type OwnAddresses = () => readonly { address: string; cidr: string | null }[];
+export const ownAddresses: OwnAddresses = () => Object.values(networkInterfaces()).flatMap((list) => (list ?? []).map(({ address, cidr }) => ({ address, cidr })));
+
+/**
+ * Whether an address is one anyone may reach over the internet: never this machine, a private, shared, link-local, reserved
+ * or documentation range, nor (`own`) this node's own addresses and the networks they are on: its interfaces' prefixes, and
+ * for IPv6 the whole /48 a site is given, whose other networks are yours too and have global addresses.
+ */
+export function publicAddress(ip: string, own: readonly { address: string; cidr: string | null }[] = []): boolean {
+  const at = ipBytes(ip);
+  if (!at) return false;
+  if (at.length === 16) {
+    // An IPv4 address written as IPv6 (mapped, or through NAT64) is judged as what it is.
+    if (within(at, "::ffff:0:0/96") || within(at, "64:ff9b::/96")) return publicAddress([...at.slice(12)].join("."), own);
+    if (!within(at, "2000::/3") || NEVER_6.some((cidr) => within(at, cidr))) return false;
+  } else if (NEVER_4.some((cidr) => within(at, cidr))) return false;
+  return !own.some(({ address, cidr }) => {
+    const mine = ipBytes(address.split("%")[0]!);
+    if (!mine || mine.length !== at.length) return false;
+    if (shares(at, mine, at.length * 8) || (cidr !== null && within(at, cidr.replace(/%[^/]*/, "")))) return true;
+    return at.length === 16 && within(mine, "2000::/3") && shares(at, mine, 48);
+  });
+}
+
+/**
+ * A refused request, as it is kept: its method, its host and its port, and nothing a request could carry (its path, its
+ * query, a header). A host's long labels are left out: a name is words, and anything longer could be what it was told to carry.
+ */
+function refusedAs(line: string): string {
+  const asked = line.match(/^([A-Z]{1,10}) (\S{1,4096}) HTTP\/1\.[01]$/);
+  if (!asked) return "(a request it can't read)";
+  const [, method, target] = asked as unknown as [string, string, string];
+  let host = "";
+  let port = "";
+  if (method === "CONNECT") [host, port] = [target.replace(/:\d*$/, ""), target.match(/:(\d{1,5})$/)?.[1] ?? ""];
+  else {
+    try {
+      const url = new URL(target);
+      [host, port] = [url.hostname, url.port || (url.protocol === "https:" ? "443" : "80")];
+    } catch {
+      return `${method} (no host)`;
+    }
   }
-  if (kind !== 6) return false;
-  const h = ip.toLowerCase();
-  const mapped = h.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/) ?? h.match(/^64:ff9b::(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return publicAddress(mapped[1]!);
-  if (/^::ffff:|^64:ff9b:/.test(h)) return false;
-  if (h === "::" || h === "::1") return false;
-  // ULA (fc00::/7), link-local (fe80::/10), multicast (ff00::/8), documentation (2001:db8::/32), discard (100::/64), 6to4 and Teredo (which carry an IPv4 address).
-  if (/^f[cd]/.test(h) || /^fe[89ab]/.test(h) || /^ff/.test(h) || /^2001:0?db8:/.test(h) || /^100::/.test(h) || /^2002:/.test(h) || /^2001:0?:/.test(h)) return false;
-  return /^[23]/.test(h);
+  if (!/^[A-Za-z0-9.-]{1,253}$/.test(host)) return `${method} (no host)`;
+  return `${method} ${host.toLowerCase().split(".").map((label) => (label.length > 24 ? "…" : label)).join(".").slice(0, 100)}${port ? `:${port}` : ""}`;
 }
 
 export interface EgressCounts {
   /** The tunnels it opened, by origin (host:port). */
   tunnels: Record<string, number>;
-  /** How many it refused, and the first of them, as they were asked or why. */
+  /** How many it refused, and the first of them: each one's method, host and port, and no more. */
   refused: number;
   first: string[];
+  /** It fetched past what it may (an install's): cut off there, and nothing more. */
+  past?: true;
 }
 
 export interface EgressProxy {
@@ -471,20 +524,28 @@ export interface EgressProxy {
 
 export type Lookup = (host: string) => Promise<{ address: string; family: number }[]>;
 
+/** Whether a name is the internet's: every address it has is a public one, and none this node's own. */
+export async function publicName(host: string, o: { lookup?: Lookup; own?: OwnAddresses } = {}): Promise<boolean> {
+  const addresses = await (o.lookup ?? ((name) => dnsLookup(name, { all: true, verbatim: true })))(host).catch(() => []);
+  return addresses.length > 0 && addresses.every((a) => publicAddress(a.address, (o.own ?? ownAddresses)()));
+}
+
 /**
  * The node's proxy for one package's server (or its install), on the unix socket `path`: a tunnel for each `CONNECT
  * host:port` to one of `allowed`, to a public address that name resolves to; everything else refused. `connect` opens
- * the far end (tests: a stand-in), `lookup` resolves a name (tests: a stand-in).
+ * the far end, `lookup` resolves a name, and `own` says this node's own addresses as they are then (tests: stand-ins).
  */
 export async function egressProxy(
   path: string,
   allowed: readonly { host: string; port: number }[],
-  opts: { connect?: (address: string, port: number) => Socket; lookup?: Lookup; idleMs?: number } = {},
+  opts: { connect?: (address: string, port: number) => Socket; lookup?: Lookup; own?: OwnAddresses; idleMs?: number; maxBytes?: number } = {},
 ): Promise<EgressProxy> {
   const may = new Set(allowed.map((a) => `${a.host.toLowerCase()}:${a.port}`));
   const lookup: Lookup = opts.lookup ?? ((host) => dnsLookup(host, { all: true, verbatim: true }));
   const counts: EgressCounts = { tunnels: {}, refused: 0, first: [] };
   const open = new Set<Socket>();
+  /** What every tunnel has brought in, against the most this proxy's may (an install's). */
+  let brought = 0;
   const kept = (socket: Socket) => {
     open.add(socket);
     socket.once("close", () => open.delete(socket));
@@ -493,12 +554,13 @@ export async function egressProxy(
   };
   const refuse = (client: Socket, why: string) => {
     counts.refused++;
-    if (counts.first.length < 5) counts.first.push(redact(why).slice(0, 200));
+    if (counts.first.length < 5) counts.first.push(why);
     client.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
   };
   const server = createServer((client) => {
     kept(client).on("error", () => client.destroy());
-    if (open.size > MOST_OPEN) return refuse(client, "a tunnel past the most open at once");
+    if (open.size > MOST_OPEN) return refuse(client, "(a tunnel past the most open at once)");
+    if (counts.past) return refuse(client, "(past the most it may fetch)");
     let head = Buffer.alloc(0);
     const read = (chunk: Buffer) => {
       head = Buffer.concat([head, chunk]);
@@ -506,7 +568,7 @@ export async function egressProxy(
       if (end < 0) {
         if (head.length > MOST_HEAD) {
           client.off("data", read);
-          refuse(client, "a request too long to read");
+          refuse(client, "(a request too long to read)");
         }
         return;
       }
@@ -515,11 +577,11 @@ export async function egressProxy(
       const line = head.subarray(0, head.indexOf("\r\n")).toString("latin1");
       const asked = line.match(/^CONNECT ([A-Za-z0-9.-]{1,253}):([0-9]{1,5}) HTTP\/1\.[01]$/);
       const origin = asked ? `${asked[1]!.toLowerCase()}:${Number(asked[2])}` : null;
-      if (!asked || !origin || !may.has(origin)) return refuse(client, line);
+      if (!asked || !origin || !may.has(origin)) return refuse(client, refusedAs(line));
       void lookup(asked[1]!.toLowerCase())
         .then((addresses) => {
           // Every address the name has must be public: a name that answers with any private one is refused whole.
-          if (!addresses.length || addresses.some((a) => !publicAddress(a.address))) return refuse(client, `${origin} resolves to an address that isn't public`);
+          if (!addresses.length || addresses.some((a) => !publicAddress(a.address, (opts.own ?? ownAddresses)()))) return refuse(client, `${refusedAs(line)} (not at a public address)`);
           const far = kept((opts.connect ?? ((address, port) => tcp({ host: address, port })))(addresses[0]!.address, Number(asked[2])));
           far.on("error", () => {
             far.destroy();
@@ -527,6 +589,13 @@ export async function egressProxy(
           });
           far.once("close", () => client.destroy());
           client.once("close", () => far.destroy());
+          if (opts.maxBytes !== undefined) {
+            far.on("data", (chunk: Buffer) => {
+              if ((brought += chunk.length) <= opts.maxBytes!) return;
+              counts.past = true;
+              for (const socket of open) socket.destroy();
+            });
+          }
           far.once("connect", () => {
             counts.tunnels[origin] = (counts.tunnels[origin] ?? 0) + 1;
             client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -537,7 +606,7 @@ export async function egressProxy(
             client.resume();
           });
         })
-        .catch(() => refuse(client, `${origin} doesn't resolve`));
+        .catch(() => refuse(client, `${refusedAs(line)} (doesn't resolve)`));
     };
     client.on("data", read);
   });
@@ -545,7 +614,7 @@ export async function egressProxy(
     server.once("error", reject);
     server.listen(path, () => resolve());
   });
-  const snapshot = (): EgressCounts => ({ tunnels: { ...counts.tunnels }, refused: counts.refused, first: [...counts.first] });
+  const snapshot = (): EgressCounts => ({ tunnels: { ...counts.tunnels }, refused: counts.refused, first: [...counts.first], ...(counts.past ? { past: true as const } : {}) });
   return {
     counts: snapshot,
     close() {
