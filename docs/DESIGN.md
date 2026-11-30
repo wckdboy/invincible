@@ -427,16 +427,19 @@ marked *app*); the Mac app's window has none of those, so there they are the app
 | ⌘B, `[` | Fold the sidebar away, or bring it back |
 | ⌘D | A task's details, or an agent's side panel (from 1200 px), shown or hidden |
 | ⌘J | A task's terminal (from 1024 px), shown or hidden |
+| ⌘. | Stop what is running on screen: an answer, a task's run in its thread, a room's work |
+| ⌘Enter | Send what is written, from a message box or a form (a sheet's too) |
+| J, K (and ↓ ↑ Home End in a list) | The row below, above: in the list in hand, else the page's own (Work, Needs you), else the sidebar from the row you are on; Enter opens it |
 | ⌘0 (*app*) | Your agent, by its name |
 | ⌘1–⌘9 (*app*) | The first nine threads in a desk's sidebar |
 | ⌘⇧[ ⌘⇧] (*app*) | The thread above or below the one you are on, in a desk's sidebar |
 | ⌘[ ⌘] (*app*) | Back, forward |
 | `G` then `J C H I .` | Go to Home, Invincible's conversation, the agents, Needs you, More |
 | `G` then `O P R A W T M U K E F S V L N ,` | Go to Overview, Projects, Loops, Activity, Artifacts, Evals, Memory, Skills, Archive, Findings, Fleet, Sandboxes, Vault, Models, Connectors, Settings |
-| `?` | Show shortcuts |
+| `?` | The list of them all, by where they work; the palette says each beside what it does |
 | Enter / Shift+Enter | Send / new line (chat) |
 | Enter, Ctrl+Enter (⌘+Enter) while it works | Steer it now, or queue it for after: Enter does the one this device chose, the modifier the other (a chat's answer, or a task's run in its thread) |
-| Esc | Stop it; close a dialog |
+| Esc | Close a dialog; else stop the answer being written; else leave the message box; else back, the row you left by in hand (never out of the app) |
 | ⌥T / Alt+T | Go to the newest notification (toast); Tab moves among them, Esc puts away the one you are on and focus goes back where it was |
 
 ## Bundles

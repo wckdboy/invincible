@@ -216,6 +216,8 @@ export const isMac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform ||
 
 /** The arrow keys through a list's rows (lib/rows.ts): each row, a link or a button, keeps its own Tab stop as well. */
 export function arrowsThrough(root: HTMLElement, rows: string): void {
+  // (J and K go through them too, from anywhere: the shell's, which finds the lists on screen by this.)
+  root.dataset.rows = rows;
   root.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || isTyping(event.target)) return;
     const shown = [...root.querySelectorAll<HTMLElement>(rows)].filter((row) => row.getClientRects().length > 0);

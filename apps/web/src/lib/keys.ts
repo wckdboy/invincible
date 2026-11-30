@@ -18,6 +18,7 @@ export type KeyAction =
   | "sidebar"
   | "panel"
   | "terminal"
+  | "stop"
   | "primary"
   | "needs"
   | "back"
@@ -36,7 +37,7 @@ export interface Press {
   altKey: boolean;
 }
 
-const LETTERS: Record<string, KeyAction> = { k: "palette", n: "new-chat", b: "sidebar", d: "panel", j: "terminal" };
+const LETTERS: Record<string, KeyAction> = { k: "palette", n: "new-chat", b: "sidebar", d: "panel", j: "terminal", ".": "stop" };
 const SHIFTED: Record<string, KeyAction> = { n: "give", i: "needs" };
 
 /** Whether a key is a browser's own (its tabs, its zoom, its history): the app's only in the Mac app's window. */
@@ -52,6 +53,10 @@ export function keyAction(press: Press, where: { mac: boolean; app: boolean }): 
   const action = actionOf(press);
   return action && (where.app || !browsersOwn(action)) ? action : null;
 }
+
+/** Whether a key sends what is written (⌘Enter, Ctrl Enter elsewhere), from a message box or a form. */
+export const sends = (press: Press & { isComposing?: boolean }, mac: boolean): boolean =>
+  press.key === "Enter" && (mac ? press.metaKey && !press.ctrlKey : press.ctrlKey && !press.metaKey) && !press.shiftKey && !press.altKey && !press.isComposing;
 
 function actionOf(press: Press): KeyAction | null {
   const key = press.key.toLowerCase();
@@ -73,9 +78,25 @@ export const KEY_ROWS: readonly { label: string; keys: readonly string[]; app?: 
   { label: "Show or hide the sidebar", keys: ["mod", "B"] },
   { label: "A task's details, an agent's side panel", keys: ["mod", "D"] },
   { label: "A task's terminal", keys: ["mod", "J"] },
+  { label: "Stop what is running on screen", keys: ["mod", "."] },
+  { label: "Send what you wrote, from a box or a form", keys: ["mod", "Enter"] },
   { label: "The first nine threads in the sidebar", keys: ["mod", "1–9"], app: true },
   { label: "The thread above, below", keys: ["mod", "Shift", "[ ]"], app: true },
   { label: "Back, forward", keys: ["mod", "[ ]"], app: true },
+];
+
+/** The keys that need no ⌘, as the sheet lists them: through the lists (the sidebar's, Work's, Needs you's), and in a
+ * message box. Each of `keys` does it. */
+export const PLAIN_KEY_ROWS: readonly { label: string; keys: readonly (readonly string[])[]; writing?: true }[] = [
+  { label: "The row below, above", keys: [["J"], ["K"], ["↓"], ["↑"]] },
+  { label: "Open the row", keys: [["Enter"]] },
+  { label: "Leave the box, then back", keys: [["Esc"]] },
+  { label: "Search and commands, too", keys: [["/"]] },
+  { label: "Show or hide the sidebar, too", keys: [["["]] },
+  { label: "This list", keys: [["?"]] },
+  { label: "Send the message", keys: [["Enter"]], writing: true },
+  { label: "A new line in it", keys: [["Shift", "Enter"]], writing: true },
+  { label: "Stop your agent answering", keys: [["Esc"]], writing: true },
 ];
 
 /** Keys in a title's words: ⌘⇧N on a Mac, Ctrl+Shift+N elsewhere. */

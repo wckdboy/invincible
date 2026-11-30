@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { browsersOwn, KEY_ROWS, keyAction, keyWords, type Press } from "./keys.ts";
+import { browsersOwn, KEY_ROWS, keyAction, keyWords, PLAIN_KEY_ROWS, type Press, sends } from "./keys.ts";
 
 /*
  * T3 Code's keys, and Invincible's own where T3 Code leaves a key free: ⌘ on a Mac, Ctrl elsewhere; a bracket or a digit
@@ -40,6 +40,17 @@ describe("keyAction", () => {
     expect(keyAction(press("0"), APP)).toBe("primary");
     expect(keyAction(press("I", { shiftKey: true }), APP)).toBe("needs");
     expect(keyAction(press("N", { shiftKey: true }), APP)).toBe("give");
+  });
+
+  test("⌘. stops what is running on screen, in a browser too; Ctrl. elsewhere", () => {
+    expect([keyAction(press("."), APP), keyAction(press("."), MAC_BROWSER)]).toEqual(["stop", "stop"]);
+    expect(keyAction(press(".", { metaKey: false, ctrlKey: true }), PC)).toBe("stop");
+    expect(keyAction(press(".", { metaKey: false }), APP)).toBeNull();
+  });
+
+  test("⌘Enter sends what is written, Ctrl Enter elsewhere; with Shift or ⌥, or as an accent is composed, it doesn't", () => {
+    expect([sends(press("Enter"), true), sends(press("Enter", { metaKey: false, ctrlKey: true }), false)]).toEqual([true, true]);
+    for (const [key, mac] of [[press("Enter", { metaKey: false }), true], [press("Enter", { shiftKey: true }), true], [press("Enter", { altKey: true }), true], [press("Enter", { metaKey: false, ctrlKey: true }), true], [press("s"), true]] as const) expect(sends(key, mac)).toBe(false);
   });
 
   test("a Danish keyboard has them where a US one does: Å is [, ¨ is ], a shifted digit still its digit's key", () => {
@@ -92,8 +103,11 @@ describe("keyWords", () => {
   });
 
   test("the sheet lists every key the app takes, the Mac app's window's alone said so", () => {
-    const listed = new Set(KEY_ROWS.map((row) => row.label));
-    expect(listed.size).toBe(KEY_ROWS.length);
+    const listed = new Set([...KEY_ROWS, ...PLAIN_KEY_ROWS].map((row) => row.label));
+    expect(listed.size).toBe(KEY_ROWS.length + PLAIN_KEY_ROWS.length);
+    // (Each key this does something with, said once: the mod keys, and the plain ones.)
+    expect(KEY_ROWS.map((row) => row.keys.slice(1).join(" "))).toEqual(["K", "N", "Shift N", "0", "Shift I", "B", "D", "J", ".", "Enter", "1–9", "Shift [ ]", "[ ]"]);
+    expect(PLAIN_KEY_ROWS.flatMap((row) => row.keys.map((keys) => keys.join(" ")))).toEqual(["J", "K", "↓", "↑", "Enter", "Esc", "/", "[", "?", "Enter", "Shift Enter", "Esc"]);
     expect(KEY_ROWS.every((row) => row.keys[0] === "mod")).toBe(true);
     expect(KEY_ROWS.filter((row) => row.app).map((row) => row.keys.at(-1))).toEqual(["0", "1–9", "[ ]", "[ ]"]);
   });

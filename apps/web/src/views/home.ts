@@ -35,8 +35,6 @@ export const homeView: View = (root, ctx, { scope }) => {
   let needsBefore: number | null = null;
   const filters = h("div", { class: "home-filters", role: "group", "aria-label": "Show the work of" });
   const list = h("div", { class: "home-work-rows" }, skeletonRows(4, { avatar: true }));
-  // ↑ ↓ Home End through the rows, a fold's line and its failures among them.
-  arrowsThrough(list, ".work-row, .home-fold, .fold-failed");
   const work = h("section", { class: "home-work", "aria-labelledby": "home-work-head" }, h("div", { class: "home-work-head" }, h("h2", { id: "home-work-head" }, "Tasks"), filters), list);
   /** What needs you on Home: three decisions at most, each with its answer; the rest a tap away in the Inbox (X2). */
   const NEEDS_SHOWN = 3;
@@ -45,6 +43,8 @@ export const homeView: View = (root, ctx, { scope }) => {
   // one never pushes the other down as it comes.
   const wait = h("div", { class: "skeleton home-wait", "aria-hidden": "true" });
   const body = h("div", { class: "home-body", hidden: true }, needs, work);
+  // ↑ ↓ Home End (and J K, the shell's) through what needs you and the work, a fold's line and its failures among them.
+  arrowsThrough(body, ".decision-open, .home-needs-more, .work-row, .home-fold, .fold-failed");
   replace(root, h("div", { class: "home" }, head, wait, body));
 
   // ---- drawn from what the app has: the Inbox and the team ----

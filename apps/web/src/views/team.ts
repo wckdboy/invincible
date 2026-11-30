@@ -172,6 +172,14 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
       return true;
     }),
   );
+  // ⌘. stops a room's work, as its button does (an agent's own is its task's: its thread stops it).
+  scope.add(
+    onViewKey("stop", () => {
+      if (!room || agent() || !canChat || !snapshot || !room.deliveries.some((delivery) => activeTeamWork(delivery))) return false;
+      void control({ room: room.id, action: "stop" });
+      return true;
+    }),
+  );
   /** A VM made, or made again: shown at once, and asked about again. */
   const madeVm = (person: Agent) => (made: SandboxView | null) => {
     workspace = { workspace: made };

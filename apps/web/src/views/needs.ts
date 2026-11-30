@@ -18,7 +18,7 @@ import type { Attended, WorkRow } from "../lib/work.ts";
 import type { ActionClass } from "../types.ts";
 import { busy, button, callout, card, disclosure, empty, note, pageBody, pageHead, rows, skeletonRows } from "../ui/controls.ts";
 import { openSheet } from "../ui/dialog.ts";
-import { cx, h, keepPlace, replace, Scope, type Child } from "../ui/dom.ts";
+import { arrowsThrough, cx, h, keepPlace, replace, Scope, type Child } from "../ui/dom.ts";
 import { icon, type IconName } from "../ui/icons.ts";
 import { agentFace } from "../ui/orb.ts";
 import { selector } from "../ui/selector.ts";
@@ -485,6 +485,7 @@ export const needsView: View = (root, ctx, { scope, opts }) => {
       pageBody(pickedNote, reach.el, lists, ctx.can("mind:read") ? history : null),
     ),
   );
+  arrowsThrough(lists, ".decision-open");
   for (const source of [...workSources(ctx), knownLabels, ctx.live.pairings, ctx.live.secretRequests, ctx.live.loopDrafts, ctx.live.connectorRequests, ctx.live.aboutYou, ctx.live.screenSessions, ctx.live.questions, ctx.live.notices, ctx.live.inboxLoaded] as { subscribe(listener: () => void): () => void }[]) scope.add(source.subscribe(draw));
   scope.add((ctx.live.teamProblem as { subscribe(listener: () => void): () => void }).subscribe(draw));
   draw();

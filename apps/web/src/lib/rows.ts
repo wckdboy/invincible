@@ -13,3 +13,7 @@ export function nextRow(count: number, at: number, key: string): number | null {
   if (key === "End") return count - 1;
   return null;
 }
+
+/** The row J (`by` 1) or K (-1) goes to from row `at` of `count` (-1: none in hand, nor the one you are on, so the first);
+ * -1 where there are no rows. The ends stop. */
+export const rowStep = (count: number, at: number, by: 1 | -1): number => (count <= 0 ? -1 : at < 0 ? 0 : Math.max(0, Math.min(count - 1, at + by)));

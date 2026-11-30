@@ -284,7 +284,11 @@ function chartFigure(spec: ChartSpec): HTMLElement {
         if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
           event.preventDefault();
           show((at = at < 0 ? (event.key === "ArrowRight" ? 0 : n - 1) : Math.max(0, Math.min(n - 1, at + (event.key === "ArrowRight" ? 1 : -1)))));
-        } else if (event.key === "Escape") hide();
+        } else if (event.key === "Escape" && !tip.hidden) {
+          // (Its value put away, and no more: Esc goes back where nothing has it.)
+          event.preventDefault();
+          hide();
+        }
       },
       onfocus: () => at >= 0 && show(at),
       onblur: hide,

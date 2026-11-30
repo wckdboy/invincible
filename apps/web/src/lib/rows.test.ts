@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { nextRow } from "./rows.ts";
+import { nextRow, rowStep } from "./rows.ts";
 
 /* The usability pass (I11): the arrow keys go through a list's rows, as they do through a menu. */
 
@@ -23,4 +23,11 @@ describe("the arrow keys through a list's rows", () => {
     expect(nextRow(4, 1, "ArrowRight")).toBeNull();
     expect(nextRow(0, 0, "ArrowDown")).toBeNull();
   });
+});
+
+test("J and K: the row below and above the one in hand, or the one you are on; from neither, the first; the ends stop", () => {
+  expect([rowStep(4, 1, 1), rowStep(4, 1, -1)]).toEqual([2, 0]);
+  expect([rowStep(4, 3, 1), rowStep(4, 0, -1)]).toEqual([3, 0]);
+  expect([rowStep(4, -1, 1), rowStep(4, -1, -1)]).toEqual([0, 0]);
+  expect(rowStep(0, -1, 1)).toBe(-1);
 });

@@ -869,7 +869,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
       dot("work"),
       h("span", { class: "thread-live-text ellipsis" }, step.command ? ["Running ", h("code", {}, step.text)] : step.text),
       since,
-      canAct ? button("Stop", { variant: "ghost", size: "sm", onClick: () => void controlTeam(ctx, { task: n.task.id, action: "stop" }) }) : null,
+      canAct ? button("Stop", { variant: "ghost", size: "sm", title: `Stop it (${keyWords(["mod", "."], isMac())})`, onClick: () => void controlTeam(ctx, { task: n.task.id, action: "stop" }) }) : null,
     );
     liveTick = setInterval(() => (since.textContent = clock(Date.now() - step.since)), 1000);
   }
@@ -1151,6 +1151,14 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     onViewKey("panel", () => {
       if (!now()) return false;
       toggleDetails();
+      return true;
+    }),
+  );
+  scope.add(
+    onViewKey("stop", () => {
+      const n = now();
+      if (!n || !canAct || n.task.status !== "running") return false;
+      void controlTeam(ctx, { task: n.task.id, action: "stop" });
       return true;
     }),
   );

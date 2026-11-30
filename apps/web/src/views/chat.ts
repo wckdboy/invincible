@@ -5,6 +5,7 @@ import type { QueuedMessage, QueueHold, TurnView } from "@invincible/core/turns"
 import { type Api, ApiError, isAbort, mayHaveDone } from "../api.ts";
 import { errorMessage, type Live, type View } from "../context.ts";
 import { type ChatAction, chatActions, CHATS_MENU, filterConversations, groupConversations, mainPull, mostRecent, titleRepeats, worktreeDetails } from "../lib/chats.ts";
+import { keyWords } from "../lib/keys.ts";
 import { nowUncounted, type NowInput } from "../lib/now.ts";
 import { runInHand } from "../lib/runs.ts";
 import { plural } from "../lib/text.ts";
@@ -21,7 +22,7 @@ import type { RoleSpec } from "../types.ts";
 import { badge, button, callout, copyText, dot, empty, skeletonRows, spinner } from "../ui/controls.ts";
 import { composerBox } from "../ui/composer.ts";
 import { confirmAction, openSheet } from "../ui/dialog.ts";
-import { debounce, h, LIST_WIDTH, replace } from "../ui/dom.ts";
+import { debounce, h, isMac, LIST_WIDTH, replace } from "../ui/dom.ts";
 import { agentFace, orb } from "../ui/orb.ts";
 import { primaryState } from "../lib/agent-state.ts";
 import { orbMoodOfState } from "../lib/orb-motion.ts";
@@ -49,6 +50,7 @@ import { macApp, macVoiceOver, nodeHost } from "../lib/mac-app.ts";
 import { Once, onceAt } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
 import { restWhenIdle } from "../ui/rest.ts";
+import { onViewKey } from "./view-keys.ts";
 
 /*
  * Chat. A turn runs on the node, not in this page: the page starts it and watches
@@ -1231,7 +1233,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   // (Settings), Ctrl or ⌘ with Enter does the other, and each has its own button (the way on a phone).
   const steerButton = button("Steer", { size: "sm", title: "Tell it now: it reaches it at its next safe point", onClick: () => void deliver({ how: "steer" }) });
   const queueButton = button("Queue", { size: "sm", title: "Keep it on the node and send it when it's done", onClick: () => void deliver({ how: "queue" }) });
-  const stopButton = button("Stop", { icon: "stop", iconOnly: true, label: "Stop it", title: "Stop it (Esc)", onClick: () => stopChat() });
+  const stopButton = button("Stop", { icon: "stop", iconOnly: true, label: "Stop it", title: `Stop it (Esc or ${keyWords(["mod", "."], isMac())})`, onClick: () => stopChat() });
   stopButton.classList.add("send");
   // On a phone or a tablet (LIST_WIDTH): no Queue or Steer words. Send steers while it works, a long press on it queues for after
   // this turn, and with nothing written Stop stands in its place (the lead's defaults of 28 November 2026).
@@ -1468,12 +1470,14 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       void deliver({ modifier: event.ctrlKey || event.metaKey });
     }
   });
-  scope.listen(document, "keydown", (event: KeyboardEvent) => {
-    if (event.key === "Escape" && live && !document.querySelector("dialog[open]")) {
-      event.preventDefault();
-      stopChat();
-    }
-  });
+  // Esc and ⌘. stop it (lib/keys.ts; the shell asks, over no sheet).
+  const stopIt = () => {
+    if (!live) return false;
+    stopChat();
+    return true;
+  };
+  scope.add(onViewKey("escape", stopIt));
+  scope.add(onViewKey("stop", stopIt));
   scope.listen(window, "scroll", () => {
     if (nearBottom()) jump.hidden = true;
   }, { passive: true });

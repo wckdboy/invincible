@@ -25,7 +25,8 @@ import { archiveView, openNewIdea } from "./views/archive.ts";
 import { projectsView } from "./views/projects.ts";
 import { chatActivityPill, chatsForPalette, chatView, lookAtWork, startNewChat } from "./views/chat.ts";
 import { filterConversations } from "./lib/chats.ts";
-import { KEY_ROWS, type KeyAction, keyAction } from "./lib/keys.ts";
+import { KEY_ROWS, type KeyAction, keyAction, keyWords, PLAIN_KEY_ROWS, sends } from "./lib/keys.ts";
+import { rowStep } from "./lib/rows.ts";
 import { asksOverChat, goToOf, hashOf, homeOf, keyedOf, landingOf, placesFor, routeOf, taskOf, teamPace } from "./lib/nav.ts";
 import { closesKeyboard, keyboardOpen } from "./lib/viewport.ts";
 import { fromEdge, type Point, swiped } from "./lib/swipe.ts";
@@ -58,7 +59,7 @@ import { backToList, type Sidebar, sidebarNav } from "./views/sidebar.ts";
 import { deskNav, deskThreadRows } from "./views/desk-nav.ts";
 import { taskView } from "./views/task.ts";
 import { giveToAgents, openDirect } from "./views/team-forms.ts";
-import { viewKey } from "./views/view-keys.ts";
+import { hasViewKey, viewKey } from "./views/view-keys.ts";
 import { homeTimes, tableOf } from "./views/roster.ts";
 import { teamLocation } from "./lib/team.ts";
 import { openAddKey, vaultView } from "./views/vault.ts";
@@ -414,6 +415,32 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   narrow.addEventListener("change", () => (watch(), syncSidebar(), current === "list" && !narrow.matches && render()), { signal: lifetime.signal });
   desk.addEventListener("change", () => syncSidebar(), { signal: lifetime.signal });
 
+  // The row each entry was left by, so the way back (Esc, the browser's) has it in hand again, or the one that took its
+  // place (opening a result you hadn't seen settles it: it folds into Done).
+  const rowsLeft = new Map<number, { key: string; at: number }>();
+  const pageRows = () => [...main.querySelectorAll<HTMLElement>("[data-rows] [data-key]")].filter((row) => row.getClientRects().length > 0);
+  document.addEventListener(
+    "click",
+    (event) => {
+      const row = (event.target as Element | null)?.closest?.("[data-rows] [data-key]") as HTMLElement | null;
+      if (row?.dataset.key && entry && main.contains(row)) rowsLeft.set(entry.at, { key: row.dataset.key, at: pageRows().indexOf(row) });
+    },
+    { capture: true, signal: lifetime.signal },
+  );
+  /** That row, in hand once the page has drawn it (a moment at most), unless something else is by then. */
+  function takeUpRow(left: { key: string; at: number }, scope: Scope): void {
+    const until = Date.now() + 2000;
+    const look = (): void => {
+      if (scope.disposed || (document.activeElement && document.activeElement !== document.body && document.activeElement !== main)) return;
+      const rows = pageRows();
+      const row = rows.find((one) => one.dataset.key === left.key) ?? rows[Math.min(left.at, rows.length - 1)];
+      const at = row && (row.matches("a, button") ? row : row.querySelector<HTMLElement>("a, button"));
+      if (at) at.focus();
+      else if (Date.now() < until) scope.timeout(look, 50);
+    };
+    look();
+  }
+
   function render(): void {
     const route = routeFromHash() ?? home();
     const spec = visible.find((r) => r.id === route)!;
@@ -476,6 +503,8 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
       window.scrollTo({ top: 0 });
       if (document.activeElement === document.body || document.activeElement?.closest(".sidebar")) main.focus({ preventScroll: true });
     }
+    const left = own ? rowsLeft.get(own.at) : undefined;
+    if (left) takeUpRow(left, viewScope);
   }
 
   // A notification named a kept chat in the address ("#/chat?c=…"): that's the chat to show.
@@ -514,11 +543,17 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
         run: () => ctx.navigate(spec.id),
       }));
       const actions: Command[] = [];
-      if (can("chat")) actions.push({ id: "new-chat", label: "New chat", group: "Actions", icon: "chat", keywords: ["clear", "conversation"], run: () => (startNewChat(), ctx.navigate("chat")) });
+      // (Each with its key, as the shortcuts' sheet says it: lib/keys.ts. What this page does with one is there while it can.)
+      const keyed = (...keys: string[]) => keyWords(keys, isMac());
+      if (hasViewKey("stop")) actions.push({ id: "stop", label: "Stop what is running here", group: "This page", icon: "stop", hint: keyed("mod", "."), keywords: ["cancel", "interrupt"], run: () => void (viewKey("stop") || toast("Nothing is running here")) });
+      if (hasViewKey("panel")) actions.push({ id: "panel", label: "Details, or the side panel", group: "This page", icon: "sidebar", hint: keyed("mod", "D"), run: () => void viewKey("panel") });
+      if (hasViewKey("terminal")) actions.push({ id: "terminal", label: "Terminal", group: "This page", icon: "terminal", hint: keyed("mod", "J"), run: () => void (viewKey("terminal") || toast("No terminal here", { description: "A task's terminal opens on a wide screen, where its agent's VM is on this node." })) });
+      if (entry && entry.at > 0) actions.push({ id: "back", label: "Back", group: "This page", icon: "chevron-left", hint: "Esc", run: () => history.back() });
+      if (can("chat")) actions.push({ id: "new-chat", label: "New chat", group: "Actions", icon: "chat", hint: keyed("mod", "N"), keywords: ["clear", "conversation"], run: () => (startNewChat(), ctx.navigate("chat")) });
       if (can("vault:write")) actions.push({ id: "add-key", label: "Add an API key", group: "Actions", icon: "key", keywords: ["vault", "secret", "seal", "token", "credential"], run: () => openAddKey(ctx) });
       if (can("brain:write")) actions.push({ id: "add-mcp", label: "Add an MCP server", group: "Actions", icon: "plug", keywords: ["mcp", "tools", "server", "connect"], run: () => ctx.navigate("connectors", { intent: "add-mcp" }) });
       if (can("brain:write")) actions.push({ id: "add-connector", label: "Add a connector", group: "Actions", icon: "plug", keywords: ["github", "cloudflare", "home assistant", "install", "service"], run: () => ctx.navigate("connectors", { intent: "catalog" }) });
-      if (can("fleet:admin") && can("chat")) actions.push({ id: "give", label: "Give a task to the agents", group: "Actions", icon: "layers", keywords: ["task", "agents", "delegate", "best suited", "assign"], run: () => giveToAgents(ctx) });
+      if (can("fleet:admin") && can("chat")) actions.push({ id: "give", label: "Give a task to the agents", group: "Actions", icon: "layers", hint: keyed("mod", "Shift", "N"), keywords: ["task", "agents", "delegate", "best suited", "assign"], run: () => giveToAgents(ctx) });
       if (can("fleet:admin")) {
         actions.push({ id: "invite-client", label: "Pair a phone or browser", group: "Actions", icon: "phone", keywords: ["invite", "device", "add"], run: () => openInvite(ctx, "client") });
         actions.push({ id: "invite-node", label: "Add a machine to the fleet", group: "Actions", icon: "server", keywords: ["invite", "node", "join"], run: () => openInvite(ctx, "node") });
@@ -535,7 +570,7 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
         { id: "theme-dark", label: "Theme: dark", group: "Appearance", icon: "moon", run: () => setTheme("dark") },
         { id: "motion-reduce", label: "Reduce motion", group: "Appearance", icon: "zap", keywords: ["animation", "accessibility"], run: () => setMotion("reduce") },
         { id: "motion-system", label: "Motion: match system", group: "Appearance", icon: "zap", keywords: ["animation"], run: () => setMotion("system") },
-        { id: "sidebar", label: "Show or hide the sidebar", group: "Appearance", icon: "sidebar", hint: "[", run: toggleSidebar },
+        { id: "sidebar", label: "Show or hide the sidebar", group: "Appearance", icon: "sidebar", hint: `${keyWords(["mod", "B"], isMac())} or [`, run: toggleSidebar },
       ];
       const device: Command[] = [
         { id: "places", label: "Everything else…", group: "Go to", icon: "more", keywords: ["places", "menu", "index", "more", "settings"], run: () => ctx.navigate("more") },
@@ -619,6 +654,8 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   function openShortcuts(): void {
     const mod = isMac() ? "⌘" : "Ctrl";
     const row = (label: string, ...keys: string[]) => [h("span", {}, label), h("span", { class: "keys" }, ...kbd(...keys))];
+    const plain = (writing: boolean) => PLAIN_KEY_ROWS.filter((key) => Boolean(key.writing) === writing).flatMap((key) => [h("span", {}, key.label), h("span", { class: "keys" }, ...key.keys.flatMap((keys) => kbd(...keys)))]);
+    const heading = (text: string) => h("h3", { class: "eyebrow" }, text);
     openSheet({
       title: "Keyboard shortcuts",
       size: "small",
@@ -626,13 +663,14 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
         "div",
         { class: "help-list" },
         // T3 Code's, and Invincible's own where T3 Code leaves a key free (lib/keys.ts).
+        heading("Anywhere"),
         ...KEY_ROWS.filter((key) => !key.app || document.documentElement.dataset.shell === "mac").flatMap((key) => row(key.label, ...key.keys.map((part) => (part === "mod" ? mod : part)))),
-        ...row("Show shortcuts", "?"),
-        ...row("Show or hide the sidebar", "["),
-        ...keyedOf(visible).flatMap((spec) => row(`Go to ${spec.label}`, "G", spec.key.toUpperCase())),
-        ...row("Send message", "Enter"),
-        ...row("New line in a message", "Shift", "Enter"),
-        ...row("Stop your agent answering", "Esc"),
+        heading("Through the lists"),
+        ...plain(false),
+        heading("In a message"),
+        ...plain(true),
+        heading("Go to"),
+        ...keyedOf(visible).flatMap((spec) => row(spec.label, "G", spec.key.toUpperCase())),
       ),
     });
   }
@@ -641,6 +679,12 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   let gPressed = 0;
   document.addEventListener("keydown", onKey, { signal: lifetime.signal });
   function onKey(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.isComposing) return;
+    // ⌘Enter sends what is written, from a form as from a message box (whose own Enter has it already), a sheet's too.
+    if (sends(event, isMac()) && isTyping(event.target)) {
+      if (sendForm(event.target as HTMLElement)) event.preventDefault();
+      return;
+    }
     // T3 Code's keys (lib/keys.ts), from a message box as well: the palette over anything; the rest not over a sheet.
     const action = keyAction(event, { mac: isMac(), app: document.documentElement.dataset.shell === "mac" });
     if (action === "palette") {
@@ -652,7 +696,9 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
       if (!isPaletteOpen() && !document.querySelector("dialog[open]") && runKey(action)) event.preventDefault();
       return;
     }
-    if (event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target) || isPaletteOpen() || document.querySelector("dialog[open]")) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || isPaletteOpen() || document.querySelector("dialog[open]")) return;
+    if (event.key === "Escape") return onEscape(event);
+    if (isTyping(event.target)) return;
     if (event.key === "?") {
       event.preventDefault();
       openShortcuts();
@@ -670,7 +716,47 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
         event.preventDefault();
         ctx.navigate(spec.id);
       }
+    } else if (/^[jk]$/i.test(event.key) && stepRow(event.key.toLowerCase() === "j" ? 1 : -1)) event.preventDefault();
+  }
+
+  /** Esc, over no sheet: an answer being written is stopped; else the box is left; else the way back (never out of the app). */
+  function onEscape(event: KeyboardEvent): void {
+    const target = event.target as HTMLElement;
+    // (A terminal's is its shell's.)
+    if (target.closest?.(".xterm")) return;
+    if (viewKey("escape")) event.preventDefault();
+    else if (isTyping(target)) {
+      // (A search field with words in it clears them first, the browser's own.)
+      if (!(target instanceof HTMLInputElement && target.type === "search" && target.value)) target.blur();
+    } else if (entry && entry.at > 0) {
+      event.preventDefault();
+      history.back();
     }
+  }
+
+  /** The form a field is in, sent as its own button sends it: its submit, or the sheet's one primary action. */
+  function sendForm(field: HTMLElement): boolean {
+    const sheet = field.closest("dialog[open]");
+    const send = field.closest("form")?.querySelector<HTMLButtonElement>("button[type=submit]") ?? sheet?.querySelector<HTMLButtonElement>(".btn.primary");
+    if (!send || send.disabled) return false;
+    send.click();
+    return true;
+  }
+
+  /** J and K: the row below or above the one in hand, in its list; from no row, into the page's own list (Work's, Needs
+   * you's), else the sidebar's, from the row you are on. */
+  function stepRow(by: 1 | -1): boolean {
+    const lists = [...document.querySelectorAll<HTMLElement>("[data-rows]")]
+      .map((root) => ({ root, rows: [...root.querySelectorAll<HTMLElement>(root.dataset.rows!)].filter((row) => row.getClientRects().length > 0) }))
+      .filter((list) => list.rows.length);
+    const list = lists.find((one) => one.rows.includes(document.activeElement as HTMLElement)) ?? lists.find((one) => main.contains(one.root)) ?? lists.find((one) => one.root.closest(".sidebar"));
+    if (!list) return false;
+    const inHand = list.rows.indexOf(document.activeElement as HTMLElement);
+    const at = inHand >= 0 ? inHand : list.rows.findIndex((row) => row.getAttribute("aria-current") === "page");
+    const row = list.rows[rowStep(list.rows.length, at, by)];
+    row?.focus();
+    row?.scrollIntoView({ block: "nearest" });
+    return true;
   }
 
   /** What a key does (lib/keys.ts), and whether it did anything: one that didn't is left to the browser. */
@@ -713,6 +799,7 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
         return true;
       case "panel":
       case "terminal":
+      case "stop":
         return viewKey(action);
     }
   }
