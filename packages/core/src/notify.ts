@@ -150,7 +150,8 @@ export interface NotifyItem {
 /** A line that may be shown: cleaned and cut; null when it looks like it holds a secret (the caller says something general instead). */
 export function notifyLine(text: string, max = NOTIFY_BODY_MAX): string | null {
   const line = notifyClean(text, max);
-  if (!line || findSecrets(line).length) return null;
+  // (As it came, too: what hid in a key is a space in the line.)
+  if (!line || findSecrets(line).length || findSecrets(text).length) return null;
   return line;
 }
 

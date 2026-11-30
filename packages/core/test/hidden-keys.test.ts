@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ConnectorManifest, credentialsIn, findSecrets, redact, type SecretFinding, type SkillDoc, skillSecret } from "../src/index.ts";
+import { ConnectorManifest, credentialsIn, findSecrets, notifyLine, redact, type SecretFinding, type SkillDoc, skillSecret } from "../src/index.ts";
 import { holdsSecret } from "../src/a2a-words.ts";
 import { marked } from "../src/secret-scan.ts";
 
@@ -111,8 +111,9 @@ describe("a key with what is never drawn between its characters", () => {
 
 describe("at core's doors", () => {
   const key = KEYS[0]![1];
-  test.each(UNDRAWN)("with %s in a key: a skill, an address, an outside agent's words", (_, hidden) => {
+  test.each(UNDRAWN)("with %s in a key: a notification, a skill, an address, an outside agent's words", (_, hidden) => {
     const spelled = apart(key, hidden);
+    expect(notifyLine(`use ${spelled}`)).toBeNull();
     const doc: SkillDoc = { title: "Tidy", when: "often", steps: ["read"], proof: [], pitfalls: [] };
     for (const with_ of [{ title: spelled }, { steps: [`say ${spelled}`] }, { body: spelled }, { proof: [{ command: spelled, expect: "ok" }] }]) expect(skillSecret({ ...doc, ...with_ })).toBe("Anthropic API key");
     expect(holdsSecret(spelled)).toBe(true);
