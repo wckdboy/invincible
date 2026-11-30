@@ -14,7 +14,7 @@ import { onceAt } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
 import { rosterRows } from "../lib/roster.ts";
 import { beginLines } from "../lib/routing.ts";
-import { type TaskAction, taskStanding, taskWord } from "../lib/task-card.ts";
+import { handedNode, proposalAsk, type TaskAction, taskStanding, taskWord } from "../lib/task-card.ts";
 import { handedFrom } from "@invincible/core/handoff-words";
 import { activeTeamWork, engramLine, HARNESS, harnessNote, agentWorksOn, taskDependencies, teamSpeaker, agentMaker, type HarnessStatus } from "../lib/team.ts";
 import { giveAgain, timeline, timelineTasks } from "../lib/timeline.ts";
@@ -324,20 +324,25 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
   }
 
   /** A proposal as a phone's chat says it: an ask, in a bubble beside whoever proposed it (its own agent, or another, your
-   * agent among them), its first line of goal under it, and Approve and Decline. */
+   * agent among them; a machine's mark where another node hands it over: no agent of yours speaks), its first line of goal
+   * under it, and Approve and Decline. */
   function proposalEl(task: TeamTask): HTMLElement {
-    const by = task.proposedBy && task.proposedBy !== task.assignee && task.proposedBy !== "owner" ? task.proposedBy : null;
-    const name = nameOf(task.assignee);
+    const ask = proposalAsk(task, nameOf(task.assignee), handedNode(task, ctx.live.fleet.value?.devices));
     const goal = task.goal.split("\n")[0]?.trim() ?? "";
-    const asker = by ?? task.assignee;
+    const face =
+      ask.asker === null
+        ? h("span", { class: "machine-face", "aria-hidden": "true" }, icon("server", { size: 15 }))
+        : ask.asker === PRIMARY
+          ? orb({ size: 40 })
+          : workerAvatar({ id: ask.asker, name: nameOf(ask.asker), profile: personOf(ask.asker)?.avatar, still: true });
     return h(
       "article",
-      { class: "team-message team-ask", "aria-label": `${by ? nameOf(by) : name} asks` },
-      asker === PRIMARY ? orb({ size: 40 }) : workerAvatar({ id: asker, name: nameOf(asker), profile: personOf(asker)?.avatar, still: true }),
+      { class: "team-message team-ask", "aria-label": ask.by ?? `${nameOf(ask.asker!)} asks` },
+      face,
       h(
         "div",
         { class: "team-message-body" },
-        h("a", { class: "md team-ask-words", href: `#/task/${task.id}` }, h("p", {}, by ? `Shall ${name} start “${task.title}”?` : `Shall I start “${task.title}”?`), goal && goal !== task.title ? h("p", { class: "small subtle" }, goal) : null),
+        h("a", { class: "md team-ask-words", href: `#/task/${task.id}` }, ask.by ? h("p", { class: "small subtle" }, ask.by) : null, h("p", {}, ask.words), goal && goal !== task.title ? h("p", { class: "small subtle" }, goal) : null),
         canChat ? h("div", { class: "row team-ask-answers" }, button("Approve", { size: "sm", onClick: () => act(task, "approve") }), button("Decline", { size: "sm", variant: "ghost", onClick: () => act(task, "decline") })) : null,
       ),
     );

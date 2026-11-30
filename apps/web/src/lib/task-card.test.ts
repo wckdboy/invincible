@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TeamTask } from "@invincible/core/team";
-import { askerWords, askWords, dispatchWords, gatesLine, givenLine, handedNode, keptChanges, latestLine, proposedLine, sensitiveLine, steppedLine, taskActions, taskAnswers, taskBadge, taskEnd, taskStanding, taskWord, whoLine } from "./task-card.ts";
+import { askerWords, askWords, dispatchWords, gatesLine, givenLine, handedNode, keptChanges, latestLine, proposalAsk, proposedLine, sensitiveLine, steppedLine, taskActions, taskAnswers, taskBadge, taskEnd, taskStanding, taskWord, whoLine } from "./task-card.ts";
 
 const task = (status: TeamTask["status"], more: Partial<TeamTask> = {}): TeamTask => ({ id: "task-abcdefghijkl", room: "dm-ada", assignee: "ada", title: "Fix the importer", goal: "Fix it", dependsOn: [], gates: ["bun test"], status, verified: status === "done", progress: "", output: "", error: null, chainId: "c", createdAt: 1, updatedAt: 2, ...more });
 /** A task's output as the runner writes it: the agent's summary, then the review and where it worked. */
@@ -183,6 +183,17 @@ describe("a task another node handed over (the fabric)", () => {
     expect(whoLine(task("queued", { givenBy: "primary" }), { node: null, proposer: null })).toBe("Given to the agents by your agent");
     expect(whoLine(task("running", { proposedBy: "noa" }), { node: null, proposer: "Noa" })).toBe("Proposed by Noa");
     expect(whoLine(task("queued"), { node: null, proposer: null })).toBeNull();
+  });
+
+  // (Android's thread, 30 November 2026: the bubble drew a face made of the node's id, as if an agent that doesn't exist asked.)
+  test("a phone's bubble asks it as its node does: no agent's face beside it, and who hands over to whom, never its id", () => {
+    expect(proposalAsk(beyond("proposed"), "Ada", "beta")).toEqual({ asker: null, by: "beta hands over to Ada", words: "Fix the importer" });
+    expect(proposalAsk(beyond("proposed"), "Ada", null)).toEqual({ asker: null, by: "Another node of yours hands over to Ada", words: "Fix the importer" });
+    // An agent's own, another's, your agent's and yours ask as they did, with their faces.
+    expect(proposalAsk(task("proposed", { proposedBy: "ada" }), "Ada", null)).toEqual({ asker: "ada", by: null, words: "Shall I start “Fix the importer”?" });
+    expect(proposalAsk(task("proposed", { proposedBy: "noa" }), "Ada", null)).toEqual({ asker: "noa", by: null, words: "Shall Ada start “Fix the importer”?" });
+    expect(proposalAsk(task("proposed", { proposedBy: "primary" }), "Ada", null)).toEqual({ asker: "primary", by: null, words: "Shall Ada start “Fix the importer”?" });
+    for (const proposedBy of [undefined, "owner"]) expect(proposalAsk(task("proposed", { proposedBy }), "Ada", null)).toEqual({ asker: "ada", by: null, words: "Shall I start “Fix the importer”?" });
   });
 
   test("its node is named as your fleet names it, and is nobody where it isn't in it or wasn't handed over", () => {

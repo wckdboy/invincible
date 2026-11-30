@@ -1,4 +1,5 @@
 import type { TeamChangesView } from "@invincible/core";
+import { handedFrom } from "@invincible/core/handoff-words";
 import { findSecrets } from "@invincible/core/secret-scan";
 import { moneyPrices, type Price } from "@invincible/core/spend";
 import type { TeamMessage, TeamRoom, TeamRoomView, TeamSnapshot, TeamTask } from "@invincible/core/team";
@@ -791,7 +792,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
       replace(
         thread,
         // Who gave it, and how; then the brief itself.
-        h("p", { class: "thread-dispatch" }, task.givenBy === "primary" || task.proposedBy === "primary" ? orb({ size: 18 }) : icon(task.proposedBy ? "lightbulb" : "layers", { size: 15 }), h("span", {}, dispatchWords(task, n.name, { node, proposer }), h("span", { class: "subtle" }, " · "), h("time", { class: "subtle", datetime: new Date(task.createdAt).toISOString(), title: new Date(task.createdAt).toLocaleString() }, relativeTime(task.createdAt)))),
+        h("p", { class: "thread-dispatch" }, task.givenBy === "primary" || task.proposedBy === "primary" ? orb({ size: 18 }) : icon(handedFrom(task.givenBy) !== null ? "server" : task.proposedBy ? "lightbulb" : "layers", { size: 15 }), h("span", {}, dispatchWords(task, n.name, { node, proposer }), h("span", { class: "subtle" }, " · "), h("time", { class: "subtle", datetime: new Date(task.createdAt).toISOString(), title: new Date(task.createdAt).toLocaleString() }, relativeTime(task.createdAt)))),
         h("section", { class: "thread-brief", "aria-label": "The brief" }, h("p", { class: "pre-wrap" }, task.goal)),
         facts.length ? h("p", { class: "thread-facts subtle" }, facts.join(" · ")) : null,
         dependents.length ? h("p", { class: "thread-facts subtle" }, `${dependents.map((other) => `“${other.title}”`).join(", ")} ${dependents.length === 1 ? "waits" : "wait"} on it.`) : null,

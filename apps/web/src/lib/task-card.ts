@@ -172,6 +172,16 @@ export const askWords = (task: HandedTask, agent: string, by: Came): string =>
 /** Who asks for a proposal's approval, over its title, where what waits for you is listed. */
 export const askerWords = (task: HandedTask, agent: string, node: string | null): string => (handedState(task) ? handedProposal(agent, node) : `${agent} proposes`);
 
+/**
+ * A proposal as a phone's chat asks it: whose face is beside it (`asker`, an agent's id or your agent's; null where another
+ * node hands it over, which is a machine), who asks, where no face says it (core's words), and what is asked.
+ */
+export function proposalAsk(task: HandedTask & Pick<TeamTask, "assignee" | "title">, agent: string, node: string | null): { asker: string | null; by: string | null; words: string } {
+  if (handedFrom(task.proposedBy) !== null) return { asker: null, by: handedProposal(agent, node), words: task.title };
+  const by = task.proposedBy && task.proposedBy !== task.assignee && task.proposedBy !== "owner" ? task.proposedBy : null;
+  return { asker: by ?? task.assignee, by: null, words: by ? `Shall ${agent} start “${task.title}”?` : `Shall I start “${task.title}”?` };
+}
+
 /** How you stepped in on a task, the north star's count (#28; null: you never did). */
 export const steppedLine = (task: Pick<TeamTask, "interventions">): string | null => {
   const words = interventionWords(task.interventions);

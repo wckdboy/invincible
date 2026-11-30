@@ -1,4 +1,5 @@
 import type { ActionView, ConnectorView, MemoryView, NoticeView } from "@invincible/core";
+import { handedFrom } from "@invincible/core/handoff-words";
 import { isNotifyActionId } from "@invincible/core/notify-payload";
 import { signInAsk } from "@invincible/core/sign-in-ask";
 import { type Ctx, errorMessage, type View } from "../context.ts";
@@ -153,13 +154,12 @@ function taskNeed(ctx: Ctx, row: WorkRow): Need {
     trigger.disabled = true;
     void controlTeam(ctx, change).finally(() => (trigger.disabled = false));
   };
-  // (Another node's, handed over beyond your grant, is asked by its node.)
-  const asker = (proposed: WorkRow): string => {
-    const task = ctx.live.team.value?.tasks.find((one) => one.id === proposed.id);
-    return task ? askerWords(task, proposed.agent.name, handedNode(task, ctx.live.fleet.value?.devices)) : `${proposed.agent.name} proposes`;
-  };
-  const base = { key: `task:${row.id}`, lead: face(row), what: row.title, open: hashOf("task", { task: row.id }) };
-  if (row.word === "Approve?") return { ...base, kind: "proposal", who: asker(row), answer: canAct ? { label: "Approve", run: control({ task: row.id, action: "approve" }) } : null, rest: canAct ? [{ label: "Decline", icon: "x", run: control({ task: row.id, action: "stop" }) }] : [] };
+  // (Another node's, handed over beyond your grant, is asked by its node: a machine's mark, no agent's face.)
+  const task = row.word === "Approve?" ? ctx.live.team.value?.tasks.find((one) => one.id === row.id) : undefined;
+  const asker = task ? askerWords(task, row.agent.name, handedNode(task, ctx.live.fleet.value?.devices)) : `${row.agent.name} proposes`;
+  const handed = handedFrom(task?.proposedBy) !== null;
+  const base = { key: `task:${row.id}`, lead: handed ? leadIcon("server") : face(row), what: row.title, open: hashOf("task", { task: row.id }) };
+  if (row.word === "Approve?") return { ...base, kind: "proposal", who: asker, answer: canAct ? { label: "Approve", run: control({ task: row.id, action: "approve" }) } : null, rest: canAct ? [{ label: "Decline", icon: "x", run: control({ task: row.id, action: "stop" }) }] : [] };
   if (row.word === "Interrupted") return { ...base, kind: "interrupted", who: `${row.agent.name} · interrupted`, answer: canAct ? { label: "Resume", run: control({ task: row.id, action: "resume" }) } : null, rest: [] };
   if (row.word === "Agent paused") return { ...base, kind: "paused", who: `${row.agent.name} is paused`, answer: canAct ? { label: "Resume", run: control({ agent: row.agent.id, action: "resume" }) } : null, rest: [] };
   return { ...base, kind: "task", who: row.agent.name, answer: null, rest: [] };
