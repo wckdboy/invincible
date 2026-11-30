@@ -74,6 +74,23 @@ extension SectionHead {
     }
 }
 
+/// A part's quiet head inside a card (DESIGN.md, Type: an eyebrow): the system sans at 11 points, semibold, in capitals
+/// tracked 0.06 em, in the secondary ink. Never the only words that say what something is.
+struct Eyebrow: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.caption2.weight(.semibold))
+            .tracking(0.66)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(text)
+    }
+}
+
 /// A place's own words of what it is, under its title: quiet, and no card round them.
 struct PageNote: View {
     let text: String

@@ -102,15 +102,33 @@ struct TaskView: View {
     @AppStorage("task.details") private var detailsShown = false
     /// Whether the thread has room for its details beside it (DetailsRoom); without, they open over it as a sheet.
     @State private var roomy = true
+    /// Its proof's summary over the thread (an iPhone's), and an answer taken there, run once it has gone.
+    @State private var proofSheet = false
+    @State private var proofAnswer: TaskCard.Action?
     @FocusState private var composing: Bool
 
     var body: some View {
         Group {
             if let task = session.task(id), let thread {
-                TaskThreadView(session: session, task: task, thread: thread, answers: answers, composing: $composing)
+                // Its summary beside the thread (an iPad's details): the thread's proof line shows no buttons then, so the
+                // screen has one accent.
+                let beside = wide && roomy && detailsShown
+                TaskThreadView(session: session, task: task, thread: thread, answers: answers, composing: $composing, summaryBeside: beside) {
+                    if wide && roomy { withAnimation(.snappy) { detailsShown = true } } else { proofSheet = true }
+                }
                     .modifier(DetailsPlace(wide: wide, shown: $detailsShown, sheet: $detailsSheet, roomy: $roomy) {
-                        TaskDetails(session: session, task: task, thread: thread)
+                        TaskDetails(session: session, task: task, thread: thread, summary: wide ? answers : nil)
                     })
+                    .sheet(isPresented: $proofSheet, onDismiss: {
+                        guard let answer = proofAnswer else { return }
+                        proofAnswer = nil
+                        answers.run(answer, task, session: session)
+                    }) {
+                        ProofSheet(session: session, task: task, thread: thread) { answer in
+                            proofAnswer = answer
+                            proofSheet = false
+                        }
+                    }
                     // (Outside the details column, so its buttons are the thread's bar's, not the column's.)
                     .toolbar { toolbar(task) }
                     .task(id: task.status) { await follow(task, thread) }
@@ -372,6 +390,10 @@ private struct TaskThreadView: View {
     @Bindable var thread: TaskThread
     @Bindable var answers: TaskAnswers
     var composing: FocusState<Bool>.Binding
+    /// Its proof's summary is beside the thread (an iPad's details).
+    var summaryBeside = false
+    /// Opens its proof's summary: a sheet on an iPhone, its details beside it on an iPad.
+    var openProof: () -> Void = {}
     @State private var workedOpen = false
     @Environment(\.dynamicTypeSize) private var typeSize
     /// What Return does while it works, on this device (Settings → Chat, as a chat's box: steer unless you chose otherwise).
@@ -435,7 +457,7 @@ private struct TaskThreadView: View {
             callout
             if thread.read, task.status == "done" || task.status == "failed" {
                 Divider()
-                ProofSection(session: session, task: task, thread: thread, agent: agent, name: name, canAct: canAct, answers: answers)
+                ProofSection(session: session, task: task, thread: thread, agent: agent, name: name, canAct: canAct, answers: answers, beside: summaryBeside, open: openProof)
             }
             // What you or your agent said that its run never took: it ended first.
             if let never = SteerWords.neverReached(status: task.status, steers: task.steers) {
@@ -927,10 +949,11 @@ private struct ThreadMessage: View {
 }
 
 /// What proves it, apart from what the agent says (the owner's word of 27 November 2026, the web's: "one line with its
-/// verdict, expandable"): a card whose first line is its verdict as its proof allows, what its gates came to and what it
-/// changed, and a warning's mark where one is said inside; opened, what the verdict rests on, each gate and how it stood
-/// before the work, the reviewer, and what it kept and cost. What to do with it stays out, under it: its one answer in
-/// full and the rest beside it (Ship it, Give again). Red only where it failed.
+/// verdict, expandable"): one line, its verdict as its proof allows with its mark, what its gates came to and what it
+/// changed, and a warning's mark where one is said inside; pressed, its summary (ProofSummaryView: a sheet on an iPhone,
+/// the details beside it on an iPad; the owner's mockups as inspiration, 29 November 2026: "the proof speaks first").
+/// What to do with it stays under it, its one answer in full and the rest beside it, except while the summary is beside
+/// the thread, whose next step is the screen's one accent then. Red only where it failed.
 private struct ProofSection: View {
     let session: Session
     let task: TeamTask
@@ -939,9 +962,12 @@ private struct ProofSection: View {
     let name: String
     let canAct: Bool
     @Bindable var answers: TaskAnswers
-    @State private var reviewing = false
-    /// Opened, as you last left a proof on this device (folded until you open one).
-    @AppStorage("task.proof.open") private var open = false
+    /// Its summary is beside the thread: the line offers no answers of its own.
+    let beside: Bool
+    /// Opens its summary.
+    let open: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let proof = Steps.proof(status: task.status, gates: task.gates ?? [], thread.entries)
@@ -951,28 +977,23 @@ private struct ProofSection: View {
         let kind = said?.verdict
         let failed = kind == .failed || kind == .rejected || kind == .gaveUp
         let word = said?.word ?? (verified ? "Reviewed" : "Not verified")
-        let warnings = caveats(proof, verified: verified)
+        let warned = proof.sameModel || proof.provesNothing || (proof.gates.isEmpty && verified)
         VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.snappy) { open.toggle() } } label: {
+            Button(action: open) {
                 HStack(spacing: Space.s2) {
-                    Image(systemName: kind == .proven ? "checkmark" : failed ? "xmark" : "minus")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(failed ? AnyShapeStyle(Color.white) : AnyShapeStyle(.background))
-                        .frame(width: 22, height: 22)
-                        .background(failed ? Color.danger : kind == .proven ? Color.primary : Color.secondary, in: .circle)
-                        .accessibilityHidden(true)
+                    VerdictMark(passed: !failed, proven: kind == .proven)
                     Text("\(Text(word).fontWeight(.semibold).foregroundStyle(failed ? Color.danger : Color.primary))\(Text(summary(proof).map { " · \($0)" } ?? "").foregroundStyle(.secondary))")
                         .font(Typeset.row)
                         .monospacedDigit()
-                        .lineLimit(1)
+                        // Its lines kept from the start, so it doesn't grow as what it changed is read (its summary has it whole).
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1, reservesSpace: true)
                     Spacer(minLength: Space.s1)
-                    if !warnings.isEmpty {
-                        Image(systemName: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("A warning, inside")
+                    if warned {
+                        Image(systemName: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("A warning, in its proof")
                     }
                     Image(systemName: "chevron.right")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
                         .accessibilityHidden(true)
                 }
                 .frame(minHeight: Metrics.touch)
@@ -981,60 +1002,12 @@ private struct ProofSection: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            .accessibilityValue(open ? "Opened" : "Folded")
-            .accessibilityHint(open ? "Folds what it rests on" : "Opens what it rests on: its gates, the reviewer, its changes and cost")
+            .accessibilityHint("Opens its proof: its gates, the reviewer, its changes and what it cost")
             .accessibilityIdentifier("task.verdict")
-            if open {
-                if let why = Self.why(kind, end: TaskCard.end(task), word: word) {
-                    Divider()
-                    Text(why).font(Typeset.detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, Space.s2)
-                }
-                ForEach(warnings, id: \.self) { line in
-                    Divider()
-                    Label(line, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary).padding(.vertical, Space.s2)
-                }
-                if !proof.gates.isEmpty {
-                    Divider()
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(proof.gates.enumerated()), id: \.offset) { _, gate in GateLine(gate: gate, running: task.status == "running", ended: true) }
-                    }
-                    .padding(.vertical, Space.s1)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Its gates")
-                }
-                if let review = proof.review {
-                    Divider()
-                    Label {
-                        Text("\(Text(review.verdict == "pass" ? "The reviewer passed it" : "The reviewer sent it back").fontWeight(.semibold).foregroundStyle(.primary))\(review.notes.isEmpty ? "" : ": “\(review.notes.components(separatedBy: "\n")[0].prefix(200))”")")
-                    } icon: {
-                        Image(systemName: "person.badge.shield.checkmark").foregroundStyle(.tertiary)
-                    }
-                    .font(Typeset.detail)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, Space.s2)
-                    // Steered work was judged against its brief and its steers, in order: said beside the verdict.
-                    if let judged = SteerWords.judgedLine(Steps.judgedWith(thread.entries), steers: task.steers ?? []) {
-                        Label(judged, systemImage: "arrow.up")
-                            .font(Typeset.detail)
-                            .foregroundStyle(.secondary)
-                            .padding(.bottom, Space.s2)
-                            .accessibilityIdentifier("task.judged")
-                    }
-                }
-                Divider()
-                HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
-                    changes
-                    Spacer(minLength: Space.s2)
-                    Text(session.prices != nil || task.record == nil ? Steps.costWords(budgetUsd: task.budgetUsd, record: task.record, prices: session.prices ?? [:]) : "")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                .font(Typeset.detail)
-                .frame(minHeight: Metrics.touch)
-            }
-            // What to do with it, under it: its answer in full, the rest beside it.
-            let offered = canAct ? TaskCard.offered(task) : (prominent: nil, rest: [])
-            if offered.prominent != nil || !offered.rest.isEmpty || TaskCard.shipped(task) != nil {
+            // What to do with it, under it: its answer in full, the rest beside it (none while its summary is beside it;
+            // once shipped, its receipt under it says where its work went).
+            let offered = canAct && !beside ? TaskCard.offered(task) : (prominent: nil, rest: [])
+            if offered.prominent != nil || !offered.rest.isEmpty {
                 Divider()
                 HStack(spacing: Space.s2) {
                     if let answer = offered.prominent {
@@ -1045,11 +1018,6 @@ private struct ProofSection: View {
                         NeedButton(title: TaskAnswers.title(action), busy: answers.busy) { answers.run(action, task, session: session) }
                             .accessibilityIdentifier("task.answer.\(action.rawValue)")
                     }
-                    if let shipped = TaskCard.shipped(task), let url = URL(string: shipped.url) {
-                        Link(destination: url) { Label(shipped.text, systemImage: "arrow.up.right.square") }
-                            .font(Typeset.detail.weight(.semibold))
-                            .frame(minHeight: Metrics.touch)
-                    }
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, Space.s3)
@@ -1058,10 +1026,9 @@ private struct ProofSection: View {
         .padding(.horizontal, Space.s4)
         .overlay(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).strokeBorder(.separator))
         .padding(.vertical, Space.s4)
-        .sheet(isPresented: $reviewing) { WorkspaceView(session: session, id: task.assignee, name: name, startOn: .changes) }
     }
 
-    /// Beside its verdict, folded: what its gates came to and what it changed (the web's words).
+    /// Beside its verdict: what its gates came to and what it changed (the web's words).
     private func summary(_ proof: Steps.Proof) -> String? {
         let files = task.changes?.files ?? thread.changes?.files.count ?? 0
         let added = thread.changes?.files.reduce(0) { $0 + ($1.added ?? 0) }
@@ -1071,50 +1038,6 @@ private struct ProofSection: View {
             files == 0 ? nil : "\(files) \(files == 1 ? "file" : "files")\(added.map { a in removed.map { " +\(a) −\($0)" } ?? "" } ?? "")",
         ].compactMap(\.self)
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    /// What the verdict rests on, under its word, never that word again (TaskCard.because).
-    private static func why(_ kind: Steps.Verdict?, end: (why: String?, said: String?)?, word: String) -> String? {
-        switch kind {
-        case .proven: "A gate that failed before the work passes now, and a reviewer that didn't write it passed it."
-        case .reviewed: "The reviewer passed it; no gate shows the work was done."
-        case .failed, .rejected, .gaveUp, .unverified: TaskCard.because(end?.why ?? "Its gates or the review did not pass.", verdict: word)
-        case .stopped: TaskCard.because("It stopped where it was.", verdict: word)
-        case nil: "It hasn't ended."
-        }
-    }
-
-    private func caveats(_ proof: Steps.Proof, verified: Bool) -> [String] {
-        [
-            proof.sameModel ? "The review was by the same model that did the work: no other reviewer model could answer." : nil,
-            proof.provesNothing ? (verified ? "Each gate passed before the work too, so none shows it was done: the reviewer decided alone." : "Each gate passes before any work, so none can show this work was done.") : nil,
-            proof.gates.isEmpty && verified ? "No commands were given to prove it: the reviewer decided alone." : nil,
-        ].compactMap(\.self)
-    }
-
-    @ViewBuilder private var changes: some View {
-        let files = task.changes?.files ?? thread.changes?.files.count ?? 0
-        let added = thread.changes?.files.reduce(0) { $0 + ($1.added ?? 0) }
-        let removed = thread.changes?.files.reduce(0) { $0 + ($1.removed ?? 0) }
-        if files > 0 {
-            HStack(spacing: Space.s1) {
-                if agent != nil, session.can("sandbox") {
-                    Button {
-                        reviewing = true
-                    } label: {
-                        Text("\(files) file\(files == 1 ? "" : "s") · Review \(Image(systemName: "chevron.right"))").fontWeight(.semibold)
-                    }
-                    .buttonStyle(.borderless)
-                    .frame(minHeight: Metrics.touch)
-                } else {
-                    Text("\(files) file\(files == 1 ? "" : "s") kept")
-                }
-                // A diff's sums by their signs, in the page's greys (no green, no red: nothing here went wrong).
-                if let added, let removed { Text("+\(added) −\(removed)").monospacedDigit().foregroundStyle(.secondary) }
-            }
-        } else {
-            Text("No changes kept").foregroundStyle(.secondary)
-        }
     }
 }
 
@@ -1137,14 +1060,11 @@ private struct AgainPrompt: ViewModifier {
     }
 }
 
-/// A gate as its latest round left it: its command in mono, and how it ended (its exit, time and what it printed), or
-/// running, next, not run.
+/// A gate as its latest round left it, in a task's details: its command in mono, and how long it took, or running, next,
+/// not run. (How it ended is its proof's summary's: ProofSummaryView.)
 private struct GateLine: View {
     let gate: Steps.GateRow
     let running: Bool
-    /// In the proof card (how it exited, in how long, what it printed, and how it stood before the work, on a line of its
-    /// own so none of it is cut), or in the details (its time alone).
-    var ended = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -1159,42 +1079,16 @@ private struct GateLine: View {
                     .accessibilityLabel(gate.state.rawValue)
                 Text(gate.command).font(.caption.monospaced()).lineLimit(large ? 4 : 1).truncationMode(.middle).foregroundStyle(.primary)
                 Spacer(minLength: Space.s2)
-                if !large, !ended || gate.state == .running || gate.state == .waiting {
+                if !large {
                     Text(said).font(.caption).monospacedDigit().lineLimit(1).fixedSize().foregroundStyle(.tertiary)
                 }
             }
-            if large, !ended || gate.state == .running || gate.state == .waiting {
+            if large {
                 Text(said).font(.caption).monospacedDigit().foregroundStyle(.tertiary).padding(.leading, 16 + Space.s2)
             }
-            if ended, gate.state == .passed || gate.state == .failed {
-                let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.line)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.s1))
-                layout {
-                    // Its exit and time are never cut; what it printed is, at the end.
-                    Text([gate.exit.map { "exit \($0)" }, gate.ms.map(Self.took)].compactMap(\.self).joined(separator: " · "))
-                        .fixedSize(horizontal: !large, vertical: false)
-                        .foregroundStyle(gate.state == .failed ? AnyShapeStyle(Color.danger) : AnyShapeStyle(.secondary))
-                    if let before = beforeWords {
-                        Text("\(large ? "" : "· ")\(before)").fixedSize(horizontal: !large, vertical: false).foregroundStyle(gate.before != 0 && gate.exit == 0 ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-                    }
-                    if !gate.said.isEmpty {
-                        Text("\(large ? "" : "· ")\(gate.said)").lineLimit(large ? 3 : 1).truncationMode(.tail).foregroundStyle(.tertiary)
-                    }
-                }
-                .font(.caption)
-                .monospacedDigit()
-                .padding(.leading, 16 + Space.s2)
-            }
         }
-        .padding(.vertical, ended ? Space.s1 : 0)
         .frame(minHeight: 28)
         .accessibilityElement(children: .combine)
-    }
-
-    /// How it stood before the work: failed then and passes now (it shows the work was done), or passed then too.
-    private var beforeWords: String? {
-        guard let before = gate.before else { return nil }
-        if before == 0 { return "passed before the work too" }
-        return gate.exit == 0 ? "failed before the work" : "failed before the work too"
     }
 
     /// How long a gate took, to the precision it needs: "340 ms", "4.2 s", "2m 05s". Never "0:00".
@@ -1237,6 +1131,8 @@ struct TaskDetails: View {
     let session: Session
     let task: TeamTask
     let thread: TaskThread
+    /// Beside the thread (an iPad's): its proof's summary first, once it has ended, its answers run by these.
+    var summary: TaskAnswers? = nil
     @State private var peeking = false
     @State private var inTerminal = false
     @State private var reviewing = false
@@ -1246,7 +1142,13 @@ struct TaskDetails: View {
         let name = agent?.name ?? task.assignee
         let proof = Steps.proof(status: task.status, gates: task.gates ?? [], thread.entries)
         let vm = agent?.workspace
+        let summarised = summary != nil && thread.read && (task.status == "done" || task.status == "failed")
         VStack(alignment: .leading, spacing: 0) {
+            if let summary, summarised {
+                ProofSummaryView(session: session, task: task, thread: thread) { summary.run($0, task, session: session) }
+                    .padding(.vertical, Space.s3)
+                Divider()
+            }
             section {
                 row("desktopcomputer") {
                     if let vm {
@@ -1300,6 +1202,8 @@ struct TaskDetails: View {
                     }
                 }
             }
+            // (Its gates and reviewer are its summary's, above, once it has ended.)
+            if !summarised {
             Divider()
             section {
                 HStack(alignment: .firstTextBaseline) {
@@ -1314,6 +1218,7 @@ struct TaskDetails: View {
                 if proof.gates.isEmpty {
                     Text("No commands were given to prove it: the independent reviewer decides alone.").font(.caption).foregroundStyle(.secondary)
                 }
+            }
             }
             Divider()
             section {
