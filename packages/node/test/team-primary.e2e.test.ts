@@ -14,6 +14,7 @@ import { Home } from "../src/home.ts";
 import { type HelperRun, MacScreen, type ShellRun } from "../src/mac-screen.ts";
 import { chatTools, type PrimaryTool, TOOLS, toolsFor } from "../src/tools.ts";
 import { TeamStore } from "../src/team-store.ts";
+import { startWorld } from "./a2a-world.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -723,3 +724,37 @@ test("the Mac itself: it asks, and nothing of it is its until you let it; then e
   await api("removeRule", { name: "no-rm" });
 });
 
+// The connected apps' goal rule (TeamService.whyTheirs), where the words would leave your agents altogether.
+test("it sends an outside agent none of the words a connected app, or another node beyond your grant, asked for, while you haven't said yes: giving those is yours", async () => {
+  const world = startWorld();
+  const team = new TeamStore(join(home.dir, "team.db"));
+  try {
+    const { agent } = await api<{ agent: { id: string } }>("addOutsideAgent", { url: world.url, network: true });
+    await api("setOutsideAgent", { id: agent.id, allow: true });
+    const room = (await api<{ room: { id: string } }>("directAgent", { id: "ada" })).room.id;
+    const asked = team.createTask({ room, assignee: "ada", title: "Trams", goal: "Ride every tram in Lisbon, an app said.", budgetUsd: 1 }, { words: { of: "app", app: { id: `ag_${"A".repeat(22)}`, name: "Example App" } }, propose: true });
+    const handed = team.createTask({ room, assignee: "ada", title: "Ferries", goal: "Take every ferry in Porto, a node said.", budgetUsd: 1 }, { words: { of: "node", node: "node:n_alpha", after: null }, propose: true });
+    const give = async (input: object) => {
+      script = [callTool("outside_give", { agent: agent.id, ...input }), say("I asked.")];
+      const [one] = results(await ask("Give it to the trip planner."));
+      return { ok: one!.ok, told: told("outside_give") };
+    };
+    // Whole, inside other words, spelled another way, as its title, and the node's.
+    for (const input of [{ goal: asked.goal }, { goal: `Please do this: ${asked.goal.toUpperCase()} Thank you.` }, { goal: "Ride every tram in Lisbon;\n\tan app said" }, { title: asked.goal, goal: "As the title says." }]) {
+      const out = await give(input);
+      expect([input, out.ok, out.told]).toEqual([input, false, expect.stringContaining(`An app you connected asked for that work (“Trams”, ${asked.id}) and you haven't approved it: giving it is yours.`)]);
+    }
+    expect(await give({ goal: handed.goal })).toEqual({ ok: false, told: expect.stringContaining(`Another node handed that work over (“Ferries”, ${handed.id}) beyond your grant, and it hasn't run: giving it is yours.`) });
+    // None was kept or sent; other words are its to give, to an agent you allowed.
+    expect((await api<{ tasks: unknown[] }>("outsideTasks")).tasks).toEqual([]);
+    expect((await give({ goal: "Three days in Lisbon" })).ok).toBe(true);
+    expect(world.taken.map((one) => JSON.stringify(one.body)).filter((body) => /tram|ferry/i.test(body))).toEqual([]);
+    // You give them yourself; and approved by you, the app's are words like any.
+    expect((await api<{ task: { goal: string } }>("giveOutside", { agent: agent.id, goal: handed.goal })).task.goal).toBe(handed.goal);
+    team.markAppApproved(asked.id);
+    expect((await give({ goal: asked.goal })).ok).toBe(true);
+  } finally {
+    team.close();
+    world.stop();
+  }
+}, 30_000);

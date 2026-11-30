@@ -1921,7 +1921,8 @@ internet, so it is off until you open it, and small.
     on only from what shows this (`asks`);
   - **the primary gets no task of its run**: it neither approves nor declines one, nor takes up or gives again one you
     haven't approved, nor ships or merges what came of one on its own word. Nor does it start its words from anywhere else
-    (`whyTheirs`: an agent's proposal, the primary's own, an outcome's step, work taken up): while they wait, work whose goal
+    (`whyTheirs`: an agent's proposal, the primary's own, an outcome's step, work taken up, a task it gives an outside agent):
+    while they wait, work whose goal
     holds the whole goal asked, or whose goal or title is the goal or title asked, is yours to give, approve or take up; for
     a day after they ended without your yes (declined, or withdrawn as the app's access ended), work whose goal is the whole
     goal asked. Another node's beyond your grant, waiting or ended in that day, is held by its whole goal on all three,

@@ -5919,6 +5919,9 @@ export function createApp(ctx: AppContext) {
       // agent's, a loop's or an app's. Outward either way: it waits for your yes unless you allowed that agent.
       if (!isOwner(p) && !leadsTeam(p)) throw new HttpError(403, "only you, or your agent in your conversation with it, give an outside agent a task");
       if (input.conversation && !ctx.chats.summary(input.conversation)) throw new HttpError(404, "no such chat");
+      // (Words a connected app asked for, or another node beyond your grant, that you haven't said yes to: yours to give there too.)
+      const theirs = isOwner(p) ? null : ctx.team?.service?.whyTheirs({ title: input.title ?? "", goal: input.goal }, "give");
+      if (theirs) throw new HttpError(409, theirs);
       return outsideErrors(() => ({ task: outsideOf().give(input, isOwner(p) ? "owner" : "primary") }));
     },
     decideOutside: (input, p) => {
