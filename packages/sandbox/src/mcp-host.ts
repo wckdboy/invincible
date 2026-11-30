@@ -431,8 +431,9 @@ export class McpServerHost {
     const keeps = read === null;
     let tail = "";
     let ended: Promise<EgressCounts | null> | null = null;
-    const stop = (): Promise<EgressCounts | null> =>
-      (ended ??= (async () => {
+    const stop = (): Promise<EgressCounts | null> => {
+      if (ended) return ended;
+      ended = (async () => {
         try {
           // (What it didn't read goes with it.)
           void Promise.resolve(proc.stdin.end()).catch(() => {});
@@ -445,7 +446,11 @@ export class McpServerHost {
         await Promise.race([proc.exited, this.pause(5_000)]);
         await this.clear(name, id, keeps);
         return out ? await out.end() : null;
-      })());
+      })();
+      // (Told to whoever waits for it; where nobody does, it is nobody's failure, never the node's.)
+      ended.catch(() => {});
+      return ended;
+    };
     this.there.set(name, { connector: id, keeps, end: stop });
     // Read up to its cap, then no further: what is past it stays in the pipe, so its client waits, and it is ended. (A
     // running server's stderr isn't attached: this is docker's own words, a line or two.)
@@ -470,13 +475,17 @@ export class McpServerHost {
       }
     })();
     // However it ends, its way out ends with it.
-    void proc.exited.then(() => stop());
+    void proc.exited.then(() => stop()).catch(() => {});
     return {
       name,
       startedAt: this.now(),
       write: (line) => {
         const held = [proc.stdin.write(line), proc.stdin.flush?.()].filter((one) => one instanceof Promise);
-        return held.length ? Promise.all(held) : undefined;
+        if (!held.length) return undefined;
+        const read = Promise.all(held);
+        // (One that is never read is told to whoever wrote it, and to nobody else.)
+        read.catch(() => {});
+        return read;
       },
       stdout: proc.stdout,
       stderr: () => plainly(tail),

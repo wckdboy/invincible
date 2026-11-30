@@ -313,7 +313,8 @@ export class StdioMcpServer {
     this.routes.clear();
     for (const resolve of this.waiting.values()) resolve({ jsonrpc: "2.0", id: "", error: { code: -32000, message: why.message } } as JSONRPCMessage);
     this.waiting.clear();
-    void this.server.stop();
+    // (An end that goes wrong is told to whoever waits for its stop, and is never nobody's: that would be the node's.)
+    void (async () => await this.server.stop())().catch(() => {});
     this.onEnd?.(why);
   }
 

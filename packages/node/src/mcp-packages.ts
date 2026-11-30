@@ -908,7 +908,7 @@ export class McpPackages {
       throw error instanceof ConnectorError ? error : this.unstarted(manifest, "its server didn't start in its sandbox", error);
     }
     channel.onEnd = (why) => {
-      if (this.running.get(manifest.id) === run) void this.stopRun(run, why instanceof StdioBroken ? why.message : "its channel broke");
+      if (this.running.get(manifest.id) === run) void this.stopRun(run, why instanceof StdioBroken ? why.message : "its channel broke").catch((error) => this.o.log(`mcp ${manifest.id}: its end: ${said(error)}`));
     };
     this.running.set(manifest.id, run);
     this.last.delete(manifest.id);
@@ -975,7 +975,7 @@ export class McpPackages {
     start.ending.abort(new Error(why));
     if (this.starting.get(id) === start) this.starting.delete(id);
     void start.process?.stop();
-    void this.until(id, start.promise.then(() => {}, () => {}));
+    void this.until(id, start.promise.then(() => {}, () => {})).catch(() => {});
   }
 
   /** Something of a connector's on its way out: until it is, with whatever else of it is. */
