@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lookedWords, lookWords, nextLookMs, taskFace, taskWords, whenWords } from "./underway.ts";
+import { lookedWords, lookWords, nextLookMs, stripTasks, taskFace, taskWords, whenWords } from "./underway.ts";
 
 /* What is under way in a chat, in words (views/underway.ts draws it): its agents' tasks there, its looks that wait. */
 
@@ -53,5 +53,15 @@ describe("what is under way in a chat", () => {
     expect(nextLookMs({ tasks: 0, looks: [T + 3_600_000, T + 12_000] }, false, T)).toBe(13_000);
     expect(nextLookMs({ tasks: 0, looks: [T + 12_000] }, false, T + 12_000)).toBe(5_000);
     expect(nextLookMs({ tasks: 0, looks: [T + 12_000] }, false, T + 20_000)).toBe(5_000);
+  });
+});
+
+describe("the strip above a chat's message box", () => {
+  test("doesn't repeat a task the chat's card of the tasks it gave shows (its row says how it stands, its ⋯ stops it); one in no card stays", () => {
+    const tasks = [{ id: "rio-1", name: "Rio" }, { id: "ada-2", name: "Ada" }, { id: "lin-3", name: "Lin" }];
+    // Rio's and Ada's under the answers that gave them; Lin's given before the chat's loaded answers, so in no card.
+    expect(stripTasks(tasks, new Set(["rio-1", "ada-2"])).map((task) => task.id)).toEqual(["lin-3"]);
+    expect(stripTasks(tasks, new Set()).map((task) => task.id)).toEqual(["rio-1", "ada-2", "lin-3"]);
+    expect(stripTasks([], new Set(["rio-1"]))).toEqual([]);
   });
 });

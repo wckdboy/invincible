@@ -1,7 +1,7 @@
 import type { GivenTask, LookView, UnderwayView } from "@invincible/core";
 import { isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
-import { lookWords, nextLookMs, taskFace, taskWords } from "../lib/underway.ts";
+import { lookWords, nextLookMs, stripTasks, taskFace, taskWords } from "../lib/underway.ts";
 import { workerAvatar } from "../ui/avatar.ts";
 import { button } from "../ui/controls.ts";
 import { h, replace } from "../ui/dom.ts";
@@ -11,8 +11,10 @@ import { controlTeam } from "./team-forms.ts";
 
 /*
  * Above a chat's message box, what is under way there (your word, 24 November 2026, after OpenMausBot's hand-off rows):
- * each task it gave an agent from this chat that hasn't ended, its agent's face and how it stands, opened at a tap and
- * stopped with its own Stop; and each look it set itself here, when it comes and what at, called off with Cancel.
+ * each task it gave an agent from this chat that hasn't ended and that no card of the tasks the chat gave shows (lib/
+ * underway.ts stripTasks: that card's row says how it stands, and its ⋯ stops it), its agent's face and how it stands,
+ * opened at a tap and stopped with its own Stop; and each look it set itself here, when it comes and what at, called
+ * off with Cancel.
  * Asked of the node when its live stream says the team or the chats changed (a task moved on, a look set, taken or
  * called off). While that stream is down: every few seconds while a task is under way or it is answering, just after a
  * look of its comes due (so it goes from here as it takes it), else every half minute.
@@ -24,11 +26,14 @@ export interface Underway {
   show(conversation: string | null, answering: boolean): void;
   /** Ask again now (its answer ended, say). */
   refresh(): void;
+  /** Drawn again from what it last heard (the chat's cards of the tasks it gave changed what they show). */
+  redraw(): void;
   stop(): void;
 }
 
-/** `onGiven`: every task the chat gave, ended too, with when, each time the node says (the chat's cards: lib/given.ts). */
-export function underway(ctx: Ctx, onGiven?: (conversation: string, given: GivenTask[]) => void): Underway {
+/** `onGiven`: every task the chat gave, ended too, with when, each time the node says (the chat's cards: lib/given.ts).
+ * `carded`: the tasks those cards show, which the strip doesn't repeat (lib/underway.ts stripTasks). */
+export function underway(ctx: Ctx, onGiven?: (conversation: string, given: GivenTask[]) => void, carded: () => ReadonlySet<string> = () => new Set()): Underway {
   const el = h("div", { class: "underway", role: "region", "aria-label": "Under way in this chat", hidden: true });
   let conversation: string | null = null;
   let answering = false;
@@ -59,8 +64,9 @@ export function underway(ctx: Ctx, onGiven?: (conversation: string, given: Given
     try {
       const view = await ctx.api.post<UnderwayView>("/api/conversations/underway", { id: asked }, controller.signal);
       if (asked !== conversation || stopped) return;
-      draw(view);
+      // (The cards first: the strip leaves out what they show.)
       onGiven?.(asked, view.given ?? []);
+      draw(view);
       schedule(nextLookMs({ tasks: view.tasks.length, looks: view.looks.map((look) => look.at) }, answering, Date.now()));
     } catch (error) {
       if (isAbort(error)) return;
@@ -72,17 +78,18 @@ export function underway(ctx: Ctx, onGiven?: (conversation: string, given: Given
 
   function draw(view: UnderwayView): void {
     last = view;
+    const tasks = stripTasks(view.tasks, carded());
     // (Its agents' faces with it: drawn again once the team holds their glass.)
-    const faces = view.tasks.map((task) => taskFace(task, ctx.live.team.value?.agents ?? []).profile ?? null);
-    const signature = JSON.stringify([view.tasks.map((t) => [t.id, t.status, t.progress]), view.looks.map((l) => [l.id, l.at]), faces]);
+    const faces = tasks.map((task) => taskFace(task, ctx.live.team.value?.agents ?? []).profile ?? null);
+    const signature = JSON.stringify([tasks.map((t) => [t.id, t.status, t.progress]), view.looks.map((l) => [l.id, l.at]), faces]);
     if (signature === shown) return;
     shown = signature;
-    el.hidden = !view.tasks.length && !view.looks.length;
+    el.hidden = !tasks.length && !view.looks.length;
     const now = Date.now();
     const canStop = ctx.can("fleet:admin");
     replace(
       el,
-      ...view.tasks.map((task) => {
+      ...tasks.map((task) => {
         const words = taskWords(task);
         const open = h("button", { type: "button", class: "underway-main", title: `Open ${words.who}'s conversation` }, workerAvatar({ ...taskFace(task, ctx.live.team.value?.agents ?? []), size: 24, still: true }), h("span", { class: "underway-words" }, h("span", { class: "underway-who" }, `${words.who} · ${words.state}`), h("span", { class: "underway-what" }, words.what)));
         open.addEventListener("click", () => ctx.navigate("team", { room: task.room }));
@@ -139,6 +146,9 @@ export function underway(ctx: Ctx, onGiven?: (conversation: string, given: Given
     },
     refresh() {
       void ask();
+    },
+    redraw() {
+      if (last && !stopped) draw(last);
     },
     stop() {
       stopped = true;

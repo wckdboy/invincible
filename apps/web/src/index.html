@@ -2177,7 +2177,16 @@
       .given-row { --orb-size: 24px; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); height: 56px; padding: 0 14px; color: inherit; text-decoration: none; }
       .given-face-wait { width: 24px; height: 24px; border-radius: 50%; background: var(--surface-3); }
       .given-wait { width: 60%; height: 12px; }
-      .given-row + .given-row { border-top: 1px solid var(--border); }
+      /* (Each row with its ⋯ beside it while its task is in hand: Stop, which the strip above the message box no longer repeats.
+         Where a pointer can hover it is out of sight at rest, as a timeline's are; a finger has it.) */
+      .given-item { display: flex; align-items: center; min-width: 0; }
+      .given-item > .given-row { flex: 1; min-width: 0; }
+      .given-item > .task-more { flex: none; margin-right: 6px; }
+      .given-item + .given-item { border-top: 1px solid var(--border); }
+      @media (hover: hover) and (pointer: fine) {
+        .given-item .task-more:not([aria-expanded="true"]) { opacity: 0; }
+        .given-item:is(:hover, :focus-within) .task-more { opacity: 1; }
+      }
       @media (hover: hover) { .given-row:hover { background: var(--surface-2); } }
       .given-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
       .given-name { font-size: var(--fs-14); font-weight: 600; line-height: 18px; }

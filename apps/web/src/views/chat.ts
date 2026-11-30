@@ -36,6 +36,8 @@ import { openChatPulls } from "./chat-pulls.ts";
 import { openComputer } from "./computer.ts";
 import { openWaiting } from "./needs.ts";
 import { underway } from "./underway.ts";
+import { controlTeam } from "./team-forms.ts";
+import { taskActions } from "../lib/task-card.ts";
 import { queuePanel } from "./chat-queue.ts";
 import { openInHand } from "./in-hand.ts";
 import { openAddKey, secretRequestCard } from "./vault.ts";
@@ -876,6 +878,28 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     const list = given && given.conversation === current?.id ? given.list : keptGiven && keptGiven.conversation === current?.id ? keptGiven.list : null;
     return list ? givenToTurns(thread.turns, list) : new Map();
   };
+  /** The tasks the chat's cards show, which the strip above the message box doesn't repeat (lib/underway.ts stripTasks). */
+  const carded = (): ReadonlySet<string> => new Set([...givenOf().values()].flat());
+  /** The strip drawn again as the cards change what they show (set once the strip is made, below). */
+  let redrawStrip = (): void => {};
+  /** Its ⋯, on a row whose task is in hand (queued or at work): Stop, which the strip above the message box offered before
+   * the card showed the task (stripTasks); its thread keeps its own. Null where this device may not stop it. */
+  function givenMore(row: { id: string; name: string }): HTMLElement | null {
+    const task = ctx.live.team.value?.tasks.find((one) => one.id === row.id);
+    if (!task || !taskActions(task).includes("stop") || !ctx.can("fleet:admin")) return null;
+    const menu = selector({
+      label: `More for ${row.name}'s task`,
+      search: false,
+      variant: "ghost",
+      className: "icon-only task-more given-more-actions",
+      current: () => ({ text: "", icon: "more" }),
+      groups: () => [{ id: "task", mode: "action", options: [{ value: "stop", label: "Stop", icon: "stop" }] }],
+      onSelect: async () => {
+        if (await controlTeam(ctx, { task: row.id, action: "stop" })) going.refresh();
+      },
+    });
+    return menu.el;
+  }
   /** The card of the tasks an answer gave: each agent's face and name, what it did in a line, how long it took. */
   function fillGiven(host: HTMLElement, ids: readonly string[]): void {
     const snapshot = ctx.live.team.value;
@@ -899,15 +923,20 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
             { class: "given", "aria-label": head },
             h("p", { class: "eyebrow given-head" }, head),
             ...rows.map((row, i) =>
-              row
-                ? h(
-                    "a",
-                    { class: "given-row", href: hashOf("task", { task: row.id }), "data-tone": row.tone, title: `${row.name}'s task` },
-                    agentFace({ id: row.assignee, profile: row.avatar, size: 24 }),
-                    h("span", { class: "given-text" }, h("strong", { class: "given-name" }, row.name), h("span", { class: "given-line" }, row.verdict ? h("span", { class: "given-verdict" }, `${row.verdict} · `) : null, row.line)),
-                    row.end || row.shipped ? h("span", { class: "tnum given-end" }, [row.shipped, row.end].filter(Boolean).join(" · ")) : null,
-                  )
-                : h("a", { class: "given-row", href: hashOf("task", { task: ids[i]! }), "aria-busy": "true", "aria-label": "A task it gave, being read" }, h("span", { class: "given-face-wait", "aria-hidden": "true" }), h("span", { class: "given-text" }, h("span", { class: "skeleton sk-line given-wait" }))),
+              h(
+                "div",
+                { class: "given-item" },
+                row
+                  ? h(
+                      "a",
+                      { class: "given-row", href: hashOf("task", { task: row.id }), "data-tone": row.tone, title: `${row.name}'s task` },
+                      agentFace({ id: row.assignee, profile: row.avatar, size: 24 }),
+                      h("span", { class: "given-text" }, h("strong", { class: "given-name" }, row.name), h("span", { class: "given-line" }, row.verdict ? h("span", { class: "given-verdict" }, `${row.verdict} · `) : null, row.line)),
+                      row.end || row.shipped ? h("span", { class: "tnum given-end" }, [row.shipped, row.end].filter(Boolean).join(" · ")) : null,
+                    )
+                  : h("a", { class: "given-row", href: hashOf("task", { task: ids[i]! }), "aria-busy": "true", "aria-label": "A task it gave, being read" }, h("span", { class: "given-face-wait", "aria-hidden": "true" }), h("span", { class: "given-text" }, h("span", { class: "skeleton sk-line given-wait" }))),
+                row ? givenMore(row) : null,
+              ),
             ),
             timelineFold(host, ids, open),
           )
@@ -932,6 +961,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       const host = el.querySelector<HTMLElement>(":scope > .turn-body > .given-host");
       if (host) fillGiven(host, placed.get(id) ?? []);
     }
+    redrawStrip();
   }
 
   // (An orb of its own: it can be writing here while something waits on you, and its header's orb says the latter.)
@@ -1107,8 +1137,9 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
         return el;
       }),
     );
-    // (Whether its title repeats its first message is known once its turns are.)
+    // (Whether its title repeats its first message is known once its turns are; and which tasks its cards show.)
     renderSub();
+    redrawStrip();
   }
 
   let frame = 0;
@@ -1186,10 +1217,15 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   });
   const panel = queuePanel(queueActions(ctx.api));
   // What is under way in this chat: its agents' tasks given here (Stop on each), its looks that wait (Cancel).
-  const going = underway(ctx, (conversation, list) => {
-    given = { conversation, list };
-    drawGiven();
-  });
+  const going = underway(
+    ctx,
+    (conversation, list) => {
+      given = { conversation, list };
+      drawGiven();
+    },
+    carded,
+  );
+  redrawStrip = () => going.redraw();
   scope.add(ctx.live.team.subscribe(() => drawGiven()));
   scope.add(() => going.stop());
   let wasAnswering = false;

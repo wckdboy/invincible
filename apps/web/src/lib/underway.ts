@@ -45,3 +45,13 @@ export function nextLookMs(shown: { tasks: number; looks: readonly number[] }, a
   const soonest = Math.min(...shown.looks);
   return soonest <= now ? 5_000 : Math.min(30_000, soonest - now + 1_000);
 }
+
+/**
+ * The tasks the strip above a chat's message box shows: those under way that no card of the tasks the chat gave shows
+ * (lib/given.ts; its row says how each stands, and its ⋯ stops it). The owner's phone rule of 28 November 2026, nothing
+ * pinned over the message box, over the strip's of 24 November, where the chat says it already (the lead's word, 30
+ * November 2026). A task given before the chat's loaded answers is in no card, and stays.
+ */
+export function stripTasks<T extends Pick<UnderwayTask, "id">>(tasks: readonly T[], carded: ReadonlySet<string>): T[] {
+  return tasks.filter((task) => !carded.has(task.id));
+}
