@@ -257,6 +257,38 @@ describe("what a device approved", () => {
     expect(now().dailyUsd).toBe(1);
   });
 
+  // The re-review's N7: one removal erased who had set each limit, so the next one's didn't undo its own.
+  test("removed one after another, each takes the limit it set, swept between or not; and the same limit stands either way", async () => {
+    const order: [string, number][] = [["c_laptop", 50], ["c_tablet", 60], ["c_phone", 8], ["c_tablet", 70], ["c_laptop", 40]];
+    const limits = async (sets: [string, number][], gone: string[], sweep: boolean) => {
+      const w = world();
+      for (const d of ["c_laptop", "c_tablet"]) w.yours.add(d);
+      const a = await w.connect();
+      for (const [by, usd] of sets) w.auth.setDaily(a.grant, usd, by);
+      return gone.map((d) => {
+        w.yours.delete(d);
+        if (sweep) w.auth.sweep();
+        return w.auth.grant(a.grant)!.dailyUsd;
+      });
+    };
+    expect(await limits([["c_laptop", 50], ["c_tablet", 60]], ["c_tablet", "c_laptop"], true)).toEqual([50, 0]);
+    expect(await limits([["c_laptop", 50], ["c_tablet", 60]], ["c_laptop", "c_tablet"], true)).toEqual([60, 0]);
+    expect(await limits([["c_laptop", 50], ["c_tablet", 5]], ["c_tablet", "c_laptop"], true)).toEqual([5, 0]);
+    for (const sets of [order, order.slice(0, 4), order.slice(1), [...order].reverse()]) {
+      for (const gone of [["c_tablet", "c_laptop"], ["c_laptop", "c_tablet"]]) expect(await limits(sets, gone, true)).toEqual(await limits(sets, gone, false));
+    }
+  });
+
+  test("however often it was set, a removal of everyone who set it falls to what the consent gave, or lower", async () => {
+    const w = world();
+    for (const d of ["c_laptop", "c_tablet"]) w.yours.add(d);
+    const a = await w.connect();
+    for (let i = 0; i < 40; i++) w.auth.setDaily(a.grant, 10 + i, i % 2 ? "c_tablet" : "c_laptop");
+    expect(w.auth.grant(a.grant)!.dailyUsd).toBe(49);
+    for (const d of ["c_tablet", "c_laptop"]) w.yours.delete(d);
+    expect(w.auth.grant(a.grant)!.dailyUsd).toBe(0);
+  });
+
   test("a limit one of them lowered stays lowered: no removal raises what an app may commit", async () => {
     const w = world();
     w.yours.add("c_laptop");

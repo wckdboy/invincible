@@ -856,7 +856,16 @@ export class AuthServer {
         const gone = Object.entries(given.scopes).filter(([, by]) => !this.stands(by)).map(([scope]) => scope);
         if (!gone.length && given.daily.every((set) => this.stands(set.by))) continue;
         for (const scope of gone) delete given.scopes[scope];
-        this.db.query("UPDATE oauth_grants SET waiting = ?, given = ?, daily_usd = ? WHERE id = ?").run(JSON.stringify(grant.waiting), JSON.stringify({ ...given, daily: [] } satisfies Given), grant.dailyUsd, row.id);
+        // A limit of a device that is gone only lowers what stood before it: folded into that, whose device is kept with it.
+        let base = row.daily_usd;
+        const daily: Given["daily"] = [];
+        for (const set of given.daily) {
+          const before = daily.at(-1);
+          if (this.stands(set.by)) daily.push({ ...set });
+          else if (before) before.usd = Math.min(before.usd, set.usd);
+          else base = Math.min(base, set.usd);
+        }
+        this.db.query("UPDATE oauth_grants SET waiting = ?, given = ?, daily_usd = ? WHERE id = ?").run(JSON.stringify(grant.waiting), JSON.stringify({ ...given, daily } satisfies Given), base, row.id);
         this.opts.onEvent?.({ kind: "undone", grant: this.grant(row.id)!, scopes: gone });
       }
     }
@@ -927,10 +936,10 @@ export class AuthServer {
   setDaily(id: string, usd: number, by: string): Grant {
     const row = this.row(id);
     const given = givenOf(row);
-    // (The oldest of many goes, folded into what it was set from: what stands is the same.)
+    // (The oldest of many goes, folded into what the consent gave, which it may only lower: whoever set it is forgotten.)
     const daily = [...given.daily, { by, usd: Number.isFinite(usd) && usd > 0 ? usd : 0 }];
     const first = daily.length > 32 ? daily.shift()! : null;
-    this.db.query("UPDATE oauth_grants SET given = ?, daily_usd = ? WHERE id = ?").run(JSON.stringify({ ...given, daily }), first ? (this.stands(first.by) ? first.usd : Math.min(row.daily_usd, first.usd)) : row.daily_usd, id);
+    this.db.query("UPDATE oauth_grants SET given = ?, daily_usd = ? WHERE id = ?").run(JSON.stringify({ ...given, daily }), first ? Math.min(row.daily_usd, first.usd) : row.daily_usd, id);
     return this.grant(id)!;
   }
 
