@@ -927,8 +927,9 @@ your agents (prompt injection through tool output). What holds:
 
 The node as an A2A server is a door from the internet into your agents' work ([A2A.md](A2A.md)). Tested in
 `packages/node/test/a2a-serve.test.ts` (against stand-ins of the authorization server and of connected apps, to their
-contracts, and of your agents), `a2a-serve.e2e.test.ts` and `a2a-stream-timer.e2e.test.ts` (a real node). A rule marked tested has a test; 94 of them
-were taken out one at a time on 30 November 2026, and each one's test went red.
+contracts, and of your agents), `a2a-serve.e2e.test.ts` and `a2a-stream-timer.e2e.test.ts` (a real node); and what the team asks of it in `team.test.ts`. A rule marked tested has a
+test; 131 of them were taken out one at a time on 30 November 2026 (three with the rule that stands behind them, L5's), and
+each one's test went red.
 
 - **Shut until you open it.** Off until you turn it on, no agent until you offer one, and nothing served without the
   node's authorization server and connected apps, or while they are off: every address answers 404, and asking costs nothing: where this node is isn't
@@ -937,11 +938,16 @@ were taken out one at a time on 30 November 2026, and each one's test went red.
   answers on the listener the public origin reaches alone; on loopback, which takes the admin token, it is a 404, and
   the admin's token or an agent's is none where it is served (tested). Only you turn it on and choose (`fleet:admin`, a
   terminal or a device of yours; another agent of yours gets 403, tested). An agent holding your keys, or in sensitive
-  mode, is never offered, nor one that came to be (tested). The card is signed once for what it says, so asking for it
+  mode, is never offered, nor one that came to be (tested): what such a one said goes to no app, read, listed, streamed or
+  told, and a task an app asked of it isn't started, whoever's yes it had, but ends saying why (tested each; M2 of the fourth
+  review). The card is signed once for what it says, so asking for it
   costs a read (tested).
 - **Every caller authorized, before anything is read.** A missing or unknown token, one that was revoked, one past its
   grant's end, or one the authorization server gave for another resource (MCP's), is a 401 (tested each); one whose
-  grant ends while its call comes in is answered nothing (tested). A grant without `chat` is a 403, and so is a page of
+  grant ends while its call comes in is answered nothing (tested). What a grant may ask, and what you offer, is read again
+  after anything was waited on (its body, its push address looked up, where this node is), so a grant you narrowed or
+  an agent you took back meanwhile is neither asked nor told of (tested; L4). Whatever fails of a call, and wherever, is the
+  protocol's own error and no word of what was thrown, which is a plain line in this node's log (tested; L3, L8). A grant without `chat` is a 403, and so is a page of
   another site's (tested). Its calls are counted by connected apps (a 429 past their limits, tested).
 - **Held to its grant, and told nothing more.** Its own tasks alone: another grant's task answers exactly as one that
   never was, to get, list, cancel, stream, push and message (tested). An agent it may not reach (not offered, not its
@@ -959,7 +965,8 @@ were taken out one at a time on 30 November 2026, and each one's test went red.
   long it took: Residual risk). It is judged again at
   every send, and made to the very address judged (tested). No redirect is followed, ten seconds a send, three addresses
   a task and sixty an app (tested), let go of after three failures (tested); one that never answers holds up no other, nor an app's many another app's
-  (tested). None goes once its grant ended or it is served no longer, and an ended grant's addresses and credentials are kept no
+  (tested). None goes once its grant ended, it is served no longer, or it was replaced or taken back, asked again once its
+  host was looked up and just before it goes (tested; L5), and an ended grant's addresses and credentials are kept no
   longer, served or not (tested; S9). One put in another's place while that was told isn't settled by it (tested; S5). Its credentials are never said back
   (tested).
 - **Streams** end with their grant and as the node stops serving (tested); four at once for an app (tested), 32 in all
@@ -967,18 +974,22 @@ were taken out one at a time on 30 November 2026, and each one's test went red.
   They outlast their listener's idle timer, in either binding and however begun (tested through a real node, at a listener
   with a four-second one, on Bun 1.4.2 and 1.4.4: each is cut where nothing lets it). A call's body comes within ten seconds (tested; S11).
 - **Prompt injection by a caller.** Its words reach your agent fenced under a mark of this node's own (their digest, keyed
-  with a key kept with its database: nobody else can work one out, however many words they try; tested, S8), as a stranger's, never the owner's, granting nothing (tested); its task runs, once you approve it, in your agent's VM with
+  with a key kept with its database: nobody else can work one out, however many words they try; tested, S8), as a stranger's, never the owner's, granting nothing (tested), and with nothing in them you can't
+  see where you read them to approve (tested; M3). Its task is called by this node's own words ("Asked by Connected app
+  “…”"), never the stranger's first line, and the app's name closes no quotes it is in, whatever in it looks like one
+  (tested; M3, L6); it runs, once you approve it, in your agent's VM with
   that agent's gates and reviewer, as any task does.
 - **Data leaving.** What goes back is whether it was proven (counts and a verdict), its cost, and of work that was proven
-  what its agent said (cut at 20,000 characters). Of any other, at work or ended, the node's own fixed words for its
+  what its agent said (cut at 20,000 characters), unless that looks like it holds a key, whole or at the cut, though
+  something hides in it: then a fixed sentence goes in its place, and a line of this node's log says so (tested; L7). Of any other, at work or ended, the node's own fixed words for its
   state: never its progress, an error, a gate's command, or what a run that stopped was stopped on (tested).
 - **Its card spoofed.** It is signed with the node's identity key (EdDSA); every other message that key signs is
   domain-separated (a newline in it), and a JWS signing input never holds one, so no signature of either kind passes
   for the other (by construction; not tested apart).
 - **Residual risk.** A task you approve does what its caller's words ask, within your agent's job, its VM, its gates and
   its budget: whatever that agent can read (the shared mind, its repository, the web from an online VM) its caller can
-  ask it to say back, and nothing reviews its answer before it goes. Offer an agent with no repository you'd keep
-  private, or none. A caller's push credentials are kept in this node's `a2a.db` (600) as it gave them. **Not held:** how
+  ask it to say back, and nothing but that scan reviews its answer before it goes. Offer an agent with no repository you'd keep
+  private, or none: a key is withheld only where it has a key's shape. A caller's push credentials are kept in this node's `a2a.db` (600) as it gave them. **Not held:** how
   long a push address took to be refused. Which names resolve here, and to what, is never said (S2), but a connected app
   that asks many times, within its calls a minute, may tell by the time a name that resolves on your network from one that
   doesn't. Connected apps and their authorization server have a review of their own.

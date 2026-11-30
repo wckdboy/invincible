@@ -92,7 +92,8 @@ off until you turn it on, offers no agent until you choose one, and serves nothi
 
 - **On, and whom it offers** (yours alone: `invincible a2a serve on|off`, `invincible a2a expose <agent> on|off "<what its
   skill says>"`, or Your agents over A2A on the Agents page; `fleet:admin`). An agent you gave keys to, or one
-  in sensitive mode, is never offered, nor one that came to be. Its skill's words on the card are yours (the card is
+  in sensitive mode, is never offered, nor one that came to be: what it said goes to no app then, and what one asked of it
+  isn't started. Its skill's words on the card are yours (the card is
   public), never its job's.
 - **Its card**, at `/.well-known/agent-card.json`: signed by the node's own key (EdDSA, `jku` at `/a2a/jwks.json`), once
   for what it says (with an ETag), its interfaces JSON-RPC at `/a2a/rpc` and HTTP+JSON under `/a2a`, at version 1.0,
@@ -112,7 +113,8 @@ off until you turn it on, offers no agent until you choose one, and serves nothi
   limit ($0 a day unless you gave more), or where it can't be made, the task is rejected in the node's fixed words (why is
   in this node's log) and nothing is asked. An agent it may not
   reach, offered or not, is a 403 in the same words whether that agent exists or not. The same message sent again
-  (`messageId`) is the task it was. Its words reach your agent fenced, as a stranger's, with what it may say back. A
+  (`messageId`) is the task it was. Its words reach your agent fenced, as a stranger's, with what it may say back, and
+  nothing in them you can't see; the task is called "Asked by Connected app “…”", never by their first line. A
   message to a task already asked is refused: its agent works from what it was asked, and you alone steer it.
 - **Where it differs from the protocol**: SendMessage answers at once, whatever `returnImmediately` says, for what it
   asks waits for a person: its caller reads the task, streams it or is pushed to.
@@ -120,7 +122,8 @@ off until you turn it on, offers no agent until you choose one, and serves nothi
   id that never was), as the protocol's states: proposed, queued or cut off is submitted, at work is working, done and
   proven is completed, anything else that ended is failed or canceled, each in the node's own fixed words. Once one
   ended: whether it was proven (how many of its gates passed, and its reviewer's verdict), and of one that was, what its
-  agent said, as artifacts, and the receipt extension's proof and cost at your prices. Never its progress, its errors, its gates'
+  agent said, as artifacts (where that looks like it holds a key a fixed sentence goes in its place, and it is yours alone to read),
+  and the receipt extension's proof and cost at your prices. Never its progress, its errors, its gates'
   commands, its files, its patch, its trail or its VM. It may cancel its own task.
 - **Streams and pushes**: SendStreamingMessage and SubscribeToTask stream the task as it moves (a comment every five
   quiet seconds, ten minutes and four at once for an app at most, 32 in all), and end with its grant or as the node
