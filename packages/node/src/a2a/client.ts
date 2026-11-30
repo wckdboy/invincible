@@ -15,7 +15,7 @@ import {
   type A2ATask as Task,
   type OutsideSignature,
 } from "@invincible/core/a2a";
-import { b64u, canonical } from "@invincible/core";
+import { b64u, canonical, plainText } from "@invincible/core";
 import type { z } from "zod";
 import { verifyCard } from "./jws.ts";
 import { A2ANetError, call, events, open, readCapped, type Resolve } from "./net.ts";
@@ -46,14 +46,21 @@ export interface Target {
 
 /** What an agent said of a call, the key it carried taken out wherever it is there word for word, as a value or a name (an
  * agent that says back the headers it was called with would else have it kept, listed and read by a model). Taken out of
- * what its JSON says, not of how it is written: `\\/` and `\\u002b` are a key's characters too. */
-const without = (key: string | undefined) => {
-  const text = (words: string): string => (key !== undefined && key.length >= 8 ? words.replaceAll(key, "[your key]") : words);
+ * what its JSON says, not of how it is written (`\\/` and `\\u002b` are a key's characters too), and where its characters
+ * are there with others between them that are cleaned away before anything is shown (plain.ts's, every kind of space):
+ * such words are kept without those. (A key has no space in it: outside.ts's `carried`.) */
+export const without = (key: string | undefined) => {
+  const text = (words: string): string => {
+    if (key === undefined || key.length < 8) return words;
+    const taken = words.replaceAll(key, "[your key]");
+    const bare = plainText(taken).replace(/\s+/g, "");
+    return bare.includes(key) ? bare.replaceAll(key, "[your key]") : taken;
+  };
   const value = (v: unknown): unknown =>
     typeof v === "string" ? text(v) : Array.isArray(v) ? v.map(value) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([name, one]) => [text(name), value(one)])) : v;
   return { text, value: key !== undefined && key.length >= 8 ? value : (v: unknown) => v };
 };
-type Hide = ReturnType<typeof without>;
+export type Hide = ReturnType<typeof without>;
 
 export class A2ACallError extends Error {
   constructor(
@@ -152,9 +159,14 @@ export class A2AClient {
     private readonly wire: Wire,
   ) {}
 
+  /** What the key its last call carried is taken out of: what is made of an answer once it was read (an address as it is
+   * written out). */
+  hide: Hide = without(undefined);
+
   /** A call's headers, and how what comes back of it is read. */
   private carried(accept: string, json: boolean): { headers: Record<string, string>; hide: Hide } {
     const auth = this.target.auth();
+    this.hide = without(auth?.key);
     return {
       headers: {
         accept,
@@ -162,7 +174,7 @@ export class A2AClient {
         [A2A_VERSION_HEADER]: A2A_VERSION,
         ...(auth ? { [auth.header]: auth.value } : {}),
       },
-      hide: without(auth?.key),
+      hide: this.hide,
     };
   }
 

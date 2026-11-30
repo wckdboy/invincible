@@ -1006,6 +1006,83 @@ describe("F3: a key an agent says back", () => {
   });
 });
 
+describe("C1: a key said back with characters in it that are cleaned away", () => {
+  const key = "fake/echoed+key==0123";
+  /** The key with something between its characters, everywhere an answer has words, names and addresses. */
+  const spread = (between: string) => key.split("").join(between);
+  const betweens: [string, string][] = [["a zero-width space", "\u200b"], ["a bell", "\u0007"], ["a soft hyphen", "\u00ad"], ["an override", "\u202e"], ["a tab", "\t"], ["a line break", "\n"], ["a space", " "], ["several", "\u200b\u00ad \u2028"]];
+  const keyed = async (answer: Parameters<typeof agent>[0], over: Parameters<typeof agent>[1] = {}) => {
+    const url = agent(answer, over);
+    const { outside, vault, logged } = node();
+    await added(outside, url);
+    vault.set("a2a.trip-planner", key, { origin: url, provider: "a2a.trip-planner" });
+    outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } });
+    return { outside, logged };
+  };
+
+  test("is taken out of what is kept, wherever it is: its words, its result's, a name, an id, an address, an error", async () => {
+    for (const [what, between] of betweens) {
+      const said_ = spread(between);
+      for (const how of ["words", "question", "result", "data", "name", "file", "id", "task", "error", "rpc error"] as const) {
+        const { outside, logged } = await keyed(({ id }) => {
+          if (how === "error") return Response.json({ error: { message: `bad token ${said_}` } }, { status: 401 });
+          if (how === "rpc error") return Response.json({ jsonrpc: "2.0", id, error: { code: -32603, message: `bad token ${said_}` } });
+          const parts = how === "result" ? [{ text: said_ }] : how === "data" ? [{ data: { [said_]: [said_] } }] : how === "file" ? [{ url: `https://files.example.test/${said_}`, filename: said_, mediaType: said_ }] : [{ text: "x" }];
+          const status = how === "question" ? task("INPUT_REQUIRED", said_) : task("COMPLETED", how === "words" ? said_ : "Done.");
+          return Response.json(rpc(id, { task: { ...status, ...(how === "task" ? { id: said_, contextId: said_ } : {}), artifacts: [{ artifactId: how === "id" ? said_ : "a", name: how === "name" ? said_ : "n", parts }] } }));
+        });
+        const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+        await outside.tick({ force: true });
+        const whole = JSON.stringify([outside.task(given.id), outside.tasks(), logged]);
+        expect([what, how, whole.includes(key), whole.replace(/\s|\\[nt]/g, "").includes(key)]).toEqual([what, how, false, false]);
+        await outside.stop();
+      }
+    }
+  }, 60_000);
+
+  test("nor is it left by how an address is written out, the one to sign in at among them", async () => {
+    for (const path of [key.replaceAll("/", "\\"), key.replace("/", "/./"), key.replace("/", "/x/../")]) {
+      const { outside } = await keyed(({ id }) => Response.json(rpc(id, { task: { ...task("AUTH_REQUIRED"), status: { state: "TASK_STATE_AUTH_REQUIRED", message: { messageId: "m", role: "ROLE_AGENT", parts: [{ url: `https://sign.example.test/${path}` }] } } } })));
+      const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+      await outside.tick({ force: true });
+      expect([path, outside.task(given.id).state, JSON.stringify([outside.task(given.id), outside.tasks()]).includes(key)]).toEqual([path, "auth-required", false]);
+      await outside.stop();
+    }
+  });
+
+  test("nor on the card it serves once it has been called with it", async () => {
+    let over: Record<string, unknown> = {};
+    const { outside } = await keyed(({ id }) => Response.json(rpc(id, { task: task("COMPLETED") })), () => over);
+    for (const between of ["", "\u200b", "\t"]) {
+      over = { description: `Plans ${spread(between)}`, skills: [{ id: spread(between), name: spread(between), description: spread(between), tags: [spread(between)] }], provider: { organization: spread(between), url: `https://o.example.test/${spread(between)}` } };
+      await outside.refresh("trip-planner");
+      expect([between, JSON.stringify(outside.agents()).includes(key)]).toEqual([between, false]);
+    }
+    expect(outside.agent("trip-planner").description).toContain("[your key]");
+    // (Nor as an address there is written out; and a link that says no key is left as it is, so nothing of it changed.)
+    over = { provider: { organization: "o", url: `https://o.example.test/${key.replaceAll("/", "\\")}` }, documentationUrl: `https://o.example.test/${key.replace("/", "/./")}` };
+    await outside.refresh("trip-planner");
+    expect(JSON.stringify(outside.agents()).includes(key)).toBe(false);
+    over = { provider: { organization: "o", url: "https://plain.example.test" } };
+    await outside.refresh("trip-planner");
+    outside.set({ id: "trip-planner", allow: true });
+    await outside.refresh("trip-planner");
+    expect(outside.agent("trip-planner")).toMatchObject({ allowed: true, changes: null, provider: { url: "https://plain.example.test/" } });
+  });
+
+  test("and a key with a space in it, which no bearer has, is said so before anything goes", async () => {
+    const { outside, vault } = node();
+    let reached = 0;
+    const url = agent(({ id }) => (reached++, Response.json(rpc(id, { task: task("COMPLETED") }))));
+    await added(outside, url);
+    vault.set("a2a.trip-planner", "fake key with spaces", { origin: url, provider: "a2a.trip-planner" });
+    outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } });
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick({ force: true });
+    expect([reached, outside.task(given.id).error]).toEqual([0, expect.stringContaining("a character a call can't carry")]);
+  });
+});
+
 describe("F5: what an agent names", () => {
   const bad = "\u202egnp.exe\u0007\u200b";
   /** Every string of it that holds a character that hides, reorders or steers. */

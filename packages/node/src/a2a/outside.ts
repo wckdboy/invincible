@@ -37,7 +37,7 @@ import {
 import { b64u, canonical, findSecrets, plainLine } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
-import { A2ACallError, A2AClient, A2ADepthError, readCard, type Target, type Wire } from "./client.ts";
+import { A2ACallError, A2AClient, A2ADepthError, type Hide, readCard, type Target, type Wire, without } from "./client.ts";
 import { CardSignatureError } from "./jws.ts";
 import { A2ANetError, type Resolve, systemResolve } from "./net.ts";
 
@@ -356,6 +356,10 @@ export class OutsideAgents {
     const asked = this.row(id);
     const read = await this.read(asked.card_url, asked.origin, asked.network === 1);
     const before = JSON.parse(asked.signature) as OutsideSignature;
+    // (It may say back, on its card, the key it was called with: taken out where this node can read it now.)
+    const hide = without(this.keyNow(asked));
+    read.card = cardWithout(read.card, hide);
+    read.signature = hide.value(read.signature) as OutsideSignature;
     if (before.state === "verified" && (read.signature.state !== "verified" || read.signature.thumbprint !== before.thumbprint)) {
       throw new OutsideError(409, `${outsideHost(asked.origin)}: its card is no longer signed by the key pinned when you added it: remove it and add it again to trust it as it is now`);
     }
@@ -582,13 +586,15 @@ export class OutsideAgents {
       return this.task(row.id);
     }
     let answer: A2ATask;
+    const client = this.client(this.row(row.agent));
     try {
-      answer = await this.client(this.row(row.agent)).cancel(row.remote_task);
+      answer = await client.cancel(row.remote_task);
     } catch (error) {
       throw new OutsideError(502, `${row.host} didn't cancel it: ${(error as Error).message}`);
     }
     // (Held only now: what its stream brought while it was asked stays.)
     const held = this.hold(row.id);
+    held.hide = () => client.hide;
     this.apply(held, { task: answer });
     this.write(held);
     if (held.end) this.driving.get(row.id)?.stop.abort();
@@ -619,8 +625,17 @@ export class OutsideAgents {
       // (In words of its own: what the vault threw isn't said.)
       return refuse("the vault couldn't give it");
     }
-    if (!/^[\x20-\x7e]+$/.test(value)) return refuse("it holds a character a call can't carry: enter it again");
+    if (!/^[\x21-\x7e]+$/.test(value)) return refuse("it holds a character a call can't carry: enter it again");
     return { header: key.header, value: key.header === "authorization" ? `Bearer ${value}` : value, key: value };
+  }
+
+  /** An agent's key, where it has one this node can read now. */
+  private keyNow(agent: AgentRow): string | undefined {
+    try {
+      return this.carried(agent)?.key;
+    } catch {
+      return undefined;
+    }
   }
 
   private client(agent: AgentRow, stop?: AbortSignal): A2AClient {
@@ -744,6 +759,7 @@ export class OutsideAgents {
     const held = this.hold(row.id);
     try {
       const client = this.client(agent, stop);
+      held.hide = () => client.hide;
       if (card.capabilities.streaming === true) await this.follow(held, client.stream(request));
       else {
         const answer = await client.send(request);
@@ -785,6 +801,7 @@ export class OutsideAgents {
     const held = this.hold(row.id);
     try {
       const client = this.client(agent, stop);
+      held.hide = () => client.hide;
       const on = this.apply(held, { task: await client.get(row.remote_task!) });
       if (on && this.write(held) && card.capabilities.streaming === true) await this.follow(held, client.subscribe(row.remote_task!));
       this.write(held);
@@ -880,6 +897,7 @@ export class OutsideAgents {
       total: sizes.reduce((sum, n) => sum + n, 0),
       views: (kept ? JSON.parse(kept.views) : []) as OutsideArtifactView[],
       changed: new Set(),
+      hide: () => without(undefined),
       heard: false,
       dirty: false,
       results: false,
@@ -993,7 +1011,7 @@ export class OutsideAgents {
     held.said = words ? line(words, A2A_LIMITS.said) : held.said;
     held.state = outsideState(state);
     held.question = state === "TASK_STATE_INPUT_REQUIRED" ? (words ?? "It asks for more, without saying what.") : null;
-    held.signIn = state === "TASK_STATE_AUTH_REQUIRED" ? JSON.stringify({ what: words ?? "It asks you to sign in, without saying where.", url: signInAddress(message) }) : null;
+    held.signIn = state === "TASK_STATE_AUTH_REQUIRED" ? JSON.stringify({ what: words ?? "It asks you to sign in, without saying where.", url: keyless(signInAddress(message), held.hide()) }) : null;
     held.dirty = true;
     if (A2A_TERMINAL.has(state)) {
       held.end = { state: held.state, metadata };
@@ -1078,6 +1096,8 @@ interface Held {
   total: number;
   views: OutsideArtifactView[];
   changed: Set<number>;
+  /** What takes the key its calls carry out of what is made of an answer. */
+  hide: () => Hide;
   /** Anything of the task came. */
   heard: boolean;
   /** Where it stands, and what came back, as they wait to be written. */
@@ -1095,6 +1115,23 @@ interface Held {
 function bytesOf(text: string, max: number): string {
   if (Buffer.byteLength(text) <= max) return text;
   return `${Buffer.from(text).subarray(0, Math.max(0, max - 3)).toString().replace(/\ufffd$/, "")}…`;
+}
+
+/** An address as it is written out, or null where that says the key (a backslash is a slash there, and `/./` nothing). */
+const keyless = (address: string | null, hide: Hide): string | null => (address !== null && hide.text(address) === address ? address : null);
+
+/** A card of an agent called with a key, the key taken out of it, its addresses as they are written out among it. */
+function cardWithout(card: A2AAgentCard, hide: Hide): A2AAgentCard {
+  const taken = hide.value(card) as A2AAgentCard;
+  const link = (address: string) => {
+    const written = webAddress(address);
+    return written !== null && keyless(written, hide) === null ? "" : address;
+  };
+  return {
+    ...taken,
+    ...(taken.provider ? { provider: { ...taken.provider, url: link(taken.provider.url) } } : {}),
+    ...(taken.documentationUrl !== undefined ? { documentationUrl: link(taken.documentationUrl) } : {}),
+  };
 }
 
 /** A web address an agent's card gives, as a link may be: http or https, plain; null where it is none. */
