@@ -1032,7 +1032,7 @@ try {
     const claudeAt = "https://claude.example.test/api/mcp/auth_callback";
     const claude = await appAt("Claude", claudeAt, "mind:read chat connect");
     const claudes = await allowApp(claude.request, { scopes: ["mind:read", "chat", "connect"], agents: ["ada"], dailyUsd: 5, days: 30 });
-    // Its asks, so Needs you and a task's thread show an outside app's beside your agents'.
+    // Its asks, so Needs you and a task's thread show a connected app's beside your agents'.
     await admin("setConnector", { id: "notes", manifest: { id: "notes", label: "Notes", origin: "https://notes.example.test", tools: { post: { description: "Post a note.", method: "POST", path: "/notes", params: { text: { type: "string", required: true } }, class: "outward" } } } });
     await askAsApp(claude.client, claudeAt, claudes, [
       { name: "team_ask", arguments: { agent: "ada", title: "Summarise the importer's open questions", goal: "Read the importer's notes and list what is still open, with who it waits on.", budgetUsd: 1 } },
@@ -1612,7 +1612,7 @@ try {
       `(() => { const rows = [...document.querySelectorAll(".settings-panel .item")].filter((one) => ${JSON.stringify(row ?? "")} === "" || one.querySelector(".item-title")?.textContent.trim() === ${JSON.stringify(row ?? "")}); const el = (rows.length ? rows : [document.querySelector(".settings-panel")]).flatMap((one) => one ? [...one.querySelectorAll("button")] : []).find((b) => b.textContent.trim() === ${JSON.stringify(label)} || b.getAttribute("aria-label") === ${JSON.stringify(label)}) ?? [...document.querySelectorAll(".settings-panel button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)}); if (!el) throw new Error("nothing to press in Settings: " + ${JSON.stringify(label)}); el.click(); })()`;
     // A request to connect made now, so it is still waiting (ten minutes) when its page is shot.
     const asking = routes.switchApps ? (await appAt("ChatGPT", "https://chatgpt.example.test/connector/oauth_callback", "mind:read chat connect")).request : "";
-    /** An outside app's row in Needs you, opened once its list has loaded (a phone's sheet opens before it has). */
+    /** A connected app's row in Needs you, opened once its list has loaded (a phone's sheet opens before it has). */
     const openApps = (kind: string) =>
       `new Promise((done) => { const until = performance.now() + 15000; const look = () => { const row = document.querySelector(".decision[data-app][data-kind=${kind}] .decision-open"); if (row) { row.click(); done(); } else if (performance.now() > until) done(); else setTimeout(look, 50); }; look(); })`;
     const views: View[] = [

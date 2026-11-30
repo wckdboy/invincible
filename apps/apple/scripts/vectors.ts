@@ -2918,13 +2918,13 @@ const handoffs = {
 
 // ---- an ask of a connected app's (core's app-ask.ts), in every surface's words ------------------------------------------
 // Shape, for the apps:
-//   mark    "Outside app" (OUTSIDE_APP)
+//   mark    "Connected app" (CONNECTED_APP)
 //   cases   [{ app: { id, name }, of, ask }]: app is a task's `app` or an action's `app`; of is what it asks, as the surface
 //           shows it: { kind: "task", agent, passedOn? } (the assignee's name; the agent that passed it on, by its name, where
 //           proposedBy is an agent's id) or { kind: "call", service } (the connector's label); ask is appAsk(app, of), and
 //           its `echo` goes back as `app` with a yes (POST /api/team/control approve or resume, POST /api/actions/decide).
 const appAsks = {
-  mark: core.OUTSIDE_APP,
+  mark: core.CONNECTED_APP,
   cases: (
     [
       [{ id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" }, { kind: "task", agent: "Ada" }],

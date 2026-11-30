@@ -262,7 +262,7 @@ export function actionItem(a: { id: string; connector: string; tool: string; sta
     key: `action:${a.id}`,
     kind: "approval",
     alert: false,
-    title: app ? "An outside app asks your approval" : "Your agent asks your approval",
+    title: app ? "A connected app asks your approval" : "Your agent asks your approval",
     body: a.class === "delete" ? "A delete is waiting for your answer in Needs you." : "An action is waiting for your answer in Needs you.",
     open: "inbox",
     needs: ["mind:read"],

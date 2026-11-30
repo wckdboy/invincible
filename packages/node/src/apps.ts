@@ -74,7 +74,7 @@ export class AppError extends Error {
 export const APP_HELD_BACK: ReadonlySet<string> = new Set(["decide", "request_secret", "loop_draft", "connector_request", "skill_write"]);
 /**
  * The primary's tools an app may be offered, each within its grant's scopes: a list, so a tool added later reaches no
- * outside app until it is put here (a test holds every tool to this list or the one above).
+ * connected app until it is put here (a test holds every tool to this list or the one above).
  */
 export const APP_OFFERED: ReadonlySet<string> = new Set([
   ...["recall", "fleet", "compute", "place", "ledger", "connectors", "artifacts", "artifact_read", "loops", "notices", "archive_search", "archive_read", "skills", "skill_read"],

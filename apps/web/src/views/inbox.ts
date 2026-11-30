@@ -1,4 +1,4 @@
-import { appName, outsideApp } from "@invincible/core/app-ask";
+import { appName, connectedApp } from "@invincible/core/app-ask";
 import { actionAppAsk, actionEcho } from "../lib/app-asks.ts";
 import type { ActionView, LoopDraftView, LoopView, QuestionField, QuestionView, ScreenSessionView } from "@invincible/core";
 import { type Ctx, errorMessage } from "../context.ts";
@@ -169,7 +169,7 @@ function openEdit(ctx: Ctx, action: ActionView, node: string): void {
     status,
     formActions(button("Cancel", { onClick: () => sheet.close() }), send),
   );
-  const sheet = openSheet({ title: "Edit, then approve", description: `${action.connector}.${action.tool}, asked by ${action.app ? outsideApp(action.app.name) : callerName(action.by)}`, body: form, size: "wide", initialFocus: () => fields[0]?.area });
+  const sheet = openSheet({ title: "Edit, then approve", description: `${action.connector}.${action.tool}, asked by ${action.app ? connectedApp(action.app.name) : callerName(action.by)}`, body: form, size: "wide", initialFocus: () => fields[0]?.area });
 }
 
 /**
@@ -201,7 +201,7 @@ export async function approveAction(ctx: Ctx, action: ActionView, trigger: HTMLB
   const ok = await confirmAction({
     title: destructive ? "Approve this delete?" : "Approve and send?",
     body: [
-      action.app ? h("p", {}, h("strong", {}, `Outside app ${appName(action.app.name)}`), " asked for this, not your agent.") : null,
+      action.app ? h("p", {}, h("strong", {}, `Connected app ${appName(action.app.name)}`), " asked for this, not your agent.") : null,
       h("p", {}, h("span", { class: "mono strong wrap-anywhere" }, action.target), ` through ${action.connector}.`),
       h(
         "p",
@@ -262,7 +262,7 @@ export function actionCard(ctx: Ctx, action: ActionView): HTMLElement {
       top: true,
       title: h("span", { class: "row wrap" }, h("span", { class: "mono" }, `${action.connector}.${action.tool}`), info ? badge(info.label.toLowerCase(), info.tone, info.icon) : badge(action.class, "warn")),
       sub: h("span", { class: "mono" }, action.target),
-      meta: [h("span", {}, "Asked by ", app ? h("strong", {}, outsideApp(action.app!.name)) : askedBy(action.by)), h("span", {}, `on ${node}`), asked ? h("span", { title: new Date(asked).toLocaleString() }, relativeTime(asked)) : null],
+      meta: [h("span", {}, "Asked by ", app ? h("strong", {}, connectedApp(action.app!.name)) : askedBy(action.by)), h("span", {}, `on ${node}`), asked ? h("span", { title: new Date(asked).toLocaleString() }, relativeTime(asked)) : null],
     }),
     action.why ? h("div", { class: "quote small" }, app ? `${app.app} says: ${action.why}` : action.why) : null,
     argsList(action.args),
@@ -271,7 +271,7 @@ export function actionCard(ctx: Ctx, action: ActionView): HTMLElement {
       expires,
       ". No answer means no. ",
       app
-        ? "Everything an outside app would do at a connected service asks you, but reading; a standing order of yours answers one only where it names that app."
+        ? "Everything a connected app would do at a connected service asks you, but reading; a standing order of yours answers one only where it names that app."
         : destructive
         ? "Deleting anything persistent asks you, unless a standing order of yours names exactly this."
         : "Outward actions (posting, sending, pushing, the physical world) ask you, unless a standing order of yours covers them, or they are its own work on GitHub, which it approves itself: its and its agents' work in the repositories you gave them (a push built where GitHub says your default branch stands, or where it last pushed, changing none of their CI; a branch alone asks), and its words on its own threads there and in a private repository of yours. A line a bot reads as a command (/deploy, @mergifyio queue, a merge bot's r+) asks.",
@@ -414,7 +414,7 @@ export function decidedRow(ctx: Ctx, action: ActionView): HTMLElement {
     title: h("span", { class: "row wrap" }, h("span", { class: "mono" }, `${action.connector}.${action.tool}`), badge(state.label, state.tone)),
     sub: h("span", { class: "mono" }, action.target),
     meta: [
-      h("span", {}, "asked by ", action.app ? outsideApp(action.app.name) : askedBy(action.by)),
+      h("span", {}, "asked by ", action.app ? connectedApp(action.app.name) : askedBy(action.by)),
       asked ? h("span", {}, relativeTime(asked)) : null,
       action.order
         ? h("span", { class: "row tight" }, icon("scroll", { size: 12 }), `answered by your standing order "${action.order.label}"`)

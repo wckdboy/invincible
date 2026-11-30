@@ -97,7 +97,7 @@ limits per grant.
 One word for it everywhere: apps (`invincible apps`, `/api/apps/*`, Connected apps, `app` in the code). "Client" is
 said only inside the OAuth layer, where it is the specification's word.
 
-## What an outside app can never do
+## What a connected app can never do
 
 - approve or decline anything: a connector call that isn't a read, a task it asks for, a pairing, or its own wider
   scopes. Those wait for you on a device of yours, shown as the app's, and the primary never answers one for it, nor gets

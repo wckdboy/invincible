@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { actionAppAsk, type ActionView, type ArgValue, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, onlyDrawn, type OrderView, outsideApp, type PackageReviewView, plainLine, plainText, type RegistrySearchView, type RouteName, type SelfActionView, zonedParts } from "@invincible/core";
+import { actionAppAsk, type ActionView, type ArgValue, connectedApp, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, onlyDrawn, type OrderView, type PackageReviewView, plainLine, plainText, type RegistrySearchView, type RouteName, type SelfActionView, zonedParts } from "@invincible/core";
 import { CATALOG } from "@invincible/models";
 
 /*
@@ -846,7 +846,7 @@ export async function actionCommand(api: Api, sub: string | undefined, rest: str
   if (!shown.length) console.log(flags.all ? "No actions yet." : "Nothing is waiting for you. (--all shows history)");
   for (const a of shown) {
     const state = a.state === "lapsed" ? "expired" : a.outcome === "unknown" ? "unknown" : a.state;
-    console.log(`  ${bold(a.id)}  ${state.padEnd(8)} ${a.class.padEnd(7)} ${a.connector}.${a.tool}  ${dim(`asked by ${a.app ? plainLine(outsideApp(a.app.name)) : a.by}`)}`);
+    console.log(`  ${bold(a.id)}  ${state.padEnd(8)} ${a.class.padEnd(7)} ${a.connector}.${a.tool}  ${dim(`asked by ${a.app ? plainLine(connectedApp(a.app.name)) : a.by}`)}`);
     if (a.state === "lapsed") console.log(dim(`      your approval expired ${new Date(a.sendBy!).toISOString()} before the node that asked could send it: never sent`));
     if (a.outcome === "unknown") console.log(dim(`      it may have gone through: look in ${a.connector} before you send it again`));
     if (a.state === "approved" && a.sendBy !== null) console.log(dim(`      sent by ${new Date(a.sendBy).toISOString()} or never`));

@@ -107,7 +107,7 @@ describe("what a notification may say: fixed words only", () => {
     expect(actionItem({ ...waiting, class: "delete" }, now)!.body).toBe("A delete is waiting for your answer in Needs you.");
     // A connected app's is never said as your agent's, and is approved only in the app, where it is named.
     const apps = actionItem({ ...waiting, class: "outward", by: `arm:app.ag_${"A".repeat(22)}` }, now)!;
-    expect(apps).toMatchObject({ title: "An outside app asks your approval", action: { approvable: false } });
+    expect(apps).toMatchObject({ title: "A connected app asks your approval", action: { approvable: false } });
     expect(actionItem({ ...waiting, class: "outward", by: "arm:claude-code" }, now)).toMatchObject({ title: "Your agent asks your approval", action: { approvable: true } });
     // One that a standing order answers in the same moment is never told.
     expect(actionItem({ ...waiting, requestedMs: now - 1000 }, now)).toBeNull();

@@ -1,6 +1,6 @@
 /*
  * An ask that comes from a connected app (docs/CONNECTED-APPS.md), as every surface says it: the app first, by the name
- * you consented to, marked as an outside app before that name (so no name can push the mark out of sight, where a line is
+ * you consented to, marked as a connected app before that name (so no name can push the mark out of sight, where a line is
  * cut, or be read past it), then what it asks and whom or what it would reach. It is never said as
  * your agent's or an agent's of yours, and your yes names the app back (`app`: its grant), which the node checks. No
  * runtime imports: the web's bundle takes it as it is. Held by the vectors' appAsks.
@@ -16,14 +16,14 @@ export interface AskingApp {
 export type AppAskOf = { kind: "task"; agent: string; passedOn?: string | null } | { kind: "call"; service: string };
 
 /** The mark beside an app's name, wherever it asks. */
-export const OUTSIDE_APP = "Outside app";
+export const CONNECTED_APP = "Connected app";
 
 export interface AppAsk {
   /** The app's name, quoted, as it is shown (at most 60 characters of it). */
   app: string;
-  /** "Outside app". */
+  /** "Connected app". */
   mark: string;
-  /** Its row's line: "Outside app “Claude” asks Ada for a task". Where it stands beside an answer it is never cut. */
+  /** Its row's line: "Connected app “Claude” asks Ada for a task". Where it stands beside an answer it is never cut. */
   line: string;
   /** Beside its answer: "From an app you connected, not your agent. It reaches Ada only if you approve it." */
   note: string;
@@ -37,8 +37,8 @@ export function appName(name: string): string {
   return `“${plain.length > 60 ? `${plain.slice(0, 59).join("")}…` : plain.join("") || "an app"}”`;
 }
 
-/** An app where it isn't asking just now: "outside app “Claude”". */
-export const outsideApp = (name: string): string => `outside app ${appName(name)}`;
+/** An app where it isn't asking just now: "connected app “Claude”". */
+export const connectedApp = (name: string): string => `connected app ${appName(name)}`;
 
 /** An ask of a connected app's, in words. */
 export function appAsk(app: AskingApp, of: AppAskOf): AppAsk {
@@ -47,8 +47,8 @@ export function appAsk(app: AskingApp, of: AppAskOf): AppAsk {
   const asks = of.kind === "task" ? (of.passedOn ? `asks ${of.agent} for a task, passed on by ${of.passedOn}` : `asks ${of.agent} for a task`) : `asks to use ${of.service}`;
   return {
     app: name,
-    mark: OUTSIDE_APP,
-    line: `${OUTSIDE_APP} ${name} ${asks}`,
+    mark: CONNECTED_APP,
+    line: `${CONNECTED_APP} ${name} ${asks}`,
     note: `From an app you connected, not your agent. It reaches ${reaches} only if you approve it.`,
     echo: app.id,
   };

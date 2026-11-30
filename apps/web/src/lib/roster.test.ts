@@ -353,8 +353,8 @@ describe("a row's plain line, as a phone's list says it (phone-gaps: what was la
   test("what a connected app asked for, as the app's: never the agent's own question, nor a suggestion of whoever passed it on", () => {
     const app = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" };
     const its = task("ada", "proposed", { givenBy: `app:${app.id}`, proposedBy: `app:${app.id}`, app, title: "Tidy" });
-    expect(ada({ tasks: [its] })).toMatchObject({ line: "Outside app “Claude” asks Ada for a task: “Tidy”", plain: "Outside app “Claude” asks Ada for a task: “Tidy”", needs: true });
-    expect(forge({ tasks: [task("ada", "proposed", { room: "forge", proposedBy: "lin", app, title: "Tidy" })] })).toMatchObject({ line: "Outside app “Claude” asks Ada for a task, passed on by Lin: “Tidy”", plain: "Outside app “Claude” asks Ada for a task, passed on by Lin: “Tidy”" });
+    expect(ada({ tasks: [its] })).toMatchObject({ line: "Connected app “Claude” asks Ada for a task: “Tidy”", plain: "Connected app “Claude” asks Ada for a task: “Tidy”", needs: true });
+    expect(forge({ tasks: [task("ada", "proposed", { room: "forge", proposedBy: "lin", app, title: "Tidy" })] })).toMatchObject({ line: "Connected app “Claude” asks Ada for a task, passed on by Lin: “Tidy”", plain: "Connected app “Claude” asks Ada for a task, passed on by Lin: “Tidy”" });
   });
 
   test("what was last said: its own words as they are, yours after You", () => {

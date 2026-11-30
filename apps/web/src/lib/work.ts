@@ -1,4 +1,4 @@
-import { outsideApp } from "@invincible/core/app-ask";
+import { connectedApp } from "@invincible/core/app-ask";
 import type { ProjectView } from "@invincible/core";
 import { costOf, type Prices, type UsageLine } from "@invincible/core/spend";
 import type { TeamSnapshot, TeamTask, Agent } from "@invincible/core/team";
@@ -83,7 +83,7 @@ function line(task: TeamTask, who: string, now: number): string {
   const when = relativeTime(task.updatedAt, now);
   switch (task.status) {
     case "running": return `${who} · ${firstLine(task.progress) || "at work"}`;
-    case "proposed": return task.app ? `asked by ${outsideApp(task.app.name)} · waits for your approval` : `${task.proposedBy && task.proposedBy !== task.assignee ? "proposed for" : ""} ${who} · waits for your approval`.trim();
+    case "proposed": return task.app ? `asked by ${connectedApp(task.app.name)} · waits for your approval` : `${task.proposedBy && task.proposedBy !== task.assignee ? "proposed for" : ""} ${who} · waits for your approval`.trim();
     case "queued": return `${who} · queued`;
     case "interrupted": return `${who} · interrupted: look before it resumes`;
     case "failed": {
@@ -352,7 +352,7 @@ function rowOf(task: TeamTask, f: RowFacts): RowState {
   switch (task.status) {
     case "proposed": {
       // (A connected app's, said as the app's.)
-      if (task.app) return say("needs", "needs", "Approve?", `asked by ${outsideApp(task.app.name)}`);
+      if (task.app) return say("needs", "needs", "Approve?", `asked by ${connectedApp(task.app.name)}`);
       const by = task.proposedBy && task.proposedBy !== task.assignee ? `proposed for ${f.name}` : "proposed by its agent";
       return say("needs", "needs", "Approve?", task.proposedBy ? by : "waits for your approval");
     }
