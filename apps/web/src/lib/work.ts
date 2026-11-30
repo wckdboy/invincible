@@ -318,17 +318,21 @@ export function inProject(work: Attended, key: string | null): Attended {
   return { needs: only(work.needs), active: only(work.active), working: only(work.working), done: only(work.done), projects: work.projects };
 }
 
-/** On the Work page, how many results new to you stand above what is at work, as many as its decisions. */
+/** On the Work page, how many results new to you stand above what is queued, as many as its decisions. */
 export const NEW_SHOWN = 3;
 
 /**
- * The Work page's results new to you: the latest few while something is at work under them, so that what has ended never
- * pushes what runs off the screen, and the rest behind a line (one left over is shown: the line would be as tall); all of
- * them when you ask, or when nothing is at work.
+ * The Work page's order, under what needs your decision (the lead's word, 30 November 2026): what is at work; what needs
+ * you to look, what failed before what else is new to you; what is queued; then what is settled, folded (Done). Each the
+ * latest first. While something is queued under them the first few to look at are shown, and the rest are behind a line
+ * (one left over is shown: the line would be as tall); all of them when you ask.
  */
-export function newShown(work: Pick<Attended, "active" | "working">, all: boolean): { shown: WorkRow[]; more: WorkRow[] } {
-  if (all || !work.working.length || work.active.length <= NEW_SHOWN + 1) return { shown: work.active, more: [] };
-  return { shown: work.active.slice(0, NEW_SHOWN), more: work.active.slice(NEW_SHOWN) };
+export function workOrder(work: Pick<Attended, "active" | "working">, all: boolean): { atWork: WorkRow[]; look: WorkRow[]; more: WorkRow[]; queued: WorkRow[] } {
+  const atWork = work.working.filter((row) => row.state === "working");
+  const queued = work.working.filter((row) => row.state !== "working");
+  const look = [...work.active.filter((row) => row.state === "failed"), ...work.active.filter((row) => row.state !== "failed")];
+  const shown = all || !queued.length || look.length <= NEW_SHOWN + 1 ? look.length : NEW_SHOWN;
+  return { atWork, look: look.slice(0, shown), more: look.slice(shown), queued };
 }
 
 /** Every row, in the order of attention: what needs you, what is new to you, what is at work, then what is settled. */

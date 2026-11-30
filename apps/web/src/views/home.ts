@@ -1,5 +1,5 @@
 import type { View } from "../context.ts";
-import { type WorkRow, inProject, namesProjects, NEW_SHOWN, newShown } from "../lib/work.ts";
+import { type WorkRow, inProject, namesProjects, NEW_SHOWN, workOrder } from "../lib/work.ts";
 import { setWorkOpen, workOpen } from "../prefs.ts";
 import { arrive, button, count, setCount, skeletonRows } from "../ui/controls.ts";
 import { arrowsThrough, h, keepPlace, replace } from "../ui/dom.ts";
@@ -11,14 +11,14 @@ import { askProjects, failedNote, foldLine, projectTile, rowsVersion, workNow, w
 /*
  * The work (Home's place, #/home, since the owner's word of 27 November 2026 that the app opens on your agent's chat,
  * as T3 Code opens on a thread): what needs you, three decisions at most with their answers in place (views/needs.ts),
- * the rest a tap away; then the work in one list by attention (what is new to you, its latest few while something is at
- * work; then what is at work; what is settled folds), each task a row that opens its thread, with a filter for each project. Your agent and the agents are the
+ * the rest a tap away; then the work in one list (lib/work.ts workOrder: what is at work; what needs you to look, its first
+ * few while something is queued; what is queued; what is settled folds), each task a row that opens its thread, with a filter for each project. Your agent and the agents are the
  * sidebar's (views/sidebar.ts), its message box your agent's chat's.
  */
 
 /** The project the list is filtered to on this page, while the app is open (null: every project). */
 let filtered: string | null = null;
-/** Every result new to you shown, above what is at work (while the app is open). */
+/** Every result new to you shown, above what is queued (while the app is open). */
 let allNew = false;
 
 export const homeView: View = (root, ctx, { scope }) => {
@@ -90,19 +90,20 @@ export const homeView: View = (root, ctx, { scope }) => {
     const shownWork = inProject(all, filtered);
     named = namesProjects(all) && filtered === null;
     const doneOpen = open.has("done");
-    const fresh = newShown(shownWork, allNew);
+    const order = workOrder(shownWork, allNew);
     const rows = [...shownWork.active, ...shownWork.working];
     keepPlace(list, () =>
       replace(
         list,
-        ...fresh.shown.map(rowEl),
-        fresh.more.length
+        ...order.atWork.map(rowEl),
+        ...order.look.map(rowEl),
+        order.more.length
           ? foldLine(
-              h("button", { type: "button", class: "home-fold", "aria-expanded": "false", onclick: showNew }, icon("chevron-right", { size: 14, class: "chev" }), h("span", {}, h("span", { class: "tnum" }, String(fresh.more.length)), " more new to you")),
-              failedNote(fresh.more),
+              h("button", { type: "button", class: "home-fold", "aria-expanded": "false", onclick: showNew }, icon("chevron-right", { size: 14, class: "chev" }), h("span", {}, h("span", { class: "tnum" }, String(order.more.length)), " more new to you")),
+              failedNote(order.more),
             )
           : null,
-        ...shownWork.working.map(rowEl),
+        ...order.queued.map(rowEl),
         shownWork.done.length
           ? // "Done 4 · 1 failed": a failure you've seen is settled, folded with the rest, but said beside the fold, a tap from why.
             foldLine(
@@ -130,9 +131,11 @@ export const homeView: View = (root, ctx, { scope }) => {
   }
   /** Every result new to you, and the first of those that weren't there in hand (its line is gone). */
   function showNew(): void {
+    const all = workNow(ctx);
+    const before = (all ? workOrder(inProject(all, filtered), false).atWork.length : 0) + NEW_SHOWN;
     allNew = true;
     draw();
-    list.querySelectorAll<HTMLElement>(".work-row")[NEW_SHOWN]?.focus({ preventScroll: true });
+    list.querySelectorAll<HTMLElement>(".work-row")[before]?.focus({ preventScroll: true });
   }
   function show(): void {
     if (!body.hidden) return;

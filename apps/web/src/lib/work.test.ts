@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { projectView } from "@invincible/core";
 import type { TeamSnapshot, TeamTask, Agent } from "@invincible/core/team";
-import { atAGlance, attended, byAttention, doingNow, failedGate, failedIn, inboxBeyond, inProject, namesProjects, NEW_FOR_MS, NEW_SHOWN, newShown, projectBadge, projectKey, seenOnOpen, shortSpan, spentSince, taskState, workOf } from "./work.ts";
+import { atAGlance, attended, byAttention, doingNow, failedGate, failedIn, inboxBeyond, inProject, namesProjects, NEW_FOR_MS, NEW_SHOWN, projectBadge, projectKey, seenOnOpen, shortSpan, spentSince, taskState, workOf, workOrder } from "./work.ts";
 
 const NOW = 1_764_000_000_000;
 const ago = (minutes: number) => NOW - minutes * 60_000;
@@ -280,23 +280,46 @@ describe("the work by attention", () => {
 });
 
 // The desk with fresh eyes, 30 November 2026: with ninety results new to you the one task at work was the ninety-third row,
-// seven screens down.
-describe("the results new to you, above what is at work", () => {
+// seven screens down; and then the lead's word: what is at work first, what needs you to look, then queued, then the rest.
+describe("Work's order", () => {
   const ada = agent("ada", null);
-  const work = (ended: number, working: number) =>
-    attended({ snapshot: snapshot([ada], [...Array.from({ length: ended }, (_, i) => task("ada", "failed", i + 1)), ...Array.from({ length: working }, (_, i) => task("ada", "running", i))], {}), projects: [], now: NOW });
+  const work = (made: { failed?: number; done?: number; running?: number; queued?: number }) =>
+    attended({
+      snapshot: snapshot(
+        [ada],
+        [
+          ...Array.from({ length: made.done ?? 0 }, (_, i) => task("ada", "done", i + 1)),
+          ...Array.from({ length: made.failed ?? 0 }, (_, i) => task("ada", "failed", 100 + i)),
+          ...Array.from({ length: made.queued ?? 0 }, (_, i) => task("ada", "queued", i + 1)),
+          ...Array.from({ length: made.running ?? 0 }, (_, i) => task("ada", "running", 60 + i)),
+        ],
+        {},
+      ),
+      projects: [],
+      now: NOW,
+    });
 
-  test("are the latest few while something is at work, the rest behind a line; all of them when you ask", () => {
-    const busy = work(90, 2);
-    const few = newShown(busy, false);
-    expect([few.shown.length, few.more.length]).toEqual([NEW_SHOWN, 90 - NEW_SHOWN]);
-    expect(few.shown).toEqual(busy.active.slice(0, NEW_SHOWN));
-    expect(newShown(busy, true)).toEqual({ shown: busy.active, more: [] });
+  test("is what is at work, then what failed, then what else is new to you, then what is queued, each the latest first", () => {
+    const all = work({ failed: 2, done: 2, running: 2, queued: 2 });
+    const order = workOrder(all, false);
+    expect([order.atWork, order.look, order.queued].map((rows) => rows.map((row) => (row.attention === "active" && row.state !== "failed" ? "new" : row.state)))).toEqual([["working", "working"], ["failed", "failed", "new", "new"], ["queued", "queued"]]);
+    expect(order.more).toEqual([]);
+    for (const rows of [order.atWork, order.look.slice(0, 2), order.look.slice(2), order.queued]) expect(rows.map((row) => row.at)).toEqual(rows.map((row) => row.at).toSorted((a, b) => b - a));
+    // (A failure older than a result new to you still stands before it.)
+    expect(order.look[0]!.at).toBeLessThan(order.look[2]!.at);
+    // Every row is there once.
+    expect([...order.atWork, ...order.look, ...order.queued].map((row) => row.id).toSorted()).toEqual([...all.active, ...all.working].map((row) => row.id).toSorted());
   });
 
-  test("are all there when nothing is at work under them, and one left over is shown rather than folded behind a line", () => {
-    expect(newShown(work(90, 0), false).more).toEqual([]);
-    expect(newShown(work(NEW_SHOWN + 1, 1), false).more).toEqual([]);
-    expect(newShown(work(NEW_SHOWN + 2, 1), false).more).toHaveLength(2);
+  test("shows the first few to look at while something is queued under them, the rest behind a line; all of them when you ask, or when nothing is", () => {
+    const busy = work({ failed: 20, done: 70, queued: 2, running: 1 });
+    const few = workOrder(busy, false);
+    expect([few.look.length, few.more.length]).toEqual([NEW_SHOWN, 90 - NEW_SHOWN]);
+    expect(few.look.every((row) => row.state === "failed")).toBe(true);
+    expect([workOrder(busy, true).look.length, workOrder(busy, true).more]).toEqual([90, []]);
+    expect(workOrder(work({ failed: 90, running: 2 }), false).more).toEqual([]);
+    // One left over is shown: the line would be as tall.
+    expect(workOrder(work({ failed: NEW_SHOWN + 1, queued: 1 }), false).more).toEqual([]);
+    expect(workOrder(work({ failed: NEW_SHOWN + 2, queued: 1 }), false).more).toHaveLength(2);
   });
 });
