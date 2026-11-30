@@ -227,7 +227,7 @@ export interface ConnectorServiceOptions {
    * on demand and held to the pin of the tool it names. Absent: a package's connector can't be called here.
    */
   packages?: {
-    transport(manifest: ConnectorManifest, remote?: string): Promise<{ transport: () => McpTransport; redact: (text: string) => Promise<string> }>;
+    transport(manifest: ConnectorManifest, remote?: string): Promise<{ transport: () => McpTransport; redact: (text: string) => Promise<string>; secrets: readonly string[] }>;
     /** One of its tools as it defines it now, only as you reviewed it. */
     describe(manifest: ConnectorManifest, tool: string): Promise<{ description: string; inputSchema: unknown }>;
   };

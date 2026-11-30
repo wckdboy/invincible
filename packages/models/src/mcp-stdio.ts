@@ -53,6 +53,8 @@ export class StdioUnsent extends StdioBroken {}
 export interface StdioTransport extends Transport {
   /** Its server was gone after a request of its was written and before that was answered: what came of it nobody knows. Why, in words of this node's own. */
   readonly lost: string | null;
+  /** An answer of its call was too long to read whole, and was cut. */
+  readonly cut: boolean;
 }
 
 /** How many messages it may write that answer nothing in flight (its notifications, its own asks), between two answers. */
@@ -107,7 +109,7 @@ function worded(said: Record<string, unknown>): Record<string, unknown> {
 /** As much text as is checked of all one job's answers (a list is many: its pages). */
 export const JOB_TEXT = 1024 * 1024;
 
-type Job = { onmessage?: (message: JSONRPCMessage) => void; seen?: (result: unknown) => void; pending: Map<string, string | number>; checked: number; size: number; lost: string | null };
+type Job = { onmessage?: (message: JSONRPCMessage) => void; seen?: (result: unknown) => void; pending: Map<string, string | number>; checked: number; size: number; lost: string | null; cut: boolean };
 
 export class StdioMcpServer {
   private readonly jobs = new Set<Job>();
@@ -132,6 +134,8 @@ export class StdioMcpServer {
   private pings = { left: PINGS_AT_ONCE, at: 0 };
   /** What its jobs sent it, and what it was answered, that it hasn't read. */
   private readonly unread = { jobs: 0, answers: 0 };
+  /** Its own secrets: what is taken out of all it says. */
+  readonly secrets: readonly string[];
   /** When it last had nothing in flight (ms), or null while it has. */
   private quietSince: number | null;
   /** Told when the server says its tools changed (it is held to its pins again: the node's mcp-packages.ts). */
@@ -144,6 +148,7 @@ export class StdioMcpServer {
     secrets: readonly string[],
     private readonly now: () => number = Date.now,
   ) {
+    this.secrets = [...secrets];
     // Each secret as it is and as base64, as a key is redacted from an HTTP server's answer.
     this.known = secrets.flatMap((s) => [s, Buffer.from(s).toString("base64")]);
     this.quietSince = this.pings.at = now();
@@ -331,10 +336,13 @@ export class StdioMcpServer {
     const left = error ? ERROR_TEXT : call || !route ? CALL_TEXT : Math.min(ANSWER_TEXT, JOB_TEXT - route.job.checked);
     try {
       const { id: _, jsonrpc: __, ...rest } = said as { id: unknown; jsonrpc: unknown } & Record<string, unknown>;
-      const { value, checked } = await redactValue(call ? worded(rest) : rest, this.known, { share: this.share, most: Math.max(left, 0), cut: error || call || !route });
+      const { value, checked, cut } = await redactValue(call ? worded(rest) : rest, this.known, { share: this.share, most: Math.max(left, 0), cut: error || call || !route });
       if (route && !call) route.job.checked += checked;
+      if (route && call && cut) route.job.cut = true;
       return { jsonrpc: "2.0", id, ...value } as JSONRPCMessage;
     } catch (error) {
+      // (A call was answered, and by what nobody knows.)
+      if (route && call) route.job.lost = "its answer couldn't be checked for keys";
       return { jsonrpc: "2.0", id, error: { code: -32001, message: error instanceof TooLong ? error.message : "it couldn't be checked for keys" } } as JSONRPCMessage;
     }
   }
@@ -392,11 +400,14 @@ export class StdioMcpServer {
    */
   transport(seen?: (result: unknown) => void): StdioTransport {
     if (!this.initialized) throw new StdioBroken("it isn't open yet");
-    const job: Job = { pending: new Map(), checked: 0, size: 0, lost: null, ...(seen ? { seen } : {}) };
+    const job: Job = { pending: new Map(), checked: 0, size: 0, lost: null, cut: false, ...(seen ? { seen } : {}) };
     const server = this;
     const transport: StdioTransport = {
       get lost() {
         return job.lost;
+      },
+      get cut() {
+        return job.cut;
       },
       async start() {
         if (server.broken || server.over) throw server.broken ?? new StdioBroken("the server ended");

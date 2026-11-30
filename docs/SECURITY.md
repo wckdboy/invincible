@@ -818,15 +818,20 @@ your agents (prompt injection through tool output). What holds:
   an error's 2 KB; of any other answer 256 KB, and of a list 1 MB over all its pages (2 MB as they are written, whatever
   they are made of), past which it is refused whole.
   Nothing past that is passed on (N3). Its own secrets go before anything is cut, and a cut is made where a word begins; a
-  call's answer is then checked again as the one text it is read as, so a key in two of its parts is one; and a picture, a
-  sound or a file in it is said by its kind and size, its bytes going no further. Its answers are a connector's:
+  call's answer is then checked again as the one text it is read as, so a key in two of its parts is one, and one with
+  what can't be seen in the middle of it too; and a picture, a
+  sound or a file in it is said by its kind and size, its bytes going no further. It is asked for nothing its channel
+  hasn't: not how a call is going, no task and no question (one it raises for itself asks you nothing). A structured
+  answer of its is held to the shape you reviewed, where it was read whole; cut, it is never judged by what is left of it
+  (`packages/models/test/mcp-stdio-client.test.ts`). Its answers are a connector's:
   clipped to 60,000 characters, each tool's class yours (its hints only propose one: no hint means it asks), outward and
   delete asking you. Tested against a real stdio server (`packages/models/test/mcp-stdio.test.ts`).
 - **A call lost with its sandbox may have gone through.** Once a call that changes something was written to its server,
   however its sandbox ended before an answer came (it died, it closed its output, it wrote what is no message, it was
   stopped here), it is `outcome unknown` as any lost send is: shown in Needs you, never sent again by anything here, and
   for a day the same call asks you. Why is in this node's words, never the server's. What it answered before it ended is
-  what came of it, however soon it ended: what it wrote is read for half a second more. One that was never written (its
+  what came of it, however soon it ended: what it wrote is read for half a second more. One whose
+  answer came and couldn't be checked for keys is `outcome unknown` too. One that was never written (its
   server had ended, or reads nothing of what it is sent) is "not sent". Tested with a container that dies in the middle
   of one, stopped in the middle of one, or gone before one (`packages/models/test/mcp-stdio-outcome.test.ts`,
   `mcp-packages.e2e.test.ts`).

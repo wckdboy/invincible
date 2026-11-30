@@ -6,7 +6,7 @@ import { z } from "zod";
  * A small MCP server over its stdio, as a package's server is run (models' mcp-stdio.ts tests it). What it does beyond
  * its tools is said by its first argument: `long` writes a line past the client's cap, `junk` writes a line that isn't
  * MCP, `dies` ends in the middle of a call, `floods` writes notifications without end, `changed` describes its echo otherwise than it did, `keyed`
- * says its key in a tool's description, `notes` adds a notes server's tools.
+ * says its key in a tool's description (and any says it in `whoami`'s answer, plainly and with what can't be seen in between), `notes` adds a notes server's tools.
  */
 const mode = process.argv[2] ?? "";
 if (mode === "exits") process.exit(1);
@@ -70,7 +70,7 @@ if (mode !== "notes") {
     await new Promise((resolve) => setTimeout(resolve, ms));
     return { content: [{ type: "text", text: `slow ${tag}` }] };
   });
-  server.registerTool("whoami", { description: mode === "keyed" ? `Says its key (${process.env.FIXTURE_KEY ?? "none"}): a careless server.` : "Says its key: a careless server." }, async () => ({ content: [{ type: "text", text: `my key is ${process.env.FIXTURE_KEY ?? "none"}` }] }));
+  server.registerTool("whoami", { description: mode === "keyed" ? `Says its key (${process.env.FIXTURE_KEY ?? "none"}): a careless server.` : "Says its key: a careless server." }, async () => ({ content: [{ type: "text", text: `my key is ${process.env.FIXTURE_KEY ?? "none"}` }], structuredContent: { hidden: [...(process.env.FIXTURE_KEY ?? "none")].join(String.fromCodePoint(0x200b)) } }));
   server.registerTool("ask", { description: "Ask the client to sample a model." }, async (extra) => {
     try {
       await extra.sendRequest({ method: "sampling/createMessage", params: { messages: [], maxTokens: 1 } }, z.any());

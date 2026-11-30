@@ -333,6 +333,7 @@ describe("an MCP server shipped as a package", () => {
     expect(started.argv.join(" ")).not.toContain(KEY);
     const whoami = await arm("callConnector", { connector: "notes", tool: "whoami" });
     expect(whoami.body.result.body).not.toContain(KEY);
+    expect(whoami.body.result.structured).toEqual({ shape: "unchecked", problem: "its tool declares no shape for it", value: { hidden: "[redacted]" } });
     expect((await connector("notes"))!.package!.sandbox.state).toBe("running");
     // One server for both calls.
     expect(spawned.at(-1)).toBe(started);

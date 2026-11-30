@@ -11,6 +11,7 @@ import {
   localToolName,
   type McpTool,
   pictureType,
+  plainText,
   proposedClass,
   redact,
   sha256B64u,
@@ -46,8 +47,8 @@ import { plainly } from "./plain-answers.ts";
  * ended, whatever it asks.
  */
 
-/** A job's own transport; `lost`: why nobody knows what came of what it sent, where that is so. */
-export type McpTransport = Transport & { readonly lost?: string | null };
+/** A job's own transport; `lost`: why nobody knows what came of what it sent, where that is so; `cut`: its call's answer was too long to read whole. */
+export type McpTransport = Transport & { readonly lost?: string | null; readonly cut?: boolean };
 
 export interface McpContext {
   vault: Vault;
@@ -63,11 +64,14 @@ export interface McpContext {
   elicit?: (params: { message?: unknown; requestedSchema?: unknown; mode?: unknown; url?: unknown }, signal?: AbortSignal) => Promise<{ action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean | string[]> }>;
   /**
    * A transport of its own for this job instead of streamable HTTP at the manifest's origin: a package's server, over its
-   * sandbox's stdio (mcp-stdio.ts). Everything else here holds as it does for HTTP.
+   * sandbox's stdio (mcp-stdio.ts). Everything else here holds as it does for HTTP, but that it is asked for nothing its
+   * channel hasn't: no task, no question, and not how a call is going.
    */
   transport?: () => McpTransport;
   /** How a call's answer is checked for keys, in place of this client's own way: a package's, its own secret among them (mcp-stdio.ts). */
   redact?: (text: string) => Promise<string>;
+  /** A transport's own secrets: what is taken out of all that is said over it. */
+  secrets?: readonly string[];
   /**
    * How a long call is going, as its server says it (MCP's progress, or its task's status): a call that says it keeps
    * its time going. Its words are the server's, clipped.
@@ -315,7 +319,7 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
     }
   };
   const { headers, key } = manifest.auth?.scheme === "oauth" ? await endedBy(begin.by, signedIn(ctx, manifest)) : authFor(ctx.vault, manifest);
-  const secrets = keyForms(key);
+  const secrets = ctx.transport ? (ctx.secrets ?? []).flatMap(keyForms) : keyForms(key);
   const wire = new AbortController();
   const notices = new Set<Promise<unknown>>();
   const http = ctx.transport?.() ?? new StreamableHTTPClientTransport(new URL(`${manifest.origin}${manifest.mcp.path}`), {
@@ -606,7 +610,9 @@ export function forgetShapes(connector: string): void {
 const SHAPE_READ_MS = 10_000;
 
 async function declaredShape(client: Client, manifest: ConnectorManifest, remote: string, withinMs: number, stop: AbortSignal): Promise<unknown> {
-  const key = `${manifest.id}\n${manifest.origin}${manifest.mcp?.path ?? ""}\n${remote}`;
+  // (As you reviewed it: a package's pin is of its whole definition, its shape too.)
+  const pin = Object.values(manifest.tools).find((tool) => isMcpTool(tool) && tool.remote === remote) as McpTool | undefined;
+  const key = `${manifest.id}\n${manifest.origin}${manifest.mcp?.path ?? ""}\n${remote}\n${pin?.schema ?? ""}`;
   const kept = shapes.get(key);
   if (kept && kept.until > Date.now()) return kept.schema;
   let schema: unknown = null;
@@ -716,7 +722,8 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   const run = () => void (clock = setTimeout(() => held.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), own));
   const pause = () => clearTimeout(clock);
   const resume = () => void (held.signal.aborted || (clearTimeout(clock), run()));
-  const asks = ctx.elicit;
+  // (A package's server is offered none of it, and raises none of it for itself.)
+  const asks = ctx.transport ? undefined : ctx.elicit;
   const elicit: McpContext["elicit"] = asks
     ? async (params, signal) => {
         pause();
@@ -739,7 +746,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     run();
     const given = ctx.transport;
     const done = await withMcp(
-      { ...ctx, signal: stop, ...(given ? { transport: () => (over = given()) } : {}), ...(elicit ? { elicit } : {}) },
+      { ...ctx, signal: stop, ...(given ? { transport: () => (over = given()) } : {}), elicit },
       manifest,
       async (client, _timeout, job) => {
         secrets = job.secrets;
@@ -749,7 +756,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
         const made = (more: object = {}) =>
           client.request(
             { method: "tools/call", params: { name: call.remote, arguments: call.args as Record<string, unknown>, ...more } },
-            { timeout: longest, maxTotalTimeout: longest, resetTimeoutOnProgress: true, signal: stop, allowInputRequired: true, onprogress: (p) => going({ done: amount(p.progress), total: amount(p.total), message: said(p.message, secrets) }) },
+            { timeout: longest, maxTotalTimeout: longest, resetTimeoutOnProgress: true, signal: stop, allowInputRequired: true, ...(given ? {} : { onprogress: (p: { progress: number; total?: number; message?: string }) => going({ done: amount(p.progress), total: amount(p.total), message: said(p.message, secrets) }) }) },
           ) as unknown as Promise<CallResult | NeedsMore>;
         const answer = await answeredBy(made, job, stop, manifest.label).catch(async (error: unknown): Promise<CallResult> => {
           // A 2025-11-25 server that can't go on until you finish something on a page of its own (-32042): asked of you as
@@ -772,6 +779,8 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
         // A structured answer, held to its tool's declared shape (read from the server now, or as kept).
         // (The answer is here: however that goes, it is the call's.)
         if (result.structuredContent === undefined || result.isError) return { result, came, shape: null };
+        // (What was left out of it is no word of its shape.)
+        if (over?.cut) return { result, came, shape: { shape: "unchecked", problem: "its answer was too long to read whole" } satisfies Shape };
         const shape = await job.apart(async () => {
           const schema = await declaredShape(client, manifest, call.remote, Math.min(own, SHAPE_READ_MS), stop).catch(() => undefined);
           return schema === undefined ? UNREAD_SHAPE : await shapeOf(schema, result.structuredContent, secrets);
@@ -788,7 +797,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     if (shape) {
       // (Its value as the answer carries it, each of its strings cleaned; too big to carry beside the body, it's in the body
       // alone. What is wrong with it may be in the server's own words: its schema's.)
-      const value = cleanValue(result.structuredContent ?? null, secrets)?.value ?? null;
+      const value = over?.cut ? null : (cleanValue(result.structuredContent ?? null, secrets)?.value ?? null);
       structured = { ...shape, ...(shape.problem === undefined ? {} : { problem: clip(shape.problem, 300, secrets) }), value: JSON.stringify(value).length <= 32_000 ? value : null };
     }
     const parts = (result.content ?? []).map((c) => {
@@ -825,7 +834,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     clearTimeout(limit);
   }
   // (A package's answer is checked for its own secrets, over its whole text, before it is cut: mcp-stdio.ts.)
-  const clean = ctx.redact && ctx.transport ? await ctx.redact(text) : cleanText(text, secrets);
+  const clean = ctx.redact && ctx.transport ? await ctx.redact(plainText(text)) : cleanText(text, secrets);
   const clipped = clean.length > 60_000;
   return {
     ok,

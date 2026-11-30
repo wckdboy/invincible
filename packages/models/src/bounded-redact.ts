@@ -75,11 +75,13 @@ export class TooLong extends Error {}
 
 /**
  * Every string in a value, its keys' too, redacted. `most`: how much text of it is checked; past it, `cut`: the strings are
- * cut there and left out after, each saying so; else it is refused whole (TooLong). Says how much was checked.
+ * cut there and left out after, each saying so; else it is refused whole (TooLong). Says how much was checked, and whether
+ * any of it was cut.
  */
-export async function redactValue<T>(value: T, known: readonly string[], o: { most: number; cut: boolean; share?: Share }): Promise<{ value: T; checked: number }> {
+export async function redactValue<T>(value: T, known: readonly string[], o: { most: number; cut: boolean; share?: Share }): Promise<{ value: T; checked: number; cut: boolean }> {
   const share = o.share ?? new Share();
   let checked = 0;
+  let cut = false;
   const one = async (given: string): Promise<string> => {
     await share.turn();
     const text = unknown(given, known);
@@ -89,6 +91,7 @@ export async function redactValue<T>(value: T, known: readonly string[], o: { mo
     if (text.length > left && !o.cut) throw new TooLong(`it came to over ${Math.round(o.most / 1024)} KB of text, too long to check for keys`);
     checked += Math.min(text.length, left);
     if (text.length <= left) return redact(text);
+    cut = true;
     return left <= 0 ? "(left out: the answer is too long)" : `${upTo(text, left)}… (cut: the answer is too long)`;
   };
   const each = async (item: unknown): Promise<unknown> => {
@@ -105,5 +108,5 @@ export async function redactValue<T>(value: T, known: readonly string[], o: { mo
     }
     return item;
   };
-  return { value: (await each(value)) as T, checked };
+  return { value: (await each(value)) as T, checked, cut };
 }
