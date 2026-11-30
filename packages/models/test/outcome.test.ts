@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createServer, type Server, type Socket } from "node:net";
 import { type BuiltMcpCall, buildRequest, ConnectorError, ConnectorManifest, newNodeIdentity } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
-import { callMcpTool, neverLeft, OutcomeUnknown, sendConnectorRequest } from "../src/index.ts";
+import { callMcpTool, handedOver, neverLeft, OutcomeUnknown, sendConnectorRequest } from "../src/index.ts";
 
 /*
  * What is known of a request that changes something once its answer is lost: that it didn't leave (and only where that is
@@ -95,9 +95,23 @@ describe("an HTTP request that changes something", () => {
       const { error } = await send(`https://127.0.0.1:${at}`);
       expect([at, error instanceof Error, error instanceof OutcomeUnknown]).toEqual([at, true, false]);
     }
+    // (Called off there, it is unknown: a head may have gone that the body was about to follow, and whoever stops a call
+    // is never told that it didn't leave by what had not been asked for yet.)
     const off = new AbortController();
     setTimeout(() => off.abort(), 100);
-    expect((await send(`https://127.0.0.1:${ports.silent}`, "say", { signal: off.signal })).error).not.toBeInstanceOf(OutcomeUnknown);
+    expect((await send(`https://127.0.0.1:${ports.silent}`, "say", { signal: off.signal })).error).toMatchObject({ message: "it was called off before an answer came" });
+    const before = new AbortController();
+    before.abort();
+    expect((await send(`https://127.0.0.1:${ports.silent}`, "say", { signal: before.signal })).error).toBeInstanceOf(OutcomeUnknown);
+  });
+
+  test("its body, once said never to have been taken, is never handed over after", async () => {
+    const taken = handedOver("words");
+    expect(await new Response(taken.body).text()).toBe("words");
+    expect(taken.withheld()).toBe(false);
+    const held = handedOver("words");
+    expect([held.withheld(), held.withheld()]).toEqual([true, true]);
+    expect(await new Response(held.body).text().catch((error: Error) => error.message)).toBe("it was never to be sent");
   });
 
   test("its body is on the wire as it was, its length said, however long it is", async () => {

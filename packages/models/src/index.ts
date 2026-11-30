@@ -2,7 +2,7 @@ export * from "./adapters.ts";
 export * from "./chat.ts";
 export * from "./connector-catalog.ts";
 export * from "./connectors.ts";
-export { neverLeft, OutcomeUnknown, SENT_ONCE } from "./outcome.ts";
+export { handedOver, neverLeft, OutcomeUnknown, SENT_ONCE } from "./outcome.ts";
 export * from "./gateway.ts";
 export { HTML_READ, withoutScripts, withoutTags } from "./html-text.ts";
 export * from "./persona.ts";

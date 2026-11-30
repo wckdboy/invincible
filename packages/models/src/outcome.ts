@@ -58,17 +58,21 @@ const NEVER_LEFT = new Set([
 export const neverLeft = (error: unknown): boolean => NEVER_LEFT.has(String((error as { code?: unknown } | null)?.code ?? ""));
 
 /**
- * A request's body, handed over only as it is sent: Bun takes it once the connection is made (and trusted) and the
- * request's head is on it, so one it never took never left, whatever went wrong and however that is said: no connection in
- * time, a handshake that failed. What was never handed over can't have been sent. Its length is said, so it goes over the
- * wire as a text does.
+ * A request's body, handed over only as it is sent: Bun asks for it once the connection is made and trusted and the
+ * request's head has been written (1.4.2 and 1.4.4, as measured). One never asked for never left: no connection in time, a
+ * handshake that failed, a certificate not trusted. Its head may have, where the time ran out between the two (a moment):
+ * then a service read a head and none of the body it says it has, which is no whole request (RFC 9112, 8), and one that acts
+ * on a head alone can't be told from here. Said never to have been taken (`withheld`), it is never handed over after, so
+ * that stays so. Its length is said, so it goes over the wire as a text does.
  */
-export function handedOver(text: string): { body: ReadableStream<Uint8Array>; length: number; left(): boolean } {
+export function handedOver(text: string): { body: ReadableStream<Uint8Array>; length: number; withheld(): boolean } {
   const bytes = new TextEncoder().encode(text);
   let left = false;
+  let shut = false;
   const body = new ReadableStream<Uint8Array>(
     {
       pull(controller) {
+        if (shut) return controller.error(new Error("it was never to be sent"));
         left = true;
         controller.enqueue(bytes);
         controller.close();
@@ -76,7 +80,7 @@ export function handedOver(text: string): { body: ReadableStream<Uint8Array>; le
     },
     { highWaterMark: 0 },
   );
-  return { body, length: bytes.byteLength, left: () => left };
+  return { body, length: bytes.byteLength, withheld: () => !left && (shut = true) };
 }
 
 /** How an answer was lost, in words of its own: never the service's. */

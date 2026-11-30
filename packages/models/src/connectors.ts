@@ -173,7 +173,8 @@ export async function sendConnectorRequest(ctx: SendContext, manifest: Connector
     signal: ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout,
   }).catch((error: unknown) => {
     if (error instanceof PackedAnswer) return error;
-    throw !changes || neverLeft(error) || handed?.left() === false ? error : new OutcomeUnknown(lostWords(error));
+    // (Called off, it may be on its way by what had not been asked for yet: only its time, or the connection, says it isn't.)
+    throw !changes || neverLeft(error) || (!ctx.signal?.aborted && handed?.withheld()) ? error : new OutcomeUnknown(lostWords(error));
   });
   // (One that came packed isn't read, so it isn't ok, whatever its status; what was asked may have been done all the same,
   // so its status is said as it is.)
