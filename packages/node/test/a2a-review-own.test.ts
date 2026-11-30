@@ -57,6 +57,90 @@ async function added(outside: OutsideAgents, url: string) {
   outside.set({ id: "trip-planner", allow: true });
 }
 
+describe("A: a stream of tiny updates beside a large artifact", () => {
+  test("is gathered, never parsed and written whole at each: the node goes on answering, and the result is the last of each", async () => {
+    const many = 3000;
+    const url = hostile((_method, body) => {
+      const update = (artifactId: string, text: string, append = false) => ({ artifactUpdate: { taskId: "t", contextId: "c", artifact: { artifactId, parts: [{ text }] }, ...(append ? { append } : {}) } });
+      return sse(body.id, [{ task: { id: "t", contextId: "c", status: { state: "TASK_STATE_WORKING" } } }, update("big", "x".repeat(900_000)), ...Array.from({ length: many }, (_, i) => update("small", `v${i}`)), update("grown", "one "), update("grown", "two", true), { statusUpdate: { taskId: "t", contextId: "c", status: { state: "TASK_STATE_COMPLETED" } } }]);
+    }, { capabilities: { streaming: true } });
+    const { outside } = node();
+    await added(outside, url);
+    let beats = 0;
+    const beat = setInterval(() => beats++, 5);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick({ force: true });
+    clearInterval(beat);
+    const done = outside.task(given.id);
+    expect(done.state).toBe("completed");
+    expect(done.artifacts.map((a) => [a.id, a.text.slice(0, 8)])).toEqual([["big", "xxxxxxxx"], ["small", `v${many - 1}`], ["grown", "one \n\ntwo".slice(0, 8)]]);
+    // (Written at each update, the loop never came round: no beat at all in 1.7 s, and 3,000 writes.)
+    expect(beats).toBeGreaterThan(0);
+    expect(Number(outside.version().split(".")[1])).toBeLessThan(200);
+  }, 60_000);
+
+  test("a stream says so many things at most, and then is let go of and looked at again", async () => {
+    const status = (i: number) => ({ statusUpdate: { taskId: "t", contextId: "c", status: { state: "TASK_STATE_WORKING", message: { messageId: `m${i}`, role: "ROLE_AGENT", parts: [{ text: `step ${i}` }] } } } });
+    const url = hostile((_method, body) => sse(body.id, [{ task: { id: "t", contextId: "c", status: { state: "TASK_STATE_WORKING" } } }, ...Array.from({ length: 12_000 }, (_, i) => status(i))]), { capabilities: { streaming: true } });
+    const { outside } = node();
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick({ force: true });
+    expect(outside.task(given.id)).toMatchObject({ state: "working", said: "step 4998" });
+  }, 60_000);
+});
+
+describe("B: a node that stops while a send is under way", () => {
+  test("never sends it twice: started again, it says its words may have reached the agent", async () => {
+    let sends = 0;
+    const url = hostile(async () => {
+      sends++;
+      await Bun.sleep(30_000);
+      return new Response("late");
+    });
+    const dir = mkdtempSync(join(tmpdir(), "invincible-a2a-own-"));
+    ends.push(() => rmSync(dir, { recursive: true, force: true }));
+    const first = node(join(dir, "a2a.db")).outside;
+    await added(first, url);
+    const given = first.give({ agent: "trip-planner", goal: "go" }, "owner");
+    for (let i = 0; i < 200 && !sends; i++) await Bun.sleep(10);
+    expect(sends).toBe(1);
+    // (Killed there, and started again on the same database: the first never came to its answer.)
+    const again = node(join(dir, "a2a.db")).outside;
+    await again.tick({ force: true });
+    await again.tick({ force: true });
+    expect(sends).toBe(1);
+    expect(again.task(given.id)).toMatchObject({ state: "unreachable", error: expect.stringContaining("may have reached it") });
+    expect(again.task(given.id).receipt.sent).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  }, 20_000);
+
+  test("an answer of yours cut off so waits for you again, and isn't sent again by itself", async () => {
+    let answers = 0;
+    const url = hostile(async (method, body) => {
+      if (body.params.message?.taskId) {
+        answers++;
+        await Bun.sleep(30_000);
+      }
+      if (method === "GetTask" || method === "SendMessage") return Response.json(rpc(body.id, method === "GetTask" ? { id: "t", contextId: "c", status: { state: "TASK_STATE_INPUT_REQUIRED", message: { messageId: "q", role: "ROLE_AGENT", parts: [{ text: "Which dates?" }] } } } : { task: { id: "t", contextId: "c", status: { state: "TASK_STATE_INPUT_REQUIRED", message: { messageId: "q", role: "ROLE_AGENT", parts: [{ text: "Which dates?" }] } } } }));
+      return new Response("no", { status: 500 });
+    });
+    const dir = mkdtempSync(join(tmpdir(), "invincible-a2a-own-"));
+    ends.push(() => rmSync(dir, { recursive: true, force: true }));
+    const first = node(join(dir, "a2a.db")).outside;
+    await added(first, url);
+    const given = first.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await first.tick({ force: true });
+    expect(first.task(given.id).state).toBe("input-required");
+    await first.answer({ task: given.id, text: "12 to 14 May" }, "owner");
+    for (let i = 0; i < 200 && !answers; i++) await Bun.sleep(10);
+    const again = node(join(dir, "a2a.db")).outside;
+    await again.tick({ force: true });
+    await again.tick({ force: true });
+    expect(answers).toBe(1);
+    expect(again.task(given.id)).toMatchObject({ state: "input-required", question: "Which dates?" });
+  }, 20_000);
+});
+
 describe("C: the day's bound", () => {
   test("counts what was sent, whatever is forgotten or removed after", async () => {
     const url = hostile(() => new Response("no", { status: 503 }));
@@ -92,6 +176,59 @@ describe("E: what an agent's words do in a refusal", () => {
     expect(said).toContain("owned in you go");
     expect(said).not.toMatch(/[\u0000-\u001f\u007f-\u009f‪-‮]/);
   });
+});
+
+describe("H: a task's stream", () => {
+  const status = (state: string, words?: string) => ({ statusUpdate: { taskId: "t", contextId: "c", status: { state, ...(words ? { message: { messageId: crypto.randomUUID(), role: "ROLE_AGENT", parts: [{ text: words }] } } : {}) } } });
+
+  test("says nothing more of it once it ended: it is never taken up again by what comes after", async () => {
+    const url = hostile((_method, body) => sse(body.id, [{ task: { id: "t", contextId: "c", status: { state: "TASK_STATE_WORKING" } } }, status("TASK_STATE_COMPLETED", "Done."), status("TASK_STATE_INPUT_REQUIRED", "And your password?"), status("TASK_STATE_WORKING")]), { capabilities: { streaming: true } });
+    const { outside } = node();
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick({ force: true });
+    expect(outside.task(given.id)).toMatchObject({ state: "completed", said: "Done.", question: null });
+  });
+
+  test("nor once you canceled it, though its stream goes on", async () => {
+    let open: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const say = (id: unknown, event: unknown) => open!.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(rpc(id, event))}\n\n`));
+    let id: unknown = null;
+    const url = hostile((method, body) => {
+      if (method === "CancelTask") return Response.json(rpc(body.id, { id: "t", contextId: "c", status: { state: "TASK_STATE_CANCELED" } }));
+      id = body.id;
+      return new Response(new ReadableStream({ start: (c) => ((open = c), say(id, { task: { id: "t", contextId: "c", status: { state: "TASK_STATE_WORKING" } } })) }), { headers: { "content-type": "text/event-stream" } });
+    }, { capabilities: { streaming: true } });
+    const { outside } = node();
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    for (let i = 0; i < 200 && !outside.task(given.id).remote; i++) await Bun.sleep(10);
+    await outside.cancel({ task: given.id }, "owner");
+    say(id, status("TASK_STATE_INPUT_REQUIRED", "Still there?"));
+    await Bun.sleep(100);
+    expect(outside.task(given.id)).toMatchObject({ state: "canceled", question: null });
+  }, 20_000);
+
+  test("left open while it waits for your answer doesn't hold your answer back", async () => {
+    const answers: string[] = [];
+    const url = hostile((method, body) => {
+      const words = body.params.message?.parts[0].text;
+      if (body.params.message?.taskId) {
+        answers.push(words);
+        return sse(body.id, [{ task: { id: "t", contextId: "c", status: { state: "TASK_STATE_COMPLETED" } } }]);
+      }
+      const events = [{ task: { id: "t", contextId: "c", status: { state: "TASK_STATE_WORKING" } } }, status("TASK_STATE_INPUT_REQUIRED", "Which dates?")];
+      return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(events.map((e) => `data: ${JSON.stringify(rpc(body.id, e))}\n\n`).join(""))) }), { headers: { "content-type": "text/event-stream" } });
+    }, { capabilities: { streaming: true } });
+    const { outside } = node();
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    for (let i = 0; i < 200 && outside.task(given.id).state !== "input-required"; i++) await Bun.sleep(10);
+    await outside.answer({ task: given.id, text: "12 to 14 May" }, "owner");
+    for (let i = 0; i < 100 && outside.task(given.id).state !== "completed"; i++) await Bun.sleep(10);
+    expect(answers).toEqual(["12 to 14 May"]);
+    expect(outside.task(given.id).state).toBe("completed");
+  }, 20_000);
 });
 
 describe("F: a card read again", () => {

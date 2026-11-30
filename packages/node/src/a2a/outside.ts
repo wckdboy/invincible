@@ -90,6 +90,8 @@ const DAY_MS = 24 * 3600_000;
 const LOOK_MIN_MS = 2000;
 const LOOK_MAX_MS = 60_000;
 const LOOK_WAITING_MS = 5 * 60_000;
+/** A task being followed is written this often at most, however much its agent says. */
+const WRITE_MS = 1000;
 
 interface AgentRow {
   id: string;
@@ -417,10 +419,16 @@ export class OutsideAgents {
     return this.taskView(this.taskRow(id));
   }
 
-  private update(id: string, fields: Partial<Omit<TaskRow, "id">>): void {
+  private update(id: string, fields: Partial<Omit<TaskRow, "id">>, where = ""): boolean {
     const entries = Object.entries({ ...fields, updated_at: this.now() });
-    this.db.query(`UPDATE tasks SET ${entries.map(([k]) => `${k} = ?`).join(", ")} WHERE id = ?`).run(...(entries.map(([, v]) => v) as (string | number | null)[]), id);
-    this.changed();
+    const wrote = this.db.query(`UPDATE tasks SET ${entries.map(([k]) => `${k} = ?`).join(", ")} WHERE id = ?${where}`).run(...(entries.map(([, v]) => v) as (string | number | null)[]), id).changes > 0;
+    if (wrote) this.changed();
+    return wrote;
+  }
+
+  /** Written only while it hasn't ended: what an agent says of a task you canceled, or whose agent you removed, is nothing. */
+  private updateLive(id: string, fields: Partial<Omit<TaskRow, "id">>): boolean {
+    return this.update(id, fields, ` AND state NOT IN (${[...OUTSIDE_ENDED].map((state) => `'${state}'`).join(", ")})`);
   }
 
   /** Why words can't be sent to an outside agent, or null. */
@@ -516,8 +524,9 @@ export class OutsideAgents {
       return this.task(row.id);
     }
     try {
-      const task = await this.client(this.row(row.agent)).cancel(row.remote_task);
-      this.apply(row.id, { task });
+      const held = this.hold(row.id);
+      this.apply(held, { task: await this.client(this.row(row.agent)).cancel(row.remote_task) });
+      this.write(held);
     } catch (error) {
       throw new OutsideError(502, `${row.host} didn't cancel it: ${(error as Error).message}`);
     }
@@ -590,7 +599,17 @@ export class OutsideAgents {
   }
 
   private async send(row: TaskRow, agent: AgentRow): Promise<void> {
-    const words = row.pending ?? row.goal;
+    // (Its words went out before this node stopped, and it never came to the answer: never sent twice, whatever it was.)
+    if (row.pending === null) return this.cutOff(row);
+    const words = row.pending;
+    const first = !row.remote_task;
+    // (A key it names that isn't ready sends nothing: said, and nothing is recorded as sent.)
+    const key = this.keyOf(agent);
+    if (key && !key.ready) {
+      if (first) this.update(row.id, { state: "unreachable", pending: null, error: line(`its key isn't ready: ${key.why}`, 500), ended_at: this.now(), next_look: null });
+      else this.waitAgain(row.id, `your answer wasn't sent: its key isn't ready: ${key.why}`);
+      return;
+    }
     const message: A2AMessage = {
       messageId: randomUUID(),
       role: "ROLE_USER",
@@ -599,53 +618,53 @@ export class OutsideAgents {
     };
     const card = JSON.parse(agent.card) as A2AAgentCard;
     const request: A2ASendRequest = { message, configuration: { returnImmediately: true, historyLength: 0, acceptedOutputModes: ["text/plain", "application/json"] } };
-    const first = !row.remote_task;
+    // What goes, when, and to which card, is kept before it goes, and what waited to go is let go of: a call that fails
+    // after the agent read it still counts in the day's bounds, its receipt says what went, and a node that stops here
+    // never sends it again.
     const sent = [...(JSON.parse(row.sent) as string[]), words];
-    // (A key it names that isn't ready sends nothing: said, and nothing is recorded as sent.)
-    const key = this.keyOf(agent);
-    if (key && !key.ready) {
-      this.update(row.id, first ? { state: "unreachable", pending: null, error: `its key isn't ready: ${key.why}`, ended_at: this.now(), next_look: null } : { state: row.question ? "input-required" : "auth-required", pending: null, error: `your answer wasn't sent: its key isn't ready: ${key.why}` });
-      return;
-    }
-    // What goes, and when, is kept before it goes: a call that fails after the agent read it still counts in the day's
-    // bounds, and the receipt says what went.
-    if (first) {
-      this.db.query("DELETE FROM sends WHERE at < ?").run(this.now() - 2 * DAY_MS);
-      this.db.query("INSERT INTO sends (agent, at) VALUES (?, ?)").run(agent.id, this.now());
-    }
-    this.update(row.id, { sent: JSON.stringify(sent), sent_digest: digestOrNull(sent), sent_at: row.sent_at ?? this.now() });
+    const now = this.now();
+    this.db.transaction(() => {
+      if (first) {
+        this.db.query("DELETE FROM sends WHERE at < ?").run(now - 2 * DAY_MS);
+        this.db.query("INSERT INTO sends (agent, at) VALUES (?, ?)").run(agent.id, now);
+      }
+      this.update(row.id, { sent: JSON.stringify(sent), sent_digest: digestOrNull(sent), sent_at: row.sent_at ?? now, card_digest: first ? agent.digest : row.card_digest, pending: null });
+    })();
+    const held = this.hold(row.id);
     try {
       const client = this.client(agent);
       if (card.capabilities.streaming === true) {
-        let any = false;
-        for await (const event of client.stream(request)) {
-          if (!any) this.update(row.id, { pending: null, state: "submitted" });
-          any = true;
-          this.apply(row.id, event);
-        }
-        if (!any) throw new A2ACallError("its stream ended with nothing in it");
+        if (!(await this.follow(held, client.stream(request)))) throw new A2ACallError("its stream ended with nothing in it");
       } else {
         const answer = await client.send(request);
-        this.update(row.id, { pending: null, state: "submitted" });
-        this.apply(row.id, answer.task ? { task: answer.task } : { message: answer.message! });
+        this.apply(held, answer.task ? { task: answer.task } : { message: answer.message! });
+        this.write(held);
       }
       this.schedule(row.id);
     } catch (error) {
-      const why = (error as Error).message;
-      const now = this.taskRow(row.id);
-      if (now.remote_task && !first) {
-        // (An answer of yours that didn't go: it waits again, saying why, for you to try again.)
-        this.update(row.id, { state: now.question ? "input-required" : now.sign_in ? "auth-required" : now.state === "sending" ? "working" : now.state, pending: null, error: `your answer couldn't be sent: ${line(why, 300)}`, next_look: this.now() + LOOK_MIN_MS });
-      } else if (error instanceof A2ADepthError) {
-        this.update(row.id, { state: "unreachable", pending: null, error: line(why, 500), ended_at: this.now(), next_look: null });
-      } else if (now.remote_task) {
-        // (A stream that broke after the task began: it is followed from here.)
-        this.update(row.id, { error: null, next_look: this.now() + LOOK_MIN_MS });
-      } else {
-        // (Its words went, and may have reached it: what went is in its receipt, and counts in the day's bounds.)
-        this.update(row.id, { state: "unreachable", pending: null, error: line(`${why} (what was sent may have reached it)`, 500), ended_at: this.now(), next_look: null });
-      }
+      this.write(held);
+      const why = line((error as Error).message, 400);
+      const at = this.taskRow(row.id);
+      if (OUTSIDE_ENDED.has(at.state)) return;
+      if (error instanceof A2ADepthError) this.update(row.id, { state: "unreachable", error: why, ended_at: this.now(), next_look: null });
+      else if (!first && !held.heard) this.waitAgain(row.id, `your answer couldn't be sent (it may have reached it): ${why}`);
+      // (A stream that broke after the task was heard of: it is followed from here.)
+      else if (at.remote_task) this.update(row.id, { ...(at.state === "sending" ? { state: "working" as const } : {}), error: null, next_look: this.now() + LOOK_MIN_MS });
+      else this.update(row.id, { state: "unreachable", error: line(`${why} (what was sent may have reached it)`, 500), ended_at: this.now(), next_look: null });
     }
+  }
+
+  /** A send this node was stopped in the middle of: its words may have reached the agent, and are never sent again. */
+  private cutOff(row: TaskRow): void {
+    const why = "this node stopped while it was being sent: what was sent may have reached it, and is never sent twice";
+    if (row.remote_task) this.waitAgain(row.id, why);
+    else this.update(row.id, { state: "unreachable", error: why, ended_at: this.now(), next_look: null });
+  }
+
+  /** An answer of yours that didn't go, or may not have: it waits for you again, saying why, and is looked at meanwhile. */
+  private waitAgain(id: string, why: string): void {
+    const row = this.taskRow(id);
+    this.update(id, { state: row.question ? "input-required" : row.sign_in ? "auth-required" : "working", pending: null, error: line(why, 500), next_look: this.now() + LOOK_MIN_MS });
   }
 
   private async look(row: TaskRow, agent: AgentRow): Promise<void> {
@@ -654,28 +673,28 @@ export class OutsideAgents {
       return;
     }
     const card = JSON.parse(agent.card) as A2AAgentCard;
+    const held = this.hold(row.id);
     try {
       const client = this.client(agent);
-      if (card.capabilities.streaming === true) for await (const event of client.subscribe(row.remote_task!)) this.apply(row.id, event);
-      else this.apply(row.id, { task: await client.get(row.remote_task!) });
-      this.update(row.id, { looks: row.looks + 1, error: null });
+      if (card.capabilities.streaming === true) await this.follow(held, client.subscribe(row.remote_task!));
+      else {
+        this.apply(held, { task: await client.get(row.remote_task!) });
+        this.write(held);
+      }
+      this.updateLive(row.id, { looks: row.looks + 1, error: null });
     } catch (error) {
-      if (error instanceof A2ADepthError) {
-        this.update(row.id, { state: "unreachable", error: line(error.message, 300), ended_at: this.now(), next_look: null });
-        return;
-      }
-      if (error instanceof A2ACallError && error.reason === "TASK_NOT_FOUND") {
-        this.update(row.id, { state: "unreachable", error: "it no longer knows this task", ended_at: this.now(), next_look: null });
-        return;
-      }
-      this.update(row.id, { looks: row.looks + 1, error: `couldn't look at it: ${line((error as Error).message, 300)}` });
+      this.write(held);
+      if (error instanceof A2ADepthError) this.updateLive(row.id, { state: "unreachable", error: line(error.message, 300), ended_at: this.now(), next_look: null });
+      else if (error instanceof A2ACallError && error.reason === "TASK_NOT_FOUND") this.updateLive(row.id, { state: "unreachable", error: "it no longer knows this task", ended_at: this.now(), next_look: null });
+      else this.updateLive(row.id, { looks: row.looks + 1, error: `couldn't look at it: ${line((error as Error).message, 300)}` });
     }
     this.schedule(row.id);
   }
 
   /** When it is next looked at: soon while it works, every five minutes while it waits on you, never once it ended. */
   private schedule(id: string): void {
-    const row = this.taskRow(id);
+    const row = this.db.query<Pick<TaskRow, "state" | "remote_task" | "next_look" | "looks">, [string]>("SELECT state, remote_task, next_look, looks FROM tasks WHERE id = ?").get(id);
+    if (!row) return;
     if (OUTSIDE_ENDED.has(row.state) || !row.remote_task) {
       if (row.next_look !== null) this.update(id, { next_look: null });
       return;
@@ -685,94 +704,210 @@ export class OutsideAgents {
     this.update(id, { next_look: this.now() + delay });
   }
 
-  /** What the agent said of the task: its state, its words, its artifacts. Only events of this task are taken. */
-  private apply(id: string, event: A2AStreamResponse | { task: A2ATask } | { message: A2AMessage }): void {
-    const row = this.taskRow(id);
-    if ("message" in event && event.message && !("task" in event && event.task)) {
-      const words = messageWords(event.message, A2A_LIMITS.artifactText);
-      if (!row.remote_task) {
-        // (It answered at once, with no task: its answer is the result.)
-        const artifact: A2AArtifact = { artifactId: "answer", name: "Its answer", parts: event.message.parts };
-        this.finish(id, "completed", { said: words ? line(words, A2A_LIMITS.said) : null, artifacts: [artifact], metadata: event.message.metadata });
-      } else if (words) this.update(id, { said: line(words, A2A_LIMITS.said) });
-      return;
+  // ---- what the agent says of a task ---------------------------------------------------------------------------------
+
+  /**
+   * A stream of a task's events, held in memory as they come and written at most once a second (and as it ends or waits
+   * on you): an event costs what it carries, never what the task already holds. It is let go of once the task ended or
+   * waits on you (a stream left open would hold your answer back), after A2A_LIMITS.events of them, and the node goes on
+   * answering meanwhile. Whether anything came.
+   */
+  private async follow(held: Held, stream: AsyncGenerator<A2AStreamResponse>): Promise<boolean> {
+    let n = 0;
+    for await (const event of stream) {
+      const on = this.apply(held, event);
+      if (!on || ++n >= A2A_LIMITS.events) break;
+      if (held.dirty && this.now() - held.writtenAt >= WRITE_MS && !this.write(held)) break;
+      if (n % 64 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
     }
+    this.write(held);
+    return held.heard;
+  }
+
+  /** A task as it is being followed: what the database holds of it, read once. */
+  private hold(id: string): Held {
+    const row = this.taskRow(id);
+    const raw = JSON.parse(row.raw_artifacts) as A2AArtifact[];
+    const sizes = raw.map((a) => JSON.stringify(a).length);
+    return {
+      id,
+      state: row.state,
+      remoteTask: row.remote_task,
+      remoteContext: row.remote_context,
+      said: row.said,
+      question: row.question,
+      signIn: row.sign_in,
+      raw,
+      at: new Map(raw.map((a, i) => [a.artifactId, i])),
+      sizes,
+      total: sizes.reduce((sum, n) => sum + n, 0),
+      views: JSON.parse(row.artifacts) as OutsideArtifactView[],
+      changed: new Set(),
+      heard: false,
+      dirty: false,
+      writtenAt: this.now(),
+      end: null,
+    };
+  }
+
+  /** What the agent said of the task, taken into what is held of it: its state, its words, its artifacts. Only events of
+   * this task are taken, and none once it ended. Whether to go on listening (not once it ended or waits on you). */
+  private apply(held: Held, event: A2AStreamResponse | { task: A2ATask } | { message: A2AMessage }): boolean {
+    if (held.end) return false;
     if ("task" in event && event.task) {
       const task = event.task;
-      if (row.remote_task && task.id !== row.remote_task) return;
-      const fields: Partial<TaskRow> = { remote_task: task.id, remote_context: task.contextId ?? row.remote_context };
-      this.update(id, fields);
-      // (Rendered only where they changed: the same artifacts brought back by each look are taken as they were.)
-      if (task.artifacts) {
-        const raw = JSON.stringify(task.artifacts);
-        if (raw !== this.taskRow(id).raw_artifacts) this.update(id, { raw_artifacts: raw, artifacts: JSON.stringify(task.artifacts.map((a) => this.render(a))) });
-      }
-      this.status(id, task.status.state, task.status.message, task.metadata);
-      return;
+      if (held.remoteTask && task.id !== held.remoteTask) return true;
+      this.known(held, task.id, task.contextId ?? held.remoteContext);
+      if (task.artifacts) this.takeArtifacts(held, task.artifacts);
+      return this.status(held, task.status.state, task.status.message, task.metadata);
+    }
+    if ("message" in event && event.message) {
+      const words = messageWords(event.message, A2A_LIMITS.artifactText);
+      held.heard = held.dirty = true;
+      held.said = words ? line(words, A2A_LIMITS.said) : held.said;
+      if (held.remoteTask) return true;
+      // (It answered at once, with no task: its answer is the result.)
+      this.takeArtifacts(held, [{ artifactId: "answer", name: "Its answer", parts: event.message.parts }]);
+      held.end = { state: "completed", metadata: event.message.metadata };
+      return false;
     }
     if ("statusUpdate" in event && event.statusUpdate) {
-      if (row.remote_task && event.statusUpdate.taskId !== row.remote_task) return;
-      if (!row.remote_task) this.update(id, { remote_task: event.statusUpdate.taskId, remote_context: event.statusUpdate.contextId });
-      this.status(id, event.statusUpdate.status.state, event.statusUpdate.status.message, event.statusUpdate.metadata);
-      return;
+      const update = event.statusUpdate;
+      if (held.remoteTask && update.taskId !== held.remoteTask) return true;
+      this.known(held, update.taskId, update.contextId);
+      return this.status(held, update.status.state, update.status.message, update.metadata);
     }
     if ("artifactUpdate" in event && event.artifactUpdate) {
       const update = event.artifactUpdate;
-      if (row.remote_task && update.taskId !== row.remote_task) return;
-      const raw = JSON.parse(row.raw_artifacts) as A2AArtifact[];
-      const views = JSON.parse(row.artifacts) as OutsideArtifactView[];
-      let at = raw.findIndex((a) => a.artifactId === update.artifact.artifactId);
-      if (at < 0) {
-        if (raw.length >= A2A_LIMITS.artifacts) return;
-        raw.push(update.artifact);
-        at = raw.length - 1;
-      } else if (update.append) raw[at] = { ...raw[at]!, parts: [...raw[at]!.parts, ...update.artifact.parts].slice(0, A2A_LIMITS.parts) };
-      else raw[at] = update.artifact;
-      const kept = JSON.stringify(raw);
-      if (kept.length > A2A_LIMITS.answerBytes) return;
-      // (Only the one it changed is rendered again.)
-      views[at] = this.render(raw[at]!);
-      this.update(id, { raw_artifacts: kept, artifacts: JSON.stringify(views) });
+      if (held.remoteTask && update.taskId !== held.remoteTask) return true;
+      this.known(held, update.taskId, update.contextId);
+      this.takeUpdate(held, update.artifact, update.append === true);
     }
+    return true;
   }
 
-  private status(id: string, state: A2ATask["status"]["state"], message: A2AMessage | undefined, metadata: Record<string, unknown> | undefined): void {
-    const ours = outsideState(state);
+  /** The task is known by its id there: kept at once, so a node that stops follows it again. */
+  private known(held: Held, task: string, context: string | null): void {
+    held.heard = true;
+    if (held.remoteTask === task && held.remoteContext === context && held.state !== "sending") return;
+    held.remoteTask = task;
+    held.remoteContext = context;
+    if (held.state === "sending") held.state = "submitted";
+    this.updateLive(held.id, { remote_task: task, remote_context: context, state: held.state });
+  }
+
+  /** All its artifacts, as a task carries them: rendered only where they changed. */
+  private takeArtifacts(held: Held, artifacts: readonly A2AArtifact[]): void {
+    const same = artifacts.length === held.raw.length && artifacts.every((a, i) => JSON.stringify(a) === JSON.stringify(held.raw[i]));
+    if (same) return;
+    const before = new Map(held.raw.map((a, i) => [JSON.stringify(a), held.views[i]]));
+    held.raw = [...artifacts];
+    held.at = new Map(held.raw.map((a, i) => [a.artifactId, i]));
+    held.sizes = held.raw.map((a) => JSON.stringify(a).length);
+    held.total = held.sizes.reduce((sum, n) => sum + n, 0);
+    held.views = held.raw.map((a) => before.get(JSON.stringify(a)) ?? this.render(a));
+    held.changed.clear();
+    held.dirty = true;
+  }
+
+  /** One artifact as a stream brings it, new, in place of it or after what it held: within what an answer may hold. */
+  private takeUpdate(held: Held, artifact: A2AArtifact, append: boolean): void {
+    const size = JSON.stringify(artifact).length;
+    const at = held.at.get(artifact.artifactId);
+    if (at === undefined) {
+      if (held.raw.length >= A2A_LIMITS.artifacts || held.total + size > A2A_LIMITS.answerBytes) return;
+      held.at.set(artifact.artifactId, held.raw.length);
+      held.raw.push({ ...artifact, parts: [...artifact.parts] });
+      held.sizes.push(size);
+      held.total += size;
+      held.changed.add(held.raw.length - 1);
+    } else if (append) {
+      const parts = held.raw[at]!.parts;
+      const room = A2A_LIMITS.parts - parts.length;
+      if (room <= 0 || held.total + size > A2A_LIMITS.answerBytes) return;
+      parts.push(...artifact.parts.slice(0, room));
+      held.sizes[at]! += size;
+      held.total += size;
+      held.changed.add(at);
+    } else {
+      if (held.total - held.sizes[at]! + size > A2A_LIMITS.answerBytes) return;
+      held.raw[at] = { ...artifact, parts: [...artifact.parts] };
+      held.total += size - held.sizes[at]!;
+      held.sizes[at] = size;
+      held.changed.add(at);
+    }
+    held.dirty = true;
+  }
+
+  /** Its state, and what it says of it. Whether to go on listening. */
+  private status(held: Held, state: A2ATask["status"]["state"], message: A2AMessage | undefined, metadata: Record<string, unknown> | undefined): boolean {
     const words = messageWords(message);
-    const said = words ? line(words, A2A_LIMITS.said) : null;
+    held.said = words ? line(words, A2A_LIMITS.said) : held.said;
+    held.state = outsideState(state);
+    held.question = state === "TASK_STATE_INPUT_REQUIRED" ? (words ?? "It asks for more, without saying what.") : null;
+    held.signIn = state === "TASK_STATE_AUTH_REQUIRED" ? JSON.stringify({ what: words ?? "It asks you to sign in, without saying where.", url: signInAddress(message) }) : null;
+    held.dirty = true;
     if (A2A_TERMINAL.has(state)) {
-      this.finish(id, ours, { said, metadata });
-      return;
+      held.end = { state: held.state, metadata };
+      return false;
     }
-    const fields: Partial<TaskRow> = { state: ours, said: said ?? this.taskRow(id).said };
-    if (A2A_INTERRUPTED.has(state)) {
-      if (state === "TASK_STATE_INPUT_REQUIRED") Object.assign(fields, { question: words ?? "It asks for more, without saying what.", sign_in: null });
-      else Object.assign(fields, { sign_in: JSON.stringify({ what: words ?? "It asks you to sign in, without saying where.", url: signInAddress(message) }), question: null });
-    } else Object.assign(fields, { question: null, sign_in: null });
-    this.update(id, fields);
+    return !A2A_INTERRUPTED.has(state);
   }
 
-  /** It ended: its result kept, its receipt's cost and proof read from what it said (Invincible's receipt extension). */
-  private finish(id: string, state: OutsideTaskState, how: { said: string | null; artifacts?: A2AArtifact[]; metadata?: Record<string, unknown> | undefined }): void {
-    const row = this.taskRow(id);
-    const receipt = InvincibleReceipt.safeParse(how.metadata?.[INVINCIBLE_RECEIPT_EXTENSION]);
-    const fields: Partial<TaskRow> = {
-      state,
-      said: how.said ?? row.said,
-      question: null,
-      sign_in: null,
+  /** What is held of it, written: what changed of its artifacts rendered once, and its end, where it ended. False where
+   * the task ended meanwhile (you canceled it, or removed its agent): what comes after is nothing to it. */
+  private write(held: Held): boolean {
+    if (!held.dirty) return true;
+    for (const at of held.changed) held.views[at] = this.render(held.raw[at]!);
+    const artifacts = JSON.stringify(held.views);
+    held.changed.clear();
+    held.dirty = false;
+    held.writtenAt = this.now();
+    const fields = { state: held.state, remote_task: held.remoteTask, remote_context: held.remoteContext, said: held.said, question: held.question, sign_in: held.signIn, artifacts };
+    if (!held.end) return this.updateLive(held.id, { ...fields, raw_artifacts: JSON.stringify(held.raw) });
+    // It ended: its receipt's cost and proof read from what it said (Invincible's receipt extension), and what came back
+    // digested once.
+    const receipt = InvincibleReceipt.safeParse(held.end.metadata?.[INVINCIBLE_RECEIPT_EXTENSION]);
+    const done = held.end.state === "completed";
+    const got = done ? digestOrNull(held.raw) : null;
+    const wrote = this.updateLive(held.id, {
+      ...fields,
+      state: held.end.state,
+      raw_artifacts: JSON.stringify(held.raw),
+      got_digest: got,
+      digest_note: done && got === null ? "what came back couldn't be digested" : null,
       ended_at: this.now(),
       next_look: null,
-      ...(how.artifacts ? { raw_artifacts: JSON.stringify(how.artifacts), artifacts: JSON.stringify(how.artifacts.map((a) => this.render(a))) } : {}),
+      error: null,
       ...(receipt.success ? { cost_usd: receipt.data.costUsd, proof: JSON.stringify({ verified: receipt.data.verified, line: line(receipt.data.line, 200) }) } : {}),
-    };
-    this.update(id, fields);
-    // (What came back, digested once as it ended and kept; one that can't be is said so, and still lists.)
-    const got = state === "completed" ? digestOrNull(JSON.parse(this.taskRow(id).raw_artifacts)) : null;
-    this.update(id, { got_digest: got, digest_note: state === "completed" && got === null ? "what came back couldn't be digested" : null });
-    const after = this.taskRow(id);
-    this.deps.ledger?.({ class: "read", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "allow", reason: `an outside agent's task ended: ${state}`, detail: `${id} · got ${after.got_digest ?? (state === "completed" ? "an answer that couldn't be digested" : "nothing")}${after.cost_usd !== null ? ` · it says $${after.cost_usd}` : ""}` });
+    });
+    if (!wrote) return false;
+    const row = this.taskRow(held.id);
+    this.deps.ledger?.({ class: "read", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "allow", reason: `an outside agent's task ended: ${held.end.state}`, detail: `${held.id} · got ${got ?? (done ? "an answer that couldn't be digested" : "nothing")}${row.cost_usd !== null ? ` · it says $${row.cost_usd}` : ""}` });
+    return true;
   }
+}
+
+/** A task as it is followed: what is known of it, its artifacts by their ids, and what waits to be written. */
+interface Held {
+  id: string;
+  state: OutsideTaskState;
+  remoteTask: string | null;
+  remoteContext: string | null;
+  said: string | null;
+  question: string | null;
+  signIn: string | null;
+  raw: A2AArtifact[];
+  at: Map<string, number>;
+  sizes: number[];
+  total: number;
+  views: OutsideArtifactView[];
+  changed: Set<number>;
+  /** Anything of the task came. */
+  heard: boolean;
+  dirty: boolean;
+  writtenAt: number;
+  end: { state: OutsideTaskState; metadata: Record<string, unknown> | undefined } | null;
 }
 
 /** What a card read again changed of what the agent is or does, in words. Its version, its links, its examples and tags
