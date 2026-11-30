@@ -784,6 +784,13 @@ your agents (prompt injection through tool output). What holds:
   sound or a file in it is said by its kind and size, its bytes going no further. Its answers are a connector's:
   clipped to 60,000 characters, each tool's class yours (its hints only propose one: no hint means it asks), outward and
   delete asking you. Tested against a real stdio server (`packages/models/test/mcp-stdio.test.ts`).
+- **A call lost with its sandbox may have gone through.** Once a call that changes something was written to its server,
+  however its sandbox ended before an answer came (it died, it closed its output, it wrote what is no message, it was
+  stopped here), it is `outcome unknown` as any lost send is: shown in Needs you, never sent again by anything here, and
+  for a day the same call asks you. Why is in this node's words, never the server's. One that was never written (its
+  server had ended, or reads nothing of what it is sent) is "not sent". Tested with a container that dies in the middle
+  of one, stopped in the middle of one, or gone before one (`packages/models/test/mcp-stdio-outcome.test.ts`,
+  `mcp-packages.e2e.test.ts`).
 - **What nests is bounded before it is read.** JSON from its stdio, from a registry or from its install that nests past
   100 levels is refused on its text, before JSON.parse makes anything of it (`core/json-bounded.ts`): 40 KB of brackets
   is 800 million characters once indented, and canonical() has no stack for it. A text answer of its that is JSON nested

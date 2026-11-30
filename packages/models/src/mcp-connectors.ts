@@ -19,6 +19,7 @@ import {
 import type { Vault } from "@invincible/ledger";
 import { authFor, type ConnectorResult, keyState, MAX_RESPONSE_BYTES } from "./connectors.ts";
 import { accessToken, type OAuthContext } from "./oauth.ts";
+import { StdioUnsent } from "./mcp-stdio.ts";
 import { lostWords, neverLeft, OutcomeUnknown, outcomeOf, SENT_ONCE } from "./outcome.ts";
 import { plainly } from "./plain-answers.ts";
 
@@ -49,9 +50,10 @@ export interface McpContext {
   elicit?: (params: { message?: unknown; requestedSchema?: unknown }, signal?: AbortSignal) => Promise<{ action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean | string[]> }>;
   /**
    * A transport of its own for this job instead of streamable HTTP at the manifest's origin: a package's server, over its
-   * sandbox's stdio (mcp-stdio.ts). Everything else here holds as it does for HTTP.
+   * sandbox's stdio (mcp-stdio.ts). Everything else here holds as it does for HTTP. `lost`: why nobody knows what came of
+   * what it sent, where that is so.
    */
-  transport?: () => Transport;
+  transport?: () => Transport & { readonly lost?: string | null };
   /** How a call's answer is checked for keys, in place of this client's own way: a package's, its own secret among them (mcp-stdio.ts). */
   redact?: (text: string) => Promise<string>;
 }
@@ -271,7 +273,7 @@ function lostCall(error: unknown): string | null {
   const status = statusOf(error);
   if (status !== null) return outcomeOf(status) === "not done" ? null : `it answered ${status} and no result`;
   if (error instanceof UnreadAnswer) return `its answer couldn't be read (${error.message})`;
-  if (error instanceof ConnectorError || neverLeft(error)) return null;
+  if (error instanceof ConnectorError || error instanceof StdioUnsent || neverLeft(error)) return null;
   if (error instanceof McpError) {
     // (The SDK's own words for no answer in time, and for a connection that went; any other MCP error is the server's.)
     if (error.code === ErrorCode.RequestTimeout) return TIMED_OUT;
@@ -290,6 +292,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   let text: string;
   let asked = false;
   let unknown: string | null = null;
+  let over: (Transport & { readonly lost?: string | null }) | undefined;
   // A call that may ask you is held to its own time while it works, and that time stops while its question waits on you:
   // a server that hangs is cut off as soon as ever, and one that asks you isn't for the minutes you take to answer.
   const own = ctx.timeoutMs ?? 120_000;
@@ -313,7 +316,8 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
       asked = true;
       return client.callTool({ name: call.remote, arguments: call.args as Record<string, unknown> }, undefined, elicit ? { timeout: Math.max(timeout, MCP_ELICIT_TIMEOUT_MS), signal: held.signal } : { timeout });
     };
-    const done = await withMcp({ ...ctx, ...(elicit ? { elicit } : {}) }, manifest, work, call.class !== "read");
+    const made = ctx.transport;
+    const done = await withMcp({ ...ctx, ...(made ? { transport: () => (over = made()) } : {}), ...(elicit ? { elicit } : {}) }, manifest, work, call.class !== "read");
     key = done.key;
     const result = done.value as { content?: Content[]; structuredContent?: unknown; isError?: boolean; toolResult?: unknown };
     ok = !result.isError;
@@ -327,14 +331,14 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     if (!text && result.structuredContent !== undefined) text = JSON.stringify(result.structuredContent);
     if (!text && result.toolResult !== undefined) text = JSON.stringify(result.toolResult);
   } catch (error) {
-    if (asked && call.class !== "read") unknown = lostCall(error);
+    if (asked && call.class !== "read") unknown = over?.lost ?? lostCall(error);
     if (unknown && !(error instanceof McpError)) throw new OutcomeUnknown(unknown);
     if (error instanceof ConnectorError) throw error;
     const name = (error as Error)?.constructor?.name ?? "";
     // The server answered, but refused the call (unknown tool, bad arguments): that is its answer.
     if (name === "McpError" || /MCP error/.test(String((error as Error)?.message))) {
       ok = false;
-      text = unknown === TIMED_OUT ? "" : String((error as Error).message);
+      text = unknown === TIMED_OUT || (unknown && over?.lost) ? "" : String((error as Error).message);
     } else throw error;
   } finally {
     clearTimeout(clock);

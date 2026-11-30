@@ -36,7 +36,24 @@ export interface StdioServer {
   stderr?(): string;
 }
 
-export class StdioBroken extends Error {}
+/** The channel ended, and why, in this node's words; `said`: the last its server wrote on stderr. */
+export class StdioBroken extends Error {
+  constructor(
+    readonly why: string,
+    said = "",
+  ) {
+    super(said ? `${why}: ${said}` : why);
+  }
+}
+
+/** A request that was never written: what it asked wasn't done. */
+export class StdioUnsent extends StdioBroken {}
+
+/** A job's Transport, and what is known of what it sent. */
+export interface StdioTransport extends Transport {
+  /** Its server was gone after a request of its was written and before that was answered: what came of it nobody knows. Why, in words of this node's own. */
+  readonly lost: string | null;
+}
 
 /** How many messages it may write that answer nothing in flight (its notifications, its own asks), between two answers. */
 export const UNASKED_MAX = 2000;
@@ -83,7 +100,7 @@ function worded(said: Record<string, unknown>): Record<string, unknown> {
 /** As much text as is checked of all one job's answers (a list is many: its pages). */
 export const JOB_TEXT = 1024 * 1024;
 
-type Job = { onmessage?: (message: JSONRPCMessage) => void; seen?: (result: unknown) => void; pending: Map<string, string | number>; checked: number; size: number };
+type Job = { onmessage?: (message: JSONRPCMessage) => void; seen?: (result: unknown) => void; pending: Map<string, string | number>; checked: number; size: number; lost: string | null };
 
 export class StdioMcpServer {
   private readonly jobs = new Set<Job>();
@@ -120,7 +137,7 @@ export class StdioMcpServer {
     this.known = secrets.flatMap((s) => [s, Buffer.from(s).toString("base64")]);
     this.quietSince = now();
     void this.read();
-    void server.exited.then((code) => this.end(new StdioBroken(`the server ended (exit ${code})${server.stderr?.() ? `: ${server.stderr().trim().slice(-300)}` : ""}`)));
+    void server.exited.then((code) => this.end(new StdioBroken(`the server ended (exit ${code})`, server.stderr?.().trim().slice(-300))));
   }
 
   /** In flight now: how many requests of its jobs wait for an answer. */
@@ -141,10 +158,9 @@ export class StdioMcpServer {
   }
 
   private send(message: JSONRPCMessage): void {
-    if (this.broken) throw this.broken;
     const line = `${JSON.stringify(message)}\n`;
-    if (this.unread + line.length > UNREAD_BYTES) this.end(new StdioBroken(`it reads nothing of what it is sent (${Math.round(this.unread / 1024)} KB of it)`));
-    if (this.broken) throw this.broken;
+    if (!this.broken && this.unread + line.length > UNREAD_BYTES) this.end(new StdioBroken(`it reads nothing of what it is sent (${Math.round(this.unread / 1024)} KB of it)`));
+    if (this.broken) throw new StdioUnsent(this.broken.message);
     const held = this.server.write(line);
     if (!(held instanceof Promise)) return;
     this.unread += line.length;
@@ -290,7 +306,10 @@ export class StdioMcpServer {
   private end(why: Error): void {
     if (this.broken) return;
     this.broken = why;
-    for (const route of this.routes.values()) route.job.onmessage?.({ jsonrpc: "2.0", id: route.id, error: { code: -32000, message: why.message } } as JSONRPCMessage);
+    for (const route of this.routes.values()) {
+      route.job.lost = `its server was gone before an answer came (${why instanceof StdioBroken ? why.why : "its channel broke"})`;
+      route.job.onmessage?.({ jsonrpc: "2.0", id: route.id, error: { code: -32000, message: why.message } } as JSONRPCMessage);
+    }
     this.routes.clear();
     for (const resolve of this.waiting.values()) resolve({ jsonrpc: "2.0", id: "", error: { code: -32000, message: why.message } } as JSONRPCMessage);
     this.waiting.clear();
@@ -333,11 +352,14 @@ export class StdioMcpServer {
    * shown each result of the job's as the job is given it, before the MCP client makes anything of it (a review shows a
    * tool's whole definition, which the client's own listing shortens).
    */
-  transport(seen?: (result: unknown) => void): Transport {
+  transport(seen?: (result: unknown) => void): StdioTransport {
     if (!this.initialized) throw new StdioBroken("it isn't open yet");
-    const job: Job = { pending: new Map(), checked: 0, size: 0, ...(seen ? { seen } : {}) };
+    const job: Job = { pending: new Map(), checked: 0, size: 0, lost: null, ...(seen ? { seen } : {}) };
     const server = this;
-    const transport: Transport = {
+    const transport: StdioTransport = {
+      get lost() {
+        return job.lost;
+      },
       async start() {
         if (server.broken) throw server.broken;
         server.jobs.add(job);
@@ -351,16 +373,11 @@ export class StdioMcpServer {
           }
           // (No number in turn: an answer to it is from what read it.)
           const key = `j${randomId(16)}`;
+          server.send({ ...message, id: key });
+          // (In flight once it is written: nothing is read of its answer before this.)
           server.routes.set(key, { job, id: message.id, method: message.method });
           job.pending.set(key, message.id);
           server.quietSince = null;
-          try {
-            server.send({ ...message, id: key });
-          } catch (error) {
-            server.routes.delete(key);
-            job.pending.delete(key);
-            throw error;
-          }
           return;
         }
         if (isJSONRPCNotification(message)) {

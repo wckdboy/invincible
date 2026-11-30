@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { b64u, type ConnectorManifest, type ConnectorView, decodeHlc, encodeHlc, newNodeIdentity, packageOrigin, type PackageReviewView, type RegistrySearchView, type RouteName, routes, signEvent } from "@invincible/core";
+import { type ActionView, b64u, type ConnectorManifest, type ConnectorView, decodeHlc, encodeHlc, newNodeIdentity, packageOrigin, type PackageReviewView, type RegistrySearchView, type RouteName, routes, signEvent } from "@invincible/core";
 import { installedConnector } from "@invincible/models";
 import { enrollDevice, foundFleet, LedgerStore } from "@invincible/ledger";
 import { McpServerHost, type ServerProcess } from "@invincible/sandbox";
@@ -443,6 +443,48 @@ describe("an MCP server shipped as a package", () => {
     stays = "";
     expect((await call()).status).toBe(200);
     await remove("stays");
+  });
+
+  test("a call whose sandbox ends in the middle of it may have gone through: it is said so, shown so, and never sent again", async () => {
+    await approved("midcall");
+    const count = () => spawned.length;
+    const noticed = async () => (await admin<{ notices: { key: string; title: string }[] }>("notices")).body.notices.filter((n) => n.key.startsWith("action-unknown:"));
+    const before = (await noticed()).length;
+    // Approved by you, and its container died once it was asked.
+    fixtureMode = "dies";
+    const asked = await arm<{ action: string }>("callConnector", { connector: "midcall", tool: "echo", args: { text: "die" } });
+    expect(asked.body).toMatchObject({ status: "asked" });
+    await admin("decideAction", { id: asked.body.action, approve: true });
+    const action = async () => (await admin<{ actions: ActionView[] }>("actions")).body.actions.find((a) => a.id === asked.body.action)!;
+    await until("its receipt", async () => (await action()).receipt);
+    expect(await action()).toMatchObject({ state: "failed", outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: its server was gone before an answer came \(.+\) \(mcp echo \{"text":"die"\}\)\. It may have gone through: nothing is sent again by itself$/) });
+    expect((await noticed()).map((n) => n.title)).toContain("It may have gone through: other-mcp echo");
+    expect((await noticed()).length).toBe(before + 1);
+    // Nothing sends it again: not the outbox, not a look at what runs, not the next start of its sandbox.
+    const started = count();
+    await daemon.connectors.drain();
+    await daemon.packages.sweep();
+    expect(count()).toBe(started);
+    const other = await admin("callConnector", { connector: "midcall", tool: "echo", args: { text: "another" } });
+    expect(other.body).toMatchObject({ status: "done", result: { ok: true, body: "echo: another" } });
+    expect(count()).toBe(started + 1);
+    expect((await action()).receipt).toStartWith("outcome unknown: ");
+    // Yours is told the same; the same call again asks you, even where a standing order would have answered it.
+    const mine = await admin("callConnector", { connector: "midcall", tool: "echo", args: { text: "die" } });
+    expect([mine.status, mine.body.error]).toEqual([502, expect.stringContaining("may have gone through. Look before you send it again")]);
+    expect((await admin("setOrder", { connector: "midcall", tool: "echo", args: { text: "die" }, days: 1, label: "Echo" })).status).toBe(200);
+    expect((await arm("callConnector", { connector: "midcall", tool: "echo", args: { text: "die" } })).body).toMatchObject({ status: "asked" });
+    // Stopped by you in the middle of it is the same; never reached, because its sandbox wouldn't start, it wasn't sent.
+    fixtureMode = "";
+    const slow = admin("callConnector", { connector: "midcall", tool: "slow", args: { ms: 30_000, tag: "x" } });
+    await until("it to be in flight", () => (daemon.packages as unknown as { running: Map<string, { channel: { inFlight: number } }> }).running.get("midcall")?.channel.inFlight === 1);
+    expect(await daemon.packages.stop("midcall", "you stopped it")).toBe(true);
+    expect([(await slow).status, (await slow).body.error]).toEqual([502, expect.stringContaining("may have gone through")]);
+    fixtureMode = "exits";
+    const never = await admin("callConnector", { connector: "midcall", tool: "echo", args: { text: "never" } });
+    expect([never.status === 200, JSON.stringify(never.body).includes("may have gone through")]).toEqual([false, false]);
+    fixtureMode = "";
+    await admin("removeConnector", { id: "midcall" });
   });
 
   test("a text answer that is JSON nested past the bound is withheld, whole or over its parts; other text is as it came", async () => {
