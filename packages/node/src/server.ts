@@ -261,7 +261,7 @@ import { existsSync as fileExists, readFileSync as readFile } from "node:fs";
 import { dirname as dirOf, resolve as resolvePath } from "node:path";
 import { fileURLToPath as pathOfUrl } from "node:url";
 import { APP_ASKS, APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appName, appGiver, appOfCaller, fitLedger, grantOfArm, type TeamTask as AskedTask, whyAlone } from "@invincible/core";
-import { AuthServer } from "./auth-server.ts";
+import { AuthServer, type Grant as AppGrant } from "./auth-server.ts";
 import { APP_RESOURCE, AppError, Apps, appTaskUnrun, servesApps } from "./apps.ts";
 import { appTools } from "./app-tools.ts";
 import { serveMcp } from "./mcp-remote.ts";
@@ -1838,6 +1838,33 @@ export function createApp(ctx: AppContext) {
     const grant = id && p.kind === "arm" ? authServer?.grant(id) : null;
     if (!grant || !authServer!.alive(grant)) throw new HttpError(403, "only a connected app asks this way");
     return grant;
+  };
+  /**
+   * A task an app asks for, however it asks (its tool over MCP, a message over A2A): bounded in a day and in what waits,
+   * charged against the grant's day (the module's one count, whatever resource the grant acts at), and made only once it
+   * fits: a proposal, which waits for you, and only you approve (TeamService.approveOwn refuses an app's). Declined before
+   * it runs, its charge is given back (the authorization server's `released`).
+   */
+  const appAsk = (grant: AppGrant, input: { agent: string; title: string; goal: string; budgetUsd: number }): { ok: true; task: AskedTask } | { ok: false; status: number; why: string } => {
+    const known = appsOf();
+    if (!ctx.team) return { ok: false, status: 503, why: "the team controller is unavailable" };
+    const team = ctx.team;
+    const asked = team.store.asked(appGiver(grant.id), Date.now() - 86_400_000);
+    if (asked.tasks.length >= APP_LIMITS.asksPerDay) return { ok: false, status: 429, why: `this app asked for ${APP_LIMITS.asksPerDay} tasks in the last day, its most` };
+    if (asked.waiting >= APP_LIMITS.asksWaiting) return { ok: false, status: 429, why: `${asked.waiting} tasks this app asked for already wait for the user's approval` };
+    let task: AskedTask | null = null;
+    const why = known.ask(grant, input.agent, input.budgetUsd, () => {
+      const member = teamMember(input.agent);
+      const at = member.workspace?.node;
+      const unrun = appTaskUnrun({ makes: ctx.sandbox?.makesGateRounds() === true, agent: member.name, elsewhere: at !== undefined && at !== ctx.identity.id ? (ctx.store.device(at)?.name ?? "another node") : null });
+      if (unrun) throw new HttpError(409, unrun);
+      const room = teamOf().direct(input.agent);
+      const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, { words: { of: "app", app: { id: grant.id, name: grant.client.name } } });
+      team.store.noteTask(made.id, `Asked by the app ${appName(grant.client.name)} you connected (${grant.id}), within its spend limit of $${grant.dailyUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.`.slice(0, 500));
+      task = made;
+      return made.id;
+    });
+    return why || !task ? { ok: false, status: 403, why: why ?? "it couldn't be asked" } : { ok: true, task };
   };
 
   // Signing in to a connector as you (sign-ins.ts): its app, its consent page or code, Google's return.
@@ -3769,29 +3796,9 @@ export function createApp(ctx: AppContext) {
     },
     teamAsk: (input, p) => {
       const grant = appGrantOf(p);
-      const known = appsOf();
-      if (!ctx.team) throw new HttpError(503, "the team controller is unavailable");
-      const asked = ctx.team.store.asked(appGiver(grant.id), Date.now() - 86_400_000);
-      if (asked.tasks.length >= APP_LIMITS.asksPerDay) throw new HttpError(429, `this app asked for ${APP_LIMITS.asksPerDay} tasks in the last day, its most`);
-      if (asked.waiting >= APP_LIMITS.asksWaiting) throw new HttpError(429, `${asked.waiting} tasks this app asked for already wait for the user's approval`);
-      // Its budget is charged against the grant's day (the module's one count, whatever resource the grant acts at), and
-      // the proposal is made only once it fits: a proposal, which waits for you, and only you approve (TeamService.approveOwn
-      // refuses an app's). Declined before it runs, its charge is given back (the authorization server's `released`).
-      const team = ctx.team;
-      let task: AskedTask | null = null;
-      const why = known.ask(grant, input.agent, input.budgetUsd, () => {
-        const member = teamMember(input.agent);
-        const at = member.workspace?.node;
-        const unrun = appTaskUnrun({ makes: ctx.sandbox?.makesGateRounds() === true, agent: member.name, elsewhere: at !== undefined && at !== ctx.identity.id ? (ctx.store.device(at)?.name ?? "another node") : null });
-        if (unrun) throw new HttpError(409, unrun);
-        const room = teamOf().direct(input.agent);
-        const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, { words: { of: "app", app: { id: grant.id, name: grant.client.name } } });
-        team.store.noteTask(made.id, `Asked by the app ${appName(grant.client.name)} you connected (${grant.id}), within its spend limit of $${grant.dailyUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.`.slice(0, 500));
-        task = made;
-        return made.id;
-      });
-      if (why || !task) throw new HttpError(403, why ?? "it couldn't be asked");
-      return { task: askedView(task), leftUsd: authServer!.left(authServer!.grant(grant.id)!) };
+      const asked = appAsk(grant, input);
+      if (!asked.ok) throw new HttpError(asked.status, asked.why);
+      return { task: askedView(asked.task), leftUsd: authServer!.left(authServer!.grant(grant.id)!) };
     },
     teamAsked: (input, p) => {
       const grant = appGrantOf(p);

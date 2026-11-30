@@ -20,6 +20,8 @@ const DECIDED: Record<string, string[]> = {
   // An outcome's step, planned by the primary.
   "packages/node/src/outcomes.ts": [`createTask ← { of: "primary", after: null }`],
   "packages/node/src/server.ts": [
+    // A connected app's ask, over MCP or A2A (appAsk).
+    `proposeTask ← { of: "app", app: { id: grant.id, name: grant.client.name } }`,
     // giveTask, whose own callers say (below): as a proposal, on the primary's own word, or given.
     `proposeTask ← words`,
     `giveOwn ← words`,
@@ -28,8 +30,6 @@ const DECIDED: Record<string, string[]> = {
     `proposeTask ← words`,
     `createTask ← words`,
     `giveTask ← { of: "node", node: how.by, after: null }`,
-    // A connected app's ask.
-    `proposeTask ← { of: "app", app: { id: grant.id, name: grant.client.name } }`,
     // Yours: anew, or what you give again, which is what it was (N1).
     `createTask ← { of: "you", after: null }`,
     `giveTask ← { of: "you", after: null }`,
