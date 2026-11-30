@@ -29,12 +29,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import sh.invincible.bot.app.AppModel
-import sh.invincible.bot.core.Primary
 
 /**
  * The banner over the page while the node can't be reached (its live stream down: a dead link is told within seconds),
- * with Retry, and "Reconnected" for a moment once it is again. The web's words (lib/alerts.ts CONNECTION), with the
- * primary's name.
+ * with Retry, and "Reconnected" for a moment once it is again. The web's words (lib/alerts.ts CONNECTION).
  */
 @Composable
 fun ReachBanner(app: AppModel, modifier: Modifier = Modifier) {
@@ -73,7 +71,7 @@ fun ReachBanner(app: AppModel, modifier: Modifier = Modifier) {
         ) {
             Icon(if (said == RECONNECTED) CheckIcon else AlertIcon, null, Modifier.size(16.dp), tint = brand.ink)
             Text(
-                if (said == RECONNECTED) "Reconnected" else "Can't reach ${Primary.name} right now. What you see may be out of date.",
+                if (said == RECONNECTED) "Reconnected" else "Can't reach your agent right now. What you see may be out of date.",
                 Modifier.weight(1f, fill = false).padding(vertical = 10.dp),
                 color = brand.ink,
                 style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,

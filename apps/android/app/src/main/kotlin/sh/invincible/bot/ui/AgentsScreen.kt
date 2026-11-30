@@ -310,7 +310,7 @@ internal fun ForgetThisDevice(app: AppModel, modifier: Modifier = Modifier, outl
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { asking = false },
             title = { Text("Forget this device?") },
-            text = { Text("This phone's key goes too. To use ${Primary.name} here again, join with a fresh invite. Your node keeps everything; remove this phone from its devices there.") },
+            text = { Text("This phone's key goes too. To use Invincible here again, join with a fresh invite. Your node keeps everything; remove this phone from its devices there.") },
             confirmButton = { TextButton(onClick = { asking = false; app.forget() }) { Text("Forget it", color = LocalBrand.current.failed) } },
             dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
         )

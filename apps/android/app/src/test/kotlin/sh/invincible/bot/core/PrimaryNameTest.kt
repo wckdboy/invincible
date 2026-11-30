@@ -98,5 +98,11 @@ class PrimaryNameTest {
         assertTrue(sources.getValue("Settings.kt").contains("\"A newer Invincible is out\""))
         // (The web's reachCard, of a phone.)
         assertTrue(sources.getValue("ReachCard.kt").contains("\"It can't reach this phone when Invincible is closed.\""))
+        assertTrue(sources.getValue("AgentsScreen.kt").contains("To use Invincible here again, join with a fresh invite."))
+    }
+
+    @Test fun whileItsNodeCantBeReachedTheBannerSaysTheWebsWords() {
+        // (lib/alerts.ts CONNECTION's: a running sentence, whatever its name.)
+        assertTrue(sources.getValue("Banner.kt").contains("\"Can't reach your agent right now. What you see may be out of date.\""))
     }
 }
