@@ -114,12 +114,12 @@ describe("a link that answers nothing", () => {
     setUnknownHandler(async () => false);
   });
   /** The limits in a moment (long enough that a loaded machine's own pauses aren't taken for the node's). */
-  const short = { begin: 700, still: 1_400, uplink: LIMITS.uplink };
+  const short = { leave: 5_000, begin: 700, still: 1_400, uplink: LIMITS.uplink, abandon: 1_500 };
   const within = <T,>(promise: Promise<T>, ms = 8_000): Promise<unknown> => Promise.race([promise.catch((e: unknown) => e), Bun.sleep(ms).then(() => "still waiting")]);
   const host = () => `127.0.0.1:${node.port}`;
 
   test("the limits: twenty seconds to begin, thirty for what has begun to stand still, three of the node's spaces", () => {
-    expect(LIMITS).toEqual({ begin: 20_000, still: 30_000, uplink: 32 });
+    expect(LIMITS).toEqual({ leave: 20_000, begin: 20_000, still: 30_000, uplink: 32, abandon: 120_000 });
   });
 
   test("a read it never answers fails as the node being away, so the app asks again and says it can't reach it", async () => {
@@ -185,7 +185,7 @@ describe("a link that answers nothing", () => {
       const error = (await within(ask)) as ApiError;
       expect([error.status, error.message, mayHaveDone(error)]).toEqual([409, "the room is closed", false]);
     }
-    expect(asked.sort()).toEqual(["/api/fails/fleet?late=1", "/api/fails/place?for=x&late=1", "/api/fails/team/messages"]);
+    expect(asked.sort()).toEqual(["/api/fails/fleet?late=1", "/api/fails/place?for=x&late=1", "/api/fails/team/messages?late=1"]);
   });
 
   test("an answer that stands still once it has begun has gone: a read says so, and a change that it may have gone through", async () => {
@@ -211,7 +211,9 @@ describe("a link that answers nothing", () => {
   test("what answers as it answers (events, bytes) waits as long as it takes to begin", async () => {
     at(node.port!);
     const api = apiFor(identity, short);
-    const first = async <T,>(stream: AsyncGenerator<T>) => (await stream.next()).value;
+    const first = async (stream: AsyncGenerator<unknown>) => {
+      for await (const one of stream) return one;
+    };
     const signal = new AbortController().signal;
     expect(
       await Promise.all([api.bytes("/api/artifacts/file", { id: "a" }).then((answer) => [...answer.data]), first(api.chat({ messages: [] }, signal)), first(api.stream("/api/terminals/attach", {}, signal)), first(api.listen("/api/live", signal))]),
@@ -230,6 +232,144 @@ describe("a link that answers nothing", () => {
       expect([error instanceof DOMException, (error as DOMException).name, mayHaveDone(error)]).toEqual([true, "AbortError", false]);
     }
     expect(seen).toEqual([]);
+  });
+
+  test("a change a deadline tripped on goes on at the node, if it began there; a read stops", async () => {
+    const stopped: string[] = [];
+    const slow = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      idleTimeout: 30,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname;
+        request.signal.addEventListener("abort", () => stopped.push(path));
+        // (Begun, and then nothing for longer than an answer may stand still: a link that stalled, and heals.)
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            async start(controller) {
+              controller.enqueue(encode(" "));
+              await Bun.sleep(2_200);
+              try {
+                controller.enqueue(encode('{"done":true}'));
+                controller.close();
+              } catch {
+                /* (its reader went away) */
+              }
+            },
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    try {
+      at(slow.port!);
+      const limits = { ...short, abandon: 60_000 };
+      const [read, change] = await Promise.all([within(apiFor(identity, limits).get("/api/read")), within(apiFor(identity, limits).post("/api/projects/commit", {}))]);
+      expect([(read as ApiError).status, mayHaveDone(read), (change as ApiError).status, mayHaveDone(change)]).toEqual([0, false, 0, true]);
+      await Bun.sleep(1_200);
+      expect(stopped).toEqual(["/api/read"]);
+    } finally {
+      slow.stop(true);
+    }
+  }, 15_000);
+
+  test("what never left hasn't gone through: the sixth of a browser's connections, waited for here, isn't counted against the node", async () => {
+    const got: string[] = [];
+    let free: () => void = () => {};
+    const holds = new Promise<void>((resolve) => (free = resolve));
+    const node1 = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      idleTimeout: 60,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname;
+        got.push(path);
+        if (path === "/api/live") return new Response(new ReadableStream({ start: (c) => void (c.enqueue(encode(": beat\n\n")), holds.then(() => c.close())) }), { headers: { "content-type": "text/event-stream" } });
+        return Response.json({ ok: true });
+      },
+    });
+    try {
+      at(node1.port!);
+      const api = apiFor(identity, { ...short, leave: 1_500 });
+      const stop = new AbortController();
+      const streams = Array.from({ length: 5 }, () => api.listen("/api/live", stop.signal));
+      const held = streams.map((stream) => stream.next().catch(() => null));
+      while (got.length < 5) await Bun.sleep(10);
+      const error = (await within(api.post("/api/team/give", { goal: "x" }))) as ApiError;
+      expect([error.status, mayHaveDone(error), error.message.includes("wasn't sent")]).toEqual([0, false, true]);
+      expect(got).not.toContain("/api/team/give");
+      // One that gets its turn in time is sent, and its own time counts from then.
+      const later = within(api.post("/api/team/give", { goal: "y" }));
+      await Bun.sleep(900);
+      free();
+      expect(await later).toEqual({ ok: true });
+      stop.abort();
+      await Promise.all(held);
+    } finally {
+      node1.stop(true);
+    }
+  }, 15_000);
+
+  test("a change another node lost may have gone through, on the node's own word: its key is done with, and no repeat is promised", async () => {
+    const keys: string[] = [];
+    let late = false;
+    const passes = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (request) => {
+        keys.push(((await request.json()) as { key: string }).key);
+        const body = { error: "rack stopped answering after it was asked", unknown: true };
+        return late ? Response.json({ ...body, status: 502 }) : Response.json(body, { status: 502 });
+      },
+    });
+    try {
+      at(passes.port!);
+      setUnknownHandler(async () => true);
+      const change = new Once();
+      for (late of [false, true]) {
+        const error = (await within(apiFor(identity, short).once(change, "/api/loops/run", { name: "away" }))) as ApiError;
+        expect([error.status, mayHaveDone(error)]).toEqual([502, true]);
+        expect(error.message).toStartWith("rack stopped answering after it was asked, so it may have gone through.");
+        expect(error.message).not.toContain("won't do it twice");
+      }
+      expect(new Set(keys).size).toBe(2);
+    } finally {
+      passes.stop(true);
+    }
+  });
+
+  test("a fault of the page's own is said as it is, never as a lost answer", async () => {
+    at(node.port!);
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const error = await within(apiFor(identity, short).post("/api/quick/team/give", circular));
+    expect([error instanceof TypeError, mayHaveDone(error)]).toEqual([true, false]);
+  });
+
+  test("what isn't JSON isn't the node's word, whatever its status: an edge's timeout or its own failure leaves a change unknown", async () => {
+    setUnknownHandler(async () => true);
+    let status = 520;
+    const edge = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1>edge</h1>", { status, headers: { "content-type": "text/html" } }) });
+    try {
+      at(edge.port!);
+      for (status of [401, 408, 429, 500, 502, 503, 504, 520, 522, 524, 530]) {
+        const seen: boolean[] = [];
+        setNetworkHandler((ok) => seen.push(ok));
+        let revoked = 0;
+        setUnauthorizedHandler(() => void (revoked += 1));
+        const change = new Once();
+        const error = (await within(apiFor(identity, short).once(change, "/api/team/messages", { room: "forge", text: "x" }))) as ApiError;
+        expect([status, error.status, mayHaveDone(error), seen.includes(true), revoked]).toEqual([status, status, true, false, 0]);
+        expect(change.lostWhere((body) => body.text === "x")).not.toBeNull();
+      }
+      // (Too large to be taken, refused before it was read: nothing was done, by whoever says it.)
+      status = 413;
+      const large = (await within(apiFor(identity, short).post("/api/uploads", {}))) as ApiError;
+      expect([large.status, mayHaveDone(large)]).toEqual([413, false]);
+    } finally {
+      edge.stop(true);
+      setUnauthorizedHandler(() => {});
+    }
   });
 
   test("a change nothing took, or that the proxy answered for a node that's away, may have gone through; one the node refused hasn't", async () => {
@@ -263,7 +403,7 @@ describe("a change that happens once", () => {
     node.stop(true);
     setUnknownHandler(async () => false);
   });
-  const short = { begin: 700, still: 1_400, uplink: LIMITS.uplink };
+  const short = { leave: 5_000, begin: 700, still: 1_400, uplink: LIMITS.uplink, abandon: 1_500 };
   const send = (change: Once, text: string) => apiFor(identity, short).once(change, "/api/team/messages", { room: "forge", text }).catch((e: unknown) => e);
   const keys = () => bodies.splice(0).map((body) => body.key);
 
@@ -274,7 +414,7 @@ describe("a change that happens once", () => {
     how = "hang";
     const lost = (await send(change, "hello")) as ApiError;
     expect(mayHaveDone(lost)).toBe(true);
-    expect(lost.message).toContain("so it may have gone through. Sending it again won't do it twice.");
+    expect(lost.message).toContain("so it may have gone through. Sending the same again in the next five minutes won't do it twice.");
     await send(change, "hello");
     how = "answer";
     expect(await send(change, "hello")).toEqual({ ok: true });

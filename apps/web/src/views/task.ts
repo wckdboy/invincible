@@ -46,6 +46,10 @@ import { askProjects, projectNames, projectTile, workNow } from "./work-rows.ts"
 import { diffParts, openWorkspace } from "./workspace.ts";
 import { rosterBack } from "./sidebar.ts";
 
+const STEER = "/api/team/steer";
+/** What goes from a task's message box and may have to go again (lib/once.ts), a steer or a message: the task's. */
+const sentFrom = (task: string) => onceAt(`task ${task}`);
+
 /*
  * A task as a thread of its own (#/task/<id>; your words, 26 November 2026: "project/tasks/coding t3code style for the
  * [agents]"), as T3 Code has a thread: what it is in a crumb (its project, its title), the brief and who gave it, its
@@ -1080,19 +1084,22 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     const n = now();
     syncComposer();
     if (!n) return;
-    const action = how ?? steerAction({ running: n.task.status === "running", enter: chatEnter(), modifier: false });
     const text = input.value.trim();
+    // (One whose answer was lost, with these very words, goes where it went first: a steer that landed, sent as a message
+    // once its task had ended, was said twice.)
+    const again = sentFrom(n.task.id).lostWhere((body) => body.text === text);
+    const action = again ? (again.path === STEER ? "steer" : "send") : (how ?? steerAction({ running: n.task.status === "running", enter: chatEnter(), modifier: false }));
     if ((action === "steer" ? steerButton : action === "queue" ? queueButton : send).disabled) return;
     sending = true;
     syncComposer();
     try {
       if (action === "steer") {
-        await ctx.api.once(onceAt(`steer ${n.task.id}`), "/api/team/steer", { task: n.task.id, text });
+        await ctx.api.once(sentFrom(n.task.id), STEER, again?.body ?? { task: n.task.id, text });
         if (input.value.trim() === text) input.value = "";
         // (The task now holds it, on its way: the team says so.)
         await ctx.live.refreshTeam();
       } else {
-        await ctx.api.once(onceAt(`message ${n.task.room} from ${n.task.id}`), "/api/team/messages", { room: n.task.room, text });
+        await ctx.api.once(sentFrom(n.task.id), "/api/team/messages", again?.body ?? { room: n.task.room, text });
         if (input.value.trim() === text) input.value = "";
         await readRoom(n.task);
         scroller.scrollTop = scroller.scrollHeight;
@@ -1104,7 +1111,11 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
       if (!scope.disposed) syncComposer();
     }
   }
-  input.addEventListener("input", syncComposer);
+  input.addEventListener("input", () => {
+    const n = now();
+    if (n) sentFrom(n.task.id).edited();
+    syncComposer();
+  });
   input.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();

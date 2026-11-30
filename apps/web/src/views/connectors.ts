@@ -4,7 +4,8 @@ import { chatAppsSection } from "./chat-apps.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { connectorStateOf, KEY_STATE } from "../lib/connector-state.ts";
 import { argKind, claimSentence, type ToolClass } from "../lib/connectors.ts";
-import { Once } from "../lib/once.ts";
+import { bytesLabel } from "../lib/artifacts.ts";
+import { alreadyDone, Once } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
 import { plural } from "../lib/text.ts";
 import { duration, relativeTime } from "../lib/time.ts";
@@ -219,7 +220,7 @@ function deleteName(tool: ConnectorToolView, args: Record<string, ArgValue>): st
 }
 
 type CallOutcome =
-  | { status: "done"; class: string; target: string; result: { ok: boolean; status: number; body: string; truncated: boolean; durationMs: number; mcp?: boolean } }
+  | { status: "done"; class: string; target: string; result: { ok: boolean; status: number; body: string; truncated: boolean; durationMs: number; mcp?: boolean }; withheld?: number }
   | { status: "asked"; action: string; class: string; target: string; expires: number };
 
 function outcomeView(outcome: CallOutcome): HTMLElement {
@@ -242,7 +243,7 @@ function outcomeView(outcome: CallOutcome): HTMLElement {
       h("span", { class: "tnum" }, duration(r.durationMs)),
       r.truncated ? h("span", {}, "clipped") : null,
     ),
-    body ? h("pre", { class: "result" }, body) : h("p", { class: "small subtle" }, "No body."),
+    body ? h("pre", { class: "result" }, body) : h("p", { class: "small subtle" }, outcome.withheld !== undefined ? `Its answer (${bytesLabel(outcome.withheld)}) was private, so it wasn't kept to be shown again.` : "No body."),
   );
 }
 
@@ -259,6 +260,7 @@ export function openRunTool(ctx: Ctx, c: ConnectorView, tool: ConnectorToolView)
     {
       class: "stack loose",
       autocomplete: "off",
+      oninput: () => running.edited(),
       onsubmit: async (event: Event) => {
         event.preventDefault();
         replace(status);
@@ -284,7 +286,10 @@ export function openRunTool(ctx: Ctx, c: ConnectorView, tool: ConnectorToolView)
         await busy(run, async () => {
           try {
             const outcome = await ctx.api.once<CallOutcome>(running, "/api/connectors/call", { connector: c.id, tool: tool.name, args: read.args });
-            if (!sheet.scope.disposed) replace(out, outcomeView(outcome));
+            if (sheet.scope.disposed) return;
+            const before = alreadyDone(outcome);
+            if (before) replace(status, callout("info", "Its answer was lost on the way, and nothing was done again.", { title: before }));
+            replace(out, outcomeView(outcome));
           } catch (error) {
             replace(status, callout("danger", errorMessage(error), { title: "It didn't run" }));
           }

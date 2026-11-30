@@ -778,7 +778,10 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
     }
   }
 
-  input.addEventListener("input", syncComposer);
+  input.addEventListener("input", () => {
+    if (room) onceAt(`message ${room.id}`).edited();
+    syncComposer();
+  });
   input.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();

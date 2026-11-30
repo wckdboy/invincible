@@ -3,6 +3,7 @@ import { agentFromFile, type AgentFile, agentToFile } from "@invincible/core/age
 import { findSecrets } from "@invincible/core/secret-scan";
 import type { TeamControlInput, TeamKeyGrant, TeamRoom, TeamSnapshot, TeamTask, TeamTaskInput, Agent } from "@invincible/core/team";
 import { TEAM_LIMITS } from "@invincible/core/team-limits";
+import type { Repeated } from "@invincible/core/change-key";
 import { isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import { hasDesktop, hasHardware } from "../lib/desktop.ts";
@@ -305,11 +306,12 @@ export function shipTask(ctx: Ctx, task: TeamTask): void {
 export function steerTask(ctx: Ctx, task: TeamTask, name: string): void {
   const words = h("textarea", { class: "input", required: true, rows: 4, maxlength: TEAM_LIMITS.steer, placeholder: "Use the new schema." });
   const steering = new Once();
+  words.addEventListener("input", () => steering.edited());
   editor(ctx, `Steer “${task.title}”`, `${name} takes your words at the task's next safe point: a command it's running finishes first. The task's reviewer judges the work against them.`, [field("What it should take up", words)], STEER_WORDS.steer, async () => {
     const text = words.value.trim();
     if (findSecrets(text).length) throw new Error("That looks like a secret. Remove it before sending; keys belong in the vault.");
-    await ctx.api.once(steering, "/api/team/steer", { task: task.id, text });
-    toast(`Steered: ${name} takes it at its next safe point`, { tone: "info" });
+    const said = await ctx.api.once<Repeated>(steering, "/api/team/steer", { task: task.id, text });
+    if (!said.repeated) toast(`Steered: ${name} takes it at its next safe point`, { tone: "info" });
   });
 }
 
@@ -340,6 +342,7 @@ export function giveTask(ctx: Ctx, room: TeamRoom, copy?: TeamTaskInput): void {
   const goal = h("textarea", { class: "input", required: true, rows: 6, maxlength: 8000, placeholder: "What should be built or investigated, and what proves it is complete?" }, copy?.goal ?? "");
   const assignee = h("select", { class: "select", required: true }, ...members.map((person) => h("option", { value: person.id, selected: person.id === copy?.assignee }, `${person.name} · ${HARNESS[person.harness]}`)));
   const gates = h("textarea", { class: "input mono", rows: 3, placeholder: "bun run check\nbun test path/to/test.ts" }, copy?.gates?.join("\n") ?? "");
+  for (const words of [title, goal, gates]) words.addEventListener("input", () => giving.edited());
   const budget = h("input", { class: "input tnum", inputmode: "decimal", maxlength: 10, placeholder: "0.50", autocomplete: "off" });
   if (copy?.budgetUsd) budget.value = String(copy.budgetUsd);
   const dependencies = new Set(copy?.dependsOn ?? []);
@@ -465,6 +468,7 @@ export function giveToAgents(ctx: Ctx): void {
       }
     });
   }
+  form.addEventListener("input", () => giving.edited());
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     void give();

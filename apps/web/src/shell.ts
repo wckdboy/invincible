@@ -1,5 +1,5 @@
 import type { ActionView, PairingView } from "@invincible/core";
-import { type Api, nodeReachable, setAccessExpiredHandler, setNetworkHandler, setUnknownHandler } from "./api.ts";
+import { type Api, nodeReachable, setAccessExpiredHandler, setNetworkHandler, setRepeatedHandler, setUnknownHandler } from "./api.ts";
 import type { Ctx, NavigateOptions, Route, View } from "./context.ts";
 import type { BrowserIdentity } from "./identity.ts";
 import { startLive } from "./live.ts";
@@ -149,6 +149,8 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   }, { link: base.link });
   // A change whose answer was lost: everything shown is read again before that is said, and its button let go only then.
   setUnknownHandler(() => Promise.race([live.again(), new Promise<boolean>((done) => setTimeout(() => done(false), REREAD_MS))]));
+  // A change sent again that had gone through already says when, and that nothing was done for it.
+  setRepeatedHandler((words) => toast(words, { tone: "info", description: "Its answer was lost on the way, and nothing was done again." }));
   // One failed request is doubted, and the node asked once more, before the banner says it can't be reached (lib/reach.ts).
   setNetworkHandler(
     reachability({
@@ -385,6 +387,7 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   lifetime.signal.addEventListener("abort", () => {
     setAccessExpiredHandler(() => {});
     setUnknownHandler(async () => false);
+    setRepeatedHandler(() => {});
   });
   live.online.subscribe((ok) => {
     reach(ok);

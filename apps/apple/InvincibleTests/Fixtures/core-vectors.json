@@ -47943,6 +47943,7 @@
       }
     ],
     "keptMs": 86400000,
+    "heldMs": 300000,
     "routes": [
       {
         "path": "/api/team/messages",
@@ -48084,24 +48085,32 @@
             "send": "hello",
             "status": 0,
             "byNode": false,
+            "waitMs": 0,
+            "edited": false,
             "key": 0
           },
           {
             "send": "hello",
             "status": 0,
             "byNode": false,
+            "waitMs": 0,
+            "edited": false,
             "key": 0
           },
           {
             "send": "hello",
             "status": 200,
             "byNode": true,
+            "waitMs": 0,
+            "edited": false,
             "key": 0
           },
           {
             "send": "hello",
             "status": 200,
             "byNode": true,
+            "waitMs": 0,
+            "edited": false,
             "key": 1
           }
         ]
@@ -48113,12 +48122,16 @@
             "send": "hello",
             "status": 409,
             "byNode": true,
+            "waitMs": 0,
+            "edited": false,
             "key": 0
           },
           {
             "send": "hello",
             "status": 200,
             "byNode": true,
+            "waitMs": 0,
+            "edited": false,
             "key": 1
           }
         ]
@@ -48130,36 +48143,96 @@
             "send": "hello",
             "status": 502,
             "byNode": false,
+            "waitMs": 0,
+            "edited": false,
             "key": 0
           },
           {
             "send": "hello",
             "status": 200,
             "byNode": true,
+            "waitMs": 0,
+            "edited": false,
             "key": 0
           }
         ]
       },
       {
-        "name": "other words are another change, and the first ones again too",
+        "name": "other words are another change; the first ones, lost and not edited since, are the first again",
         "steps": [
           {
             "send": "hello",
             "status": 0,
             "byNode": false,
+            "waitMs": 0,
+            "edited": false,
             "key": 0
           },
           {
             "send": "hello, all",
             "status": 0,
             "byNode": false,
+            "waitMs": 0,
+            "edited": false,
             "key": 1
           },
           {
             "send": "hello",
             "status": 200,
             "byNode": true,
-            "key": 2
+            "waitMs": 0,
+            "edited": false,
+            "key": 0
+          }
+        ]
+      },
+      {
+        "name": "five minutes after its answer was lost, the same words are another change",
+        "steps": [
+          {
+            "send": "continue",
+            "status": 0,
+            "byNode": false,
+            "waitMs": 0,
+            "edited": false,
+            "key": 0
+          },
+          {
+            "send": "continue",
+            "status": 0,
+            "byNode": false,
+            "waitMs": 299999,
+            "edited": false,
+            "key": 0
+          },
+          {
+            "send": "continue",
+            "status": 200,
+            "byNode": true,
+            "waitMs": 300000,
+            "edited": false,
+            "key": 1
+          }
+        ]
+      },
+      {
+        "name": "edited or cleared since, the same words are another change",
+        "steps": [
+          {
+            "send": "continue",
+            "status": 0,
+            "byNode": false,
+            "waitMs": 0,
+            "edited": false,
+            "key": 0
+          },
+          {
+            "send": "continue",
+            "status": 200,
+            "byNode": true,
+            "waitMs": 0,
+            "edited": true,
+            "key": 1
           }
         ]
       }

@@ -1,5 +1,6 @@
 import type { ConnectorView, FindingView, LoopRunView, LoopTask, LoopView, LoopWake, SelfActionView } from "@invincible/core";
 import { findSecrets } from "@invincible/core/secret-scan";
+import type { Repeated } from "@invincible/core/change-key";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { gatesFromText } from "../lib/runs.ts";
 import { describeSchedule, onceSoon, scheduleProblem } from "../lib/schedule.ts";
@@ -564,9 +565,12 @@ export const loopsView: View = (root, ctx, { scope, opts }) => {
   async function runNow(loop: LoopView, trigger: HTMLButtonElement): Promise<void> {
     await busy(trigger, async () => {
       try {
-        const { run, node } = await ctx.api.once<{ run: string; node: string }>(onceAt(`run ${loop.name}`), "/api/loops/run", { name: loop.name });
-        pending.set(loop.name, { run, since: Date.now() });
-        toast(`${loop.name} started on ${node}`, { description: "Its result shows here when it's done." });
+        const said = await ctx.api.once<{ run: string; node: string } & Repeated>(onceAt(`run ${loop.name}`), "/api/loops/run", { name: loop.name });
+        // (One that had started already, its answer lost: it isn't started again, and isn't said to be.)
+        if (!said.repeated) {
+          pending.set(loop.name, { run: said.run, since: Date.now() });
+          toast(`${loop.name} started on ${said.node}`, { description: "Its result shows here when it's done." });
+        }
         void refresh();
       } catch (error) {
         toast(`Couldn't start ${loop.name}`, { tone: "error", description: errorMessage(error) });

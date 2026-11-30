@@ -1,4 +1,5 @@
 import type { ArtifactView, SandboxView } from "@invincible/core";
+import type { Repeated } from "@invincible/core/change-key";
 import { ApiError, isUnavailable } from "../api.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import {
@@ -296,6 +297,7 @@ export function openKeepWork(ctx: Ctx, sandbox: SandboxView, on: string | null):
     {
       class: "stack loose",
       autocomplete: "off",
+      oninput: () => keeping.edited(),
       onsubmit: (event: Event) => {
         event.preventDefault();
         replace(status);
@@ -308,7 +310,7 @@ export function openKeepWork(ctx: Ctx, sandbox: SandboxView, on: string | null):
         void busy(keep, async () => {
           replace(status, h("p", { class: "small muted row" }, spinner("sm"), "Copying its files out… a large folder takes a while."));
           try {
-            const { artifact } = await ctx.api.once<{ artifact: ArtifactView | null }>(keeping, "/api/artifacts/save", {
+            const { artifact, repeated } = await ctx.api.once<{ artifact: ArtifactView | null } & Repeated>(keeping, "/api/artifacts/save", {
               sandbox: sandbox.id,
               ...(path !== "/work/out" ? { path } : {}),
               ...(label.value.trim() ? { label: label.value.trim() } : {}),
@@ -321,6 +323,7 @@ export function openKeepWork(ctx: Ctx, sandbox: SandboxView, on: string | null):
             }
             sheet.close();
             artifactsChanged.update((n) => n + 1);
+            if (repeated) return;
             toast(`Kept: ${artifact.label}`, {
               tone: "ok",
               description: `${plural(artifact.count, "file")}, ${bytesLabel(artifact.bytes)}, on ${artifact.nodeName}. It stays after the sandbox is gone.`,

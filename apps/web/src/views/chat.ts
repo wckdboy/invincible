@@ -1,7 +1,8 @@
 import type { AttachmentRef, AwayView, ChatMessage, ChatStreamEvent, ConversationSummary, ConversationView, GivenTask, ProjectView, RunView, UnreadChat } from "@invincible/core";
+import type { Repeated } from "@invincible/core/change-key";
 import { findSecrets } from "@invincible/core/secret-scan";
 import type { QueuedMessage, QueueHold, TurnView } from "@invincible/core/turns";
-import { type Api, ApiError, isAbort } from "../api.ts";
+import { type Api, ApiError, isAbort, mayHaveDone } from "../api.ts";
 import { errorMessage, type Live, type View } from "../context.ts";
 import { isWaiting } from "../live.ts";
 import { type ChatAction, chatActions, CHATS_MENU, filterConversations, groupConversations, mainPull, mostRecent, titleRepeats, worktreeDetails } from "../lib/chats.ts";
@@ -47,7 +48,7 @@ import { primaryAsks } from "./primary-asks.ts";
 import { rosterBack } from "./sidebar.ts";
 import { awayShown } from "../lib/away.ts";
 import { macApp, macVoiceOver, nodeHost } from "../lib/mac-app.ts";
-import { onceAt } from "../lib/once.ts";
+import { type Once, onceAt } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
 import { restWhenIdle } from "../ui/rest.ts";
 
@@ -586,16 +587,27 @@ function retry(api: Api, turn: Turn): void {
   send(api, text, true, attachments);
 }
 
+/** What goes from the composer and may have to go again (lib/once.ts): this chat's, or the one on screen that isn't kept. */
+const composer = (): Once => onceAt(`chat ${current?.id ?? "unkept"}`);
+/** The composer's words were edited, or cleared: what is sent next is another message. */
+export const composerEdited = (): void => composer().edited();
+const QUEUE = "/api/conversations/queue";
+const STEER = "/api/turns/steer";
+
 /**
  * Your message, from the composer. With nothing running it's sent. While it works, `modifier` says
- * whether the other of steer and queue was asked for (this device's Enter does one, the modifier the other).
+ * whether the other of steer and queue was asked for (this device's Enter does one, the modifier the other). One whose
+ * answer was lost, with these very words, goes where it went first, as the same change, whatever it would be now: a steer
+ * that landed, sent as a message once its turn had ended, was a second turn.
  * Resolves to what became of it, or why it wasn't taken.
  */
 export async function sendMessage(api: Api, raw: string, opts: { modifier?: boolean; how?: "steer" | "queue"; attachments?: AttachmentRef[] } = {}): Promise<"sent" | "steered" | "queued" | { problem: string }> {
   const text = raw.trim();
   const files = opts.attachments ?? [];
   if (!text && !files.length) return { problem: "Nothing to send." };
-  const action = opts.how && live ? (opts.how === "queue" && !current ? "steer" : opts.how) : composerAction({ busy: live !== null, enter: chatEnter(), modifier: Boolean(opts.modifier), canQueue: current !== null });
+  const place = composer();
+  const again = files.length ? null : place.lostWhere((body) => body.text === text);
+  const action = again ? (again.path === QUEUE ? "queue" : "steer") : opts.how && live ? (opts.how === "queue" && !current ? "steer" : opts.how) : composerAction({ busy: live !== null, enter: chatEnter(), modifier: Boolean(opts.modifier), canQueue: current !== null });
   if (action === "send") {
     send(api, text, false, files);
     return "sent";
@@ -604,23 +616,26 @@ export async function sendMessage(api: Api, raw: string, opts: { modifier?: bool
   if (files.length) return { problem: FILES_WAIT };
   try {
     if (action === "queue") {
-      const view = await api.once<{ queue: QueuedMessage[]; held: QueueHold | null; started: TurnView | null }>(onceAt(`queue ${current!.id}`), "/api/conversations/queue", { conversation: current!.id, text, role });
+      const view = await api.once<{ queue: QueuedMessage[]; held: QueueHold | null; started: TurnView | null } & Repeated>(place, QUEUE, again?.body ?? { conversation: current!.id, text, role });
       queue = view.queue;
       held = view.held;
       emit(null);
-      // It'd finished in the meantime, so its turn came at once.
-      if (view.started && !live) void sync(api);
+      // It'd finished in the meantime, so its turn came at once (or it has had its turn since it was first sent).
+      if ((view.started || view.repeated) && !live) void sync(api);
       return "queued";
     }
     const w = live;
-    if (!w?.id) return { problem: JUST_STARTING };
-    await api.once(onceAt(`steer ${w.id}`), "/api/turns/steer", { turn: w.id, text });
-    steering.push(text);
+    if (!again && !w?.id) return { problem: JUST_STARTING };
+    const body = again?.body ?? { turn: w!.id, text };
+    const said = await api.once<Repeated>(place, STEER, body);
+    if (w?.id === body.turn && !said.repeated) steering.push(text);
     emit(null);
+    // (It had been taken already, by a turn that may have ended since: the chat says how.)
+    if (said.repeated) void sync(api);
     return "steered";
   } catch (error) {
     // It finished while you typed: it's simply your next message.
-    if (error instanceof ApiError && error.status === 409 && action === "steer") {
+    if (error instanceof ApiError && error.status === 409 && action === "steer" && !mayHaveDone(error)) {
       await sync(api);
       if (!live) {
         send(api, text);
@@ -1425,6 +1440,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   }
 
   input.addEventListener("input", () => {
+    composerEdited();
     grow();
     syncComposer();
     checkSoon();
