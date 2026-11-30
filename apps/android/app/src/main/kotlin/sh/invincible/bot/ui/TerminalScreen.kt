@@ -99,8 +99,7 @@ fun TerminalScreen(app: AppModel, sandbox: String, name: String, back: () -> Uni
         repeat(50) { if (bridge.size == null) delay(100) }
         val size = bridge.size ?: (80 to 24)
         val opened = id ?: try {
-            val open = client.get("/api/terminals")["terminals"].list.firstOrNull { it["sandbox"].string == sandbox && it["exitCode"].int == null }
-            (open ?: client.post("/api/terminals", Json.obj("sandbox" to sandbox, "size" to Json.obj("cols" to size.first, "rows" to size.second)))["terminal"])?.get("id").string
+            Terminals.open(client, sandbox, size)
         } catch (e: NodeError) {
             status = e.message ?: "The terminal couldn't be opened."
             return@LaunchedEffect

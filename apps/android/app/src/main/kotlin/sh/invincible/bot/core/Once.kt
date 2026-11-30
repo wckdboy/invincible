@@ -12,8 +12,16 @@ import java.time.format.FormatStyle
  * sends the same key, which the node answers with what came of the first.
  */
 object ChangeKey {
-    /** A node that says this much of `changeKeys` in whoami takes keys; one from before refuses an input that has one. */
-    const val READ = 1
+    /** What this app sends keys by, of what a node says it takes in whoami (`changeKeys`): 1, with a message, a task, a steer,
+     * a loop's run, a connector's call and a kept artifact; 2, also with a memory, an idea, an outcome, and with what is asked
+     * of a sandbox. A node refuses an input with a key it doesn't know of. */
+    const val READ = 2
+
+    /** The routes a node takes a key with from 2 on; any other that takes one, from 1. */
+    private val SINCE_2 = setOf("/api/team/outcomes", "/api/memories", "/api/archive/ideas", "/api/sandboxes", "/api/sandboxes/exec", "/api/terminals")
+
+    /** How much a node must say it takes for what goes to [path] to have a key. */
+    fun from(path: String): Int = if (path in SINCE_2) 2 else 1
 
     private val SHAPE = Regex("^[A-Za-z0-9_-]{22}$")
     private val random = SecureRandom()
@@ -23,8 +31,8 @@ object ChangeKey {
 
     fun takes(key: String): Boolean = SHAPE.matches(key)
 
-    /** Whether the node whose whoami this is takes keys. */
-    fun readBy(who: Json?): Boolean = (who["changeKeys"].int ?: 0) >= READ
+    /** How much of it the node whose whoami this is takes: 0, one from before, which takes no key. */
+    fun levelOf(who: Json?): Int = who["changeKeys"].int ?: 0
 
     /** Whether an answer says what came of a change: the node's own does, whatever it is; no answer, or what something on
      * the way says for a node that isn't answering, doesn't. */

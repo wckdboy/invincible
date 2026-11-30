@@ -108,8 +108,11 @@ class NodePin(node: String? = null, proofFirst: Boolean = false) {
     fun pin(node: String) = pinned.set(node)
     fun refuse(why: NodeError) = refusal.set(why)
 
-    /** Whether it takes a change's key, as its whoami said when its proof held (ChangeKey): one from before refuses it. */
-    @Volatile var takesKeys = false
+    /** How much of changes' keys it takes, as its whoami said when its proof held (ChangeKey): 0, none. */
+    @Volatile var changeKeys = 0
+
+    /** Whether what goes to [path] may have a key: a node that doesn't know of one there refuses it. */
+    fun takesKey(path: String): Boolean = changeKeys >= ChangeKey.from(path)
     /** Its refusal lifted: only by a proof that holds (NodeSession's Try again), never before whoami has answered. */
     fun clear() = refusal.set(null)
 }
@@ -238,7 +241,7 @@ class NodeClient(
      */
     suspend fun once(one: Once, path: String, body: Json.Obj): Json {
         val sent = one.begin(path, body)
-        val keyed = pin.takesKeys
+        val keyed = pin.takesKey(path)
         // (Called off on its way, it may have gone through too.)
         var lost = true
         try {
@@ -281,7 +284,7 @@ class NodeClient(
      */
     fun chat(one: Once, body: Json.Obj, alive: () -> Unit = {}): Flow<Json> = flow {
         val sent = one.begin(CHAT, body)
-        val keyed = pin.takesKeys
+        val keyed = pin.takesKey(CHAT)
         var told = false
         fun tell(lost: Boolean) {
             if (!told) one.end(sent, lost)
@@ -395,7 +398,7 @@ class NodeClient(
     }.flowOn(Dispatchers.IO)
 }
 
-private const val CHAT = "/api/chat"
+internal const val CHAT = "/api/chat"
 
 /**
  * Calls `close` as soon as the coroutine it is called in is cancelled, or at once if it already is. A read blocked on a

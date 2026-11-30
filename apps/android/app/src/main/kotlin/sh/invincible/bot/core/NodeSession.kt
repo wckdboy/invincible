@@ -182,7 +182,7 @@ class NodeSession(
         said = null
         lastHeld = true
         // (What it takes is known before anything is sent to it.)
-        pin.takesKeys = ChangeKey.readBy(who)
+        pin.changeKeys = ChangeKey.levelOf(who)
         pin.open()
         named(who["primaryName"].string)
         // (Only where whoami says them: a node that says none leaves what this device may do unknown, never nothing.)

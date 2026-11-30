@@ -305,7 +305,7 @@ class ChatModel(private val app: AppModel) {
 
     private fun ask(c: sh.invincible.bot.core.NodeClient, message: Asked) {
         asked = message
-        stream(message, keyed = c.pin.takesKeys) { alive -> c.chat(message.one, message.body, alive) }
+        stream(message, keyed = c.pin.takesKey(sh.invincible.bot.core.CHAT)) { alive -> c.chat(message.one, message.body, alive) }
     }
 
     /**

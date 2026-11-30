@@ -15,6 +15,24 @@ object Terminals {
     private val ESCAPES = Regex("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)|\u001b\\[[0-9;?]*[ -/]*[@-~]|\u001b[()][0-9A-Za-z]|\u001b[=>78]")
     private val LINK = Regex("https?://[^\\s\"'<>`]+")
 
+    /**
+     * The terminal in [sandbox]: the one open there, else one opened at [size] (columns, rows), once however often it is asked
+     * for: one left as it opened, or whose answer was lost, is asked for again as it was. Null: the node said none.
+     */
+    suspend fun open(client: NodeClient, sandbox: String, size: Pair<Int, Int>): String? {
+        val one = Once.at("terminal $sandbox")
+        val open = client.get("/api/terminals")["terminals"].list.firstOrNull { it["sandbox"].string == sandbox && it["exitCode"].int == null }
+        if (open != null) {
+            one.edited()
+            return open["id"].string
+        }
+        // (Its size is told it once it is watched.)
+        suspend fun ask(): Json? = client.once(one, "/api/terminals", one.lostWhere { true }?.body ?: Json.obj("sandbox" to sandbox, "size" to Json.obj("cols" to size.first, "rows" to size.second)))["terminal"]
+        val opened = ask()
+        // (That one has ended since: this is another.)
+        return (if (opened["exitCode"].int != null) ask() else opened)["id"].string
+    }
+
     /** What a terminal shows, as text. */
     fun plain(text: String): String = text.replace(ESCAPES, "")
 

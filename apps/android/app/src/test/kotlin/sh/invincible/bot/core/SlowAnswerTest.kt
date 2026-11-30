@@ -37,7 +37,7 @@ class SlowAnswerTest {
         out.flush()
     }
 
-    private fun client(node: TestNode, waitMs: Int = 60_000) = NodeClient(node.origin, signer, NodePin().also { it.takesKeys = true }, waitMs = waitMs)
+    private fun client(node: TestNode, waitMs: Int = 60_000) = NodeClient(node.origin, signer, NodePin().also { it.changeKeys = ChangeKey.READ }, waitMs = waitMs)
 
     private fun failed(block: suspend () -> Unit): NodeError = runBlocking { runCatching { block() }.exceptionOrNull() as NodeError }
 
@@ -78,7 +78,7 @@ class SlowAnswerTest {
     @Test fun aChangeSentWithAKeyIsWaitedForHalfAsLong() {
         val still: (OutputStream) -> Unit = { Thread.sleep(20_000) }
         TestNode(still).use { node ->
-            val c = NodeClient(node.origin, signer, NodePin().also { it.takesKeys = true }, waitMs = 60_000, keyedWaitMs = 300)
+            val c = NodeClient(node.origin, signer, NodePin().also { it.changeKeys = ChangeKey.READ }, waitMs = 60_000, keyedWaitMs = 300)
             val began = System.nanoTime()
             assertTrue(failed { c.once(Once(), "/api/loops/run", Json.obj("name" to "nightly")) }.unknown)
             assertTrue("within its own wait, not any other's", System.nanoTime() - began < 15_000_000_000L)

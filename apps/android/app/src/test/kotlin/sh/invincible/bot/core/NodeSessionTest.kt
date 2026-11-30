@@ -84,23 +84,28 @@ class NodeSessionTest {
 
     // ---- a change's key (core's change-key.ts): sent only to a node whose whoami says it takes one ----
 
-    @Test fun whetherItTakesAChangesKeyIsKnownBeforeAnythingIsSentAndAgainWithEachProof() = runBlocking<Unit> {
+    @Test fun howMuchItTakesOfChangesKeysIsKnownBeforeAnythingIsSentAndAgainWithEachProof() = runBlocking<Unit> {
         val pin = NodePin(a, proofFirst = true)
         val seen = Seen()
         var says: Json? = Json.Num(1.0)
         val s = session(pin, seen) { challenge -> Json.Obj(answer(a, challenge).fields + (says?.let { mapOf("changeKeys" to it) } ?: emptyMap())) }
-        assertFalse(pin.takesKeys)
+        fun takes() = listOf(pin.takesKey("/api/team/messages"), pin.takesKey("/api/terminals"))
+        assertEquals(0 to listOf(false, false), pin.changeKeys to takes())
         assertTrue(s.prove())
-        assertTrue(pin.takesKeys)
+        assertEquals(1 to listOf(true, false), pin.changeKeys to takes())
+        // (The node updated: it takes more.)
+        says = Json.Num(2.0)
+        assertTrue(s.prove(fresh = true))
+        assertEquals(2 to listOf(true, true), pin.changeKeys to takes())
         // (The node put back to a build from before: it refuses an input with a key.)
         says = null
         assertTrue(s.prove(fresh = true))
-        assertFalse(pin.takesKeys)
+        assertEquals(0 to listOf(false, false), pin.changeKeys to takes())
         // Another node's word is nobody's.
         says = Json.Num(1.0)
         val other = NodePin(a, proofFirst = true)
         assertFalse(session(other, seen) { challenge -> Json.Obj(answer(b, challenge).fields + ("changeKeys" to Json.Num(1.0))) }.prove())
-        assertFalse(other.takesKeys)
+        assertEquals(0, other.changeKeys)
     }
 
     @Test fun aSessionProvesItselfAgainWhenItsStreamOpensAgain() = runBlocking {

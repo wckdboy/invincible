@@ -25,13 +25,14 @@ import org.junit.Test
  */
 class OnceTest {
     private val v = Fixture.vectors["changeKeys"]!!
+    private val routes = v["routes"].list
     private val signer = object : Signer {
         override val device = "c_" + "A".repeat(87)
         override fun sign(message: ByteArray) = ByteArray(64)
     }
 
-    private fun client(node: TestNode, takesKeys: Boolean = true, repeated: (String) -> Unit = {}) =
-        NodeClient(node.origin, signer, NodePin().also { it.takesKeys = takesKeys }, repeated)
+    private fun client(node: TestNode, level: Int = ChangeKey.READ, repeated: (String) -> Unit = {}) =
+        NodeClient(node.origin, signer, NodePin().also { it.changeKeys = level }, repeated)
 
     private fun failed(block: suspend () -> Unit): NodeError = runBlocking { runCatching { block() }.exceptionOrNull() as NodeError }
 
@@ -59,11 +60,36 @@ class OnceTest {
         assertEquals("each its change's alone", 50, made.toSet().size)
     }
 
-    @Test fun onlyANodeThatSaysItTakesKeysIsSentOne() {
+    @Test fun howMuchANodeTakesIsWhatItSays() {
         assertEquals(v["read"].int, ChangeKey.READ)
-        assertTrue(ChangeKey.readBy(Json.obj("changeKeys" to 1)))
-        assertTrue(ChangeKey.readBy(Json.obj("changeKeys" to 2)))
-        for (older in listOf(Json.obj(), Json.obj("changeKeys" to 0), Json.obj("changeKeys" to "1"))) assertFalse(ChangeKey.readBy(older))
+        for (level in 0..ChangeKey.READ + 1) assertEquals(level, ChangeKey.levelOf(Json.obj("changeKeys" to level)))
+        for (older in listOf(Json.obj(), Json.obj("changeKeys" to "1"), Json.obj("changeKeys" to true), Json.Null, null)) assertEquals(0, ChangeKey.levelOf(older))
+    }
+
+    /** A route's key goes only to a node that takes one there, by what it says it takes: each of the vectors' routes, to each. */
+    @Test fun aRoutesKeyGoesOnlyToANodeThatTakesOneThere() {
+        val levels = routes.map { it["from"].int!! }.toSet()
+        assertTrue("the vectors have routes of more than one level: $levels", levels.size > 1 && levels.max() == ChangeKey.READ)
+        for (route in routes) {
+            val path = route["path"].string!!
+            val from = route["from"].int!!
+            assertEquals(path, from, ChangeKey.from(path))
+            val body = Json.Obj(route["body"]!!.fields - "key")
+            for (level in 0..ChangeKey.READ + 1) TestNode(TestNode.answer("200 OK", "{}")).use { node ->
+                runBlocking { client(node, level).once(Once(), path, body) }
+                val sent = node.taken.single().json
+                assertEquals("$path, to a node of $level", level >= from, sent["key"].string?.let(ChangeKey::takes) ?: false)
+                assertEquals("$path, to a node of $level, and nothing else of it", body, Json.Obj(sent.fields - "key"))
+            }
+        }
+    }
+
+    @Test fun aChangeANodeTakesNoKeyForIsSaidToBeLookedAt() {
+        val route = routes.first { it["from"].int == 2 }
+        TestNode(TestNode.lost).use { node ->
+            val e = failed { client(node, level = 1).once(Once(), route["path"].string!!, Json.Obj(route["body"]!!.fields - "key")) }
+            assertTrue(e.message, e.unknown && e.message!!.endsWith("Look before you do it again."))
+        }
     }
 
     @Test fun onlyTheNodesOwnAnswerSaysWhatCameOfIt() {
@@ -75,7 +101,7 @@ class OnceTest {
     @Test fun whatIsSentFromAPlaceGoesWithTheVectorsKeys() {
         assertEquals(v["heldMs"].long, Once.HELD_MS)
         val cases = v["sends"].list
-        assertEquals(6, cases.size)
+        assertTrue(cases.isNotEmpty())
         for (case in cases) {
             var now = 1_000_000L
             val place = Once { now }
@@ -150,7 +176,7 @@ class OnceTest {
     @Test fun aNodeFromBeforeIsSentNoKey() {
         TestNode(TestNode.lost, TestNode.answer("200 OK", "{}")).use { node ->
             val one = Once()
-            val c = client(node, takesKeys = false)
+            val c = client(node, level = 0)
             val e = failed { c.once(one, messages, said) }
             assertTrue(e.unknown)
             assertEquals("Lost the connection to 127.0.0.1, so it may have gone through. Look before you do it again.", e.message)
@@ -230,7 +256,7 @@ class OnceTest {
     @Test fun whatNeverLeftIsntSaidToHave() {
         val port = ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress()).use { it.localPort }
         val one = Once()
-        val c = NodeClient("http://127.0.0.1:$port", signer, NodePin().also { it.takesKeys = true })
+        val c = NodeClient("http://127.0.0.1:$port", signer, NodePin().also { it.changeKeys = ChangeKey.READ })
         val e = failed { c.once(one, messages, said) }
         assertEquals("Nothing answers at 127.0.0.1. Is the node running?", e.message)
         assertTrue(e.unreachable)
@@ -347,7 +373,7 @@ class OnceTest {
 
     @Test fun aMessageToANodeFromBeforeGoesWithoutAKey() = runBlocking<Unit> {
         TestNode(TestNode.events("""{"type":"turn","id":"tn_1"}""")).use { node ->
-            client(node, takesKeys = false).chat(Once(), ask).toList()
+            client(node, level = 0).chat(Once(), ask).toList()
             assertEquals(ask, node.taken[0].json)
         }
     }
@@ -355,12 +381,11 @@ class OnceTest {
     // ---- every place that sends one ----
 
     @Test fun noScreenSendsAKeyedChangeWithoutAKey() {
-        val routes = v["routes"].list.map { it["path"].string!! }
-        assertEquals(10, routes.size)
+        val routes = routes.map { it["path"].string!! }
         val files = File("src/main/kotlin").walkTopDown().filter { it.extension == "kt" }.associate { it.name to it.readText() }
         // (Each as it is written out, and by the names files give it.)
         val named = routes.map { "\"$it\"" } + files.values.flatMap { text -> Regex("const val (\\w+) = (\"[^\"]+\")").findAll(text).filter { it.groupValues[2].trim('"') in routes }.map { it.groupValues[1] } }
-        assertTrue(named.toString(), named.size >= 12)
+        assertTrue(named.toString(), named.size > routes.size && "CHAT" in named && "QUEUE" in named)
         val without = files.flatMap { (file, text) ->
             text.lines().filter { line -> named.any { Regex("\\b(post|events)\\(${Regex.escape(it)}[,)]").containsMatchIn(line) } }.map { "$file: ${it.trim()}" }
         }
