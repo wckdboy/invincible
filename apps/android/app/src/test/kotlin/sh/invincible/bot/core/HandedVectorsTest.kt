@@ -15,7 +15,7 @@ class HandedVectorsTest {
 
     @Test fun aNodeThatHandedATaskOverIsToldFromWhoeverElseGaveOne() {
         val cases = v["from"].list
-        assertEquals(7, cases.size)
+        assertEquals(8, cases.size)
         for (c in cases) assertEquals(c["by"].string, c["from"].string, Handed.from(c["by"].string))
         assertEquals(null, Handed.from(null))
     }
