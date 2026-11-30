@@ -308,7 +308,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
             MessageDock(
                 placeholder = if (running) "Steer this task…" else "Tell $name…",
                 key = "task:${task.id}",
-                hint = when (task.status) { "running" -> "Steered, $name is told at its next safe point"; "queued" -> "$name answers before starting on it"; else -> null },
+                hint = when (task.status) { "running" -> "Steered, $name is told at its next safe point" + if (task.fromApp) ". Queued for after it, your task becomes the app's work: it gets none of your keys, and its goal is read as the app's words" else ""; "queued" -> "$name answers before starting on it"; else -> null },
                 also = if (running) "Queue for after it" to { words: String, done: (String?) -> Unit ->
                     deliver(words, "/api/team/tasks", Json.obj("room" to task.room, "assignee" to task.assignee, "title" to words.lineSequence().first().take(200), "goal" to words, "dependsOn" to listOf(task.id)), done)
                 } else null,

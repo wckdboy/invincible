@@ -49,6 +49,7 @@ describe("a redirect", () => {
       expect([no, redirectsKept([https, no])]).toEqual([no, credentials ? { kept: [], left: [], problem: redirectProblem(no) } : { kept: [https], left: [no], problem: null }]);
       expect([no, redirectsKept([no])]).toEqual([no, { kept: [], left: credentials ? [] : [no], problem: redirectProblem(no) }]);
     }
+    expect(redirectsKept([https, DISGUISED[2]!, "cursor://h/cb", "javascript:alert(1)"])).toEqual({ kept: [], left: [], problem: redirectProblem("javascript:alert(1)") });
     expect(redirectsKept([https, "https://*.example.test/cb"]).kept).toEqual([]);
     expect(redirectsKept([https, "https://APP.example.test/cb#f"]).kept).toEqual([]);
   });

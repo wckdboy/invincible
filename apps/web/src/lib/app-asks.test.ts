@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ActionView, TeamTask } from "@invincible/core";
-import { actionAppAsk, actionEcho, askedByApp, againWords, taskAppAsk, taskEcho, wholeFirst, yesLabel } from "./app-asks.ts";
+import { actionAppAsk, actionEcho, afterApps, askedByApp, againWords, taskAppAsk, taskEcho, wholeFirst, yesLabel } from "./app-asks.ts";
 import { proposedLine, givenLine } from "./task-card.ts";
 
 /* A connected app's asks, on every surface of the web's that lists them: the app first, never as your agent's or an agent's of yours. */
@@ -46,6 +46,12 @@ test("given again, it says whose work it is, and that giving it is your yes wher
   expect(againWords(its())).toBe("Connected app “Claude” asked for this, and you haven't approved it: giving it again approves it. It stays the app's work.");
   expect(againWords(its({ app: { ...APP, approved: 1 } }))).toBe("Connected app “Claude” asked for this. It stays the app's work.");
   expect(againWords({ app: undefined })).toBeNull();
+});
+
+test("a task of yours that would wait for an app's is said to become the app's, where one is among those it may wait for", () => {
+  const { app: _app, ...yours } = its({});
+  expect(afterApps([yours as TeamTask, its()])).toBe("One that waits for a connected app's task becomes the app's work: it gets none of your keys, and its goal is read as the app's words.");
+  expect(afterApps([yours as TeamTask])).toBeNull();
 });
 
 test("an approval an app asked for is said as the app's, and your yes says it back; another's isn't", () => {

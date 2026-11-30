@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  TEAM_PRIMARY, TEAM_LIMITS, capLabel, TeamControlInput, TeamRoomId, type TeamSayInput, AgentId, TeamSteerInput, type TeamSteer,
+  TEAM_OWNER, TEAM_PRIMARY, TEAM_LIMITS, capLabel, TeamControlInput, TeamRoomId, type TeamSayInput, AgentId, TeamSteerInput, type TeamSteer,
   type Agent, type AgentInput, type TeamRecruitInput, type TeamRoom, type TeamRoomInput, type TeamPostInput, type TeamWorkspace,
   type TeamMessage, type TeamTask, type TeamTaskChanges, type TeamTaskInput, type TeamTaskRecord, type TeamTrailEntry, type TeamSnapshot, type TeamRoomView, type TeamOverview, type TeamSeenInput,
   type InterventionKind, type TeamWorkStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamMergeInput,
@@ -263,17 +263,18 @@ export class TeamService {
   /**
    * Why work is yours to start because its words were asked for elsewhere, and you haven't said yes to them. A connected
    * app's that waits for you is found in work that holds it (inWords); one you declined, or that was withdrawn, in the last
-   * day, and another node's beyond your grant, by its whole goal alone. Words from before they were asked for aren't theirs:
-   * work made earlier, and what gives it again or fixes it (`after`) where that was in those words already. It is never
-   * asked of your own giving.
+   * day, and another node's beyond your grant, by its whole goal alone. Words from before they were asked for aren't theirs,
+   * nor are words you gave yourself: work made earlier or given by you, and what gives it again or fixes it (`after`) where
+   * that was in those words already. It is never asked of your own giving.
    */
-  whyTheirs(work: Words & { id?: string; createdAt?: number; since?: number; after?: string | null }, doing: keyof typeof YOURS_DOING): string | null {
+  whyTheirs(work: Words & Partial<Pick<TeamTask, "id" | "createdAt" | "since" | "givenBy" | "proposedBy">> & { after?: string | null }, doing: keyof typeof YOURS_DOING): string | null {
     const day = this.store.now() - 86_400_000;
     const before = work.after ? this.store.task(work.after) : null;
-    /** Whether work was made before these words were asked for, itself or what it gives again or fixes. */
-    const earlier = (task: { createdAt?: number; since?: number }, asked: TeamTask) => task.createdAt !== undefined && (task.since ?? task.createdAt) < asked.createdAt;
+    /** Whether work was in these words of its own: made before they were asked for (itself, or what it gives again or fixes), or given by you. */
+    const its = (task: Omit<typeof work, "after">, asked: TeamTask) =>
+      task.createdAt !== undefined && ((task.since ?? task.createdAt) < asked.createdAt || (!task.proposedBy && (task.givenBy ?? TEAM_OWNER) === TEAM_OWNER));
     const among = (tasks: TeamTask[], same: (work: Words, asked: TeamTask) => boolean) =>
-      tasks.find((asked) => asked.id !== work.id && same(work, asked) && !earlier(work, asked) && !(before && earlier(before, asked) && same(before, asked)));
+      tasks.find((asked) => asked.id !== work.id && same(work, asked) && !its(work, asked) && !(before && its(before, asked) && same(before, asked)));
     const verb = { give: "giving it", approve: "approving it", resume: "taking it up" }[doing];
     const asked = among(this.store.appsUnapproved(day), (mine, theirs) => (theirs.status === "proposed" ? inWords : inGoal)(mine, theirs));
     if (asked) return `An app you connected asked for that work (“${asked.title}”, ${asked.id}) and you haven't approved it: ${verb} is yours.`;
@@ -287,7 +288,7 @@ export class TeamService {
    */
   giveOwn(input: TeamTaskInput, by: { words: TaskWords; said?: string; fix?: TeamTaskFix }): TeamTask {
     this.accepting();
-    const yours = this.whyYours({ ...input, after: "after" in by.words ? by.words.after : null }, "give");
+    const yours = this.whyYours({ room: input.room, assignee: input.assignee, title: input.title, goal: input.goal, after: "after" in by.words ? by.words.after : null }, "give");
     if (yours) throw new TeamError(409, yours);
     const bound = this.mayGiveOwn(input.budgetUsd);
     const task = this.store.createTask(input, { words: by.words, own: true, ...(by.fix ? { fix: by.fix } : {}) });

@@ -56,6 +56,8 @@ data class TeamTask(
     val steered: Boolean = false,
     /** What was said to it while it ran, and by whom ("owner": you; else your agent), oldest first. */
     val steers: List<Steer> = emptyList(),
+    /** A connected app's words began it (core's TeamTask.app). */
+    val fromApp: Boolean = false,
 ) {
     /** One steer: when, who said it, and what. */
     data class Steer(val at: Long, val by: String, val text: String)
@@ -124,6 +126,7 @@ data class TeamTask(
                 interventions = j["interventions"].fields.mapNotNull { (k, v) -> v.int?.let { k to it } }.toMap(),
                 steered = j["steers"].list.isNotEmpty(),
                 steers = j["steers"].list.mapNotNull { s -> s["at"].long?.let { Steer(it, s["by"].string ?: "", s["text"].string ?: "") } },
+                fromApp = j["app"] is Json.Obj,
             )
         }
 

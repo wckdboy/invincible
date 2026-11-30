@@ -23,6 +23,10 @@ export const yesLabel = (task: Pick<TeamTask, "app"> | undefined, yes: "approve"
 export const againWords = (task: Pick<TeamTask, "app"> | undefined): string | null =>
   task?.app ? `${CONNECTED_APP} ${appName(task.app.name)} asked for this${task.app.approved === undefined ? ", and you haven't approved it: giving it again approves it" : ""}. It stays the app's work.` : null;
 
+/** What is said where a task of yours could be given to wait for an app's, or null (none here is one's). */
+export const afterApps = (tasks: readonly Pick<TeamTask, "app">[]): string | null =>
+  tasks.some((task) => task.app) ? "One that waits for a connected app's task becomes the app's work: it gets none of your keys, and its goal is read as the app's words." : null;
+
 /** What your yes to an approval says back: its app, where it is one's. */
 export const actionEcho = (action: Pick<ActionView, "app">): { app?: string } => (action.app ? { app: action.app.id } : {});
 

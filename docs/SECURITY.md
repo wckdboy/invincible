@@ -1925,8 +1925,8 @@ internet, so it is off until you open it, and small.
     holds the whole goal asked, or whose goal or title is the goal or title asked, is yours to give, approve or take up; for
     a day after they ended without your yes (declined, or withdrawn as the app's access ended), work whose goal is the whole
     goal asked; and another node's beyond your grant, by its whole goal too. Words are their letters and numbers alone, with
-    nothing that isn't seen among them. Work made before they were asked for is the primary's still, and so is what gives it
-    again or fixes it in words it had already. Your own giving is never held, and your Give again of an ask is your yes to
+    nothing that isn't seen among them. Work made before they were asked for is the primary's still, as is what you gave in them
+    yourself, and what gives either again or fixes it in words it had already. Your own giving is never held, and your Give again of an ask is your yes to
     it. What the primary reads of a room marks an app's work;
   - **the app follows its work** (`TeamTask.app`): what an agent proposes while it works for an app or in a conversation
     its words began (kept with the conversation, through a resume and a restart), what is started from or after its task,

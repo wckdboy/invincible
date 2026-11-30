@@ -7,7 +7,7 @@ import type { Repeated } from "@invincible/core/change-key";
 import { isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import { hasDesktop, hasHardware } from "../lib/desktop.ts";
-import { againWords, namesIn, taskAppAsk, taskEcho, wholeFirst } from "../lib/app-asks.ts";
+import { afterApps, againWords, namesIn, taskAppAsk, taskEcho, wholeFirst } from "../lib/app-asks.ts";
 import { budgetFrom, gatesFrom, type Given, giveInput, givenTo } from "../lib/give.ts";
 import { Once } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
@@ -402,7 +402,7 @@ export function giveTask(ctx: Ctx, room: TeamRoom, copy?: TeamTaskInput): void {
     whose ? callout("warn", whose) : null,
     fromStep,
     field("Title", title), members.length > 1 && !copy?.from ? field("Assigned to", assignee) : null, field("Goal", goal),
-    candidates.length ? h("fieldset", { class: "team-fieldset" }, h("legend", {}, "Wait for these tasks"), choices) : null,
+    candidates.length ? h("fieldset", { class: "team-fieldset" }, h("legend", {}, "Wait for these tasks"), choices, afterApps(candidates) ? h("p", { class: "small subtle" }, afterApps(candidates)) : null) : null,
     field("Done when these pass", gates, { hint: "One shell command a line, up to 16. They run in the agent's workspace." }),
     field("Budget in US dollars (optional)", budget, { hint: "US dollars at your prices: what its model calls may spend. It is told what it has spent, and stops with what it has when it is spent." }),
     heldRow,

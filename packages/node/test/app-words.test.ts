@@ -181,15 +181,40 @@ describe("N3: an app's words nobody said yes to aren't the primary's to start, w
     expect(w.said(() => w.team.approveOwnOrSay(carried.id, "small"))).toBe("queued");
   });
 
-  test("taken up again: work in its words made since isn't the primary's; its own from before it asked is", () => {
+  test("a short goal is held as the whole of one, and words with no letters hold nothing", () => {
+    const w = world();
+    w.ask("Numbers", "Fix it all.");
+    const give = (goal: string) => w.said(() => w.team.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal, budgetUsd: 1 }, { words: its }));
+    expect(give("fix it all")).toContain("An app you connected asked for that work");
+    expect(give("Fix it all, and the rest.")).toBe("queued");
+    const bare = world();
+    const no = bare.ask("🚀", "🚀🚀");
+    bare.team.control({ task: no.id, action: "stop" });
+    expect(bare.said(() => bare.team.giveOwn({ room: "workshop", assignee: "lin", title: "!", goal: "…!", budgetUsd: 1 }, { words: its }))).toBe("queued");
+  });
+
+  test("taken up again: work in its words made since isn't the primary's; its own from before it asked is, and what you gave in them is yours to have said", () => {
     const w = world();
     const early = w.team.createTask({ room: "workshop", assignee: "lin", title: "Mine", goal: "Sort every chapter of the handbook by name.", budgetUsd: 1 }, { words: its });
     w.store.finish(early.id, "failed", "Its gates failed.");
     w.clock.now += 1000;
     const { goal } = w.ask("Tidy", "Sort every chapter of the handbook by name.");
-    const late = w.team.createTask({ room: "workshop", assignee: "lin", title: "Mine", goal, budgetUsd: 1 }, { words: { of: "you", after: null } });
+    const late = propose(w, goal);
+    w.team.control({ task: late.id, action: "approve" });
     w.store.finish(late.id, "failed", "Its gates failed.");
     expect(w.said(() => w.team.resumeOwn(late.id, "again"))).toMatch(YOURS);
+    expect(w.said(() => w.team.againOwn(late.id, { why: "again" }))).toContain("An app you connected asked for that work");
+    // (The primary's own, made after the ask past what gives it on its word.)
+    const past = w.store.createTask({ room: "workshop", assignee: "lin", title: "Mine", goal, budgetUsd: 1 }, { words: its });
+    w.store.finish(past.id, "failed", "Its gates failed.");
+    expect(w.said(() => w.team.resumeOwn(past.id, "again"))).toMatch(YOURS);
+    for (const said of [false, true]) {
+      const mine = w.team.createTask({ room: "workshop", assignee: "lin", title: "Mine", goal, budgetUsd: 1 }, { words: { of: "you", after: null }, ...(said ? { said: true } : {}) });
+      w.store.finish(mine.id, "failed", "Its gates failed.");
+      expect([said, w.said(() => w.team.resumeOwn(mine.id, "again"))]).toEqual([said, "queued"]);
+      w.store.finish(mine.id, "failed", "Its gates failed.");
+      expect([said, w.said(() => w.team.againOwn(mine.id, { why: "again" }))]).toEqual([said, "queued"]);
+    }
     expect(w.said(() => w.team.resumeOwn(early.id, "again"))).toBe("queued");
   });
 
@@ -282,7 +307,9 @@ describe("N3: an app's words nobody said yes to aren't the primary's to start, w
       w.clock.now += 1000;
       const again = w.team.againOwn(early.id, { why: "try it" });
       w.store.finish(again.id, "failed", "Its gates failed.");
-      expect(w.said(() => w.team.againOwn(again.id, { why: "once more" }))).toBe("queued");
+      const third = w.team.againOwn(again.id, { why: "once more" });
+      w.store.finish(third.id, "failed", "Its gates failed.");
+      expect(w.said(() => w.team.againOwn(third.id, { why: "and again" }))).toBe("queued");
       // Older work is no way to the ask's words: given again in them, it is the ask's.
       expect(w.said(() => w.team.againOwn(other.id, { why: "try it", goal }))).toContain("An app you connected asked for that work");
       expect(w.said(() => w.team.againOwn(other.id, { why: "try it", goal: "Something else, done better." }))).toBe("queued");
