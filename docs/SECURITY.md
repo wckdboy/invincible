@@ -795,8 +795,8 @@ your agents (prompt injection through tool output). What holds:
   a CDN at a declared name for another site it serves (domain fronting), where that CDN allows it. Declare only origins
   whose host you'd trust with what it is given.
 - **A host of yours with a public address elsewhere.** The proxy refuses this node's own addresses and the networks they
-  are on. A machine of yours on another network, with a public address and a public name that you declare, is the internet
-  to it. A name a server asks for and is refused is kept in the ledger, its long labels cut: a few short words of it can
+  are on. A machine of yours on another network, or the router this node is behind, with a public address and a public
+  name that you declare, is the internet to it. A name a server asks for and is refused is kept in the ledger, its long labels cut: a few short words of it can
   be a server's own.
 - **What it is given, it may carry to the origins it declared.** Its declared origins are its to use with whatever a
   call gives it and whatever it holds; TLS is end to end, so the proxy sees where, never what. And what it answers is
