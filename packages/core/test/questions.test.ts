@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkAnswer, QUESTION_LIMITS, questionFields } from "../src/questions.ts";
+import { checkAnswer, QUESTION_LIMITS, questionFields, questionPage } from "../src/questions.ts";
 
 /* An MCP server's question to you, mid-call (elicitation's form mode): what a server may ask for, and your answer checked. */
 
@@ -64,5 +64,29 @@ describe("your answer", () => {
     expect(checkAnswer(fields, { repo: "a", region: "eu", email: "not an address" })).toEqual({ ok: false, field: "email", why: "an email address is needed" });
     expect(checkAnswer(fields, { repo: "a", region: "eu", private: "yes" })).toEqual({ ok: false, field: "private", why: "yes or no is needed" });
     expect(checkAnswer(fields, { repo: "a", region: "eu", password: "x" })).toEqual({ ok: false, field: "password", why: "it wasn't asked for" });
+  });
+});
+
+describe("a page a server asks you to open (URL mode)", () => {
+  test("its whole address, and where it is said apart; a host in punycode said so", () => {
+    expect(questionPage("https://pay.example.test/checkout?order=7")).toEqual({ ok: true, page: { address: "https://pay.example.test/checkout?order=7", origin: "https://pay.example.test", host: "pay.example.test", punycode: false } });
+    expect(questionPage("https://xn--pypal-4ve.example.test/login")).toMatchObject({ ok: true, page: { host: "xn--pypal-4ve.example.test", punycode: true } });
+    expect(questionPage("http://localhost:8080/approve")).toMatchObject({ ok: true, page: { origin: "http://localhost:8080" } });
+  });
+
+  test("refused: no page, another scheme, plain http off this machine, credentials, anything key-shaped, too long", () => {
+    for (const [address, why] of [
+      [undefined, "it named no page"],
+      ["not a url", "isn't one"],
+      ["javascript:alert(1)", "isn't on https (javascript)"],
+      ["http://pay.example.test/", "isn't on https (http)"],
+      ["https://user:pw@pay.example.test/", "carries credentials"],
+      ["https://pay.example.test/?token=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", "looks like it carries a key"],
+      [`https://pay.example.test/${"a".repeat(2050)}`, "it named no page"],
+    ] as const) {
+      const said = questionPage(address);
+      expect(said.ok).toBe(false);
+      expect(said.ok ? "" : said.why).toContain(why);
+    }
   });
 });

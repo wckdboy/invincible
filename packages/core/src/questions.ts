@@ -1,4 +1,5 @@
 import { plainLine } from "./plain.ts";
+import { findSecrets } from "./secret-scan.ts";
 
 /*
  * An MCP server's question to you, asked in the middle of a call (the protocol's elicitation, in its form mode): what
@@ -26,6 +27,18 @@ export type QuestionField =
   | (FieldBase & { kind: "one"; options: { value: string; title: string }[]; default: string | null })
   | (FieldBase & { kind: "many"; options: { value: string; title: string }[]; minItems: number | null; maxItems: number | null; default: string[] | null });
 
+/**
+ * A page a server asks you to open (elicitation's URL mode: a sign-in of its own, a payment): its whole address, and
+ * where it is said apart, its host above all (a host in punycode, xn--, is said so: it can look like another). Opened
+ * only by you, in a page of its own; never fetched, never opened by itself.
+ */
+export interface QuestionPage {
+  address: string;
+  origin: string;
+  host: string;
+  punycode: boolean;
+}
+
 /** A question waiting for you, as the Inbox shows it. */
 export interface QuestionView {
   id: string;
@@ -34,7 +47,10 @@ export interface QuestionView {
   label: string;
   /** What it asks, in its own words: one line, nothing hidden in it. */
   message: string;
+  /** What it asks you to fill in (none for a page). */
   fields: QuestionField[];
+  /** A page it asks you to open instead (URL mode): absent for a form, and from a node older than this. */
+  page?: QuestionPage;
   askedAt: number;
   /** Unanswered by then, and the call goes on without an answer. */
   expires: number;
@@ -91,6 +107,26 @@ export function questionFields(schema: unknown): { ok: true; fields: QuestionFie
     } else return { ok: false, why: `its field "${name}" isn't a text, a number, a yes or no, or a choice` };
   }
   return { ok: true, fields };
+}
+
+/**
+ * The page a URL-mode question names, or why it's no page Invincible shows you: https alone (plain http on this machine
+ * only), no credentials in it and nothing that looks like a key (a server must never send one in a page's address), at
+ * most 2048 characters.
+ */
+export function questionPage(address: unknown): { ok: true; page: QuestionPage } | { ok: false; why: string } {
+  if (typeof address !== "string" || !address || address.length > 2048) return { ok: false, why: "it named no page" };
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return { ok: false, why: "its page's address isn't one" };
+  }
+  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return { ok: false, why: `its page isn't on https (${url.protocol.replace(":", "")})` };
+  if (url.username || url.password) return { ok: false, why: "its page's address carries credentials" };
+  if (findSecrets(address).length) return { ok: false, why: "its page's address looks like it carries a key" };
+  return { ok: true, page: { address: url.href, origin: url.origin, host: url.host, punycode: url.hostname.split(".").some((label) => label.startsWith("xn--")) } };
 }
 
 /** Your answer, checked against what it asked: what goes back to the server, or which field is wrong and how. */

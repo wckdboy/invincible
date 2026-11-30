@@ -1417,6 +1417,11 @@ export const routes = {
       id: z.string().regex(QUESTION_ID),
       accept: z.boolean(),
       content: z.record(z.string().max(64), z.union([z.string().max(QUESTION_LIMITS.text), z.number(), z.boolean(), z.array(z.string().max(QUESTION_LIMITS.option)).max(QUESTION_LIMITS.options)])).optional(),
+      /**
+       * A page it asks you to open (QuestionView.page): you were shown it, and opened it yourself. A yes to a page
+       * question is taken only with this, so an app that can't show the page can say no to it, never yes.
+       */
+      opened: z.literal(true).optional(),
     }),
   },
   investigations: { method: "GET", path: "/api/investigations", scope: "mind:read", input: null },
