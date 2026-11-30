@@ -60,7 +60,7 @@ class NotifyPayloadTest {
             with(finished, "url" to "https://evil.example/login"),
             with(finished, "title" to "x".repeat(500)),
             with(finished, "title" to ""),
-            with(finished, "body" to "hidden‮override"),
+            with(finished, "body" to "hidden\u202Eoverride"),
             with(finished, "body" to "two  spaces"),
             with(finished, "conversation" to "../../evil"),
             with(finished, "open" to "overview"),
@@ -112,8 +112,8 @@ class NotifyPayloadTest {
     }
 
     @Test fun wordsAreCleanedAsCoreCleansThem() {
-        assertEquals("a b c", NotifyPayload.clean("a\u0007b​c", 60))
-        assertEquals("one line", NotifyPayload.clean("  one\n\t line  ", 60))
+        assertEquals("a b c", NotifyPayload.clean("a\u0007b\u200Bc", 60))
+        assertEquals("one line", NotifyPayload.clean("  one\n\t line \u00A0", 60))
         assertEquals("abcd…", NotifyPayload.clean("abcdefgh", 5))
         assertEquals("ab…", NotifyPayload.clean("ab  cdefgh", 4))
     }

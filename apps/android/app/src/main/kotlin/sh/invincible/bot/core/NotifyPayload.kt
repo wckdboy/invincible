@@ -37,10 +37,10 @@ object NotifyPayload {
     val GENERIC = Notice("needs-you", "Invincible", "Something needs you. Open the app to see it.", "inbox", null, null, false, "primary", null, false)
 
     /** Control characters, bidirectional overrides and isolates, zero-width characters: nothing a lock screen should act on. */
-    private fun hidden(c: Char): Boolean = c <= '\u001F' || c in '\u007F'..'\u009F' || c in '​'..'‏' || c in '‪'..'‮' || c in '⁠'..'⁩' || c == '﻿'
+    private fun hidden(c: Char): Boolean = c <= '\u001F' || c in '\u007F'..'\u009F' || c in '\u200B'..'\u200F' || c in '\u202A'..'\u202E' || c in '\u2060'..'\u2069' || c == '\uFEFF'
 
     /** JavaScript's white space and line ends (what its `\s` and `trim()` take). */
-    private fun space(c: Char): Boolean = c == '\t' || c == '\n' || c == '\u000B' || c == '\u000C' || c == '\r' || c == ' ' || c == ' ' || c == ' ' || c in ' '..' ' || c == ' ' || c == ' ' || c == ' ' || c == ' ' || c == '　' || c == '﻿'
+    private fun space(c: Char): Boolean = c == '\t' || c == '\n' || c == '\u000B' || c == '\u000C' || c == '\r' || c == ' ' || c == '\u00A0' || c == '\u1680' || c in '\u2000'..'\u200A' || c == '\u2028' || c == '\u2029' || c == '\u202F' || c == '\u205F' || c == '\u3000' || c == '\uFEFF'
 
     /** Text as a notification may carry it: one line, nothing hidden, cut to [max] (core's notifyClean). */
     fun clean(text: String, max: Int): String {

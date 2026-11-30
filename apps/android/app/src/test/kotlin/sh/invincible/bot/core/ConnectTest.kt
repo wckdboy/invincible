@@ -222,7 +222,7 @@ class ConnectTest {
     @Test fun aDeviceNameIsHeldToCoresRule() {
         assertEquals("Ada's Pixel", Connect.deviceName("  Ada's Pixel  "))
         // No control characters, line separators or bidirectional overrides.
-        assertEquals("AdaleXip", Connect.deviceName("Ada‮leXip\n"))
+        assertEquals("AdaleXip", Connect.deviceName("Ada\u202EleXip\n"))
         // At most 64 UTF-16 units, never half a character.
         val long = Connect.deviceName("😀".repeat(40))
         assertEquals(64, long.length)

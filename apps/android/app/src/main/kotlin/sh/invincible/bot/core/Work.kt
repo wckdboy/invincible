@@ -540,8 +540,8 @@ object JsText {
         return text.substring(start, end)
     }
 
-    fun space(c: Char): Boolean = c == ' ' || c in '\t'..'\r' || c == ' ' || c == ' ' || c in ' '..' ' ||
-        c == ' ' || c == ' ' || c == ' ' || c == ' ' || c == '　' || c == '﻿'
+    fun space(c: Char): Boolean = c == ' ' || c in '\t'..'\r' || c == '\u00A0' || c == '\u1680' || c in '\u2000'..'\u200A' ||
+        c == '\u2028' || c == '\u2029' || c == '\u202F' || c == '\u205F' || c == '\u3000' || c == '\uFEFF'
 
     /** A text's first line, trimmed (the PWA's firstLine: the whole trimmed first, then its first line trimmed). */
     fun firstLine(text: String?): String = trim(trim(text ?: "").split("\n")[0])
