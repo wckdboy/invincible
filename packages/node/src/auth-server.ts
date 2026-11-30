@@ -1,0 +1,688 @@
+import type { Database } from "bun:sqlite";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import {
+  AuthRequestId,
+  type AuthorizeError,
+  canonicalResource,
+  ClientMetadata,
+  clientWords,
+  CodeChallenge,
+  CodeVerifier,
+  metadataUrlProblem,
+  OAUTH_LIMITS,
+  placeOf,
+  randomId,
+  RegisteredClientId,
+  redirectProblem,
+  returnsOf,
+  type Returns,
+  sha256B64u,
+  type TokenError,
+} from "@invincible/core";
+import { readBoundedText } from "./jwks.ts";
+
+/*
+ * The node's OAuth 2.1 authorization server (docs/CONNECTED-APPS.md; its contract is core's oauth.ts). It knows nothing
+ * of MCP: it grants the protected resources registered with it, each a path at the node's public origin, and answers
+ * whether a bearer token is a grant's for one of them (`verify`). The MCP endpoint (mcp-remote.ts) is one such resource;
+ * an A2A endpoint registers itself as another, and a token for one is refused at the other.
+ *
+ * What it holds to:
+ * - Its issuer and every address it names are the node's public origin, never a request's Host; with no origin, or off,
+ *   none of its routes answer.
+ * - Every client is public: PKCE with S256 is its proof (no challenge, or `plain`, is refused). A client is known by its
+ *   Client ID Metadata Document (fetched over https from a public address, no redirects, bounded in size and time; its
+ *   client_id must be that URL exactly and its redirect_uris must hold the one asked), or else by registration (RFC 7591).
+ * - A redirect is exact; until the client and its redirect are known good, a failure is a page of the node's, never a
+ *   redirect. After, every answer carries `iss` (RFC 9207) and the client's `state`.
+ * - Nothing is granted here: an authorization waits for your consent (`consent`), which the node's own page gives from a
+ *   device of yours. The grant it makes is what every token stands for, and is read again at each use.
+ * - Codes are single use for five minutes, bound to the client, redirect, challenge and resource; a code used twice ends
+ *   every token of its grant. Access tokens last fifteen minutes and are bound to their resource; refresh tokens rotate,
+ *   and one used twice ends every token of its grant. Tokens are kept as SHA-256 hashes; nothing here is replicated.
+ */
+
+/** A protected resource this server grants: its path at the public origin, the scopes it may grant, and its name. */
+export interface ProtectedResource {
+  id: string;
+  path: string;
+  name: string;
+  scopes: readonly string[];
+}
+
+export interface AuthClient {
+  id: string;
+  kind: "metadata" | "registered";
+  name: string;
+  redirectUris: string[];
+}
+
+/** A grant as kept: its client, resource, scopes (and those waiting for you), its terms (the resource's own), its life. */
+export interface Grant {
+  id: string;
+  resource: string;
+  client: { id: string; kind: AuthClient["kind"]; name: string; redirect: string };
+  scopes: string[];
+  waiting: string[];
+  terms: Record<string, unknown>;
+  by: string;
+  createdAt: number;
+  expiresAt: number;
+  revokedAt: number | null;
+  /** Why it ended, when it did: "you", "the app", "reused", or what ended it. */
+  ended: string | null;
+  usedAt: number | null;
+}
+
+/** An authorization waiting for your consent. */
+export interface PendingAuthorization {
+  id: string;
+  client: AuthClient;
+  redirect: string;
+  resource: string;
+  /** The scopes it asked for that its resource may grant, and those it can't. */
+  asked: string[];
+  unknown: string[];
+  createdAt: number;
+  expiresAt: number;
+}
+
+/** What happened that the resource's owner may want to tell you of. */
+export type AuthEvent = { kind: "reused"; grant: Grant; what: "code" | "refresh token" } | { kind: "ended-by-app"; grant: Grant };
+
+export interface AuthServerOptions {
+  db: Database;
+  /** The node's public origin (the issuer), or null: then nothing here answers. */
+  origin: () => Promise<string | null> | string | null;
+  /** Whether it serves at all (apps may connect): off, nothing here answers. */
+  on: () => boolean;
+  resources: readonly ProtectedResource[];
+  /** Where your browser goes to consent, at the public origin: a path of the node's own web app. */
+  consentPath: (request: string) => string;
+  /** How a Client ID Metadata Document is fetched (tests: a stand-in). */
+  fetch?: typeof fetch;
+  /** How a metadata document's host is resolved, to refuse a private one (tests: a stand-in). */
+  lookup?: (host: string) => Promise<string[]>;
+  now?: () => number;
+  onEvent?: (event: AuthEvent) => void;
+  log?: (line: string) => void;
+}
+
+const HEADERS: Record<string, string> = { "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "x-content-type-options": "nosniff" };
+/** What a browser-based client may read of these answers: none of them rides on a cookie. */
+const CORS: Record<string, string> = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "authorization, content-type, mcp-protocol-version", "access-control-max-age": "600" };
+const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+const json = (body: unknown, status = 200, extra: Record<string, string> = {}): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...HEADERS, ...CORS, ...extra } });
+const tokenError = (error: TokenError, description: string, status = 400): Response => json({ error, error_description: description }, status);
+
+const escape = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/** A page of the node's own: what the authorization endpoint says when it can't send you back to the app. */
+function page(title: string, words: string, status: number): Response {
+  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} — Invincible</title><style>body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;margin:0;padding:40px 20px;color:#0a0a0b;background:#fafafa}@media(prefers-color-scheme:dark){body{color:#ededef;background:#08080a}}main{max-width:440px;margin:0 auto}h1{font-size:20px;font-weight:600;margin:0 0 8px}p{margin:0 0 16px;color:#52525a}@media(prefers-color-scheme:dark){p{color:#a1a1a9}}</style><main><h1>${escape(title)}</h1><p>${escape(words)}</p></main>`;
+  return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_CSP, ...HEADERS } });
+}
+
+/** Whether an address is one a metadata document's host may never be: loopback, private, link-local, shared, multicast. */
+export function privateAddress(address: string): boolean {
+  const v4 = address.startsWith("::ffff:") ? address.slice(7) : address;
+  if (isIP(v4) === 4) {
+    const [a, b] = v4.split(".").map(Number) as [number, number];
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
+  }
+  const v6 = address.toLowerCase();
+  return v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith("ff") || v6.startsWith("64:ff9b:") || v6.startsWith("::ffff:");
+}
+
+const defaultLookup = async (host: string): Promise<string[]> => (await dnsLookup(host, { all: true, verbatim: true })).map((a) => a.address);
+
+/** Fixed-window counts per key: what each source may ask of a route in a minute. */
+class Limits {
+  private readonly counts = new Map<string, { at: number; n: number }>();
+  allow(key: string, max: number, now: number): boolean {
+    const window = Math.floor(now / 60_000);
+    const seen = this.counts.get(key);
+    if (!seen || seen.at !== window) {
+      if (this.counts.size > 10_000) for (const [k, v] of this.counts) if (v.at !== window) this.counts.delete(k);
+      this.counts.set(key, { at: window, n: 1 });
+      return true;
+    }
+    seen.n++;
+    return seen.n <= max;
+  }
+}
+
+interface GrantRow {
+  id: string;
+  resource: string;
+  client: string;
+  kind: string;
+  name: string;
+  redirect: string;
+  scopes: string;
+  waiting: string;
+  terms: string;
+  by: string;
+  created_at: number;
+  expires_at: number;
+  revoked_at: number | null;
+  ended: string | null;
+  used_at: number | null;
+}
+
+const grantOf = (row: GrantRow): Grant => ({
+  id: row.id,
+  resource: row.resource,
+  client: { id: row.client, kind: row.kind as AuthClient["kind"], name: row.name, redirect: row.redirect },
+  scopes: JSON.parse(row.scopes) as string[],
+  waiting: JSON.parse(row.waiting) as string[],
+  terms: JSON.parse(row.terms) as Record<string, unknown>,
+  by: row.by,
+  createdAt: row.created_at,
+  expiresAt: row.expires_at,
+  revokedAt: row.revoked_at,
+  ended: row.ended,
+  usedAt: row.used_at,
+});
+
+interface CodeRecord {
+  grant: string;
+  client: string;
+  redirect: string;
+  challenge: string;
+  resource: string;
+  expiresAt: number;
+  used: boolean;
+}
+
+interface Pending extends PendingAuthorization {
+  challenge: string;
+  state: string | null;
+  source: string;
+}
+
+/** What a grant is to the resource that asked: a live grant, or why the token is no one's. */
+export type Verified = { ok: true; grant: Grant } | { ok: false; why: string };
+
+export class AuthServer {
+  private readonly db: Database;
+  private readonly now: () => number;
+  private readonly fetch: typeof fetch;
+  private readonly lookup: (host: string) => Promise<string[]>;
+  private readonly pending = new Map<string, Pending>();
+  private readonly codes = new Map<string, CodeRecord>();
+  private readonly limits = new Limits();
+  private readonly metadata = new Map<string, { client: AuthClient; until: number }>();
+
+  constructor(private readonly opts: AuthServerOptions) {
+    this.db = opts.db;
+    this.now = opts.now ?? Date.now;
+    this.fetch = opts.fetch ?? fetch;
+    this.lookup = opts.lookup ?? defaultLookup;
+    this.db.exec(`CREATE TABLE IF NOT EXISTS oauth_clients (id TEXT PRIMARY KEY, metadata TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER)`);
+    this.db.exec(`CREATE TABLE IF NOT EXISTS oauth_grants (
+      id TEXT PRIMARY KEY, resource TEXT NOT NULL, client TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, redirect TEXT NOT NULL,
+      scopes TEXT NOT NULL, waiting TEXT NOT NULL, terms TEXT NOT NULL, by TEXT NOT NULL, created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL, revoked_at INTEGER, ended TEXT, used_at INTEGER)`);
+    this.db.exec(`CREATE TABLE IF NOT EXISTS oauth_tokens (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, grant_id TEXT NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, created_at INTEGER NOT NULL)`);
+    this.db.exec(`CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id)`);
+  }
+
+  // ---- Where it is ----------------------------------------------------------
+
+  /** The issuer: the public origin, while it serves; else null (every route of its answers 404). */
+  async issuer(): Promise<string | null> {
+    if (!this.opts.on()) return null;
+    return (await this.opts.origin()) ?? null;
+  }
+
+  private resource(id: string): ProtectedResource {
+    const found = this.opts.resources.find((r) => r.id === id);
+    if (!found) throw new Error(`no protected resource ${id}`);
+    return found;
+  }
+
+  /** A resource's canonical URL at the public origin (RFC 8707), what its tokens are bound to. */
+  resourceUrl(origin: string, id: string): string {
+    return `${origin}${this.resource(id).path}`;
+  }
+
+  /** Where a resource's protected resource metadata is (RFC 9728, the path inserted after the well-known prefix). */
+  resourceMetadataUrl(origin: string, id: string): string {
+    return `${origin}/.well-known/oauth-protected-resource${this.resource(id).path}`;
+  }
+
+  private metadataOf(origin: string): Record<string, unknown> {
+    return {
+      issuer: origin,
+      authorization_endpoint: `${origin}/oauth/authorize`,
+      token_endpoint: `${origin}/oauth/token`,
+      registration_endpoint: `${origin}/oauth/register`,
+      revocation_endpoint: `${origin}/oauth/revoke`,
+      response_types_supported: ["code"],
+      response_modes_supported: ["query"],
+      grant_types_supported: ["authorization_code", "refresh_token"],
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+      revocation_endpoint_auth_methods_supported: ["none"],
+      scopes_supported: [...new Set(this.opts.resources.flatMap((r) => r.scopes))],
+      client_id_metadata_document_supported: true,
+      authorization_response_iss_parameter_supported: true,
+    };
+  }
+
+  /**
+   * Its routes, unauthenticated (`source`: who asked, for its limits): the metadata, the authorization, token,
+   * registration and revocation endpoints. Null where the path isn't one of them; 404 for each while it doesn't serve.
+   */
+  async handle(req: Request, path: string, source: string): Promise<Response | null> {
+    const ours = path === "/.well-known/oauth-authorization-server" || path.startsWith("/.well-known/oauth-protected-resource") || path.startsWith("/oauth/");
+    if (!ours || path === "/oauth/callback") return null;
+    const origin = await this.issuer();
+    if (!origin) return json({ error: "not_found", error_description: "apps can't connect to this node" }, 404);
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...CORS, ...HEADERS } });
+    if (req.method === "GET" && path === "/.well-known/oauth-authorization-server") return json(this.metadataOf(origin), 200, { "cache-control": "public, max-age=300" });
+    if (req.method === "GET" && path.startsWith("/.well-known/oauth-protected-resource")) {
+      const rest = path.slice("/.well-known/oauth-protected-resource".length);
+      // The path inserted (RFC 9728 §3.1), or the root: the first resource, where nothing else names one.
+      const resource = rest === "" ? this.opts.resources[0] : this.opts.resources.find((r) => r.path === rest);
+      if (!resource) return json({ error: "not_found" }, 404);
+      return json(
+        { resource: this.resourceUrl(origin, resource.id), authorization_servers: [origin], scopes_supported: resource.scopes, bearer_methods_supported: ["header"], resource_name: resource.name },
+        200,
+        { "cache-control": "public, max-age=300" },
+      );
+    }
+    if (req.method === "GET" && path === "/oauth/authorize") return this.authorize(req, origin, source);
+    if (req.method === "POST" && path === "/oauth/token") return this.token(req, origin, source);
+    if (req.method === "POST" && path === "/oauth/register") return this.register(req, source);
+    if (req.method === "POST" && path === "/oauth/revoke") return this.revoke(req, source);
+    return json({ error: "not_found" }, 404);
+  }
+
+  // ---- Clients --------------------------------------------------------------
+
+  /** A client by its id: its metadata document's (fetched, checked, kept a while) or its registration's. Why not, thrown. */
+  async client(id: string): Promise<AuthClient> {
+    if (metadataUrlProblem(id) === null) return this.metadataClient(id);
+    if (RegisteredClientId.safeParse(id).success) {
+      const row = this.db.query<{ metadata: string }, [string]>("SELECT metadata FROM oauth_clients WHERE id = ?").get(id);
+      if (!row) throw new Error("this node registered no such app");
+      const meta = ClientMetadata.parse(JSON.parse(row.metadata));
+      return { id, kind: "registered", name: nameOf(meta), redirectUris: meta.redirect_uris };
+    }
+    throw new Error(`its client_id is neither a metadata document's address (${metadataUrlProblem(id)}) nor one this node registered`);
+  }
+
+  private async metadataClient(url: string): Promise<AuthClient> {
+    const now = this.now();
+    const kept = this.metadata.get(url);
+    if (kept && kept.until > now) return kept.client;
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+    const addresses = isIP(host) ? [host] : await this.lookup(host).catch(() => [] as string[]);
+    if (!addresses.length) throw new Error(`its metadata document's host (${host}) doesn't resolve`);
+    if (addresses.some(privateAddress)) throw new Error(`its metadata document's host (${host}) is a private or local address, which this node never fetches`);
+    let response: Response;
+    try {
+      response = await this.fetch(url, { redirect: "manual", signal: AbortSignal.timeout(OAUTH_LIMITS.metadataTimeoutMs), headers: { accept: "application/json" } });
+    } catch {
+      throw new Error("its metadata document couldn't be fetched");
+    }
+    if (response.status >= 300 && response.status < 400) throw new Error("its metadata document's address redirects, which this node never follows");
+    if (!response.ok) throw new Error(`its metadata document's address answered ${response.status}`);
+    let meta: ClientMetadata;
+    try {
+      meta = ClientMetadata.parse(JSON.parse(await readBoundedText(response, OAUTH_LIMITS.metadataMaxBytes)));
+    } catch {
+      throw new Error("its metadata document isn't one (JSON with redirect_uris, within 16 KB)");
+    }
+    if (meta.client_id !== url) throw new Error("its metadata document's client_id isn't the address it was fetched from");
+    const bad = meta.redirect_uris.find((uri) => redirectProblem(uri) !== null);
+    if (bad) throw new Error(`a redirect it names can't be one: ${redirectProblem(bad)}`);
+    const client: AuthClient = { id: url, kind: "metadata", name: nameOf(meta), redirectUris: meta.redirect_uris };
+    const maxAge = Number(/max-age=(\d+)/.exec(response.headers.get("cache-control") ?? "")?.[1] ?? Number.NaN) * 1000;
+    const { least, most, unsaid } = OAUTH_LIMITS.metadataKeepMs;
+    const keep = /no-store|no-cache/.test(response.headers.get("cache-control") ?? "") ? 0 : Number.isFinite(maxAge) ? Math.min(most, Math.max(least, maxAge)) : unsaid;
+    if (keep > 0) {
+      if (this.metadata.size > 256) this.metadata.clear();
+      this.metadata.set(url, { client, until: now + keep });
+    }
+    return client;
+  }
+
+  /** Dynamic Client Registration (RFC 7591), the fallback: a public client with exact redirects, rate limited. */
+  private async register(req: Request, source: string): Promise<Response> {
+    if (!this.limits.allow(`register:${source}`, OAUTH_LIMITS.perMinute.register, this.now())) return json({ error: "slow_down", error_description: "too many registrations from here: try again in a minute" }, 429);
+    let meta: ClientMetadata;
+    try {
+      meta = ClientMetadata.parse(JSON.parse(await readBoundedText(req as unknown as Response, OAUTH_LIMITS.metadataMaxBytes)));
+    } catch {
+      return json({ error: "invalid_client_metadata", error_description: "a registration is JSON with redirect_uris, within 16 KB" }, 400);
+    }
+    const bad = meta.redirect_uris.find((uri) => redirectProblem(uri) !== null);
+    if (bad) return json({ error: "invalid_redirect_uri", error_description: `that redirect can't be one: ${redirectProblem(bad)}` }, 400);
+    if (meta.grant_types?.some((g) => g !== "authorization_code" && g !== "refresh_token")) return json({ error: "invalid_client_metadata", error_description: "only authorization_code and refresh_token" }, 400);
+    if (meta.response_types?.some((r) => r !== "code")) return json({ error: "invalid_client_metadata", error_description: "only the code response type" }, 400);
+    const id = `dcr_${randomId(16)}`;
+    const now = this.now();
+    const kept = { client_name: nameOf(meta), redirect_uris: meta.redirect_uris, ...(meta.client_uri ? { client_uri: meta.client_uri } : {}) };
+    this.db.query("INSERT INTO oauth_clients (id, metadata, created_at, used_at) VALUES (?, ?, ?, NULL)").run(id, JSON.stringify(kept), now);
+    const count = this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM oauth_clients").get()!.n;
+    if (count > OAUTH_LIMITS.registeredMax) this.db.query("DELETE FROM oauth_clients WHERE id IN (SELECT id FROM oauth_clients WHERE used_at IS NULL ORDER BY created_at LIMIT ?)").run(count - OAUTH_LIMITS.registeredMax);
+    return json(
+      { client_id: id, client_id_issued_at: Math.floor(now / 1000), ...kept, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" },
+      201,
+    );
+  }
+
+  // ---- Authorization --------------------------------------------------------
+
+  private async authorize(req: Request, origin: string, source: string): Promise<Response> {
+    const now = this.now();
+    if (!this.limits.allow(`authorize:${source}`, OAUTH_LIMITS.perMinute.authorize, now)) return page("Too many requests", "This address asked to connect too often. Wait a minute and try again.", 429);
+    const query = new URL(req.url).searchParams;
+    // Each parameter once: a repeated one is read one way here and another way elsewhere.
+    const one = (key: string): string | null | undefined => {
+      const all = query.getAll(key);
+      return all.length === 0 ? null : all.length === 1 ? all[0] : undefined;
+    };
+    const clientId = one("client_id");
+    const redirect = one("redirect_uri");
+    if (!clientId) return page("This app can't connect", "It didn't say which app it is (client_id).", 400);
+    if (!redirect) return page("This app can't connect", "It didn't say where to return (redirect_uri).", 400);
+    let client: AuthClient;
+    try {
+      client = await this.client(clientId);
+    } catch (error) {
+      return page("This app can't connect", `${(error as Error).message}.`, 400);
+    }
+    // The redirect exactly as the app's own metadata names it: never one that only starts like it.
+    if (!client.redirectUris.includes(redirect) || redirectProblem(redirect) !== null) return page("This app can't connect", "Where it asked to return isn't one of the addresses its own metadata names.", 400);
+    const state = one("state");
+    const back = (error: AuthorizeError, description: string): Response => {
+      const to = new URL(redirect);
+      to.searchParams.set("error", error);
+      to.searchParams.set("error_description", description);
+      if (typeof state === "string") to.searchParams.set("state", state);
+      to.searchParams.set("iss", origin);
+      return new Response(null, { status: 303, headers: { location: to.toString(), ...HEADERS } });
+    };
+    if (state === undefined || (typeof state === "string" && state.length > 1024)) return back("invalid_request", "state, once, of at most 1024 characters");
+    if (one("response_type") !== "code") return back("unsupported_response_type", "only the authorization code flow (response_type=code)");
+    // PKCE, S256 alone: an absent method means plain (RFC 7636 §4.3), which is refused like plain itself.
+    if (one("code_challenge_method") !== "S256") return back("invalid_request", "PKCE with code_challenge_method=S256 is required");
+    const challenge = CodeChallenge.safeParse(one("code_challenge"));
+    if (!challenge.success) return back("invalid_request", "PKCE with an S256 code_challenge is required");
+    const asked = one("resource");
+    if (!asked) return back("invalid_target", "name this node's resource (RFC 8707)");
+    const canonical = canonicalResource(asked);
+    const resource = this.opts.resources.find((r) => canonical !== null && this.resourceUrl(origin, r.id) === canonical);
+    if (!resource) return back("invalid_target", "that resource isn't this node's");
+    const scope = one("scope");
+    if (scope === undefined) return back("invalid_scope", "scope, once");
+    const words = (scope ?? "").split(" ").filter(Boolean).slice(0, 32);
+    const pending: Pending = {
+      id: `ar_${randomId(24)}`,
+      client,
+      redirect,
+      resource: resource.id,
+      asked: [...new Set(words.filter((w) => resource.scopes.includes(w)))],
+      unknown: [...new Set(words.filter((w) => !resource.scopes.includes(w)))].map((w) => clientWords(w, 64)),
+      createdAt: now,
+      expiresAt: now + OAUTH_LIMITS.pendingTtlMs,
+      challenge: challenge.data,
+      state: state ?? null,
+      source,
+    };
+    this.makeRoom(source, now);
+    this.pending.set(pending.id, pending);
+    return new Response(null, { status: 303, headers: { location: `${origin}${this.opts.consentPath(pending.id)}`, ...HEADERS } });
+  }
+
+  /** Room for one more waiting authorization: past a source's share its own oldest goes; past all of them, the oldest. */
+  private makeRoom(source: string, now: number): void {
+    for (const [id, p] of this.pending) if (p.expiresAt <= now) this.pending.delete(id);
+    const own = [...this.pending.values()].filter((p) => p.source === source);
+    if (own.length >= OAUTH_LIMITS.pendingPerSource) this.pending.delete(own.reduce((a, b) => (b.createdAt < a.createdAt ? b : a)).id);
+    if (this.pending.size >= OAUTH_LIMITS.pendingMax) this.pending.delete([...this.pending.values()].reduce((a, b) => (b.createdAt < a.createdAt ? b : a)).id);
+  }
+
+  /** An authorization waiting for your consent, or null (gone, or never). */
+  request(id: string): PendingAuthorization | null {
+    if (!AuthRequestId.safeParse(id).success) return null;
+    const p = this.pending.get(id);
+    if (!p || p.expiresAt <= this.now()) return null;
+    const { challenge: _c, state: _s, source: _src, ...view } = p;
+    return view;
+  }
+
+  /**
+   * Your answer, from your own device on the node's own page (the caller checked who and where). Allowed: a grant of
+   * these scopes now and those waiting, these terms, for these days, and a code for the app. Denied: access_denied.
+   * Either way the authorization is used up. Where your browser goes next, and the grant made.
+   */
+  consent(id: string, answer: { allow: false } | { allow: true; scopes: string[]; waiting: string[]; terms: Record<string, unknown>; expiresAt: number; by: string }, origin: string): { redirect: string; grant: Grant | null } {
+    const p = this.pending.get(id);
+    if (!p || p.expiresAt <= this.now()) throw new Error("that request to connect has ended: start again from the app");
+    this.pending.delete(id);
+    const to = new URL(p.redirect);
+    if (p.state !== null) to.searchParams.set("state", p.state);
+    to.searchParams.set("iss", origin);
+    if (!answer.allow) {
+      to.searchParams.set("error", "access_denied");
+      to.searchParams.set("error_description", "the owner didn't allow it");
+      return { redirect: to.toString(), grant: null };
+    }
+    const allowed = this.resource(p.resource).scopes;
+    const now = this.now();
+    const grant: Grant = {
+      id: `ag_${randomId(16)}`,
+      resource: p.resource,
+      client: { id: p.client.id, kind: p.client.kind, name: p.client.name, redirect: p.redirect },
+      scopes: [...new Set(answer.scopes.filter((s) => allowed.includes(s)))],
+      waiting: [...new Set(answer.waiting.filter((s) => allowed.includes(s) && !answer.scopes.includes(s)))],
+      terms: answer.terms,
+      by: answer.by,
+      createdAt: now,
+      expiresAt: answer.expiresAt,
+      revokedAt: null,
+      ended: null,
+      usedAt: null,
+    };
+    this.db
+      .query("INSERT INTO oauth_grants (id, resource, client, kind, name, redirect, scopes, waiting, terms, by, created_at, expires_at, revoked_at, ended, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)")
+      .run(grant.id, grant.resource, grant.client.id, grant.client.kind, grant.client.name, grant.client.redirect, JSON.stringify(grant.scopes), JSON.stringify(grant.waiting), JSON.stringify(grant.terms), grant.by, grant.createdAt, grant.expiresAt);
+    if (p.client.kind === "registered") this.db.query("UPDATE oauth_clients SET used_at = ? WHERE id = ?").run(now, p.client.id);
+    const code = `apc_${randomId(32)}`;
+    for (const [hash, c] of this.codes) if (c.expiresAt <= now) this.codes.delete(hash);
+    this.codes.set(sha256B64u(code), { grant: grant.id, client: p.client.id, redirect: p.redirect, challenge: p.challenge, resource: p.resource, expiresAt: now + OAUTH_LIMITS.codeTtlMs, used: false });
+    to.searchParams.set("code", code);
+    return { redirect: to.toString(), grant };
+  }
+
+  // ---- Tokens ---------------------------------------------------------------
+
+  private async token(req: Request, origin: string, source: string): Promise<Response> {
+    const now = this.now();
+    if (!this.limits.allow(`token:${source}`, OAUTH_LIMITS.perMinute.token, now)) return tokenError("invalid_request", "too many token requests from here: try again in a minute", 429);
+    const form = await this.form(req);
+    if (!form) return tokenError("invalid_request", "a token request is a form (application/x-www-form-urlencoded), each parameter once");
+    const type = form.get("grant_type");
+    const clientId = form.get("client_id");
+    if (!clientId) return tokenError("invalid_client", "say which app it is (client_id)", 401);
+    const named = form.get("resource");
+    const canonical = named ? canonicalResource(named) : null;
+    if (named && !canonical) return tokenError("invalid_target", "that resource isn't an address");
+
+    if (type === "authorization_code") {
+      const code = form.get("code");
+      const verifier = CodeVerifier.safeParse(form.get("code_verifier"));
+      if (!code) return tokenError("invalid_request", "the code is missing");
+      if (!verifier.success) return tokenError("invalid_request", "the PKCE code_verifier is missing or isn't one");
+      const hash = sha256B64u(code);
+      const record = this.codes.get(hash);
+      if (!record || record.expiresAt <= now) return tokenError("invalid_grant", "that code is unknown or has ended");
+      if (record.used) {
+        // A code used twice: whoever holds it, every token its grant was given ends (OAuth 2.1 §4.1.3).
+        this.codes.delete(hash);
+        const grant = this.grant(record.grant);
+        this.endTokens(record.grant);
+        if (grant) this.opts.onEvent?.({ kind: "reused", grant, what: "code" });
+        return tokenError("invalid_grant", "that code was used already: every token it gave has ended");
+      }
+      if (record.client !== clientId) return tokenError("invalid_grant", "that code was given to another app");
+      if (form.get("redirect_uri") !== record.redirect) return tokenError("invalid_grant", "redirect_uri isn't the one the code was given for");
+      if (sha256B64u(verifier.data) !== record.challenge) return tokenError("invalid_grant", "the code_verifier isn't the one whose challenge the code was given for");
+      if (canonical && canonical !== this.resourceUrl(origin, record.resource)) return tokenError("invalid_target", "the code was given for another resource");
+      record.used = true;
+      const grant = this.grant(record.grant);
+      if (!grant || !live(grant, now)) return tokenError("invalid_grant", "its grant has ended");
+      return this.issue(grant, now);
+    }
+
+    if (type === "refresh_token") {
+      const refresh = form.get("refresh_token");
+      if (!refresh) return tokenError("invalid_request", "the refresh_token is missing");
+      const row = this.db.query<{ grant_id: string; kind: string; expires_at: number; used_at: number | null }, [string]>("SELECT grant_id, kind, expires_at, used_at FROM oauth_tokens WHERE hash = ?").get(sha256B64u(refresh));
+      if (!row || row.kind !== "refresh") return tokenError("invalid_grant", "that refresh token is unknown");
+      const grant = this.grant(row.grant_id);
+      if (row.used_at !== null) {
+        // Rotated already: someone else holds one of the two. Every token of the grant ends (OAuth 2.1 §4.3.1).
+        this.endTokens(row.grant_id);
+        if (grant) this.opts.onEvent?.({ kind: "reused", grant, what: "refresh token" });
+        return tokenError("invalid_grant", "that refresh token was used already: every token of its grant has ended");
+      }
+      if (row.expires_at <= now || !grant || !live(grant, now)) return tokenError("invalid_grant", "its grant has ended");
+      if (grant.client.id !== clientId) return tokenError("invalid_grant", "that refresh token was given to another app");
+      if (canonical && canonical !== this.resourceUrl(origin, grant.resource)) return tokenError("invalid_target", "that refresh token is for another resource");
+      const narrowed = form.get("scope");
+      if (narrowed && narrowed.split(" ").some((s) => s && !grant.scopes.includes(s))) return tokenError("invalid_scope", "a refresh asks only for scopes the grant holds");
+      this.db.query("UPDATE oauth_tokens SET used_at = ? WHERE hash = ?").run(now, sha256B64u(refresh));
+      return this.issue(grant, now);
+    }
+
+    return tokenError("unsupported_grant_type", "authorization_code or refresh_token");
+  }
+
+  /** A form body, each parameter once, or null. */
+  private async form(req: Request): Promise<URLSearchParams | null> {
+    if ((req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") return null;
+    let form: URLSearchParams;
+    try {
+      form = new URLSearchParams(await readBoundedText(req as unknown as Response, 16_384));
+    } catch {
+      return null;
+    }
+    for (const key of new Set(form.keys())) if (form.getAll(key).length > 1) return null;
+    return form;
+  }
+
+  private issue(grant: Grant, now: number): Response {
+    const access = `apa_${randomId(32)}`;
+    const refresh = `apr_${randomId(32)}`;
+    const accessEnds = Math.min(now + OAUTH_LIMITS.accessTtlMs, grant.expiresAt);
+    const insert = this.db.query("INSERT INTO oauth_tokens (hash, kind, grant_id, expires_at, used_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)");
+    insert.run(sha256B64u(access), "access", grant.id, accessEnds, now);
+    insert.run(sha256B64u(refresh), "refresh", grant.id, grant.expiresAt, now);
+    // Spent tokens of its own go as new ones come, so a grant's rows stay few.
+    this.db.query("DELETE FROM oauth_tokens WHERE grant_id = ? AND ((kind = 'access' AND expires_at <= ?) OR (kind = 'refresh' AND used_at IS NOT NULL AND used_at < ?))").run(grant.id, now, now - 24 * 60 * 60_000);
+    return json({ access_token: access, token_type: "Bearer", expires_in: Math.max(1, Math.floor((accessEnds - now) / 1000)), refresh_token: refresh, scope: grant.scopes.join(" ") });
+  }
+
+  /** Token revocation (RFC 7009): always 200. A refresh token ends its grant, as the app's own sign-out. */
+  private async revoke(req: Request, source: string): Promise<Response> {
+    if (!this.limits.allow(`revoke:${source}`, OAUTH_LIMITS.perMinute.revoke, this.now())) return tokenError("invalid_request", "too many requests from here: try again in a minute", 429);
+    const form = await this.form(req);
+    const token = form?.get("token");
+    if (!form || !token) return tokenError("invalid_request", "a revocation is a form with the token");
+    const hash = sha256B64u(token);
+    const row = this.db.query<{ grant_id: string; kind: string }, [string]>("SELECT grant_id, kind FROM oauth_tokens WHERE hash = ?").get(hash);
+    if (row?.kind === "access") this.db.query("DELETE FROM oauth_tokens WHERE hash = ?").run(hash);
+    if (row?.kind === "refresh") {
+      const grant = this.grant(row.grant_id);
+      if (grant?.client.id === form.get("client_id") || !form.get("client_id")) {
+        this.end(row.grant_id, "the app");
+        if (grant) this.opts.onEvent?.({ kind: "ended-by-app", grant });
+      }
+    }
+    return new Response(null, { status: 200, headers: { ...HEADERS, ...CORS } });
+  }
+
+  /**
+   * Whether a bearer token is a live grant's, for this resource: its access token, unexpired, of a grant neither revoked
+   * nor past its end, bound to this resource. Anything else is no one's.
+   */
+  verify(bearer: string, resource: string): Verified {
+    if (!/^apa_[A-Za-z0-9_-]{43}$/.test(bearer)) return { ok: false, why: "not an access token of this node's" };
+    const now = this.now();
+    const row = this.db.query<{ grant_id: string; kind: string; expires_at: number }, [string]>("SELECT grant_id, kind, expires_at FROM oauth_tokens WHERE hash = ?").get(sha256B64u(bearer));
+    if (!row || row.kind !== "access") return { ok: false, why: "the token is unknown, or was revoked" };
+    if (row.expires_at <= now) return { ok: false, why: "the token has expired" };
+    const grant = this.grant(row.grant_id);
+    if (!grant || !live(grant, now)) return { ok: false, why: "its grant has ended" };
+    if (grant.resource !== resource) return { ok: false, why: "the token is for another resource" };
+    return { ok: true, grant };
+  }
+
+  // ---- Grants ---------------------------------------------------------------
+
+  grant(id: string): Grant | null {
+    const row = this.db.query<GrantRow, [string]>("SELECT * FROM oauth_grants WHERE id = ?").get(id);
+    return row ? grantOf(row) : null;
+  }
+
+  grants(resource?: string): Grant[] {
+    const rows = resource
+      ? this.db.query<GrantRow, [string]>("SELECT * FROM oauth_grants WHERE resource = ? ORDER BY created_at DESC").all(resource)
+      : this.db.query<GrantRow, []>("SELECT * FROM oauth_grants ORDER BY created_at DESC").all();
+    return rows.map(grantOf);
+  }
+
+  /** A grant ends: its tokens are gone at once, and it is kept as ended (by whom or why). False if it had ended. */
+  end(id: string, why: string): boolean {
+    this.endTokens(id);
+    return this.db.query("UPDATE oauth_grants SET revoked_at = ?, ended = ? WHERE id = ? AND revoked_at IS NULL").run(this.now(), why, id).changes > 0;
+  }
+
+  private endTokens(grant: string): void {
+    this.db.query("DELETE FROM oauth_tokens WHERE grant_id = ?").run(grant);
+    for (const [hash, c] of this.codes) if (c.grant === grant) this.codes.delete(hash);
+  }
+
+  /** What it waits for, decided: approved scopes move to what it holds; declined ones are dropped. */
+  decide(id: string, scopes: readonly string[], approve: boolean): Grant {
+    const grant = this.grant(id);
+    if (!grant) throw new Error("no such grant");
+    const deciding = grant.waiting.filter((s) => scopes.includes(s));
+    const held = approve ? [...new Set([...grant.scopes, ...deciding])] : grant.scopes;
+    const waiting = grant.waiting.filter((s) => !deciding.includes(s));
+    this.db.query("UPDATE oauth_grants SET scopes = ?, waiting = ? WHERE id = ?").run(JSON.stringify(held), JSON.stringify(waiting), id);
+    return this.grant(id)!;
+  }
+
+  setTerms(id: string, terms: Record<string, unknown>): Grant {
+    this.db.query("UPDATE oauth_grants SET terms = ? WHERE id = ?").run(JSON.stringify(terms), id);
+    return this.grant(id)!;
+  }
+
+  /** It was used now. */
+  touch(id: string): void {
+    this.db.query("UPDATE oauth_grants SET used_at = ? WHERE id = ?").run(this.now(), id);
+  }
+}
+
+const live = (grant: Grant, now: number): boolean => grant.revokedAt === null && grant.expiresAt > now;
+
+/** A client's own name for itself, cleaned to one plain line; where it gives none, where it returns. */
+function nameOf(meta: ClientMetadata): string {
+  const named = meta.client_name ? clientWords(meta.client_name) : "";
+  if (named) return named;
+  const first = meta.redirect_uris[0];
+  return first && redirectProblem(first) === null ? `an app returning to ${placeOf(first)}` : "an app with no name";
+}
+
+/** Where a client returns, as a page says it. */
+export function returnOf(redirect: string): { returnsTo: string; returns: Returns } {
+  return { returnsTo: placeOf(redirect), returns: returnsOf(redirect) };
+}

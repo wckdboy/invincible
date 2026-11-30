@@ -25,6 +25,7 @@ export * from "./change-key.ts";
 export * from "./change-key-input.ts";
 export * from "./canonical.ts";
 export * from "./connect.ts";
+export * from "./oauth.ts";
 export * from "./connectors.ts";
 export * from "./mcp-library.ts";
 export * from "./mcp-packages.ts";

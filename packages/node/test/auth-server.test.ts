@@ -1,0 +1,348 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { AuthServer, type AuthEvent, privateAddress } from "../src/auth-server.ts";
+
+/*
+ * The node's OAuth 2.1 authorization server, rule by rule (docs/CONNECTED-APPS.md): each test names the rule it holds,
+ * and turns red when that rule is taken out. Everything over stand-ins: a clock, a metadata document's host and its
+ * address, no network.
+ */
+
+const ORIGIN = "https://node.example.test";
+const MCP = `${ORIGIN}/mcp`;
+const CIMD = "https://app.example.test/oauth/client.json";
+const REDIRECT = "https://app.example.test/oauth/callback";
+const VERIFIER = "v".repeat(43) + "-verifier-of-a-test";
+const challengeOf = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
+
+interface World {
+  auth: AuthServer;
+  clock: { now: number };
+  events: AuthEvent[];
+  documents: Map<string, { body: unknown; status?: number; headers?: Record<string, string> }>;
+  addresses: Map<string, string[]>;
+  fetched: string[];
+  on: { value: boolean };
+}
+
+function world(): World {
+  const clock = { now: Date.UTC(2026, 10, 30, 12) };
+  const events: AuthEvent[] = [];
+  const documents = new Map<string, { body: unknown; status?: number; headers?: Record<string, string> }>();
+  const addresses = new Map<string, string[]>([["app.example.test", ["203.0.113.7"]]]);
+  const fetched: string[] = [];
+  const on = { value: true };
+  documents.set(CIMD, { body: { client_id: CIMD, client_name: "Example App", redirect_uris: [REDIRECT] } });
+  const auth = new AuthServer({
+    db: new Database(":memory:"),
+    origin: () => ORIGIN,
+    on: () => on.value,
+    resources: [
+      { id: "mcp", path: "/mcp", name: "Invincible", scopes: ["mind:read", "chat", "mind:write", "connect", "sandbox"] },
+      { id: "a2a", path: "/a2a", name: "Invincible A2A", scopes: ["mind:read"] },
+    ],
+    consentPath: (id) => `/#/apps/allow/${id}`,
+    now: () => clock.now,
+    onEvent: (e) => events.push(e),
+    lookup: async (host) => addresses.get(host) ?? [],
+    fetch: (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetched.push(url);
+      const doc = documents.get(url);
+      if (!doc) return new Response("no", { status: 404 });
+      return new Response(JSON.stringify(doc.body), { status: doc.status ?? 200, headers: { "content-type": "application/json", ...(doc.headers ?? {}) } });
+    }) as typeof fetch,
+  });
+  return { auth, clock, events, documents, addresses, fetched, on };
+}
+
+const get = (w: World, path: string) => w.auth.handle(new Request(`${ORIGIN}${path}`), new URL(`${ORIGIN}${path}`).pathname, "198.51.100.1");
+const post = (w: World, path: string, form: Record<string, string>) =>
+  w.auth.handle(new Request(`${ORIGIN}${path}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() }), path, "198.51.100.1");
+
+function authorizeUrl(over: Record<string, string | null> = {}): string {
+  const params: Record<string, string | null> = {
+    response_type: "code",
+    client_id: CIMD,
+    redirect_uri: REDIRECT,
+    code_challenge: challengeOf(VERIFIER),
+    code_challenge_method: "S256",
+    resource: MCP,
+    scope: "mind:read chat",
+    state: "st-1",
+    ...over,
+  };
+  const query = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== null) query.set(k, v);
+  return `/oauth/authorize?${query}`;
+}
+
+/** An authorization the node sends to its consent page: its request id. */
+async function asked(w: World, over: Record<string, string | null> = {}): Promise<string> {
+  const response = (await get(w, authorizeUrl(over)))!;
+  expect(response.status).toBe(303);
+  const location = response.headers.get("location")!;
+  expect(location.startsWith(`${ORIGIN}/#/apps/allow/ar_`)).toBe(true);
+  return location.slice(`${ORIGIN}/#/apps/allow/`.length);
+}
+
+/** Allowed, and the code exchanged: the app's tokens. */
+async function connected(w: World, scopes = ["mind:read", "chat"]): Promise<{ access: string; refresh: string; grant: string }> {
+  const id = await asked(w);
+  const { redirect, grant } = w.auth.consent(id, { allow: true, scopes, waiting: [], terms: {}, expiresAt: w.clock.now + 30 * 86_400_000, by: "c_owner" }, ORIGIN);
+  const code = new URL(redirect).searchParams.get("code")!;
+  const response = (await post(w, "/oauth/token", { grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: CIMD, code_verifier: VERIFIER, resource: MCP }))!;
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as { access_token: string; refresh_token: string };
+  return { access: body.access_token, refresh: body.refresh_token, grant: grant!.id };
+}
+
+const errorOf = (response: Response) => new URL(response.headers.get("location")!).searchParams;
+
+describe("where it serves", () => {
+  test("its metadata names the public origin, S256 alone, metadata documents and iss", async () => {
+    const w = world();
+    const meta = (await (await get(w, "/.well-known/oauth-authorization-server"))!.json()) as Record<string, unknown>;
+    expect(meta.issuer).toBe(ORIGIN);
+    expect(meta.code_challenge_methods_supported).toEqual(["S256"]);
+    expect(meta.client_id_metadata_document_supported).toBe(true);
+    expect(meta.authorization_response_iss_parameter_supported).toBe(true);
+    expect(meta.token_endpoint_auth_methods_supported).toEqual(["none"]);
+    const prm = (await (await get(w, "/.well-known/oauth-protected-resource/mcp"))!.json()) as Record<string, unknown>;
+    expect(prm).toMatchObject({ resource: MCP, authorization_servers: [ORIGIN] });
+    expect(((await (await get(w, "/.well-known/oauth-protected-resource"))!.json()) as Record<string, unknown>).resource).toBe(MCP);
+  });
+
+  test("off, or with no public origin, nothing of it answers", async () => {
+    const w = world();
+    w.on.value = false;
+    for (const path of ["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp", authorizeUrl()]) expect((await get(w, path))!.status).toBe(404);
+    expect((await post(w, "/oauth/token", { grant_type: "refresh_token" }))!.status).toBe(404);
+    const none = new AuthServer({ db: new Database(":memory:"), origin: () => null, on: () => true, resources: [{ id: "mcp", path: "/mcp", name: "x", scopes: ["mind:read"] }], consentPath: (id) => id });
+    expect((await none.handle(new Request(`${ORIGIN}/.well-known/oauth-authorization-server`), "/.well-known/oauth-authorization-server", "x"))!.status).toBe(404);
+  });
+
+  test("the connector sign-in's own return is not its", async () => {
+    expect(await get(world(), "/oauth/callback?code=x")).toBeNull();
+  });
+});
+
+describe("authorization", () => {
+  test("no PKCE is refused, back at the app, with iss and state", async () => {
+    const w = world();
+    const response = (await get(w, authorizeUrl({ code_challenge: null, code_challenge_method: null })))!;
+    expect(response.status).toBe(303);
+    const back = errorOf(response);
+    expect(back.get("error")).toBe("invalid_request");
+    expect(back.get("iss")).toBe(ORIGIN);
+    expect(back.get("state")).toBe("st-1");
+    expect(back.get("code")).toBeNull();
+  });
+
+  test("plain PKCE is refused, and so is a challenge with no method (plain, by default)", async () => {
+    const w = world();
+    expect(errorOf((await get(w, authorizeUrl({ code_challenge_method: "plain", code_challenge: VERIFIER })))!).get("error")).toBe("invalid_request");
+    expect(errorOf((await get(w, authorizeUrl({ code_challenge_method: null })))!).get("error")).toBe("invalid_request");
+  });
+
+  test("a resource that isn't this node's is refused (RFC 8707), and none named is too", async () => {
+    const w = world();
+    expect(errorOf((await get(w, authorizeUrl({ resource: "https://other.example.test/mcp" })))!).get("error")).toBe("invalid_target");
+    expect(errorOf((await get(w, authorizeUrl({ resource: null })))!).get("error")).toBe("invalid_target");
+    // Its canonical form: a final slash is the same resource.
+    expect(await asked(w, { resource: `${MCP}/` })).toMatch(/^ar_/);
+  });
+
+  test("a metadata document whose client_id isn't its own address is refused, on the node's page, never a redirect", async () => {
+    const w = world();
+    w.documents.set(CIMD, { body: { client_id: "https://app.example.test/oauth/other.json", client_name: "Example App", redirect_uris: [REDIRECT] } });
+    const response = (await get(w, authorizeUrl()))!;
+    expect(response.status).toBe(400);
+    expect(response.headers.get("location")).toBeNull();
+    expect(await response.text()).toContain("client_id isn");
+  });
+
+  test("a redirect its metadata doesn't name is refused on the node's page", async () => {
+    const w = world();
+    const response = (await get(w, authorizeUrl({ redirect_uri: "https://app.example.test/oauth/callback-evil" })))!;
+    expect(response.status).toBe(400);
+    expect(response.headers.get("location")).toBeNull();
+  });
+
+  test("a metadata document on a private address is never fetched, nor a redirect followed", async () => {
+    const w = world();
+    w.addresses.set("app.example.test", ["10.0.0.5"]);
+    expect((await get(w, authorizeUrl()))!.status).toBe(400);
+    expect(w.fetched).toEqual([]);
+    w.addresses.set("app.example.test", ["203.0.113.7"]);
+    w.documents.set(CIMD, { body: {}, status: 302, headers: { location: "https://elsewhere.example.test/x.json" } });
+    expect((await get(w, authorizeUrl()))!.status).toBe(400);
+    expect(w.fetched).toEqual([CIMD]);
+    // (The shared range, 100.64/10, Tailscale's: built from its parts, as no address of it is written in this repository.)
+    for (const address of ["127.0.0.1", "169.254.169.254", [100, 100, 100, 100].join("."), "192.168.1.1", "172.20.0.1", "::1", "fd7a:115c:a1e0::1", "fe80::1", "::ffff:10.0.0.1"]) expect(privateAddress(address)).toBe(true);
+    for (const address of ["203.0.113.7", "8.8.8.8", "2001:db8::1"]) expect(privateAddress(address)).toBe(false);
+  });
+
+  test("a waiting authorization says the client, where it returns and what it asked; unknown scopes are named, never granted", async () => {
+    const w = world();
+    const id = await asked(w, { scope: "mind:read vault:write fleet:admin" });
+    const request = w.auth.request(id)!;
+    expect(request.client).toMatchObject({ id: CIMD, kind: "metadata", name: "Example App" });
+    expect(request.asked).toEqual(["mind:read"]);
+    expect(request.unknown).toEqual(["vault:write", "fleet:admin"]);
+    // Ten minutes, then gone.
+    w.clock.now += 10 * 60_000 + 1;
+    expect(w.auth.request(id)).toBeNull();
+  });
+
+  test("denied: access_denied back at the app, and the request is used up", async () => {
+    const w = world();
+    const id = await asked(w);
+    const { redirect, grant } = w.auth.consent(id, { allow: false }, ORIGIN);
+    expect(grant).toBeNull();
+    expect(new URL(redirect).searchParams.get("error")).toBe("access_denied");
+    expect(new URL(redirect).searchParams.get("iss")).toBe(ORIGIN);
+    expect(() => w.auth.consent(id, { allow: false }, ORIGIN)).toThrow();
+  });
+});
+
+describe("tokens", () => {
+  test("the code goes only with its verifier, its redirect and its client", async () => {
+    const w = world();
+    const id = await asked(w);
+    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
+    const code = new URL(redirect).searchParams.get("code")!;
+    expect(new URL(redirect).searchParams.get("iss")).toBe(ORIGIN);
+    const exchange = (over: Record<string, string>) => post(w, "/oauth/token", { grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: CIMD, code_verifier: VERIFIER, ...over });
+    expect((await (await exchange({ code_verifier: `${"w".repeat(43)}-another-verifier` }))!.json()).error).toBe("invalid_grant");
+    expect((await (await exchange({ redirect_uri: "https://app.example.test/other" }))!.json()).error).toBe("invalid_grant");
+    expect((await (await exchange({ client_id: "https://app.example.test/other.json" }))!.json()).error).toBe("invalid_grant");
+    expect((await (await exchange({ resource: `${ORIGIN}/a2a` }))!.json()).error).toBe("invalid_target");
+    const ok = (await exchange({}))!;
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { scope: string }).scope).toBe("mind:read");
+  });
+
+  test("a code used twice ends every token it gave", async () => {
+    const w = world();
+    const id = await asked(w);
+    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
+    const code = new URL(redirect).searchParams.get("code")!;
+    const form = { grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: CIMD, code_verifier: VERIFIER };
+    const first = (await (await post(w, "/oauth/token", form))!.json()) as { access_token: string };
+    expect(w.auth.verify(first.access_token, "mcp").ok).toBe(true);
+    expect((await (await post(w, "/oauth/token", form))!.json()).error).toBe("invalid_grant");
+    expect(w.auth.verify(first.access_token, "mcp").ok).toBe(false);
+    expect(w.events.map((e) => e.kind)).toEqual(["reused"]);
+  });
+
+  test("a code past five minutes is refused", async () => {
+    const w = world();
+    const id = await asked(w);
+    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
+    w.clock.now += 5 * 60_000 + 1;
+    const response = (await post(w, "/oauth/token", { grant_type: "authorization_code", code: new URL(redirect).searchParams.get("code")!, redirect_uri: REDIRECT, client_id: CIMD, code_verifier: VERIFIER }))!;
+    expect((await response.json()).error).toBe("invalid_grant");
+  });
+
+  test("a token is its resource's alone", async () => {
+    const w = world();
+    const { access } = await connected(w);
+    expect(w.auth.verify(access, "mcp").ok).toBe(true);
+    expect(w.auth.verify(access, "a2a")).toEqual({ ok: false, why: "the token is for another resource" });
+  });
+
+  test("an expired token is refused, and so is a revoked grant's", async () => {
+    const w = world();
+    const { access, grant } = await connected(w);
+    w.clock.now += 15 * 60_000 + 1;
+    expect(w.auth.verify(access, "mcp")).toEqual({ ok: false, why: "the token has expired" });
+    const again = await connected(w);
+    expect(w.auth.verify(again.access, "mcp").ok).toBe(true);
+    expect(w.auth.end(again.grant, "you")).toBe(true);
+    expect(w.auth.verify(again.access, "mcp").ok).toBe(false);
+    expect((await (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: again.refresh, client_id: CIMD }))!.json()).error).toBe("invalid_grant");
+    expect(w.auth.grant(grant)!.revokedAt).toBeNull();
+  });
+
+  test("a grant past its end gives no token, whatever the token says", async () => {
+    const w = world();
+    const id = await asked(w);
+    const { redirect } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: [], terms: {}, expiresAt: w.clock.now + 60_000, by: "c_owner" }, ORIGIN);
+    const tokens = (await (await post(w, "/oauth/token", { grant_type: "authorization_code", code: new URL(redirect).searchParams.get("code")!, redirect_uri: REDIRECT, client_id: CIMD, code_verifier: VERIFIER }))!.json()) as { access_token: string; expires_in: number; refresh_token: string };
+    expect(tokens.expires_in).toBe(60);
+    w.clock.now += 60_001;
+    expect(w.auth.verify(tokens.access_token, "mcp").ok).toBe(false);
+    expect((await (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: CIMD }))!.json()).error).toBe("invalid_grant");
+  });
+
+  test("refresh tokens rotate, and one used twice ends every token of its grant", async () => {
+    const w = world();
+    const { refresh } = await connected(w);
+    const rotated = (await (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: refresh, client_id: CIMD }))!.json()) as { access_token: string; refresh_token: string };
+    expect(rotated.refresh_token).not.toBe(refresh);
+    expect(w.auth.verify(rotated.access_token, "mcp").ok).toBe(true);
+    const reuse = (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: refresh, client_id: CIMD }))!;
+    expect((await reuse.json()).error).toBe("invalid_grant");
+    expect(w.auth.verify(rotated.access_token, "mcp").ok).toBe(false);
+    expect((await (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: rotated.refresh_token, client_id: CIMD }))!.json()).error).toBe("invalid_grant");
+    expect(w.events.map((e) => [e.kind, e.kind === "reused" ? e.what : ""])).toEqual([["reused", "refresh token"]]);
+  });
+
+  test("a refresh token is its app's alone", async () => {
+    const w = world();
+    const { refresh } = await connected(w);
+    expect((await (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: refresh, client_id: "dcr_AAAAAAAAAAAAAAAAAAAAAA" }))!.json()).error).toBe("invalid_grant");
+  });
+
+  test("the app's own revocation of its refresh token ends its grant", async () => {
+    const w = world();
+    const { access, refresh, grant } = await connected(w);
+    expect((await post(w, "/oauth/revoke", { token: refresh, client_id: CIMD }))!.status).toBe(200);
+    expect(w.auth.verify(access, "mcp").ok).toBe(false);
+    expect(w.auth.grant(grant)!.ended).toBe("the app");
+    expect((await post(w, "/oauth/revoke", { token: "apr_unknown" }))!.status).toBe(200);
+  });
+
+  test("approval moves what waits into what it holds; a decline drops it", async () => {
+    const w = world();
+    const id = await asked(w);
+    const { grant } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: ["sandbox", "connect", "vault:write"], terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
+    expect(grant!.waiting).toEqual(["sandbox", "connect"]);
+    expect(w.auth.decide(grant!.id, ["sandbox"], true)).toMatchObject({ scopes: ["mind:read", "sandbox"], waiting: ["connect"] });
+    expect(w.auth.decide(grant!.id, ["connect"], false)).toMatchObject({ scopes: ["mind:read", "sandbox"], waiting: [] });
+  });
+});
+
+describe("registration (RFC 7591), the fallback", () => {
+  const register = (w: World, body: unknown) => w.auth.handle(new Request(`${ORIGIN}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), "/oauth/register", "198.51.100.1");
+
+  test("a registered client connects as one with metadata does", async () => {
+    const w = world();
+    const response = (await register(w, { client_name: "Registered App", redirect_uris: ["http://127.0.0.1:33418/callback"], token_endpoint_auth_method: "client_secret_post" }))!;
+    expect(response.status).toBe(201);
+    const client = (await response.json()) as { client_id: string; token_endpoint_auth_method: string };
+    expect(client.client_id).toMatch(/^dcr_/);
+    expect(client.token_endpoint_auth_method).toBe("none");
+    const id = await asked(w, { client_id: client.client_id, redirect_uri: "http://127.0.0.1:33418/callback" });
+    expect(w.auth.request(id)!.client).toMatchObject({ kind: "registered", name: "Registered App" });
+  });
+
+  test("a redirect that can't be one is refused", async () => {
+    const w = world();
+    for (const uri of ["http://app.example.test/callback", "javascript:alert(1)", "https://app.example.test/cb#frag", "https://user:pw@app.example.test/cb", "data:text/html,x"]) {
+      expect((await register(w, { client_name: "Bad", redirect_uris: [uri] }))!.status).toBe(400);
+    }
+    // An app's own scheme (RFC 8252) is one.
+    expect((await register(w, { client_name: "IDE", redirect_uris: ["cursor://anysphere.cursor-mcp/oauth/callback"] }))!.status).toBe(201);
+  });
+
+  test("registrations from one place are limited", async () => {
+    const w = world();
+    const statuses: number[] = [];
+    for (let i = 0; i < 12; i++) statuses.push((await register(w, { client_name: `App ${i}`, redirect_uris: ["https://app.example.test/cb"] }))!.status);
+    expect(statuses.filter((s) => s === 201)).toHaveLength(10);
+    expect(statuses.at(-1)).toBe(429);
+  });
+});
