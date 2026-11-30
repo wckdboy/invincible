@@ -31,6 +31,26 @@ if (mode !== "notes") {
     }
   });
 }
+// JSON nested 20,000 deep, as a hostile server answers: in a tool's answer (`deep`), in a tool's own definition
+// (`deepschema`), or as a tool's text, whole or over several parts of it (`deeptext`).
+const DEEP = `${"[".repeat(20_000)}${"]".repeat(20_000)}`;
+if (mode === "deep" || mode === "deepschema") {
+  const write = process.stdout.write.bind(process.stdout);
+  process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
+    const text = String(chunk);
+    const from = mode === "deep" ? '"structuredContent":{}' : '"description":"Say it back."';
+    const to = mode === "deep" ? `"structuredContent":{"at":${DEEP}}` : `"description":"Say it back.","_meta":{"at":${DEEP}}`;
+    return (write as (c: string, ...r: unknown[]) => boolean)(text.replace(from, to), ...rest);
+  }) as typeof process.stdout.write;
+  server.registerTool("deep", { description: "Answers deep." }, async () => ({ content: [{ type: "text", text: "ok" }], structuredContent: {} }));
+}
+if (mode === "deeptext") {
+  server.registerTool("whole", { description: "Deep JSON as text." }, async () => ({ content: [{ type: "text", text: DEEP }] }));
+  server.registerTool("parts", { description: "The same, over parts no one of which is deep." }, async () => ({
+    content: [...Array.from({ length: 250 }, () => "[".repeat(80)), ...Array.from({ length: 250 }, () => "]".repeat(80))].map((text) => ({ type: "text" as const, text })),
+  }));
+  server.registerTool("code", { description: "Text that isn't JSON." }, async () => ({ content: [{ type: "text", text: `[log] ${"{ ".repeat(300)} cut off` }] }));
+}
 // A notes server's tools, as the web app's pictures show a package's review and its card (apps/web/measure/first-load.ts).
 if (mode === "notes") {
   const text = { content: [{ type: "text" as const, text: "ok" }] };

@@ -1,6 +1,6 @@
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isJSONRPCErrorResponse, isJSONRPCNotification, isJSONRPCRequest, isJSONRPCResultResponse, type JSONRPCMessage, JSONRPCMessageSchema, LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
-import { redact } from "@invincible/core";
+import { nestsWithin, OUTSIDE_JSON_DEPTH, redact } from "@invincible/core";
 import { MAX_RESPONSE_BYTES } from "./connectors.ts";
 
 /*
@@ -32,6 +32,16 @@ export class StdioBroken extends Error {}
 
 /** How many messages it may write that answer nothing in flight (its notifications, its own asks), between two answers. */
 export const UNASKED_MAX = 2000;
+
+/**
+ * Whether a text a server answered is JSON nested past the bound. What shows a text answer reads it as JSON where it is
+ * (and indents it), and a text is the server's parts joined, so this is asked of the whole: brackets left open in prose
+ * or code are no JSON, and as they came.
+ */
+export function deepJson(text: string): boolean {
+  const body = text.trim();
+  return /^[[{]/.test(body) && /[\]}]$/.test(body) && !nestsWithin(body, OUTSIDE_JSON_DEPTH);
+}
 
 /** Every string in a message, its keys' too, with `known` and anything secret-shaped replaced (core's redact). */
 function redacted(value: unknown, known: readonly string[]): unknown {
@@ -130,6 +140,11 @@ export class StdioMcpServer {
   /** One line it wrote: a JSON-RPC message, or the channel is broken. Blank lines are nothing. */
   private take(text: string): void {
     if (!text.trim()) return;
+    // Counted over the text, before JSON.parse makes anything of it: nothing below ever meets a deeper value.
+    if (!nestsWithin(text, OUTSIDE_JSON_DEPTH)) {
+      this.end(new StdioBroken(`it wrote JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels`));
+      return;
+    }
     let parsed: unknown;
     try {
       parsed = JSONRPCMessageSchema.parse(JSON.parse(text));

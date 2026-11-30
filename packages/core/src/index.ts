@@ -53,6 +53,7 @@ export * from "./handoff-words.ts";
 export * from "./request-auth.ts";
 export * from "./web-bundle.ts";
 export * from "./json-strict.ts";
+export * from "./json-bounded.ts";
 export * from "./words.ts";
 export * from "./schedule.ts";
 export * from "./scopes.ts";

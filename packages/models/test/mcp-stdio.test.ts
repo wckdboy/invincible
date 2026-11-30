@@ -106,6 +106,21 @@ describe("an MCP server over its stdio", () => {
     }
   });
 
+  test("JSON nested thousands deep is refused before anything reads it: in an answer, and in a tool's definition", async () => {
+    for (const mode of ["deep", "deepschema"]) {
+      const channel = new StdioMcpServer(spawn(mode), []);
+      let ended: Error | null = null;
+      channel.onEnd = (why) => (ended = why);
+      await channel.open();
+      const ctx = { vault, transport: () => channel.transport() };
+      const installed = ConnectorManifest.parse({ ...manifest, tools: { deep: { remote: "deep", description: "x", class: "read", schema: "s" } } });
+      const asked: Promise<unknown> = mode === "deep" ? callMcpTool(ctx, installed, buildMcpCall(installed, "deep", {})) : discoverMcpTools(ctx, manifest);
+      const said = await asked.then((r) => ((r as { body?: string }).body ?? "it was read"), (error: Error) => error.message);
+      expect([mode, said]).toEqual([mode, expect.stringContaining("nested deeper than 100")]);
+      expect([mode, String((ended as Error | null)?.message)]).toEqual([mode, expect.stringContaining("nested deeper than 100")]);
+    }
+  });
+
   test("one that writes without end what nobody asked for is ended", async () => {
     const channel = new StdioMcpServer(spawn("floods"), []);
     let ended: Error | null = null;

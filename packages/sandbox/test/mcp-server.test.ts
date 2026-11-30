@@ -234,6 +234,14 @@ describe("the install's check", () => {
     expect((await check(["npm", npmTree(linked), pkg.name, "2.4.0", integrity("A"), ""])).code).toBe(1);
   });
 
+  test.if(!!python)("what it reads nested thousands deep is refused in its own words, never as a trace", async () => {
+    const deep = `{"bin":${"[".repeat(50_000)}${"]".repeat(50_000)}}`;
+    const root = npmTree(good);
+    writeFileSync(join(root, "node_modules", "@modelcontextprotocol", "server-everything", "package.json"), deep);
+    const run = await check(["npm", root, pkg.name, "2.4.0", integrity("A"), ""]);
+    expect([run.code, run.err]).toEqual([1, "what it installed holds JSON nested too deep to read"]);
+  });
+
   test.if(!!python)("npm: its command is one of its bins, named when it has several", async () => {
     const several = { a: "a.js", b: "b.js" };
     expect((await check(["npm", npmTree(good, several), pkg.name, "2.4.0", integrity("A"), ""])).err).toContain("name the one to start");

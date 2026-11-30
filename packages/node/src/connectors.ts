@@ -26,6 +26,7 @@ import {
   type NativeName,
   type NodeIdentity,
   OUTCOME_UNKNOWN,
+  OUTSIDE_JSON_DEPTH,
   orderCovers,
   orderProblems,
   type OrderTerms,
@@ -49,6 +50,7 @@ import {
 import {
   callMcpTool,
   type ConnectorResult,
+  deepJson,
   describeMcpTool,
   discoverMcpTools,
   excerpt,
@@ -860,7 +862,11 @@ export class ConnectorService {
       const ask = this.o.ask;
       // A package's server is reached over its sandbox's stdio (started on demand, held to the pin of the tool called).
       const transport = request.kind === "mcp" && manifest.package ? await this.packageTransport(manifest, request.remote) : undefined;
-      if (request.kind === "mcp") return answered(await callMcpTool({ ...ctx, ...(transport ? { transport } : {}), ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request), request.target);
+      if (request.kind === "mcp") {
+        const said = await callMcpTool({ ...ctx, ...(transport ? { transport } : {}), ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request);
+        // (A package's text answer that is JSON nested past the bound, whole or over its parts, is withheld: whatever shows it would indent it.)
+        return answered(manifest.package && deepJson(said.body) ? { ...said, ok: false, body: `(its answer is JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels: withheld)` } : said, request.target);
+      }
       return answered(await sendConnectorRequest(ctx, manifest, request), request.target);
     } catch (error) {
       if (error instanceof ConnectorCallError) throw error;

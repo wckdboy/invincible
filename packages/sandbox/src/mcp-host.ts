@@ -1,4 +1,4 @@
-import { type ConnectorPackage, redact } from "@invincible/core";
+import { type ConnectorPackage, OUTSIDE_JSON_DEPTH, parseBoundedJson, redact } from "@invincible/core";
 import type { Socket } from "node:net";
 import type { DockerRunner } from "./host.ts";
 import {
@@ -202,7 +202,7 @@ export class McpServerHost {
     }
     const last = ran.stdout.trim().split("\n").at(-1) ?? "";
     try {
-      const found = JSON.parse(last) as { lock?: { digest?: unknown; packages?: unknown }; command?: unknown };
+      const found = parseBoundedJson(last, OUTSIDE_JSON_DEPTH) as { lock?: { digest?: unknown; packages?: unknown }; command?: unknown };
       if (typeof found.command !== "string" || typeof found.lock?.digest !== "string" || typeof found.lock.packages !== "number") throw new Error("unread");
       return { lock: { digest: found.lock.digest, packages: found.lock.packages }, command: found.command, volume };
     } catch {

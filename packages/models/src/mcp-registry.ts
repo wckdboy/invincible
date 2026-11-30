@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MCP_LIBRARY, PACKAGE_RULES, type PackageRegistry, type RegistryServerView } from "@invincible/core";
+import { MCP_LIBRARY, OUTSIDE_JSON_DEPTH, nestsWithin, PACKAGE_RULES, type PackageRegistry, type RegistryServerView } from "@invincible/core";
 
 /*
  * The official MCP Registry (registry.modelcontextprotocol.io, API v0.1, checked against its live OpenAPI on 30 November
@@ -58,6 +58,7 @@ async function getJson(fetcher: typeof fetch, url: string, headers: Record<strin
     }
   }
   const text = new TextDecoder().decode(Buffer.concat(chunks));
+  if (!nestsWithin(text, OUTSIDE_JSON_DEPTH)) throw new RegistryError(`${new URL(url).host} answered JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels`);
   let body: unknown = null;
   try {
     body = text ? JSON.parse(text) : null;

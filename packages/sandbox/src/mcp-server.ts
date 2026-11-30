@@ -293,6 +293,23 @@ def fail(why, code=1):
 def lock_of(entries):
     blob = json.dumps(sorted(entries), separators=(",", ":"), sort_keys=True).encode()
     return base64.urlsafe_b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+# What a package, or its install, wrote: read whole only up to 64 MB, and parsed only where it nests no deeper than 100
+# (counted over the text, strings aside, as the node counts what it reads: core's json-bounded.ts).
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        text = f.read(64 * 1024 * 1024 + 1)
+    if len(text) > 64 * 1024 * 1024:
+        fail("what it installed holds JSON too long to read")
+    depth = 0
+    for m in re.finditer(r'"(?:[^"\\]|\\.)*"|[\[{]|[\]}]', text, re.S):
+        c = m.group()[0]
+        if c in "[{":
+            depth += 1
+            if depth > 100:
+                fail("what it installed holds JSON nested too deep to read")
+        elif c in "]}":
+            depth -= 1
+    return json.loads(text)
 COMMAND = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 def choose(commands, wanted, name):
     if wanted:
@@ -306,8 +323,7 @@ kind = sys.argv[1]
 if kind == "npm":
     root, name, version, digest, wanted = sys.argv[2:7]
     try:
-        with open(os.path.join(root, "package-lock.json")) as f:
-            lock = json.load(f)
+        lock = load(os.path.join(root, "package-lock.json"))
     except (OSError, ValueError):
         fail("its install wrote no lockfile it can be held to")
     packages = lock.get("packages") if isinstance(lock, dict) else None
@@ -331,8 +347,7 @@ if kind == "npm":
             fail(path[:200] + " has no sha512 digest")
         entries.append([path, str(entry.get("version")), integrity])
     try:
-        with open(os.path.join(root, "node_modules", name, "package.json")) as f:
-            meta = json.load(f)
+        meta = load(os.path.join(root, "node_modules", name, "package.json"))
     except (OSError, ValueError):
         fail(name + " has no package.json")
     bins = meta.get("bin") if isinstance(meta, dict) else None
@@ -356,8 +371,7 @@ elif kind == "wheel":
 elif kind == "pypi":
     root, name, version, digest, wanted, file, report_path = sys.argv[2:9]
     try:
-        with open(report_path) as f:
-            report = json.load(f)
+        report = load(report_path)
     except (OSError, ValueError):
         fail("pip wrote no report it can be held to")
     items = report.get("install") if isinstance(report, dict) else None

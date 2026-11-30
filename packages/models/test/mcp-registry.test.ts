@@ -104,6 +104,21 @@ describe("the registry, asked", () => {
     await expect(searchRegistry(huge, "notes")).rejects.toThrow(/over 2 MB/);
   });
 
+  test("an answer nested thousands deep is refused before it is parsed: the registry's, npm's and PyPI's", async () => {
+    const deep = `{"servers":[],"at":${"[".repeat(20_000)}${"]".repeat(20_000)}}`;
+    const fetcher = (async () => new Response(deep, { headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+    const asked: [string, () => Promise<unknown>][] = [
+      ["search", () => searchRegistry(fetcher, "notes")],
+      ["server", () => registryServer(fetcher, "io.github.example-org/notes")],
+      ["npm", () => pinPackage(fetcher, "npm", "@example/notes-mcp", "1.2.0")],
+      ["pypi", () => pinPackage(fetcher, "pypi", "notes-mcp", "1.2.0")],
+    ];
+    for (const [what, ask] of asked) {
+      const said = await ask().then(() => "it was read", (error: Error) => `${error.constructor.name}: ${error.message}`);
+      expect([what, said]).toEqual([what, expect.stringMatching(/^RegistryError: .*nested deeper than 100/)]);
+    }
+  });
+
   test("one server, by its name and version", async () => {
     const fetcher = (async (url: string) => (url.endsWith("/v0.1/servers/io.github.example-org%2Fnotes/versions/latest") ? json(entry) : json({ status: 404 }, 404))) as unknown as typeof fetch;
     expect((await registryServer(fetcher, "io.github.example-org/notes")).version).toBe("1.2.0");

@@ -22,6 +22,13 @@ import { findSecrets } from "./secret-scan.ts";
  * it and the digest of its definition, and held to that digest whenever it starts.
  */
 
+/**
+ * As deep as JSON from a package's server or a registry may nest, before it is parsed, digested, stored or shown: far past
+ * any real answer or schema. Past it, an indented JSON.stringify of 40 KB is 800 M characters, and canonical() has no
+ * stack left (json-bounded.ts).
+ */
+export const OUTSIDE_JSON_DEPTH = 100;
+
 export const PACKAGE_REGISTRIES = ["npm", "pypi", "oci"] as const;
 export const PackageRegistry = z.enum(PACKAGE_REGISTRIES);
 export type PackageRegistry = z.infer<typeof PackageRegistry>;

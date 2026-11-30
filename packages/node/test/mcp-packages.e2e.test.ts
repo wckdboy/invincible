@@ -304,6 +304,20 @@ describe("an MCP server shipped as a package", () => {
     expect((await arm("callConnector", { connector: "notes", tool: "echo", args: { text: "b" } })).body.result.body).toBe("echo: b");
   });
 
+  test("a text answer that is JSON nested past the bound is withheld, whole or over its parts; other text is as it came", async () => {
+    fixtureMode = "deeptext";
+    const prepared = await admin<{ review: PackageReviewView }>("reviewPackage", { id: "deep", ref: "npm:@example/other-mcp@2.0.0" });
+    expect(prepared.status).toBe(200);
+    expect((await admin("approvePackage", { id: "deep", review: prepared.body.review.review, classes: { whole: "read", parts: "read", code: "read" } })).status).toBe(200);
+    for (const tool of ["whole", "parts"]) {
+      const answered = await arm("callConnector", { connector: "deep", tool });
+      expect([tool, answered.body.result?.ok, answered.body.result?.body]).toEqual([tool, false, expect.stringContaining("nested deeper than 100")]);
+    }
+    expect((await arm("callConnector", { connector: "deep", tool: "code" })).body.result.body).toStartWith("[log] { {");
+    fixtureMode = "";
+    await admin("removeConnector", { id: "deep" });
+  });
+
   test("removed, its sandbox stops and its volumes go", async () => {
     expect((await admin("removeConnector", { id: "notes" })).status).toBe(200);
     await Bun.sleep(100);
