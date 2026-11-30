@@ -44,13 +44,11 @@ final class EasyConnectTests: XCTestCase {
             XCTAssertTrue(named.label.contains("Sign in to \(place)"), "It says: \(named.label)")
             shot("01-join-signin", look)
             github.tap()
-            // The system asks once whether the app may sign in there.
-            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-            let allow = springboard.buttons["Continue"]
-            if allow.waitForExistence(timeout: 10) { allow.tap() }
+            // The system asks once whether the app may sign in there, in the simulator's own language (its Mac's).
+            if let allow = consent(naming: node.front.host() ?? "", timeout: 10) { allow.tap() }
             // GitHub's stand-in signs in at once; the node's own page asks whether to connect this device.
             let connect = button(beginning: "Connect", in: [app, XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")], timeout: 30)
-            XCTAssertNotNil(connect, "The node's confirmation page never came")
+            XCTAssertNotNil(connect, "The node's confirmation page never came\(systemAlert())")
             if look != "system" { shot("02-node-confirm", look) }
             connect?.tap()
             // Signed in: everyday use now, and the code the rest is approved by, the same as the node holds it by.
@@ -129,6 +127,30 @@ final class EasyConnectTests: XCTestCase {
             while try node.signedIn().contains(where: { $0.name == name }), Date() < gone { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
             XCTAssertFalse(try node.signedIn().contains { $0.name == name }, "The node still holds the ask after Approve")
         }
+    }
+
+    /// The Continue of the system's ask whether the app may sign in at `host` ("“Invincible” Wants to Use “127.0.0.1” to
+    /// Sign In"), in whatever language the simulator has: a new simulator takes its Mac's, and CI's Mac is Danish ("vil
+    /// bruge … til at logge ind", Annuller and Fortsæt), where looking for "Continue" left the ask on screen and the
+    /// sign-in waiting on it (30 November 2026). So the ask is found by the host it names, and Continue by its place, not
+    /// its words: Cancel leads a row of two, and ends a stack.
+    @MainActor
+    private func consent(naming host: String, timeout: TimeInterval) -> XCUIElement? {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let ask = springboard.alerts.matching(NSPredicate(format: "label CONTAINS %@", host)).firstMatch
+        guard !host.isEmpty, ask.waitForExistence(timeout: timeout) else { return nil }
+        let buttons = ask.buttons.allElementsBoundByIndex.map { ($0, $0.frame) }
+        guard buttons.count == 2 else { return nil }
+        let (first, second) = (buttons[0], buttons[1])
+        let row = abs(first.1.midY - second.1.midY) < 1
+        return row ? (first.1.minX > second.1.minX ? first.0 : second.0) : (first.1.minY < second.1.minY ? first.0 : second.0)
+    }
+
+    /// What a system alert on screen says, where one is (a sign-in's ask left unanswered), for a failure's message.
+    @MainActor
+    private func systemAlert() -> String {
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        return alert.exists ? "; on screen, the system's alert: \(alert.label)" : ""
     }
 
     /// The first button whose words begin so, in any of these apps (the web session's page may be the app's or Safari's).
