@@ -32,10 +32,13 @@ const said = (text: unknown, max: number): string => {
   const clean = plainLine(String(text ?? "").slice(0, 10_000));
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 };
-const httpsUrl = (value: unknown): string | null => {
+/** An https address with no one's name in it: as it is shown (clipped), or whole up to `max` where it is one to ask. */
+const httpsUrl = (value: unknown, max?: number): string | null => {
   try {
     const url = new URL(String(value));
-    return url.protocol === "https:" && !url.username && !url.password ? url.toString().slice(0, 300) : null;
+    const text = url.toString();
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    return max === undefined ? text.slice(0, 300) : text.length <= max ? text : null;
   } catch {
     return null;
   }
@@ -394,7 +397,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     if (!/\.tar(?:\.gzip|\+gzip|\+zstd)?$/.test(layer.mediaType)) throw new RegistryError(`${repo} has a layer of a kind that isn't read (${plainLine(layer.mediaType).slice(0, 60)})`);
     let response = await asked(fetcher, `${base}/blobs/${layer.digest}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }, o.signal, LAYER_MS);
     if (response.status >= 300 && response.status < 400) {
-      const to = httpsUrl(response.headers.get("location"));
+      const to = httpsUrl(response.headers.get("location"), 8192);
       await response.body?.cancel().catch(() => {});
       if (!to || new URL(to).port || !(await o.allow(new URL(to).hostname))) throw new RegistryError(`${host} sends a layer's reader somewhere that isn't read`);
       response = await asked(fetcher, to, {}, o.signal, LAYER_MS);

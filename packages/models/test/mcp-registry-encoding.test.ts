@@ -67,13 +67,14 @@ describe("a registry's compressed answer", () => {
 describe("an image's layers", () => {
   const sha = (bytes: Uint8Array | string) => `sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`;
   /** A registry that holds one image, of these layers; `serve` answers a blob another way. */
-  function image(layers: { body: Uint8Array<ArrayBuffer>; mediaType?: string; digest?: string; size?: number }[], serve?: (digest: string) => Response | null) {
+  function image(layers: { body: Uint8Array<ArrayBuffer>; mediaType?: string; digest?: string; size?: number }[], serve?: (digest: string) => Response | null, elsewhere?: (url: string) => Response) {
     const child = JSON.stringify({ layers: layers.map((l) => ({ digest: l.digest ?? sha(l.body), size: l.size ?? l.body.length, mediaType: l.mediaType ?? "application/vnd.oci.image.layer.v1.tar+gzip" })) });
     const index = JSON.stringify({ manifests: [{ digest: sha("another"), platform: { os: "linux", architecture: "arm64" } }, { digest: sha(child), platform: { os: "linux", architecture: "amd64" } }] });
     const hosts: string[] = [];
     const fetcher = (async (input: string, init?: RequestInit) => {
       const url = new URL(input);
       hosts.push(url.host);
+      if (url.host !== "ghcr.io" && elsewhere) return elsewhere(input);
       const at = url.pathname.split("/").pop()!;
       if (url.pathname.includes("/blobs/")) return serve?.(at) ?? new Response(layers.find((l) => (l.digest ?? sha(l.body)) === at)!.body);
       const body = at === sha(index) ? index : at === sha(child) ? child : "{}";
@@ -156,6 +157,11 @@ describe("an image's layers", () => {
       const i = to(location);
       expect([location, await ask(i), i.hosts.filter((h) => h !== "ghcr.io")]).toEqual([location, expect.stringContaining("isn't read"), []]);
     }
+    // (Read where it says, whole: a signed address is longer than any that is shown. Past 8 KB it is none.)
+    const signed = `https://cdn.example.test/layer?Policy=${"p".repeat(900)}&Signature=${"s".repeat(900)}`;
+    const kept = image([{ body: a }], () => new Response(null, { status: 307, headers: { location: signed } }), (url) => (url === signed ? new Response(a) : new Response(null, { status: 403 })));
+    expect(await ask(kept)).toMatchObject({ wire: a.length });
+    expect(await ask(to(`https://cdn.example.test/${"x".repeat(9_000)}`))).toContain("isn't read");
     const refused = to("https://nas.example.test/x");
     expect([await ask(refused, { allow: async () => false }), refused.hosts.includes("nas.example.test")]).toEqual([expect.stringContaining("isn't read"), false]);
   });
