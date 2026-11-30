@@ -73,7 +73,7 @@ async function callTool(deps: RemoteMcpDeps, grant: Grant, tool: PrimaryTool, ar
   const parsed = z.object(tool.input).safeParse(args ?? {});
   if (!parsed.success) {
     const why = parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
-    deps.apps.record(grant, tool, tool.name, "refused", { why: "invalid input" });
+    deps.apps.record(grant, tool, tool.name, "refused", { status: 400 });
     return { content: [{ type: "text", text: `Invalid input: ${why}` }], isError: true };
   }
   try {
@@ -84,8 +84,10 @@ async function callTool(deps: RemoteMcpDeps, grant: Grant, tool: PrimaryTool, ar
   } catch (error) {
     const message = (error as Error).message ?? String(error);
     // The node refused it (its scope, its limits, what its grant names) or it failed in the doing.
-    const status = (error as { status?: unknown }).status;
-    deps.apps.record(grant, tool, tool.name, status === 403 || status === 429 ? "refused" : "failed", { ...extra, why: message.slice(0, 120) });
+    const said = (error as { status?: unknown }).status;
+    const status = typeof said === "number" && Number.isInteger(said) ? said : 500;
+    // (What it asked to spend wasn't committed: a refused or failed ask's line says $0.)
+    deps.apps.record(grant, tool, tool.name, status === 403 || status === 429 ? "refused" : "failed", { ...extra, usd: 0, status });
     return { content: [{ type: "text", text: `Invincible: ${message}` }], isError: true };
   }
 }

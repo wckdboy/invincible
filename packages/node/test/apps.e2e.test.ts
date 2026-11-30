@@ -253,6 +253,12 @@ describe("an app connects", () => {
     expect(hits.filter((h) => h.method === "POST").length).toBe(before);
     expect((await client.callTool({ name: "connector_call", arguments: { connector: "forge", tool: "me", args: {} } })).isError).toBeFalsy();
 
+    // A call that fails says so in the ledger by its status: the error, which quotes what the app sent, isn't in it.
+    const failed = await client.callTool({ name: "connector_tool", arguments: { connector: "words-the-app-sent", tool: "x" } });
+    expect(failed.isError).toBe(true);
+    expect(text(failed)).toContain("words-the-app-sent");
+    expect(JSON.stringify((await as("ledger")).body)).not.toContain("words-the-app-sent");
+
     // Your mail, Drive, Home Assistant and books are never an app's.
     expect((await as("setConnector", { id: "home-assistant", manifest: { id: "home-assistant", label: "Home", origin: `http://127.0.0.1:${upstream.port}`, tools: { states: { description: "States.", method: "GET", path: "/states", class: "read" } } } })).status).toBe(200);
     const privateCall = await client.callTool({ name: "connector_call", arguments: { connector: "home-assistant", tool: "states", args: {} } });
@@ -339,7 +345,7 @@ describe("its asks for work, and its money", () => {
     expect(line).toMatchObject({ run: `app.${grant.id}`, reason: "Test App", detail: `app=${grant.id} client=app.example.test tool=team_ask agent=ada usd=1.50 ok` });
     expect(JSON.stringify(lines)).not.toContain("Tidy the README");
     // A refused one is a refusal, saying why in the node's words.
-    expect(lines.find((l) => l.resource === "app" && l.target === "team_ask" && l.detail?.includes("agent=lin"))).toMatchObject({ verdict: "deny", detail: `app=${grant.id} client=app.example.test tool=team_ask agent=lin usd=0.10 refused: this app may ask only ada for work` });
+    expect(lines.find((l) => l.resource === "app" && l.target === "team_ask" && l.detail?.includes("agent=lin"))).toMatchObject({ verdict: "deny", detail: `app=${grant.id} client=app.example.test tool=team_ask agent=lin usd=0.00 refused 403` });
     await client.close();
   });
 });

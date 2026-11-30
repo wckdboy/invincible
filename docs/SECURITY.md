@@ -1880,9 +1880,10 @@ internet, so it is off until you open it, and small.
 - **Counted and said.** 120 calls a minute and 5,000 a day a grant (the day's count kept across a restart); past
   either, refused (429). Every call is a ledger line, replicated: `resource` `app`, `target` the tool, `run`
   `app.<grant>`, `reason` the app's name, `verdict` allow (or deny where the node refused it), and `detail`
-  `app=<grant> client=<metadata host or registered id> tool=<name> agent=<asked or -> usd=<committed> ok|failed|refused[: why]`,
-  never its arguments or what came back. A new connection, a scope waiting, a limit reached and a sign-in used twice
-  are each a notice to every device of yours; a revocation clears them.
+  `app=<grant> client=<metadata host or registered id> tool=<name> agent=<asked or -> usd=<committed> ok|failed <status>|refused <status>`,
+  never its arguments, what came back, or a word of an error (which may quote them). A new connection, a scope waiting, a limit reached and a sign-in used twice
+  are each a notice to every device of yours, a limit told once a day for each kind (a notice replicates too); a
+  revocation clears them (`apps-said.test.ts`).
 - **Your control.** Settings → Permissions → Connected apps (any device of yours sees each app's grant, last use,
   calls today and what it committed; a device that holds `fleet:admin` turns apps on and off, approves, and sets a
   limit; any of yours revokes), and `invincible apps list|on|off|approve|decline|limit|revoke`.

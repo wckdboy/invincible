@@ -84,6 +84,8 @@ export class Apps {
   private readonly now: () => number;
   /** Calls in the current minute, per grant (in memory: a restart forgets a minute's count, never a day's). */
   private readonly minute = new Map<string, { at: number; n: number }>();
+  /** The day each of a grant's limits was last told of: a notice replicates to every node, so each is told once a day. */
+  private readonly told = new Map<string, number>();
 
   constructor(private readonly opts: AppsOptions) {
     this.now = opts.now ?? Date.now;
@@ -100,7 +102,7 @@ export class Apps {
   event(event: AuthEvent): void {
     const grant = event.grant;
     if (event.kind === "limit") {
-      this.limitReached(grant, `reached its spend limit ($${grant.dailyUsd.toFixed(2)} a day; $${event.left.toFixed(2)} left)`);
+      this.limitReached(grant, "spend", `reached its spend limit ($${grant.dailyUsd.toFixed(2)} a day; $${event.left.toFixed(2)} left). Raise its limit in Settings → Permissions → Connected apps if you want it to do more.`);
       return;
     }
     if (event.kind === "reused") {
@@ -220,6 +222,7 @@ export class Apps {
     const after = this.opts.auth.setDaily(grant.id, input.dailyUsd);
     this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} usd/day=${input.dailyUsd} by=${p.device}` });
     this.opts.clearNotice(appLimitNotice(grant.id));
+    this.told.delete(`${grant.id}:spend`);
     return this.view(after);
   }
 
@@ -233,7 +236,8 @@ export class Apps {
   }
 
   private clear(id: string): void {
-    for (const key of [appConnectedNotice(id), appWaitingNotice(id), appLimitNotice(id)]) this.opts.clearNotice(key);
+    for (const key of [appConnectedNotice(id), appWaitingNotice(id), appLimitNotice(id), appReusedNotice(id)]) this.opts.clearNotice(key);
+    for (const kind of ["minute", "day", "spend"]) this.told.delete(`${id}:${kind}`);
   }
 
   private waitingNotice(grant: Grant): void {
@@ -297,8 +301,9 @@ export class Apps {
     this.minute.set(grant.id, { at: minute, n: inMinute });
     const today = (this.opts.db.query<{ n: number }, [string, number]>("SELECT n FROM app_calls WHERE grant_id = ? AND day = ?").get(grant.id, day(now))?.n ?? 0) + 1;
     if (inMinute > APP_LIMITS.callsPerMinute || today > APP_LIMITS.callsPerDay) {
-      const which = inMinute > APP_LIMITS.callsPerMinute ? `${APP_LIMITS.callsPerMinute} calls a minute` : `${APP_LIMITS.callsPerDay.toLocaleString("en")} calls a day`;
-      if (inMinute === APP_LIMITS.callsPerMinute + 1 || today === APP_LIMITS.callsPerDay + 1) this.limitReached(grant, `it reached its ${which}`);
+      const daily = today > APP_LIMITS.callsPerDay;
+      const which = daily ? `${APP_LIMITS.callsPerDay.toLocaleString("en")} calls a day` : `${APP_LIMITS.callsPerMinute} calls a minute`;
+      this.limitReached(grant, daily ? "day" : "minute", `reached its ${which}. It is refused until the limit resets.`);
       return `this app reached its ${which}: try again later`;
     }
     this.opts.db.query("INSERT INTO app_calls (grant_id, day, n) VALUES (?, ?, 1) ON CONFLICT (grant_id, day) DO UPDATE SET n = n + 1").run(grant.id, day(now));
@@ -307,13 +312,20 @@ export class Apps {
     return null;
   }
 
-  /** It reached a limit: said once in its window (a notice keyed by the grant), and in the ledger. */
-  limitReached(grant: Grant, what: string): void {
-    this.opts.notice(appLimitNotice(grant.id), "warn", `"${grant.client.name}" reached a limit`, `The app "${grant.client.name}" ${what}. ${what.includes("spend") ? "Raise its limit in Settings → Permissions → Connected apps if you want it to do more." : "It is refused until the limit resets."}`);
+  /** It reached a limit: told once a day for each kind of limit, however often it runs into it (a raised one, told anew). */
+  private limitReached(grant: Grant, kind: "minute" | "day" | "spend", words: string): void {
+    const key = `${grant.id}:${kind}`;
+    const today = day(this.now());
+    if (this.told.get(key) === today) return;
+    this.told.set(key, today);
+    this.opts.notice(appLimitNotice(grant.id), "warn", `"${grant.client.name}" reached a limit`, `The app "${grant.client.name}" ${words}`);
   }
 
-  /** The ledger line of one call: the app, the tool, the agent it asked and what it committed; never the arguments. */
-  record(grant: Grant, tool: PrimaryTool | null, name: string, outcome: "ok" | "failed" | "refused", extra: { agent?: string; usd?: number; why?: string } = {}): void {
+  /**
+   * The ledger line of one call: the app, the tool, the agent it asked, what it committed and how it ended, by its status
+   * alone. Never its arguments, and no word of an error, which may quote them: the line replicates to every node.
+   */
+  record(grant: Grant, tool: PrimaryTool | null, name: string, outcome: "ok" | "failed" | "refused", extra: { agent?: string; usd?: number; status?: number } = {}): void {
     const cls = !tool ? "read" : tool.annotations?.readOnlyHint ? "read" : tool.annotations?.destructiveHint ? "delete" : tool.name === "team_ask" ? "create" : "modify";
     this.opts.ledger({
       class: cls,
@@ -321,7 +333,7 @@ export class Apps {
       verdict: outcome === "refused" ? "deny" : "allow",
       run: appArm(grant.id),
       reason: grant.client.name,
-      detail: `app=${grant.id} client=${clientPlace(grant)} tool=${name} agent=${extra.agent ?? "-"} usd=${(extra.usd ?? 0).toFixed(2)} ${outcome}${extra.why ? `: ${extra.why}` : ""}`,
+      detail: `app=${grant.id} client=${clientPlace(grant)} tool=${name} agent=${extra.agent ?? "-"} usd=${(extra.usd ?? 0).toFixed(2)} ${outcome}${extra.status === undefined ? "" : ` ${extra.status}`}`,
     });
   }
 
