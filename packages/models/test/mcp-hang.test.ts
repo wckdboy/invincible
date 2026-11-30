@@ -83,6 +83,16 @@ describe("an MCP server that never answers", () => {
     }, 20_000);
   }
 
+  test("nor is a fetch that takes no Stop waited on", async () => {
+    const { manifest } = serving("nothing");
+    const deaf = ((input: string | URL | Request, init?: RequestInit) => (String(init?.body ?? "").includes("notifications/initialized") ? never() : fetch(input, init))) as typeof fetch;
+    const { how, ms } = await ended(callMcpTool({ vault: vault(), fetch: deaf, timeoutMs: 500 }, manifest, call));
+    expect([how === "still going", (how as { unknown?: string }).unknown]).toEqual([false, undefined]);
+    expect(ms).toBeLessThan(4_000);
+    const goodbye = ((input: string | URL | Request, init?: RequestInit) => (init?.method === "DELETE" ? never() : fetch(input, init))) as typeof fetch;
+    expect((await ended(callMcpTool({ vault: vault(), fetch: goodbye, timeoutMs: 2_000 }, manifest, call))).how).toMatchObject({ ok: true, body: "done" });
+  }, 20_000);
+
   test("its goodbye: what it answered is had all the same, once the goodbye's short time is over", async () => {
     const { asked, manifest } = serving("DELETE");
     const { how, ms } = await ended(callMcpTool({ vault: vault() }, manifest, call));

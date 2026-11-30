@@ -169,7 +169,8 @@ describe("a script's call that changes something, over a connection kept from on
       try {
         for (let i = 0; i < 2; i++) expect((await call("GET")).status).toBe(200);
         await Bun.sleep(20);
-        expect((await call(method)).status).toBe(502);
+        const lost = await call(method);
+        expect([lost.status, ((await lost.json()) as { error: { message: string } }).error.message]).toEqual([502, expect.stringContaining("gave no answer, so it may have gone through (look before you send it again)")]);
         expect(read).toEqual(["GET on 1", "GET on 1", `${method} on 2`]);
       } finally {
         api.close();

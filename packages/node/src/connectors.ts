@@ -741,7 +741,7 @@ export class ConnectorService {
       const hlc = this.o.store.lww(`action-done:${action.id}`)?.hlc;
       const at = hlc ? decodeHlc(hlc).ms : 0;
       if (this.now() - at >= UNKNOWN_ASKS_MS) continue;
-      const answered = all.some((a) => a.connector === action.connector && a.tool === action.tool && a.state !== "waiting" && a.state !== "expired" && !a.order && !a.self && repeats(a.why, action.id));
+      const answered = all.some((a) => a.connector === action.connector && a.tool === action.tool && a.state !== "waiting" && a.state !== "expired" && repeats(a.why, action.id));
       if (!answered) return { id: action.id, at };
     }
     return null;

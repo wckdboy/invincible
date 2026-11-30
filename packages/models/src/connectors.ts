@@ -161,7 +161,7 @@ export async function sendConnectorRequest(ctx: SendContext, manifest: Connector
   // (What changes something, its answer lost, may have gone through: never said to have failed, or not to have left.)
   const changes = request.class !== "read";
   // (A stand-in for fetch takes its body as a text.)
-  const handed = changes && request.body !== undefined && !ctx.fetch ? handedOver(request.body) : null;
+  const handed = request.body !== undefined && !ctx.fetch ? handedOver(request.body) : null;
   if (handed) headers.set("content-length", String(handed.length));
   const timeout = AbortSignal.timeout(ctx.timeoutMs ?? 30_000);
   const answer = await plainly(ctx.fetch)(request.url, {

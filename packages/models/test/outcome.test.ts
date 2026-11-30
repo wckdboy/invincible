@@ -345,7 +345,8 @@ describe("an MCP call that changes something", () => {
     });
     test("an answer of 200 that is no JSON-RPC, or that couldn't be read: nobody knows", async () => {
       for (const text of ["<html>401</html>", "{", '{"jsonrpc":"2.0"}']) expect([text, (await answered("200", text)).error ?? (await answered("200", text)).result?.unknown]).toEqual([text, expect.anything()]);
-      expect((await answered("200", "{")).error).toBeInstanceOf(OutcomeUnknown);
+      const unread = (await answered("200", "{")).error;
+      expect([unread instanceof OutcomeUnknown, unread?.message]).toEqual([true, "its answer was no result"]);
     });
   });
 

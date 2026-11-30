@@ -134,6 +134,10 @@ describe("an approved send whose answer is lost", () => {
     const v = world({ manifest: { ...forge(), private: true } });
     const secret = await v.approved();
     expect(secret.receipt).toBe("outcome unknown: it answered 503. It may have gone through: nothing is sent again by itself");
+    v.service.sign({ connector: "forge", tool: "post", args: { text: "under" }, label: "Posts" }, null);
+    v.pass(25 * HOUR);
+    const byOrder = await thrown(v.service.call({ connector: "forge", tool: "post", args: { text: "under" } }, { kind: "agent", by: "arm:team.0123456789.ada" }));
+    expect(byOrder.message).toBe("outcome unknown: it answered 503. Don't send it again: it may have gone through, and your owner is told.");
     const told = await thrown(v.service.call({ connector: "forge", tool: "post", args: { text: "mine" } }, { kind: "owner", device: "c_phone" }));
     expect(told.message).toBe("Forge: it answered 503, so it may have gone through. Look before you send it again.");
     expect(JSON.stringify([v.notices(), v.ledger])).not.toContain("try later");
@@ -438,6 +442,10 @@ describe("the same call, after one whose outcome is unknown", () => {
     const outcome = await own;
     expect([outcome.status, shipped]).toEqual(["asked", 0]);
     expect(w.action((outcome as { action: string }).action).why).toStartWith("The same call was sent at");
+    // (Another's too, which its own approval would have answered unseen.)
+    const other = { ...args, artifact: "art_BBBBBBBBBBBBBBBBBBBBBB", branch: "invincible/another" };
+    const also = await w.service.call({ connector: "github", tool: "ship", args: other }, primary);
+    expect([also.status, (also as { before?: string }).before, shipped]).toEqual(["asked", expect.stringMatching(/^A call of the same tool was sent at/), 0]);
     // (And with none lost, it is its own to approve: what made this one ask is what was lost.)
     w.service.decide((outcome as { action: string }).action, false, null);
     expect([(await w.service.call({ connector: "github", tool: "ship", args: { ...args, branch: "invincible/other" } }, primary)).status, shipped]).toEqual(["done", 1]);
