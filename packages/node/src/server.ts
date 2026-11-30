@@ -5,6 +5,7 @@ import {
   handoffOnPlans,
   type TeamWorkspace,
   ZONE_HEADER,
+  CHANGE_KEYS_READ,
   isKeyed,
   LATE,
   type FabricSettingView,
@@ -3931,6 +3932,8 @@ export function createApp(ctx: AppContext) {
       fleetName: ctx.store.genesis?.name ?? null,
       // Your agent's name, the node's to say (its persona's): the apps and inv call it this.
       primaryName: PRIMARY_NAME,
+      // It takes a change's key (core's change-key.ts): a node from before refuses an input with one.
+      changeKeys: CHANGE_KEYS_READ,
     }),
     live: (_input, p, req) => liveStream(p, req),
     fleet: () => fleetView(),

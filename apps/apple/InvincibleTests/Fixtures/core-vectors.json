@@ -47942,6 +47942,7 @@
         "takes": false
       }
     ],
+    "read": 1,
     "keptMs": 86400000,
     "heldMs": 300000,
     "routes": [

@@ -19,6 +19,12 @@ import { randomId } from "./bytes.ts";
 /** A change's key: 128 random bits, base64url. Fixed-width, so that nothing else (an id, a name) is ever taken for one. */
 export const CHANGE_KEY = /^[A-Za-z0-9_-]{22}$/;
 
+/**
+ * What a node says of itself in whoami (`changeKeys`): it takes keys. One from before says nothing and refuses an input
+ * with a key (its inputs are strict), so an app that may meet one sends a key only to a node that says it.
+ */
+export const CHANGE_KEYS_READ = 1;
+
 /** How long the node remembers what came of a change by its key. */
 export const CHANGE_KEPT_MS = 24 * 60 * 60_000;
 

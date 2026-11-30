@@ -2814,6 +2814,8 @@ const CHANGE_STEPS: { name: string; steps: { send: string; status: number; byNod
 ];
 const changeKeys = {
   keys: [CHANGE_KEY_SAMPLE, `${"a".repeat(18)}-_Z9`, "", "a".repeat(21), "a".repeat(23), `${"a".repeat(20)}+/`, `${"a".repeat(21)}=`].map((key) => ({ key, takes: core.CHANGE_KEY.test(key) })),
+  // (whoami's `changeKeys`, of a node that takes keys; one from before says nothing, and refuses an input with one.)
+  read: core.CHANGE_KEYS_READ,
   keptMs: core.CHANGE_KEPT_MS,
   heldMs: HELD_MS,
   routes: changeRoutes,

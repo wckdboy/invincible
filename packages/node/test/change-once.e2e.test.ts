@@ -244,6 +244,11 @@ describe("a change sent again with its key, after its answer was lost", () => {
     expect([never.status, never.body.unknown]).toEqual([502, undefined]);
   });
 
+  test("a node says that it takes keys, so an app sends one to no node that would refuse it", async () => {
+    const whoami = (await (await fetch(`http://127.0.0.1:${port}/api/whoami`, { headers: { authorization: `Bearer ${home.adminToken()}` } })).json()) as { changeKeys?: unknown };
+    expect(whoami.changeKeys).toBe(1);
+  });
+
   test("a key that isn't one is refused before anything is done", async () => {
     for (const key of ["short", "x".repeat(23), "not base64url!!!!!!!!!", 5]) expect((await said("postTeamMessage", { room: "forge", text: "no", key })).status).toBe(400);
   });
