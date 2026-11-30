@@ -58,8 +58,10 @@ const registryEntry = (version: string) => ({
 });
 const hosted = { server: { name: "com.example/weather", description: "Weather.", version: "1.0.0", remotes: [{ type: "streamable-http", url: "https://mcp.example.test/mcp" }] }, _meta: { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true, publishedAt: "2026-11-01T00:00:00Z" } } };
 let registryAsked = 0;
-/** Held until it resolves: npm's answer; and who was asked that nobody here stands in for. */
+/** Held until it resolves: the MCP Registry's answer, and npm's; and who was asked that nobody here stands in for. */
+let registryAnswers: Promise<unknown> = Promise.resolve();
 let npmAnswers: Promise<unknown> = Promise.resolve();
+const unlessLeft = (held: Promise<unknown>, init?: RequestInit) => Promise.race([held, new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))]);
 const elsewhere: string[] = [];
 
 const standInFetch: typeof fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -67,12 +69,13 @@ const standInFetch: typeof fetch = (async (input: string | URL | Request, init?:
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   if (url.host === "registry.modelcontextprotocol.io") {
     registryAsked++;
+    await unlessLeft(registryAnswers, init);
     if (url.pathname === "/v0.1/servers") return json({ servers: [registryEntry(latest), hosted], metadata: { count: 2 } });
     if (url.pathname.startsWith("/v0.1/servers/io.github.example-org%2Fnotes/versions/")) return json(registryEntry(latest));
     return json({ title: "Not Found", status: 404 }, 404);
   }
   if (url.host === "registry.npmjs.org") {
-    await Promise.race([npmAnswers, new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))]);
+    await unlessLeft(npmAnswers, init);
     const [encoded, version] = url.pathname.slice(1).split("/");
     const name = decodeURIComponent(encoded!);
     if (!version) return json({ "dist-tags": { latest } });
@@ -113,8 +116,12 @@ const images = new Set<string>();
 /** Volumes it says are in use, as Docker does of one a container has. */
 const inUse = new Set<string>();
 const asked: string[][] = [];
-/** Held until it resolves: an install under way. */
+/** Held until it resolves: an install under way, and a pull; and the containers it won't remove, by a part of their name. */
 let installing: Promise<unknown> = Promise.resolve();
+let pulling: Promise<unknown> = Promise.resolve();
+let stays = "";
+/** Whether its client was ended before `held` was over, as Docker's is where a job is left. */
+const ended = (held: Promise<unknown>, signal?: AbortSignal) => Promise.race([held.then(() => false), new Promise<boolean>((resolve) => signal?.addEventListener("abort", () => resolve(true)))]);
 let installs: Record<string, { lock: string; command: string } | "mismatch" | "dies"> = {
   [INTEGRITY("A")]: { lock: "L".repeat(43), command: "notes-mcp" },
   [INTEGRITY("B")]: { lock: "M".repeat(43), command: "notes-mcp" },
@@ -126,7 +133,9 @@ const docker = async (args: string[], _timeout?: number, signal?: AbortSignal) =
   if (args[0] === "info") return ok("linux\n");
   if (args[0] === "image" && args[1] === "rm") return images.delete(args.at(-1)!) ? ok() : { code: 1, stdout: "", stderr: "no such image" };
   if (args[0] === "image") return !args.at(-1)!.includes("@") || images.has(args.at(-1)!) ? ok("sha256:x\n") : { code: 1, stdout: "", stderr: "no such image" };
-  if (args[0] === "pull") return images.add(args.at(-1)!), ok();
+  if (args[0] === "pull") return (await ended(pulling, signal)) ? { code: 137, stdout: "", stderr: "" } : (images.add(args.at(-1)!), ok());
+  if (stays && args[0] === "rm" && args.at(-1)!.includes(stays)) return { code: 1, stdout: "", stderr: "could not kill container" };
+  if (stays && args[0] === "ps" && args.some((a) => a.startsWith("name=") && a.includes(stays))) return ok(args.find((a) => a.startsWith("name="))!.slice("name=^".length, -1));
   if (args[0] === "volume") {
     const name = args.at(-1)!;
     if (args[1] === "create") volumes.set(name, args.flatMap((a, i) => (args[i - 1] === "--label" ? [a] : [])));
@@ -139,8 +148,7 @@ const docker = async (args: string[], _timeout?: number, signal?: AbortSignal) =
     return ok();
   }
   if (args[0] === "run" && args.includes("/bin/bash")) {
-    // (Its client is ended where it is left, as Docker's is.)
-    if (await Promise.race([installing.then(() => false), new Promise<boolean>((resolve) => signal?.addEventListener("abort", () => resolve(true)))])) return { code: 137, stdout: "", stderr: "" };
+    if (await ended(installing, signal)) return { code: 137, stdout: "", stderr: "" };
     const digest = args.find((a) => a.startsWith("DIGEST="))!.slice("DIGEST=".length);
     const found = installs[digest];
     if (!found || found === "mismatch") return { code: 3, stdout: "", stderr: "digest mismatch: npm gave \u009b31m…" };
@@ -406,6 +414,25 @@ describe("an MCP server shipped as a package", () => {
     const stopped = (await connector("notes"))!.package!.sandbox;
     expect(stopped).toMatchObject({ state: "stopped", why: "idle for 10 minutes" });
     expect((await arm("callConnector", { connector: "notes", tool: "echo", args: { text: "b" } })).body.result.body).toBe("echo: b");
+  });
+
+  test("a sandbox Docker won't remove is tried again as this node tidies, and no second starts until it is gone", async () => {
+    await approved("stays", { classes: { "*": "read" } });
+    const call = () => arm("callConnector", { connector: "stays", tool: "echo", args: { text: "a" } });
+    expect((await call()).status).toBe(200);
+    stays = "invincible-mcp-stays-server-";
+    const tried = () => asked.filter((a) => a[0] === "rm" && a.at(-1)!.includes("invincible-mcp-stays-server-")).length;
+    await admin("stopPackage", { id: "stays" });
+    const before = spawned.length;
+    const refused = await call();
+    expect([refused.status, refused.body.error, spawned.length]).toEqual([424, expect.stringMatching(/last sandbox is still there: Docker wouldn't remove it \(invincible-mcp-stays-server-/), before]);
+    expect((await connector("stays"))!.package!.sandbox.why).toContain("last sandbox is still there");
+    const removals = tried();
+    await daemon.packages.tidy();
+    expect(tried()).toBeGreaterThan(removals);
+    stays = "";
+    expect((await call()).status).toBe(200);
+    await remove("stays");
   });
 
   test("a text answer that is JSON nested past the bound is withheld, whole or over its parts; other text is as it came", async () => {
@@ -845,17 +872,27 @@ describe("a start, and what is held to what you approved", () => {
   });
 
   test("a review left while it is prepared ends where it stands, and leaves nothing", async () => {
-    // As its registry is asked, before anything is made of it.
-    let answer!: () => void;
-    npmAnswers = new Promise<void>((resolve) => (answer = resolve));
+    // As the MCP Registry is asked, its package's registry, and its image is pulled: before anything is made of it.
     const runs = asked.length;
-    const early = admin("reviewPackage", { id: "leaving", ref: "npm:@example/other-mcp@2.0.0" });
-    await Bun.sleep(50);
-    expect((await admin("dismissPackageReview", { id: "leaving" })).status).toBe(200);
-    expect((await Promise.race([early, Bun.sleep(3_000).then(() => ({ status: "ran on" }))])).status).toBe(409);
-    answer();
-    npmAnswers = Promise.resolve();
+    const image = { id: "leaving", ref: "oci:ghcr.io/example/notes:1.0.0" };
+    for (const [step, input, hold, begun] of [
+      ["its entry", { id: "leaving", server: { name: "io.github.example-org/notes" } }, (p: Promise<unknown>) => (registryAnswers = p), () => registryAsked > 0],
+      ["its package", { id: "leaving", ref: "npm:@example/other-mcp@2.0.0" }, (p: Promise<unknown>) => (npmAnswers = p), () => true],
+      ["its image", image, (p: Promise<unknown>) => (pulling = p), () => asked.slice(runs).some((a) => a[0] === "pull")],
+    ] as const) {
+      let answer!: () => void;
+      hold(new Promise<void>((resolve) => (answer = resolve)));
+      registryAsked = 0;
+      const early = admin("reviewPackage", input);
+      await until(`${step} to be asked for`, begun);
+      await Bun.sleep(50);
+      expect([step, (await admin("dismissPackageReview", { id: "leaving" })).status]).toEqual([step, 200]);
+      expect([step, (await Promise.race([early, Bun.sleep(3_000).then(() => ({ status: "ran on" }))])).status]).toEqual([step, 409]);
+      answer();
+      hold(Promise.resolve());
+    }
     expect(asked.slice(runs).filter((a) => a[0] === "run" || (a[0] === "volume" && a[1] === "create"))).toEqual([]);
+    expect(images.size).toBe(0);
     // As it installs (its container ends with it), and as its server is listed.
     let go!: () => void;
     installing = new Promise<void>((resolve) => (go = resolve));

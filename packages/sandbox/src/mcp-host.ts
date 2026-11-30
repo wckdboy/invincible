@@ -95,6 +95,9 @@ export interface McpVolume {
 /** An install that isn't what was reviewed (another version, another digest): refused, and its volume taken away. */
 export class InstallRefused extends Error {}
 
+/** Its last sandbox is there still, by its name: none is started beside it. */
+export class SandboxStuck extends Error {}
+
 export interface McpServerHostOptions {
   node: string;
   /** A folder of the node's own, where each server's proxy's socket gets a folder of its own (short: a socket's path is at most 100 bytes). */
@@ -353,7 +356,7 @@ export class McpServerHost {
   async start(id: string, pkg: ConnectorPackage, o: { volume: string | null; image?: PulledImage | null; secrets: Record<string, string> }): Promise<McpServerProcess> {
     // (One of its that Docker wouldn't remove may run still, with its secrets, on what this one would.)
     for (const [name, of] of [...this.stuck]) {
-      if (of.connector === id && of.server && !(await this.clear(name, id, true))) throw new Error("its last sandbox is still there: Docker wouldn't remove it");
+      if (of.connector === id && of.server && !(await this.clear(name, id, true))) throw new SandboxStuck(`its last sandbox is still there: Docker wouldn't remove it (${name})`);
     }
     const tag = newTag();
     const data = this.dataOf(id, pkg);

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConnectorPackage } from "@invincible/core";
@@ -86,6 +86,20 @@ describe("an install", () => {
       expect(asked.at(-1)!.slice(0, 2)).toEqual(["volume", "rm"]);
     }
   });
+
+  test("what is left ends docker's own client, not its timer", async () => {
+    // (A real one: a stand-in program that would take a minute.)
+    const slow = join(root, "docker");
+    writeFileSync(slow, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
+    const host = new McpServerHost({ node: "n1", root, bin: slow });
+    const leaving = new AbortController();
+    const pulled = host.pull("ghcr.io/example/notes@sha256:0", leaving.signal).catch((error: Error) => error.message);
+    await Bun.sleep(100);
+    leaving.abort(new Error("you left it"));
+    expect(await pulled).toBe("you left it");
+    // Left before it began, it ends as it begins.
+    expect(await host.pull("ghcr.io/example/notes@sha256:0", leaving.signal).catch((error: Error) => error.message)).toBe("you left it");
+  }, 20_000);
 
   test("one that is left while it runs ends then, and leaves nothing", async () => {
     const asked: string[][] = [];

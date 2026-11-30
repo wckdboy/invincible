@@ -32,7 +32,7 @@ import {
 } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { type DiscoveredTool, discoverMcpTools, fitMcpTools, installedConnector, installedConnectors, latestVersion, measureImage, mergeMcpTools, pinPackage, redactShort, registryServer, RegistryError, searchRegistry, StdioBroken, StdioMcpServer } from "@invincible/models";
-import { IMAGE_ARCH, imageName, type Installed, InstallRefused, type LedgerEntryInput, type McpServerHost, type McpServerProcess, type McpVolume, pinTag, publicName, type PulledImage } from "@invincible/sandbox";
+import { IMAGE_ARCH, imageName, type Installed, InstallRefused, type LedgerEntryInput, type McpServerHost, type McpServerProcess, type McpVolume, pinTag, publicName, type PulledImage, SandboxStuck } from "@invincible/sandbox";
 import type { z } from "zod";
 
 /*
@@ -850,6 +850,7 @@ export class McpPackages {
     try {
       process = own.process = await host.start(manifest.id, pkg, { ...place, secrets });
     } catch (error) {
+      if (error instanceof SandboxStuck) throw new ConnectorError(`${manifest.label} isn't running: ${error.message}; this node tries again`);
       throw this.unstarted(manifest, "its sandbox couldn't be started", error);
     }
     const channel = new StdioMcpServer(process, Object.values(secrets), this.now);
