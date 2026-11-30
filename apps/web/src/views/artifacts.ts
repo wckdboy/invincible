@@ -20,6 +20,7 @@ import {
   tarArchive,
 } from "../lib/artifacts.ts";
 import { Once } from "../lib/once.ts";
+import { machineOf } from "../lib/sandbox.ts";
 import { plural } from "../lib/text.ts";
 import { absoluteTime, relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, empty, errorState, field, formActions, pageHead, skeletonRows, spinner } from "../ui/controls.ts";
@@ -337,7 +338,7 @@ export function openKeepWork(ctx: Ctx, sandbox: SandboxView, on: string | null):
     },
     field("Folder", folder, { hint: "A folder under /work. Runs write their results to /work/out." }),
     field("Label (optional)", label, { hint: "How it shows up under Artifacts." }),
-    callout("quiet", `Your agent copies the files out and keeps them on ${sandbox.node} after the sandbox is gone, up to 512 MB and 5,000 files, each with its SHA-256.`),
+    callout("quiet", `Your agent copies the files out and keeps them on ${machineOf(sandbox.node, { self: ctx.whoami, devices: ctx.live.fleet.value?.devices })} after the sandbox is gone, up to 512 MB and 5,000 files, each with its SHA-256.`),
     status,
     formActions(button("Cancel", { onClick: () => sheet.close() }), keep),
   );

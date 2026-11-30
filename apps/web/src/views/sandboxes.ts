@@ -3,7 +3,7 @@ import { ApiError, isUnavailable } from "../api.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { bytesLabel } from "../lib/artifacts.ts";
 import { Once } from "../lib/once.ts";
-import { diskUse, gatewayUse, IMAGES, isLab, ISOLATION, type IsolationChoice, isolationPlan, makesSandboxes } from "../lib/sandbox.ts";
+import { diskUse, gatewayUse, IMAGES, isLab, ISOLATION, type IsolationChoice, isolationPlan, machineOf, makesSandboxes } from "../lib/sandbox.ts";
 import { gb, parseCommand, plural } from "../lib/text.ts";
 import { duration, minutesLabel, relativeTime } from "../lib/time.ts";
 import { asCaps, type ExecResult, type NetworkMode } from "../types.ts";
@@ -211,7 +211,7 @@ export function openCreateSandbox(ctx: Ctx): void {
             const { sandbox } = await ctx.api.once<{ sandbox: SandboxView }>(making, "/api/sandboxes", body);
             sheet.close();
             sandboxesChanged.update((n) => n + 1);
-            toast(`${sandbox.name} is ready`, { tone: "ok", description: `On ${sandbox.node}, ${NETWORK[sandbox.network]?.label.toLowerCase() ?? sandbox.network}.` });
+            toast(`${sandbox.name} is ready`, { tone: "ok", description: `On ${machineNamed(ctx, sandbox.node)}, ${NETWORK[sandbox.network]?.label.toLowerCase() ?? sandbox.network}.` });
           } catch (error) {
             replace(status, isUnavailable(error) ? callout("warn", "Sandboxes aren't available on that node yet.") : callout("danger", errorMessage(error)));
           }
@@ -264,6 +264,9 @@ export function openCreateSandbox(ctx: Ctx): void {
   } else replace(providersBox, h("span", { class: "tiny subtle" }, "Provider list needs the mind:read scope."));
 }
 
+/** A sandbox's machine, by its name. */
+const machineNamed = (ctx: Ctx, id: string): string => machineOf(id, { self: ctx.whoami, devices: ctx.live.fleet.value?.devices });
+
 const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "");
 
 export function openConsole(ctx: Ctx, sandbox: SandboxView, on: string | null): void {
@@ -276,7 +279,7 @@ export function openConsole(ctx: Ctx, sandbox: SandboxView, on: string | null): 
   /** The command whose answer was lost, while nothing else has been run since: run again, it is that one. */
   let lost: string | null = null;
   const line = (cls: string, text: string) => out.append(h("div", { class: cls }, text));
-  line("sys", `${sandbox.name} on ${sandbox.node} · ${sandbox.network} · commands run with a 60 s timeout`);
+  line("sys", `${sandbox.name} on ${machineNamed(ctx, sandbox.node)} · ${sandbox.network} · commands run with a 60 s timeout`);
 
   async function exec(event: Event): Promise<void> {
     event.preventDefault();

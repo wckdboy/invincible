@@ -7,6 +7,10 @@ import { gb } from "./text.ts";
  * says it plainly before you create one. Pure, so unit-tested.
  */
 
+/** The machine a sandbox is on, by its name (a sandbox says its id): this one's, or one of your fleet's as it is known. */
+export const machineOf = (id: string, known: { self: { node: string; nodeName: string }; devices: readonly { id: string; name: string }[] | undefined }): string =>
+  known.devices?.find((device) => device.id === id)?.name ?? (id === known.self.node ? known.self.nodeName : "another machine of yours");
+
 /** The two images: the workshop (everyday work) and the Lab (mathematics, physics, engineering). */
 export const IMAGES = {
   workshop: "A shell with git, Python, Bun, build tools, ripgrep and jq.",

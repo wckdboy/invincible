@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { autoIsolation, diskUse, gatewayUse, growWords, isLab, isolationPlan, makesSandboxes } from "./sandbox.ts";
+import { autoIsolation, diskUse, gatewayUse, growWords, isLab, isolationPlan, machineOf, makesSandboxes } from "./sandbox.ts";
 import { gb } from "./text.ts";
 
 const ultra = { name: "ultra", vm: true };
@@ -95,4 +95,25 @@ describe("what a sandbox may reach through its gateway", () => {
     expect(gatewayUse("search")).toEqual({ kind: "search", label: "web search", title: "May search the web through your agent's own search engine" });
     expect(gatewayUse("anthropic")).toEqual({ kind: "models", label: "anthropic", title: "May use anthropic's models (your key stays in the vault)" });
   });
+});
+
+// The desk with fresh eyes, 30 November 2026: "invincible-sbx-3283849c0a is ready. On n_z50SoV8t…, gateway": a sandbox names
+// its machine by its id, and the page showed it to you.
+test("a sandbox's machine is called by its name, never its id", () => {
+  const at = { self: { node: "n_keep", nodeName: "keep" }, devices: [{ id: "n_keep", name: "keep" }, { id: "n_rack", name: "rack" }] };
+  expect(machineOf("n_keep", at)).toBe("keep");
+  expect(machineOf("n_rack", at)).toBe("rack");
+  // (Your machines not read yet: this one's name is known; another's isn't, and its id isn't one.)
+  expect(machineOf("n_keep", { ...at, devices: undefined })).toBe("keep");
+  expect(machineOf("n_rack", { ...at, devices: undefined })).toBe("another machine of yours");
+});
+
+test("no page says a sandbox's machine by its id", async () => {
+  const src = new URL("..", import.meta.url).pathname;
+  const said: string[] = [];
+  for await (const file of new Bun.Glob("**/*.ts").scan(src)) {
+    if (file.endsWith(".test.ts")) continue;
+    for (const line of (await Bun.file(`${src}${file}`).text()).split("\n")) if (/\$\{sandbox\.node\}/.test(line)) said.push(file);
+  }
+  expect(said).toEqual([]);
 });
