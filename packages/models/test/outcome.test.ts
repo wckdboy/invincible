@@ -54,9 +54,6 @@ beforeAll(async () => {
     packed: await answers(`HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-encoding: br\r\ncontent-length: 4\r\nconnection: close\r\n\r\nabcd`),
     packedRefusal: await answers(`HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\ncontent-encoding: br\r\ncontent-length: 4\r\nconnection: close\r\n\r\nabcd`),
     badGateway: await answers(http("502 Bad Gateway", "<html>Bad gateway</html>", "text/html")),
-    edgeTimeout: await answers(http("524 A Timeout Occurred", "<html>timeout</html>", "text/html")),
-    ownError: await answers(http("503 Service Unavailable", '{"error":"try later"}')),
-    failed: await answers(http("500 Internal Server Error", '{"error":"broken"}')),
     said: await answers(http("201 Created", '{"id":7}')),
   };
 });
@@ -102,17 +99,56 @@ describe("an HTTP request that changes something", () => {
     expect((await send("silent", "say", { signal: off.signal })).error).toBeInstanceOf(OutcomeUnknown);
   });
 
-  test("may have gone through, with the status that came: its answer broke off, or came packed, or a proxy spoke for it", async () => {
+  test("may have gone through, with the status that came: its answer broke off, or came packed", async () => {
     expect((await send("cut")).result).toMatchObject({ ok: false, status: 201, unknown: "it answered 201, and the answer broke off" });
     expect((await send("packed")).result).toMatchObject({ ok: false, status: 201, unknown: "it answered 201, and the answer couldn't be read" });
-    expect((await send("badGateway")).result).toMatchObject({ ok: false, status: 502, unknown: "a proxy before it answered 502" });
-    expect((await send("edgeTimeout")).result).toMatchObject({ ok: false, status: 524, unknown: "a proxy before it answered 524" });
-    expect((await send("badGateway")).result!.body).toStartWith("[Forge: a proxy before it answered 502, so it may have gone through: look before you send it again]");
   });
 
-  test("is known: what the service itself said, done, refused or failed, though a refusal broke off or came packed", async () => {
+  describe("is judged by its status alone, whatever the answer's type and whoever gave it", () => {
+    /** What one that answers `status` is taken for, its answer JSON or a page. */
+    const taken = async (status: number, headers = "") => {
+      const kinds = new Set<string>();
+      for (const type of ["application/json", "text/html"]) {
+        const port = await answers(http(`${status} Words`, type.includes("json") ? '{"a":1}' : "<html>a</html>", `${type}${headers}`));
+        const { result } = await send(`http://127.0.0.1:${port}`);
+        kinds.add(result!.unknown !== undefined ? (result!.ok ? "unknown but ok" : `unknown: ${result!.unknown}`) : result!.ok ? "done" : "not done");
+        expect([status, result!.status]).toEqual([status, status]);
+      }
+      return [...kinds].join(" / ");
+    };
+
+    for (const status of [200, 201, 202, 204, 207, 303]) test(`${status}: done`, async () => expect(await taken(status, status === 303 ? "\r\nlocation: /things/7" : "")).toBe("done"));
+    for (const status of [307, 308, 400, 401, 403, 404, 405, 409, 410, 413, 422, 425, 429, 451, 501, 505]) test(`${status}: not done`, async () => expect(await taken(status, status < 400 ? "\r\nlocation: /elsewhere" : "")).toBe("not done"));
+    for (const status of [300, 301, 302, 304, 408, 499, 500, 502, 503, 504, 506, 507, 508, 511, 520, 522, 524, 530, 599]) test(`${status}: nobody knows`, async () => expect(await taken(status, status < 400 && status !== 304 ? "\r\nlocation: /login" : "")).toBe(`unknown: it answered ${status}`));
+
+    test("its own words are kept as it said them", async () => {
+      const port = await answers(http("503 Service Unavailable", '{"error":"try later"}'));
+      expect((await send(`http://127.0.0.1:${port}`)).result!.body).toBe('{"error":"try later"}');
+    });
+
+    test("a redirect's says where it points, and none is followed", async () => {
+      const followed: string[] = [];
+      const elsewhere = await serve((socket) => socket.once("data", (data) => void (followed.push(String(data).split("\r\n")[0]!), socket.end(http("200 OK", "{}")))));
+      for (const [status, said] of [[303, "done: what came of it is at"], [302, "it points at"], [307, "not done: it points at"]] as const) {
+        const port = await answers(`HTTP/1.1 ${status} Words\r\nlocation: http://127.0.0.1:${elsewhere}/things/7\r\ncontent-length: 0\r\nconnection: close\r\n\r\n`);
+        expect((await send(`http://127.0.0.1:${port}`)).result!.body).toBe(`[Forge answered ${status}, ${said} http://127.0.0.1:${elsewhere}/things/7, which isn't followed]`);
+        const worded = await answers(`HTTP/1.1 ${status} Words\r\nlocation: /things/7\r\ncontent-length: 5\r\nconnection: close\r\n\r\nwords`);
+        expect((await send(`http://127.0.0.1:${worded}`)).result!.body).toEndWith("/things/7, which isn't followed]\nwords");
+        // (An answer of a read's is as it was.)
+        expect((await send(`http://127.0.0.1:${port}`, "read")).result).toMatchObject({ ok: false, status, body: "" });
+      }
+      // (One of its own, whatever is in it; and none that can't be read as an address.)
+      for (const [location, at] of [["/things/7?a=\u009bb", (port: number) => `[Forge answered 303, done: what came of it is at http://127.0.0.1:${port}/things/7?a=%C3%82%C2%9Bb, which isn't followed]`], ["http://[", () => ""]] as const) {
+        const own = await answers(`HTTP/1.1 303 See Other\r\nlocation: ${location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n`);
+        expect((await send(`http://127.0.0.1:${own}`)).result).toMatchObject({ ok: true, body: at(own) });
+      }
+      expect(followed).toEqual([]);
+    });
+  });
+
+  test("is known: what the service itself said, done or refused, though a refusal broke off or came packed", async () => {
     expect((await send("said")).result).toMatchObject({ ok: true, status: 201, body: '{"id":7}' });
-    for (const [at, status] of [["ownError", 503], ["failed", 500], ["cutRefusal", 422], ["packedRefusal", 403]] as const) {
+    for (const [at, status] of [["cutRefusal", 422], ["packedRefusal", 403]] as const) {
       const { result } = await send(at);
       expect([at, result?.ok, result?.status, result?.unknown]).toEqual([at, false, status, undefined]);
     }

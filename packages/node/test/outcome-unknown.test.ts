@@ -111,12 +111,39 @@ describe("an approved send whose answer is lost", () => {
   test("with the status a service or a proxy gave, where one came", async () => {
     const w = world();
     does = answer(says("502 Bad Gateway", "<html>bad</html>", "text/html"));
-    expect(await w.approved()).toMatchObject({ state: "failed", outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: a proxy before it answered 502 \(POST \/posts\)/) });
+    expect(await w.approved()).toMatchObject({ state: "failed", outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: it answered 502 \(POST \/posts\)/) });
     does = (socket) => {
       socket.write("HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: 400\r\n\r\n{");
       setTimeout(() => socket.destroy(), 20);
     };
     expect(await w.approved({ text: "two" })).toMatchObject({ outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: it answered 201, and the answer broke off/) });
+  });
+
+  test("what the service said with it is in its receipt and in your own call's answer, never in its notice; a private one's nowhere", async () => {
+    const w = world();
+    does = answer(says("503 Service Unavailable", '{"error":"try later"}'));
+    const action = await w.approved();
+    expect(action.receipt).toBe('outcome unknown: it answered 503 (POST /posts). It may have gone through: nothing is sent again by itself. It said: 503 {"error":"try later"}');
+    expect(w.notices()[0]!.body).not.toContain("try later");
+    const own = await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "mine" } }, { kind: "owner", device: "c_phone" }));
+    expect(own.message).toBe('Forge: it answered 503, so it may have gone through. Look before you send it again. It said: 503 {"error":"try later"}');
+    w.service.sign({ connector: "forge", tool: "post", args: { text: "under" }, label: "Posts" }, null);
+    const under = await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "under" } }, { kind: "agent", by: "arm:team.0123456789.ada" }));
+    expect(under.message).toBe('outcome unknown: it answered 503. Don\'t send it again: it may have gone through, and your owner is told. It said: 503 {"error":"try later"}');
+    const v = world({ manifest: { ...forge(), private: true } });
+    const secret = await v.approved();
+    expect(secret.receipt).toBe("outcome unknown: it answered 503. It may have gone through: nothing is sent again by itself");
+    const told = await thrown(v.service.call({ connector: "forge", tool: "post", args: { text: "mine" } }, { kind: "owner", device: "c_phone" }));
+    expect(told.message).toBe("Forge: it answered 503, so it may have gone through. Look before you send it again.");
+    expect(JSON.stringify([v.notices(), v.ledger])).not.toContain("try later");
+  });
+
+  test("one it answered with a 303 was done, and says where what came of it is", async () => {
+    const w = world();
+    does = answer(`HTTP/1.1 303 See Other\r\nlocation: /posts/7\r\ncontent-length: 0\r\nconnection: close\r\n\r\n`);
+    got.length = 0;
+    expect(await w.approved()).toMatchObject({ state: "done", receipt: `303 [Forge answered 303, done: what came of it is at http://127.0.0.1:${port}/posts/7, which isn't followed]` });
+    expect(got).toEqual(["POST /posts HTTP/1.1"]);
   });
 
   test("one that certainly didn't leave is still said so, and one the service refused or failed is what it said", async () => {
@@ -199,7 +226,7 @@ describe("a native that makes several requests", () => {
       expect([own, thrown.outcome, thrown.receipt?.startsWith("outcome unknown: the connection was lost before an answer came (POST /merge)")]).toEqual([own, "unknown", true]);
     }
     does = (socket, request) => socket.end(request.startsWith("GET") ? says("200 OK") : says("502 Bad Gateway", "<html>bad</html>", "text/html"));
-    expect(await merged(native(async (_m, _a, send) => (await send(step("GET", "/pull", "read")), result(false, `not merged: ${(await send(step("POST", "/merge", "outward"))).status}`))))).toMatchObject({ outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: a proxy before it answered 502 \(POST \/merge\)/) });
+    expect(await merged(native(async (_m, _a, send) => (await send(step("GET", "/pull", "read")), result(false, `not merged: ${(await send(step("POST", "/merge", "outward"))).status}`))))).toMatchObject({ outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: it answered 502 \(POST \/merge\)/) });
   });
 
   test("one that broke after a step of its had changed something is unknown: part of it was done", async () => {
@@ -287,6 +314,16 @@ describe("the same call, after one whose outcome is unknown", () => {
     expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "another" } }, loop)).status).toBe("done");
     w.pass(2 * HOUR);
     expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop)).status).toBe("done");
+  });
+
+  test("a 504 in the service's own JSON is no word that it wasn't done: under your order it goes once", async () => {
+    const w = world();
+    order(w);
+    does = answer(says("504 Gateway Timeout", '{"message":"Endpoint request timed out"}'));
+    got.length = 0;
+    expect((await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "pay 1" } }, loop))).unknown).toBe(true);
+    await w.asked({ text: "pay 1" });
+    expect(got).toEqual(["POST /posts HTTP/1.1"]);
   });
 
   test("whoever asks, and keeps what they said of why; your yes to it sends it, and your own call is your word", async () => {

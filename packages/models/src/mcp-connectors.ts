@@ -18,7 +18,7 @@ import {
 import type { Vault } from "@invincible/ledger";
 import { authFor, type ConnectorResult, keyState, MAX_RESPONSE_BYTES } from "./connectors.ts";
 import { accessToken, type OAuthContext } from "./oauth.ts";
-import { lostWords, neverLeft, OutcomeUnknown, refusedIt, SENT_ONCE } from "./outcome.ts";
+import { lostWords, neverLeft, OutcomeUnknown, outcomeOf, SENT_ONCE } from "./outcome.ts";
 import { plainly } from "./plain-answers.ts";
 
 /*
@@ -219,7 +219,7 @@ function lostCall(error: unknown): string | null {
   // (The SDK's own words for no answer in time, and for a connection that went; any other MCP error is the server's.)
   if (error instanceof McpError) return error.code === ErrorCode.RequestTimeout ? "no answer came in time" : error.code === ErrorCode.ConnectionClosed && /Connection closed$/.test(error.message) ? "the connection was lost before an answer came" : null;
   const status = (error as { code?: unknown }).code;
-  if (typeof status === "number" && status >= 100 && status < 600) return refusedIt(status) ? null : `it answered ${status} and no result`;
+  if (typeof status === "number" && status >= 100 && status < 600) return outcomeOf(status) === "not done" ? null : `it answered ${status} and no result`;
   return lostWords(error);
 }
 

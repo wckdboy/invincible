@@ -47,8 +47,14 @@ export function lostWords(error: unknown): string {
   return name === "AbortError" ? "it was called off before an answer came" : "the connection was lost before an answer came";
 }
 
-/** Whether a status is the service's own no: it was asked, and did nothing. (408: it gave up waiting, whatever it had read.) */
-export const refusedIt = (status: number): boolean => status >= 400 && status < 500 && status !== 408;
-
-/** Whether an answer is a proxy's, for a service that didn't give one: a gateway's status (Cloudflare's 52x too), not JSON. */
-export const byProxy = (status: number, contentType: string | null): boolean => (status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 530)) && !contentType?.includes("json");
+/**
+ * What a status says of a request that changes something, whatever came with it and whoever gave it (a proxy's can't be
+ * told from a service's). Done: a success, or 303 (what came of it is elsewhere). Not done: its own no, what it doesn't
+ * do (501, 505), or that it is to be asked elsewhere (307, 308). Any other: nobody knows. (408 and 499: whoever answered
+ * gave up waiting, whatever had been read.)
+ */
+export function outcomeOf(status: number): "done" | "not done" | "unknown" {
+  if ((status >= 200 && status < 300) || status === 303) return "done";
+  if (status === 307 || status === 308 || status === 501 || status === 505) return "not done";
+  return status >= 400 && status < 500 && status !== 408 && status !== 499 ? "not done" : "unknown";
+}

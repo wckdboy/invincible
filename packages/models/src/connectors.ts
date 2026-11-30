@@ -3,7 +3,7 @@ import type { LedgerStore, Vault } from "@invincible/ledger";
 import { privateConnector, publicIds } from "./connector-catalog.ts";
 import { withoutScripts, withoutTags } from "./html-text.ts";
 import { accessToken, type OAuthContext, readKeep } from "./oauth.ts";
-import { byProxy, lostWords, neverLeft, OutcomeUnknown, refusedIt, SENT_ONCE } from "./outcome.ts";
+import { lostWords, neverLeft, OutcomeUnknown, outcomeOf, SENT_ONCE } from "./outcome.ts";
 import { PackedAnswer, plainly } from "./plain-answers.ts";
 
 /*
@@ -142,6 +142,15 @@ async function signRequest(ctx: SendContext, manifest: ConnectorManifest, header
   return auth.key;
 }
 
+/** Where an answer to a request that changes something points (a redirect's, which is never followed), in a line of its own; "" for any other. */
+function pointedTo(manifest: ConnectorManifest, request: BuiltRequest, response: Response): string {
+  const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
+  const to = location && URL.canParse(location, request.url) ? new URL(location, request.url).href.slice(0, 500) : null;
+  if (!to) return "";
+  const outcome = outcomeOf(response.status);
+  return `[${manifest.label} answered ${response.status}, ${outcome === "done" ? "done: what came of it is at" : outcome === "not done" ? "not done: it points at" : "it points at"} ${to}, which isn't followed]`;
+}
+
 export async function sendConnectorRequest(ctx: SendContext, manifest: ConnectorManifest, request: BuiltRequest): Promise<ConnectorResult> {
   const headers = new Headers({ accept: "application/json", "user-agent": "invincible/0.1 (+https://invincible.sh)" });
   for (const [name, value] of Object.entries(request.headers)) headers.set(name, value);
@@ -175,15 +184,15 @@ export async function sendConnectorRequest(ctx: SendContext, manifest: Connector
         brokeOff = true;
         return { text: `[${manifest.label}: the answer broke off]`, truncated: true };
       });
-  const unread = packed ? "couldn't be read" : "broke off";
-  const unknown = !changes ? null : (packed || brokeOff) && !refusedIt(response.status) ? `it answered ${response.status}, and the answer ${unread}` : byProxy(response.status, response.headers.get("content-type")) ? `a proxy before it answered ${response.status}` : null;
+  const outcome = outcomeOf(response.status);
+  const unread = packed ? "couldn't be read" : brokeOff ? "broke off" : null;
+  const unknown = !changes || outcome === "not done" ? null : unread ? `it answered ${response.status}, and the answer ${unread}` : outcome === "unknown" ? `it answered ${response.status}` : null;
   const known = key ? [key, Buffer.from(key).toString("base64")] : [];
   const ids = publicIds(manifest);
-  const said = unknown && !packed ? `[${manifest.label}: ${unknown}, so it may have gone through: look before you send it again]\n${text}` : text;
-  const clean = redact(said, known, ids ? { isPublic: ids } : {});
+  const clean = redact(changes && !packed ? [pointedTo(manifest, request, response), text].filter(Boolean).join("\n") : text, known, ids ? { isPublic: ids } : {});
   const clipped = clean.length > RETURNED_CHARS;
   return {
-    ok: response.ok && !packed && !brokeOff,
+    ok: (response.ok || (changes && outcome === "done")) && !packed && !brokeOff,
     status: response.status,
     contentType: response.headers.get("content-type"),
     body: clipped ? clean.slice(0, RETURNED_CHARS) : clean,
