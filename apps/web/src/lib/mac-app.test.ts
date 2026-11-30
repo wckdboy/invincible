@@ -81,10 +81,24 @@ describe("the node's address", () => {
 });
 
 describe("macRequest", () => {
+  /** The app, answering each request with this head and then these parts, as it hands them over. */
+  const answering = (head: unknown, ...parts: unknown[]) => {
+    const b = bridge((sent) => {
+      if (sent.kind !== "request") return null;
+      setTimeout(() => {
+        for (const part of parts) (host.__invincibleMacStream as (id: string, part: unknown) => void)(sent.id!, part);
+      });
+      return head;
+    });
+    const host = appWith(b);
+    return { b, host };
+  };
+  const chunk = (text: string) => ({ chunk: b64u(utf8(text)) });
+
   test("asks the app to make the request, and answers as fetch does: the node's status, its headers, its body", async () => {
-    const b = bridge(() => ({ status: 200, headers: { "content-type": "application/json", date: "Sat, 28 Nov 2026 15:00:00 GMT" }, body: b64u(utf8('{"ok":true}')) }));
-    const response = await macRequest("POST", "/api/chat/new", utf8('{"a":1}'), undefined, false, appWith(b));
-    expect(b.sent).toEqual([{ kind: "request", id: b.sent[0]!.id!, method: "POST", path: "/api/chat/new", body: b64u(utf8('{"a":1}')), stream: false }]);
+    const { b, host } = answering({ status: 200, headers: { "content-type": "application/json", date: "Sat, 28 Nov 2026 15:00:00 GMT" } }, chunk('{"ok":'), chunk("true}"), { end: true });
+    const response = await macRequest("POST", "/api/chat/new", utf8('{"a":1}'), undefined, host);
+    expect(b.sent).toEqual([{ kind: "request", id: b.sent[0]!.id!, method: "POST", path: "/api/chat/new", body: b64u(utf8('{"a":1}')), stream: true }]);
     expect(fromB64u(b.sent[0]!.body!)).toEqual(utf8('{"a":1}'));
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/json");
@@ -93,49 +107,79 @@ describe("macRequest", () => {
   });
 
   test("a node's refusal is its answer, as fetch has it: its status and its words", async () => {
-    const b = bridge(() => ({ status: 401, headers: { "content-type": "application/json" }, body: b64u(utf8('{"error":"no"}')) }));
-    const response = await macRequest("GET", "/api/team", undefined, undefined, false, appWith(b));
+    const { b, host } = answering({ status: 401, headers: { "content-type": "application/json" } }, chunk('{"error":"no"}'), { end: true });
+    const response = await macRequest("GET", "/api/team", undefined, undefined, host);
     expect(b.sent[0]!.body).toBeNull();
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: "no" });
   });
 
   test("nothing answering fails as fetch fails, a TypeError; one called off, an AbortError", async () => {
-    await expect(macRequest("GET", "/api/team", undefined, undefined, false, appWith(bridge(() => ({ network: "Can't reach 127.0.0.1" }))))).rejects.toThrow(TypeError);
-    await expect(macRequest("GET", "/api/team", undefined, undefined, false, appWith(bridge(() => ({ aborted: true }))))).rejects.toThrow("aborted");
+    await expect(macRequest("GET", "/api/team", undefined, undefined, appWith(bridge(() => ({ network: "Can't reach 127.0.0.1" }))))).rejects.toThrow(TypeError);
+    await expect(macRequest("GET", "/api/team", undefined, undefined, appWith(bridge(() => ({ aborted: true }))))).rejects.toThrow("aborted");
     const off = new AbortController();
     off.abort();
     const b = bridge(() => ({ status: 200 }));
-    await expect(macRequest("GET", "/api/team", undefined, off.signal, false, appWith(b))).rejects.toThrow("aborted");
+    await expect(macRequest("GET", "/api/team", undefined, off.signal, appWith(b))).rejects.toThrow("aborted");
     expect(b.sent).toEqual([]);
-    await expect(macRequest("GET", "/api/team", undefined, undefined, false, {})).rejects.toThrow("isn't in the Invincible app for Mac");
+    await expect(macRequest("GET", "/api/team", undefined, undefined, {})).rejects.toThrow("isn't in the Invincible app for Mac");
   });
 
-  test("asked as a stream, its body comes as the app hands each part over, then its end", async () => {
+  test("its head comes before its body, as a browser's does, so how long it took to begin is how long its head took", async () => {
+    const { b, host } = answering({ status: 200, headers: { "content-type": "application/json" } });
+    const response = await macRequest("POST", "/api/team/remove", utf8("{}"), undefined, host);
+    expect(response.status).toBe(200);
+    const hand = host.__invincibleMacStream as (id: string, part: unknown) => void;
+    const body = response.text();
+    for (const part of [chunk(" "), chunk(" "), chunk('{"ok":true}'), { end: true }]) {
+      await Bun.sleep(5);
+      hand(b.sent[0]!.id!, part);
+    }
+    expect(await body).toBe('  {"ok":true}');
+  });
+
+  test("called off before its head, it fails at once, and the app is asked to stop it: nobody waits for the app's own patience", async () => {
+    const off = new AbortController();
+    const b = bridge((sent) => (sent.kind === "request" ? new Promise(() => {}) : null)); // (A dead link: the app waits on.)
+    const asking = macRequest("POST", "/api/team/give", utf8("{}"), off.signal, appWith(b)).catch((e: Error) => e.name);
+    await Bun.sleep(5);
+    off.abort();
+    expect(await Promise.race([asking, Bun.sleep(1_000).then(() => "still waiting")])).toBe("AbortError");
+    expect(b.sent.at(-1)).toEqual({ kind: "cancel", id: b.sent[0]!.id! });
+  });
+
+  test("its body comes as the app hands each part over, then its end", async () => {
     const b = bridge(() => ({ status: 200, headers: { "content-type": "text/event-stream" } }));
     const host = appWith(b);
-    const response = await macRequest("GET", "/api/live", undefined, new AbortController().signal, true, host);
+    const response = await macRequest("GET", "/api/live", undefined, new AbortController().signal, host);
     const id = b.sent[0]!.id!;
-    expect(b.sent[0]!.stream).toBe(true);
     const hand = host.__invincibleMacStream as (id: string, part: unknown) => void;
-    hand(id, { chunk: b64u(utf8("data: one\n\n")) });
-    hand("another-id", { chunk: b64u(utf8("not this one")) });
-    hand(id, { chunk: b64u(utf8("data: two\n\n")) });
+    hand(id, chunk("data: one\n\n"));
+    hand("another-id", chunk("data: not this one\n\n"));
+    hand(id, chunk("data: two\n\n"));
     hand(id, { end: true });
     expect(await response.text()).toBe("data: one\n\ndata: two\n\n");
   });
 
-  test("a stream that ends badly errors, and one called off asks the app to stop it", async () => {
+  test("a body that ends badly errors, and one called off asks the app to stop it", async () => {
     const b = bridge(() => ({ status: 200 }));
     const host = appWith(b);
-    const broken = await macRequest("GET", "/api/live", undefined, undefined, true, host);
+    const broken = await macRequest("GET", "/api/live", undefined, undefined, host);
     (host.__invincibleMacStream as (id: string, part: unknown) => void)(b.sent[0]!.id!, { error: "Can't reach 127.0.0.1" });
     await expect(broken.text()).rejects.toThrow("Can't reach");
     const off = new AbortController();
-    const watched = await macRequest("POST", "/api/team/desktop/stream", utf8("{}"), off.signal, true, host);
+    const watched = await macRequest("POST", "/api/team/desktop/stream", utf8("{}"), off.signal, host);
     off.abort();
     await expect(watched.arrayBuffer()).rejects.toThrow("aborted");
     expect(b.sent.at(-1)).toEqual({ kind: "cancel", id: b.sent[1]!.id! });
+    // One whose body ended is done with: calling it off later asks for nothing.
+    const asked = b.sent.length;
+    const later = new AbortController();
+    const whole = await macRequest("GET", "/api/team", undefined, later.signal, host);
+    (host.__invincibleMacStream as (id: string, part: unknown) => void)(b.sent.at(-1)!.id!, { end: true });
+    await whole.text();
+    later.abort();
+    expect(b.sent.length).toBe(asked + 1);
   });
 });
 
@@ -155,7 +199,12 @@ describe("the page, in the Mac app", () => {
   });
 
   test("is the app's device, enrolled, and signs nothing: what it asks of its node, the app asks", async () => {
-    const b = bridge((sent) => (sent.kind === "request" ? { status: 200, headers: { "content-type": "application/json" }, body: b64u(utf8('{"members":[]}')) } : null));
+    const b = bridge((sent) => {
+      if (sent.kind !== "request") return null;
+      const hand = g.__invincibleMacStream as (id: string, part: unknown) => void;
+      setTimeout(() => (hand(sent.id!, { chunk: b64u(utf8('{"members":[]}')) }), hand(sent.id!, { end: true })));
+      return { status: 200, headers: { "content-type": "application/json" } };
+    });
     g.__invincibleMac = said;
     g.webkit = { messageHandlers: { invincibleMac: b } };
     const { loadIdentity, saveIdentity, signerFor } = await import("../identity.ts");
@@ -166,7 +215,7 @@ describe("the page, in the Mac app", () => {
     // (Saving it writes nothing: there is no store in a test, and it would throw if it were tried.)
     await saveIdentity(identity!);
     expect(await apiFor(identity!).get("/api/team")).toEqual({ members: [] });
-    expect(b.sent.map(({ kind, method, path, stream }) => ({ kind, method, path, stream }))).toEqual([{ kind: "request", method: "GET", path: "/api/team", stream: false }]);
+    expect(b.sent.map(({ kind, method, path, stream }) => ({ kind, method, path, stream }))).toEqual([{ kind: "request", method: "GET", path: "/api/team", stream: true }]);
   });
 });
 

@@ -518,6 +518,60 @@ import Testing
         #expect(await pageSays(shell, "JSON.stringify(window.got)") { $0.contains(#""end""#) || $0.contains(#""error""#) }, "the stream's end wasn't handed over")
     }
 
+    // The independent review of the web app's deadlines (30 November 2026): a cancel of the page's reached only what was
+    // streaming already, so on a dead link the app's own request went on for its two minutes, and the page was told
+    // nothing of an answer until its whole body had come.
+    @Test(arguments: [true, false]) func aRequestThePageCancelsBeforeItsHeadIsCancelledOnTheNetwork(streams: Bool) async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        node.serve(page: Self.page)
+        node.hold("/api/team/give")
+        let tag = "sh.invincible.bot.tests.shell.cancel-\(streams)"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await title(shell, becomes: "the node's own") == "the node's own")
+        _ = try await shell.web.callAsyncJavaScript("""
+            window.said = null;
+            window.webkit.messageHandlers.invincibleMac.postMessage({ kind: 'request', id: 'c1', method: 'POST', path: '/api/team/give', body: 'e30', stream: streams }).then((answer) => { window.said = JSON.stringify(answer); });
+            """, arguments: ["streams": streams], in: nil, contentWorld: .page)
+        #expect(await holds(within: 10) { node.seen().contains { $0.path == "/api/team/give" } }, "it was never asked")
+        #expect(node.givenUp().isEmpty)
+        let from = Date.now
+        _ = try await shell.web.callAsyncJavaScript("await window.webkit.messageHandlers.invincibleMac.postMessage({ kind: 'cancel', id: 'c1' });", in: nil, contentWorld: .page)
+        #expect(await holds(within: 5) { node.givenUp() == ["/api/team/give"] }, "the app's own request went on \(Date.now.timeIntervalSince(from)) s after the page cancelled it")
+        #expect(await pageSays(shell, "window.said") { $0.contains("aborted") }, "the page wasn't told it was aborted")
+    }
+
+    @Test func thePageIsToldOfAnAnswersHeadBeforeItsBodyHasCome() async throws {
+        let node = try await LocalNode(.a)
+        defer { node.stop() }
+        node.serve(page: Self.page)
+        let tag = "sh.invincible.bot.tests.shell.head"
+        defer { try? DeviceKey.delete(tag: tag) }
+        let shell = try shell(at: node, pinned: node.a, tag: tag)
+        #expect(await title(shell, becomes: "the node's own") == "the node's own")
+        // (The test node's live stream: a head, a hello, and then nothing for as long as it is open.)
+        let head = try await shell.web.callAsyncJavaScript("""
+            window.parts = [];
+            window.__invincibleMacStream = (id, part) => window.parts.push(id);
+            return await window.webkit.messageHandlers.invincibleMac.postMessage({ kind: 'request', id: 'h1', method: 'GET', path: '/api/live', body: null, stream: true });
+            """, in: nil, contentWorld: .page) as? [String: Any]
+        #expect(head?["status"] as? Int == 200)
+        #expect(head?["body"] == nil)
+        // And cancelled in its body, it ends on the network as well.
+        #expect(await pageSays(shell, "JSON.stringify(window.parts)") { $0.contains("h1") })
+        _ = try await shell.web.callAsyncJavaScript("await window.webkit.messageHandlers.invincibleMac.postMessage({ kind: 'cancel', id: 'h1' });", in: nil, contentWorld: .page)
+    }
+
+    private func holds(within seconds: Double, _ check: () -> Bool) async -> Bool {
+        let end = Date.now.addingTimeInterval(seconds)
+        while Date.now < end {
+            if check() { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return check()
+    }
+
     /// Whether what `script` says in the page comes to satisfy `done` within `seconds`.
     private func pageSays(_ shell: WebShell, _ script: String, within seconds: Double = 10, _ done: (String) -> Bool) async -> Bool {
         let end = Date.now.addingTimeInterval(seconds)

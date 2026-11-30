@@ -149,6 +149,9 @@ final class LocalNode: @unchecked Sendable {
     /// What it answers at /api/team (nil: not here, as any other route).
     private var team: Data?
     private var streams: [NWConnection] = []
+    /// The paths it answers nothing at (a link that died), and those of them whose asker has gone away since.
+    private var silent: Set<String> = []
+    private var left: [String] = []
     /// Whoami's asks held unanswered while `holding` (a proof under way for as long as a test likes), oldest first.
     private var holding = false
     private var held: [(connection: NWConnection, path: String)] = []
@@ -223,6 +226,21 @@ final class LocalNode: @unchecked Sendable {
         }
         guard let next else { return }
         send(next.ask.connection, status: 200, body: whoami(next.ask.path, next.mode))
+    }
+
+    /// Answers nothing at `path` from now on, refusing nothing either.
+    func hold(_ path: String) { lock.withLock { _ = silent.insert(path) } }
+
+    /// The paths it answered nothing at whose asker closed its connection.
+    func givenUp() -> [String] { lock.withLock { left } }
+
+    private func wait(_ connection: NWConnection, _ path: String) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] _, _, complete, error in
+            guard let self else { return connection.cancel() }
+            guard complete || error != nil else { return self.wait(connection, path) }
+            self.lock.withLock { self.left.append(path) }
+            connection.cancel()
+        }
     }
 
     /// Serves `files` as its web app from now on, its bundle signed by A, or by B (`by`), saying it was built at `built`.
@@ -314,7 +332,9 @@ final class LocalNode: @unchecked Sendable {
         if let file = page?[path] {
             return send(connection, status: 200, body: changed[path] ?? file.bytes, type: file.type)
         }
-        if path.split(separator: "?").first == "/api/team", let team {
+        if lock.withLock({ silent.contains(path) }) {
+            wait(connection, path)
+        } else if path.split(separator: "?").first == "/api/team", let team {
             send(connection, status: 200, body: team)
         } else if path.hasPrefix("/api/whoami") {
             let kept = lock.withLock { () -> Bool in

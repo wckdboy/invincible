@@ -276,8 +276,9 @@ The review also confirmed what held up:
       any enrolled device, as whoami is).
     - **The page makes no request of its own.** What it asks of its node it asks the app (the bridge's `request`), which
       sends it as it sends its own requests (`NodeClient.relay`: only to the node's API, signed for the pinned node once
-      it has proved itself; the pairing's status unsigned, as anyone asks it) and hands the answer back, a streamed one
-      in parts (`lib/mac-app.ts` `macRequest`). A path that takes the request out of the API is refused (`..` or `.`,
+      it has proved itself; the pairing's status unsigned, as anyone asks it) and hands the answer back, its head as it
+      comes and its body in parts (`lib/mac-app.ts` `macRequest`); a cancel of the page's cancels the app's own request,
+      wherever it stands. A path that takes the request out of the API is refused (`..` or `.`,
       written plainly or escaped), and so is a body bigger than the node takes (8 MiB). WebKit loads nothing over http(s)
       or ws(s): a content blocker refuses every such load (rules that don't compile open no page), the page's own policy
       has `connect-src 'none'`, and the web view keeps nothing (a store of its own in memory: no cache, no service

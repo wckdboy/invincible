@@ -593,7 +593,8 @@ The models layer, carried (§10):
     failure after the head is `{ error, status }` at 200, which every client reads of a POST; of a GET only from an asker
     that says so (`?late=1`, core's `readsLate`: the web app's), as an app from before reads a GET's status alone. A route
     that answers as it answers (events, bytes) says `raw` in its contract, and one that does without saying so is refused.
-    So "no answer begun" means nobody is there.
+    So "no answer begun" means nobody is there. In the Mac app the page is told of the head before the body, and a cancel of
+    the page's cancels the app's own request, so the same holds there.
   - **A change that isn't safe to repeat happens once** (core's change-key.ts): posting to a room, giving and making a task,
     steering, queueing, running a loop, calling a connector's tool and keeping an artifact take an optional key, made by
     the client for that one change. The node remembers (who asked, key) → what came of the first for 24 hours, in local.db

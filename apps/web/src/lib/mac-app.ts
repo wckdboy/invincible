@@ -100,79 +100,86 @@ export async function macForget(from: Host = host()): Promise<void> {
   await bridgeOf(from).postMessage({ kind: "forget" });
 }
 
-/** The streams the app is handing over, by the id the page gave each request. */
-const streams = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
+/** The answers the app is handing over, by the id the page gave each request: where each goes, and what is let go of once
+ * it has ended. */
+const streams = new Map<string, { into: ReadableStreamDefaultController<Uint8Array>; done(): void }>();
 let asked = 0;
 
-/** Each part of a streamed answer as the app hands it over: its bytes, then its end, or why it ended. */
+/** Each part of an answer's body as the app hands it over: its bytes, then its end, or why it ended. */
 function receive(id: string, part: Part): void {
-  const into = streams.get(id);
-  if (!into || !part || typeof part !== "object") return;
+  const one = streams.get(id);
+  if (!one || !part || typeof part !== "object") return;
   if (typeof part.chunk === "string") {
     try {
-      into.enqueue(fromB64u(part.chunk));
+      one.into.enqueue(fromB64u(part.chunk));
     } catch {
       /* (A part that isn't base64url is no part.) */
     }
     return;
   }
   streams.delete(id);
-  if (typeof part.error === "string") into.error(new TypeError(part.error));
-  else into.close();
+  one.done();
+  if (typeof part.error === "string") one.into.error(new TypeError(part.error));
+  else one.into.close();
 }
 
 const aborted = () => new DOMException("The request was aborted.", "AbortError");
 
 /**
  * The request the page would have made of its node, made by the app (Mac/WebShell.swift's request, NodeClient.relay):
- * answered as `fetch` answers, a Response with the node's status and the headers the page reads, its body whole or, asked
- * as a `stream`, as it comes. A request nothing answered fails as `fetch` fails (a TypeError); one called off by `signal`,
- * as `fetch` does (an AbortError).
+ * answered as `fetch` answers, a Response with the node's status and the headers the page reads as soon as the app has
+ * its head, and its body as it comes. So what begins within a second there begins within one here. A
+ * request nothing answered fails as `fetch` fails (a TypeError); one called off by `signal`, as `fetch` does (an
+ * AbortError), at once, whatever the app has come to: it is asked to stop the request it makes.
  */
-export async function macRequest(method: "GET" | "POST", path: string, body: Uint8Array | undefined, signal: AbortSignal | undefined, stream: boolean, from: Host = host()): Promise<Response> {
+export async function macRequest(method: "GET" | "POST", path: string, body: Uint8Array | undefined, signal: AbortSignal | undefined, from: Host = host()): Promise<Response> {
   const bridge = bridgeOf(from);
   from.__invincibleMacStream ??= receive;
   if (signal?.aborted) throw aborted();
   const id = `${Date.now().toString(36)}-${(asked++).toString(36)}`;
-  const readable = stream
-    ? new ReadableStream<Uint8Array>({
-        start: (controller) => void streams.set(id, controller),
-        cancel: () => {
-          streams.delete(id);
-          void bridge.postMessage({ kind: "cancel", id }).catch(() => {});
-        },
-      })
-    : null;
+  const stop = () => void bridge.postMessage({ kind: "cancel", id }).catch(() => {});
+  let off: (error: unknown) => void = () => {};
+  const calledOff = new Promise<never>((_, reject) => (off = reject));
+  calledOff.catch(() => {});
   const abort = () => {
-    void bridge.postMessage({ kind: "cancel", id }).catch(() => {});
-    const into = streams.get(id);
+    stop();
+    const one = streams.get(id);
     streams.delete(id);
-    into?.error(aborted());
+    one?.into.error(aborted());
+    off(aborted());
   };
-  signal?.addEventListener("abort", abort, { once: true });
-  let head: { status?: unknown; headers?: unknown; body?: unknown; network?: unknown; aborted?: unknown };
-  try {
-    head = ((await bridge.postMessage({ kind: "request", id, method, path, body: body?.length ? b64u(body) : null, stream })) ?? {}) as typeof head;
-  } catch (error) {
+  const done = () => signal?.removeEventListener("abort", abort);
+  const end = () => {
     streams.delete(id);
-    signal?.removeEventListener("abort", abort);
+    done();
+  };
+  const readable = new ReadableStream<Uint8Array>({
+    start: (into) => void streams.set(id, { into, done }),
+    cancel: () => {
+      end();
+      stop();
+    },
+  });
+  signal?.addEventListener("abort", abort, { once: true });
+  let head: { status?: unknown; headers?: unknown; network?: unknown; aborted?: unknown };
+  try {
+    head = ((await Promise.race([bridge.postMessage({ kind: "request", id, method, path, body: body?.length ? b64u(body) : null, stream: true }), calledOff])) ?? {}) as typeof head;
+  } catch (error) {
+    end();
+    if (signal?.aborted) throw aborted();
     throw new TypeError(error instanceof Error ? error.message : String(error));
   }
   if (signal?.aborted || head.aborted) {
-    streams.delete(id);
+    end();
     throw aborted();
   }
   if (typeof head.network === "string") {
-    streams.delete(id);
-    signal?.removeEventListener("abort", abort);
+    end();
     throw new TypeError(head.network);
   }
   const status = typeof head.status === "number" && head.status >= 200 && head.status <= 599 ? head.status : 502;
   const headers = new Headers(head.headers && typeof head.headers === "object" ? (head.headers as Record<string, string>) : {});
-  if (stream) return new Response(status === 204 || status === 304 ? null : readable, { status, headers });
-  signal?.removeEventListener("abort", abort);
-  const bytes = typeof head.body === "string" && head.body ? fromB64u(head.body) : null;
-  return new Response(status === 204 || status === 304 ? null : (bytes as Uint8Array<ArrayBuffer> | null), { status, headers });
+  return new Response(status === 204 || status === 304 ? null : readable, { status, headers });
 }
 
 /**

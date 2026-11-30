@@ -103,15 +103,14 @@ function zoneHeader(): Record<string, string> {
   }
 }
 
-/** `named`: signed for the node this browser pinned (when it pinned one); false, as before, for none (whoami's proof).
- * `stream`: its answer is read as it comes (a turn's events, the live stream, a desktop's frames). */
-async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, named = true, stream = false): Promise<Response> {
+/** `named`: signed for the node this browser pinned (when it pinned one); false, as before, for none (whoami's proof). */
+async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, named = true): Promise<Response> {
   const bytes = body === undefined ? new Uint8Array() : utf8(JSON.stringify(body));
   let response: Response;
   try {
     if (identity.mac) {
       // The app makes it, signed there for the node it pinned (the page holds no key and asks the network for nothing).
-      response = await macRequest(method, path, method === "GET" ? undefined : bytes, signal, stream);
+      response = await macRequest(method, path, method === "GET" ? undefined : bytes, signal);
     } else {
       const headers = await signRequest(identity.device, signerFor(identity), method, path, bytes, Date.now(), named ? (identity.node as DeviceId | undefined) : undefined);
       response = await fetch(`${location.origin}${path}`, {
@@ -254,7 +253,7 @@ export async function provenWhoami(identity: BrowserIdentity, signal?: AbortSign
 
 export function apiFor(identity: BrowserIdentity): Api {
   async function* stream<T>(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<T> {
-    const response = await signedFetch(identity, "POST", path, body, signal, true, true);
+    const response = await signedFetch(identity, "POST", path, body, signal);
     if (!response.body) return;
     for await (const data of sseData(response.body)) {
       try {
@@ -295,7 +294,7 @@ export function apiFor(identity: BrowserIdentity): Api {
   };
   async function* frames(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<DesktopFrame> {
     changing(path);
-    const response = await signedFetch(identity, "POST", path, body, signal, true, true);
+    const response = await signedFetch(identity, "POST", path, body, signal);
     if (!response.body) return;
     const reader = response.body.getReader();
     const parser = new DesktopFrames();
@@ -311,7 +310,7 @@ export function apiFor(identity: BrowserIdentity): Api {
     }
   }
   async function* listen<T>(path: string, signal: AbortSignal, alive?: () => void): AsyncGenerator<T> {
-    const response = await signedFetch(identity, "GET", path, undefined, signal, true, true);
+    const response = await signedFetch(identity, "GET", path, undefined, signal);
     if (!response.body) return;
     for await (const data of sseData(response.body, alive)) {
       try {
@@ -396,7 +395,7 @@ export async function pairPost<T>(path: "/link/pair/request" | "/link/pair/statu
     const signal = AbortSignal.timeout(timeoutMs);
     // (In the Mac app the app asks it, as it asks everything of the node: the page asks the network for nothing.)
     response = macApp()
-      ? await macRequest("POST", path, utf8(JSON.stringify(body)), signal, false)
+      ? await macRequest("POST", path, utf8(JSON.stringify(body)), signal)
       : await fetch(`${location.origin}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), cache: "no-store", signal });
     payload = (await response.json().catch(() => ({}))) as T & { error?: string };
   } catch (error) {

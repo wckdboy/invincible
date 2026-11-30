@@ -298,6 +298,23 @@ struct WebGo: Equatable {
     var insecure = false
 }
 
+/// A request the page asked for, for as long as it isn't whole: what stops it, wherever it stands.
+@MainActor private final class RelayedAsk {
+    private(set) var stopped = false
+    private var cancel: () -> Void = {}
+
+    /// What stops it from here on (at once, if it was stopped before).
+    func runs(stoppedBy cancel: @escaping () -> Void) {
+        self.cancel = cancel
+        if stopped { cancel() }
+    }
+
+    func stop() {
+        stopped = true
+        cancel()
+    }
+}
+
 /// The web view, and everything the page asks of the app: its requests to its node, forgetting this device, a file, a link.
 @MainActor final class WebShell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let session: Session
@@ -312,8 +329,9 @@ struct WebGo: Equatable {
     private var opening: Task<Void, Never>?
     private var tries = 0
     private var shownObservation: NSKeyValueObservation?
-    /// The requests the page asked for that are still answering, by the page's id for each (a stream, a turn's events).
-    private var relays: [String: Task<Void, Never>] = [:]
+    /// The requests the page asked for that aren't whole yet, by the page's id for each: from before each is asked until its
+    /// body has ended.
+    private var relays: [String: RelayedAsk] = [:]
     private var voiceOverObservation: NSKeyValueObservation?
 
     /// WebRTC taken out of the page and every frame in it at its start, before any script of theirs runs (the sixth check's
@@ -526,7 +544,7 @@ struct WebGo: Equatable {
         case "request":
             return await request(body)
         case "cancel":
-            if let id = body["id"] as? String { relays.removeValue(forKey: id)?.cancel() }
+            if let id = body["id"] as? String { relays.removeValue(forKey: id)?.stop() }
             return (nil, nil)
         case "forget":
             await forget()
@@ -536,9 +554,10 @@ struct WebGo: Equatable {
         }
     }
 
-    /// The page's request, made by the app (NodeClient.relay): its answer's status and the headers it reads, with its body
-    /// (base64url) when it is asked whole; asked as a stream, its body follows in parts (window.__invincibleMacStream), the
-    /// last saying it ended, or why.
+    /// The page's request, made by the app (NodeClient.relay): its answer's status and the headers it reads, as soon as its
+    /// head comes, its body following in parts (window.__invincibleMacStream), the last saying it ended, or why: the page
+    /// measures how long an answer took to begin, as it does in a browser. Asked whole, as a page from
+    /// before asks, the answer is its body too (base64url), once it has all come.
     private func request(_ body: [String: Any]) async -> (Any?, String?) {
         guard let id = body["id"] as? String, (1...64).contains(id.utf8.count), let method = body["method"] as? String, let path = body["path"] as? String,
               Self.mayRelay(method: method, path: path) else { return (nil, "Not a request this window makes.") }
@@ -548,29 +567,39 @@ struct WebGo: Equatable {
             sent = bytes
         }
         let streams = body["stream"] as? Bool ?? false
+        // (Kept from here, before anything is asked, so a cancel ends it wherever it stands: waiting for its node's proof, for
+        // its head, for its body. The network's request ends with it: NodeClient.relay.)
+        let relay = RelayedAsk()
+        relays.updateValue(relay, forKey: id)?.stop()
+        let client = session.client
+        let asking = Task { try await client.relay(method, path, body: sent) }
+        relay.runs { asking.cancel() }
         let relayed: NodeClient.Relayed
         do {
-            relayed = try await session.client.relay(method, path, body: sent)
-        } catch is CancellationError {
-            return (["aborted": true], nil)
+            relayed = try await asking.value
         } catch {
-            return (["network": error.localizedDescription], nil)
+            over(id, relay)
+            return (Self.failed(relay, error), nil)
         }
+        // (Cancelled as its head came: its parts, never read, end its request.)
+        if relay.stopped { return (["aborted": true], nil) }
         let head: [String: Any] = ["status": relayed.status, "headers": relayed.headers]
         if !streams {
-            var whole = Data()
-            do {
+            let reading = Task {
+                var whole = Data()
                 for try await part in relayed.parts { whole.append(part) }
-            } catch is CancellationError {
-                // (Cancelled mid-body: the page is told it was aborted, as before its head came, and never given half.)
-                return (["aborted": true], nil)
-            } catch {
-                return (["network": error.localizedDescription], nil)
+                return whole
             }
-            return (head.merging(["body": whole.base64URLEncodedString()]) { $1 }, nil)
+            relay.runs { reading.cancel() }
+            let read = await reading.result
+            over(id, relay)
+            switch read {
+            case .success(let whole): return (head.merging(["body": whole.base64URLEncodedString()]) { $1 }, nil)
+            // (Cancelled mid-body: the page is told it was aborted, as before its head came, and never given half.)
+            case .failure(let error): return (Self.failed(relay, error), nil)
+            }
         }
-        relays[id]?.cancel()
-        relays[id] = Task { [weak self] in
+        let handing = Task { [weak self] in
             var ending: [String: Any] = ["end": true]
             do {
                 for try await part in relayed.parts {
@@ -581,10 +610,21 @@ struct WebGo: Equatable {
                 ending = ["error": error.localizedDescription]
             }
             guard let self, !Task.isCancelled else { return }
-            self.relays.removeValue(forKey: id)
+            self.over(id, relay)
             _ = try? await self.web.callAsyncJavaScript("window.__invincibleMacStream?.(id, part)", arguments: ["id": id, "part": ending], in: nil, contentWorld: .page)
         }
+        relay.runs { handing.cancel() }
         return (head, nil)
+    }
+
+    /// What the page is told of a request that gave no answer: that it was aborted, or why.
+    private static func failed(_ relay: RelayedAsk, _ error: any Error) -> [String: Any] {
+        relay.stopped || error is CancellationError ? ["aborted": true] as [String: Any] : ["network": error.localizedDescription] as [String: Any]
+    }
+
+    /// A request of the page's that has ended (unless another was asked under its id since).
+    private func over(_ id: String, _ relay: RelayedAsk) {
+        if relays[id] === relay { relays[id] = nil }
     }
 
     /// Forgetting this device, asked from the page or the window's refusal: the app asks you first, as This Mac's own
@@ -646,7 +686,7 @@ struct WebGo: Equatable {
 
     /// A new document in the main frame: what the one before asked to stream ends with it.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        for task in relays.values { task.cancel() }
+        for relay in relays.values { relay.stop() }
         relays = [:]
     }
 
