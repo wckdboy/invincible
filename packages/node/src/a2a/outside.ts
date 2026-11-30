@@ -53,8 +53,9 @@ import { A2ANetError, type Resolve, systemResolve } from "./net.ts";
  *    Its question (input-required) waits for your answer in Needs you; its sign-in (auth-required) is yours to do, at
  *    its address, and it goes on once you say you have.
  *  - Its key, where you gave one, is the vault's, pinned to its origin and entered for it alone, put into each call at the
- *    moment it goes, and never anywhere else.
- *  - Bounded: four tasks in hand with an agent, fifty sent it a day, two hundred to all of them; a week of following one.
+ *    moment it goes, and never anywhere else: not to a service its row doesn't say, not in what is kept of an answer.
+ *  - Bounded: four tasks in hand with an agent, fifty sent its address a day, two hundred to all of them; a week of
+ *    following one, whatever it answers.
  *
  * Kept in the node's private a2a.db (never replicated): the agents, their tasks, what was sent and what came back.
  */
@@ -560,22 +561,39 @@ export class OutsideAgents {
 
   // ---- the work: sending and following ------------------------------------------------------------------------------
 
+  /**
+   * The key an agent's calls carry, read as one goes, or null where it has none: never what `agent` was read as alone.
+   * Its row as it now is says which key and which origin, and the service called must be at that origin.
+   */
+  private carried(agent: AgentRow): { header: string; value: string; key: string } | null {
+    const row = this.db.query<AgentRow, [string]>("SELECT * FROM agents WHERE id = ?").get(agent.id);
+    if (!agent.key_secret && !row?.key_secret) return null;
+    const refuse = (why: string): never => {
+      throw new OutsideError(424, `its key isn't ready: ${why}`);
+    };
+    if (!row || new URL(agent.endpoint).origin !== row.origin) return refuse("it isn't where it was when this began");
+    const key = this.keyOf(row);
+    if (!key) return null;
+    if (!key.ready) return refuse(key.why ?? "it can't be read");
+    let value: string;
+    try {
+      value = this.deps.vault.reveal(key.secret).trim();
+    } catch {
+      // (In words of its own: what the vault threw isn't said.)
+      return refuse("the vault couldn't give it");
+    }
+    if (!/^[\x20-\x7e]+$/.test(value)) return refuse("it holds a character a call can't carry: enter it again");
+    return { header: key.header, value: key.header === "authorization" ? `Bearer ${value}` : value, key: value };
+  }
+
   private client(agent: AgentRow, stop?: AbortSignal): A2AClient {
-    const key = this.keyOf(agent);
     const target: Target = {
       origin: agent.origin,
       endpoint: agent.endpoint,
       binding: agent.binding,
       tenant: agent.tenant,
       network: agent.network === 1,
-      auth: () => {
-        if (!key) return {};
-        // (Read at the moment of the call, and only while it is still pinned to this origin, for this agent.)
-        const now = this.keyOf(agent);
-        if (!now?.ready) throw new OutsideError(424, `its key isn't ready: ${now?.why ?? "none"}`);
-        const value = this.deps.vault.reveal(now.secret);
-        return { [now.header]: now.header === "authorization" ? `Bearer ${value}` : value };
-      },
+      auth: () => this.carried(agent),
     };
     return new A2AClient(target, stop ? { ...this.wire, signal: AbortSignal.any([this.stopping.signal, stop]) } : this.wire);
   }
@@ -656,10 +674,12 @@ export class OutsideAgents {
     const words = row.pending;
     const first = !row.remote_task;
     // (A key it names that isn't ready sends nothing: said, and nothing is recorded as sent.)
-    const key = this.keyOf(agent);
-    if (key && !key.ready) {
-      if (first) this.update(row.id, { state: "unreachable", pending: null, error: line(`its key isn't ready: ${key.why}`, 500), ended_at: this.now(), next_look: null });
-      else this.waitAgain(row.id, `your answer wasn't sent: its key isn't ready: ${key.why}`);
+    try {
+      this.carried(agent);
+    } catch (error) {
+      const why = line((error as Error).message, 400);
+      if (first) this.end(row.id, { state: "unreachable", error: why });
+      else this.waitAgain(row.id, `your answer wasn't sent: ${why}`);
       return;
     }
     const message: A2AMessage = {

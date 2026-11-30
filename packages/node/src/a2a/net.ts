@@ -6,7 +6,8 @@ import { addressKind, type AddressKind, localName, loopbackHost } from "@invinci
  * the call: an outside agent's (its card, its keys, its service) on the internet unless you said it is on a network of
  * yours, and never at this machine's link-local addresses (a cloud's metadata service) whatever you said; a push
  * notification's on the internet alone, over https. No redirect is followed, no answer in a coding is read (a few hundred
- * bytes of one can be gigabytes), every answer is capped, and a call that takes too long is ended.
+ * bytes of one can be gigabytes), every answer is capped, and a call that takes too long is ended. A call that fails is
+ * said in this node's own words, never in what the failure says (which can name a header's value).
  *
  * Residual: the host is resolved here and again by the call itself, so a name whose answer changes between the two (DNS
  * rebinding, with a zero TTL) could pass the check and be called at another address. The window is one call's.
@@ -92,6 +93,12 @@ export interface CallOptions {
   signal?: AbortSignal;
 }
 
+/** What kind of failure a call met, where it says in a word of its own (ConnectionRefused): never its message. */
+function kindOf(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[A-Z][A-Za-z0-9_]{1,48}$/.test(code) ? ` (${code})` : "";
+}
+
 /**
  * One call's response, its body not yet read: checked where it goes, no redirect followed, ended at its time (a
  * stream's too: `timeoutMs` is then the whole stream's).
@@ -109,7 +116,7 @@ export async function open(url: string, init: RequestInit, opts: Omit<CallOption
     response = await opts.fetch(target.href, { ...init, headers, redirect: "manual", decompress: false, signal } as RequestInit);
   } catch (error) {
     if (timeout.aborted) throw new A2ANetError(`${target.host} didn't answer within ${Math.round(opts.timeoutMs / 1000)} s`);
-    throw new A2ANetError(`${target.host} couldn't be reached: ${(error as Error).message.slice(0, 200)}`);
+    throw new A2ANetError(`${target.host} couldn't be reached${kindOf(error)}`);
   }
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel().catch(() => {});

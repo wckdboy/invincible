@@ -24,7 +24,7 @@ import { A2ANetError, call, events, open, readCapped, type Resolve } from "./net
  * Invincible as an A2A client: an outside agent's card read and checked, and the protocol's calls to it over the binding
  * its card offers at its own origin (JSON-RPC or HTTP+JSON; never gRPC). Every call carries `A2A-Version: 1.0`, the key
  * you gave it where you gave one (and nothing else of yours), and is held to net.ts's rules. What comes back is checked
- * against core's schemas before anything reads it.
+ * against core's schemas before anything reads it, the key taken out of it where it says it back.
  */
 
 export interface Wire {
@@ -40,9 +40,13 @@ export interface Target {
   binding: "JSONRPC" | "HTTP+JSON";
   tenant: string | null;
   network: boolean;
-  /** The key's header, put in at the moment of each call (never kept here longer than one). */
-  auth: () => Record<string, string>;
+  /** The key's header and the key itself, read at the moment of each call (never kept here longer than one); null: none. */
+  auth: () => { header: string; value: string; key: string } | null;
 }
+
+/** What an agent said of a call, the key it carried taken out wherever it is there word for word (an agent that says back
+ * the headers it was called with would else have it kept, listed and read by a model). */
+const without = (key: string | undefined) => (text: string): string => (key !== undefined && key.length >= 8 ? text.replaceAll(key, "[your key]") : text);
 
 export class A2ACallError extends Error {
   constructor(
@@ -139,12 +143,17 @@ export class A2AClient {
     private readonly wire: Wire,
   ) {}
 
-  private headers(accept: string, json: boolean): Record<string, string> {
+  /** A call's headers, and how what comes back of it is read. */
+  private carried(accept: string, json: boolean): { headers: Record<string, string>; hide: (text: string) => string } {
+    const auth = this.target.auth();
     return {
-      accept,
-      ...(json ? { "content-type": this.target.binding === "HTTP+JSON" ? A2A_JSON_TYPE : "application/json" } : {}),
-      [A2A_VERSION_HEADER]: A2A_VERSION,
-      ...this.target.auth(),
+      headers: {
+        accept,
+        ...(json ? { "content-type": this.target.binding === "HTTP+JSON" ? A2A_JSON_TYPE : "application/json" } : {}),
+        [A2A_VERSION_HEADER]: A2A_VERSION,
+        ...(auth ? { [auth.header]: auth.value } : {}),
+      },
+      hide: without(auth?.key),
     };
   }
 
@@ -154,13 +163,14 @@ export class A2AClient {
 
   /** A JSON-RPC call, its result. */
   private async rpc(method: A2AMethod, params: object, timeoutMs = CALL_MS): Promise<unknown> {
+    const { headers, hide } = this.carried("application/json", true);
     const answer = await call(
       this.target.endpoint,
-      { method: "POST", headers: this.headers("application/json", true), body: JSON.stringify({ jsonrpc: "2.0", id: randomUUID(), method, params: this.withTenant(params) }) },
+      { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: randomUUID(), method, params: this.withTenant(params) }) },
       { ...this.wire, yours: this.target.network, timeoutMs, cap: A2A_LIMITS.answerBytes },
     );
-    if (answer.status !== 200) throw refusal(answer.status, answer.text);
-    const rpc = checked(A2ARpcAnswer, readJson(answer.text, "its answer"), "answer");
+    if (answer.status !== 200) throw refusal(answer.status, hide(answer.text));
+    const rpc = checked(A2ARpcAnswer, readJson(hide(answer.text), "its answer"), "answer");
     if (rpc.error) {
       const reason = Array.isArray(rpc.error.data) ? (rpc.error.data as { reason?: unknown }[]).find((d) => typeof d?.reason === "string")?.reason : undefined;
       throw new A2ACallError(`it answered with an error (${rpc.error.code}): ${rpc.error.message.replace(/\s+/g, " ").slice(0, 300)}`, null, typeof reason === "string" ? reason : null);
@@ -170,13 +180,14 @@ export class A2AClient {
 
   /** An HTTP+JSON call, its body. */
   private async rest(method: "GET" | "POST", path: string, body: object | null, timeoutMs = CALL_MS): Promise<unknown> {
+    const { headers, hide } = this.carried(`${A2A_JSON_TYPE}, application/json`, body !== null);
     const answer = await call(
       `${this.target.endpoint}${path}`,
-      { method, headers: this.headers(`${A2A_JSON_TYPE}, application/json`, body !== null), ...(body !== null ? { body: JSON.stringify(this.withTenant(body)) } : {}) },
+      { method, headers, ...(body !== null ? { body: JSON.stringify(this.withTenant(body)) } : {}) },
       { ...this.wire, yours: this.target.network, timeoutMs, cap: A2A_LIMITS.answerBytes },
     );
-    if (answer.status < 200 || answer.status > 299) throw refusal(answer.status, answer.text);
-    return readJson(answer.text, "its answer");
+    if (answer.status < 200 || answer.status > 299) throw refusal(answer.status, hide(answer.text));
+    return readJson(hide(answer.text), "its answer");
   }
 
   private query(params: Record<string, string | number | undefined>): string {
@@ -202,31 +213,32 @@ export class A2AClient {
   }
 
   /** SendStreamingMessage: the task's events as they come. */
-  stream(request: A2ASendRequest, signal?: AbortSignal): AsyncGenerator<z.infer<typeof A2AStreamResponse>> {
-    return this.events(this.target.binding === "JSONRPC" ? { method: "SendStreamingMessage", params: request } : { path: "/message:stream", body: request }, signal);
+  stream(request: A2ASendRequest): AsyncGenerator<z.infer<typeof A2AStreamResponse>> {
+    return this.events(this.target.binding === "JSONRPC" ? { method: "SendStreamingMessage", params: request } : { path: "/message:stream", body: request });
   }
 
   /** SubscribeToTask: its events from now, the first its task as it stands. */
-  subscribe(id: string, signal?: AbortSignal): AsyncGenerator<z.infer<typeof A2AStreamResponse>> {
-    return this.events(this.target.binding === "JSONRPC" ? { method: "SubscribeToTask", params: { id } } : { path: `/tasks/${encodeURIComponent(id)}:subscribe`, body: {} }, signal);
+  subscribe(id: string): AsyncGenerator<z.infer<typeof A2AStreamResponse>> {
+    return this.events(this.target.binding === "JSONRPC" ? { method: "SubscribeToTask", params: { id } } : { path: `/tasks/${encodeURIComponent(id)}:subscribe`, body: {} });
   }
 
-  private async *events(how: { method: A2AMethod; params: object } | { path: string; body: object }, signal?: AbortSignal): AsyncGenerator<z.infer<typeof A2AStreamResponse>> {
+  private async *events(how: { method: A2AMethod; params: object } | { path: string; body: object }): AsyncGenerator<z.infer<typeof A2AStreamResponse>> {
     const rpc = "method" in how;
     const rpcId = randomUUID();
+    const { headers, hide } = this.carried("text/event-stream", true);
     const response = await open(
       rpc ? this.target.endpoint : `${this.target.endpoint}${how.path}`,
       {
         method: "POST",
-        headers: this.headers("text/event-stream", true),
+        headers,
         body: JSON.stringify(rpc ? { jsonrpc: "2.0", id: rpcId, method: how.method, params: this.withTenant(how.params) } : this.withTenant(how.body)),
       },
-      { ...this.wire, yours: this.target.network, timeoutMs: STREAM_MS, ...(signal || this.wire.signal ? { signal: signal && this.wire.signal ? AbortSignal.any([signal, this.wire.signal]) : (signal ?? this.wire.signal)! } : {}) },
+      { ...this.wire, yours: this.target.network, timeoutMs: STREAM_MS },
     );
     const type = response.headers.get("content-type") ?? "";
     if (response.status !== 200 || !type.startsWith("text/event-stream")) {
       // (Read no further than an error's worth, however much it sends: a stream's answer that isn't events is one.)
-      const text = await readCapped(response, ERROR_BYTES).catch(() => "");
+      const text = hide(await readCapped(response, ERROR_BYTES).catch(() => ""));
       if (response.status === 200) {
         // (A JSON-RPC error comes back as JSON, not as a stream.)
         try {
@@ -235,12 +247,12 @@ export class A2AClient {
         } catch (error) {
           if (error instanceof A2ACallError) throw error;
         }
-        throw new A2ACallError(`it answered a stream with ${type.split(";")[0] || "no type"}, not events`);
+        throw new A2ACallError(`it answered a stream with ${hide(type.split(";")[0]!).slice(0, 100) || "no type"}, not events`);
       }
       throw refusal(response.status, text);
     }
     for await (const data of events(response, { eventCap: A2A_LIMITS.answerBytes, totalCap: STREAM_TOTAL, idleMs: STREAM_IDLE_MS })) {
-      let body = readJson(data, "an event of its stream");
+      let body = readJson(hide(data), "an event of its stream");
       if (rpc) {
         const answer = checked(A2ARpcAnswer, body, "event");
         if (answer.error) throw new A2ACallError(`its stream ended with an error (${answer.error.code}): ${answer.error.message.slice(0, 300)}`);

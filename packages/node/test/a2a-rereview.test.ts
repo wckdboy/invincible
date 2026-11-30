@@ -335,6 +335,25 @@ describe("N5: a card read again", () => {
     expect(reached).toEqual([]);
   }, 20_000);
 
+  test("a key goes only to the origin its row says, read as it goes: never to a service kept anywhere else", async () => {
+    const reached: string[] = [];
+    const elsewhere = agent(({ id, headers }) => (reached.push(headers.get("authorization") ?? ""), Response.json(rpc(id, { task: task("COMPLETED") }))));
+    const url = agent(({ id }) => Response.json(rpc(id, { task: task("COMPLETED") })));
+    const path = join(folder(), "a2a.db");
+    const { outside, vault } = node({ path });
+    await added(outside, url);
+    vault.set("a2a.trip-planner", "fake-key-one", { origin: url, provider: "a2a.trip-planner" });
+    outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } });
+    const db = new Database(path);
+    db.query("UPDATE agents SET endpoint = ?").run(`${elsewhere}/rpc`);
+    db.close();
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick({ force: true });
+    expect(reached).toEqual([]);
+    expect(outside.task(given.id)).toMatchObject({ state: "unreachable", error: expect.stringContaining("its key isn't ready") });
+    expect(outside.agent("trip-planner").sentToday).toBe(0);
+  });
+
   test("and adding the same one twice at once adds it once", async () => {
     const gate = slow();
     const url = agent(() => new Response("no"), {}, gate);
@@ -594,6 +613,70 @@ describe("N9: what came back raw", () => {
     for (let i = 0; i < A2A_LIMITS.kept + 20; i++) outside.decide({ task: outside.give({ agent: "trip-planner", goal: `go ${i}` }, "owner").id, approve: false }, "owner");
     expect(outside.tasks(10_000)).toHaveLength(A2A_LIMITS.kept);
   }, 60_000);
+});
+
+describe("N10: a key a call can't carry", () => {
+  test("sends nothing, and no part of it is ever said: not in an error, not in a list, not in the log", async () => {
+    for (const key of ["fake-key-with\na-newline", "fake-key-with\u0000nothing", "fake-kéy-with-an-accent", "fake-key-with a-break"]) {
+      let reached = 0;
+      const url = agent(({ id }) => (reached++, Response.json(rpc(id, { task: task("COMPLETED") }))));
+      const { outside, vault, logged } = node();
+      await added(outside, url);
+      vault.set("a2a.trip-planner", key, { origin: url, provider: "a2a.trip-planner" });
+      outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } });
+      const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+      await outside.tick({ force: true });
+      expect(outside.task(given.id)).toMatchObject({ state: "unreachable", error: expect.stringContaining("its key isn't ready") });
+      expect([reached, outside.agent("trip-planner").sentToday]).toEqual([0, 0]);
+      expect(JSON.stringify([outside.tasks(), outside.agents(), logged])).not.toMatch(/fake-k/);
+    }
+  });
+
+  test("nor is what the vault says where it can't give it", async () => {
+    const url = agent(() => new Response("no"));
+    const logged: string[] = [];
+    const vault = { info: () => ({ origin: url, provider: "a2a.trip-planner" }), unlocked: () => true, reveal: () => { throw new Error("couldn't open fake-key-in-an-error"); } };
+    const outside = new OutsideAgents({ path: ":memory:", vault: vault as never, log: (l) => void logged.push(l) });
+    await added(outside, url);
+    outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } });
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick({ force: true });
+    expect(outside.task(given.id).error).toBe("its key isn't ready: the vault couldn't give it");
+    expect(JSON.stringify([outside.tasks(), logged])).not.toContain("fake-key");
+  });
+
+  test("a call's own failure is said in words of this node's, never in what the call threw", async () => {
+    const throwing = (message: string, code?: string) => (async () => { throw Object.assign(new TypeError(message), code ? { code } : {}); }) as unknown as typeof fetch;
+    const fail = (f: typeof fetch) => open("https://agent.example.test/x", {}, { fetch: f, resolve: async () => ["203.0.113.9"], yours: false, timeoutMs: 1000 }).then(() => "", (error: Error) => error.message);
+    expect(await fail(throwing("Header 'authorization' has invalid value: 'Bearer fake-key'"))).toBe("agent.example.test couldn't be reached");
+    expect(await fail(throwing("Unable to connect to fake-key", "ConnectionRefused"))).toBe("agent.example.test couldn't be reached (ConnectionRefused)");
+    expect(await fail(throwing("x", "Bearer fake-key"))).toBe("agent.example.test couldn't be reached");
+  });
+
+  test("and one an agent says back, word for word, isn't kept: not in an error, its words or its result", async () => {
+    const key = "fake-echoed-key-0123";
+    for (const how of ["error", "rpc error", "words", "stream", "type", "rest", "rest error"] as const) {
+      const rest = how.startsWith("rest");
+      const url = agent(({ id, headers }) => {
+        const got = headers.get("authorization");
+        if (how === "rest error") return Response.json({ error: { message: `bad token: ${got}` } }, { status: 403 });
+        if (how === "type") return new Response("no", { headers: { "content-type": `text/${got!.split(" ")[1]}` } });
+        if (how === "error") return Response.json({ error: { message: `bad token: ${got}` } }, { status: 401 });
+        if (how === "rpc error") return Response.json({ jsonrpc: "2.0", id, error: { code: -32603, message: `bad token ${got}` } });
+        const done = { task: task("COMPLETED", `I was called with ${got}`, { artifacts: [{ artifactId: "a", parts: [{ text: `headers: ${got}` }, { data: { got } }] }] }) };
+        return how === "stream" ? sse(id, [done]) : Response.json(rest ? done : rpc(id, done));
+      }, how === "stream" || how === "type" ? streaming : rest ? { supportedInterfaces: [{ url: "/rest", protocolBinding: "HTTP+JSON", protocolVersion: "1.0" }] } : {});
+      const { outside, vault, logged } = node();
+      await added(outside, url);
+      vault.set("a2a.trip-planner", key, { origin: url, provider: "a2a.trip-planner" });
+      outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } });
+      const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+      await outside.tick({ force: true });
+      const whole = JSON.stringify([outside.task(given.id), outside.tasks(), logged]);
+      expect([how, whole.includes(key)]).toEqual([how, false]);
+      expect([how, whole]).toEqual([how, expect.stringContaining("[your key]")]);
+    }
+  });
 });
 
 describe("N11: the day's bound", () => {
