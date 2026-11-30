@@ -93,6 +93,15 @@ describe("a call", () => {
     expect(went).toHaveLength(4);
   });
 
+  test("never goes to the name: an address the call can't be made to as it is written refuses it (F2)", async () => {
+    const went: string[] = [];
+    const fetched = (async (input: string) => (went.push(new URL(input).hostname), new Response("ok"))) as unknown as typeof fetch;
+    const call = (address: string) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => [address], yours: false, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
+    for (const address of ["2001:db8::1%en0", "2001:db8::1%25en0"]) expect([address, await call(address)]).toEqual([address, expect.stringContaining("can't be called")]);
+    expect(went).toEqual([]);
+    expect([await call("2001:db8::1"), await call("203.0.113.9"), went]).toEqual(["went", "went", ["[2001:db8::1]", "203.0.113.9"]]);
+  });
+
   // (Certificates made as the test runs, by a fake authority the child trusts as it would the system's; where this machine
   // has no openssl, said as skipped.)
   test.skipIf(!Bun.which("openssl"))("made to an address still says and proves the host's own name in TLS, on a connection of that name's alone", async () => {

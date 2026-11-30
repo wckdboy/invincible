@@ -62,11 +62,13 @@ export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve
 
 /**
  * A call to `url` as it is made to one address that was checked: the address in its place, the host it named in `Host`
- * and as the name TLS must prove. `init` as it was otherwise; no redirect is followed.
+ * and as the name TLS must prove. `init` as it was otherwise; no redirect is followed. An address that can't be put there
+ * as it is (with a zone, `%en0`: a URL leaves its host as it was, and the call would go to the name) refuses it.
  */
 export function atAddress(url: URL, address: string, init: RequestInit): { url: string; init: RequestInit } {
   const at = new URL(url);
   at.hostname = addressKind(address) !== "invalid" && address.includes(":") ? `[${address.replace(/^\[|\]$/g, "")}]` : address;
+  if (addressKind(at.hostname) !== addressKind(address)) throw new A2ANetError(`${url.hostname} resolves to an address that can't be called as it is`, 400);
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const named: RequestInit & { tls?: { serverName: string } } = {
     ...init,
@@ -142,6 +144,7 @@ export async function open(url: string, init: RequestInit, opts: Omit<CallOption
       return await opts.fetch(at.url, at.init);
     } catch (error) {
       if (timeout.aborted) throw new A2ANetError(`${target.host} didn't answer within ${Math.round(opts.timeoutMs / 1000)} s`);
+      if (error instanceof A2ANetError) throw error;
       // (No connection was made, so nothing of the call went: it may go to the next of its addresses. Any other failure
       // may have come after it went, and is never tried again.)
       if (UNREACHED.has(codeOf(error) ?? "") && nth + 1 < addresses.length) return made(nth + 1);
