@@ -60,6 +60,19 @@ describe("a registry's compressed answer", () => {
     }, 60_000);
   }
 
+  test("the measure itself: one that is decoded shows as all it expands to, whatever the process that asked is", async () => {
+    // (As heavy as a run of every test is, when it spawns this: none of that is the child's.)
+    const heavy = Buffer.alloc(200 * 1024 * 1024, 1);
+    for (encoding of ["gzip", "br"]) {
+      const measured = async (what: string) => JSON.parse(new TextDecoder().decode((await spawned([process.execPath, FIXTURE, what, `http://127.0.0.1:${server.port}`], { timeout: 60_000 })).stdout)) as { said: string; grewMb: number };
+      const decoded = await measured("decoded");
+      expect([encoding, decoded.said, decoded.grewMb > 300 ? "over 300 MB" : `${decoded.grewMb} MB`]).toEqual([encoding, "it was read", "over 300 MB"]);
+      const refused = await measured("npm");
+      expect([encoding, refused.grewMb < 48 ? "under 48 MB" : `${refused.grewMb} MB`]).toEqual([encoding, "under 48 MB"]);
+    }
+    expect(heavy.length).toBe(200 * 1024 * 1024);
+  }, 60_000);
+
   test("none is asked for: every ask says identity", () => {
     expect(asked.length).toBeGreaterThan(0);
     expect([...new Set(asked)]).toEqual(["identity"]);
