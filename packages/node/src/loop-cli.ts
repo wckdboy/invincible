@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { type ActionView, type ArgValue, beforeLine, connectedApp, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, onlyDrawn, type OrderView, type PackageReviewView, plainLine, plainText, type RegistrySearchView, type RouteName, type SelfActionView, whyShown, zonedParts } from "@invincible/core";
+import { readFileSync, writeFileSync } from "node:fs";
+import { type ActionView, type ArgValue, beforeLine, connectedApp, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, onlyDrawn, type OrderView, type PackageReviewView, plainLine, plainText, type RegistrySearchView, type RouteName, type SelfActionView, whyShown, zonedParts, type ConnectorPromptsView, type ConnectorPromptTaken, type ConnectorResourceRead, type ConnectorResourcesView } from "@invincible/core";
 import { CATALOG } from "@invincible/models";
 import { appCallLines } from "./app-ask-lines.ts";
 
@@ -814,8 +814,62 @@ export async function connectorCommand(node: Api, sub: string | undefined, rest:
       console.log(body);
       return;
     }
+    case "resources": {
+      // What MCP servers offer besides tools: one server's, or every one you have.
+      const { servers } = await api.call<ConnectorResourcesView>("connectorResources", rest[0] ? { connector: rest[0] } : {});
+      for (const server of servers) {
+        console.log(`  ${bold(server.label)} ${dim(`(${server.connector})`)}${server.problem ? `  ${server.problem}` : !server.resources.length && !server.templates.length ? dim("  none") : ""}`);
+        for (const r of server.resources) console.log(`      ${r.uri}  ${dim(`${r.title ?? r.name}${r.description ? ` · ${r.description}` : ""}`)}`);
+        for (const t of server.templates) console.log(`      ${t.uriTemplate}  ${dim(`${t.title ?? t.name} (fill it in)${t.description ? ` · ${t.description}` : ""}`)}`);
+      }
+      console.log(dim("\n  Their words are the servers' own. Read one: invincible connector read <id> <uri>"));
+      return;
+    }
+    case "read": {
+      const [id, uri] = rest;
+      if (!id || !uri) throw new Error("usage: invincible connector read <id> <uri> [--out file]");
+      const { file } = await api.call<ConnectorResourceRead>("readConnectorResource", { connector: id, uri });
+      const out = str(flags, "out");
+      if (file.type !== "text/plain") {
+        if (!out) throw new Error(`${uri} is a picture (${file.type}): save it with --out <file>`);
+        writeFileSync(out, Buffer.from(file.data, "base64"));
+        console.error(dim(`Saved ${file.type} to ${out}.`));
+        return;
+      }
+      if (out) writeFileSync(out, file.text);
+      else console.log(file.text);
+      if (file.truncated) console.error(dim("(clipped: a resource comes in at 256 KB at most)"));
+      return;
+    }
+    case "prompts": {
+      const { servers } = await api.call<ConnectorPromptsView>("connectorPrompts", rest[0] ? { connector: rest[0] } : {});
+      for (const server of servers) {
+        console.log(`  ${bold(server.label)} ${dim(`(${server.connector})`)}${server.problem ? `  ${server.problem}` : !server.prompts.length ? dim("  none") : ""}`);
+        for (const p of server.prompts) {
+          const args = p.arguments.map((a) => (a.required ? a.name : `[${a.name}]`)).join(" ");
+          console.log(`      ${bold(p.name)}${args ? ` ${args}` : ""}  ${dim(p.description ?? p.title ?? "")}`);
+        }
+      }
+      console.log(dim("\n  Take one: invincible connector prompt <id> <name> [--arg key=value …]"));
+      return;
+    }
+    case "prompt": {
+      const [id, name] = rest;
+      if (!id || !name) throw new Error("usage: invincible connector prompt <id> <name> [--arg key=value …]");
+      const args: Record<string, string> = {};
+      for (const pair of list(flags, "arg")) {
+        const at = pair.indexOf("=");
+        if (at < 1) throw new Error(`--arg takes key=value, not "${pair}"`);
+        args[pair.slice(0, at)] = pair.slice(at + 1);
+      }
+      const taken = await api.call<ConnectorPromptTaken>("getConnectorPrompt", { connector: id, name, ...(Object.keys(args).length ? { args } : {}) });
+      if (taken.description) console.error(dim(taken.description));
+      console.log(taken.text);
+      for (const file of taken.files) console.error(dim(`+ ${file.name} (${file.type}${file.type === "text/plain" ? `, ${file.text.length} characters` : ""}): it goes with the message when you take this prompt in the app`));
+      return;
+    }
     default:
-      throw new Error("usage: invincible connector ls | search | add | review | update | stop | refresh | rm | tools | call | requests | dismiss | allow | disallow");
+      throw new Error("usage: invincible connector ls | search | add | review | update | stop | refresh | rm | tools | call | resources | read | prompts | prompt | requests | dismiss | allow | disallow");
   }
 }
 

@@ -1,5 +1,6 @@
 import { Client, computeScopeUnion, InsufficientScopeError, ProtocolError, ProtocolErrorCode, SdkError, SdkErrorCode, SdkHttpError, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
 import {
+  ATTACHMENT_LIMITS,
   type BuiltMcpCall,
   canonical,
   ConnectorError,
@@ -9,6 +10,7 @@ import {
   type Json,
   localToolName,
   type McpTool,
+  pictureType,
   proposedClass,
   redact,
   sha256B64u,
@@ -505,4 +507,167 @@ export function mergeMcpTools(
   }
   for (const [remote, { local }] of before) if (!wanted.some((t) => t.remote === remote)) report.removed.push(local);
   return { tools, report };
+}
+
+// ---- resources and prompts --------------------------------------------------------------------------------------------
+
+/*
+ * What an MCP server offers besides tools: its resources (data it names by a URI, and templates for more) and its prompts
+ * (messages it has ready for a task, by name). Each is listed and read through the same client and the same fences as a
+ * tool: the pinned origin, no redirects, the size cap, its answer redacted. Their words are the server's (untrusted),
+ * shown clipped; a resource read or a prompt taken goes into your chat as what it is, a file or your own words to send,
+ * never acted on by itself.
+ */
+
+/** A resource as the node shows it: its address whole, its words clipped. */
+export interface McpResource {
+  uri: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+  size?: number;
+}
+/** A template for resources (RFC 6570): what you fill in to name one. */
+export interface McpResourceTemplate {
+  uriTemplate: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+}
+export interface McpPrompt {
+  name: string;
+  title?: string;
+  description?: string;
+  arguments: { name: string; description?: string; required?: boolean }[];
+}
+
+/** A resource's address: at most 2048 characters, no spaces or control characters. */
+export const MCP_URI = /^[^\s\u0000-\u001f\u007f]{1,2048}$/u;
+/** At most so many of each, from at most ten pages. */
+const MCP_LISTED = 200;
+
+const text = (value: unknown, max: number): string | undefined => (typeof value === "string" && value.trim() ? clip(value, max) : undefined);
+
+/** Every page of a list (at most ten, at most 200 items), and how long the server says the first stays fresh (ttlMs). */
+async function listed(client: Client, method: "resources/list" | "resources/templates/list" | "prompts/list", key: string, timeout: number): Promise<{ items: Record<string, unknown>[]; ttlMs: number | null }> {
+  const items: Record<string, unknown>[] = [];
+  let ttlMs: number | null = null;
+  let cursor: string | undefined;
+  for (let page = 0; page < 10 && items.length < MCP_LISTED; page++) {
+    const answer = (await client.request({ method, params: cursor ? { cursor } : {} }, { timeout })) as Record<string, unknown>;
+    if (page === 0 && typeof answer.ttlMs === "number" && Number.isFinite(answer.ttlMs)) ttlMs = Math.max(0, answer.ttlMs);
+    for (const item of Array.isArray(answer[key]) ? (answer[key] as unknown[]) : []) if (item && typeof item === "object") items.push(item as Record<string, unknown>);
+    cursor = typeof answer.nextCursor === "string" ? answer.nextCursor : undefined;
+    if (!cursor) break;
+  }
+  return { items: items.slice(0, MCP_LISTED), ttlMs };
+}
+
+/** A server's resources and resource templates, listed now (none where it says it has none). */
+export async function listMcpResources(ctx: McpContext, manifest: ConnectorManifest): Promise<{ resources: McpResource[]; templates: McpResourceTemplate[]; ttlMs: number | null }> {
+  const { value } = await withMcp(ctx, manifest, async (client, timeout) => {
+    if (!client.getServerCapabilities()?.resources) return { resources: [], templates: [], ttlMs: null };
+    const found = await listed(client, "resources/list", "resources", timeout);
+    // (Templates are optional in a server: one that lists none, or doesn't know the method, has none.)
+    const shapes = await listed(client, "resources/templates/list", "resourceTemplates", timeout).catch(() => ({ items: [], ttlMs: null }));
+    const resources = found.items.flatMap((r): McpResource[] => {
+      if (typeof r.uri !== "string" || !MCP_URI.test(r.uri)) return [];
+      return [{ uri: r.uri, name: text(r.name, 128) ?? r.uri.slice(0, 128), ...optional({ title: text(r.title, 128), description: text(r.description, 300), mimeType: text(r.mimeType, 100) }), ...(typeof r.size === "number" && Number.isFinite(r.size) && r.size >= 0 ? { size: Math.round(r.size) } : {}) }];
+    });
+    const templates = shapes.items.flatMap((t): McpResourceTemplate[] => {
+      if (typeof t.uriTemplate !== "string" || !MCP_URI.test(t.uriTemplate)) return [];
+      return [{ uriTemplate: t.uriTemplate, name: text(t.name, 128) ?? t.uriTemplate.slice(0, 128), ...optional({ title: text(t.title, 128), description: text(t.description, 300), mimeType: text(t.mimeType, 100) }) }];
+    });
+    return { resources, templates, ttlMs: found.ttlMs };
+  });
+  return value;
+}
+
+/** A server's prompts, listed now (none where it says it has none). */
+export async function listMcpPrompts(ctx: McpContext, manifest: ConnectorManifest): Promise<{ prompts: McpPrompt[]; ttlMs: number | null }> {
+  const { value } = await withMcp(ctx, manifest, async (client, timeout) => {
+    if (!client.getServerCapabilities()?.prompts) return { prompts: [], ttlMs: null };
+    const found = await listed(client, "prompts/list", "prompts", timeout);
+    const prompts = found.items.flatMap((p): McpPrompt[] => {
+      if (typeof p.name !== "string" || !/^.{1,128}$/u.test(p.name)) return [];
+      const args = (Array.isArray(p.arguments) ? p.arguments : []).slice(0, 16).flatMap((a: { name?: unknown; description?: unknown; required?: unknown }) =>
+        typeof a?.name === "string" && /^.{1,64}$/u.test(a.name) ? [{ name: a.name, ...optional({ description: text(a.description, 200) }), ...(a.required === true ? { required: true } : {}) }] : [],
+      );
+      return [{ name: p.name, ...optional({ title: text(p.title, 128), description: text(p.description, 300) }), arguments: args }];
+    });
+    return { prompts, ttlMs: found.ttlMs };
+  });
+  return value;
+}
+
+const optional = <T extends Record<string, unknown>>(fields: T): Partial<T> => Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Partial<T>;
+
+/** What goes into your chat from a server: a text (UTF-8) or a picture, as an attachment would carry it. */
+export type McpFile = { name: string; type: "text/plain"; text: string; truncated: boolean } | { name: string; type: "image/png" | "image/jpeg" | "image/webp" | "image/gif"; data: string };
+
+type Part = { uri?: unknown; mimeType?: unknown; text?: unknown; blob?: unknown };
+
+/** Text clipped to what a text attachment carries (256 KB of UTF-8), and whether it was. */
+function sized(words: string): { text: string; truncated: boolean } {
+  const bytes = new TextEncoder().encode(words);
+  if (bytes.length <= ATTACHMENT_LIMITS.textBytes) return { text: words, truncated: false };
+  const cut = new TextDecoder().decode(bytes.slice(0, ATTACHMENT_LIMITS.textBytes - 64)).replace(/\uFFFD$/u, "");
+  return { text: `${cut}\n[… clipped: the whole was ${Math.round(bytes.length / 1024)} KB]`, truncated: true };
+}
+
+/** A resource's contents as one file: a picture when it is one picture alone, else its texts (and what isn't text, said). */
+function fileOf(name: string, parts: Part[], secrets: string[]): McpFile {
+  const blobs = parts.filter((p) => typeof p.blob === "string");
+  if (parts.length === 1 && blobs.length === 1) {
+    const bytes = Buffer.from(String(blobs[0]!.blob), "base64");
+    const picture = pictureType(bytes);
+    if (picture && bytes.length <= ATTACHMENT_LIMITS.imageBytes) return { name, type: picture, data: bytes.toString("base64") };
+  }
+  const words = parts
+    .map((p) => {
+      const what = typeof p.mimeType === "string" ? clip(p.mimeType, 100) : "";
+      const head = parts.length > 1 ? `--- ${typeof p.uri === "string" ? clip(p.uri, 300) : name}${what ? ` (${what})` : ""} ---\n` : "";
+      if (typeof p.text === "string") return `${head}${p.text}`;
+      if (typeof p.blob === "string") return `${head}[${what || "binary"}, ${Math.round((p.blob.length * 3) / 4)} bytes: not text, so not shown]`;
+      return head;
+    })
+    .join("\n\n");
+  return { name, type: "text/plain", ...sized(redact(words, secrets)) };
+}
+
+/** The key a server's answer is cleaned of, in the forms it could come back in. */
+const keyForms = (key: string | null): string[] => (key ? [key, Buffer.from(key).toString("base64")] : []);
+
+/** One resource, read now: what goes into your chat (a text or a picture), cleaned of keys and clipped to an attachment's size. */
+export async function readMcpResource(ctx: McpContext, manifest: ConnectorManifest, uri: string): Promise<{ file: McpFile; parts: number }> {
+  if (!MCP_URI.test(uri)) throw new ConnectorError("a resource's address is at most 2048 characters, with no spaces or control characters");
+  const { value, key } = await withMcp(ctx, manifest, async (client, timeout) => (await client.readResource({ uri }, { timeout: ctx.elicit ? Math.max(timeout, MCP_ELICIT_TIMEOUT_MS) : timeout, cacheMode: "bypass" })) as { contents?: Part[] });
+  const parts = (value.contents ?? []).slice(0, 64);
+  if (!parts.length) throw new ConnectorError(`${manifest.label} has nothing at ${uri.slice(0, 200)}`);
+  return { file: fileOf(uri, parts, keyForms(key)), parts: parts.length };
+}
+
+/**
+ * One prompt, taken now with your arguments: its messages as words for your message box (the server's, untrusted: you
+ * read and send them, or not), and what it embeds (a resource, a picture) as files to go with them.
+ */
+export async function getMcpPrompt(ctx: McpContext, manifest: ConnectorManifest, name: string, args: Record<string, string>): Promise<{ description?: string; text: string; files: McpFile[] }> {
+  const { value, key } = await withMcp(ctx, manifest, async (client, timeout) =>
+    (await client.getPrompt({ name, arguments: args }, { timeout: ctx.elicit ? Math.max(timeout, MCP_ELICIT_TIMEOUT_MS) : timeout })) as { description?: unknown; messages?: { role?: unknown; content?: Part & { type?: unknown; data?: unknown; resource?: Part; name?: unknown } }[] },
+  );
+  const secrets = keyForms(key);
+  const said: string[] = [];
+  const files: McpFile[] = [];
+  for (const message of (value.messages ?? []).slice(0, 32)) {
+    const c = message.content ?? {};
+    const who = message.role === "assistant" ? "(as the assistant) " : "";
+    if (c.type === "text" && typeof c.text === "string") said.push(`${who}${c.text}`);
+    else if (c.type === "resource" && c.resource) files.push(fileOf(typeof c.resource.uri === "string" ? c.resource.uri : `${name} resource`, [c.resource], secrets));
+    else if (c.type === "image" && typeof c.data === "string") files.push(fileOf(`${name} picture`, [{ blob: c.data, mimeType: c.mimeType }], secrets));
+    else if (c.type === "resource_link" && typeof c.uri === "string") said.push(`${who}[${typeof c.name === "string" ? clip(c.name, 128) : "link"}: ${clip(c.uri, 300)}]`);
+  }
+  const words = sized(redact(said.join("\n\n"), secrets));
+  return { ...optional({ description: text(value.description, 300) }), text: words.text, files: files.slice(0, ATTACHMENT_LIMITS.perMessage) };
 }

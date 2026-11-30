@@ -306,3 +306,27 @@ test("an image's review at a terminal says what it runs, each part whole, and wh
   expect(given).not.toContain('"serve"');
   expect((await printed(() => Promise.resolve(printReview({ ...image, runs: { entrypoint: [], cmd: [], env: [] } })))).join("\n")).toContain("runs       nothing its image says");
 });
+
+test("an MCP server's resources and prompts at a terminal: listed, one read, one taken with your arguments", async () => {
+  const asked: { name: RouteName; input: unknown }[] = [];
+  const api = {
+    async call<T>(name: RouteName, input?: unknown): Promise<T> {
+      asked.push({ name, input });
+      if (name === "connectorResources") return { servers: [{ connector: "tracker", label: "Tracker", resources: [{ uri: "issue://7", name: "issue-7", title: "Issue 7", description: "Login fails", mimeType: null, size: null }], templates: [{ uriTemplate: "issue://{id}", name: "issue", title: null, description: null, mimeType: null }], problem: null }, { connector: "docs", label: "Docs", resources: [], templates: [], problem: "isn't signed in" }] } as T;
+      if (name === "readConnectorResource") return { connector: "tracker", uri: "issue://7", file: { name: "issue://7", type: "text/plain", text: "Login fails on Safari.", truncated: false } } as T;
+      if (name === "connectorPrompts") return { servers: [{ connector: "tracker", label: "Tracker", prompts: [{ name: "triage", title: "Triage", description: "Sort new issues.", arguments: [{ name: "team", description: null, required: true }, { name: "since", description: null, required: false }] }], problem: null }] } as T;
+      if (name === "getConnectorPrompt") return { connector: "tracker", name: "triage", description: null, text: "Sort web's new issues.", files: [] } as T;
+      return {} as T;
+    },
+  };
+  const listed = (await printed(() => connectorCommand(api, "resources", [], {}))).join("\n");
+  expect(listed).toContain("issue://7");
+  expect(listed).toContain("issue://{id}");
+  expect(listed).toContain("isn't signed in");
+  expect((await printed(() => connectorCommand(api, "read", ["tracker", "issue://7"], {}))).join("\n")).toBe("Login fails on Safari.");
+  expect(asked.at(-1)).toEqual({ name: "readConnectorResource", input: { connector: "tracker", uri: "issue://7" } });
+  expect((await printed(() => connectorCommand(api, "prompts", ["tracker"], {}))).join("\n")).toContain("triage team [since]");
+  expect((await printed(() => connectorCommand(api, "prompt", ["tracker", "triage"], { arg: ["team=web"] }))).join("\n")).toBe("Sort web's new issues.");
+  expect(asked.at(-1)).toEqual({ name: "getConnectorPrompt", input: { connector: "tracker", name: "triage", args: { team: "web" } } });
+  await expect(connectorCommand(api, "read", ["tracker"], {})).rejects.toThrow(/usage: invincible connector read/);
+});

@@ -19,6 +19,10 @@ import {
   ConnectorError,
   ConnectorManifest,
   type ConnectorRequest,
+  type ConnectorPromptsView,
+  type ConnectorPromptTaken,
+  type ConnectorResourceRead,
+  type ConnectorResourcesView,
   type ConnectorToolDefinition,
   decide,
   decodeHlc,
@@ -61,7 +65,17 @@ import {
   discoverMcpTools,
   excerpt,
   fitMcpTools,
+  getMcpPrompt,
+  installedConnectors,
+  listMcpPrompts,
+  listMcpResources,
+  type McpContext,
+  type McpFile,
+  type McpPrompt,
+  type McpResource,
+  type McpResourceTemplate,
   publicIds,
+  readMcpResource,
   installedConnector,
   keyState,
   McpScopeError,
@@ -961,6 +975,183 @@ export class ConnectorService {
     this.o.store.emit(this.o.identity, "notice.raised", { key, severity: "warn", title: `${manifest.label} asks for more access`, body, source: "connectors", at: this.now() });
   }
 
+  // ---- MCP servers' resources and prompts ---------------------------------------------------------------------------
+
+  /** What each MCP server offers besides tools, kept as long as it said it stays fresh (30 s at least, ten minutes at most). */
+  private readonly offered = new Map<string, { resources?: { until: number; resources: McpResource[]; templates: McpResourceTemplate[] }; prompts?: { until: number; prompts: McpPrompt[] } }>();
+
+  /**
+   * An installed MCP server the caller may use (an agent: as its access says), or a refusal saying why not. A private
+   * connector's data stays in the answer that read it (the chat's private-data rule), which can't follow a file or words
+   * put in a message: what it offers besides tools isn't taken here.
+   */
+  private mcpServer(id: string, caller: Caller): ConnectorManifest {
+    const manifest = this.manifest(id);
+    if (!manifest.mcp) throw new ConnectorCallError(400, `${manifest.label} isn't an MCP server: it has tools alone`);
+    // (A package's server is reached over its sandbox's stdio, for the tools you reviewed: at no address, and for nothing else.)
+    if (manifest.package) throw new ConnectorCallError(400, `${manifest.label} runs from a package: it has the tools you reviewed alone`);
+    if (caller.kind === "agent" && !mayCall(manifest.access, caller.by)) {
+      throw new ConnectorCallError(403, `${manifest.label} is your agent's alone: ask the owner to let you use it (connector_request), and use it once they do`);
+    }
+    if (this.isPrivate(id)) throw new ConnectorCallError(403, `${manifest.label} is private: what it holds is read by its own tools alone, whose answers stay where they were read`);
+    return manifest;
+  }
+
+  /**
+   * A read of what an MCP server offers, held to the same rules as a read tool's call: the policy's word, and nothing that
+   * looks like a key going out with it (`words`: what of it the caller chose). The run it was made in goes on its line.
+   */
+  private readHeld(manifest: ConnectorManifest, target: string, words: readonly string[], caller: Caller): void {
+    const ids = publicIds(manifest);
+    if (words.some((text) => findSecrets(text, ids ? { isPublic: ids } : {}).length)) throw new ConnectorCallError(422, "that looks like it holds a credential; a key never goes to a server this way");
+    const decision = decide({ class: "read", resource: `connector.${manifest.id}`, target, ...this.runOf(caller) });
+    if (decision.verdict !== "allow") throw new ConnectorCallError(403, decision.reason);
+  }
+
+  /** The run an agent's request was made in, as a ledger line carries it. */
+  private runOf = (caller: Caller): { run?: string } => (caller.kind === "agent" && caller.run ? { run: caller.run } : {});
+
+  /** The MCP servers the caller may use, each with its key or sign-in in place (one without is said so, never asked). */
+  private mcpServers(id: string | undefined, caller: Caller): { manifest: ConnectorManifest | null; id: string; label: string; problem: string | null }[] {
+    if (id) {
+      const manifest = this.mcpServer(id, caller);
+      return [{ manifest, id, label: manifest.label, problem: null }];
+    }
+    return installedConnectors(this.o.store)
+      .flatMap(({ manifest }) => (manifest?.mcp && !manifest.package && (caller.kind !== "agent" || mayCall(manifest.access, caller.by)) ? [manifest] : []))
+      .map((manifest) => {
+        const key = keyState(this.o.vault, manifest);
+        const problem = this.isPrivate(manifest.id) ? "is private: its own tools alone read it" : key === "missing" || key === "signed-out" ? (manifest.auth?.scheme === "oauth" ? "isn't signed in" : "needs its key") : key === "wrong-origin" ? "its key is pinned elsewhere" : null;
+        return { manifest: problem ? null : manifest, id: manifest.id, label: manifest.label, problem };
+      });
+  }
+
+  /**
+   * One request to an MCP server for what it offers, its refusals said as a connector call's are. It may ask you a question
+   * on the way (a 2026 server's input_required), which waits in your Inbox as a call's does.
+   */
+  private async offering<T>(manifest: ConnectorManifest, work: (ctx: McpContext) => Promise<T>): Promise<T> {
+    const ask = this.o.ask;
+    const ctx: McpContext = {
+      vault: this.o.vault,
+      ...(this.o.fetch ? { fetch: this.o.fetch } : {}),
+      oauth: { save: this.keepRotated, ...(this.o.oauthEndpoints ? { endpoints: this.o.oauthEndpoints } : {}) },
+      ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}),
+    };
+    try {
+      return await work(ctx);
+    } catch (error) {
+      if (error instanceof McpScopeError && manifest.auth?.scheme === "oauth") this.askForMore(manifest, error.scopes);
+      if (error instanceof ConnectorError) throw new ConnectorCallError(424, error.message);
+      throw new ConnectorCallError(502, `${manifest.label} unreachable: ${redact(String((error as Error).message ?? error))}`);
+    }
+  }
+
+  private freshFor = (ttlMs: number | null): number => this.now() + Math.min(600_000, Math.max(30_000, ttlMs ?? 0));
+
+  /** Who asked, as a ledger line says it. */
+  private by = (caller: Caller): string => (caller.kind === "owner" ? "by you" : `by ${caller.by}`);
+
+  /** MCP servers' resources and templates: one server's, or every one the caller may use. Each listing is a read in the ledger. */
+  async resources(input: { connector?: string }, caller: Caller): Promise<ConnectorResourcesView> {
+    const servers = await Promise.all(
+      this.mcpServers(input.connector, caller).map(async ({ manifest, id, label, problem }) => {
+        if (!manifest) return { connector: id, label, resources: [], templates: [], problem };
+        try {
+          const kept = this.offered.get(id)?.resources;
+          const got = kept && kept.until > this.now() ? kept : await this.offering(manifest, (ctx) => (this.readHeld(manifest, "resources/list", [], caller), listMcpResources(ctx, manifest))).then((found) => {
+            this.o.ledger({ ...this.runOf(caller), class: "read", resource: `connector.${id}`, target: "resources/list", verdict: "allow", reason: "what an MCP server offers, for your chat", detail: `${this.by(caller)} · ${found.resources.length} resources, ${found.templates.length} templates` });
+            const fresh = { until: this.freshFor(found.ttlMs), resources: found.resources, templates: found.templates };
+            this.offered.set(id, { ...this.offered.get(id), resources: fresh });
+            return fresh;
+          });
+          return {
+            connector: id,
+            label,
+            resources: got.resources.map((r) => ({ uri: r.uri, name: r.name, title: r.title ?? null, description: r.description ?? null, mimeType: r.mimeType ?? null, size: r.size ?? null })),
+            templates: got.templates.map((t) => ({ uriTemplate: t.uriTemplate, name: t.name, title: t.title ?? null, description: t.description ?? null, mimeType: t.mimeType ?? null })),
+            problem: null,
+          };
+        } catch (error) {
+          if (input.connector) throw error;
+          return { connector: id, label, resources: [], templates: [], problem: (error as Error).message.slice(0, 300) };
+        }
+      }),
+    );
+    return { servers };
+  }
+
+  /** MCP servers' prompts: one server's, or every one the caller may use. Each listing is a read in the ledger. */
+  async prompts(input: { connector?: string }, caller: Caller): Promise<ConnectorPromptsView> {
+    const servers = await Promise.all(
+      this.mcpServers(input.connector, caller).map(async ({ manifest, id, label, problem }) => {
+        if (!manifest) return { connector: id, label, prompts: [], problem };
+        try {
+          const kept = this.offered.get(id)?.prompts;
+          const got = kept && kept.until > this.now() ? kept : await this.offering(manifest, (ctx) => (this.readHeld(manifest, "prompts/list", [], caller), listMcpPrompts(ctx, manifest))).then((found) => {
+            this.o.ledger({ ...this.runOf(caller), class: "read", resource: `connector.${id}`, target: "prompts/list", verdict: "allow", reason: "what an MCP server offers, for your chat", detail: `${this.by(caller)} · ${found.prompts.length} prompts` });
+            const fresh = { until: this.freshFor(found.ttlMs), prompts: found.prompts };
+            this.offered.set(id, { ...this.offered.get(id), prompts: fresh });
+            return fresh;
+          });
+          return {
+            connector: id,
+            label,
+            prompts: got.prompts.map((p) => ({ name: p.name, title: p.title ?? null, description: p.description ?? null, arguments: p.arguments.map((a) => ({ name: a.name, description: a.description ?? null, required: a.required === true })) })),
+            problem: null,
+          };
+        } catch (error) {
+          if (input.connector) throw error;
+          return { connector: id, label, prompts: [], problem: (error as Error).message.slice(0, 300) };
+        }
+      }),
+    );
+    return { servers };
+  }
+
+  /** A file from a server as its ledger line says it: what kind, how big and its digest, never its words. */
+  private fileSaid = (file: McpFile, secret: boolean): string => {
+    const body = file.type === "text/plain" ? file.text : file.data;
+    return `${file.type}, ${file.type === "text/plain" ? utf8(file.text).length : Math.round((file.data.length * 3) / 4)} bytes${file.type === "text/plain" && file.truncated ? " (clipped)" : ""}${secret ? "" : `, sha256 ${sha256B64u(body).slice(0, 12)}`}`;
+  };
+
+  /** One resource read now, for a chat: a read in the ledger, which names the resource (a private connector's, not even that). */
+  async readResource(input: { connector: string; uri: string }, caller: Caller): Promise<ConnectorResourceRead> {
+    const manifest = this.mcpServer(input.connector, caller);
+    const by = caller.kind === "agent" ? caller.by : undefined;
+    this.readHeld(manifest, `resources/read ${input.uri}`.slice(0, 256), [input.uri], caller);
+    const { file } = await this.offering(manifest, (ctx) => readMcpResource(ctx, manifest, input.uri));
+    this.o.ledger({
+      ...this.runOf(caller),
+      class: "read",
+      resource: `connector.${manifest.id}`,
+      target: this.said(manifest.id, "resources/read", `resources/read ${input.uri}`.slice(0, 256), by),
+      verdict: "allow",
+      reason: "a resource read, for your chat",
+      detail: `${this.by(caller)} · ${this.fileSaid(file, this.secretCall(manifest.id, by))}`.slice(0, 2000),
+    });
+    return { connector: manifest.id, uri: input.uri, file };
+  }
+
+  /** One prompt taken now with your arguments (none may look like a key): a read in the ledger, which names it and them. */
+  async prompt(input: { connector: string; name: string; args?: Record<string, string> }, caller: Caller): Promise<ConnectorPromptTaken> {
+    const manifest = this.mcpServer(input.connector, caller);
+    const args = input.args ?? {};
+    this.readHeld(manifest, `prompts/get ${input.name} ${canonical(args)}`.slice(0, 256), [input.name, ...Object.entries(args).flat()], caller);
+    const by = caller.kind === "agent" ? caller.by : undefined;
+    const taken = await this.offering(manifest, (ctx) => getMcpPrompt(ctx, manifest, input.name, args));
+    this.o.ledger({
+      ...this.runOf(caller),
+      class: "read",
+      resource: `connector.${manifest.id}`,
+      target: this.said(manifest.id, "prompts/get", `prompts/get ${input.name} ${canonical(args)}`.slice(0, 256), by),
+      verdict: "allow",
+      reason: "a prompt taken, for your message box",
+      detail: `${this.by(caller)} · ${utf8(taken.text).length} bytes of words${taken.files.length ? `, ${taken.files.map((file) => this.fileSaid(file, this.secretCall(manifest.id, by))).join("; ")}` : ""}`.slice(0, 2000),
+    });
+    return { connector: manifest.id, name: input.name, description: taken.description ?? null, text: taken.text, files: taken.files };
+  }
+
   actions(limit = 100): ActionView[] {
     const now = this.now();
     return this.o.store
@@ -1364,6 +1555,8 @@ export class ConnectorService {
     const manifest = ConnectorManifest.safeParse({ ...base.data, tools });
     if (!manifest.success) throw new ConnectorCallError(400, manifest.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).slice(0, 5).join("; "));
     this.o.store.emit(this.o.identity, "connector.set", { id, manifest: manifest.data as unknown as Record<string, unknown> });
+    // (Refreshed: what it offers besides tools is asked of it afresh.)
+    this.offered.delete(id);
     this.o.ledger({
       class: "modify",
       resource: "connector.mcp",

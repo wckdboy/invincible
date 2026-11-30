@@ -5756,6 +5756,10 @@ export function createApp(ctx: AppContext) {
         const stopped = await packages.stop(input.id, "you stopped it");
         return { stopped, connector: connectorViews().find((c) => c.id === input.id) };
       }),
+    connectorResources: (input, p) => connectorErrors(() => ctx.connectors.resources(input, connectorCaller(p))),
+    readConnectorResource: (input, p) => connectorErrors(() => ctx.connectors.readResource(input, connectorCaller(p))),
+    connectorPrompts: (input, p) => connectorErrors(() => ctx.connectors.prompts(input, connectorCaller(p))),
+    getConnectorPrompt: (input, p) => connectorErrors(() => ctx.connectors.prompt(input, connectorCaller(p))),
     // A private connector's call's words (a send's recipients, subject and words, why it was asked, what came back) reach
     // only your devices (fleet:admin, as the screen's routes): an agent reads that it waits, never what it says.
     actions: (_input, p): { actions: ActionView[] } => {

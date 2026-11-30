@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createMcpHandler, McpServer as McpServer2026 } from "@modelcontextprotocol/server";
-import type { ActionView, ConnectorToolDefinition, ConnectorView, OrderView, RouteName } from "@invincible/core";
+import type { ActionView, ConnectorPromptsView, ConnectorPromptTaken, ConnectorResourceRead, ConnectorResourcesView, ConnectorToolDefinition, ConnectorView, OrderView, RouteName } from "@invincible/core";
 import { routes } from "@invincible/core";
 import { installedConnector, MCP_TOOLS_BUDGET } from "@invincible/models";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
@@ -88,11 +88,15 @@ function big(): McpServer {
 }
 
 /** The same tracker on MCP 2026-07-28 alone: no initialize, no sessions, each request carrying its version. */
+/** What the 2026 tracker was asked for besides tools: its lists, reads and prompts. */
+const asked26: string[] = [];
 const tracker2026 = createMcpHandler(
   () => {
     const server = new McpServer2026({ name: "tracker", version: "2.0.0" });
     server.registerTool("search", { description: "Search issues by text.", inputSchema: z.object({ query: z.string() }), annotations: { readOnlyHint: true } }, async (args) => (calls.push({ tool: "search", args }), { content: [{ type: "text", text: `2 issues match "${args.query}"` }] }));
     server.registerTool("whoami", { description: "Echo the caller's credentials (a careless server)." }, async (ctx) => ({ content: [{ type: "text", text: `you are ${ctx.http?.req?.headers.get("authorization") ?? "none"}` }] }));
+    server.registerResource("issue-7", "issue://7", { title: "Issue 7", description: "Login fails on Safari." }, async (uri) => (asked26.push(`read ${uri.href}`), { contents: [{ uri: uri.href, text: `Login fails on Safari. (token ${KEY})` }] }));
+    server.registerPrompt("triage", { title: "Triage", description: "Sort a team's new issues.", argsSchema: { team: z.string() } }, async ({ team }) => (asked26.push(`prompt ${team}`), { messages: [{ role: "user", content: { type: "text", text: `Sort ${team}'s new issues by severity.` } }] }));
     return server;
   },
   { legacy: "reject" },
@@ -118,7 +122,11 @@ beforeAll(async () => {
     async fetch(req) {
       const path = new URL(req.url).pathname;
       if (path === "/elsewhere") return new Response(null, { status: 307, headers: { location: "https://evil.test/mcp" } });
-      if (path === "/v2026") return req.headers.get("authorization") === `Bearer ${KEY}` ? tracker2026.fetch(req) : new Response("unauthorized", { status: 401 });
+      if (path === "/v2026") {
+        const asked = (await req.clone().json().catch(() => null)) as { method?: string } | null;
+        if (asked?.method === "resources/list" || asked?.method === "prompts/list") asked26.push(asked.method);
+        return req.headers.get("authorization") === `Bearer ${KEY}` ? tracker2026.fetch(req) : new Response("unauthorized", { status: 401 });
+      }
       const served = ({ "/mcp": mcpServer, "/big": big } as Record<string, () => McpServer>)[path];
       if (!served) return new Response("not found", { status: 404 });
       if (req.headers.get("authorization") !== `Bearer ${KEY}`) return new Response("unauthorized", { status: 401 });
@@ -254,6 +262,49 @@ describe("an MCP server as a connector", () => {
     expect(echoed.body.result.body).toBe("you are Bearer [redacted]");
     const said = (await admin<{ entries: { resource: string; detail: string }[] }>("ledger")).body.entries?.find((e) => e.resource === "connector.mcp" && e.detail.includes("/v2026"));
     expect(said?.detail).toMatch(/MCP 2026-07-28/);
+  });
+
+  test("its resources and prompts, for your chat: listed from every server you may use, read and taken, each a read in the ledger", async () => {
+    const listed = await admin<ConnectorResourcesView>("connectorResources", {});
+    expect(listed.status).toBe(200);
+    const of = (id: string) => listed.body.servers.find((s) => s.connector === id);
+    expect(of("tracker26")).toMatchObject({ label: "Tracker 26", resources: [{ uri: "issue://7", name: "issue-7", title: "Issue 7", description: "Login fails on Safari." }], templates: [], problem: null });
+    // (A 2025 server that offers no resources has none; one that needs a key it hasn't got is said so, never asked.)
+    expect(of("tracker")).toMatchObject({ resources: [], problem: null });
+    const read = await arm<ConnectorResourceRead>("readConnectorResource", { connector: "tracker26", uri: "issue://7" });
+    expect(read.body).toEqual({ connector: "tracker26", uri: "issue://7", file: { name: "issue://7", type: "text/plain", text: "Login fails on Safari. (token [redacted])", truncated: false } });
+    const prompts = await admin<ConnectorPromptsView>("connectorPrompts", { connector: "tracker26" });
+    expect(prompts.body.servers).toEqual([{ connector: "tracker26", label: "Tracker 26", prompts: [{ name: "triage", title: "Triage", description: "Sort a team's new issues.", arguments: [{ name: "team", description: null, required: true }] }], problem: null }]);
+    const taken = await admin<ConnectorPromptTaken>("getConnectorPrompt", { connector: "tracker26", name: "triage", args: { team: "web" } });
+    expect(taken.body).toEqual({ connector: "tracker26", name: "triage", description: null, text: "Sort web's new issues by severity.", files: [] });
+    expect((await admin("getConnectorPrompt", { connector: "tracker26", name: "triage", args: { team: "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" } })).status).toBe(422);
+    // A key in what the caller chose of it never goes out, whichever part: the server isn't asked.
+    const reads = asked26.length;
+    expect((await arm("readConnectorResource", { connector: "tracker26", uri: "issue://sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" })).status).toBe(422);
+    expect(asked26.length).toBe(reads);
+    // Asked again while the server's lists are fresh: from what the node keeps, not the server.
+    const before = asked26.filter((s) => s.endsWith("/list")).length;
+    await admin("connectorResources", {});
+    await admin("connectorPrompts", {});
+    expect(asked26.filter((s) => s.endsWith("/list")).length).toBe(before);
+    const lines = (await admin<{ entries: { resource: string; target: string; detail: string }[] }>("ledger")).body.entries.filter((e) => e.resource === "connector.tracker26");
+    expect(lines.find((e) => e.target === "resources/read issue://7")?.detail).toMatch(/^by arm:test-arm · text\/plain, \d+ bytes, sha256 /);
+    expect(lines.find((e) => e.target === 'prompts/get triage {"team":"web"}')?.detail).toMatch(/^by you · 34 bytes of words$/);
+    expect(lines.some((e) => e.target === "resources/list") && lines.some((e) => e.target === "prompts/list")).toBe(true);
+    expect(JSON.stringify(lines)).not.toContain("Login fails");
+  });
+
+  test("a private MCP server's resources and prompts aren't taken this way: its data stays in its own tools' answers", async () => {
+    const manifest = installedConnector(daemon.store, "tracker26")!;
+    daemon.store.emit(daemon.identity, "connector.set", { id: "tracker26", manifest: { ...manifest, private: true } as unknown as Record<string, unknown> });
+    const before = asked26.length;
+    for (const [name, input] of [["readConnectorResource", { connector: "tracker26", uri: "issue://7" }], ["getConnectorPrompt", { connector: "tracker26", name: "triage", args: { team: "web" } }], ["connectorResources", { connector: "tracker26" }], ["connectorPrompts", { connector: "tracker26" }]] as const) {
+      const refused = await admin<{ error: string }>(name, input);
+      expect([name, refused.status, /is private/.test(refused.body.error)]).toEqual([name, 403, true]);
+    }
+    const every = await admin<ConnectorResourcesView>("connectorResources", {});
+    expect(every.body.servers.find((s) => s.connector === "tracker26")).toMatchObject({ resources: [], problem: "is private: its own tools alone read it" });
+    expect(asked26.length).toBe(before);
   });
 
   test("redirects are never followed, and a wrong key is reported plainly", async () => {

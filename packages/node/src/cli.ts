@@ -441,6 +441,10 @@ Connectors (manifests, not code: keys stay in the vault; outward and delete ask 
                                   a package's new version, as a review of its own (the one installed runs on)
   connector stop <id>                             a package's sandbox stopped now (it starts again at its next call)
   connector call <id>.<tool> [--arg key=value …] [--why "…"]
+  connector resources [id] | connector read <id> <uri> [--out file]
+                                  what MCP servers offer besides tools (their words are theirs), and one read now
+  connector prompts [id] | connector prompt <id> <name> [--arg key=value …]
+                                  an MCP server's prompts, and one taken with your arguments (its words, to send or not)
   connector requests | connector dismiss <id>      what an agent asked you to connect (it never installs one)
   connector allow|disallow <id> <agent>           let an agent use a connector that's your agent's alone (mail), or stop it
                                   ('*': a package's connector every agent's, or your agent's alone)

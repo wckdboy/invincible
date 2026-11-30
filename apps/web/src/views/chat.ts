@@ -32,6 +32,7 @@ import { selector, type SelectorGroup } from "../ui/selector.ts";
 import { signal } from "../ui/signal.ts";
 import { toast } from "../ui/toast.ts";
 import { attachedView, attachTray, type Waiting } from "./attach-tray.ts";
+import { slashOffers } from "./slash-offers.ts";
 import { openAside } from "./chat-aside.ts";
 import { openChatPulls } from "./chat-pulls.ts";
 import { openComputer } from "./computer.ts";
@@ -1843,6 +1844,10 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   // Pictures pasted alone, and files dropped on the message box, go with the message.
   tray.take(input, form);
   tray.render();
+  // A / at the start of the box: a side question, and what your MCP servers offer (their prompts and resources).
+  const slash = slashOffers(ctx, { input, form, attach: (files) => tray.add(files), connect: ctx.can("connect") });
+  form.append(slash.el);
+  scope.add(() => slash.close());
 
   replace(
     root,

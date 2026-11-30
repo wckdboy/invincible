@@ -112,6 +112,8 @@ const PRIMARIES: Record<string, Does> = {
   "views/task.ts: \"Give again…\"": "goes",
   "views/task.ts: yesLabel(task, \"resume\") ×2": "approves",
   "views/task.ts: yesLabel(task, \"approve\")": "approves",
+  // (An MCP server's prompt or resource, asked of it now with what you typed.)
+  "views/slash-offers.ts: action": "outward",
   "views/task.ts: \"Approve\"": "approves",
   // (The team's forms share one editor: each says for itself, EDITORS below.)
   "views/team-forms.ts: saveLabel": "sets",
