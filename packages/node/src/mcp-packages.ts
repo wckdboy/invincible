@@ -643,6 +643,8 @@ export class McpPackages {
       try {
         await this.tidyNow();
       } catch (error) {
+        // (Not done: it is tried again at the next look.)
+        this.tidiedAt = 0;
         this.o.log(`mcp tidy: ${said(error)}`);
       }
     });

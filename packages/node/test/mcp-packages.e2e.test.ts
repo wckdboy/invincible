@@ -122,6 +122,7 @@ let pulling: Promise<unknown> = Promise.resolve();
 let giving: Promise<unknown> = Promise.resolve();
 let removing: Promise<unknown> = Promise.resolve();
 let stays = "";
+let trouble = false;
 /** Whether its client was ended before `held` was over, as Docker's is where a job is left. */
 const ended = (held: Promise<unknown>, signal?: AbortSignal) => Promise.race([held.then(() => false), new Promise<boolean>((resolve) => signal?.addEventListener("abort", () => resolve(true)))]);
 let installs: Record<string, { lock: string; command: string } | "mismatch" | "dies"> = {
@@ -145,6 +146,7 @@ const docker = async (args: string[], _timeout?: number, signal?: AbortSignal) =
     if (args[1] === "create") volumes.set(name, args.flatMap((a, i) => (args[i - 1] === "--label" ? [a] : [])));
     if (args[1] === "rm") return !inUse.has(name) && volumes.delete(name) ? ok() : { code: 1, stdout: "", stderr: "no such volume, or it is in use" };
     if (args[1] === "inspect") return volumes.has(name) ? ok(name) : { code: 1, stdout: "", stderr: "no such volume" };
+    if (args[1] === "ls" && trouble) return { code: 1, stdout: "", stderr: "Cannot connect to the Docker daemon" };
     if (args[1] === "ls") {
       const label = (labels: string[], key: string) => labels.find((l) => l.startsWith(`dev.invincible.mcp${key}=`))?.split("=").slice(1).join("=") ?? "";
       return ok([...volumes].map(([v, labels]) => [v, label(labels, ""), label(labels, ".kind")].join("\t")).join("\n"));
@@ -500,6 +502,22 @@ const remove = async (id: string) => {
 const dataOf = (id: string) => spawned.filter((s) => s.argv.some((a) => a.includes(`invincible-mcp-${id}-server-`))).flatMap((s) => s.argv.flatMap((a) => a.match(/src=([^,]+),dst=\/data/)?.[1] ?? []));
 
 describe("what a review leaves on this node", () => {
+  test("where Docker doesn't say what there is, nothing is taken for gone: it is asked again at the next look", async () => {
+    expect((await admin("reviewPackage", { id: "troubled", ref: "npm:@example/other-mcp@2.0.0" })).status).toBe(200);
+    trouble = true;
+    expect((await admin("dismissPackageReview", { id: "troubled" })).status).toBe(200);
+    await daemon.packages.tidy();
+    expect(volumesOf("troubled", "package").length).toBe(1);
+    trouble = false;
+    // (Not in ten minutes: at the next look, which is now.)
+    await daemon.packages.sweep();
+    await until("its volume to go", () => !volumesOf("troubled", "package").length);
+    const lists = () => asked.filter((a) => a[0] === "volume" && a[1] === "ls").length;
+    const before = lists();
+    await daemon.packages.sweep();
+    expect(lists()).toBe(before);
+  });
+
   test("declined, or left until it expires, its volume goes; one in use is tried again", async () => {
     const ask = () => admin<{ review: PackageReviewView }>("reviewPackage", { id: "left", ref: "npm:@example/other-mcp@2.0.0" });
     expect((await ask()).status).toBe(200);

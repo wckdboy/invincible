@@ -347,7 +347,7 @@ export class McpServerHost {
   async volumes(): Promise<McpVolume[]> {
     const label = (key: string) => `{{.Label "${MCP_LABEL}${key}"}}`;
     const listed = await this.docker(["volume", "ls", "--filter", `label=${MCP_LABEL}.node=${this.o.node}`, "--format", `{{.Name}}\t${label("")}\t${label(".kind")}`], 30_000);
-    if (listed.code !== 0) return [];
+    if (listed.code !== 0) throw trouble(listed);
     return listed.stdout.split("\n").flatMap((line) => {
       const [name, connector, kind] = line.trim().split("\t");
       return name && connector && (kind === "package" || kind === "data") ? [{ name, connector, kind }] : [];
