@@ -68,8 +68,9 @@ pearl stays as it was, flat, with no edge, depth or sheen, on every page: the ow
 `depth.offset` in `depth.color`, then the face as now; and add the sheen as the paint's last layer, a linear blend over
 the box from `sheen.from` to `sheen.to` (box units), each stop `[at, weight]` in `sheen.color` at `weight ×
 sheen.opacity` for the page. Android reads the numbers in `core/Glass.kt` (`Glass.Finish`) and draws them in
-`ui/GlassView.kt`, once into each kept picture (29 November 2026); `Core/Glass.swift` and `UI/GlassView.swift` will, and
-until they do an Apple app's face is the same glass without its finish. The node gives each agent its
+`ui/GlassView.kt`, once into each kept picture (29 November 2026); the Apple apps read them in `Core/Glass.swift`
+(`AgentGlass.Finish`) and draw them in `Core/GlassDrawing.swift`, once into each kept picture (30 November 2026). The node
+gives each agent its
 glass once, as it joins, after the agents here before it (`assignGlass`): its shape from the least-used family among
 the shapes no agent wears, tried in its handle's order (once all are worn, the least worn), and its colour the least
 worn, never the same as either of the two agents before it, so twelve agents wear twelve shapes of all six families
