@@ -78,11 +78,12 @@ test("agents approve, resume and again print the whole of an app's ask before th
 });
 
 test("inv allow and inv again print the whole of it too, and name the app; with --json, nothing more than they did", async () => {
-  const run = async (command: typeof allowCommand, args: string[], over: Partial<TeamTask>, json = false) => {
+  const run = async (command: typeof allowCommand, args: string[], over: Partial<TeamTask>, json = false, stream = false) => {
     const a = api({ team: snapshot([task({ ...LONG, ...over })]), actions: { actions: [] }, createTeamTask: { task: task({ id: "task-again0000001", status: "queued" }) } });
     const io = testIo({});
-    await command(async () => ({ client: { ...a, label: "a node", async *events() {} }, how: "paired", pairing: null }) as never, args, invFlags({ json }), io);
-    return { out: io.stdout(), sent: a.calls.find((call) => call.name === "controlTeam" || call.name === "createTeamTask") };
+    let said: string | null = null;
+    await command(async () => ({ client: { ...a, label: "a node", async *events() {} }, how: "paired", pairing: null }) as never, args, invFlags({ json, stream }), io).catch((error: Error) => (said = error.message));
+    return { out: io.stdout(), said, sent: a.calls.find((call) => call.name === "controlTeam" || call.name === "createTeamTask") };
   };
   const allow = await run(allowCommand, ["task-appasked0001"], {});
   expect(allow.out.split("\n").slice(0, WHOLE.length)).toEqual(WHOLE);
@@ -91,7 +92,14 @@ test("inv allow and inv again print the whole of it too, and name the app; with 
   const again = await run(againCommand, ["task-appasked0001"], { status: "stopped" });
   expect(again.out.split("\n").slice(0, WHOLE.length + 1)).toEqual([...WHOLE, "Giving it again approves it. It stays the app's work."]);
   expect(again.sent).toEqual({ name: "createTeamTask", input: expect.objectContaining({ again: "task-appasked0001", app: APP.id, budgetUsd: 0.5 }) });
-  expect((await run(againCommand, ["task-appasked0001"], { status: "stopped" }, true)).out).not.toContain("Connected app");
+  // The third review's L3: where nothing is shown, what you never approved isn't given.
+  for (const [json, stream] of [[true, false], [false, true]] as const) {
+    const unseen = await run(againCommand, ["task-appasked0001"], { status: "stopped" }, json, stream);
+    expect([unseen.sent, unseen.out, unseen.said]).toEqual([undefined, "", "connected app “Claude[2J” asked for this, and you haven't approved it: run inv again task-appasked0001 without --json or --stream, which shows what it asks first"]);
+    const seen = await run(againCommand, ["task-appasked0001"], { status: "failed", app: { ...APP, approved: 1 } }, json, stream);
+    expect(seen.sent).toEqual({ name: "createTeamTask", input: expect.objectContaining({ app: APP.id }) });
+    expect(seen.out).not.toContain("asked for this");
+  }
 });
 
 test("invincible action approve: an app's call is said as the app's, and the yes names it; a no, and anyone else's, don't", async () => {

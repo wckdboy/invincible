@@ -1,4 +1,4 @@
-import { type ActionView, type FleetView, moneyPrices, plainLine, plainText, type Prices, type ProjectView, repositoryOf, type TeamRoom, type TeamSnapshot, type TeamTask, type TeamTrailEntry, type UsageView, moneyLabel } from "@invincible/core";
+import { type ActionView, connectedApp, type FleetView, moneyPrices, plainLine, plainText, type Prices, type ProjectView, repositoryOf, type TeamRoom, type TeamSnapshot, type TeamTask, type TeamTrailEntry, type UsageView, moneyLabel } from "@invincible/core";
 import { liveStep, stepGroups } from "../../../../apps/web/src/lib/steps.ts";
 import { attended, projectsOfAgents, type WorkRow } from "../../../../apps/web/src/lib/work.ts";
 import { appYesLines } from "../app-ask-lines.ts";
@@ -253,6 +253,8 @@ export const againCommand: Command = async (conn, args, flags, io) => {
   const snapshot = await client.call<TeamSnapshot>("team");
   const old = resolveTask(snapshot, args[0], usage);
   const goal = args.slice(1).join(" ").trim() || old.goal;
+  // (Giving what an app asked is your yes to it: given only where it is shown first.)
+  if (old.app && old.app.approved === undefined && (flags.json || flags.stream)) throw new CliError(`${plainLine(connectedApp(old.app.name))} asked for this, and you haven't approved it: run inv again ${old.id} without --json or --stream, which shows what it asks first`);
   if (!flags.json && !flags.stream) for (const line of appYesLines(old, snapshot, "again")) io.out(`${line}\n`);
   const { task } = await client.call<{ task: TeamTask }>("createTeamTask", {
     room: old.room,
