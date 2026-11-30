@@ -159,13 +159,17 @@ its own sign in, so its ask waits in Needs you, and `/__dev/sso/tidy` rejects th
 
 Join your fleet (`UI/JoinView.swift`, `App/PairingModel.swift`) has one field: an invite link, a QR code read into it
 (`UI/QRScanner.swift`: VisionKit's scanner, on an iPhone and an iPad that can, never the Mac), a link opened in the app,
-or the node's address. An invite is paired as the web app pairs it, Ask to join at the foot. A node's address (or its
-Quick Connect link) is asked what it offers (`GET /connect/methods`); where it offers Google, GitHub or Cloudflare, the
-foot holds "Continue with …" instead, the first in the ink. Signing in is Easy Connect as the web's `connect.ts` does it
+or the node's address. An invite is paired as the web app pairs it, Ask to join at the foot (never one whose address
+holds a user, `keep.example.test@evil.example.test`). A node's address typed or pasted is asked what it offers
+(`GET /connect/methods`); one a link opened or a code scanned put there is asked nothing until you tap Continue, since a
+link can name any address. Where it offers Google, GitHub or Cloudflare, the foot holds "Continue with …" instead, the
+first in the ink, under "Sign in to <host>", the node's host in full. Signing in is Easy Connect as the web's `connect.ts` does it
 (docs/SECURITY.md, "Easy Connect"; `Core/Connect.swift`, `Node/SignIn.swift`): the start and the finish signed with this
 device's Secure Enclave key over core's bytes, a verifier committed to at the start and shown at the finish, the node's
 proof of its id checked both times, and the provider and the node's confirmation page in the system's web session
-(ASWebAuthenticationSession, Safari's own, returning to `invincible://sso-callback`). Signed in, the app is paired as a
+(ASWebAuthenticationSession, Safari's own, returning to `invincible://sso-callback`), whose answer is taken only where
+the node's own address in it (`origin`) is the address the app asked, so a relay at another address can't connect it
+to your fleet through itself (docs/SECURITY.md); its page opens over https, or plain http only to this machine. Signed in, the app is paired as a
 pairing leaves it; where fleet:admin, vault:write or brain:write wait, it shows the code another device of yours approves
 them by first. That ask reads in Needs you in core's words (`signInAsk`, ported in `Core/SignInAsk.swift` and held to the
 vectors' `signInAsks`): "<name> signed in with GitHub" over "Asks for: …", Approve only where this device holds every
