@@ -124,7 +124,8 @@ describe("R3: a stream call's answer that isn't events", () => {
     const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
     const ended = await settle(outside, given.id);
     expect(ended.state).toBe("unreachable");
-    expect(w.pulled()).toBeLessThan(2 * 1024 * 1024);
+    // (What it wrote, not what was read: the sockets' buffers take a few MB ahead of the reader. Read whole, it is 64.)
+    expect(w.pulled()).toBeLessThan(8 * 1024 * 1024);
   });
 });
 
