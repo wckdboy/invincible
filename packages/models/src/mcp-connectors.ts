@@ -307,8 +307,9 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
         if (end.aborted || signal?.aborted) return Promise.resolve({ action: "cancel" });
         if (++asks > MCP_ASKS) return Promise.resolve({ action: "decline" });
         // (Its words cleaned as any of its words are; a page whose address holds the key isn't asked of you at all.)
-        const shown = cleanValue(params, secrets) as typeof params;
-        if (shown.url !== params.url) return Promise.resolve({ action: "decline" });
+        // (One that says more than is cleaned of any answer isn't either.)
+        const shown = cleanValue(params, secrets)?.value as typeof params | undefined;
+        if (!shown || shown.url !== params.url) return Promise.resolve({ action: "decline" });
         const until = signal ? AbortSignal.any([end, signal]) : end;
         const answer = before.then(() => (until.aborted ? { action: "cancel" as const } : you(shown, until)));
         before = answer.catch(() => {});
@@ -691,7 +692,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     if (shape) {
       // (Its value as the answer carries it, each of its strings cleaned; too big to carry beside the body, it's in the body
       // alone. What is wrong with it may be in the server's own words: its schema's.)
-      const value = cleanValue(result.structuredContent ?? null, secrets);
+      const value = cleanValue(result.structuredContent ?? null, secrets)?.value ?? null;
       structured = { ...shape, ...(shape.problem === undefined ? {} : { problem: clip(shape.problem, 300, secrets) }), value: JSON.stringify(value).length <= 32_000 ? value : null };
     }
     const parts = (result.content ?? []).map((c) => {
