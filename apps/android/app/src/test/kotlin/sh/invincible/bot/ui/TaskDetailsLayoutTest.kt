@@ -40,7 +40,7 @@ class TaskDetailsLayoutTest {
     private fun beside(c: Case, fontScale: Float, summarised: Boolean = true, held: Boolean = false) = LayoutProbe(1000, fontScale) {
         Column(Modifier.width(Space.details)) {
             if (summarised) ProofSummaryBeside(c.task, c.proof, changes, held, emptyMap(), c.where, {}, {}, {}, {})
-            Details(c.task, "Cole", c.proof, changes, emptyMap(), agent, dependents = listOf(c.task), direct = true, summarised = summarised, held = held, go = {})
+            Details(c.task, "Cole", c.proof, changes, emptyMap(), agent, dependents = listOf(c.task), direct = true, summarised = summarised, held = held, rest = if (summarised) ProofSummary.restAnswers(c.task, held) else emptyList(), resume = {}, again = {}, go = {})
         }
     }
 
@@ -78,7 +78,7 @@ class TaskDetailsLayoutTest {
         for (c in running) for (fontScale in listOf(1f, 1.3f, 1.75f, 2f)) {
             val task = TeamTask.of(c["task"]!!)
             val proof = Steps.proofOf(task.status, task.gates, c["lines"].list.mapIndexed { i, line -> TrailEntry(i + 1L, 1_764_000_000_000L + i * 10_000L, line.string!!) })
-            val words = LayoutProbe(1000, fontScale) { Column(Modifier.width(Space.details)) { Details(task, "Cole", proof, null, emptyMap(), agent, emptyList(), direct = true, summarised = false, held = false, go = {}) } }.let { probe ->
+            val words = LayoutProbe(1000, fontScale) { Column(Modifier.width(Space.details)) { Details(task, "Cole", proof, null, emptyMap(), agent, emptyList(), direct = true, summarised = false, held = false, rest = emptyList(), resume = {}, again = {}, go = {}) } }.let { probe ->
                 assertEquals("${c["name"].string}, text $fontScale", emptyList<String>(), probe.overlaps + probe.broken)
                 probe.words
             }
@@ -86,6 +86,21 @@ class TaskDetailsLayoutTest {
             val reviewer = words.single { it.words!!.startsWith("Reviewer ") }.at
             assertTrue("${c["name"].string}, text $fontScale: $gates and $reviewer", reviewer.top >= gates.bottom || reviewer.left - gates.right >= 8)
         }
+    }
+
+    /** What its line would offer is all there beside it, each once: the summary's one, and the rest at the details' foot. */
+    @Test fun everyAnswerIsReachableBesideTheThread() {
+        val names = mapOf(ProofSummary.Next.SHIP to "Ship it…", ProofSummary.Next.RESUME to "Resume", ProofSummary.Next.AGAIN to "Give again…")
+        for (c in ended) for (held in listOf(false, true)) {
+            val words = beside(c, 1f, held = held).words
+            val line = ProofSummary.lineAnswers(c.task, held)
+            assertEquals("${c.name}, held $held", line.map { names[it] }.toSet(), words.map { it.words }.filter { it in names.values }.toSet())
+            for (answer in line) assertEquals("${c.name}, held $held: ${names[answer]}", 1, words.count { it.words == names[answer] })
+            val rest = ProofSummary.restAnswers(c.task, held)
+            for (answer in rest) assertEquals("${c.name}: at the foot, under all else", words.maxOf { it.at.bottom }, words.single { it.words == names[answer] }.at.bottom)
+        }
+        assertTrue("one that failed can be resumed, beside its Give again…", ended.filter { it.task.status == "failed" }.all { ProofSummary.restAnswers(it.task, false) == listOf(ProofSummary.Next.RESUME) })
+        assertTrue("proven work can be given again, beside its Ship it…", ended.filter { it.task.verified }.all { ProofSummary.restAnswers(it.task, false) == listOf(ProofSummary.Next.AGAIN) })
     }
 
     /** Its ship under way, the summary doesn't offer it: the details say it is there. */

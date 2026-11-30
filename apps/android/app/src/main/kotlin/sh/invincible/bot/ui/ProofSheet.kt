@@ -120,7 +120,7 @@ internal fun ProofStrip(
     val verified = task.status == "done" && task.verified
     val summary = remember(task, proof, changes) { ProofSummary.of(task, proof, files = changedFilesOf(changes)) }
     val failed = summary.passed == false
-    val actions = TaskWords.actions(task).filter { it != "ship" || !held }
+    val answers = ProofSummary.lineAnswers(task, held)
     val warned = summary.caveats.isNotEmpty() || proof.sameModel
     val files = summary.files
     val parts = listOfNotNull(
@@ -169,11 +169,11 @@ internal fun ProofStrip(
         }
         val shipped = task.shipped
         val line = if (showShippedLink) Ship.line(shipped) else null
-        if (showActions && (actions.isNotEmpty() || line?.url != null || verified)) {
+        if (showActions && (answers.isNotEmpty() || line?.url != null)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
-                if ("ship" in actions) ActionButton("Ship it…", ship, primary = lead, icon = ExternalIcon)
-                if ("resume" in actions) ActionButton("Resume", resume, primary = false)
-                if ("again" in actions || verified) ActionButton("Give again…", again, primary = !verified && lead, icon = RetryIcon)
+                if (ProofSummary.Next.SHIP in answers) ActionButton("Ship it…", ship, primary = lead, icon = ExternalIcon)
+                if (ProofSummary.Next.RESUME in answers) ActionButton("Resume", resume, primary = false)
+                if (ProofSummary.Next.AGAIN in answers) ActionButton("Give again…", again, primary = !verified && lead, icon = RetryIcon)
                 if (line?.url != null) {
                     TextButton(
                         onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(line.url))) },

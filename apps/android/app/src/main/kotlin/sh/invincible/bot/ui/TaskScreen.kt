@@ -230,6 +230,10 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
             direct = snapshot.rooms.any { it.direct && it.members == listOf(task.assignee) },
             summarised = summarised,
             held = held,
+            // (The line's other answers, while it has none: Resume, or Give again….)
+            rest = if (summarised) ProofSummary.restAnswers(task, held) else emptyList(),
+            resume = { answer("resume") },
+            again = { giving = true },
             go = { nav.go(it) },
         )
     }
@@ -779,7 +783,7 @@ private fun LiveLine(entries: List<TrailEntry>, stop: () -> Unit) {
  * proof's summary ([summarised]) they say none of what that says: each thing once.
  */
 @Composable
-internal fun Details(task: TeamTask, name: String, proof: Steps.Proof, changes: Json?, prices: Map<String, sh.invincible.bot.core.Price>?, agent: sh.invincible.bot.core.Agent?, dependents: List<TeamTask>, direct: Boolean, summarised: Boolean, held: Boolean, go: (String) -> Unit) {
+internal fun Details(task: TeamTask, name: String, proof: Steps.Proof, changes: Json?, prices: Map<String, sh.invincible.bot.core.Price>?, agent: sh.invincible.bot.core.Agent?, dependents: List<TeamTask>, direct: Boolean, summarised: Boolean, held: Boolean, rest: List<ProofSummary.Next>, resume: () -> Unit, again: () -> Unit, go: (String) -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val brand = LocalBrand.current
     val vm = agent?.workspace
@@ -867,6 +871,14 @@ internal fun Details(task: TeamTask, name: String, proof: Steps.Proof, changes: 
         for (d in dependents) row(LayersIcon, { Text("“${d.title}” waits on it", style = Type.meta, maxLines = 1, overflow = TextOverflow.Ellipsis) }) { Text(d.status, style = Type.small, color = quiet) }
         if (says.ship) row(ExternalIcon, { Text(shipWords, style = Type.meta.copy(fontSize = Type.body.fontSize)) })
         if (direct) TextButton(onClick = { go(Nav.agent(task.assignee)) }, modifier = Modifier.padding(horizontal = Space.s2)) { Text("$name's page") }
+        // What else its summary's one button isn't, quietly, at the foot.
+        for (other in rest) Box(Modifier.padding(horizontal = Space.s4, vertical = Space.s1)) {
+            when (other) {
+                ProofSummary.Next.RESUME -> ActionButton("Resume", resume, primary = false)
+                ProofSummary.Next.AGAIN -> ActionButton("Give again…", again, primary = false, icon = RetryIcon)
+                else -> {}
+            }
+        }
     }
 }
 

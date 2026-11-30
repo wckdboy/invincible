@@ -119,6 +119,20 @@ data class ProofSummary(
             return DetailsSay(cost = false, ship = !said)
         }
 
+        /** An ended task's answers as its thread's line has them (Ship it… only where it isn't under way: [held]). */
+        fun lineAnswers(task: TeamTask, held: Boolean): List<Next> {
+            val can = TaskWords.actions(task)
+            return listOfNotNull(
+                Next.SHIP.takeIf { "ship" in can && !held },
+                Next.RESUME.takeIf { "resume" in can },
+                Next.AGAIN.takeIf { "again" in can || (task.status == "done" && task.verified) },
+            )
+        }
+
+        /** Of those, the ones its summary has no button for (it has the one, in the ink): beside the thread, where the line has
+         * none, they are at the details' foot. */
+        fun restAnswers(task: TeamTask, held: Boolean): List<Next> = lineAnswers(task, held) - listOfNotNull(prominentAnswer(task)).toSet()
+
         fun of(task: TeamTask, proof: Steps.Proof, where: String? = null, files: Files? = null): ProofSummary {
             val running = task.status == "running"
             fun gateWord(state: Steps.GateState): String = when (state) {
