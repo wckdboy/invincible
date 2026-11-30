@@ -638,6 +638,30 @@ describe("push notifications", () => {
     }
   });
 
+  test("an ended grant's aren't kept, its credentials among them, though nothing is served (S9)", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "invincible-a2a-push-")), "a2a.db");
+    ends.push(() => rmSync(dirname(path), { recursive: true, force: true }));
+    for (const off of [false, true]) {
+      const w = world({ path, fetch: sending().stub });
+      const hook = { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook", authentication: { scheme: "Bearer", credentials: "fake-caller-credential" } } } };
+      await w.send("good", "Fix it", { ...hook, id: `g${off}` });
+      await w.send("other", "Fix it", { ...hook, id: `o${off}` });
+      if (off) w.server.setOn(false);
+      w.revoked.add("g1");
+      await w.server.push();
+      const db = new Database(path, { readonly: true });
+      expect([off, db.query<{ g: string }, []>('SELECT DISTINCT "grant" AS g FROM served_push').all().map((r) => r.g)]).toEqual([off, ["g2"]]);
+      db.close();
+      // (Where connected apps say nothing of grants, nothing is let go of on their silence.)
+      w.server.attach({ authority: () => null });
+      await w.server.push();
+      const again = new Database(path, { readonly: true });
+      expect(again.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM served_push").get()!.n).toBeGreaterThan(0);
+      again.close();
+      w.server.close();
+    }
+  });
+
   test("none goes once the grant ended, or it isn't served", async () => {
     for (const end of ["revoked", "off", "apps off"] as const) {
       const { sent, stub } = sending();

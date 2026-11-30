@@ -809,6 +809,7 @@ export class A2AServer {
    * three times. Resolves once each it began is told.
    */
   async push(): Promise<void> {
+    this.letGo();
     if (!this.db.query("SELECT 1 FROM served_push LIMIT 1").get() || (await this.serving()) === null) return;
     const due = this.db.query<PushRow, [number]>("SELECT * FROM served_push WHERE next <= ? ORDER BY next, rowid").all(this.now());
     const begun: Promise<void>[] = [];
@@ -818,7 +819,7 @@ export class A2AServer {
       if (this.told.size >= SERVE_LIMITS.pushAtOnce) break;
       if ([...this.told.values()].filter((grant) => grant === p.grant).length >= SERVE_LIMITS.pushAtOncePerGrant) continue;
       const row = this.db.query<ServedRow, [string]>("SELECT * FROM served WHERE id = ?").get(p.task);
-      if (!row || !this.stands(p.grant)) {
+      if (!row) {
         this.db.query("DELETE FROM served_push WHERE task = ? AND id = ?").run(p.task, p.id);
         continue;
       }
@@ -828,6 +829,15 @@ export class A2AServer {
       begun.push(this.tell(p, row, task).finally(() => this.told.delete(key)));
     }
     await Promise.all(begun);
+  }
+
+  /** The push addresses of grants that ended, with the credentials they gave, kept no longer, served or not. (Where
+   * nothing says which grants stand, none is taken as ended.) */
+  private letGo(): void {
+    if (!this.ports.authority?.()) return;
+    for (const { grant } of this.db.query<{ grant: string }, []>("SELECT DISTINCT grant FROM served_push").all()) {
+      if (!this.stands(grant)) this.db.query("DELETE FROM served_push WHERE grant = ?").run(grant);
+    }
   }
 
   private async tell(p: PushRow, row: ServedRow, task: A2ATask): Promise<void> {
