@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 /** Why what is in a box didn't go, over it, where you are looking: as the chat's box says its own. */
 @Composable
 internal fun Unsent(why: String) {
-    Text(why, Modifier.fillMaxWidth().padding(horizontal = Space.s4, vertical = Space.s1).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = LocalBrand.current.failed)
+    Text(why, Modifier.reading().padding(horizontal = Space.s4, vertical = Space.s1).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = LocalBrand.current.failed)
 }
 
 /**
@@ -86,7 +86,7 @@ fun MessageDock(
     // One big box (the owner's word, 27 November 2026): the words across all of it, and under them what leads on the left and
     // what sends on the right, the second way to send ([also]) beside Send.
     val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = Space.s3, vertical = Space.s2)) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).reading().padding(horizontal = Space.s3, vertical = Space.s2)) {
         said?.let { Unsent(it) }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
             before?.invoke()

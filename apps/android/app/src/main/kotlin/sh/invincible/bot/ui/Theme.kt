@@ -3,6 +3,9 @@ package sh.invincible.bot.ui
 import android.app.Activity
 import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
@@ -20,12 +23,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import sh.invincible.bot.core.AgentState
@@ -103,7 +109,13 @@ object Space {
     /** Wide enough for the sidebar beside a pane; and for a task's details card beside its thread too. */
     val wide = 600.dp
     val roomy = 1100.dp
+    /** As wide as words are read well (the web's thread and its narrow pages). */
+    val reading = 760.dp
 }
+
+/** No wider than words are read well, in the middle of what is wider (a tablet's pane): as wide as a phone. Of a list, each of
+ * its items, so it scrolls from anywhere in the pane. */
+internal fun Modifier.reading(most: Dp = Space.reading): Modifier = fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = most).fillMaxWidth()
 
 /**
  * The type scale beyond Material's own (DESIGN.md's "Type": a phone's body 15, its meta 13; tighter tracking on titles).

@@ -275,6 +275,7 @@ private fun Timeline(
         val shown = TimelineItem.of(entries.map { it.key }, problem = problem != null, needs = needs != null)
         LazyColumn(Modifier.weight(1f), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = Space.s4)) {
             items(shown, key = { it.key }) { item ->
+                ChatItemFrame("chat.other") {
                 when (item) {
                     TimelineItem.Header -> header()
                     TimelineItem.Problem -> problem?.let { Problem(it) }
@@ -287,6 +288,7 @@ private fun Timeline(
                     }
                     // What it asks of you: in the flow after its words, never pinned over the box.
                     TimelineItem.Needs -> needs?.invoke()
+                }
                 }
             }
         }
@@ -571,7 +573,7 @@ fun Composer(placeholder: String, asTask: String?, place: String, stop: (() -> U
     }
     // The pill, as the chat's: the same words as a task (a toggle) on the left, the words, and Send (or Stop) on the right.
     val brand = LocalBrand.current
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = Space.s3, vertical = Space.s2)) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).reading().padding(horizontal = Space.s3, vertical = Space.s2)) {
         said?.let { Unsent(it) }
         ComposerBox(
             focus = focus,

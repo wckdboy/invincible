@@ -496,7 +496,7 @@ internal fun ChatComposer(app: AppModel, live: Boolean, offered: Pair<Int, Strin
         }
         if (app.chat.deliver(how, text)) text = ""
     }
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = Space.s3, vertical = Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).reading().padding(horizontal = Space.s3, vertical = Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
         if (files.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
                 for (f in files) {
@@ -677,9 +677,9 @@ private fun AsideSheet(app: AppModel, a: sh.invincible.bot.app.ChatModel.Aside, 
     }
 }
 
-/** One item of a chat's list: its parts under one another, never one over another. */
+/** One item of a chat's list (your agent's, an agent's, a room's): its parts under one another, never one over another. */
 @Composable
-internal fun ChatItemFrame(tag: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().testTag(tag), content = content)
+internal fun ChatItemFrame(tag: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.reading().testTag(tag), content = content)
 
 /** A message as a chat lists it: when the chat went on with it ([time]), the message, and the card of the tasks it gave. */
 @Composable
@@ -791,7 +791,7 @@ internal fun Chats(app: AppModel, close: () -> Unit, opened: () -> Unit) {
                     "Kept privately on ${paired?.nodeName ?: paired?.fleetName ?: "your node"}. Temporary chats aren't kept.",
                     style = Type.meta,
                     color = quiet,
-                    modifier = Modifier.padding(horizontal = Space.margin),
+                    modifier = Modifier.reading().padding(horizontal = Space.margin),
                 )
             }
             item(key = "search") {
@@ -800,10 +800,10 @@ internal fun Chats(app: AppModel, close: () -> Unit, opened: () -> Unit) {
                     onValueChange = { query = it },
                     placeholder = { Text("Search your chats") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.margin, vertical = Space.s3),
+                    modifier = Modifier.reading().padding(horizontal = Space.margin, vertical = Space.s3),
                 )
             }
-            items(groups.flatMap { it.items }) { c -> ChatRow(c, now) { id -> app.chat.open(id); opened() } }
+            items(groups.flatMap { it.items }) { c -> Column(Modifier.reading()) { ChatRow(c, now) { id -> app.chat.open(id); opened() } } }
         }
     }
 }

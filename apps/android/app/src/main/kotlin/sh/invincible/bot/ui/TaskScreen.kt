@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -238,23 +239,23 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                 if (wide && roomy) detailsShown = !detailsShown else sheet = true
             }, openAgent = { nav.go(Nav.agent(task.assignee)) })
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                LazyColumn(Modifier.fillMaxSize().widthIn(max = 760.dp), state = list, contentPadding = PaddingValues(horizontal = Space.margin, vertical = Space.s3), verticalArrangement = Arrangement.spacedBy(Space.s3)) {
-                    item(key = "dispatch") { Dispatch(task, TaskWords.dispatch(task, name, node, proposer)) }
-                    item(key = "brief") { Brief(task.goal) }
-                    facts(task, table.tasks).takeIf { it.isNotEmpty() }?.let { f -> item(key = "facts") { Text(f, style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-                    problem?.let { p -> item(key = "problem") { Problem(p) } }
-                    item(key = "work") { WorkDone(task, name, trail.entries, trailRead, table.tasks) }
+                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = Space.margin, vertical = Space.s3), verticalArrangement = Arrangement.spacedBy(Space.s3)) {
+                    part("dispatch") { Dispatch(task, TaskWords.dispatch(task, name, node, proposer)) }
+                    part("brief") { Brief(task.goal) }
+                    facts(task, table.tasks).takeIf { it.isNotEmpty() }?.let { f -> part("facts") { Text(f, style = Type.meta, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+                    problem?.let { p -> part("problem") { Problem(p) } }
+                    part("work") { WorkDone(task, name, trail.entries, trailRead, table.tasks) }
                     // (One answer in the ink on the page, as the web's onePrimary: of the decisions it holds, the first; the
                     // rest outlined, the next taking the ink as the first is answered and goes.)
                     itemsIndexed(asks, key = { _, a -> "a:${a["id"].string}" }) { i, a ->
-                        Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).border(BorderStroke(1.dp, LocalBrand.current.needs.copy(alpha = 0.45f)), MaterialTheme.shapes.large)) {
+                        Box(Modifier.reading(Space.reading - Space.margin * 2).clip(MaterialTheme.shapes.large).border(BorderStroke(1.dp, LocalBrand.current.needs.copy(alpha = 0.45f)), MaterialTheme.shapes.large)) {
                             AskItem(a, null, name, decide = { approve -> scope.launch { runCatching { app.decide(a["id"].string!!, approve) } } }, more = { nav.go("inbox") }, lead = i == 0)
                         }
                     }
-                    item(key = "asks") { InPlace(app, task, TaskWords.ask(task, name, node, proposer), answer = ::answer, give = { giving = true }, lead = asks.isEmpty()) }
+                    part("asks") { InPlace(app, task, TaskWords.ask(task, name, node, proposer), answer = ::answer, give = { giving = true }, lead = asks.isEmpty()) }
                     // (An agent's bare "Verified." would say the verdict twice beside its proof, in its own voice: left out.)
-                    TaskWords.saidBesideProof(TaskWords.end(task)?.said)?.let { said -> item(key = "said") { Said(task, name, agent?.avatar, said) } }
-                    if (task.status == "done" || task.status == "failed") item(key = "proof") {
+                    TaskWords.saidBesideProof(TaskWords.end(task)?.said)?.let { said -> part("said") { Said(task, name, agent?.avatar, said) } }
+                    if (task.status == "done" || task.status == "failed") part("proof") {
                         ProofStrip(
                             task = task,
                             proof = proof,
@@ -272,10 +273,10 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                     }
                     // Shipped: one calm receipt card saying what went where, whose work, its proof, cost and link.
                     Receipts.shipReceipt(task, name, prices)?.let { receipt ->
-                        item(key = "receipt") { ReceiptCard(receipt) }
+                        part("receipt") { ReceiptCard(receipt) }
                     }
-                    items(conversation(room, task), key = { "m:${it["id"].string ?: it["createdAt"].long}" }) { m -> Message(m, snapshot.agents) }
-                    item(key = "end") { Spacer(Modifier.size(Space.s2)) }
+                    items(conversation(room, task), key = { "m:${it["id"].string ?: it["createdAt"].long}" }) { m -> ThreadPart { Message(m, snapshot.agents) } }
+                    part("end") { Spacer(Modifier.size(Space.s2)) }
                 }
             }
             if (running) LiveLine(trail.entries, stop = { answer("stop") })
@@ -365,6 +366,12 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
     if (giving) GiveAgainDialog(app, task, opened = { newId -> giving = false; nav.replace(Nav.task(newId)) }) { giving = false }
     if (shipping) ShipDialog(app, Json.obj("id" to task.id, "title" to task.title, "changes" to task.changes?.let { Json.obj("files" to it.files) })) { shipping = false }
 }
+
+/** A part of the thread, as wide as it is read, what it holds under one another. */
+private fun LazyListScope.part(key: String, content: @Composable () -> Unit) = item(key = key) { ThreadPart(content) }
+
+@Composable
+internal fun ThreadPart(content: @Composable () -> Unit) = Column(Modifier.reading(Space.reading - Space.margin * 2)) { content() }
 
 /** Approves, stops or resumes a task: null, or why it couldn't be. */
 private suspend fun control(app: AppModel, task: String, action: String): String? = try {
@@ -741,7 +748,7 @@ private fun LiveLine(entries: List<TrailEntry>, stop: () -> Unit) {
         }
     }
     Row(
-        Modifier.fillMaxWidth().padding(start = Space.margin, end = Space.s2).heightIn(min = Space.touch).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        Modifier.reading().padding(start = Space.margin, end = Space.s2).heightIn(min = Space.touch).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s2),
     ) {
