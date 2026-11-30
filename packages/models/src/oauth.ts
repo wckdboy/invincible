@@ -55,6 +55,14 @@ export interface OAuthKeep {
   expires?: number;
   /** Its secret goes in the token request's header, as the server took it when the primary registered (client_secret_basic). */
   basic?: boolean;
+  /** An MCP server's sign-in: the authorization server's issuer it was made at (its registration is that server's alone). */
+  issuer?: string;
+  /** Where the registration made for it may return (an MCP server's, made with no secret): used again only for that. */
+  redirect?: string;
+  /** What you allowed (as the server said, else as asked), space-separated. */
+  scope?: string;
+  /** More the server asked for since (insufficient_scope), for you to allow at your next sign-in: never asked for silently. */
+  wants?: string;
 }
 
 export function readKeep(value: string): OAuthKeep | null {
@@ -63,7 +71,7 @@ export function readKeep(value: string): OAuthKeep | null {
     if (typeof keep.client !== "string" || !keep.client) return null;
     const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
     const out: OAuthKeep = { client: keep.client };
-    for (const field of ["secret", "refresh", "account", "token", "resource", "access"] as const) {
+    for (const field of ["secret", "refresh", "account", "token", "resource", "access", "issuer", "redirect", "scope", "wants"] as const) {
       const v = text(keep[field]);
       if (v) out[field] = v;
     }

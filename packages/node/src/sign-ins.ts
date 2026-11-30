@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { endpointsOf, finishMcpSignIn, forgetAccess, type McpPending, OAuthError, type OAuthEndpoints, type OAuthKeep, readKeep, startMcpSignIn, tokenRequest, writeKeep } from "@invincible/models";
+import { checkIssuer, endpointsOf, finishMcpSignIn, forgetAccess, type McpPending, OAuthError, type OAuthEndpoints, type OAuthKeep, readKeep, startMcpSignIn, tokenRequest, writeKeep } from "@invincible/models";
 import type { ConnectorManifest } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 
@@ -31,6 +31,11 @@ export interface SignInDeps {
   now?: () => number;
   /** A sign-in just kept (an MCP server's tools are listed then). */
   signedIn?(connector: string): void;
+  /**
+   * The node's own client metadata document (CIMD) and the origin it is served at, when the node has a public origin of
+   * yours: an MCP sign-in that returns there is known by it. Null, or absent: none, and the primary registers instead.
+   */
+  document?(): Promise<{ origin: string; url: string } | null>;
   /** The wait between asks, ended early when the sign-in is stopped (tests: none). */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
@@ -164,9 +169,18 @@ export class SignIns {
     const back = callbackOf(redirect);
     for (const [state, w] of this.waiting) if (w.until <= this.now()) this.waiting.delete(state);
     const state = b64u(randomBytes(32));
+    const keep = this.keep(manifest);
+    // Known by the node's own document where the sign-in returns to the origin it is served at; else as registered.
+    const own = (await this.d.document?.().catch(() => null)) ?? null;
+    const document = own && new URL(back).origin === own.origin ? own.url : undefined;
+    // (The registration behind the sign-in you have: signed out, it isn't kept, so a client its server has forgotten is
+    // left behind by signing out and in again.)
+    const kept = keep?.issuer && keep.redirect && (keep.refresh || keep.access) ? { issuer: keep.issuer, client: keep.client, redirect: keep.redirect } : undefined;
+    // What you allowed before, and what it asked for since (a step-up): asked of you together, never one without the other.
+    const asked = [...scopes, ...(keep?.scope ?? "").split(" "), ...(keep?.wants ?? "").split(" ")].filter(Boolean);
     let started: Awaited<ReturnType<typeof startMcpSignIn>>;
     try {
-      started = await startMcpSignIn({ server: `${manifest.origin}${manifest.mcp?.path ?? ""}`, redirect: back, state, scopes, ...(this.d.fetch ? { fetch: this.d.fetch } : {}) });
+      started = await startMcpSignIn({ server: `${manifest.origin}${manifest.mcp?.path ?? ""}`, redirect: back, state, scopes: asked, ...(this.d.fetch ? { fetch: this.d.fetch } : {}), ...(document ? { document } : {}), ...(kept ? { kept } : {}) });
     } catch (error) {
       throw new SignInError(502, `${manifest.label}'s sign-in couldn't start: ${error instanceof OAuthError ? error.message : String((error as Error)?.message ?? error).slice(0, 200)}`);
     }
@@ -180,10 +194,19 @@ export class SignIns {
     const waited = this.waiting.get(state);
     this.waiting.delete(state);
     if (!waited || waited.until <= this.now()) return { ok: false, message: "This sign-in has expired or was already used. Start it again from Invincible." };
+    // An MCP server's: from the authorization server it was sent to (RFC 9207), before anything in it is believed.
+    const iss = params.get("iss") ?? undefined;
+    if (waited.mcp) {
+      try {
+        checkIssuer(waited.mcp, iss);
+      } catch {
+        return { ok: false, message: "The answer didn't come from the sign-in server you were sent to, so nothing in it was used and nothing was kept. Start it again from Invincible." };
+      }
+    }
     const error = params.get("error");
     const who = waited.mcp ? (this.d.manifest(waited.connector)?.label ?? waited.connector) : "Google";
     if (error) return { ok: false, message: `${who} said ${error.slice(0, 80)}. Nothing was kept.` };
-    if (waited.mcp) return this.finishMcp(waited.connector, waited.mcp, params.get("code"), waited.verifier, waited.redirect);
+    if (waited.mcp) return this.finishMcp(waited.connector, waited.mcp, params.get("code"), iss, waited.verifier, waited.redirect);
     const code = params.get("code");
     const { manifest, provider, scopes } = this.oauthOf(waited.connector);
     const keep = this.keep(manifest);
@@ -215,11 +238,11 @@ export class SignIns {
     }
   }
 
-  private async finishMcp(id: string, pending: McpPending, code: string | null, verifier: string, redirect: string): Promise<{ ok: boolean; message: string }> {
+  private async finishMcp(id: string, pending: McpPending, code: string | null, iss: string | undefined, verifier: string, redirect: string): Promise<{ ok: boolean; message: string }> {
     const { manifest } = this.oauthOf(id);
     if (!code) return { ok: false, message: "Nothing came back to sign in with. Start it again from Invincible." };
     try {
-      const keep = await finishMcpSignIn(pending, { code, verifier, redirect, now: this.now(), ...(this.d.fetch ? { fetch: this.d.fetch } : {}) });
+      const keep = await finishMcpSignIn(pending, { code, verifier, redirect, now: this.now(), ...(iss !== undefined ? { iss } : {}), ...(this.d.fetch ? { fetch: this.d.fetch } : {}) });
       this.seal(manifest, keep);
       this.d.log(`signed in to ${manifest.id}`);
       this.d.signedIn?.(manifest.id);

@@ -13,28 +13,37 @@ const AUTH = "https://auth.example.test";
 const BACK = "https://ultra.example.test/oauth/callback";
 
 /** A stand-in: its protected resource metadata (or none), its authorization server's metadata, and its registration. */
-function hosted(over: { resource?: Record<string, unknown> | null; metadata?: Record<string, unknown> } = {}) {
+function hosted(over: { resource?: Record<string, unknown> | null; metadata?: Record<string, unknown>; oidc?: boolean } = {}) {
   const asked: string[] = [];
   const registered: string[] = [];
+  const bodies: Record<string, unknown>[] = [];
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     asked.push(url);
     if (url.includes("/.well-known/oauth-protected-resource")) return over.resource === null ? new Response("no", { status: 404 }) : Response.json(over.resource ?? { resource: SERVER, authorization_servers: [AUTH] });
-    if (url.includes("/.well-known/oauth-authorization-server")) {
+    // An OpenID provider alone: its configuration where OpenID Connect discovery puts it, and nothing at RFC 8414's.
+    if (url.includes(over.oidc ? "/.well-known/oauth-authorization-server" : "/.well-known/openid-configuration")) return new Response("no", { status: 404 });
+    if (url.includes("/.well-known/oauth-authorization-server") || url.includes("/.well-known/openid-configuration")) {
       const at = new URL(url).origin;
-      return Response.json({ issuer: at, authorization_endpoint: `${at}/authorize`, token_endpoint: `${at}/token`, registration_endpoint: `${at}/register`, response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], ...over.metadata });
+      const oidc = over.oidc ? { jwks_uri: `${at}/jwks`, subject_types_supported: ["public"], id_token_signing_alg_values_supported: ["RS256"] } : {};
+      return Response.json({ issuer: at, authorization_endpoint: `${at}/authorize`, token_endpoint: `${at}/token`, registration_endpoint: `${at}/register`, response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], ...oidc, ...over.metadata });
     }
     if (url.endsWith("/register")) {
       // As Visma Connect (Dinero's) does: a server that takes no client without a secret hands one back.
       const asked = JSON.parse(String(init?.body ?? "{}")) as { token_endpoint_auth_method?: string };
+      bodies.push(asked);
       registered.push(asked.token_endpoint_auth_method ?? "");
       const method = asked.token_endpoint_auth_method ?? "none";
       return Response.json({ client_id: "client-123", redirect_uris: [BACK], token_endpoint_auth_method: method, ...(method === "none" ? {} : { client_secret: "test-client-secret-FAKE" }) }, { status: 201 });
     }
     return new Response("not found", { status: 404 });
   }) as typeof globalThis.fetch;
-  return { fetch, asked, registered };
+  return { fetch, asked, registered, bodies };
 }
+
+/** Your agent's own client metadata document, as the node serves it at its public origin (CIMD). */
+const DOCUMENT = "https://ultra.example.test/oauth/client.json";
+const metadata = { issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, response_types_supported: ["code"] };
 
 describe("signing in to an MCP server", () => {
   test("its authorization server as its metadata names it: your browser goes there, for this server alone, with PKCE", async () => {
@@ -72,6 +81,65 @@ describe("signing in to an MCP server", () => {
   });
 });
 
+describe("signing in as MCP 2025-11-25 and 2026-07-28 say", () => {
+  test("where its authorization server takes client metadata documents, your agent is known by its own (CIMD): nothing registered", async () => {
+    const h = hosted({ metadata: { client_id_metadata_document_supported: true } });
+    const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: h.fetch, document: DOCUMENT });
+    expect(h.registered).toEqual([]);
+    expect(new URL(started.url).searchParams.get("client_id")).toBe(DOCUMENT);
+    expect(started.pending).toMatchObject({ client: { client_id: DOCUMENT }, issuer: AUTH, how: "document" });
+  });
+
+  test("one that doesn't take them: registered as before, saying what kind of client it is; one that takes neither: a key instead", async () => {
+    const h = hosted();
+    const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: h.fetch, document: DOCUMENT });
+    expect(h.registered).toEqual(["none"]);
+    expect(h.bodies[0]).toMatchObject({ application_type: "web", redirect_uris: [BACK] });
+    expect(started.pending).toMatchObject({ client: { client_id: "client-123" }, how: "registered" });
+    const local = hosted();
+    await startMcpSignIn({ server: SERVER, redirect: "http://127.0.0.1:7400/oauth/callback", state: "s", scopes: [], fetch: local.fetch });
+    expect(local.bodies[0]).toMatchObject({ application_type: "native" });
+    await expect(startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: hosted({ metadata: { registration_endpoint: undefined, client_id_metadata_document_supported: false } }).fetch, document: DOCUMENT })).rejects.toThrow("give it a key instead");
+  });
+
+  test("a registration is used again only at its issuer, for the return it was made for, and with no secret; else a new one", async () => {
+    const kept = { issuer: AUTH, client: "client-old", redirect: BACK };
+    const start = async (over: object, meta: Record<string, unknown> = {}) => {
+      const h = hosted({ metadata: meta });
+      const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: h.fetch, kept: { ...kept, ...over } });
+      return [started.pending.client.client_id, started.pending.how, h.registered.length];
+    };
+    expect(await start({})).toEqual(["client-old", "kept", 0]);
+    expect(await start({ issuer: "https://other-auth.example.test" })).toEqual(["client-123", "registered", 1]);
+    expect(await start({ redirect: "https://elsewhere.example.test/oauth/callback" })).toEqual(["client-123", "registered", 1]);
+    expect(await start({}, { token_endpoint_auth_methods_supported: ["client_secret_post"] })).toEqual(["client-123", "registered", 1]);
+  });
+
+  test("an authorization server found by OpenID Connect discovery alone", async () => {
+    const h = hosted({ oidc: true });
+    const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: h.fetch });
+    expect(new URL(started.url).origin).toBe(AUTH);
+    expect(h.asked.some((u) => u.includes("/.well-known/openid-configuration"))).toBe(true);
+  });
+
+  test("more asked for than before: what you allowed then and what it asks now, together", async () => {
+    const h = hosted();
+    const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: ["issues:read", "issues:write", "issues:read"], fetch: h.fetch });
+    expect(new URL(started.url).searchParams.get("scope")).toBe("issues:read issues:write");
+  });
+
+  test("the answer must come from the authorization server it was sent to (RFC 9207's iss), and what is kept names it", async () => {
+    const token = (async () => Response.json({ access_token: "a", token_type: "Bearer", refresh_token: "test-refresh-FAKE-1", expires_in: 3600, scope: "issues:read" })) as unknown as typeof globalThis.fetch;
+    const pending = { server: SERVER, authServer: AUTH, metadata, client: { client_id: "client-123", redirect_uris: [BACK] }, issuer: AUTH, how: "registered" as const };
+    const finish = (iss: string | undefined, over: Record<string, unknown> = {}) => finishMcpSignIn({ ...pending, metadata: { ...metadata, ...over } }, { code: "c", verifier: "v".repeat(43), redirect: BACK, fetch: token, ...(iss !== undefined ? { iss } : {}) });
+    await expect(finish("https://evil.example.test")).rejects.toThrow();
+    await expect(finish(undefined, { authorization_response_iss_parameter_supported: true })).rejects.toThrow();
+    expect(await finish(AUTH, { authorization_response_iss_parameter_supported: true })).toMatchObject({ client: "client-123", issuer: AUTH, scope: "issues:read", refresh: "test-refresh-FAKE-1" });
+    // (One that never says iss, and says it never will, is taken as before.)
+    expect(await finish(undefined)).toMatchObject({ issuer: AUTH });
+  });
+});
+
 const vault = () => {
   const identity = newNodeIdentity();
   const store = new LedgerStore(":memory:");
@@ -105,8 +173,8 @@ describe("what the vault keeps of it, and each call's token", () => {
     const v = vault();
     let now = 1_000_000;
     const fetch = (async () => Response.json({ access_token: "test-access-FAKE-only", token_type: "Bearer", expires_in: 600 })) as unknown as typeof globalThis.fetch;
-    const keep = await finishMcpSignIn({ server: SERVER, authServer: AUTH, metadata: { issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, response_types_supported: ["code"] }, client: { client_id: "client-123", redirect_uris: [BACK] } }, { code: "c", verifier: "v".repeat(43), redirect: BACK, fetch, now });
-    expect(keep).toEqual({ client: "client-123", token: `${AUTH}/token`, resource: SERVER, access: "test-access-FAKE-only", expires: now + 600_000 });
+    const keep = await finishMcpSignIn({ server: SERVER, authServer: AUTH, metadata: { issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, response_types_supported: ["code"] }, client: { client_id: "client-123", redirect_uris: [BACK] }, issuer: AUTH, how: "registered" }, { code: "c", verifier: "v".repeat(43), redirect: BACK, fetch, now });
+    expect(keep).toEqual({ client: "client-123", token: `${AUTH}/token`, resource: SERVER, issuer: AUTH, redirect: BACK, access: "test-access-FAKE-only", expires: now + 600_000 });
     v.set("issues", writeKeep(keep), pinned);
     forgetAccess("issues");
     expect(await accessToken({ vault: v, now: () => now }, issues)).toBe("test-access-FAKE-only");
@@ -122,7 +190,7 @@ describe("what the vault keeps of it, and each call's token", () => {
         asked.push({ form: new URLSearchParams(String(init?.body)), authorization: new Headers(init?.headers).get("authorization") });
         return Response.json({ access_token: "test-access-FAKE-3", expires_in: 3600 });
       }) as typeof globalThis.fetch;
-      const pending = { server: SERVER, authServer: AUTH, metadata: { issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, response_types_supported: ["code"] }, client: { client_id: "client-123", client_secret: "test-client-secret-FAKE", token_endpoint_auth_method: basic ? "client_secret_basic" : "client_secret_post", redirect_uris: [BACK] } };
+      const pending = { server: SERVER, authServer: AUTH, metadata: { issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, response_types_supported: ["code"] }, client: { client_id: "client-123", client_secret: "test-client-secret-FAKE", token_endpoint_auth_method: basic ? "client_secret_basic" : "client_secret_post", redirect_uris: [BACK] }, issuer: AUTH, how: "registered" as const };
       const keep = await finishMcpSignIn(pending, { code: "c", verifier: "v".repeat(43), redirect: BACK, fetch: (async () => Response.json({ access_token: "a", token_type: "Bearer", refresh_token: "test-refresh-FAKE-9", expires_in: 3600 })) as unknown as typeof globalThis.fetch });
       expect(keep).toMatchObject({ client: "client-123", secret: "test-client-secret-FAKE", refresh: "test-refresh-FAKE-9", ...(basic ? { basic: true } : {}) });
       expect("basic" in keep).toBe(basic);

@@ -93,3 +93,21 @@ export function discoveredSummary(label: string, d: Pick<Discovered, "server" | 
   const about = [d.server, d.protocol ? `MCP ${d.protocol}` : null].filter(Boolean).join(", ");
   return `${label}${about ? ` (${about})` : ""}: ${d.tools} tool${d.tools === 1 ? "" : "s"}${d.skipped ? `, ${d.skipped} left out` : ""}.`;
 }
+
+/**
+ * What an MCP server you signed in to asks for beyond your sign-in (a step-up), in a sentence for its card; null when it
+ * asks for nothing more. Its scopes are the server's words, shown as they are, never acted on by themselves.
+ */
+export function wantsMore(c: { label: string; key: string; oauth: { provider: string; wants?: string[] | null } | null }): string | null {
+  const wants = c.oauth?.provider === "mcp" && c.key === "ready" ? (c.oauth.wants ?? []) : [];
+  return wants.length ? `${c.label} asks for more than you allowed it: ${wants.join(" ")}. Sign in again to allow it; until you do, your agent's calls that need it are refused.` : null;
+}
+
+/** Where a sign-in was made, as its card says it: the authorization server's host ("Signed in at auth.example.test."). */
+export function signedInAt(issuer: string | null | undefined): string | null {
+  try {
+    return issuer ? `Signed in at ${new URL(issuer).host}.` : null;
+  } catch {
+    return null;
+  }
+}

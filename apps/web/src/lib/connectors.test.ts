@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { argKind, asksYou, claimSentence, claimWords, discoveredSummary, mcpUrlProblem, stopsAsking, suggestId } from "./connectors.ts";
+import { argKind, asksYou, claimSentence, claimWords, discoveredSummary, mcpUrlProblem, signedInAt, stopsAsking, suggestId, wantsMore } from "./connectors.ts";
 
 describe("connector tools as people type them in", () => {
   test("lists and objects are JSON; a lone number or boolean type gets its control; the rest is text", () => {
@@ -66,5 +66,18 @@ describe("MCP servers", () => {
     expect(discoveredSummary("Tracker", { server: null, tools: 1, skipped: 3 })).toBe("Tracker: 1 tool, 3 left out.");
     expect(discoveredSummary("Tracker", { server: "tracker 2.0.0", protocol: "2026-07-28", tools: 2, skipped: 0 })).toBe("Tracker (tracker 2.0.0, MCP 2026-07-28): 2 tools.");
     expect(discoveredSummary("Tracker", { server: null, protocol: "2025-06-18", tools: 2, skipped: 0 })).toBe("Tracker (MCP 2025-06-18): 2 tools.");
+  });
+});
+
+describe("a sign-in that asks for more", () => {
+  test("said on its card only when it's an MCP server's, signed in, and wanting more; where it was made, by its host", () => {
+    const card = (over: Partial<{ key: string; oauth: { provider: string; wants?: string[] | null } | null }>) => ({ label: "Issues", key: "ready", oauth: { provider: "mcp", wants: ["read", "write"] }, ...over });
+    expect(wantsMore(card({}))).toBe("Issues asks for more than you allowed it: read write. Sign in again to allow it; until you do, your agent's calls that need it are refused.");
+    expect(wantsMore(card({ oauth: { provider: "mcp", wants: null } }))).toBeNull();
+    expect(wantsMore(card({ oauth: { provider: "mcp" } }))).toBeNull();
+    expect(wantsMore(card({ key: "signed-out" }))).toBeNull();
+    expect(wantsMore(card({ oauth: { provider: "google", wants: ["x"] } }))).toBeNull();
+    expect(signedInAt("https://auth.example.test/tenant")).toBe("Signed in at auth.example.test.");
+    expect([signedInAt(null), signedInAt(undefined), signedInAt("not a url")]).toEqual([null, null, null]);
   });
 });

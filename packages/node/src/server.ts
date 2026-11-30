@@ -174,7 +174,7 @@ import {
   ssoEnrolledNoticeKey,
 } from "@invincible/core";
 import { AGENTS, acpDriver, ENGRAM_PROBE, ENGRAM_VERSION, agentCleanupCommand, chooseAgentModels, endLeftovers, sweepLeftovers, engramFound, checkModel, eyesForVm, clip, type Trip, tellsAfter, tripOf } from "@invincible/agents";
-import { CATALOG, isEmbeddingModel, roleModels, ROLES, workRole, chat, decide, DecisionError, GatewayTokens, installedConnector, installedConnectors, keyState, type OAuthEndpoints, handleGateway, offeredModels, originOf, parseRef, planOf, PLAN_PROVIDERS, PRESETS, preset, providerRecord, providerViews, resolveProvider, roster, SIGN_INS, signIn, signInWindowsOf, windowsOf, choreRole, Steering, countable, paidFor, nowLine, PRIMARY_NAME, Pacer } from "@invincible/models";
+import { CATALOG, clientMetadata, isEmbeddingModel, roleModels, ROLES, workRole, chat, decide, DecisionError, GatewayTokens, installedConnector, installedConnectors, keyState, type OAuthEndpoints, handleGateway, offeredModels, originOf, parseRef, planOf, PLAN_PROVIDERS, PRESETS, preset, providerRecord, providerViews, resolveProvider, roster, SIGN_INS, signIn, signInWindowsOf, windowsOf, choreRole, Steering, countable, paidFor, nowLine, PRIMARY_NAME, Pacer } from "@invincible/models";
 import { answerPush, answerSync, PairingError, type PairingHost, peerOf, signedFetch, signedPost, type SyncEngine } from "@invincible/link";
 import { type Device, enrollDevice, type HandoffGrantRecord, isFullNode, type LedgerStore, revokeDevice, type SecretInfo, type Vault } from "@invincible/ledger";
 import { DESKTOP_IMAGE, HARDWARE_IMAGE, type LedgerEntryInput, remakeAsk, SandboxError, type SandboxStream, STREAM_LINE_LIMIT, TEAM_LEASE_MINUTES } from "@invincible/sandbox";
@@ -1842,14 +1842,35 @@ export function createApp(ctx: AppContext) {
     ...(ctx.fetch ? { fetch: ctx.fetch } : {}),
     ...(ctx.oauthEndpoints ? { endpoints: ctx.oauthEndpoints } : {}),
     log: ctx.log,
-    // Signed in to an MCP server: its tools are listed now, as installing it with its key would have.
+    // The node's own client metadata document, at a public origin you set: what an MCP sign-in returning there is known by.
+    document: ownClientDocument,
+    // Signed in to an MCP server: its tools are listed now, as installing it with its key would have; and what it asked
+    // you to allow (a step-up) is answered.
     signedIn: (id) => {
       const manifest = installedConnector(ctx.store, id);
       if (!manifest?.mcp) return;
+      if (ctx.store.lww(`notice:connector-scope:${id}`)?.value) ctx.store.emit(ctx.identity, "notice.cleared", { key: `connector-scope:${id}` });
       void ctx.connectors.installMcp(id, { url: `${manifest.origin}${manifest.mcp.path}` }).catch((error: Error) => ctx.log(`couldn't list ${id}'s tools after its sign-in: ${redact(String(error.message ?? error)).slice(0, 200)}`));
     },
   });
   ctx.shutdown?.addEventListener("abort", () => signIns.stop());
+  /**
+   * The node's client metadata document (MCP's CIMD), served at its public origin when you set one (invincible connect
+   * origin, or INVINCIBLE_PUBLIC_ORIGIN): an authorization server reads it there to know the primary, so nothing is
+   * registered. An origin only Tailscale serves is reached on your tailnet alone, which an authorization server on the
+   * internet isn't on, so there the primary registers instead.
+   */
+  async function ownClientDocument(): Promise<{ origin: string; url: string } | null> {
+    const info = await (ctx.getPublicOrigin?.() ?? { origin: null, source: null });
+    return info.origin && (info.source === "config" || info.source === "env") ? { origin: info.origin, url: `${info.origin}/oauth/client.json` } : null;
+  }
+  async function clientDocumentResponse(): Promise<Response> {
+    const own = await ownClientDocument();
+    if (!own) return new Response("not found", { status: 404 });
+    return new Response(JSON.stringify({ client_id: own.url, ...clientMetadata(`${own.origin}/oauth/callback`) }), {
+      headers: { "content-type": "application/json", "cache-control": "public, max-age=300", "x-content-type-options": "nosniff" },
+    });
+  }
   async function signInErrors<T>(work: () => T | Promise<T>): Promise<T> {
     try {
       return await work();
@@ -1908,6 +1929,13 @@ export function createApp(ctx: AppContext) {
       }
     }
   }
+
+  /** A sign-in as its card says it: whose, whose account, where it was made (an MCP server's), and what it asks for since. */
+  const oauthView = (provider: "google" | "microsoft" | "mcp", keep: ReturnType<typeof signIns.keep>): NonNullable<ConnectorView["oauth"]> => ({
+    provider,
+    account: keep?.account ?? null,
+    ...(provider === "mcp" ? { issuer: keep?.issuer ?? null, wants: keep?.wants ? keep.wants.split(" ").filter(Boolean) : null } : {}),
+  });
 
   function connectorViews(): ConnectorView[] {
     const installed = new Map(installedConnectors(ctx.store).map((c) => [c.id, c]));
@@ -1979,7 +2007,7 @@ export function createApp(ctx: AppContext) {
         problem: mine?.problem ?? null,
         tools,
         access: manifest?.access ? { only: manifest.access.only, allowed: [...manifest.access.allowed] } : null,
-        oauth: manifest?.auth?.oauth ? { provider: manifest.auth.oauth.provider, account: (mine?.manifest && signIns.keep(mine.manifest)?.account) ?? null } : null,
+        oauth: manifest?.auth?.oauth ? oauthView(manifest.auth.oauth.provider, mine?.manifest ? signIns.keep(mine.manifest) : null) : null,
         private: Boolean(manifest?.private),
         ...(mine?.manifest && catalogFor(id, mine.manifest) ? { newTools: newToolsOf(id, mine.manifest) } : {}),
         ...(pkg ? { package: pkg } : {}),
@@ -6459,6 +6487,8 @@ export function createApp(ctx: AppContext) {
     if (req.method === "GET" && ctx.assets.has(path)) return ctx.assets.serve(path, req);
     // Google's return from its consent page: bound to the sign-in a device of yours started, by its state.
     if (req.method === "GET" && path === "/oauth/callback") return signInPage(await signIns.callback(url.searchParams));
+    // Its client metadata document, which an MCP server's authorization server reads to know the primary (CIMD).
+    if (req.method === "GET" && path === "/oauth/client.json") return clientDocumentResponse();
 
     if (path.startsWith("/gw/")) {
       if (listener !== "loopback") throw new HttpError(404, "not found");

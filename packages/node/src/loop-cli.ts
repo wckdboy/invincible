@@ -493,6 +493,8 @@ export async function connectorCommand(node: Api, sub: string | undefined, rest:
         const said = c.package ? ({ "none-needed": "no env needed", ready: "env ✓", missing: "needs its env (invincible connector tools)", "wrong-origin": "a secret entered for something else" }[c.key] ?? c.key) : key;
         console.log(`  ${bold(c.id.padEnd(16))} ${(c.installed ? "installed" : dim("available")).padEnd(tty ? 18 : 9)} ${where}  ${c.installed ? said : ""}`);
         if (c.problem) console.log(`      ${bold(c.problem)}`);
+        // An MCP server that asks for more than you allowed it (a step-up): allowed only by signing in again.
+        if (c.key === "ready" && c.oauth?.wants?.length) console.log(`      ${bold(`asks for more: ${c.oauth.wants.join(" ")}`)} · invincible connector signin ${c.id} --redirect <your app's address>/oauth/callback`);
       }
       console.log(dim("\n  invincible connector add <id> · invincible connector tools <id> · invincible connector call <id>.<tool> --arg k=v"));
       const { requests } = await api.call<{ requests: ConnectorRequestView[] }>("connectorRequests").catch(() => ({ requests: [] as ConnectorRequestView[] }));

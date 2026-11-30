@@ -64,6 +64,7 @@ import {
   publicIds,
   installedConnector,
   keyState,
+  McpScopeError,
   type McpTransport,
   type MergeReport,
   mergeMcpTools,
@@ -928,6 +929,8 @@ export class ConnectorService {
       return answered(await sendConnectorRequest(ctx, manifest, request), request.target);
     } catch (error) {
       if (error instanceof ConnectorCallError) throw error;
+      // A server you signed in to wants more than you allowed it: asked of you in Needs you, never widened by itself.
+      if (error instanceof McpScopeError && manifest.auth?.scheme === "oauth") this.askForMore(manifest, error.scopes);
       // (A native's step that was lost, or one that had changed something before the native stopped: part of it was done.)
       if (steps.lost) throw this.lostCall(manifest, steps.lost);
       if (steps.done) throw this.lostCall(manifest, { why: "it stopped after part of it was done", at: request.target });
@@ -946,6 +949,16 @@ export class ConnectorService {
       const message = (error as Error).name === "TimeoutError" ? "timed out" : redact(String((error as Error).message ?? error));
       throw new ConnectorCallError(502, `${manifest.label} unreachable: ${message}`);
     }
+  }
+
+  /** What an MCP server you signed in to asked for beyond your sign-in (a step-up), as a notice you answer by signing in again. */
+  private askForMore(manifest: ConnectorManifest, scopes: readonly string[]): void {
+    const what = scopes.length ? scopes.join(" ") : "more than it has";
+    const key = `connector-scope:${manifest.id}`;
+    const body = `To do what was asked of it, ${manifest.label} needs: ${what}. Nothing was sent past what you allowed, and nothing widens your sign-in by itself. To allow it, sign in again from its card in Connectors (invincible connector signin ${manifest.id}), which asks for what you allowed before and this together; until then, what needs it is refused.`.slice(0, 2000);
+    // Once for what it asks for: an agent trying again writes no more, and one you dismissed stays quiet until it changes.
+    if ((this.o.store.lww<{ body?: string }>(`notice:${key}`)?.value as { body?: string } | null | undefined)?.body === body) return;
+    this.o.store.emit(this.o.identity, "notice.raised", { key, severity: "warn", title: `${manifest.label} asks for more access`, body, source: "connectors", at: this.now() });
   }
 
   actions(limit = 100): ActionView[] {

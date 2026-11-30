@@ -1,4 +1,4 @@
-import { Client, ProtocolError, ProtocolErrorCode, SdkError, SdkErrorCode, SdkHttpError, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
+import { Client, computeScopeUnion, InsufficientScopeError, ProtocolError, ProtocolErrorCode, SdkError, SdkErrorCode, SdkHttpError, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
 import {
   type BuiltMcpCall,
   canonical,
@@ -15,7 +15,7 @@ import {
 } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import { authFor, type ConnectorResult, keyState, MAX_RESPONSE_BYTES } from "./connectors.ts";
-import { accessToken, type OAuthContext } from "./oauth.ts";
+import { accessToken, type OAuthContext, readKeep, writeKeep } from "./oauth.ts";
 import { StdioUnsent } from "./mcp-stdio.ts";
 import { lostWords, neverLeft, OutcomeUnknown, outcomeOf, SENT_ONCE } from "./outcome.ts";
 import { plainly } from "./plain-answers.ts";
@@ -72,6 +72,33 @@ async function signedIn(ctx: McpContext, manifest: ConnectorManifest): Promise<{
     throw new ConnectorError(error.message);
   });
   return { headers: { authorization: `Bearer ${key}` }, key };
+}
+
+/**
+ * A server you signed in to wants more than you allowed it (MCP's step-up: 403, insufficient_scope). Never asked for
+ * silently: what it wants is kept beside your sign-in for the next one you start, and the call is refused saying so.
+ */
+export class McpScopeError extends ConnectorError {
+  constructor(
+    readonly connector: string,
+    readonly scopes: string[],
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** A scope as RFC 6749 3.3 spells one, from a server's challenge (untrusted words): at most 16, each at most 128 characters. */
+export const scopeTokens = (scope: string | undefined): string[] => [...new Set((scope ?? "").split(/\s+/).filter((t) => /^[\x21\x23-\x5b\x5d-\x7e]{1,128}$/.test(t)))].slice(0, 16);
+
+/** What a server asked for beyond your sign-in, kept with it (sealed, pinned as before) until you sign in again. */
+function wantMore(ctx: McpContext, manifest: ConnectorManifest, scopes: string[]): void {
+  const name = manifest.auth?.secret;
+  if (!name || !scopes.length || !ctx.oauth?.save || !ctx.vault.has(name)) return;
+  const keep = readKeep(ctx.vault.reveal(name));
+  if (!keep) return;
+  const wants = computeScopeUnion(keep.wants, scopes.join(" "));
+  if (wants && wants !== keep.wants) ctx.oauth.save(name, writeKeep({ ...keep, wants }));
 }
 
 export interface DiscoveredTool {
@@ -186,7 +213,22 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
     return { value: await work(client, timeout), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
   } catch (error) {
     // One of our fences said no (a redirect, another origin, an answer too big), perhaps inside the SDK's own error.
-    for (const cause of causes(error)) if (cause instanceof ConnectorError) throw cause;
+    for (const cause of causes(error)) {
+      if (cause instanceof ConnectorError) throw cause;
+      if (cause instanceof InsufficientScopeError) {
+        const scopes = scopeTokens(cause.requiredScope);
+        const signsIn = manifest.auth?.scheme === "oauth";
+        if (signsIn) wantMore(ctx, manifest, scopes);
+        const what = scopes.length ? ` (${scopes.join(" ")})` : "";
+        throw new McpScopeError(
+          manifest.id,
+          scopes,
+          signsIn
+            ? `${manifest.label} needs more than you allowed it${what}: nothing was sent past that, and it waits for you to allow it by signing in again from its card in Connectors`
+            : `${manifest.label} refused: the key isn't allowed to do that${what} (403)`,
+        );
+      }
+    }
     const status = statusOf(error);
     if (status === 401) throw new ConnectorError(`${manifest.label} refused the request without a valid key (401)`);
     if (status === 403) throw new ConnectorError(`${manifest.label} refused: the key isn't allowed to do that (403)`);

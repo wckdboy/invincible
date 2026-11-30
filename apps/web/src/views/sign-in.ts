@@ -1,5 +1,6 @@
 import type { ConnectorView } from "@invincible/core";
 import { type Ctx, errorMessage } from "../context.ts";
+import { signedInAt, wantsMore } from "../lib/connectors.ts";
 import { plural } from "../lib/text.ts";
 import { busy, button, callout, copyText, field, secretInput } from "../ui/controls.ts";
 import { h, replace } from "../ui/dom.ts";
@@ -30,6 +31,8 @@ export function signInBlock(ctx: Ctx, c: ConnectorView, opts: { onSignedIn?: () 
   const who = mcp ? c.label : google ? "Google" : "Microsoft";
   const status = h("div");
   const may = { vault: ctx.can("vault:write"), sign: ctx.can("brain:write") };
+  // An MCP server signed in to that asks for more since (a step-up): signing in again is what allows it.
+  const more = wantsMore(c);
 
   /** Asks the node until the card says signed in (or the wait ends), then shows it. */
   const watch = (until = Date.now() + WATCH_MS): void => {
@@ -39,6 +42,11 @@ export function signInBlock(ctx: Ctx, c: ConnectorView, opts: { onSignedIn?: () 
       if (Date.now() > until || !status.isConnected) return;
       try {
         const now = (await ctx.api.get<{ connectors: ConnectorView[] }>("/api/connectors")).connectors.find((x) => x.id === c.id);
+        // (Signing in again for more: done once the card no longer asks for it.)
+        if (now && more && wantsMore(now)) {
+          setTimeout(() => void tick(), 3000);
+          return;
+        }
         if (now?.key === "ready" && mcp && !now.tools.length && (listedBy ||= Date.now() + 15_000) > Date.now()) {
           setTimeout(() => void tick(), 1500);
           return;
@@ -60,7 +68,7 @@ export function signInBlock(ctx: Ctx, c: ConnectorView, opts: { onSignedIn?: () 
     void tick();
   };
 
-  const signIn = button(mcp ? `Sign in to ${who}` : `Sign in with ${who}`, { variant: "primary", icon: "key" });
+  const signIn = button(more ? "Sign in again to allow it" : mcp ? `Sign in to ${who}` : `Sign in with ${who}`, { variant: "primary", icon: "key" });
   signIn.addEventListener("click", () =>
     void busy(signIn, async () => {
       try {
@@ -161,7 +169,10 @@ export function signInBlock(ctx: Ctx, c: ConnectorView, opts: { onSignedIn?: () 
         ? "Signed in. Each call carries a short-lived token the node gets for it, sent to this server alone; your sign-in never leaves your nodes, and no model sees either."
         : `It signs in as you, in your browser: no key and no app of yours. Your agent registers itself with ${who} when you do, and its tools are listed then.`),
     );
-    return h("div", { class: "stack tight" }, ...lines, h("div", { class: "row wrap" }, c.key !== "ready" && may.sign ? signIn : null, c.key === "ready" && may.sign ? signOut : null), status);
+    const at = c.key === "ready" ? signedInAt(c.oauth.issuer) : null;
+    if (at) lines.push(h("p", { class: "tiny subtle wrap-anywhere" }, at));
+    if (more) lines.push(callout("warn", more));
+    return h("div", { class: "stack tight" }, ...lines, h("div", { class: "row wrap" }, (c.key !== "ready" || more) && may.sign ? signIn : null, c.key === "ready" && may.sign ? signOut : null), status);
   }
   if (c.key === "ready") {
     lines.push(h("p", { class: "small" }, `Signed in${c.oauth.account ? ` as ${c.oauth.account}` : ""}. Each call carries a short-lived token the node gets for it; your sign-in never leaves your nodes, and no model sees either.`));
