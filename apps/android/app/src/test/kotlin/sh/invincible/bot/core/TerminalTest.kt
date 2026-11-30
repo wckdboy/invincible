@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,14 +25,12 @@ class TerminalTest {
         assertEquals(listOf("https://claude.ai/oauth/authorize?code=true&state=x1", "http://localhost:3000"), Terminals.links(shown))
     }
 
-    private class Sent(val data: String?, val cols: Int?, val rows: Int?)
-
     @Test
     fun whatIsTypedGoesInOrderTogetherWhileOneIsOnItsWay() = runBlocking<Unit> {
-        val sent = mutableListOf<Sent>()
+        val sent = mutableListOf<TerminalInput>()
         val gates = ArrayDeque<CompletableDeferred<Unit>>()
-        val queue = TerminalInputQueue(this, send = { data, cols, rows ->
-            sent += Sent(data, cols, rows)
+        val queue = TerminalInputQueue(this, send = {
+            sent += it
             CompletableDeferred<Unit>().also { gates.addLast(it) }.await()
         }, failed = { throw AssertionError("nothing failed") })
         queue.type("ls")
@@ -45,14 +44,15 @@ class TerminalTest {
         yield()
         yield()
         assertEquals(" -la\r", sent[1].data)
-        assertEquals(80 to 24, sent[1].cols to sent[1].rows)
+        assertEquals(80 to 24, sent[1].size)
+        assertEquals("unnumbered, to a node from before", listOf(null, null), sent.map { it.sent })
         gates.removeFirst().complete(Unit)
     }
 
     @Test
     fun aPasteGoesInPiecesNeverSplittingACharacter() = runBlocking<Unit> {
         val sent = mutableListOf<String?>()
-        val queue = TerminalInputQueue(this, send = { data, _, _ -> sent += data }, failed = { throw AssertionError("nothing failed") })
+        val queue = TerminalInputQueue(this, send = { sent += it.data }, failed = { throw AssertionError("nothing failed") })
         queue.type("x".repeat(TerminalInputQueue.MAX_DATA - 1) + "😀" + "y")
         repeat(4) { yield() }
         assertEquals(listOf(TerminalInputQueue.MAX_DATA - 1, 3), sent.map { it?.length })
@@ -63,8 +63,8 @@ class TerminalTest {
     fun afterARequestFailsNothingMoreIsSent() = runBlocking<Unit> {
         val sent = mutableListOf<String?>()
         val failures = mutableListOf<Exception>()
-        val queue = TerminalInputQueue(this, send = { data, _, _ ->
-            sent += data
+        val queue = TerminalInputQueue(this, send = {
+            sent += it.data
             throw NodeError(404, "that terminal is gone")
         }, failed = { failures += it })
         queue.type("a")
@@ -75,12 +75,100 @@ class TerminalTest {
         assertEquals(1, failures.size)
     }
 
+    // ---- typed once, though its answer is lost (core's terminal-input.ts, the vectors' `changeKeys.typed`) ----
+
+    private val typed = Fixture.vectors["changeKeys"]["typed"]!!
+
+    private class Answered(val how: String) : Exception(how)
+
+    @Test
+    fun whatIsTypedIsNumberedAndSentAgainAsTheVectorsHaveIt() = runBlocking<Unit> {
+        val runs = typed["runs"].list
+        assertTrue(runs.isNotEmpty())
+        for (run in runs) {
+            val answers = ArrayDeque(run.list.map { it["answer"].string!! })
+            val sent = mutableListOf<Json>()
+            val by = mutableSetOf<String>()
+            var now = 0L
+            val queue = TerminalInputQueue(
+                this,
+                send = {
+                    val answer = answers.removeFirstOrNull() ?: "typed"
+                    by += it.sent!!.by
+                    sent += Json.obj("nth" to it.sent.nth, "data" to it.data, "answer" to answer)
+                    if (answer != "typed") throw Answered(answer)
+                },
+                failed = {},
+                again = TerminalInputQueue.Again(lost = { (it as Answered).how == "lost" }, now = { now }, wait = { now += it }),
+            )
+            for (key in listOf("a", "b", "c")) {
+                queue.type(key)
+                repeat(10) { yield() }
+            }
+            assertEquals(run.canonical(), Json.Arr(sent).canonical())
+            assertTrue("one place's, for all of it: $by", by.size == 1 && ChangeKey.takes(by.single()))
+        }
+    }
+
+    @Test
+    fun whatIsTypedIsAsTheNodeReadsIt() {
+        val input = typed["input"]!!
+        val one = TerminalInput(input["data"].string, null, TerminalInput.Sent(input["sent"]["by"].string!!, input["sent"]["nth"].long!!))
+        assertEquals(input.canonical(), Terminals.body(input["terminal"].string!!, one).canonical())
+        assertEquals("""{"size":{"cols":80,"rows":24},"terminal":"tm_1"}""", Terminals.body("tm_1", TerminalInput(null, 80 to 24)).canonical())
+    }
+
+    @Test
+    fun oneLostGoesAgainForAMinuteSoonAtFirst() = runBlocking<Unit> {
+        var now = 0L
+        val waits = mutableListOf<Long>()
+        val sent = mutableListOf<TerminalInput.Sent?>()
+        val failures = mutableListOf<Exception>()
+        val queue = TerminalInputQueue(
+            this,
+            send = { sent += it.sent; throw Answered("lost") },
+            failed = { failures += it },
+            again = TerminalInputQueue.Again(lost = { true }, now = { now }, wait = { waits += it; now += it }),
+        )
+        queue.type("a")
+        repeat(50) { yield() }
+        assertEquals(listOf(500L, 1_000, 2_000, 4_000, 8_000), waits.take(5))
+        assertTrue("never longer than that: $waits", waits.max() == 8_000L && waits.sum() in 60_000..68_000)
+        assertEquals("the same one each time", 1, sent.toSet().size)
+        assertEquals(1, failures.size)
+        queue.type("b")
+        repeat(10) { yield() }
+        assertEquals("nothing is typed after one that never arrived", waits.size + 1, sent.size)
+    }
+
     private val signer = object : Signer {
         override val device = "c_" + "A".repeat(87)
         override fun sign(message: ByteArray) = ByteArray(64)
     }
 
-    private fun client(node: TestNode, level: Int = 2) = NodeClient(node.origin, signer, NodePin().also { it.changeKeys = level })
+    private fun client(node: TestNode, level: Int = 2) = NodeClient(node.origin, signer, NodePin().also { it.changeKeys = level }, numberedWaitMs = 300)
+
+    /** What a failure says of what was typed: lost, and sent again; or the node's word, and it ends. */
+    @Test
+    fun onlyWhatNobodyKnowsOfIsTypedAgain() {
+        fun failure(vararg answers: (java.io.OutputStream) -> Unit): NodeError = TestNode(*answers).use { node ->
+            runBlocking { runCatching { client(node).numbered("/api/terminals/input", Terminals.body("tm_1", TerminalInput("a", null))) }.exceptionOrNull() as NodeError }
+        }
+        assertTrue("its answer was lost", failure(TestNode.lost).answerLost)
+        // (Within its own wait, the five seconds of one that is sent again, not a change's half a minute: here 0.3 s.)
+        val began = System.nanoTime()
+        assertTrue("nobody there", failure({ Thread.sleep(20_000) }).answerLost)
+        assertTrue(System.nanoTime() - began < 10_000_000_000L)
+        assertTrue("a proxy's, for a node that's away", failure(TestNode.answer("502 Bad Gateway", "<html>", "text/html")).answerLost)
+        assertFalse("the node's own", failure(TestNode.answer("409 Conflict", """{"error":"something typed before this never arrived"}""")).answerLost)
+        assertFalse("its word that nobody knows", failure(TestNode.answer("502 Bad Gateway", """{"error":"rack stopped answering","unknown":true}""")).answerLost)
+        assertTrue("not sent, its node not proved yet: it goes once it has", NodeError.unproven().answerLost)
+        assertFalse("another node's", NodeError.notYours("n_${"a".repeat(43)}").answerLost)
+        val shut = java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress()).use { it.localPort }
+        val never = runBlocking { runCatching { NodeClient("http://127.0.0.1:$shut", signer).numbered("/api/terminals/input", Json.obj()) }.exceptionOrNull() as NodeError }
+        assertTrue("it never left", never.answerLost)
+        assertFalse("and nobody is told it may have been done", never.unknown)
+    }
 
     // ---- opened once, though its answer is lost ----
 
@@ -141,5 +229,14 @@ class TerminalTest {
                 assertEquals(Json.obj("sandbox" to "vm1", "size" to Json.obj("cols" to 80, "rows" to 24)), asks(node).single())
             }
         }
+    }
+
+    /** What the screen types is numbered wherever the node types each number once, and goes nowhere else. */
+    @Test
+    fun theScreenTypesThroughIt() {
+        val screen = java.io.File("src/main/kotlin/sh/invincible/bot/ui/TerminalScreen.kt").readText()
+        assertTrue(screen.contains("""send = { if (it.sent != null) client.numbered(TYPED, Terminals.body(opened, it)) else client.post(TYPED, Terminals.body(opened, it)) }"""))
+        assertTrue(screen.contains("again = if (client.pin.numbers) TerminalInputQueue.Again(lost = { (it as? NodeError)?.answerLost == true }) else null"))
+        assertEquals("the one place that names it", 1, java.io.File("src/main/kotlin").walkTopDown().filter { it.extension == "kt" }.sumOf { it.readText().split("\"/api/terminals/input\"").size - 1 })
     }
 }

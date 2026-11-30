@@ -89,18 +89,18 @@ class NodeSessionTest {
         val seen = Seen()
         var says: Json? = Json.Num(1.0)
         val s = session(pin, seen) { challenge -> Json.Obj(answer(a, challenge).fields + (says?.let { mapOf("changeKeys" to it) } ?: emptyMap())) }
-        fun takes() = listOf(pin.takesKey("/api/team/messages"), pin.takesKey("/api/terminals"))
-        assertEquals(0 to listOf(false, false), pin.changeKeys to takes())
+        fun takes() = listOf(pin.takesKey("/api/team/messages"), pin.takesKey("/api/terminals"), pin.numbers)
+        assertEquals(0 to listOf(false, false, false), pin.changeKeys to takes())
         assertTrue(s.prove())
-        assertEquals(1 to listOf(true, false), pin.changeKeys to takes())
+        assertEquals(1 to listOf(true, false, false), pin.changeKeys to takes())
         // (The node updated: it takes more.)
         says = Json.Num(2.0)
         assertTrue(s.prove(fresh = true))
-        assertEquals(2 to listOf(true, true), pin.changeKeys to takes())
+        assertEquals(2 to listOf(true, true, true), pin.changeKeys to takes())
         // (The node put back to a build from before: it refuses an input with a key.)
         says = null
         assertTrue(s.prove(fresh = true))
-        assertEquals(0 to listOf(false, false), pin.changeKeys to takes())
+        assertEquals(0 to listOf(false, false, false), pin.changeKeys to takes())
         // Another node's word is nobody's.
         says = Json.Num(1.0)
         val other = NodePin(a, proofFirst = true)

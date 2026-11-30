@@ -44,6 +44,10 @@ class NodeError(
      * answered so too. */
     val unknownByNode: Boolean = false,
 ) : Exception(message) {
+    /** Nobody knows what came of it, or it never left: what its sender numbers is sent again. The node's own word isn't that,
+     * nor is a node that isn't this phone's. */
+    val answerLost: Boolean get() = notYourNode == null && (unreachable || unproven || (unknown && !unknownByNode))
+
     companion object {
         /** Asked before the session's proof held (NodeSession): not sent, and it is asked again once the node has proved itself. */
         fun unproven(): NodeError = NodeError(0, "Waiting for the node to prove which node it is.", unproven = true)
@@ -113,6 +117,9 @@ class NodePin(node: String? = null, proofFirst: Boolean = false) {
 
     /** Whether what goes to [path] may have a key: a node that doesn't know of one there refuses it. */
     fun takesKey(path: String): Boolean = changeKeys >= ChangeKey.from(path)
+
+    /** Whether what is typed into a terminal may be numbered. */
+    val numbers: Boolean get() = changeKeys >= ChangeKey.NUMBERED
     /** Its refusal lifted: only by a proof that holds (NodeSession's Try again), never before whoami has answered. */
     fun clear() = refusal.set(null)
 }
@@ -134,6 +141,8 @@ class NodeClient(
     /** The same for a change sent with a key, so to a node that begins every answer within a second: three of its spaces
      * missed, as the web waits. */
     private val keyedWaitMs: Int = 30_000,
+    /** And for one its sender numbers and sends again itself (the web's NUMBERED_MS). */
+    private val numberedWaitMs: Int = 5_000,
 ) {
     private val host: String = runCatching { URL(origin).host }.getOrNull() ?: "the node"
 
@@ -256,6 +265,12 @@ class NodeClient(
             one.end(sent, lost)
         }
     }
+
+    /**
+     * A change its sender numbers and sends again itself, so that it happens once (what is typed into a terminal): a failure
+     * is as it came, and soon ([numberedWaitMs]), since sending it again is safe. [answerLost] says whether to.
+     */
+    suspend fun numbered(path: String, body: Json): Json = send("POST", path, body, wait = minOf(numberedWaitMs, waitMs))
 
     /** A change that failed, as its place is told it: one nobody knows the outcome of, that it may have gone through. */
     private fun changeFailed(e: NodeError, keyed: Boolean): NodeError =

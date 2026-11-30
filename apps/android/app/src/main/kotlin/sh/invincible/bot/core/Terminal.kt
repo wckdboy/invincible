@@ -2,6 +2,7 @@ package sh.invincible.bot.core
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /*
@@ -33,6 +34,14 @@ object Terminals {
         return (if (opened["exitCode"].int != null) ask() else opened)["id"].string
     }
 
+    /** What is typed into [terminal], as the node takes it. */
+    fun body(terminal: String, input: TerminalInput): Json.Obj = Json.obj(
+        "terminal" to terminal,
+        "data" to input.data,
+        "size" to input.size?.let { (cols, rows) -> Json.obj("cols" to cols, "rows" to rows) },
+        "sent" to input.sent?.let { Json.obj("by" to it.by, "nth" to it.nth) },
+    )
+
     /** What a terminal shows, as text. */
     fun plain(text: String): String = text.replace(ESCAPES, "")
 
@@ -44,16 +53,32 @@ object Terminals {
     }.toList()
 }
 
+/** What one request types into a terminal: keys, its size now, or both; and which of its sender's it is ([Sent]). */
+class TerminalInput(val data: String?, val size: Pair<Int, Int>?, val sent: Sent? = null) {
+    /** Whose it is (made for one terminal's typing in one place, as a change's key is) and which of theirs, from 1: the node
+     * types each once, in its order. */
+    data class Sent(val by: String, val nth: Long)
+}
+
 /**
  * What is typed into a terminal, sent in order (core's `inputQueue`): one request at a time, and what is typed (or a new
  * size) while one is on its way goes next, together, the latest size only. A request that fails is told, and nothing
  * more is sent after it. A paste larger than one request goes in pieces, in order, never splitting a character.
+ *
+ * One whose answer was lost may have been typed. Where the node types each number once ([again]), each is numbered, and one
+ * that is lost goes again as it was: half a second on, then twice as long each time, for a minute.
  */
 class TerminalInputQueue(
     private val scope: CoroutineScope,
-    private val send: suspend (data: String?, cols: Int?, rows: Int?) -> Unit,
+    private val send: suspend (TerminalInput) -> Unit,
     private val failed: (Exception) -> Unit,
+    private val again: Again? = null,
 ) {
+    /** Which failures are sent again, and the clock they are sent by. */
+    class Again(val lost: (Exception) -> Boolean, val now: () -> Long = System::currentTimeMillis, val wait: suspend (Long) -> Unit = { delay(it) })
+
+    private val by = if (again != null) ChangeKey.make() else ""
+    private var nth = 0L
     private val typed = StringBuilder()
     private var size: Pair<Int, Int>? = null
     private var sending = false
@@ -69,6 +94,24 @@ class TerminalInputQueue(
         flush()
     }
 
+    /** Sent until what came of it is known. */
+    private suspend fun sendOne(input: TerminalInput) {
+        if (again == null) return send(input)
+        val until = again.now() + AGAIN_MS
+        var ms = FIRST_WAIT_MS
+        while (true) {
+            try {
+                return send(input)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!again.lost(e) || again.now() >= until) throw e
+            }
+            again.wait(ms)
+            ms = minOf(ms * 2, LONGEST_WAIT_MS)
+        }
+    }
+
     private fun flush() {
         if (broken || sending || (typed.isEmpty() && size == null)) return
         // A piece ends at the last whole character within the limit, counted in UTF-16 units as the node counts them.
@@ -80,12 +123,12 @@ class TerminalInputQueue(
         }
         val piece = typed.substring(0, end)
         typed.delete(0, end)
-        val sized = size
+        val input = TerminalInput(piece.ifEmpty { null }, size, if (again != null) TerminalInput.Sent(by, ++nth) else null)
         size = null
         sending = true
         scope.launch {
             try {
-                send(piece.ifEmpty { null }, sized?.first, sized?.second)
+                sendOne(input)
                 sending = false
                 flush()
             } catch (e: CancellationException) {
@@ -101,5 +144,9 @@ class TerminalInputQueue(
     companion object {
         /** The most one request carries (the route's limit). */
         const val MAX_DATA = 65_536
+
+        private const val AGAIN_MS = 60_000L
+        private const val FIRST_WAIT_MS = 500L
+        private const val LONGEST_WAIT_MS = 8_000L
     }
 }

@@ -105,9 +105,16 @@ fun TerminalScreen(app: AppModel, sandbox: String, name: String, back: () -> Uni
             return@LaunchedEffect
         } ?: return@LaunchedEffect
         id = opened
-        val input = queue ?: TerminalInputQueue(scope, send = { data, cols, rows ->
-            client.post("/api/terminals/input", Json.obj("terminal" to opened, "data" to data, "size" to cols?.let { Json.obj("cols" to it, "rows" to rows) }))
-        }, failed = { if (!ended) status = it.message ?: "What was typed didn't reach the terminal." }).also { queue = it }
+        // (Sent again while nothing answers, to a node that types each once, in its order; one from before is typed into once.)
+        val input = queue ?: TerminalInputQueue(
+            scope,
+            send = { if (it.sent != null) client.numbered(TYPED, Terminals.body(opened, it)) else client.post(TYPED, Terminals.body(opened, it)) },
+            failed = { e ->
+                if (!ended) status = if (client.pin.numbers && (e as? NodeError)?.answerLost == true) "Your agent hasn't answered for a minute, so what you typed last may not have arrived. Open the terminal again to go on."
+                else e.message ?: "What was typed didn't reach the terminal."
+            },
+            again = if (client.pin.numbers) TerminalInputQueue.Again(lost = { (it as? NodeError)?.answerLost == true }) else null,
+        ).also { queue = it }
         bridge.onKeys = { type(it) }
         bridge.onSize = { (cols, rows) -> if (!ended) input.resize(cols, rows) }
         bridge.focus()
@@ -190,6 +197,8 @@ fun TerminalScreen(app: AppModel, sandbox: String, name: String, back: () -> Uni
         }
     }
 }
+
+private const val TYPED = "/api/terminals/input"
 
 private val TERMINAL = Color(0xFF060607)
 

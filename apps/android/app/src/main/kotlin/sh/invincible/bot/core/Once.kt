@@ -14,7 +14,7 @@ import java.time.format.FormatStyle
 object ChangeKey {
     /** What this app sends keys by, of what a node says it takes in whoami (`changeKeys`): 1, with a message, a task, a steer,
      * a loop's run, a connector's call and a kept artifact; 2, also with a memory, an idea, an outcome, and with what is asked
-     * of a sandbox. A node refuses an input with a key it doesn't know of. */
+     * of a sandbox, and what is typed into a terminal may be numbered. A node refuses an input with a key it doesn't know of. */
     const val READ = 2
 
     /** The routes a node takes a key with from 2 on; any other that takes one, from 1. */
@@ -22,6 +22,9 @@ object ChangeKey {
 
     /** How much a node must say it takes for what goes to [path] to have a key. */
     fun from(path: String): Int = if (path in SINCE_2) 2 else 1
+
+    /** How much it must say for what is typed into a terminal to be numbered. */
+    const val NUMBERED = 2
 
     private val SHAPE = Regex("^[A-Za-z0-9_-]{22}$")
     private val random = SecureRandom()
