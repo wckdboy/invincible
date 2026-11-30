@@ -1,7 +1,7 @@
 import type { ProviderView, SecretRequestView, SecretView } from "@invincible/core";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { primaryName } from "../lib/primary.ts";
-import { detectProvider, detectSignIn, planLine, providerSetup, type SignInForm } from "../lib/text.ts";
+import { detectProvider, detectSignIn, movedKey, planLine, providerSetup, type SignInForm } from "../lib/text.ts";
 import { hlcMs, relativeTime } from "../lib/time.ts";
 import type { PresetView } from "../types.ts";
 import { badge, busy, button, callout, empty, errorState, field, listRow, pageBody, pageHead, rows, secretInput, section, skeletonRows } from "../ui/controls.ts";
@@ -256,7 +256,7 @@ export function openAddKey(ctx: Ctx, options: AddKeyOptions = {}): void {
   syncOptions();
   showAddress();
   if (options.prefill) {
-    secret.input.value = options.prefill;
+    secret.input.value = movedKey(options.prefill);
     replace(status, callout("info", "Moved here from your message. It was not sent anywhere. Check the provider, then seal it."));
   }
   onKey();

@@ -2,6 +2,10 @@
  * Small pure text helpers: search highlighting, command-line splitting,
  * provider detection from a key prefix. No DOM, so they are unit-tested.
  */
+import { withoutHidden } from "@invincible/core/plain";
+
+/** A key found in what you wrote, as it is moved to the vault: with nothing in it that is never drawn, which no provider takes. */
+export const movedKey = (found: string): string => withoutHidden(found).text;
 
 /** Ranges [start, end) where any query term occurs (case-insensitive), merged and sorted. */
 export function matchRanges(text: string, query: string): [number, number][] {

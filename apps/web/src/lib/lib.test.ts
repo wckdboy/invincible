@@ -4,7 +4,8 @@ import { type Block, type Inline, inlineText, parseInline, parseMarkdown, safeHr
 import { describeSchedule, onceSoon, scheduleProblem } from "./schedule.ts";
 import { describeWake as describeWakeHere, describeWakes } from "./wakes.ts";
 import { describeWake, type LoopWake } from "@invincible/core";
-import { detectProvider, detectSignIn, matchRanges, parseCommand, planLine, providerSetup, roleParts } from "./text.ts";
+import { findSecrets } from "@invincible/core/secret-scan";
+import { detectProvider, detectSignIn, matchRanges, movedKey, parseCommand, planLine, providerSetup, roleParts } from "./text.ts";
 import { countdown, duration, hlcMs, minutesLabel, relativeTime } from "./time.ts";
 
 const text = (v: string): Inline => ({ t: "text", v });
@@ -369,4 +370,20 @@ describe("schedules", () => {
     expect(onceSoon(Date.parse("2026-11-24T20:07:31Z"), "Europe/Copenhagen")).toBe("at 2026-11-24 22:10");
     expect(onceSoon(Date.parse("2026-11-24T23:55:00Z"), "UTC")).toBe("at 2026-11-25 00:55");
   });
+});
+
+test("a key found in a message is moved to the vault without what hid in it, all of it, and is its provider's there", () => {
+  const key = ["sk", "ant", "api03", "FAKE".repeat(8)].join("-");
+  const presets = [{ id: "anthropic", keyPrefix: "sk-ant-" }] as unknown as Parameters<typeof detectProvider>[1];
+  for (const hidden of ["\u200b", "\u{e0100}", "\u{e0041}", "\ufe0f", "\u00ad"]) {
+    for (const spelled of [[...key].join(hidden), `${key.slice(0, 34)}${hidden}${key.slice(34)}`]) {
+      const message = `use ${spelled} for it`;
+      const found = findSecrets(message)[0]!;
+      const cut = message.slice(found.index, found.index + found.length);
+      expect([cut, movedKey(cut)]).toEqual([spelled, key]);
+      expect(message.split(cut).join("")).toBe("use  for it");
+      expect(detectProvider(movedKey(cut), presets)).toBe(detectProvider(key, presets));
+    }
+  }
+  expect(movedKey(key)).toBe(key);
 });
