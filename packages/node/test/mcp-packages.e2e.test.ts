@@ -940,6 +940,24 @@ describe("a start, and what is held to what you approved", () => {
     expect(daemon.store.lww("connector:ordered")!.hlc < (daemon.store.lww(`action:${asked.body.action}`)!.hlc)).toBe(true);
     expect(installedConnector(daemon.store, "ordered")!.package!.reach).toEqual(["https://api.example.com"]);
     expect(JSON.stringify((await admin("decideAction", { id: asked.body.action, approve: true })).body)).toContain("updated since");
+    // One asked of a package is never sent to what you put under its id since: a server of another kind, with a tool by its name.
+    const last = await arm<{ action: string }>("callConnector", { connector: "ordered", tool: "echo", args: { text: "e" } });
+    expect(last.body).toMatchObject({ status: "asked" });
+    const remote = { id: "ordered", label: "Ordered", origin: "https://mcp.example.test", mcp: { path: "/mcp" }, tools: { echo: manifest.tools.echo! } };
+    daemon.store.emit(daemon.identity, "connector.set", { id: "ordered", manifest: remote as unknown as Record<string, unknown> });
+    expect(JSON.stringify((await admin("decideAction", { id: last.body.action, approve: true })).body)).toContain("updated since");
+    expect(elsewhere).toEqual([]);
+    // What was kept of each goes with it, sent, declined or over.
+    await admin("removeConnector", { id: "ordered" });
+    const declined = await approved("declined", { ref: "npm:@example/notes-mcp@1.0.0" });
+    expect(declined.id).toBe("declined");
+    const no = await arm<{ action: string }>("callConnector", { connector: "declined", tool: "echo", args: { text: "f" } });
+    const kept = () => local((db) => db.query<{ id: string }, []>("SELECT id FROM action_packages").all()).map((row) => row.id);
+    expect(kept()).toContain(no.body.action);
+    expect((await admin("decideAction", { id: no.body.action, approve: false })).status).toBe(200);
+    await daemon.connectors.drain();
+    for (const gone of [no, last, asked, again, waiting]) expect([gone.body.action, kept().includes(gone.body.action)]).toEqual([gone.body.action, false]);
+    await remove("declined");
     await remove("ordered");
   });
 

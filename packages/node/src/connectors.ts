@@ -1054,7 +1054,11 @@ export class ConnectorService {
   }
 
   private async drainOnce(): Promise<void> {
-    const mine = this.actions(10_000).filter((a) => a.node === this.o.identity.id && (a.state === "approved" || a.state === "lapsed"));
+    const all = this.actions(10_000);
+    const mine = all.filter((a) => a.node === this.o.identity.id && (a.state === "approved" || a.state === "lapsed"));
+    // (What was kept of an action that waits for nothing any more: declined, over, or sent.)
+    const open = new Set(all.flatMap((a) => (a.state === "approved" || a.state === "waiting" ? [a.id] : [])));
+    for (const { id } of this.o.local.query<{ id: string }, []>("SELECT id FROM action_packages").all()) if (!open.has(id)) this.o.local.query("DELETE FROM action_packages WHERE id = ?").run(id);
     for (const action of mine) {
       if (this.inFlight.has(action.id)) continue;
       const row = this.o.local.query<{ state: string }, [string]>("SELECT state FROM outbox WHERE id = ?").get(action.id);
@@ -1072,9 +1076,10 @@ export class ConnectorService {
 
   /** A package's action is of the code its tool was as it was filed, here: another version of it since, whenever that was approved and wherever, is another's to be asked. */
   private asFiled(manifest: ConnectorManifest, action: Pick<ActionView, "id" | "tool">): void {
-    if (!manifest.package) return;
     const filed = this.o.local.query<{ digest: string }, [string]>("SELECT digest FROM action_packages WHERE id = ?").get(action.id);
-    if (filed?.digest !== toolDigest(manifest, action.tool)) throw new ConnectorCallError(409, `${manifest.label} was updated since this was asked: it is asked again of what it is now`);
+    // (One that was a package's is none of what took its place under its id.)
+    if (!filed && !manifest.package) return;
+    if (!manifest.package || filed?.digest !== toolDigest(manifest, action.tool)) throw new ConnectorCallError(409, `${manifest.label} was updated since this was asked: it is asked again of what it is now`);
   }
 
   /** An approval past its send deadline: never sent, and said so in the ledger, once. */
