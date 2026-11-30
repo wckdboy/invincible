@@ -35,7 +35,7 @@ import { attachedView, attachTray, type Waiting } from "./attach-tray.ts";
 import { openAside } from "./chat-aside.ts";
 import { openChatPulls } from "./chat-pulls.ts";
 import { openComputer } from "./computer.ts";
-import { needsTotal, openWaiting, primaryWaits } from "./needs.ts";
+import { needsSources, needsTotal, openWaiting, primaryWaits } from "./needs.ts";
 import { underway } from "./underway.ts";
 import { controlTeam } from "./team-forms.ts";
 import { taskActions } from "../lib/task-card.ts";
@@ -1486,8 +1486,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   // What it has in hand beside this chat: the header's line says so.
   scope.add(nodeTurns.subscribe(renderNow));
   scope.add(runsInHand.subscribe(renderNow));
-  scope.add(ctx.live.inboxCount.subscribe(renderNow));
-  scope.add(ctx.live.inboxLoaded.subscribe(renderNow));
+  for (const source of needsSources(ctx)) scope.add(source.subscribe(renderNow));
   if (ctx.can("mind:read")) scope.add(ctx.live.follow(["runs"], () => lookRuns(ctx.api, scope.signal), 15_000));
   // The minute "stops by itself in …" names moves on while it works.
   const ticking = setInterval(() => live && syncComposer(), 30_000);

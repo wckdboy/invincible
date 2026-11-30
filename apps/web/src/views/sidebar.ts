@@ -8,9 +8,9 @@ import { guardianMark } from "../ui/glass.ts";
 import { icon, type IconName } from "../ui/icons.ts";
 import { agentMark, markStateOfAgent } from "../ui/mark.ts";
 import { appMark } from "../ui/orb.ts";
-import { needsTotal } from "./needs.ts";
+import { needsSources, needsTotal } from "./needs.ts";
 import { homeTimes, tableOf, tableSources } from "./roster.ts";
-import { askProjects, projectNames, workNow, workSources } from "./work-rows.ts";
+import { askProjects, projectNames } from "./work-rows.ts";
 import { editAgent, editRoom, openDirect } from "./team-forms.ts";
 import { backSteps, stampOf } from "../lib/back.ts";
 import { placesFor } from "../lib/nav.ts";
@@ -254,7 +254,7 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
       mark();
     });
   };
-  for (const source of [...tableSources(ctx), ...workSources(ctx), ctx.live.inboxLoaded, ctx.live.inboxCount] as { subscribe(listener: () => void): () => void }[]) stops.push(source.subscribe(redraw));
+  for (const source of [...tableSources(ctx), ...needsSources(ctx)] as { subscribe(listener: () => void): () => void }[]) stops.push(source.subscribe(redraw));
   if (ctx.can("mind:read")) {
     askProjects(ctx);
     stops.push(projectNames.subscribe(drawProjects));

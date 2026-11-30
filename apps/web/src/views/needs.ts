@@ -1,4 +1,4 @@
-import { actionAppAsk, namesIn, yesLabel } from "../lib/app-asks.ts";
+import { actionAppAsk, appWaits, namesIn, yesLabel } from "../lib/app-asks.ts";
 import type { ActionView, ConnectorView, MemoryView, NoticeView } from "@invincible/core";
 import { beforeLine } from "@invincible/core/before-words";
 import { handedFrom } from "@invincible/core/handoff-words";
@@ -65,6 +65,8 @@ interface Need {
 
 const leadIcon = (name: IconName): HTMLElement => h("span", { class: "decision-icon", "aria-hidden": "true" }, icon(name, { size: 15 }));
 const face = (row: Pick<WorkRow, "agent">): HTMLElement => agentFace({ id: row.agent.id, profile: row.agent.avatar, size: 28 });
+/** Where an app's scopes are approved, each in plain words (views/apps.ts). */
+const APPS_AT = "#/settings/permissions";
 /** Opens one of the Inbox's own cards in a sheet, to read it whole and answer there. */
 const inSheet = (title: string, body: () => HTMLElement) => () => void openSheet({ title, body: body() });
 
@@ -189,7 +191,7 @@ function sheetNeed(key: string, kind: string, lead: Child, who: string, what: Ch
 /**
  * Every decision that waits, as needsCount counts them: each approval once (an agent's under its task's name), each task
  * only you can move on, devices asking to join, keys it asked for, a service's question while it can be answered, its
- * use of a Mac, a loop it drafted, a connector asked for.
+ * use of a Mac, a loop it drafted, a connector asked for, an outside agent's, an app's that waits for more.
  */
 function decisions(ctx: Ctx, work: Attended): Need[] {
   const now = Date.now();
@@ -228,6 +230,11 @@ function decisions(ctx: Ctx, work: Attended): Need[] {
     const app = outsideApp(t) !== null;
     out.push({ ...sheetNeed(`outside:${t.id}`, "outside", leadIcon(app ? "plug" : "globe"), outsideWho(t), t.state === "asks" ? `Send “${t.title}”?` : `“${(t.state === "input-required" ? t.question : t.signIn?.what) ?? t.title}”`, admin ? (t.state === "asks" ? "Review…" : "Answer…") : null, words.title, () => outsideAskBody(ctx, t) ?? h("p", {}, "It no longer waits on you.")), ...(app ? { app } : {}) });
   }
+  // An app that waits for more than it was given at once: each scope is read where it is approved, never here.
+  for (const n of l.notices.value) {
+    const app = appWaits(n);
+    if (app) out.push({ key: `app:${n.key}`, kind: "app", lead: leadIcon("plug"), app: true, who: app.line, what: app.what, answer: admin ? { label: "Review…", run: () => void (location.hash = APPS_AT) } : null, rest: admin ? [{ label: "Dismiss", icon: "x", run: (trigger) => void dismissNotice(ctx, n, trigger) }] : [], open: APPS_AT });
+  }
   // An outside agent whose card changed what it does: it asks you again until your word on it.
   for (const a of outsideChanged(l.outside.value?.agents ?? [])) {
     const word = (allow: boolean) => (trigger: HTMLButtonElement) =>
@@ -265,7 +272,7 @@ const dismissNotice = (ctx: Ctx, n: NoticeView, trigger: HTMLButtonElement): Pro
 function news(ctx: Ctx): Need[] {
   const admin = ctx.can("fleet:admin");
   const canKeep = ctx.can("mind:write");
-  const notices = ctx.live.notices.value.filter((n) => !n.dismissed).map((n): Need => ({
+  const notices = ctx.live.notices.value.filter((n) => !n.dismissed && !appWaits(n)).map((n): Need => ({
     key: `notice:${n.key}`,
     kind: "notice",
     lead: leadIcon(n.severity === "info" ? "bell" : "alert"),
@@ -301,6 +308,10 @@ export function needsTotal(ctx: Ctx): number {
   const work = ctx.live.inboxLoaded.value ? workNow(ctx) : null;
   return work ? needsCount(ctx, work) : ctx.live.inboxCount.value;
 }
+
+/** What it counts: whatever says it is drawn again as one of these changes. */
+export const needsSources = (ctx: Ctx): { subscribe(listener: () => void): () => void }[] =>
+  [...workSources(ctx), ctx.live.inboxLoaded, ctx.live.inboxCount, ctx.live.pairings, ctx.live.secretRequests, ctx.live.questions, ctx.live.screenSessions, ctx.live.loopDrafts, ctx.live.connectorRequests, ctx.live.outside, ctx.live.notices] as { subscribe(listener: () => void): () => void }[];
 
 /** Whether something waits on you that is your agent's own, none of its agents' (null: not asked yet): its line says that
  * it waits, its dot and face show it. */
@@ -350,7 +361,8 @@ function needsCount(ctx: Ctx, work: Attended): number {
     l.loopDrafts.value.length +
     l.connectorRequests.value.length +
     outsideAsks(l.outside.value?.tasks ?? []).length +
-    outsideChanged(l.outside.value?.agents ?? []).length
+    outsideChanged(l.outside.value?.agents ?? []).length +
+    l.notices.value.filter((n) => appWaits(n)).length
   );
 }
 

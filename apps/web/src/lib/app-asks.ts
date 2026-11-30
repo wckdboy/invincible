@@ -1,4 +1,4 @@
-import type { ActionView, TeamTask } from "@invincible/core";
+import type { ActionView, NoticeView, TeamTask } from "@invincible/core";
 import { appName, CONNECTED_APP, connectedApp } from "@invincible/core/app-ask";
 
 export { actionAppAsk, taskAppAsk } from "@invincible/core/app-ask";
@@ -35,3 +35,14 @@ export const namesIn = (snapshot: Snapshot | null | undefined) => (id: string): 
 
 /** Who a task came from, where an app asked: "Asked by connected app “Claude”". Null: none did. */
 export const askedByApp = (task: Pick<TeamTask, "app">): string | null => (task.app ? `Asked by ${connectedApp(task.app.name)}` : null);
+
+/** core's appWaitingNotice, said again here: a value from @invincible/core's index would bring every schema into the app. */
+const APP_WAITING = "app-waiting:";
+
+/**
+ * An app that waits for your approval of more than it was given at once (docs/CONNECTED-APPS.md: its wider scopes), from
+ * the notice its node keeps of it: a decision of yours, listed and counted as one, never news. The mark first, then its
+ * name as the node quotes it. Null: another notice, or one you put away.
+ */
+export const appWaits = (notice: Pick<NoticeView, "key" | "title" | "body" | "dismissed">): { line: string; what: string } | null =>
+  notice.key.startsWith(APP_WAITING) && !notice.dismissed ? { line: `${CONNECTED_APP} ${notice.title}`, what: notice.body.split(". ")[0]! } : null;

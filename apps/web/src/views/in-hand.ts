@@ -11,8 +11,7 @@ import { openSheet } from "../ui/dialog.ts";
 import { h, keepPlace, replace, type Scope } from "../ui/dom.ts";
 import { icon } from "../ui/icons.ts";
 import { toast } from "../ui/toast.ts";
-import { needsTotal } from "./needs.ts";
-import { workSources } from "./work-rows.ts";
+import { needsSources, needsTotal } from "./needs.ts";
 
 /*
  * In hand: what the primary is working on right now, wherever you look from. The chat
@@ -157,6 +156,6 @@ export function openInHand(ctx: Ctx): void {
     const n = needsTotal(ctx);
     replace(needs, n ? callout("warn", "It waits in Needs you: nothing is approved for you.", { title: needsYou(n), actions: button("Open Needs you", { size: "sm", icon: "inbox", onClick: () => ctx.navigate("inbox") }) }) : null);
   };
-  for (const source of [...workSources(ctx), ctx.live.inboxCount, ctx.live.inboxLoaded] as { subscribe(listener: () => void): () => void }[]) sheet.scope.add(source.subscribe(drawNeeds));
+  for (const source of needsSources(ctx)) sheet.scope.add(source.subscribe(drawNeeds));
   drawNeeds();
 }

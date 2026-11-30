@@ -42,8 +42,8 @@ import { syncPush, takeDownWithdrawn } from "./views/notifications.ts";
 import { connectorsView } from "./views/connectors.ts";
 import { findingsView } from "./views/findings.ts";
 import { fleetView, openInvite } from "./views/fleet.ts";
-import { needsTotal, needsView, openWaiting } from "./views/needs.ts";
-import { workNow, workSources } from "./views/work-rows.ts";
+import { needsSources, needsTotal, needsView, openWaiting } from "./views/needs.ts";
+import { workNow } from "./views/work-rows.ts";
 import { loopsView, openLoopSheet } from "./views/loops.ts";
 import { memoryView, openRemember } from "./views/memory.ts";
 import { skillsView } from "./views/skills.ts";
@@ -365,7 +365,7 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
       navigator.serviceWorker.ready.then((registration) => registration.active?.postMessage(badgeMessage(n))).catch(() => {});
     }
   };
-  for (const source of [...workSources(ctx), live.inboxCount, live.inboxLoaded] as { subscribe(listener: () => void): () => void }[]) lifetime.signal.addEventListener("abort", source.subscribe(() => (retitle(), toIcon())));
+  for (const source of needsSources(ctx)) lifetime.signal.addEventListener("abort", source.subscribe(() => (retitle(), toIcon())));
   live.fleet.watch((fleet) => {
     if (!fleet) {
       // As wide as it will be, the counts' places held by figure spaces (a tabular digit's width), so the pill doesn't

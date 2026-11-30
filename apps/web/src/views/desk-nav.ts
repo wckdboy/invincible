@@ -16,10 +16,10 @@ import { agentMark, markStateOfAgent } from "../ui/mark.ts";
 import { appMark } from "../ui/orb.ts";
 import { openChatId } from "../prefs.ts";
 import { nodeTurns, onChatsChanged, startNewChat, unreadChats } from "./chat.ts";
-import { needsTotal } from "./needs.ts";
+import { needsSources, needsTotal } from "./needs.ts";
 import { tableOf, tableSources } from "./roster.ts";
 import type { Sidebar } from "./sidebar.ts";
-import { askProjects, projectNames, projectsAnswered, refreshProjects, workNow, workSources } from "./work-rows.ts";
+import { askProjects, projectNames, projectsAnswered, refreshProjects } from "./work-rows.ts";
 import { openDirect } from "./team-forms.ts";
 import { editProject } from "./project-edit.ts";
 
@@ -306,7 +306,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   stops.push(ctx.live.follow(["turns"], () => readChats(), null, 2000));
   // (The chat view says when a chat opens, starts, or is renamed or deleted: the list and the mark follow.)
   stops.push(onChatsChanged(() => (readChats(), draw())));
-  for (const source of [...tableSources(ctx), ...workSources(ctx), ctx.live.inboxLoaded, ctx.live.inboxCount, nodeTurns, unreadChats, projectsAnswered] as { subscribe(listener: () => void): () => void }[]) stops.push(source.subscribe(redraw));
+  for (const source of [...tableSources(ctx), ...needsSources(ctx), nodeTurns, unreadChats, projectsAnswered] as { subscribe(listener: () => void): () => void }[]) stops.push(source.subscribe(redraw));
   if (ctx.can("mind:read")) {
     askProjects(ctx);
     // (Your projects in step with the node: one made, changed, pinned, archived or removed, on any device, moves the ledger.)
