@@ -118,6 +118,8 @@ export function serverView(raw: unknown): RegistryServerView | null {
   if (!parsed.success) return null;
   const { server, _meta } = parsed.data;
   if (!/^[a-zA-Z0-9.-]+\/[a-zA-Z0-9._-]+$/.test(server.name) || server.name.length > 200) return null;
+  // (A version is said beside a server's name and its badge: one that is words is none.)
+  if (!/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/.test(server.version)) return null;
   const official = _meta?.["io.modelcontextprotocol.registry/official"];
   const status = official?.status === "deprecated" ? "deprecated" : official?.status === "deleted" ? null : "active";
   if (!status) return null;

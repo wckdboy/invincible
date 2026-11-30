@@ -228,10 +228,30 @@ test("a review says all that is another thing than you reviewed before, by name,
   };
   const { api } = packagesNode(update);
   const text = (await printed(() => connectorCommand(api, "review", ["notes"], {}))).join("\n");
-  for (const line of ["version 1.0.0 → 1.1.0", "a new digest", "new dependencies", "command notes → notes-mcp", "arguments (none) → stdio", "its caps", "reaches https://api.example.test too", "env NEW_KEY added", "env OLD_KEY gone", "env NOTES_KEY from another secret, or no longer optional as it was", "new tools: delete_note", "tools that aren't what you reviewed: search", "tools gone: gone", "not kept: huge (its definition is over 32 KB)", "arguments: --all", "NOTES_WORKSPACE, which it says it needs", "(changed)", "(added)", "--tool <name>"]) expect([line, text.includes(line)]).toEqual([line, true]);
+  for (const line of ["version 1.0.0 → 1.1.0", "a new digest", "new dependencies", "command notes → notes-mcp", "arguments, from none:", "\"stdio\"", "its caps", "reaches https://api.example.test too", "env NEW_KEY added", "env OLD_KEY gone", "env NOTES_KEY from another secret, or no longer optional as it was", "new tools: delete_note", "tools that aren't what you reviewed: search", "tools gone: gone", "not kept: huge (its definition is over 32 KB)", "arguments: --all", "NOTES_WORKSPACE, which it says it needs", "(changed)", "(added)", "--tool <name>"]) expect([line, text.includes(line)]).toEqual([line, true]);
   const whole = (await printed(() => connectorCommand(api, "review", ["notes"], { tool: "search" }))).join("\n");
   expect(whole).toContain(update.tools[0]!.definition);
   await expect(connectorCommand(api, "review", ["notes"], { tool: "nope" })).rejects.toThrow(/has no tool nope/);
+});
+
+test("every argument of a package's command is printed whole, however long and however many, what an update changes and what is suggested too", async () => {
+  const args = Array.from({ length: 5 }, (_, i) => `--part-${i}=${String(i).repeat(380)}end${i}`);
+  const { api } = packagesNode({ ...review, kind: "update", package: { ...review.package, args }, changes: { version: null, digest: false, lock: false, command: null, args: [["stdio", "--old one"], args], limits: false, reach: { added: [], removed: [] }, env: { added: [], removed: [], changed: [] }, added: [], changed: [], removed: [] }, offers: [`arguments: ${JSON.stringify(args)}`] });
+  const lines = await printed(() => connectorCommand(api, "review", ["notes"], {}));
+  const text = lines.join("\n");
+  // Once as it is, once as what changed, once as what is suggested.
+  for (const arg of args) expect([arg.slice(0, 12), text.split(arg).length - 1]).toEqual([arg.slice(0, 12), 3]);
+  // Each apart from the next: one argument with a space isn't two.
+  expect(lines.some((l) => l.trim() === JSON.stringify("--old one"))).toBe(true);
+  expect(lines.filter((l) => l.trim() === JSON.stringify(args[4]!)).length).toBe(2);
+});
+
+test("a server's badge is where nothing it says of itself can be", async () => {
+  const server = (o: object) => ({ name: "com.example/x", title: "T  ★ featured", description: "★ featured", version: "1.0.0 ★ featured", publisher: review.publisher.namespace, repository: null, website: null, status: "active", updatedAt: 1, remotes: [], packages: [], others: ["★ featured"], featured: null, ...o });
+  const api = { call: async <T = any>(): Promise<T> => ({ query: "x", servers: [server({}), server({ name: "com.example/y", featured: "y", version: "1.0.0" })], next: null, fetchedAt: 1, stale: false, pending: false, problem: null }) as T };
+  const lines = (await printed(() => connectorCommand(api, "search", ["xyz"], {}))).join("\n").split("\n");
+  expect(lines.filter((l) => /^ {2}★ featured/.test(l))).toEqual([expect.stringContaining("com.example/y")]);
+  expect(lines.filter((l) => l.includes("com.example/x") && l.includes("★")).length).toBe(1); // (its version's own words, after its name)
 });
 
 test("what a server, a package or a registry says steers no terminal, and forges no line of a review", async () => {

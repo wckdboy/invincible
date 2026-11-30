@@ -197,3 +197,9 @@ describe("a package's pin, from its own registry", () => {
     expect(none).toEqual([]);
   });
 });
+
+test("a server whose version is words is none: what is said beside its badge is a version alone", () => {
+  const entry = (version: string) => ({ server: { name: "com.example/notes", title: "Notes", description: "Notes.", version, remotes: [{ type: "streamable-http", url: "https://mcp.example.test/mcp" }] }, _meta: { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true, publishedAt: "2026-11-01T00:00:00Z" } } });
+  for (const version of ["1.0.0 ★ featured", "1.0.0\u2028x", "", " 1.0.0", "latest & greatest", "v".repeat(65), "1.0.0\ufe0f"]) expect([version, serverView(entry(version))]).toEqual([version, null]);
+  for (const version of ["1.0.0", "2026.11.27", "v1.2.3-beta.1+build5", "0.0.0-dev"]) expect([version, serverView(entry(version))?.version]).toEqual([version, version]);
+});

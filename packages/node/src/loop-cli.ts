@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { type ActionView, type ArgValue, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type PackageReviewView, type RegistrySearchView, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, type OrderView, plainLine, plainText, type RouteName, type SelfActionView, zonedParts } from "@invincible/core";
+import { type ActionView, type ArgValue, type ConnectorRequestView, type ConnectorToolDefinition, type ConnectorView, describeWake, type PackageReviewView, type RegistrySearchView, type FindingView, GITHUB_WAKE_EVENTS, type LoopDraftView, type LoopRunView, type LoopTask, type LoopView, type LoopWake, type NoticeView, type OrderView, onlyDrawn, plainLine, plainText, type RouteName, type SelfActionView, zonedParts } from "@invincible/core";
 import { CATALOG } from "@invincible/models";
 
 /*
@@ -23,7 +23,7 @@ const list = (flags: Flags, key: string): string[] => {
 };
 /** Every string of an answer plain, its keys too: what a service, a package's server or a registry says steers no terminal. */
 function plain<T>(value: T): T {
-  if (typeof value === "string") return plainText(value) as T;
+  if (typeof value === "string") return onlyDrawn(plainText(value)) as T;
   if (Array.isArray(value)) return value.map(plain) as T;
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [plainLine(key), plain(item)])) as T;
   return value;
@@ -366,13 +366,17 @@ export function printReview(r: PackageReviewView): void {
   const p = r.package;
   const sep = p.registry === "pypi" ? "==" : p.registry === "oci" ? ":" : "@";
   const ns = r.publisher.namespace;
-  const args = (said: readonly string[]) => line(said.join(" ") || "(none)", 1_000);
+  // (Each whole, on a line of its own: what it is started with is all of it, and one with a space isn't two.)
+  const args = (said: readonly string[], before: string) => {
+    for (const arg of said) console.log(`${before}${JSON.stringify(plainLine(arg))}`);
+  };
   console.log(`${bold(`Review of ${r.id}`)} (${r.kind === "update" ? "an update" : "new"}): ${line(r.label, 64)}${r.description ? dim(` — ${line(r.description, 500)}`) : ""}`);
   console.log(`  package    ${p.registry}:${p.name}${sep}${p.version}`);
   console.log(`  publisher  ${[r.publisher.registry, r.publisher.maintainers.length ? `maintainers ${line(r.publisher.maintainers.join(", "), 400)}` : null, ns ? `registry name ${line(ns.namespace, 200)} (${ns.verified === "github" ? `checked by GitHub: ${line(ns.who, 200)}` : `checked by its domain: ${line(ns.who, 200)}`})` : null].filter(Boolean).join(" · ")}`);
   console.log(`  digest     ${p.digest}${p.file ? ` (${p.file})` : ""}`);
   if (p.lock) console.log(`  lock       ${p.lock.digest} · ${p.lock.packages} package${p.lock.packages === 1 ? "" : "s"} with their digests`);
-  console.log(`  command    ${p.command ?? "(its image's own)"}${p.args.length ? ` ${args(p.args)}` : ""}`);
+  console.log(`  command    ${p.command ?? "(its image's own)"}${p.args.length ? `, with ${p.args.length} argument${p.args.length === 1 ? "" : "s"}:` : ""}`);
+  args(p.args, "             ");
   const env = Object.entries(p.env);
   console.log(`  env        ${env.length ? env.map(([name, ref]) => `${name} ← vault ${ref.secret}${ref.optional ? " (optional)" : ""}`).join(", ") : "none"}`);
   console.log(`  reach      ${p.reach.length ? `${p.reach.join(", ")}, through the node's proxy alone` : "none: no network at all"}`);
@@ -386,7 +390,6 @@ export function printReview(r: PackageReviewView): void {
       c.digest ? "a new digest: other code" : null,
       c.lock ? "new dependencies (lock)" : null,
       c.command ? `command ${c.command[0] ?? "its own"} → ${c.command[1] ?? "its own"}` : null,
-      c.args ? `arguments ${args(c.args[0])} → ${args(c.args[1])}` : null,
       c.limits ? "its caps" : null,
       c.reach.added.length ? `reaches ${names(c.reach.added)} too` : null,
       c.reach.removed.length ? `no longer ${names(c.reach.removed)}` : null,
@@ -397,10 +400,16 @@ export function printReview(r: PackageReviewView): void {
       c.changed.length ? `tools that aren't what you reviewed: ${names(c.changed)}` : null,
       c.removed.length ? `tools gone: ${names(c.removed)}` : null,
     ].filter((what) => what !== null);
-    console.log(`  ${bold("changed")}    ${said.length ? said[0] : "nothing: it is what you reviewed"}`);
+    console.log(`  ${bold("changed")}    ${said.length ? said[0] : c.args ? "its arguments" : "nothing: it is what you reviewed"}`);
     for (const what of said.slice(1)) console.log(`             ${what}`);
+    if (c.args) {
+      console.log(`             arguments, from ${c.args[0].length || "none"}:`);
+      args(c.args[0], "               ");
+      console.log(`             to ${c.args[1].length || "none"}:`);
+      args(c.args[1], "               ");
+    }
   }
-  for (const offer of r.offers) console.log(`  ${bold("suggested")}  ${line(offer, 400)} (by its registry's entry; yours stays as it is)`);
+  for (const offer of r.offers) console.log(`  ${bold("suggested")}  ${line(offer, 20_000)} (by its registry's entry; yours stays as it is)`);
   for (const out of r.leftOut) console.log(`  not kept: ${line(out.name, 64)} (${line(out.why, 200)})`);
   if (r.problem) console.log(`  ${bold("problem")}    ${line(r.problem)}`);
   console.log(`\n  ${r.tools.length} tool${r.tools.length === 1 ? "" : "s"}, as it listed them in its sandbox (${r.server ? line(r.server, 128) : "it didn't say what it is"}); their words are its own:`);
@@ -440,7 +449,8 @@ function printServer(s: RegistrySearchView["servers"][number]): void {
   const who = s.publisher.verified === "github" ? `GitHub ${line(s.publisher.who, 200)}` : line(s.publisher.who, 200);
   const name = line(s.name, 200);
   const ways = [...(s.remotes.length ? ["hosted"] : []), ...s.packages.map((p) => p.registry)];
-  console.log(`  ${bold(name)} ${dim(line(s.version, 64))}${s.featured ? bold("  ★ featured") : ""}${s.status === "deprecated" ? bold("  deprecated") : ""}`);
+  // (Its badge first, at the line's beginning: nothing it says of itself is printed there.)
+  console.log(`  ${s.featured ? bold("★ featured  ") : ""}${bold(name)} ${dim(line(s.version, 64))}${s.status === "deprecated" ? bold("  deprecated") : ""}`);
   console.log(`      ${line(s.title, 128)}: ${line(s.description, 500)}`);
   console.log(dim(`      by ${who} (checked by the registry) · ${ways.join(", ") || "nothing that runs here"}${s.others.length ? ` · also ${line(s.others.join(", "), 200)}` : ""}`));
   const id = (name.split("/")[1] ?? name).toLowerCase().replace(/^server-|-mcp$|^mcp-|-server$/g, "").replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 40) || "server";
