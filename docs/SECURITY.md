@@ -760,7 +760,7 @@ your agents (prompt injection through tool output). What holds:
 - **New code never slips in.** The manifest is written only by your yes to a review, and your yes names that review's
   digest (`reviewDigest`: the pin, its command, arguments, env, reach, caps, and each tool's pin and class), so you
   approve exactly what you saw: the digest is of all the review shows, what an image runs (its Entrypoint and its Cmd
-  whole, the variables it sets with their values short) among it, each tool's whole definition is shown, all its server
+  whole, the variables it sets with their values short, each that isn't all of it with its length) among it, each tool's whole definition is shown, all its server
   says of it (its schemas, its title, its hints), which is exactly what its pin is of, and every character in it that isn't
   drawn as itself is shown in its place (⟨U+202E⟩): each control, format, unassigned, private and ignorable one, the
   variation selectors among them (N5). Arguments are shown whole, each apart, and one with a character that can't be seen
@@ -780,7 +780,11 @@ your agents (prompt injection through tool output). What holds:
   for the code it was, how it was started and where it could reach: the node that filed an action keeps what its tool was,
   and sends it as that or not at all, whenever an update was approved and wherever (L6). Tested
   (`packages/node/test/mcp-packages.e2e.test.ts`). npm and PyPI never let a version's files be replaced; a tag that moves
-  is an image's alone, whose digest is the pin.
+  is an image's alone, whose digest is the pin. That digest is of its image for every kind of machine, each of which may run
+  something else: the digest of what it runs on the kind it was reviewed on is kept with it (`runs`), and on a node where it
+  runs something else it is neither pulled nor run until it is reviewed there. One approved before that was kept runs only
+  where the node measured it already. **Residual risk:** what else is in another kind's image, its files, is held to that
+  same digest and never shown.
 - **Its secrets reach its sandbox alone, only at launch.** Each env value is a vault secret entered for this connector,
   pinned to its own origin (`packageOrigin`: `https://<id>.<registry>-<128 bits of the hash of the package's
   name>.package.invalid`, where nothing is ever sent and no other connector may be), and none can be entered before it is

@@ -27,6 +27,7 @@ import {
   type RegistrySearchView,
   type RegistryServerView,
   reviewDigest,
+  runsDigest,
   sha256B64u,
   toolPin, type ImageRuns } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
@@ -90,6 +91,8 @@ const short = (value: string): string => {
   const shown = line.slice(0, 200);
   return clean === value && shown === line ? line : `${shown}… (${value.length} characters)`;
 };
+
+const OTHER_RUNS = "runs something else on this machine than you reviewed";
 
 export class PackageError extends Error {
   constructor(
@@ -408,7 +411,7 @@ export class McpPackages {
     try {
       if (draft.registry === "oci") {
         image = await this.image(draft, signal);
-        pkg = { ...shaped.data };
+        pkg = { ...shaped.data, runs: runsDigest(image.runs) };
       } else {
         // The same pin installed and checked here before (its server may be running from it): that install, as it was.
         const row = this.installsOf(input.id, draft).find((r) => (!draft.command || draft.command === r.command) && (!old?.lock || pinTag(old) !== pinTag(draft) || old.lock.digest === r.lock));
@@ -623,19 +626,35 @@ export class McpPackages {
 
   /**
    * A package's image on this node: the one manifest of it this kind of machine runs, measured before it is ever pulled or
-   * run here (one that was here already too), and pulled by its own digest.
+   * run here (one that was here already too), and pulled by its own digest. `approved`: held to what it runs as it was
+   * approved (one approved before that was kept, to what this node measured it as), before it is pulled.
    */
-  private async image(pkg: Pick<ConnectorPackage, "name" | "digest">, signal?: AbortSignal): Promise<PulledImage & { runs: ImageRuns }> {
+  private async image(pkg: Pick<ConnectorPackage, "name" | "digest">, signal?: AbortSignal, approved?: ConnectorManifest): Promise<PulledImage & { runs: ImageRuns }> {
     const host = this.o.host!;
     const row = this.o.local.query<{ ref: string; labels: string; runs: string }, [string]>("SELECT ref, labels, runs FROM mcp_package_images WHERE name = ?").get(imageName(pkg));
-    if (row && (await host.hasImage(row.ref))) return { ref: row.ref, labels: JSON.parse(row.labels) as string[], runs: JSON.parse(row.runs) as ImageRuns };
+    const was = row ? (JSON.parse(row.runs) as ImageRuns) : null;
+    const held = approved ? (approved.package!.runs ?? (was ? runsDigest(was) : null)) : undefined;
+    if (held === null) throw this.otherRuns(approved!, "was approved before what it runs was kept, and this node never measured it");
+    if (row && (await host.hasImage(row.ref))) {
+      if (held !== undefined && runsDigest(was!) !== held) throw this.otherRuns(approved!, OTHER_RUNS);
+      return { ref: row.ref, labels: JSON.parse(row.labels) as string[], runs: was! };
+    }
     const measured = await measureImage(this.fetch, pkg.name, pkg.digest, { arch: IMAGE_ARCH, allow: this.o.publicName ?? publicName, ...(signal ? { signal } : {}) });
+    if (held !== undefined && runsDigest(measured.runs) !== held) throw this.otherRuns(approved!, OTHER_RUNS);
     const image = { ref: `${pkg.name}@${measured.manifest}`, labels: measured.labels, runs: measured.runs };
     const here = await host.hasImage(image.ref);
     signal?.throwIfAborted();
     if (!here) await host.pull(image.ref, signal);
     this.o.local.query("INSERT OR REPLACE INTO mcp_package_images (name, ref, labels, runs, pulled, at) VALUES (?, ?, ?, ?, ?, ?)").run(imageName(pkg), image.ref, JSON.stringify(image.labels), JSON.stringify(image.runs), here ? 0 : 1, this.now());
     return image;
+  }
+
+  /** An image that isn't known to run here what you approved: neither pulled nor run, and said so. */
+  private otherRuns(manifest: ConnectorManifest, why: string): ConnectorError {
+    const pkg = manifest.package!;
+    const again = `invincible connector update ${manifest.id} --version ${pkg.version}`;
+    this.notice(`mcp-runs:${manifest.id}`, `${manifest.label}'s image isn't what you reviewed on ${this.o.node}`, `${imageName(pkg)} ${why}. It isn't run there until you review it there: ${again}`);
+    return new ConnectorError(`${manifest.label}'s image ${why}: it isn't run until you review it on ${this.o.node} (${again})`);
   }
 
   /** Whether a secret is in the vault for this connector, pinned to its origin. */
@@ -771,9 +790,9 @@ export class McpPackages {
     const pkg = manifest.package!;
     if (pkg.registry === "oci") {
       try {
-        return { volume: null, image: await this.image(pkg, signal) };
+        return { volume: null, image: await this.image(pkg, signal, manifest) };
       } catch (error) {
-        throw this.unstarted(manifest, "its image couldn't be pulled", error);
+        throw error instanceof ConnectorError ? error : this.unstarted(manifest, "its image couldn't be pulled", error);
       }
     }
     const row = this.installsOf(manifest.id, pkg).find((r) => r.lock === pkg.lock?.digest && r.command === pkg.command);

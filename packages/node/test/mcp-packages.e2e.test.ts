@@ -750,6 +750,58 @@ describe("an install", () => {
     imageConfig = whole;
     expect(asked.filter((a) => a[0] === "pull").length).toBe(pulled);
   });
+
+  test("N4: an image runs what it was approved as, or not at all: what it runs on another kind of machine is another review", async () => {
+    const ref = `ghcr.io/example/notes@${sha(imageManifest)}`;
+    const call = () => arm<{ error?: string; result?: { body: string } }>("callConnector", { connector: "kinds", tool: "echo", args: { text: "a" } });
+    const manifest = await approved("kinds", { ref: "oci:ghcr.io/example/notes:1.0.0", classes: { "*": "read" } });
+    expect(manifest.package!.runs).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await call()).body.result?.body).toBe("echo: a");
+    const set = (pkg: Partial<NonNullable<ConnectorManifest["package"]>>, without: "runs"[] = []) => {
+      const changed = { ...manifest.package!, ...pkg };
+      for (const key of without) delete changed[key];
+      daemon.store.emit(daemon.identity, "connector.set", { id: "kinds", manifest: { ...manifest, package: changed } as unknown as Record<string, unknown> });
+    };
+    // Approved on a node of another kind, where its image runs something else: neither pulled nor run here, and it says so.
+    images.clear();
+    const before = [asked.filter((a) => a[0] === "pull").length, spawned.length];
+    set({ runs: "r".repeat(43) });
+    const refused = await call();
+    expect([refused.status, refused.body.error]).toEqual([424, expect.stringContaining("runs something else on this machine than you reviewed")]);
+    expect(refused.body.error).toContain("invincible connector update kinds --version 1.0.0");
+    expect([asked.filter((a) => a[0] === "pull").length, spawned.length]).toEqual(before);
+    expect((await connector("kinds"))!.package!.sandbox).toMatchObject({ state: "failed", why: expect.stringContaining("runs something else") });
+    expect(JSON.stringify((await admin("notices")).body)).toContain("mcp-runs:kinds");
+    // (With its image here already, too.)
+    images.add(ref);
+    expect((await call()).status).toBe(424);
+    expect(spawned.length).toBe(before[1]!);
+    // A review of it here, approved, is what it runs here.
+    const review = (await admin<{ review: PackageReviewView }>("updatePackage", { id: "kinds", version: "1.0.0" })).body.review;
+    expect(review.package.runs).toBe(manifest.package!.runs!);
+    expect((await admin("approvePackage", { id: "kinds", review: review.review })).status).toBe(200);
+    expect((await call()).body.result?.body).toBe("echo: a");
+    // One approved before that was kept: it runs where this node measured it, whether or not its image is here still.
+    for (const here of [true, false]) {
+      if (!here) images.clear();
+      set({ args: [here ? "again" : "anew"] }, ["runs"]);
+      expect([here, (await call()).body.result?.body]).toEqual([here, "echo: a"]);
+    }
+    // And not where it never was: it asks for a review there.
+    const elsewhere = new Database(":memory:");
+    const other = new McpPackages({ host: new McpServerHost({ node: "n-other", root: mcpRoot, bin: "/usr/bin/docker", runner: docker, spawn, pause: async () => {} }), vault: { info: () => null } as never, store: daemon.store, identity: daemon.identity, node: "other", local: elsewhere, ledger: () => {}, log: () => {}, fetch: standInFetch, publicName: async () => true });
+    const pulls = asked.filter((a) => a[0] === "pull").length;
+    expect(await other.transport(installedConnector(daemon.store, "kinds")!).then(() => "started", (error: Error) => error.message)).toMatch(/approved before what it runs was kept, and this node never measured it: .* review it on other/);
+    expect(asked.filter((a) => a[0] === "pull").length).toBe(pulls);
+    await other.close();
+    elsewhere.close();
+    // Nor where this node's own machine is another than it was: what it measures now isn't what it measured then.
+    local((db) => db.query("UPDATE mcp_package_images SET runs = ?, ref = 'ghcr.io/example/notes@sha256:other'").run(JSON.stringify({ entrypoint: ["/other"], cmd: [], env: [] })));
+    set({ args: ["moved"] }, ["runs"]);
+    expect([(await call()).status, (await call()).body.error]).toEqual([424, expect.stringContaining("runs something else")]);
+    images.clear();
+    await remove("kinds");
+  });
 });
 
 describe("what a package's server says", () => {

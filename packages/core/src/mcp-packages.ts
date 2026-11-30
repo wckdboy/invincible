@@ -14,6 +14,7 @@ import { findSecrets } from "./secret-scan.ts";
  * - the package by its exact version and the registry's digest of it (npm's sha512 integrity, a wheel's sha256, an
  *   image's manifest digest), never a tag or a range, and for npm and PyPI the digest of every dependency it resolved
  *   to (`lock`), so new code in a dependency is a new review too;
+ * - what an image runs on the kind of machine it was reviewed on (`runs`): its digest is of every kind's;
  * - the command it is started with and its arguments, which hold no key;
  * - its env, each value a vault secret by name, pinned to this connector, never a value inline;
  * - the origins it may reach (https, public names), through the node's proxy and nowhere else; none: no network at all;
@@ -140,6 +141,11 @@ export const ConnectorPackage = z
      * there were), set by its review. An install that resolves to anything else is refused: that is new code to review.
      */
     lock: z.strictObject({ digest: z.string().regex(/^[A-Za-z0-9_-]{43}$/), packages: z.number().int().min(1).max(10_000) }).optional(),
+    /**
+     * An image's: the digest of what it runs (runsDigest) on the kind of machine it was reviewed on. Its one digest is of
+     * every kind's, each of which may run something else: that is another review. Absent: reviewed before this was kept.
+     */
+    runs: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
     /** npm's bin or PyPI's console script; an image's own entrypoint when absent. */
     command: CommandName.optional(),
     args: z
@@ -171,6 +177,7 @@ export const ConnectorPackage = z
     if (!rules.digest.test(pkg.digest)) issue.addIssue({ code: "custom", message: pkg.registry === "npm" ? "npm's sha512 integrity (sha512-…)" : "a sha256 digest (sha256:…)", path: ["digest"] });
     if ((pkg.registry === "pypi") !== Boolean(pkg.file)) issue.addIssue({ code: "custom", message: pkg.registry === "pypi" ? "PyPI's: the wheel its digest is of" : "only PyPI's names a file", path: ["file"] });
     if ((pkg.registry === "oci") === Boolean(pkg.lock)) issue.addIssue({ code: "custom", message: pkg.registry === "oci" ? "an image's lock is its digest" : "its review pins what its dependencies resolved to (lock)", path: ["lock"] });
+    if (pkg.registry !== "oci" && pkg.runs) issue.addIssue({ code: "custom", message: "an image's alone", path: ["runs"] });
     if (pkg.registry === "oci" && pkg.command) issue.addIssue({ code: "custom", message: "an image starts as its entrypoint says", path: ["command"] });
     if (new Set(pkg.reach).size !== pkg.reach.length) issue.addIssue({ code: "custom", message: "each origin once", path: ["reach"] });
   });
@@ -383,6 +390,9 @@ export interface ImageRuns {
   cmd: string[];
   env: { name: string; value: string }[];
 }
+
+/** What an image runs, as its package keeps it: its Entrypoint, its Cmd and its variables whole. */
+export const runsDigest = (runs: ImageRuns): string => b64u(sha256Bytes(utf8(canonical({ entrypoint: runs.entrypoint, cmd: runs.cmd, env: runs.env.map(({ name, value }) => [name, value]) }))));
 
 const ToolClassName = z.enum(["read", "create", "modify", "outward", "delete"]);
 export type PackageToolClass = z.infer<typeof ToolClassName>;

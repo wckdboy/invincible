@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { canonical, ConnectorManifest, ConnectorPackage, packageOrigin, parsePackageRef, type PackageReviewView, reviewDigest, sha256B64u, toolDigest, toolPin } from "../src/index.ts";
+import { canonical, ConnectorManifest, ConnectorPackage, packageOrigin, parsePackageRef, type PackageReviewView, reviewDigest, runsDigest, sha256B64u, toolDigest, toolPin } from "../src/index.ts";
 
 /*
  * A connector that is an MCP server shipped as a package (mcp-packages.ts): pinned by an exact version and its digest,
@@ -30,12 +30,21 @@ const manifestOf = (id: string, pkg: Record<string, unknown>, more: Record<strin
 });
 
 describe("a package's pin", () => {
+  test("what an image runs is one digest of all of it, each part as the part it is", () => {
+    const runs = { entrypoint: ["a", "b"], cmd: ["c"], env: [{ name: "X", value: "1" }] };
+    const others = [{ ...runs, entrypoint: ["a"], cmd: ["b", "c"] }, { ...runs, entrypoint: ["b", "a"] }, { ...runs, cmd: [] }, { ...runs, env: [] }, { ...runs, env: [{ name: "X", value: "2" }] }, { ...runs, env: [{ name: "Y", value: "1" }] }, { ...runs, env: [...runs.env, { name: "Y", value: "" }] }];
+    expect(new Set([runs, ...others].map(runsDigest)).size).toBe(others.length + 1);
+    expect(runsDigest(JSON.parse(JSON.stringify(runs)))).toBe(runsDigest(runs));
+  });
+
   test("an exact version and its digest pass, for each registry", () => {
     expect(ConnectorPackage.safeParse(npm).success).toBe(true);
     const pypi = { ...npm, registry: "pypi", name: "mcp-server-fetch", version: "2026.11.27", digest: `sha256:${"a".repeat(64)}`, file: "mcp_server_fetch-2026.11.27-py3-none-any.whl" };
     expect(ConnectorPackage.safeParse(pypi).success).toBe(true);
     const oci = { registry: "oci", name: "docker.io/mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], install: "install-0000000000000", reviewed: npm.reviewed };
     expect(ConnectorPackage.safeParse(oci).success).toBe(true);
+    // (What an image runs where it was reviewed: an image's alone, and a digest.)
+    expect([ConnectorPackage.safeParse({ ...oci, runs: "r".repeat(43) }).success, ConnectorPackage.safeParse({ ...oci, runs: "r" }).success, ConnectorPackage.safeParse({ ...npm, runs: "r".repeat(43) }).success]).toEqual([true, false, false]);
   });
 
   test("a floating tag or a range is refused: latest, ^1.2.3, ~1.2, 1.x, *, >=1, next, an OCI image's latest", () => {
