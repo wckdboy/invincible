@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawned } from "../../../bench/spawned.ts";
 import { atAddress, events, open } from "../src/a2a/net.ts";
 
 /** A response whose body comes in these pieces, and how many were asked for. */
@@ -95,16 +95,15 @@ describe("a call", () => {
 
   // (Certificates made as the test runs, by a fake authority the child trusts as it would the system's; where this machine
   // has no openssl, said as skipped.)
-  const openssl = spawnSync("openssl", ["version"]).status === 0;
-  test.skipIf(!openssl)("made to an address still says and proves the host's own name in TLS, on a connection of that name's alone", async () => {
+  test.skipIf(!Bun.which("openssl"))("made to an address still says and proves the host's own name in TLS, on a connection of that name's alone", async () => {
     const dir = mkdtempSync(join(tmpdir(), "invincible-a2a-tls-"));
-    const ssl = (...args: string[]) => expect([args[0], spawnSync("openssl", args, { cwd: dir }).status]).toEqual([args[0], 0]);
+    const ssl = async (...args: string[]) => expect([args[0], (await spawned(["openssl", ...args], { cwd: dir })).exitCode]).toEqual([args[0], 0]);
     try {
-      ssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "1", "-subj", "/CN=Fake authority");
+      await ssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "1", "-subj", "/CN=Fake authority");
       for (const name of ["agent", "bank"]) {
-        ssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", `${name}.key`, "-out", `${name}.csr`, "-subj", `/CN=${name}.example.test`);
+        await ssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", `${name}.key`, "-out", `${name}.csr`, "-subj", `/CN=${name}.example.test`);
         writeFileSync(join(dir, `${name}.ext`), `subjectAltName=DNS:${name}.example.test\n`);
-        ssl("x509", "-req", "-in", `${name}.csr`, "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "1", "-extfile", `${name}.ext`, "-out", `${name}.pem`);
+        await ssl("x509", "-req", "-in", `${name}.csr`, "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "1", "-extfile", `${name}.ext`, "-out", `${name}.pem`);
       }
       writeFileSync(
         join(dir, "child.ts"),
@@ -120,15 +119,15 @@ describe("a call", () => {
         console.log(JSON.stringify(said));
         process.exit(0);`,
       );
-      const run = (env: Record<string, string>) => JSON.parse(spawnSync(process.execPath, ["run", "child.ts"], { cwd: dir, env: { ...process.env, ...env }, encoding: "utf8" }).stdout) as { alone: string[]; both: string[]; reached: string[] };
-      const trusted = run({ NODE_EXTRA_CA_CERTS: join(dir, "ca.pem") });
+      const run = async (env: Record<string, string>) => JSON.parse((await spawned([process.execPath, "run", "child.ts"], { cwd: dir, env: { ...process.env, ...env } })).stdout.toString()) as { alone: string[]; both: string[]; reached: string[] };
+      const trusted = await run({ NODE_EXTRA_CA_CERTS: join(dir, "ca.pem") });
       // (One certificate: the other name is refused, and nothing of it goes on the connection the first left open.)
       expect(trusted.alone).toEqual(["agent ok", "agent ok", "bank (ERR_TLS_CERT_ALTNAME_INVALID)", "agent ok"]);
       // (Two, chosen by the name said: each proves its own.)
       expect(trusted.both).toEqual(["agent ok", "bank ok", "agent ok"]);
       expect(trusted.reached).toEqual(["agent", "agent", "agent", "agent", "bank", "agent"].map((n) => `${n}.example.test`));
       // (And by an authority that isn't trusted, neither.)
-      const untrusted = run({ NODE_EXTRA_CA_CERTS: "" });
+      const untrusted = await run({ NODE_EXTRA_CA_CERTS: "" });
       expect([...untrusted.alone, ...untrusted.both].filter((line) => line.endsWith(" ok"))).toEqual([]);
       expect(untrusted.reached).toEqual([]);
     } finally {
