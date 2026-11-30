@@ -24,3 +24,12 @@ describe("a phone's list", () => {
     expect(head.indexOf("options.start")).toBeLessThan(head.indexOf("options.title"));
   });
 });
+
+describe("a phone's list, at its foot", () => {
+  test("says your node quietly, with its rows (so its coming moves nothing), and its head says only Invincible", async () => {
+    const sidebar = await source("./sidebar.ts");
+    // (Everything else and the node's line come in with the rows: one replace, once the team is known.)
+    expect(sidebar).toMatch(/replace\(moreSlot, place\("more", "more", "Everything else"\), nodeLine\)/);
+    expect(await listSheet()).not.toMatch(/\bdescription:/);
+  });
+});

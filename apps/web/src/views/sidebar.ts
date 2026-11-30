@@ -58,8 +58,9 @@ interface Row {
  * word of 28 November 2026): your agent pinned, then every agent and room the latest first, each its face (its glass
  * moves as it stands, no dot on it), its name, its line in plain words (RosterRow.plain), and at its end when, and an
  * ink dot where something waits on you or is new; no Needs you row (each ask is in its own chat), no section's head, no
- * projects; Everything else its last row. Settings is the gear in its head (the drawer's, the sidebar's), and search and
- * + (a new chat, agent or room) sit at its bottom, within a thumb's reach (the owner's word of 28 November 2026).
+ * projects; Everything else its last row, and your node's quiet line under it. Settings is the gear in its head (the
+ * drawer's at its top left, the sidebar's), and search and + (a new chat, agent or room) sit at its bottom, within a
+ * thumb's reach (the owner's word of 28 November 2026).
  */
 export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?: boolean } = {}): Roster {
   const phone = look.list === true;
@@ -177,7 +178,7 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
         shownAgents = keys;
         replace(agents, ...all);
       }
-      if (table.snapshot && !moreSlot.firstChild) replace(moreSlot, place("more", "more", "Everything else"));
+      if (table.snapshot && !moreSlot.firstChild) replace(moreSlot, place("more", "more", "Everything else"), nodeLine);
       return;
     }
     // (A group comes whole, and only when it changed which rows it has: a row's own words change in place.)
@@ -223,6 +224,9 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
     replace(machine, dot(tone), h("span", { class: "ellipsis" }, h("span", { class: "tech" }, self), fleet && nodes.length > 1 ? h("span", { class: "tnum" }, ` · ${online}/${nodes.length}`) : null));
     machine.setAttribute("aria-label", fleet ? `${self}: ${online} of ${nodes.length} machines online` : self);
   };
+  // A list's foot, under Everything else: your node's quiet line (the owner's polish, item 8), the desk's pill where this
+  // device may read the fleet, else its name alone. It comes in with the rows, so its coming moves nothing.
+  const nodeLine = phone ? (ctx.can("mind:read") ? machine : h("span", { class: "side-pill" }, dot(null), h("span", { class: "tech ellipsis" }, ctx.whoami.nodeName || ctx.whoami.fleetName || "This node"))) : null;
   // (A desk's foot: the work, settings, everything else and the machine. A list's: Everything else is its last row, and
   // search and + sit at its bottom, over the rows that scroll under them.)
   const foot = phone ? null : h("div", { class: "roster-foot" }, place("home", "layers", "Work"), place("settings", "settings", "Settings"), place("more", "more", "Everything else"), machine);
@@ -323,8 +327,8 @@ export function sidebarNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
 export function openRoster(ctx: Ctx): void {
   const roster = rosterNav(ctx, () => sheet.close(), { list: true });
   const sheet = openSheet({
+    // (Its title alone: your node's line is at the list's foot.)
     title: "Invincible",
-    description: ctx.whoami.nodeName || ctx.whoami.fleetName || undefined,
     // (Its head: the gear at its top left, as the iPhone's list has it, then the title; search and + are at the list's
     // bottom right, and its first row is your agent's I-beam.)
     start: placesHave(ctx, "settings") ? headGear(() => (sheet.close(), ctx.navigate("settings"))) : null,
