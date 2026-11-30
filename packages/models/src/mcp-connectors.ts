@@ -94,8 +94,26 @@ export const MCP_ELICIT_TIMEOUT_MS = 8 * 60_000;
 
 /** How many questions one call may ask you; what it asks past them is declined, and never reaches you. */
 export const MCP_ASKS = 3;
-/** How long a server is given to hear that its session has ended, before it is left. */
+/** How long beginning with a server may take in all: signing in to it, what it speaks, and the notice after it. */
+const CONNECT_MS = 30_000;
+/** How long a server is given to hear that its session has ended (or that a task was called off), before it is left. */
 const GOODBYE_MS = 2_000;
+
+/** `work`, or what ended it first: nothing of a server's is waited on past `signal`. */
+async function endedBy<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+  work.catch(() => {}); // (Ended first, what becomes of it is nobody's.)
+  signal.throwIfAborted();
+  let over!: () => void;
+  const ended = new Promise<never>((_resolve, reject) => {
+    over = () => reject(signal.reason);
+    signal.addEventListener("abort", over, { once: true });
+  });
+  try {
+    return await Promise.race([work, ended]);
+  } finally {
+    signal.removeEventListener("abort", over);
+  }
+}
 
 /** A server you signed in to: a short-lived access token for this one job, never the sign-in itself. */
 async function signedIn(ctx: McpContext, manifest: ConnectorManifest): Promise<{ headers: Record<string, string>; key: string }> {
@@ -169,9 +187,10 @@ function statusOf(error: unknown): number | null {
  * bytes as they were sent (plain-answers.ts), and an answer refused as it comes once it's over the size cap or nests
  * deeper than MAX_JSON_DEPTH (core's JsonNesting, which neither parses nor recurses), before the SDK parses it and before
  * anything stringifies, digests, stores or shows it: its tools and their schemas, a call's answer, its resources and prompts, a task's result, a question it asks.
- * `once`: what it's sent changes something (SENT_ONCE). `refused` hears each refusal, so the job ends at once whatever the SDK makes of a stream that errs.
+ * `once`: what it's sent changes something (SENT_ONCE). `refused` hears each refusal, so the job ends at once whatever the
+ * SDK makes of a stream that errs. Nothing is left on its way past `wire`.
  */
-function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, how: { once: boolean; signal: AbortSignal; refused: (error: ConnectorError) => void }): (url: string | URL, init?: RequestInit) => Promise<Response> {
+function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, how: { once: boolean; wire: AbortSignal; refused: (error: ConnectorError) => void }): (url: string | URL, init?: RequestInit) => Promise<Response> {
   const origin = new URL(manifest.origin).origin;
   const asking = plainly(base, (why) => {
     const error = new UnreadAnswer(why);
@@ -188,29 +207,10 @@ function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, how: { on
       const taskId = (JSON.parse(init.body) as { params?: { taskId?: unknown } }).params?.taskId;
       if (typeof taskId === "string") headers.set("mcp-name", taskId);
     }
-    const response = await asking(target, { ...init, headers, redirect: "manual", ...(how.once ? SENT_ONCE : {}), signal: init?.signal ? AbortSignal.any([init.signal, how.signal]) : how.signal });
+    const response = await asking(target, { ...init, headers, redirect: "manual", ...(how.once ? SENT_ONCE : {}), signal: init?.signal ? AbortSignal.any([init.signal, how.wire]) : how.wire });
     if (response.status >= 300 && response.status < 400) throw new Redirected(response.status);
     return bounded(response, MAX_RESPONSE_BYTES, how.refused, true);
   };
-}
-
-/** How long connecting may take, in all. */
-const CONNECT_MS = 30_000;
-
-/** `work`, or what ended it first: no answer of a server's is waited on past `signal`. */
-async function endedBy<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
-  work.catch(() => {}); // (Ended first, what becomes of it is nobody's.)
-  if (signal.aborted) throw signal.reason;
-  let over!: () => void;
-  const ended = new Promise<never>((_resolve, reject) => {
-    over = () => reject(signal.reason);
-    signal.addEventListener("abort", over, { once: true });
-  });
-  try {
-    return await Promise.race([work, ended]);
-  } finally {
-    signal.removeEventListener("abort", over);
-  }
 }
 
 /** Where a task the server answered a call with is carried to the client (the SDK takes no result but a complete one). */
@@ -248,18 +248,29 @@ const brokeOnDiscover = (error: unknown): boolean => {
 
 /** One job at a server (withMcpIn; `once`: it changes something, SENT_ONCE), and once more as it was before 2026-07-28 where asking what it speaks broke it. */
 async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean } = {}): Promise<{ value: T; key: string | null; protocol: string | null }> {
-  let begun = false;
+  const late = new AbortController();
+  const limit = setTimeout(() => late.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), Math.min(ctx.timeoutMs ?? CONNECT_MS, CONNECT_MS));
+  const begin = { by: ctx.signal ? AbortSignal.any([ctx.signal, late.signal]) : late.signal, begun: false };
   const once: typeof work = (client, timeout, job) => {
-    begun = true;
+    begin.begun = true;
+    clearTimeout(limit);
     return work(client, timeout, job);
   };
   try {
-    return await withMcpIn(ctx, manifest, once, how, ctx.transport ? "legacy" : "auto");
+    return await withMcpIn(ctx, manifest, once, how, ctx.transport ? "legacy" : "auto", begin);
   } catch (error) {
-    // (Only where nothing was asked of it yet but what it speaks.)
-    if (begun || ctx.signal?.aborted || !brokeOnDiscover(error)) throw error;
-    return await withMcpIn(ctx, manifest, once, how, "legacy");
+    // (Only where nothing was asked of it yet but what it speaks, and there is time left to begin.)
+    if (begin.begun || begin.by.aborted || !brokeOnDiscover(error)) throw error;
+    return await withMcpIn(ctx, manifest, once, how, "legacy", begin);
+  } finally {
+    clearTimeout(limit);
   }
+}
+
+/** What ends beginning with a server (the caller's Stop, the time it has), and whether its work has begun since. */
+interface Beginning {
+  by: AbortSignal;
+  begun: boolean;
 }
 
 /** What a job's work is given: its end (however it ends), what its server's words are cleaned of, and its questions, asked
@@ -270,7 +281,7 @@ interface Job {
   elicit?: McpContext["elicit"];
 }
 
-async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean }, mode: "auto" | "legacy"): Promise<{ value: T; key: string | null; protocol: string | null }> {
+async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean }, mode: "auto" | "legacy", begin: Beginning): Promise<{ value: T; key: string | null; protocol: string | null }> {
   if (!manifest.mcp) throw new ConnectorError(`${manifest.id} is not an MCP server`);
   // A fence that refused an answer ends the job at once: what the SDK makes of an answer stream that errs (it may wait on
   // it until the time runs out) isn't waited for.
@@ -281,15 +292,13 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
     going.catch(() => {});
     return Promise.race([going, refusal]);
   };
-  const { headers, key } = manifest.auth?.scheme === "oauth" ? await signedIn(ctx, manifest) : authFor(ctx.vault, manifest);
+  const { headers, key } = manifest.auth?.scheme === "oauth" ? await endedBy(begin.by, signedIn(ctx, manifest)) : authFor(ctx.vault, manifest);
   const secrets = keyForms(key);
-  // Everything asked of the server in this job ends with it: its caller's Stop, connecting's time over, the job done.
   const wire = new AbortController();
-  const job = ctx.signal ? AbortSignal.any([ctx.signal, wire.signal]) : wire.signal;
   const http = ctx.transport?.() ?? new StreamableHTTPClientTransport(new URL(`${manifest.origin}${manifest.mcp.path}`), {
-    // (Not the caller's signal: the SDK stops a stopped request's own fetch, and what tells the server it was stopped,
-    // notifications/cancelled or a task's tasks/cancel, must still go out after it.)
-    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, { once: how.once ?? false, signal: wire.signal, refused: (error) => refuse(error) }),
+    // (Not the caller's signal, once it has begun: the SDK stops a stopped request's own fetch, and what tells the server
+    // it was stopped, notifications/cancelled or a task's tasks/cancel, must still go out after it. It ends with the job.)
+    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, { once: how.once ?? false, wire: wire.signal, refused: (error) => refuse(error) }),
     requestInit: { headers: { "user-agent": "invincible/0.1 (+https://invincible.sh)", ...(manifest.headers ?? {}), ...headers } },
     reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
   });
@@ -323,14 +332,10 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
   // A question mid-call: a form, or a page of the server's to open (URL mode), each asked of you in Needs you. A 2025
   // server sends it as a request of its own; a 2026 one returns it with its answer (input_required), asked the same way.
   if (elicit) client.setRequestHandler("elicitation/create", async (request, asked) => await elicit(request.params, asked.mcpReq.signal));
-  // MCP tools are often model-backed and slow: two minutes for the call (connecting gets 30 s, all of it: what is said
-  // first and the notice after it, which the SDK itself would wait on for ever).
+  // MCP tools are often model-backed and slow: two minutes for the call (beginning with it gets 30 s: withMcp).
   const timeout = ctx.timeoutMs ?? 120_000;
-  const connecting = Math.min(timeout, CONNECT_MS);
-  const late = setTimeout(() => wire.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), connecting);
   try {
-    await fenced(endedBy(job, client.connect(transport, { timeout: connecting, ...(ctx.signal ? { signal: ctx.signal } : {}) })));
-    clearTimeout(late);
+    await endedBy(begin.by, fenced(client.connect(transport, { timeout: Math.min(timeout, CONNECT_MS), signal: begin.by })));
     return { value: await fenced(work(client, timeout, { signal: end, secrets, ...(elicit ? { elicit } : {}) })), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
   } catch (error) {
     // One of our fences said no (a redirect, another origin, an answer too big), perhaps inside the SDK's own error.
@@ -356,11 +361,12 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
     if (error instanceof Error) error.message = cleanText(String(error.message), secrets);
     throw error;
   } finally {
-    clearTimeout(late);
     over.abort(new Error("its job has ended"));
-    // (A moment to hear that its session has ended, and no more: what it answers changes nothing.)
-    if (transport instanceof StreamableHTTPClientTransport) await Promise.race([transport.terminateSession().catch(() => {}), Bun.sleep(GOODBYE_MS)]);
-    await Promise.race([client.close().catch(() => {}), Bun.sleep(GOODBYE_MS)]);
+    // (A moment to hear that its session has ended, and no more: what it answers changes nothing. One it never began with
+    // has none to hear, nor has a transport of the job's own.)
+    if (begin.begun && transport instanceof StreamableHTTPClientTransport) await endedBy(AbortSignal.timeout(GOODBYE_MS), transport.terminateSession().then(() => client.close())).catch(() => {});
+    wire.abort(new Error("its job has ended"));
+    await endedBy(AbortSignal.timeout(GOODBYE_MS), client.close()).catch(() => {});
   }
 }
 
@@ -601,7 +607,7 @@ async function followTask(
     }
   } catch (error) {
     // You stopped it: its server is asked to stop the task too (cooperative; a moment at most, whatever it says).
-    if (o.caller?.aborted) await client.request({ method: "tasks/cancel", params: { taskId: task.taskId } }, Acknowledged, { timeout: 5_000 }).catch(() => {});
+    if (o.caller?.aborted) await client.request({ method: "tasks/cancel", params: { taskId: task.taskId } }, Acknowledged, { timeout: GOODBYE_MS }).catch(() => {});
     throw error;
   }
 }
