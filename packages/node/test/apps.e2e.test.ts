@@ -15,6 +15,7 @@ import { servesApps } from "../src/apps.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import type { Measure } from "../src/compute/service.ts";
 import { Home } from "../src/home.ts";
+import { TeamStore } from "../src/team-store.ts";
 import { fakeDocker } from "./fake-docker.ts";
 import { freePort } from "./ports.ts";
 
@@ -723,6 +724,22 @@ describe("a yes to an app's work, from what doesn't show whose it is", () => {
     for (const body of [await as<{ error?: string }>("controlTeam", { task: waiting.id, action: "resume", app: grant.id }), await again(waiting, grant.id)]) {
       expect([body.status, body.body.error]).toEqual([409, expect.stringContaining("no longer has access")]);
     }
+    await client.close();
+  });
+});
+
+describe("an ask that couldn't run here", () => {
+  // Its task has a VM of its own beside its agent's, made on this node alone (the re-review's N4).
+  test("of an agent whose VM is on another node is refused as it is asked, saying so, and nothing is charged for it", async () => {
+    expect((await as("saveAgent", { id: "moss", name: "Moss" })).status).toBe(200);
+    const team = new TeamStore(join(home.dir, "team.db"));
+    team.setWorkspace("moss", { node: `n_${"C".repeat(43)}`, id: "0123456789" });
+    team.close();
+    const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "chat"], agents: ["moss"], dailyUsd: 5 });
+    const refused = await client.callTool({ name: "team_ask", arguments: { agent: "moss", title: "Elsewhere", goal: "Anything.", budgetUsd: 0.1 } });
+    expect([refused.isError, text(refused)]).toEqual([true, expect.stringContaining("Moss's VM is on another node, and an app's task runs only where its agent's VM is on the node the app is connected to")]);
+    expect((await as<{ tasks: TeamTask[] }>("team")).body.tasks.some((task) => task.title === "Elsewhere")).toBe(false);
+    expect((await as<AppsView>("apps")).body.grants.find((one) => one.id === grant.id)?.committedUsd).toBe(0);
     await client.close();
   });
 });

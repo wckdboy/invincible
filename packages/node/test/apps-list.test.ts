@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { APP_RESOURCE, Apps } from "../src/apps.ts";
+import { APP_RESOURCE, Apps, appTaskUnrun } from "../src/apps.ts";
 import { AuthServer, type Grant } from "../src/auth-server.ts";
 import { APP_SCOPES } from "@invincible/core";
 import { APP_HELD_BACK, APP_OFFERED } from "../src/apps.ts";
@@ -45,6 +45,12 @@ test("every app is listed, an A2A grant beside an MCP one, each saying which res
   expect(a2a.grant).toMatchObject({ resource: { path: "/a2a", label: "A2A" }, scopes: ["chat"], waiting: [], agents: ["ada"], dailyUsd: 3 });
   const listed = (await apps.list({ ...admin, scopes: [...admin.scopes] })).grants.map((g) => [g.resource.label, g.client.name]);
   expect(listed.sort()).toEqual([["A2A", "App for /a2a"], ["MCP", "App for /mcp"]]);
+});
+
+test("an app's task runs only where it has a VM of its own: on a node that makes one, beside an agent's VM there", () => {
+  expect(appTaskUnrun({ makes: true, agent: "Ada", elsewhere: null })).toBeNull();
+  expect(appTaskUnrun({ makes: false, agent: "Ada", elsewhere: null })).toContain("this node makes no VM of a task's own");
+  expect(appTaskUnrun({ makes: true, agent: "Ada", elsewhere: "beta" })).toStartWith("Ada's VM is on beta, and an app's task runs only where its agent's VM is on the node the app is connected to");
 });
 
 test("every tool that isn't the primary's own is decided for apps, offered or held back: one added later is offered to none until it is", () => {

@@ -118,6 +118,10 @@ test("as the node comes back, what runs of handed tasks cut off left on an agent
   team.saveRoom({ id: "noa-work", name: "Noa's work", members: ["noa"] });
   const ended = team.createTask({ room: "noa-work", assignee: "noa", title: "Handed over", goal: "Handed over" }, { words: { of: "node", node: handedBy(`n_${"B".repeat(43)}`), after: null } }).id;
   team.finish(ended, "failed", "Its time ran out.");
+  // A connected app's, run the same way, which ended as well; and one of its that may still run.
+  const asked = { of: "app", app: { id: `ag_${"A".repeat(22)}`, name: "Claude" } } as const;
+  const app = team.createTask({ room: "noa-work", assignee: "noa", title: "Asked for", goal: "Asked for" }, { words: asked }).id;
+  team.finish(app, "stopped", "Stopped by you.");
   const open = team.createTask({ room: "noa-work", assignee: "noa", title: "Yours", goal: "Yours" }, { words: { of: "primary", after: null }, propose: true }).id;
   team.close();
   const unknown = `task-${"z".repeat(13)}`;
@@ -137,8 +141,8 @@ test("as the node comes back, what runs of handed tasks cut off left on an agent
   const leftBy = (task: string) => [`${task}.${nonce}.patch`, `${task}.${nonce}.apply-index`, `${task}.give-index`, `${task}.tree-index`, `${task}.patch`];
   // (Beside them, the list endLeftovers reads, and a name that is no task's: neither is the sweep's.)
   const others = [`${ended}.jsonl`, "not a task.patch"];
-  for (const name of [...leftBy(ended), `${unknown}.${nonce}.patch`, ...leftBy(open), ...others]) writeFileSync(join(keep, name), "left\n");
-  for (const task of [ended, unknown, open]) await git("update-ref", `refs/invincible/give/${task}`, "HEAD");
+  for (const name of [...leftBy(ended), ...leftBy(app), `${unknown}.${nonce}.patch`, ...leftBy(open), ...others]) writeFileSync(join(keep, name), "left\n");
+  for (const task of [ended, app, unknown, open]) await git("update-ref", `refs/invincible/give/${task}`, "HEAD");
 
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
   const here = (command: string): string | null => {

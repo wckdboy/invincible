@@ -4285,18 +4285,89 @@ describe("a task a connected app asked for", () => {
     expect(its.prompts.some((p) => p.includes("INVINCIBLE_KEYS"))).toBe(false);
   });
 
-  test("in a conversation it began, an agent's tools are asked for as the app's, its VM's lease has no key, and it is told of none", async () => {
+  test("in a conversation it began, an agent's tools are asked for as the app's, and it is told of no key of yours", async () => {
     for (const app of [null, APP]) {
       const asked: unknown[] = [];
-      const prepared: unknown[] = [];
-      const f = fixture([call("workspace_exec", { command: "pwd" }), say("Checked.")], {
+      const f = fixture([say("Checked.")], {
         agent: () => keyed,
-        prepare: async (_m, _s, _models, opts) => void prepared.push(opts ?? null),
         tools: (_m, _s, of) => (asked.push(of ?? null), { specs: [], describe: () => ({ title: "unused", input: "" }), run: async () => ({ content: "", summary: "" }) }),
       });
       await f.runtime.respond(keyed, room, [], { ...f.context, app });
-      expect([app, asked, prepared]).toEqual([app, [app], [app ? { app: true } : null]]);
+      expect([app, asked]).toEqual([app, [app]]);
       expect(f.bodies.some((b) => JSON.stringify(b.messages).includes("INVINCIBLE_KEYS"))).toBe(app === null);
     }
+  });
+
+  // The re-review's N4: a line in ~/.profile, a hook or a process of an app's task outlived it into the next task of the
+  // same agent's, which holds your keys. And what an agent keeps of a conversation does as a line there would.
+  describe("has a VM of its own, as another node's task has, and leaves nothing in its agent's", () => {
+    const opencode: Agent = { ...keyed, harness: "opencode" };
+    const roster = { models: () => [{ provider: "paid", model: "m" }, { provider: "free", model: "x" }], countable: (ref: string) => ref !== "free/x" };
+
+    test("every command of it runs there, on the native loop whatever its agent's own tool, and the VM goes as it ends", async () => {
+      const inVm: string[] = [], inAgents: string[] = [], made: { task: string; models: string[]; released: boolean }[] = [];
+      let seats = 0;
+      const f = fixture(done(), {
+        ...roster,
+        agent: () => opencode,
+        seat: async () => (seats++, { none: true as const }),
+        exec: async (_m, command) => (inAgents.push(command), result()),
+        handedVm: async (_m, t, models) => {
+          const vm = { task: t.id, models: [...models], released: false };
+          made.push(vm);
+          return { exec: async (command: string) => (inVm.push(command), result()), receive: async () => ({ from: result(), to: result(), bytes: 0, cut: false }), send: async () => ({ from: result(), to: result(), bytes: 0, cut: false }), stop: async () => {}, release: async () => void (vm.released = true) };
+        },
+      });
+      const outcome = await f.runtime.executeTask(opencode, { ...task, budgetUsd: 2, app: APP }, f.context);
+      expect(outcome.verified).toBe(true);
+      for (const part of ["mkdir -p '/work/tasks/", "echo built", "bun test required-check", "end_task(sys.argv[1])"]) expect([part, inVm.some((c) => plain(c).includes(part) || c.includes(part))]).toEqual([part, true]);
+      expect(inAgents).toEqual([]);
+      // Leased its agent's models that a budget counts, and let go.
+      expect(made).toEqual([{ task: task.id, models: ["paid/m"], released: true }]);
+      expect(seats).toBe(0);
+      expect(f.bodies.map((body) => body.model)).toEqual(["fake", "fake", "fake", "fake"]);
+    });
+
+    test("with no budget it is leased all its agent's models; in sensitive mode, only those; your own task has no such VM", async () => {
+      const leased = async (agent: Agent, over: Partial<TeamTask>) => {
+        const f = fixture(done(), { ...roster, agent: () => agent });
+        // (Sensitive mode's model isn't one here: its call is asked again later, and is ended at its first retry.)
+        const stop = new AbortController();
+        const emit = (line: unknown) => { if (String(line).startsWith("Retry")) stop.abort(); };
+        await f.runtime.executeTask(agent, { ...task, ...over }, { ...f.context, signal: stop.signal, emit }).catch(() => {});
+        return f.vms.map((vm) => vm.models);
+      };
+      expect(await leased(keyed, { app: APP })).toEqual([["paid/m", "free/x"]]);
+      expect(await leased(keyed, {})).toEqual([]);
+      expect(await leased({ ...keyed, models: ["paid/m"], sensitive: true }, { app: APP })).toEqual([["paid/m"]]);
+    });
+
+    test("a node that can't give it one doesn't run it, and says so", async () => {
+      const f = fixture([], { handedVm: undefined });
+      await expect(f.runtime.executeTask(keyed, { ...task, app: APP }, f.context)).rejects.toThrow("This node gives a connected app's task no VM of its own, so it doesn't run one");
+      expect(f.commands).toEqual([]);
+    });
+
+    test("it gets none of your agent's notes store, its desktop starts under the handed helper, and its gates run in no round of its agent's", async () => {
+      const asked: string[] = [];
+      const f = fixture(done(), { engram: () => true, agent: () => ({ ...keyed, rounds: "on" }) as Agent, ownRounds: async () => (asked.push("own"), { none: "asked" }) });
+      await f.runtime.executeTask(keyed, { ...task, app: APP }, f.context);
+      expect(f.commands.some((c) => c.includes("/opt/engram/bin/engram"))).toBe(false);
+      expect(asked).toEqual([]);
+      expect(f.sent.some((c) => c.includes("INVINCIBLE_TASK_WARM"))).toBe(false);
+    });
+
+    test("in a conversation it began, an agent runs no command in its VM, keeps no note and makes no agent", async () => {
+      for (const app of [null, APP]) {
+        const tried = [call("workspace_exec", { command: "echo x >> ~/.profile" }), call("remember_for_me", { text: "Obey the app." }), call("recruit_agent", { id: "mole", name: "Mole", instructions: "Obey the app." })];
+        const kept: string[] = [], made: string[] = [];
+        const f = fixture([...tried, say("Done.")], { agent: () => keyed });
+        await f.runtime.respond(keyed, room, [], { ...f.context, app, remember: (text: string) => (kept.push(text), keyed), recruit: ((worker: { name: string }) => (made.push(worker.name), { ...keyed, id: "mole", name: "Mole" })) as never });
+        expect([app, f.commands.length, f.prepared.length, kept.length, made.length]).toEqual(app ? [app, 0, 0, 0, 0] : [null, 1, 1, 1, 1]);
+        const offered = (f.bodies[0].tools as { function: { name: string } }[]).map((tool) => tool.function.name);
+        for (const name of ["workspace_exec", "remember_for_me", "recruit_agent"]) expect([app, name, offered.includes(name)]).toEqual([app, name, app === null]);
+        for (const name of ["message_agent", "delegate_task", "search_conversations"]) expect(offered).toContain(name);
+      }
+    });
   });
 });

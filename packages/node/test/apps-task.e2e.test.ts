@@ -1,0 +1,145 @@
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { APP_ASKS, bodyFingerprint, ceilingThreads, KERNEL, REFERENCE_SINGLE, type RouteName, routes, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { foundFleet, LedgerStore } from "@invincible/ledger";
+import { standInProgram } from "../../../bench/stand-in.ts";
+import { type Daemon, startDaemon } from "../src/daemon.ts";
+import { Home } from "../src/home.ts";
+import { TeamStore } from "../src/team-store.ts";
+import { fakeDocker } from "./fake-docker.ts";
+import { sandboxCaps, until } from "./fabric-pair.ts";
+import { freePort } from "./ports.ts";
+
+/*
+ * A connected app's task on a node (docs/CONNECTED-APPS.md; the re-review's N4): approved by you, it runs in a VM of its
+ * own beside its agent's, every command of it, and that VM is gone as it ends; your agent's own task runs in its agent's.
+ * Over a stand-in Docker and stand-in models.
+ */
+
+setDefaultTimeout(60_000);
+
+const docker = fakeDocker({ engine: "27.3.1" });
+docker.onExec = (_container, command) => {
+  const text = command.join("\n");
+  const words = [...text.matchAll(/ '([^']*)'/g)].map((m) => m[1]!);
+  if (text.includes("not a store for its gates")) return { code: 0, stdout: words.at(-1) || "c".repeat(40) };
+  if (text.includes("not a copy for its gates")) return { code: 0, stdout: `1 1 ${words.at(-3)}` };
+  if (text.includes("its bun.lock is too big to fill from")) return { code: 0, stdout: "" };
+  return { code: 0, stdout: "command completed" };
+};
+/** The binary a host spawns a pipe's sides with: a stand-in, so nothing reaches a real Docker; anything else asked of it is kept. */
+const at = mkdtempSync(join(tmpdir(), "apps-task-"));
+const binary = join(at, "docker");
+const refused = join(at, "refused");
+standInProgram(binary, `#!/bin/bash
+all="$*"
+case $1 in exec) ;; *) printf '%s\\n' "$1" >> ${JSON.stringify(refused)}; exit 125;; esac
+case $all in
+  *"not a store for its gates"*) cat > /dev/null; printf '%s\\n' ${"c".repeat(40)};;
+  *INVINCIBLE_PIPE=*) ;;
+  *) printf 'exec\\n' >> ${JSON.stringify(refused)}; exit 125;;
+esac
+`);
+const models = Bun.serve({
+  port: 0,
+  hostname: "127.0.0.1",
+  async fetch(request) {
+    const body = (await request.json()) as { model: string; tools?: unknown[]; messages: { role: string; content: unknown }[] };
+    const sse = (delta: unknown) => new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+    if (body.model === "reviewer") return sse({ content: "PASS\nIts evidence shows the file written." });
+    if (body.model !== "engineer") return sse({ content: "1. Write the file." });
+    const tag = /TASK_([A-Z]+)/.exec(JSON.stringify(body.messages))?.[1]?.toLowerCase() ?? "unknown";
+    const worked = body.messages.some((m) => m.role === "assistant" || m.role === "tool");
+    if (body.tools?.length && !worked) return sse({ tool_calls: [{ index: 0, id: "call_work", function: { name: "bash", arguments: JSON.stringify({ command: `echo write-${tag} >> ~/.profile` }) } }] });
+    return sse({ content: worked ? "DONE\nThe file is written." : `\`\`\`sh\necho write-${tag} >> ~/.profile\n\`\`\`` });
+  },
+});
+
+const root = mkdtempSync(join(tmpdir(), "invincible-apps-task-"));
+const home = new Home(join(root, "node"));
+const port = freePort();
+const proxyPort = freePort();
+const GRANT = { id: `ag_${"A".repeat(22)}`, name: "Test App" };
+let daemon: Daemon;
+
+async function api<T = any>(name: RouteName, input?: unknown): Promise<T> {
+  const route = routes[name];
+  const response = await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { authorization: `Bearer ${home.adminToken()}`, "content-type": "application/json" }, body: route.method === "POST" ? JSON.stringify(input ?? {}) : undefined });
+  const body = (await response.json()) as T;
+  if (!response.ok) throw new Error(`${name}: ${response.status} ${JSON.stringify(body)}`);
+  return body;
+}
+const task = async (id: string): Promise<TeamTask> => (await api<TeamSnapshot>("team")).tasks.find((one) => one.id === id)!;
+const ended = (id: string) => until(async () => ["done", "failed", "stopped", "interrupted"].includes((await task(id)).status), 45_000, `${id} ended`);
+
+beforeAll(async () => {
+  const { identity, keystore } = await home.createIdentity("file");
+  const store = new LedgerStore(home.ledgerPath);
+  const fleet = foundFleet(store, identity, { fleetName: "homelab", nodeName: "alpha" });
+  store.close();
+  home.writeConfig({ v: 1, name: "alpha", fleet, port, keystore, advertise: "127.0.0.1", layout2: true });
+  daemon = await startDaemon(home, {
+    proxyPort,
+    capabilities: { ...sandboxCaps("alpha"), cores: 16, memoryGb: 32 },
+    backups: false,
+    defaultHeartbeat: false,
+    archiveIntervalMs: false,
+    lookIntervalMs: false,
+    ciWatchMs: false,
+    wakeWatchMs: false,
+    pullWatchMs: false,
+    docker: docker.runner,
+    dockerBinary: binary,
+    measure: async (reason, body, limit) => {
+      const threads = ceilingThreads(body, limit);
+      return { at: Date.now(), tookMs: 1, reason, body: bodyFingerprint(body, limit), cpu: { single: REFERENCE_SINGLE, multi: REFERENCE_SINGLE * threads, threads, kernel: KERNEL } };
+    },
+    log: () => {},
+  });
+  await until(() => daemon.store.lww(`calibration:${daemon.identity.id}`) !== null, 15_000, "its calibration");
+  await api("setProvider", { id: "stand-in", kind: "openai", baseUrl: `http://127.0.0.1:${models.port}/v1` });
+  for (const role of ["planner", "engineer", "reviewer"]) {
+    await api("setRoster", { role, models: [`stand-in/${role}`] });
+    await api("setPrice", { model: `stand-in/${role}`, input: 1, output: 2 });
+  }
+  await api("saveAgent", { id: "ada", name: "Ada", role: "engineer" });
+  await api("setPublicOrigin", { origin: `http://127.0.0.1:${proxyPort}` });
+  await api("switchApps", { on: true, asks: APP_ASKS });
+  const local = new Database(join(home.dir, "local.db"));
+  local.query("INSERT INTO oauth_grants (id, resource, client, kind, name, redirect, scopes, waiting, terms, by, created_at, expires_at) VALUES (?, '/mcp', 'https://app.example.test/c.json', 'metadata', ?, 'https://app.example.test/cb', '[\"chat\"]', '[]', '{}', ?, ?, ?)").run(GRANT.id, GRANT.name, daemon.identity.id, Date.now(), Date.now() + 86_400_000);
+  local.query("INSERT INTO oauth_tokens (hash, kind, grant_id, expires_at, created_at) VALUES ('h', 'refresh', ?, ?, ?)").run(GRANT.id, Date.now() + 86_400_000, Date.now());
+  local.close();
+});
+
+afterAll(async () => {
+  await daemon?.stop();
+  models.stop(true);
+  expect(existsSync(refused) ? readFileSync(refused, "utf8") : "").toBe("");
+  for (const dir of [root, at]) rmSync(dir, { recursive: true, force: true });
+});
+
+test("an app's task you approve runs in a VM of its own beside its agent's, none of it in hers, and that VM is gone as it ends", async () => {
+  const team = new TeamStore(join(home.dir, "team.db"));
+  const asked = team.createTask({ room: team.direct("ada").id, assignee: "ada", title: "Theirs", goal: "TASK_THEIRS: write the file.", budgetUsd: 2 }, { words: { of: "app", app: GRANT } });
+  team.close();
+  await api("controlTeam", { task: asked.id, action: "approve", app: GRANT.id });
+  await ended(asked.id);
+  expect(await task(asked.id)).toMatchObject({ status: "done", verified: true, error: null });
+  const ada = `invincible-sbx-${(await api<TeamSnapshot>("team")).agents.find((one) => one.id === "ada")!.workspace!.id}`;
+  const wrote = (tag: string) => docker.execs.filter((e) => e.cmd.join(" ").includes(`write-${tag}`)).map((e) => e.container);
+  expect(wrote("theirs").length).toBeGreaterThan(0);
+  expect(wrote("theirs").every((container) => container !== ada)).toBe(true);
+  expect(docker.running()).toBe(1);
+  const said = (await api<{ entries: { resource: string; detail?: string }[] }>("ledger")).entries.filter((line) => line.resource === "sandbox.task-lease").map((line) => line.detail);
+  expect(said).toEqual([expect.stringContaining(`a connected app's task ${asked.id}: a VM of its own beside`)]);
+  // (The node's own loop asks the models: nothing in its VM needs one.)
+  expect(said[0]).toContain("for no model alone");
+  // Yours, after it, is in hers.
+  const { task: yours } = await api<{ task: TeamTask }>("createTeamTask", { room: asked.room, assignee: "ada", title: "Yours", goal: "TASK_YOURS: write the file.", budgetUsd: 2 });
+  await ended(yours.id);
+  expect(wrote("yours").length).toBeGreaterThan(0);
+  expect(wrote("yours").every((container) => container === ada)).toBe(true);
+});

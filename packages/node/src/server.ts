@@ -258,7 +258,7 @@ import { dirname as dirOf, resolve as resolvePath } from "node:path";
 import { fileURLToPath as pathOfUrl } from "node:url";
 import { APP_ASKS, APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appName, appGiver, appOfCaller, fitLedger, grantOfArm, type TeamTask as AskedTask } from "@invincible/core";
 import { AuthServer } from "./auth-server.ts";
-import { APP_RESOURCE, AppError, Apps, servesApps } from "./apps.ts";
+import { APP_RESOURCE, AppError, Apps, appTaskUnrun, servesApps } from "./apps.ts";
 import { appTools } from "./app-tools.ts";
 import { serveMcp } from "./mcp-remote.ts";
 import { sourceOf } from "./sso.ts";
@@ -1465,7 +1465,7 @@ export function createApp(ctx: AppContext) {
    */
   const outOfReach = (sandbox: SandboxView | null | undefined): void => {
     if (sandbox?.seat) throw new HttpError(403, "that is a seat's VM, the node's own: no route reaches into it");
-    if (sandbox?.task) throw new HttpError(403, "that is another node's task's VM, the node's own: no route reaches into it");
+    if (sandbox?.task) throw new HttpError(403, "that is a VM of another node's task, or a connected app's, the node's own: no route reaches into it");
   };
   /** Other nodes' tasks' VMs on this node (task-vms.ts): each its own, beside its agent's, gone as its task ends. */
   const taskVms = new TaskVms({ host: () => ctx.sandbox ?? null, log: ctx.log });
@@ -3336,14 +3336,14 @@ export function createApp(ctx: AppContext) {
     const store = ctx.team!.store;
     const ended = (id: string) => {
       const task = store.task(id);
-      return task?.givenBy?.startsWith("node:") === true && (task.status === "done" || task.status === "failed" || task.status === "stopped");
+      return (task?.givenBy?.startsWith("node:") === true || task?.app !== undefined) && (task.status === "done" || task.status === "failed" || task.status === "stopped");
     };
     const sweepable = (id: string) => ended(id) || !store.task(id);
     // What runs of them cut off left on an agent's side is asked of only where there can be any (the eighth fabric review's
     // R8-2): with the fabric on, or of an agent another node handed a task this node knows. One whose fabric is off asks
     // its other agents' VMs nothing more as it starts than it did before.
     const fabricOn = (await ctx.fabricSetting?.().catch(() => null))?.on === true;
-    const handedTo = (agent: string) => store.tasks().some((task) => task.assignee === agent && task.givenBy?.startsWith("node:") === true);
+    const handedTo = (agent: string) => store.tasks().some((task) => task.assignee === agent && (task.givenBy?.startsWith("node:") === true || task.app !== undefined));
     for (const member of store.agents()) {
       if (!member.workspace) continue;
       try {
@@ -3449,12 +3449,13 @@ export function createApp(ctx: AppContext) {
       },
       seatWindow: (seat, window) => seatRuns.window(seat.id, window),
       // Another node's task's own VM (the fabric's R3-1 (a)), beside its agent's on this node: leased its models alone, on
-      // the providers with a key now that serve them, as its prepare's lease is (never your keys, nor its repository).
+      // the providers with a key now that serve them, as its prepare's lease is (never your keys, nor its repository). A
+      // connected app's has one too.
       handedVm: async (member, task, models, signal) => {
         const bound = teamMember(member.id).workspace;
-        if (!bound || bound.node !== ctx.identity.id || !ctx.sandbox) throw new Error("another node's task runs beside its agent's VM on this node, and this agent's VM isn't here");
+        if (!bound || bound.node !== ctx.identity.id || !ctx.sandbox) throw new Error(`${task.app ? "a connected app's" : "another node's"} task runs beside its agent's VM on this node, and this agent's VM isn't here`);
         const providers = keyedProviders().filter((id) => models.some((ref) => ref.startsWith(`${id}/`)));
-        return taskVms.open({ vm: bound.id, task: task.id, providers, models }, signal);
+        return taskVms.open({ vm: bound.id, task: task.id, ...(task.app ? { app: true as const } : {}), providers, models }, signal);
       },
       // An agent's own task's gates in rounds of their own beside its VM, asked for an agent whose setting asks for them
       // (Agent.rounds: own-task gates, step 3), where this node makes rounds and its VM is here. None for a task, and they
@@ -3713,7 +3714,10 @@ export function createApp(ctx: AppContext) {
       const team = ctx.team;
       let task: AskedTask | null = null;
       const why = known.ask(grant, input.agent, input.budgetUsd, () => {
-        teamMember(input.agent);
+        const member = teamMember(input.agent);
+        const at = member.workspace?.node;
+        const unrun = appTaskUnrun({ makes: ctx.sandbox?.makesGateRounds() === true, agent: member.name, elsewhere: at !== undefined && at !== ctx.identity.id ? (ctx.store.device(at)?.name ?? "another node") : null });
+        if (unrun) throw new HttpError(409, unrun);
         const room = teamOf().direct(input.agent);
         const made = teamOf().proposeTask({ room: room.id, assignee: input.agent, title: input.title, goal: input.goal, budgetUsd: input.budgetUsd }, { words: { of: "app", app: { id: grant.id, name: grant.client.name } } });
         team.store.noteTask(made.id, `Asked by the app ${appName(grant.client.name)} you connected (${grant.id}), within its spend limit of $${grant.dailyUsd.toFixed(2)} a day. Its words are the app's, not yours: it runs only if you approve it.`.slice(0, 500));

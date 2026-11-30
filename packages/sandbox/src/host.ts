@@ -455,9 +455,11 @@ export interface SeatVmInput {
   run: string;
 }
 
-/** A VM for another node's task (createTaskVm): the task, the agent's VM it is made beside (sharing nothing of it), and its lease. */
+/** A VM for another node's task, or a connected app's (createTaskVm): the task, the agent's VM it is made beside (sharing nothing of it), and its lease. */
 export interface TaskVmInput {
   task: string;
+  /** A connected app's task; left out, another node's. */
+  app?: true;
   /** The agent's own VM on this host, whose image, size and network it is made with: nothing of its store is shared. */
   beside: string;
   run: string;
@@ -2773,12 +2775,13 @@ export class SandboxHost {
    * first option: pipe). Leased the task's models alone (never your keys, nor its repository), renewed with the agent's
    * (renewTeam); labelled with its task. It goes as the task ends (destroy), and with it whatever the task started there;
    * one an earlier process left is swept as its node starts. On a Linux host with Docker: a Mac refuses (its agents' VMs
-   * take no other node's task, handoff.ts).
+   * take no other node's task, handoff.ts). A connected app's task (`app`) has one the same way.
    */
   async createTaskVm(input: TaskVmInput, signal?: AbortSignal): Promise<SandboxView> {
-    if (this.apple) throw new SandboxError("another node's task is taken only on a Linux host with Docker", 424);
+    const whose = input.app ? "a connected app's task" : "another node's task";
+    if (this.apple) throw new SandboxError(`${whose} is ${input.app ? "run" : "taken"} only on a Linux host with Docker`, 424);
     const own = await this.get(input.beside);
-    if (!own || own.ephemeral) throw new SandboxError("another node's task's VM is made beside an agent's own VM on this host, and that one is not here", 404);
+    if (!own || own.ephemeral) throw new SandboxError(`${whose}'s VM is made beside an agent's own VM on this host, and that one is not here`, 404);
     // (A task that ends while its VM waits for room leaves the queue: none is made for it then. The fourth review's I-2. Its
     // disk as big as its agent's, where this host holds a VM's disk to a size: its clone of the repository is in it.)
     const vm = await this.create(
@@ -2791,9 +2794,9 @@ export class SandboxHost {
     if (!(await this.writeLease(vm.id, gatewayEnv(minted.token, [...input.providers])))) {
       // (Removed, which revokes its token: its commands would find no lease where they read one.)
       await this.destroy(vm.id, { run: input.run }).catch(() => {});
-      throw new SandboxError("could not give another node's task's VM its lease, so it was removed", 424);
+      throw new SandboxError(`could not give ${whose}'s VM its lease, so it was removed`, 424);
     }
-    this.opts.ledger({ class: "modify", resource: "sandbox.task-lease", target: vm.name, verdict: "allow", run: input.run, detail: `another node's task ${input.task}: a VM of its own beside ${containerName(input.beside)}, sharing nothing of its store; model access capped at ${TEAM_LEASE_MINUTES} minutes and 500 requests, for ${input.models.join(", ") || "no model"} alone` });
+    this.opts.ledger({ class: "modify", resource: "sandbox.task-lease", target: vm.name, verdict: "allow", run: input.run, detail: `${whose} ${input.task}: a VM of its own beside ${containerName(input.beside)}, sharing nothing of its store; model access capped at ${TEAM_LEASE_MINUTES} minutes and 500 requests, for ${input.models.join(", ") || "no model"} alone` });
     return vm;
   }
 

@@ -15,6 +15,9 @@ import type { SandboxHost } from "@invincible/sandbox";
  * ruling): no network, no lease, nothing of the task's VM in it, and no process of the task's ever run there. It is given
  * the task's tree through this host as the round begins, and goes when the next round begins, or with the task, as the
  * task's VM does.
+ *
+ * A connected app's task (docs/CONNECTED-APPS.md) is run the same way, for the same reason: its agent's own VM keeps what
+ * it wrote there into the agent's next task, which holds your keys.
  */
 
 /** How long after a removal that failed it is tried again, at first; each one that fails waits twice as long, up to RETRY_MAX_MS. */
@@ -56,6 +59,8 @@ export const TASK_VM_MINUTES = 2 * 24 * 60;
 export interface TaskVmAsk {
   vm: string;
   task: string;
+  /** A connected app's task; left out, another node's. */
+  app?: true;
   providers: readonly string[];
   models: readonly string[];
 }
@@ -119,7 +124,7 @@ export class TaskVms {
     for (const [id, run] of [...this.lingering]) await this.remove(host, id, run);
     const run = `handed.${ask.task}`;
     // (Its work's own signal: a task that ends while its VM waits for room has none made.)
-    const vm = (await host.createTaskVm({ task: ask.task, beside: ask.vm, run, providers: ask.providers, models: ask.models, ttlMinutes: TASK_VM_MINUTES }, signal)).id;
+    const vm = (await host.createTaskVm({ task: ask.task, ...(ask.app ? { app: true as const } : {}), beside: ask.vm, run, providers: ask.providers, models: ask.models, ttlMinutes: TASK_VM_MINUTES }, signal)).id;
     let released = false;
     // (Its gates' rounds, each in a VM of its own beside it: the next round's, and the task's end, remove the one before.)
     const { round, endRound } = this.roundsOf(host, { vm, task: ask.task, beside: ask.vm, run }, () => released);
