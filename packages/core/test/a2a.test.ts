@@ -151,3 +151,22 @@ describe("what an outside agent sends back", () => {
     expect(signInAddress({ parts: [{ text: "http://login.example.test" }, { url: "https://u:p@login.example.test" }] })).toBeNull();
   });
 });
+
+describe("what an outside agent may make the node work out", () => {
+  test("a file's bytes are counted over its base64, which is checked first: anything else isn't a file (N1)", () => {
+    for (const [raw, bytes] of [["aGk=", 2], ["aGk", 2], ["", 0], ["aGkh", 3], ["_-_-", 3], ["/+/+", 3], ["aA==", 1]] as const) {
+      expect([raw, A2APart.safeParse({ raw }).success]).toEqual([raw, true]);
+      expect([raw, artifactView({ artifactId: "a", parts: [{ raw }] }).files[0]!.bytes]).toEqual([raw, bytes]);
+    }
+    const bad = ["=", "a", "====", "aGk=x", "aG k", "aGk\n", "aGk===", "é", "a=Gk"];
+    for (const raw of bad) {
+      expect([raw, A2APart.safeParse({ raw }).success]).toEqual([raw, false]);
+      expect([raw, artifactView({ artifactId: "a", parts: [{ raw }] }).files[0]!.bytes]).toEqual([raw, null]);
+    }
+    const began = performance.now();
+    artifactView({ artifactId: "a", parts: [{ raw: `${"=".repeat(60_000)}x` }] });
+    expect(A2APart.safeParse({ raw: `${"=".repeat(1_000_000)}x` }).success).toBe(false);
+    expect(A2APart.safeParse({ raw: `${"A".repeat(1_000_000)}=====` }).success).toBe(false);
+    expect(performance.now() - began).toBeLessThan(1500);
+  }, 30_000);
+});

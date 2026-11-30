@@ -51,11 +51,29 @@ export const A2A_INTERRUPTED: ReadonlySet<A2ATaskState> = new Set(["TASK_STATE_I
 
 export const A2ARole = z.enum(["ROLE_UNSPECIFIED", "ROLE_USER", "ROLE_AGENT"]);
 
+/**
+ * The bytes a base64 text is (either alphabet, its padding there or not), or null where it isn't base64: each character
+ * looked at once, from the first (an expression anchored at the end tries every "=" as the first of its padding).
+ */
+export function base64Bytes(text: string): number | null {
+  let end = text.length;
+  while (end > 0 && text.length - end < 2 && text.charCodeAt(end - 1) === 0x3d) end--;
+  if (end % 4 === 1 || (end < text.length && text.length % 4 !== 0)) return null;
+  for (let i = 0; i < end; i++) {
+    const c = text.charCodeAt(i);
+    const one = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c === 0x2b || c === 0x2f || c === 0x2d || c === 0x5f;
+    if (!one) return null;
+  }
+  return Math.floor((end * 3) / 4);
+}
+
 /** A Part: exactly one of text, raw (base64), url or data, and what any part may carry beside it. */
 export const A2APart = z
   .object({
     text: Str(A2A_LIMITS.answerBytes).optional(),
-    raw: Str(A2A_LIMITS.answerBytes).optional(),
+    raw: Str(A2A_LIMITS.answerBytes)
+      .refine((raw) => base64Bytes(raw) !== null, "isn't base64")
+      .optional(),
     url: Url.optional(),
     data: z.unknown().optional(),
     mediaType: Str(256).optional(),
@@ -593,7 +611,7 @@ export function artifactView(artifact: A2AArtifact): OutsideArtifactView {
     if (typeof part.text === "string") words.push(part.text);
     else if (part.data !== undefined) words.push(JSON.stringify(part.data) ?? "");
     else if (part.url !== undefined) files.push({ name: part.filename ?? null, mediaType: part.mediaType ?? null, url: part.url, bytes: null });
-    else if (part.raw !== undefined) files.push({ name: part.filename ?? null, mediaType: part.mediaType ?? null, url: null, bytes: Math.floor((part.raw.replace(/=+$/, "").length * 3) / 4) });
+    else if (part.raw !== undefined) files.push({ name: part.filename ?? null, mediaType: part.mediaType ?? null, url: null, bytes: base64Bytes(part.raw) });
     size += words.at(-1)?.length ?? 0;
   }
   const text = plainText(words.join("\n\n"));
