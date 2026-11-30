@@ -6,8 +6,8 @@ import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotoc
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, REFERENCE_SINGLE, type RouteName, routes, type SandboxView } from "@invincible/core";
-import { foundFleet, LedgerStore } from "@invincible/ledger";
+import { type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, clientIdFromKey, REFERENCE_SINGLE, type RouteName, routes, type SandboxView, type Scope, signRequest } from "@invincible/core";
+import { enrollDevice, foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { servesApps } from "../src/apps.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -151,7 +151,7 @@ beforeAll(async () => {
     wakeWatchMs: false,
     pullWatchMs: false,
     // The app's metadata document, at its https address (a stand-in for its host), and that host's public address.
-    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => (String(input) === CIMD ? Response.json(metadata, { headers: { "cache-control": "max-age=60" } }) : fetch(input, init))) as typeof fetch,
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => (new Headers(init?.headers).get("host") === new URL(CIMD).host && new URL(String(input)).pathname === new URL(CIMD).pathname ? Response.json(metadata, { headers: { "cache-control": "max-age=60" } }) : fetch(input, init))) as typeof fetch,
     appsLookup: async (host) => (host === "app.example.test" ? ["203.0.113.10"] : []),
     docker: docker.runner,
     measure,
@@ -308,6 +308,63 @@ describe("an app connects", () => {
     const request = visit.headers.get("location")!.split("/#/apps/allow/")[1];
     expect((await as("appConsent", { request, allow: true }, { origin: "https://relay.example.test" })).status).toBe(403);
     expect((await as("appConsent", { request, allow: true })).status).toBe(403);
+  });
+});
+
+/** A device of yours, as a paired phone or a browser is: its own P-256 key, its scopes, its requests signed to the proxied listener. */
+async function phone(scopes: Scope[]) {
+  const keys = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])) as CryptoKeyPair;
+  const device = clientIdFromKey(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)));
+  enrollDevice(daemon.store, daemon.identity, { device, name: "A phone", kind: "client", scopes });
+  const sign = async (m: Uint8Array) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, m as Uint8Array<ArrayBuffer>));
+  const ask = async (name: RouteName, input: unknown = {}, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> => {
+    const route = routes[name];
+    const body = route.method === "POST" ? new TextEncoder().encode(JSON.stringify(input)) : new Uint8Array();
+    const signed = await signRequest(device, sign, route.method, route.path, body, Date.now(), daemon.identity.id);
+    const answer = await fetch(`${origin}${route.path}`, { method: route.method, headers: { ...signed, "content-type": "application/json", ...headers }, ...(route.method === "POST" ? { body } : {}) });
+    return { status: answer.status, body: await answer.json() };
+  };
+  return { device, ask };
+}
+
+/** A client sent to sign in, and the request its visit made. */
+async function asking(provider: Provider): Promise<string> {
+  await expect(new Client({ name: "test-app", version: "1.0.0" }).connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: provider }))).rejects.toBeInstanceOf(UnauthorizedError);
+  return (await fetch(provider.authorizeAt!, { redirect: "manual" })).headers.get("location")!.split("/#/apps/allow/")[1]!;
+}
+
+describe("a device of yours allows an app", () => {
+  test("signed by its own key, within what it holds: no more scope, no money, no approval; and revoked, what it allowed ends with it", async () => {
+    const mine = await phone(["mind:read", "chat"]);
+    const provider = new Provider(CIMD);
+    const request = await asking(provider);
+    expect((await mine.ask("appRequest", { id: request })).body).toMatchObject({ client: { name: "Test App" }, holds: ["mind:read", "chat"], admin: false, resource: { path: "/mcp" } });
+    const choice = { request, allow: true, scopes: ["mind:read", "chat", "sandbox"] };
+    // From a page elsewhere, or none; and money, which is yours from a device that holds fleet:admin.
+    expect((await mine.ask("appConsent", choice, { origin: "https://relay.example.test" })).status).toBe(403);
+    expect((await mine.ask("appConsent", choice)).status).toBe(403);
+    expect((await mine.ask("appConsent", { ...choice, dailyUsd: 1 }, { origin })).status).toBe(403);
+    const allowed = await mine.ask("appConsent", choice, { origin });
+    expect(allowed.status).toBe(200);
+    const grant = allowed.body.grant as AppGrantView;
+    expect(grant).toMatchObject({ scopes: ["mind:read", "chat"], waiting: ["sandbox"], dailyUsd: 0, by: mine.device });
+    for (const [name, input] of [["approveApp", { id: grant.id, approve: true }], ["limitApp", { id: grant.id, dailyUsd: 5 }], ["switchApps", { on: false }]] as const) expect([name, (await mine.ask(name, input)).status]).toEqual([name, 403]);
+
+    const transport = new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: provider });
+    await transport.finishAuth(new URL(allowed.body.redirect).searchParams.get("code")!);
+    const call = () => rpc(provider.saved!.access_token, { jsonrpc: "2.0", id: 1, method: "tools/list" }, { "mcp-protocol-version": "2025-11-25" });
+    expect((await call()).status).toBe(200);
+    expect((await as("revokeDevice", { device: mine.device })).status).toBe(200);
+    expect((await call()).status).toBe(401);
+    expect((await fetch(`${origin}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: provider.saved!.refresh_token!, client_id: CIMD }) })).status).toBe(400);
+    expect((await as<AppsView>("apps")).body.grants.find((g) => g.id === grant.id)?.state).toBe("revoked");
+  });
+
+  test("one that lacks a scope can't give it", async () => {
+    const reader = await phone(["mind:read"]);
+    const request = await asking(new Provider(CIMD));
+    expect((await reader.ask("appConsent", { request, allow: true, scopes: ["mind:read", "chat"] }, { origin })).status).toBe(403);
+    expect((await reader.ask("appConsent", { request, allow: true, scopes: ["mind:read"] }, { origin })).body.grant.scopes).toEqual(["mind:read"]);
   });
 });
 

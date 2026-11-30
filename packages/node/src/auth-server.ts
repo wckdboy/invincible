@@ -17,6 +17,7 @@ import {
   RegisteredClientId,
   appArm,
   redirectProblem,
+  redirectRegistered,
   returnsOf,
   type Returns,
   sha256B64u,
@@ -116,6 +117,8 @@ export interface PendingAuthorization {
 export type AuthEvent =
   | { kind: "reused"; grant: Grant; what: "code" | "refresh token" }
   | { kind: "ended-by-app"; grant: Grant }
+  /** You allowed it, and the app never came back for its tokens: its grant ended with its code. */
+  | { kind: "unfinished"; grant: Grant }
   /** Something it asked would have spent past its day (refused), or what it spent took it there. */
   | { kind: "limit"; grant: Grant; usd: number; left: number };
 
@@ -140,6 +143,8 @@ export interface AuthServerOptions {
   fetch?: typeof fetch;
   /** How a metadata document's host is resolved, to refuse a private one (tests: a stand-in). */
   lookup?: (host: string) => Promise<string[]>;
+  /** Whether the device that allowed a grant is still yours: revoked, what it allowed ends with it. Absent: it is. */
+  stands?: (device: string) => boolean;
   now?: () => number;
   onEvent?: (event: AuthEvent) => void;
   log?: (line: string) => void;
@@ -160,15 +165,23 @@ function page(title: string, words: string, status: number): Response {
   return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_CSP, ...HEADERS } });
 }
 
-/** Whether an address is one a metadata document's host may never be: loopback, private, link-local, shared, multicast. */
+/**
+ * Whether an address is one a metadata document's host may never be: anything but a public unicast one, however it is
+ * written. IPv4: loopback, private, link-local, shared (100.64/10), the IETF's own, benchmarking, multicast and reserved
+ * (the documentation ranges, which nothing routes, aside). IPv6: only global unicast (2000::/3), and of it none that
+ * carries an IPv4 address or is special (2001::/23, 2001:db8::/32, 6to4's 2002::/16); so no mapped, translated or local
+ * form. What isn't an address is refused too.
+ */
 export function privateAddress(address: string): boolean {
-  const v4 = address.startsWith("::ffff:") ? address.slice(7) : address;
-  if (isIP(v4) === 4) {
-    const [a, b] = v4.split(".").map(Number) as [number, number];
-    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
+  if (isIP(address) === 4) {
+    const [a, b, c] = address.split(".").map(Number) as [number, number, number];
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && (b === 168 || (b === 0 && c === 0) || (b === 88 && c === 99))) || (a === 198 && (b === 18 || b === 19));
   }
-  const v6 = address.toLowerCase();
-  return v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith("ff") || v6.startsWith("64:ff9b:") || v6.startsWith("::ffff:");
+  if (isIP(address) !== 6 || address.includes("%")) return true;
+  const head = address.split("::")[0]!.split(":");
+  const first = Number.parseInt(head[0] || "0", 16);
+  const second = Number.parseInt(head[1] || "0", 16);
+  return first < 0x2000 || first > 0x3fff || first === 0x2002 || first === 0x3fff || (first === 0x2001 && (second < 0x200 || second === 0xdb8));
 }
 
 /** How deep a client's metadata may nest (a registration's body, a metadata document): its fields are flat. */
@@ -244,6 +257,8 @@ interface Pending extends PendingAuthorization {
   challenge: string;
   state: string | null;
   source: string;
+  /** A device of yours has read it, on its consent page: no stranger's request pushes it out. */
+  opened: boolean;
 }
 
 /** What a grant is to the resource that asked: a live grant, or why the token is no one's. */
@@ -259,6 +274,8 @@ export class AuthServer {
   private readonly limits = new Limits();
   private readonly metadata = new Map<string, { client: AuthClient; until: number }>();
   private readonly resources: ProtectedResource[];
+  /** Metadata documents being fetched now. */
+  private fetching = 0;
 
   constructor(private readonly opts: AuthServerOptions) {
     this.db = opts.db;
@@ -399,15 +416,19 @@ export class AuthServer {
     const now = this.now();
     const kept = this.metadata.get(url);
     if (kept && kept.until > now) return kept.client;
+    if (this.fetching >= OAUTH_LIMITS.metadataAtOnce || !this.limits.allow("metadata", OAUTH_LIMITS.inAllPerMinute.metadata, now)) throw new Error("too many apps are asking to connect now: try again in a minute");
     const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
-    const addresses = isIP(host) ? [host] : await this.lookup(host).catch(() => [] as string[]);
-    if (!addresses.length) throw new Error(`its metadata document's host (${host}) doesn't resolve`);
-    if (addresses.some(privateAddress)) throw new Error(`its metadata document's host (${host}) is a private or local address, which this node never fetches`);
     let response: Response;
+    this.fetching++;
     try {
-      response = await this.fetch(url, { redirect: "manual", signal: AbortSignal.timeout(OAUTH_LIMITS.metadataTimeoutMs), headers: { accept: "application/json" } });
-    } catch {
-      throw new Error("its metadata document couldn't be fetched");
+      const addresses = isIP(host) ? [host] : await Promise.race([this.lookup(host), Bun.sleep(OAUTH_LIMITS.metadataTimeoutMs).then(() => [] as string[])]).catch(() => [] as string[]);
+      if (!addresses.length) throw new Error(`its metadata document's host (${host}) doesn't resolve`);
+      if (addresses.some(privateAddress)) throw new Error(`its metadata document's host (${host}) is a private or local address, which this node never fetches`);
+      response = await this.fetchAt(url, host, addresses[0]!).catch(() => {
+        throw new Error("its metadata document couldn't be fetched");
+      });
+    } finally {
+      this.fetching--;
     }
     if (response.status >= 300 && response.status < 400) throw new Error("its metadata document's address redirects, which this node never follows");
     if (!response.ok) throw new Error(`its metadata document's address answered ${response.status}`);
@@ -418,6 +439,9 @@ export class AuthServer {
       throw new Error("its metadata document isn't one (JSON with redirect_uris, within 16 KB and 16 levels deep)");
     }
     if (meta.client_id !== url) throw new Error("its metadata document's client_id isn't the address it was fetched from");
+    // What a document must hold, and must not (MCP 2026-07-28, client registration; the document's own draft, §4.1).
+    if (!meta.client_name || !clientWords(meta.client_name)) throw new Error("its metadata document gives no client_name");
+    if ("client_secret" in meta || "client_secret_expires_at" in meta || /^client_secret/.test(meta.token_endpoint_auth_method ?? "")) throw new Error("its metadata document names a shared secret, which one can't hold");
     const bad = meta.redirect_uris.find((uri) => redirectProblem(uri) !== null);
     if (bad) throw new Error(`a redirect it names can't be one: ${redirectProblem(bad)}`);
     const client: AuthClient = { id: url, kind: "metadata", name: nameOf(meta), redirectUris: meta.redirect_uris };
@@ -431,9 +455,32 @@ export class AuthServer {
     return client;
   }
 
+  /**
+   * A metadata document, fetched at the very address that was checked: the connection is to that address, while TLS
+   * still verifies the host's own name, so a name whose answer changes between the check and the fetch changes nothing.
+   */
+  private fetchAt(url: string, host: string, address: string): Promise<Response> {
+    const at = new URL(url);
+    const named = at.host;
+    at.hostname = isIP(address) === 6 ? `[${address}]` : address;
+    const init: RequestInit & { tls?: { serverName: string } } = {
+      redirect: "manual",
+      signal: AbortSignal.timeout(OAUTH_LIMITS.metadataTimeoutMs),
+      headers: { accept: "application/json", host: named },
+      ...(isIP(host) ? {} : { tls: { serverName: host } }),
+    };
+    return this.fetch(at.toString(), init);
+  }
+
+  /** Within a source's share of a minute, and then within what all sources may ask in it. */
+  private within(kind: "register" | "authorize", source: string): boolean {
+    const now = this.now();
+    return this.limits.allow(`${kind}:${source}`, OAUTH_LIMITS.perMinute[kind], now) && this.limits.allow(`all:${kind}`, OAUTH_LIMITS.inAllPerMinute[kind], now);
+  }
+
   /** Dynamic Client Registration (RFC 7591), the fallback: a public client with exact redirects, rate limited. */
   private async registerClient(req: Request, source: string): Promise<Response> {
-    if (!this.limits.allow(`register:${source}`, OAUTH_LIMITS.perMinute.register, this.now())) return json({ error: "slow_down", error_description: "too many registrations from here: try again in a minute" }, 429);
+    if (!this.within("register", source)) return json({ error: "slow_down", error_description: "too many registrations from here: try again in a minute" }, 429);
     let meta: ClientMetadata;
     try {
       meta = ClientMetadata.parse(parseBoundedJson(await readBoundedText(req as unknown as Response, OAUTH_LIMITS.metadataMaxBytes), METADATA_DEPTH));
@@ -460,7 +507,7 @@ export class AuthServer {
 
   private async authorize(req: Request, origin: string, source: string): Promise<Response> {
     const now = this.now();
-    if (!this.limits.allow(`authorize:${source}`, OAUTH_LIMITS.perMinute.authorize, now)) return page("Too many requests", "This address asked to connect too often. Wait a minute and try again.", 429);
+    if (!this.within("authorize", source)) return page("Too many requests", "This address asked to connect too often. Wait a minute and try again.", 429);
     const query = new URL(req.url).searchParams;
     // Each parameter once: a repeated one is read one way here and another way elsewhere.
     const one = (key: string): string | null | undefined => {
@@ -477,8 +524,9 @@ export class AuthServer {
     } catch (error) {
       return page("This app can't connect", `${(error as Error).message}.`, 400);
     }
-    // The redirect exactly as the app's own metadata names it: never one that only starts like it.
-    if (!client.redirectUris.includes(redirect) || redirectProblem(redirect) !== null) return page("This app can't connect", "Where it asked to return isn't one of the addresses its own metadata names.", 400);
+    // The redirect exactly as the app's own metadata names it (a native app's loopback one at whatever port it has): never
+    // one that only starts like it. The code is bound to this very one.
+    if (!redirectRegistered(client.redirectUris, redirect) || redirectProblem(redirect) !== null) return page("This app can't connect", "Where it asked to return isn't one of the addresses its own metadata names.", 400);
     const state = one("state");
     const back = (error: AuthorizeError, description: string): Response => {
       const to = new URL(redirect);
@@ -514,26 +562,40 @@ export class AuthServer {
       challenge: challenge.data,
       state: state ?? null,
       source,
+      opened: false,
     };
     this.makeRoom(source, now);
     this.pending.set(pending.id, pending);
     return new Response(null, { status: 303, headers: { location: `${origin}${this.opts.consentPath(pending.id)}`, ...HEADERS } });
   }
 
-  /** Room for one more waiting authorization: past a source's share its own oldest goes; past all of them, the oldest. */
+  /**
+   * Room for one more waiting authorization, never by refusing it: past a source's share its own oldest goes; with every
+   * place taken, the oldest of the source holding the most. One a device of yours has opened is neither counted nor
+   * pushed out (as Easy Connect keeps a sign-in past its provider): no stranger's request ends one you are reading.
+   */
   private makeRoom(source: string, now: number): void {
     for (const [id, p] of this.pending) if (p.expiresAt <= now) this.pending.delete(id);
-    const own = [...this.pending.values()].filter((p) => p.source === source);
-    if (own.length >= OAUTH_LIMITS.pendingPerSource) this.pending.delete(own.reduce((a, b) => (b.createdAt < a.createdAt ? b : a)).id);
-    if (this.pending.size >= OAUTH_LIMITS.pendingMax) this.pending.delete([...this.pending.values()].reduce((a, b) => (b.createdAt < a.createdAt ? b : a)).id);
+    const bySource = new Map<string, Pending[]>();
+    let waiting = 0;
+    for (const p of this.pending.values()) {
+      if (p.opened) continue;
+      waiting++;
+      bySource.set(p.source, [...(bySource.get(p.source) ?? []), p]);
+    }
+    const oldest = (list: Pending[]): Pending => list.reduce((a, b) => (b.createdAt < a.createdAt ? b : a));
+    const own = bySource.get(source) ?? [];
+    if (own.length >= OAUTH_LIMITS.pendingPerSource) this.pending.delete(oldest(own).id);
+    else if (waiting >= OAUTH_LIMITS.pendingMax) this.pending.delete(oldest([...bySource.values()].reduce((a, b) => (b.length > a.length ? b : a))).id);
   }
 
-  /** An authorization waiting for your consent, or null (gone, or never). */
+  /** An authorization waiting for your consent, or null (gone, or never); read by a device of yours, it is open. */
   request(id: string): PendingAuthorization | null {
     if (!AuthRequestId.safeParse(id).success) return null;
     const p = this.pending.get(id);
     if (!p || p.expiresAt <= this.now()) return null;
-    const { challenge: _c, state: _s, source: _src, ...view } = p;
+    p.opened = true;
+    const { challenge: _c, state: _s, source: _src, opened: _o, ...view } = p;
     return view;
   }
 
@@ -608,10 +670,10 @@ export class AuthServer {
       const record = this.codes.get(hash);
       if (!record || record.expiresAt <= now) return tokenError("invalid_grant", "that code is unknown or has ended");
       if (record.used) {
-        // A code used twice: whoever holds it, every token its grant was given ends (OAuth 2.1 §4.1.3).
+        // A code used twice: whoever holds it, its grant ends with every token it was given (OAuth 2.1 §4.1.3).
         this.codes.delete(hash);
         const grant = this.grant(record.grant);
-        this.endTokens(record.grant);
+        this.end(record.grant, "reused");
         if (grant) this.opts.onEvent?.({ kind: "reused", grant, what: "code" });
         return tokenError("invalid_grant", "that code was used already: every token it gave has ended");
       }
@@ -621,7 +683,7 @@ export class AuthServer {
       if (canonical && canonical !== this.resourceUrl(origin, record.resource)) return tokenError("invalid_target", "the code was given for another resource");
       record.used = true;
       const grant = this.grant(record.grant);
-      if (!grant || !live(grant, now)) return tokenError("invalid_grant", "its grant has ended");
+      if (!grant || !this.alive(grant)) return tokenError("invalid_grant", "its grant has ended");
       return this.issue(grant, now);
     }
 
@@ -632,12 +694,12 @@ export class AuthServer {
       if (!row || row.kind !== "refresh") return tokenError("invalid_grant", "that refresh token is unknown");
       const grant = this.grant(row.grant_id);
       if (row.used_at !== null) {
-        // Rotated already: someone else holds one of the two. Every token of the grant ends (OAuth 2.1 §4.3.1).
-        this.endTokens(row.grant_id);
+        // Rotated already: someone else holds one of the two. The grant ends with every token (OAuth 2.1 §4.3.1).
+        this.end(row.grant_id, "reused");
         if (grant) this.opts.onEvent?.({ kind: "reused", grant, what: "refresh token" });
         return tokenError("invalid_grant", "that refresh token was used already: every token of its grant has ended");
       }
-      if (row.expires_at <= now || !grant || !live(grant, now)) return tokenError("invalid_grant", "its grant has ended");
+      if (row.expires_at <= now || !grant || !this.alive(grant)) return tokenError("invalid_grant", "its grant has ended");
       if (grant.client.id !== clientId) return tokenError("invalid_grant", "that refresh token was given to another app");
       if (canonical && canonical !== this.resourceUrl(origin, grant.resource)) return tokenError("invalid_target", "that refresh token is for another resource");
       const narrowed = form.get("scope");
@@ -704,7 +766,7 @@ export class AuthServer {
     if (!row || row.kind !== "access") return { ok: false, why: "the token is unknown, or was revoked" };
     if (row.expires_at <= now) return { ok: false, why: "the token has expired" };
     const grant = this.grant(row.grant_id);
-    if (!grant || !live(grant, now)) return { ok: false, why: "its grant has ended" };
+    if (!grant || !this.alive(grant)) return { ok: false, why: "its grant has ended" };
     if (grant.resource !== resource) return { ok: false, why: "the token is for another resource" };
     return { ok: true, grant };
   }
@@ -716,7 +778,17 @@ export class AuthServer {
     return row ? grantOf(row) : null;
   }
 
+  /** Whether a grant is in force: not ended, not past its end, and given by a device that is still yours. */
+  alive(grant: Grant): boolean {
+    return grant.revokedAt === null && grant.expiresAt > this.now() && (this.opts.stands?.(grant.by) ?? true);
+  }
+
+  /** Every grant, the latest first; one whose app never came back for its tokens ends here, with its code. */
   grants(resource?: string): Grant[] {
+    const unfinished = this.db
+      .query<{ id: string }, [number]>("SELECT id FROM oauth_grants WHERE revoked_at IS NULL AND created_at <= ? AND NOT EXISTS (SELECT 1 FROM oauth_tokens WHERE grant_id = oauth_grants.id AND kind = 'refresh')")
+      .all(this.now() - OAUTH_LIMITS.codeTtlMs);
+    for (const { id } of unfinished) if (this.end(id, "never finished")) this.opts.onEvent?.({ kind: "unfinished", grant: this.grant(id)! });
     const rows = resource
       ? this.db.query<GrantRow, [string]>("SELECT * FROM oauth_grants WHERE resource = ? ORDER BY created_at DESC").all(resource)
       : this.db.query<GrantRow, []>("SELECT * FROM oauth_grants ORDER BY created_at DESC").all();
@@ -801,8 +873,6 @@ export class AuthServer {
     this.db.query("UPDATE oauth_grants SET used_at = ? WHERE id = ?").run(this.now(), id);
   }
 }
-
-const live = (grant: Grant, now: number): boolean => grant.revokedAt === null && grant.expiresAt > now;
 
 /** A client's own name for itself, cleaned to one plain line; where it gives none, where it returns. */
 function nameOf(meta: ClientMetadata): string {

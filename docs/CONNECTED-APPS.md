@@ -37,7 +37,8 @@ notices). You choose each part on the consent page:
   $0 unless you say, and then nothing that spends works; the page and the refusal say how to raise it (Settings →
   Connected apps, `invincible apps limit`). Only a device that holds `fleet:admin` sets one above $0. What spends:
   the tasks it asks for. Its sandboxes have no network and no models, `decide` is held back, and it runs no chat turns.
-- **An expiry**: 1, 7, 30 or 90 days (30 unless you say). Its tokens never outlive it.
+- **An expiry**: 1, 7, 30 or 90 days (30 unless you say). Its tokens never outlive it. It ends with the device that
+  allowed it, too: revoke that device, and its apps are refused at their next call.
 
 Its tools are the primary's own (`tools.ts`, as stdio's), cut to its scopes, run in the node as the agent
 `app.<grant>` through the same routes, scope checks and input validation as every agent's. Two tools are its own:

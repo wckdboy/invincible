@@ -1804,14 +1804,23 @@ internet, so it is off until you open it, and small.
 - **Who may connect, and how it is known.** Any client may ask; only you allow it. Every client is public: its proof is
   PKCE, `S256` alone (no challenge, or `plain`, or a challenge with no method, which means plain, is refused back at
   the app). A client is known by its Client ID Metadata Document first: its client_id an https URL with a path and no
-  query, fetched with no redirects, in 5 s, 16 KB at most, never from a host that resolves to a loopback, private,
-  link-local, shared (100.64/10, Tailscale's), multicast or IPv4-mapped address; taken only if its `client_id` is that
-  URL exactly and its `redirect_uris` hold the one asked, and kept at most an hour (its `Cache-Control`). Registration
+  query, fetched with no redirects, in 5 s, 16 KB at most, never where any address its host resolves to isn't a public
+  one (`privateAddress`: IPv4's loopback, private, link-local, shared, benchmarking and reserved ranges; of IPv6, anything
+  but global unicast, and none of it that carries an IPv4 address), and at the very address checked: the connection is to
+  that address while TLS verifies the host's own name, so a name whose answer changes in between changes nothing; taken
+  only if its `client_id` is that URL exactly, it gives a `client_name`, it names no shared secret, and its
+  `redirect_uris` hold the one asked, and kept at most an hour (its `Cache-Control`). Registration
   is the fallback, rate limited, and a registered client's id (`dcr_…`) is never an https URL. A redirect must be
   https, plain http at this computer's own address, or an app's own scheme (RFC 8252), never `javascript:`, `data:`,
-  `file:` or the like, with no fragment or credentials; it is matched exactly. Until the client and its redirect are
+  `file:` or the like, with no fragment or credentials; it is matched exactly, but for a native app's loopback redirect,
+  which is the registered one at whatever port the app has (OAuth 2.1 requires it: its host and everything after the port
+  stay exact, and the code is bound to the port asked). An app's own scheme goes past MCP's "localhost or https" on
+  purpose: Cursor returns to `cursor://`, and the page says so loudly. Until the client and its redirect are
   known good, a failure is a page of the node's, never a redirect; after, every answer carries the client's `state`
   and `iss` (RFC 9207). Each parameter is taken once: a repeated one is refused.
+- **What strangers can cost.** Each source's share of a minute (above), and over all sources 120 authorizations, 40
+  registrations and 40 metadata documents fetched, 8 at once. Past a source's waiting requests, or all of them, the oldest
+  of that source, or of the source holding the most, makes room; one a device of yours has opened is never pushed out.
 - **Nothing is granted but by you, on the node's own page.** The authorization waits (ten minutes, in memory, 8 a
   source and 64 in all) while your browser is sent to the node's web app at its public origin. There you are signed in
   already, or you sign in as Easy Connect has it. The page says what the app calls itself (quoted: its claim), the
@@ -1831,12 +1840,14 @@ internet, so it is off until you open it, and small.
   - **what it reads**: your memory and the ledger, or the ledger alone (`ledger`, `notices`, `needs_you`);
   - **which agents** it may ask for work (none unless you name them);
   - **its spend limit** in dollars a day ($0 unless a device that holds `fleet:admin` says more);
-  - **its end**: 1, 7, 30 or 90 days. Its tokens never outlive it.
+  - **its end**: 1, 7, 30 or 90 days. Its tokens never outlive it. It ends sooner if its sign-in is used twice, if its app
+    never comes back for its tokens, and with the device that allowed it: revoke that device (here, or on another node
+    once its event arrives) and what it allowed is refused at its next call, and not renewed.
 - **Tokens.** Codes: single use, five minutes, bound to the client, its redirect, its challenge and the resource; one
-  used twice ends every token its grant was given. Access tokens: fifteen minutes, bound to the resource they were
+  used twice ends its grant, with every token it was given. Access tokens: fifteen minutes, bound to the resource they were
   given for (RFC 8707: the resource is required at the authorization, must be this node's MCP endpoint, and a token
-  request naming another is refused), refused at any other. Refresh tokens rotate at each use; one used twice ends every
-  token of its grant, and you are told. Each is kept as its SHA-256. The app's own revocation of its refresh token
+  request naming another is refused), refused at any other. Refresh tokens rotate at each use; one used twice ends its
+  grant, with every token of it, and you are told. Each is kept as its SHA-256. The app's own revocation of its refresh token
   ends its grant. An app's token opens `/mcp` alone: it is no arm token, admin token or signature, and `/api/*` and
   every other listener refuse it.
 - **The MCP endpoint.** Streamable HTTP, stateless: a 2026-07-28 request is answered as it is (its version in its
@@ -1895,7 +1906,11 @@ internet, so it is off until you open it, and small.
   metadata document and by registration, a 2025-06-18 client and a 2026-07-28 one over raw requests, Origin, method,
   token, the scopes cut, a wider scope waiting, an outward call asking, a private connector refused, the spend limit, a
   revocation, a refresh token used twice, the notices, an app's sandbox isolated, a consent from another origin
-  refused; fourteen mutations, each red), `packages/node/test/app-asks.test.ts` (the primary can't approve an app's
+  refused; fourteen mutations, each red), `auth-server-strangers.test.ts` (a loopback redirect's port, a metadata document's fields, its host's addresses and the
+  one it is fetched at, the caps over all sources, a request you have open, and what ends a grant), in `apps.e2e.test.ts`
+  a real device of yours that holds the everyday scopes alone (its key signs its consent; it gives no scope it lacks and
+  no money, approves nothing, and revoked takes what it allowed with it; three more mutations, each red),
+  `packages/node/test/app-asks.test.ts` (the primary can't approve an app's
   ask; what an app committed), `apps-list.test.ts` (an A2A grant listed beside an MCP one, each saying which, and a
   consent split as its resource says), `apps-cli.test.ts`, and the web app's `views/apps.test.ts`. The authorization
   server's tests also hold a grant to its resource both ways (an MCP grant's token refused at `/a2a`, an A2A grant's at
@@ -1912,9 +1927,6 @@ internet, so it is off until you open it, and small.
     says so. Allow only what you just started yourself.
   - **A bearer token is good to whoever holds it** for fifteen minutes; a stolen refresh token is good until either side
     uses it twice, which ends them all.
-  - **The metadata document's host is resolved, then fetched by name**, so a name whose answers change between the two
-    could make the node send one GET to a private address (no redirects, 16 KB, 5 s, its answer read only as client
-    metadata and never shown).
   - **The Host header isn't checked**: the issuer and the resource are the public origin, and a client that checks the
     resource its metadata names against the address it used (as the SDK's does) won't take tokens through a relay.
   - **An approved task's goal is the app's words**, which reach the agent as the task's goal once you approve it, as a

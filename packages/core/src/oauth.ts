@@ -27,6 +27,9 @@ export const OAUTH_LIMITS = {
   redirectUrisMax: 10,
   /** A registration, an authorization, a token request, a revocation: each source's per minute. */
   perMinute: { register: 10, authorize: 30, token: 60, revoke: 60 },
+  /** And over all sources: what strangers from many places may ask, and the metadata documents fetched for them (so many at once). */
+  inAllPerMinute: { register: 40, authorize: 120, metadata: 40 },
+  metadataAtOnce: 8,
 } as const;
 
 /** A PKCE verifier or challenge's characters (RFC 7636 §4.1): S256's challenge is 43 of them. */
@@ -51,6 +54,24 @@ const NOT_AN_APP = new Set([
   "content", "resource", "res", "http", "https",
 ]);
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** A loopback redirect, apart from its port: its host, then everything after the port, as written. */
+const LOOPBACK_REDIRECT = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(\/[^#]*)?$/;
+
+/**
+ * Whether an authorization may return to `asked`: one of the redirects its client registered, exactly; or, for a native
+ * app's loopback redirect, that same one at another port, which the app takes from its system as it signs in (OAuth 2.1
+ * requires any port there: §4.1.2.1 and RFC 8252 §7.3). Its host and everything after the port stay exact, and nothing
+ * else of a redirect is loosened.
+ */
+export function redirectRegistered(registered: readonly string[], asked: string): boolean {
+  if (registered.includes(asked)) return true;
+  const at = LOOPBACK_REDIRECT.exec(asked);
+  return at !== null && registered.some((uri) => {
+    const one = LOOPBACK_REDIRECT.exec(uri);
+    return one !== null && one[1] === at[1] && one[2] === at[2];
+  });
+}
 
 /** Where a redirect returns: a site (https), this computer (http at a loopback address), or an app's own scheme. */
 export type Returns = "web" | "this-computer" | "app";

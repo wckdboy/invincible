@@ -45,8 +45,10 @@ function world(): World {
     now: () => clock.now,
     onEvent: (e) => events.push(e),
     lookup: async (host) => addresses.get(host) ?? [],
-    fetch: (async (input: RequestInfo | URL) => {
-      const url = String(input);
+    // (It is fetched at its checked address, its own name in the Host: told apart here by that name.)
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const at = new URL(String(input));
+      const url = `https://${new Headers(init?.headers).get("host")}${at.pathname}`;
       fetched.push(url);
       const doc = documents.get(url);
       if (!doc) return new Response("no", { status: 404 });
@@ -193,7 +195,7 @@ describe("authorization", () => {
     expect(w.fetched).toEqual([CIMD]);
     // (The shared range, 100.64/10, Tailscale's: built from its parts, as no address of it is written in this repository.)
     for (const address of ["127.0.0.1", "169.254.169.254", [100, 100, 100, 100].join("."), "192.168.1.1", "172.20.0.1", "::1", "fd7a:115c:a1e0::1", "fe80::1", "::ffff:10.0.0.1"]) expect(privateAddress(address)).toBe(true);
-    for (const address of ["203.0.113.7", "8.8.8.8", "2001:db8::1"]) expect(privateAddress(address)).toBe(false);
+    for (const address of ["203.0.113.7", "8.8.8.8", "2606:4700::1"]) expect(privateAddress(address)).toBe(false);
   });
 
   test("a metadata document nested 20,000 deep is refused on the node's page", async () => {

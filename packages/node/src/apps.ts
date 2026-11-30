@@ -112,9 +112,10 @@ export class Apps {
       this.limitReached(grant, "spend", `reached its spend limit ($${grant.dailyUsd.toFixed(2)} a day; $${event.left.toFixed(2)} left). Raise its limit in Settings → Permissions → Connected apps if you want it to do more.`);
       return;
     }
+    if (event.kind === "unfinished") return this.clear(grant.id);
     if (event.kind === "reused") {
-      this.opts.ledger({ class: "modify", target: grant.id, verdict: "deny", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} ${event.what} used twice: every token of the grant ended` });
-      this.opts.notice(appReusedNotice(grant.id), "alert", `"${grant.client.name}" had its sign-in used twice`, `A ${event.what} of the app "${grant.client.name}" was used twice, so someone else may hold one: every token of its grant has ended, and it must be allowed again to connect. If you didn't just reconnect it, revoke it in Settings → Permissions → Connected apps.`);
+      this.opts.ledger({ class: "modify", target: grant.id, verdict: "deny", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} ${event.what} used twice: its grant ended` });
+      this.opts.notice(appReusedNotice(grant.id), "alert", `"${grant.client.name}" had its sign-in used twice`, `A ${event.what} of the app "${grant.client.name}" was used twice, so someone else may hold one: its grant has ended, with every token it had, and it must be allowed again to connect.`);
     } else {
       this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} signed out: its grant ended` });
       this.clear(grant.id);
@@ -254,7 +255,7 @@ export class Apps {
   private live(id: string): Grant {
     const grant = this.opts.auth.grant(id);
     if (!grant) throw new AppError(404, "no such app");
-    if (grant.revokedAt !== null || grant.expiresAt <= this.now()) throw new AppError(409, "that app's grant has ended");
+    if (!this.opts.auth.alive(grant)) throw new AppError(409, "that app's grant has ended");
     return grant;
   }
 
@@ -276,7 +277,7 @@ export class Apps {
       expiresAt: grant.expiresAt,
       lastUsedAt: grant.usedAt,
       callsToday: this.opts.db.query<{ n: number }, [string, number]>("SELECT n FROM app_calls WHERE grant_id = ? AND day = ?").get(grant.id, day(this.now()))?.n ?? 0,
-      state: grant.revokedAt !== null ? "revoked" : grant.expiresAt <= this.now() ? "expired" : "active",
+      state: this.opts.auth.alive(grant) ? "active" : grant.revokedAt === null && grant.expiresAt <= this.now() ? "expired" : "revoked",
     };
   }
 

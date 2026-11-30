@@ -1672,6 +1672,8 @@ export function createApp(ctx: AppContext) {
           const task = ctx.team?.store.task(key);
           return !!task && task.status === "stopped" && !task.record;
         },
+        // What a device of yours allowed stands while it does: revoked (here, or on any node once its event arrives), it ends.
+        stands: (device) => !!ctx.store.activeDevice(device),
         log: ctx.log,
       })
     : null;
@@ -1743,7 +1745,7 @@ export function createApp(ctx: AppContext) {
   const appGrantOf = (p: Principal) => {
     const id = grantOfArm(p.label);
     const grant = id && p.kind === "arm" ? authServer?.grant(id) : null;
-    if (!grant || grant.revokedAt !== null || grant.expiresAt <= Date.now()) throw new HttpError(403, "only a connected app asks this way");
+    if (!grant || !authServer!.alive(grant)) throw new HttpError(403, "only a connected app asks this way");
     return grant;
   };
 
