@@ -85,6 +85,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { freePort } from "../../../packages/node/test/ports.ts";
 import { NoScreenshot, SCREENSHOT_MS, screenshot } from "./screenshot.ts";
+import { primaryActionsShown } from "./accents.ts";
 
 const flag = (name: string): string | undefined => {
   const at = process.argv.indexOf(`--${name}`);
@@ -1667,7 +1668,8 @@ try {
             if (await evaluate<boolean>(`document.documentElement.scrollHeight > innerHeight + 8`)) await shoot(view.name, width, theme, true);
             // One accent a screen (DESIGN.md: one primary action in ink): a place that shows more than one is said, by
             // their words, and counted at the end. (A disabled one is drawn muted, no accent: an empty message box's Send.)
-            const inks = await evaluate<string[]>(`[...document.querySelectorAll(".btn.primary:not(:disabled)")].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(el).visibility !== "hidden"; }).map((el) => (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 40))`);
+            // (Only the top modal sheet's, while one is open: accents.ts.)
+            const inks = await evaluate<string[]>(`(${primaryActionsShown.toString()})(document, window)`);
             if (inks.length > 1) {
               accents.push(`${view.name} ${width} ${theme}`);
               console.error(`${view.name} (${width}, ${theme}): ${inks.length} primary actions on screen at once: ${inks.map((words) => `“${words}”`).join(", ")}`);
