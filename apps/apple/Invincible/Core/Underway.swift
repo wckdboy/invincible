@@ -63,7 +63,25 @@ enum UnderwayWords {
 
     /// A look of its come back, as the chat shows its message: when it said it would, and what at.
     static func looked(_ look: StoredMessage.Look, now: Date = .now, zone: TimeZone = .current) -> String {
-        "It looked again, as it said at \(when(Date(timeIntervalSince1970: look.set / 1000), now: now, zone: zone)) it would: \(look.note)"
+        lookedLine(look, when: when(Date(timeIntervalSince1970: look.set / 1000), now: now, zone: zone))
+    }
+
+    /// The first line of a look the node set for a task it gave that ended (the node's endedNote): its handle, its title,
+    /// how it ended.
+    // swiftlint:disable:next force_try
+    private static let endedLook = try! NSRegularExpression(pattern: #"^When the task you gave @(\S+), “([\s\S]*?)” \(([^()\s]+)\), ended: (.+?)\.?\z"#)
+
+    /// A look of its come back, as every surface says it (core's lookedLine, held to the vectors' `looked`): a task it
+    /// gave that ended says which, and how, from your side, never the note the node gave your agent (the task's output
+    /// fenced as data, and what to do next); a look of its own says when it said it would look, and its note.
+    static func lookedLine(_ look: StoredMessage.Look, when: String) -> String {
+        let first = Markdown.trim(look.note.components(separatedBy: "\n")[0])
+        let ns = first as NSString
+        if let ended = endedLook.firstMatch(in: first, range: NSRange(location: 0, length: ns.length)) {
+            return "“\(ns.substring(with: ended.range(at: 2)))”, which it gave @\(ns.substring(with: ended.range(at: 1))), ended: \(ns.substring(with: ended.range(at: 4)))."
+        }
+        if first.hasPrefix("When the task you gave ") { return "A task it gave ended." }
+        return "It looked again, as it said at \(when) it would: \(look.note)"
     }
 
     /// How soon to ask the node again (the PWA's nextLookMs): soon while a task is under way or it is answering; just

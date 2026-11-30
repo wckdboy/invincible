@@ -27,6 +27,21 @@ struct UnderwayTests {
         #expect(UnderwayWords.looked(back, now: now.addingTimeInterval(3600), zone: copenhagen) == "It looked again, as it said at 21:07 it would: Is the site live?")
     }
 
+    /// A look the node set for a task your agent gave that ended (core's lookedLine, the vectors' `looked`): which task
+    /// and how it ended, from your side, never the node's note to your agent (the task's output fenced as data, and what
+    /// to do next); one that can't be read is said in a line; a look of its own is said as before.
+    @Test func aTaskThatEndedIsSaidFromYourSideNeverAsTheNodesNote() throws {
+        final class Token {}
+        struct Looked: Decodable { let look: StoredMessage.Look; let when: String; let line: String }
+        struct Root: Decodable { let looked: [Looked] }
+        let url = try #require(Bundle(for: Token.self).url(forResource: "core-vectors", withExtension: "json"))
+        let cases = try JSONDecoder().decode(Root.self, from: Data(contentsOf: url)).looked
+        #expect(cases.count == 4)
+        for item in cases {
+            #expect(UnderwayWords.lookedLine(item.look, when: item.when) == item.line, "\(item.look.note)")
+        }
+    }
+
     @Test func askedAgainSoonWhileATaskIsUnderWayOrHeIsAnsweringElseEveryHalfMinute() {
         let task = UnderwayView.Task(id: "task-1", title: "T", assignee: "coder", name: "Coder", status: "running", progress: "", room: "r")
         #expect(UnderwayWords.nextAsk(UnderwayView(tasks: [task], looks: []), answering: false, now: now) == .seconds(5))
