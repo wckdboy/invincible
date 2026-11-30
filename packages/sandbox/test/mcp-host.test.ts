@@ -442,6 +442,11 @@ describe("what is left of a tidy", () => {
     leaving.abort();
     expect([await Promise.race([retried, Bun.sleep(2_000).then(() => "goes on")]), asked.length - before]).toEqual([names, 1]);
   });
+
+  test("an image that is gone already is gone; one a container uses isn't", async () => {
+    const { host } = standIn((args) => ({ code: 1, stderr: args.at(-1) === "gone" ? "Error response from daemon: No such image: gone" : "conflict: image is being used by running container" }));
+    expect([await host.removeImage("gone"), await host.removeImage("used")]).toEqual([true, false]);
+  });
 });
 
 describe("one server at a time on what a connector keeps", () => {

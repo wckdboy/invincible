@@ -339,9 +339,10 @@ export class McpServerHost {
     if (pulled.code !== 0) throw new Error(`${ref} couldn't be pulled: ${plainly(pulled.stderr)}`);
   }
 
-  /** An image this node pulled for a package, gone (Docker keeps one a container uses, and this says so). */
+  /** An image this node pulled for a package, gone, or gone already (Docker keeps one a container uses, and this says so). */
   async removeImage(ref: string, signal?: AbortSignal): Promise<boolean> {
-    return (await this.docker(["image", "rm", ref], 60_000, signal)).code === 0;
+    const asked = await this.docker(["image", "rm", ref], 60_000, signal);
+    return asked.code === 0 || /no such image/i.test(asked.stderr);
   }
 
   /** Whether a volume of this node's is here. */
