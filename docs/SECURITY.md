@@ -621,10 +621,17 @@ yours alone). It is an enrolment, never a session: the device makes its own P-25
   from the node's own confirmation page, which your browser loaded from the node itself. Google sends the browser only
   to the redirect_uri registered for the node, GitHub only to the registered callback's host, and Cloudflare's token
   is minted only by the edge of the node's own host, for its own Access application, so the relay can neither take the
-  browser's return nor stand in for it. The web's return needs none of this: it lands on the node's public origin
-  (`/#sso=…`), and a page loaded from a relay holds none of its sign-in's keys there. Where it doesn't hold:
-  - a pasted completion code (`inv connect --manual`): you carry it, so `inv` can't tell which address its page was at.
-    Check that the page showing it is at the address you gave `inv connect`;
+  browser's return nor stand in for it. Their refusal names the address asked, never the one the answer named, which
+  whoever answers at the address asked picks. The web's return lands on the node's public origin (`/#sso=…`): a
+  sign-in started there finishes there. Where it doesn't hold:
+  - the web app opened at another address: its sign-in's keys aren't at the node's origin, so the page there shows a
+    completion code to paste back into the page you started from, and a relay serving that page takes the code and
+    enrols your browser in your fleet through itself (proved by the re-check of 30 November 2026, W1). Open the web
+    app only at your node's own address, and never paste a completion code into a page at another; the node will
+    refuse a web sign-in whose page isn't at its origin (to come);
+  - a pasted completion code (`inv connect --manual`, the default over SSH): you carry it, so `inv` can't tell which
+    address its page was at, and a relay pairs through itself this way (proved by the same re-check, M1). Check that
+    the page showing it is at the address you gave `inv connect`; the code will carry the node's address (to come);
   - GitHub also takes a redirect_uri on a subdomain of the registered callback's host, so whoever can make names under
     your node's host could take the browser's return there: keep the node on a host no one else makes names under (and
     never a wildcard Access application, above);
