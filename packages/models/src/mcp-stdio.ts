@@ -17,7 +17,7 @@ import { MAX_RESPONSE_BYTES } from "./connectors.ts";
  *   cut there, and ANSWER_TEXT for anything else, which is refused past it; nor of all the answers of one job (a list's
  *   pages) than JOB_TEXT (N3).
  * - It is initialized once, by this, declaring no capability of the client's (no sampling, no roots, no elicitation): so
- *   it can only answer. A request of its own is answered here: a ping, and anything else refused;
+ *   it can only answer. A request of its own is answered here: a ping, at a rate of their own, and anything else refused;
  *   ASKED_MAX of them between two answers of its own, each by an id of at most ID_MAX characters. What a job would send it
  *   past the UNREAD_BYTES it hasn't read yet isn't sent, and that is that job's trouble alone; what it is answered and
  *   doesn't read is UNREAD_ANSWERS at most: past it, it is ended.
@@ -60,8 +60,11 @@ export interface StdioTransport extends Transport {
 export const UNASKED_MAX = 2000;
 /** And how many bytes: each is read whole by this node, so their size is bounded as their count is. */
 export const UNASKED_BYTES = 8 * 1024 * 1024;
-/** How many of its own requests are answered between two answers of its. */
+/** How many of its own requests but pings are answered between two answers of its. */
 const ASKED_MAX = 500;
+/** How many of its pings are answered at once, and how many a second from then on: past it, one is a message nobody asked for. */
+const PINGS_AT_ONCE = 60;
+const PINGS_A_SECOND = 2;
 /** The longest an id of its is, said back to it: longer, the channel ends. */
 const ID_MAX = 256;
 /** The most that its jobs send it and it hasn't read, and the most that it was answered and hasn't. */
@@ -124,8 +127,10 @@ export class StdioMcpServer {
   /** What it wrote since its last answer that answered nothing (UNASKED_MAX). */
   private unasked = 0;
   private unaskedBytes = 0;
-  /** How many requests of its own came since its last answer (ASKED_MAX). */
+  /** How many requests of its own but pings came since its last answer (ASKED_MAX). */
   private asked = 0;
+  /** How many of its pings are answered now, as of when (ms). */
+  private pings = { left: PINGS_AT_ONCE, at: 0 };
   /** What its jobs sent it, and what it was answered, that it hasn't read. */
   private readonly unread = { jobs: 0, answers: 0 };
   /** When it last had nothing in flight (ms), or null while it has. */
@@ -142,7 +147,7 @@ export class StdioMcpServer {
   ) {
     // Each secret as it is and as base64, as a key is redacted from an HTTP server's answer.
     this.known = secrets.flatMap((s) => [s, Buffer.from(s).toString("base64")]);
-    this.quietSince = now();
+    this.quietSince = this.pings.at = now();
     const read = this.read();
     // (What it answered before it ended is what came of it, whichever of the two is heard first.)
     void server.exited.then((code) => {
@@ -185,6 +190,15 @@ export class StdioMcpServer {
       () => void (this.unread[as] -= line.length),
       () => this.end(new StdioBroken("it closed its input")),
     );
+  }
+
+  /** Whether a ping of its is answered now (its rate: as many as have come since, up to PINGS_AT_ONCE). */
+  private mayPing(): boolean {
+    const now = this.now();
+    this.pings = { left: Math.min(PINGS_AT_ONCE, this.pings.left + (Math.max(now - this.pings.at, 0) / 1000) * PINGS_A_SECOND), at: now };
+    if (this.pings.left < 1) return false;
+    this.pings.left--;
+    return true;
   }
 
   private async read(): Promise<void> {
@@ -232,11 +246,13 @@ export class StdioMcpServer {
 
   /** One line it wrote: a JSON-RPC message, or the channel is broken. A blank one is nothing, and counts as any does. */
   private async take(text: string): Promise<void> {
-    // (Counted as one that answers nothing until it is known to answer something.)
-    const over = ++this.unasked > UNASKED_MAX || (this.unaskedBytes += text.length + 1) > UNASKED_BYTES;
+    // (Counted as one that answers nothing until it is known to answer something, or to be a ping it may send.)
+    this.unasked++;
+    this.unaskedBytes += text.length + 1;
+    const over = () => this.unasked > UNASKED_MAX || this.unaskedBytes > UNASKED_BYTES;
     const asked = () => this.end(new StdioBroken(this.unasked > UNASKED_MAX ? `it wrote over ${UNASKED_MAX} messages nobody asked for` : `it wrote over ${UNASKED_BYTES / 1024 / 1024} MB nobody asked for`));
     if (!text.trim()) {
-      if (over) asked();
+      if (over()) asked();
       return;
     }
     // Counted over the text, before JSON.parse makes anything of it: nothing below ever meets a deeper value.
@@ -257,14 +273,16 @@ export class StdioMcpServer {
       return;
     }
     const answers = (isJSONRPCResultResponse(said) || isJSONRPCErrorResponse(said)) && (this.routes.has(String(said.id)) || this.waiting.has(String(said.id)));
+    const pinged = isJSONRPCRequest(said) && said.method === "ping" && this.mayPing();
+    if (pinged) this.unasked--;
     if (answers) this.unasked = this.unaskedBytes = this.asked = 0;
-    else if (over) return asked();
+    else if (over()) return asked();
     // (What answers nothing is never read past its method and id: only an answer is redacted, and goes on.)
     const message = answers ? await this.checked(said, text.length) : said;
     if (isJSONRPCRequest(message)) {
       // Its own requests: a ping is answered; nothing else is (it was offered no capability that would ask one).
-      if (++this.asked > ASKED_MAX) return;
-      const answer: JSONRPCMessage = message.method === "ping" ? { jsonrpc: "2.0", id: message.id, result: {} } : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "this client offers nothing to ask" } };
+      if (message.method === "ping" ? !pinged : ++this.asked > ASKED_MAX) return;
+      const answer: JSONRPCMessage = pinged ? { jsonrpc: "2.0", id: message.id, result: {} } : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "this client offers nothing to ask" } };
       try {
         this.send(answer, "answers");
       } catch {

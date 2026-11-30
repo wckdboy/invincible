@@ -790,7 +790,8 @@ your agents (prompt injection through tool output). What holds:
   line; not to its install, its way-out container, any agent's sandbox, nor any review. Tested with a stand-in (another package's call refused, its spawn given nothing) and on real Docker (another
   package's sandbox and its `docker inspect` hold none of it).
 - **It is spoken to as an untrusted server.** The node initializes it once and offers it no capability: no sampling,
-  roots or elicitation; a ping is answered, any other request of its refused, 500 of them between two answers of its, each
+  roots or elicitation; a ping is answered (60 at once, and two a second from then on, whatever else it does), any other
+  request of its refused, 500 of them between two answers of its, each
   by an id of at most 256 characters (a longer one ends it). A call that doesn't fit beside 1 MB it hasn't read yet isn't
   sent, and no other one is the worse for it; it is ended where it leaves 128 KB of what it is answered itself unread. What
   answers a job is what read its request: its id is made up. What it writes is read a line at a time,

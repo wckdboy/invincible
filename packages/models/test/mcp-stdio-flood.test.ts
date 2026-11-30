@@ -344,6 +344,50 @@ describe("what it makes this node write to it", () => {
     await other.close();
   }, 30_000);
 
+  test("N6: its pings have a rate of their own, never a count: one every few seconds is answered for as long as it runs, and is nothing nobody asked for", async () => {
+    let now = Date.UTC(2026, 11, 1, 9);
+    let push!: (line: string) => void;
+    const s = deaf((to) => void (push = to), { reads: true });
+    const channel = new StdioMcpServer(s.server, [], () => now);
+    await channel.open(5_000);
+    const answers = () => s.lines.slice(2).map((line) => JSON.parse(line) as { id: unknown; result?: unknown });
+    const pongs = () => answers().filter((a) => a.result).length;
+    /** Once all it wrote until now is read: what it asks last is refused last. */
+    let marks = 0;
+    const read = async () => {
+      const mark = `mark${marks++}`;
+      push(ask(mark));
+      for (const until = Date.now() + 10_000; answers().at(-1)?.id !== mark && Date.now() < until; ) await Bun.sleep(1);
+      return pongs();
+    };
+    // Six hours of one every three seconds, with no call between them (it runs no longer than that).
+    const all = (6 * 60 * 60) / 3;
+    for (let i = 1; i <= all; i++) {
+      now += 3_000;
+      push(ping(i));
+      if (i % 20 === 0) for (const until = Date.now() + 10_000; s.lines.length < i + 2 && Date.now() < until; ) await Bun.sleep(1);
+    }
+    expect([channel.ended, await read()]).toEqual([false, all]);
+    // At once, so many and no more; and as many again as time has passed for.
+    now += 60_000;
+    for (let i = 0; i < 1_000; i++) push(ping(`f${i}`));
+    expect((await read()) - all).toBe(60);
+    now += 5_000;
+    for (let i = 0; i < 500; i++) push(ping(`g${i}`));
+    expect((await read()) - all).toBe(70);
+    // (A clock set back gives none, and takes none for good.)
+    now -= 60 * 60_000;
+    push(ping("back"));
+    expect((await read()) - all).toBe(70);
+    now += 5_000;
+    push(ping("on"));
+    expect((await read()) - all).toBe(71);
+    // A flood of them is one all the same.
+    const end = ended(channel);
+    for (let i = 0; i < 2_100; i++) push(ping(`h${i}`));
+    expect(await end).toContain("nobody asked for");
+  }, 30_000);
+
   test("a write that fails ends it, and is nobody's unhandled failure", async () => {
     const unhandled: unknown[] = [];
     const caught = (reason: unknown) => void unhandled.push(reason);
