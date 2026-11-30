@@ -213,3 +213,36 @@ describe("N6: the address to sign in at", () => {
     expect(JSON.stringify(outside.tasks()).length).toBeLessThan(40_000);
   });
 });
+
+describe("N11: the day's bound", () => {
+  test("counts what its address was sent, whatever the agent there calls itself: removed and added again, it is the same", async () => {
+    let name = "Trip Planner";
+    const url = agent(() => new Response("no", { status: 503 }), () => ({ name }));
+    const { outside } = node();
+    const first = await added(outside, url);
+    for (let i = 0; i < A2A_LIMITS.perAgentDaily; i++) {
+      outside.give({ agent: first, goal: `go ${i}` }, "owner");
+      await outside.tick({ force: true });
+    }
+    outside.remove(first);
+    name = "Another Name";
+    const second = await added(outside, url);
+    expect(second).not.toBe(first);
+    expect(outside.agent(second).sentToday).toBe(A2A_LIMITS.perAgentDaily);
+    expect(() => outside.give({ agent: second, goal: "one more" }, "owner")).toThrow(/the most a day/);
+    // (Two at one address are one, to it: what waits for your yes at one counts for the other.)
+    const shared = agent(() => new Response("no", { status: 503 }));
+    const one = await added(outside, shared);
+    const two = await added(outside, `${shared}/second.json`, false);
+    for (let i = 0; i < A2A_LIMITS.perAgentDaily - 1; i++) {
+      outside.give({ agent: one, goal: `go ${i}` }, "owner");
+      await outside.tick({ force: true });
+    }
+    expect(outside.give({ agent: two, goal: "go" }, "owner").state).toBe("asks");
+    expect(() => outside.give({ agent: one, goal: "one more" }, "owner")).toThrow(/the most a day/);
+    // (Another address's has its own.)
+    const other = agent(() => new Response("no", { status: 503 }));
+    expect(outside.give({ agent: await added(outside, other), goal: "go" }, "owner").state).toBe("sending");
+    await outside.tick({ force: true });
+  }, 60_000);
+});
