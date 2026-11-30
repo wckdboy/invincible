@@ -1791,7 +1791,7 @@ internet, so it is off until you open it, and small.
   | `GET /.well-known/oauth-protected-resource/mcp`, `GET /.well-known/oauth-protected-resource` | anyone | nothing: metadata (RFC 9728) |
   | `GET /.well-known/oauth-authorization-server` | anyone | nothing: metadata (RFC 8414) |
   | `GET /oauth/authorize` | anyone, 30 a minute a source | nothing is granted: it sends your browser to the consent page |
-  | `POST /oauth/token` | anyone, 60 a minute a source | a code with its PKCE verifier, or a refresh token |
+  | `POST /oauth/token` | anyone, 60 that fail a minute a source | a code with its PKCE verifier, or a refresh token |
   | `POST /oauth/register` | anyone, 10 a minute a source | nothing: a public client's registration (RFC 7591) |
   | `POST /oauth/revoke` | anyone, 60 a minute a source | the token itself (RFC 7009) |
   | `POST /mcp` (GET and DELETE: 405) | an app | an access token of a live grant, for this endpoint; its grant's scopes |
@@ -1802,8 +1802,7 @@ internet, so it is off until you open it, and small.
   Every `/api/apps` route refuses an agent, an app and a node whatever its scopes (403), and each signed one is a route
   of core's table with its one scope.
 - **Who may connect, and how it is known.** Any client may ask; only you allow it. Every client is public: its proof is
-  PKCE, `S256` alone (no challenge, or `plain`, or a challenge with no method, which means plain, is refused back at
-  the app). A client is known by its Client ID Metadata Document first: its client_id an https URL with a path and no
+  PKCE, `S256` alone (no challenge, or `plain`, or a challenge with no method, which means plain, is refused). A client is known by its Client ID Metadata Document first: its client_id an https URL with a path and no
   query, fetched with no redirects, in 5 s, 16 KB at most, never where any address its host resolves to isn't a public
   one (`privateAddress`: IPv4's loopback, private, link-local, shared, benchmarking and reserved ranges; of IPv6, anything
   but global unicast, and none of it that carries an IPv4 address), and at the very address checked: the connection is to
@@ -1823,9 +1822,9 @@ internet, so it is off until you open it, and small.
   (Cursor's staff say it registers one beside its others), and its answer says what was kept; with nothing left, or
   naming what no app returns to (`javascript:`, `data:`, plain http elsewhere), it is refused whole. Held at the
   registration, the metadata document, the authorization and the return itself, and by the page before it opens it.
-  Until the client and its redirect are
-  known good, a failure is a page of the node's, never a redirect; after, every answer carries the client's `state`
-  and `iss` (RFC 9207). Each parameter is taken once: a repeated one is refused.
+  A failure before you are asked is a page of the node's, never a redirect, but for a client you allowed already, at that
+  very redirect (RFC 9700 §4.11.2); every answer to a client carries its `state` and `iss` (RFC 9207). Each parameter is
+  taken once: a repeated one is refused.
 - **Bytes as they were sent** (the A2A re-review, 30 November 2026; `packages/node/src/wire.ts`). Bun's fetch decodes gzip
   and brotli before any byte cap counts: 317 bytes of brotli grew the process 784 MB past a 16 KB cap, measured on the
   metadata document's fetch before this. A metadata document, and a sign-in provider's keys (Easy Connect's `jwks.ts`),
@@ -1842,11 +1841,13 @@ internet, so it is off until you open it, and small.
 - **Nothing is granted but by you, on the node's own page.** The authorization waits (ten minutes, in memory, 8 a
   source and 64 in all) while your browser is sent to the node's web app at its public origin. There you are signed in
   already, or you sign in as Easy Connect has it. The page says what the app calls itself (quoted: its claim), the
-  host of its metadata document (or that it has none, registered here), and where it returns, in full, loudly when that
-  is this computer or an app's own scheme. You choose its scopes, what it reads, which agents it may ask, what it may
+  host of its metadata document (or that it has none, registered here), its whole `client_id`, and the whole of where it
+  returns, wrapped and never cut, loudly when that isn't https; and to allow it only if you started it yourself just now.
+  Nothing that reads or writes memory is chosen as it opens, Allow answers a second after the page comes into view, and it
+  says the grant ends if this device is removed. You choose its scopes, what it reads, which agents it may ask, what it may
   commit a day and for how long. Your device signs the consent, and the node takes it only from a page at its public
   origin (the `Origin` every browser sends with a post), only from your devices, and only for scopes that device holds
-  (`appConsent`); a spend limit above $0 only from one that holds `fleet:admin`. "Deny" sends the app `access_denied`.
+  (`appConsent`); a spend limit above $0 only from one that holds `fleet:admin`. "Deny" sends the app `access_denied`, at the one redirect it asked for.
 - **A grant**, node-local in `local.db` beside the arm tokens (nothing of it replicates but its ledger lines and
   notices), for one resource alone (the MCP endpoint; an A2A endpoint registers beside it, and Connected apps lists both,
   saying which):
@@ -1860,12 +1861,19 @@ internet, so it is off until you open it, and small.
   - **its spend limit** in dollars a day ($0 unless a device that holds `fleet:admin` says more);
   - **its end**: 1, 7, 30 or 90 days. Its tokens never outlive it. It ends sooner if its sign-in is used twice, if its app
     never comes back for its tokens, and with the device that allowed it: revoke that device (here, or on another node
-    once its event arrives) and what it allowed is refused at its next call, and not renewed.
+    once its event arrives) and what it allowed is refused at its next call, and not renewed. What another device approved
+    of it (a scope, a limit) goes with that device: the scope waits again, and the limit is the one before, never a higher
+    one. **Whatever ends it takes what it has open:** its proposals and what followed from them are withdrawn, its calls
+    waiting for you declined, what it raised cleared, at once and looked at again each minute. A node started on a restored
+    backup of its own database ends every grant in it, and tells you, unless `INVINCIBLE_APPS_FROM_BACKUP=keep`
+    (`backups.ts` marks its copies; a home copied some other way isn't known for one).
 - **Tokens.** Codes: single use, five minutes, bound to the client, its redirect, its challenge and the resource; one
   used twice ends its grant, with every token it was given. Access tokens: fifteen minutes, bound to the resource they were
   given for (RFC 8707: the resource is required at the authorization, must be this node's MCP endpoint, and a token
-  request naming another is refused), refused at any other. Refresh tokens rotate at each use; one used twice ends its
-  grant, with every token of it, and you are told. Each is kept as its SHA-256. The app's own revocation of its refresh token
+  request naming another is refused), refused at any other. Refresh tokens rotate at each use, at most 500 times a day a
+  grant; one used twice, however late, ends its grant, with every token of it, and you are told (a used one is kept as long
+  as its grant). What succeeds at the token endpoint is never counted, so a flood of failures from one place locks out no
+  good token; past its share it is told `temporarily_unavailable`. Each is kept as its SHA-256. The app's own revocation of its refresh token
   ends its grant. An app's token opens `/mcp` alone: it is no arm token, admin token or signature, and `/api/*` and
   every other listener refuse it.
 - **The MCP endpoint.** Streamable HTTP, stateless: a 2026-07-28 request is answered as it is (its version in its
@@ -1894,16 +1902,37 @@ internet, so it is off until you open it, and small.
   tool added later, by anyone, reaches no app until it is put there, and a test holds every tool to a decision. `decide`
   is held back (it spends model money outside any budget), and so is everything the primary keeps to itself (giving tasks on its word, its
   computer, a Mac's screen). So:
-  - what is outward or destructive waits for you: an app is never among the primary's callers whose approvals are its
-    own, and it decides nothing (tested: an outward connector call it makes is filed, not sent);
+  - every call of a connected service that isn't a read waits for you, what it would create or change too, whatever your
+    policy lets your agents do: an app is never among the primary's callers whose approvals are its own, a standing order
+    of yours answers it only where it names that very app (held again by every replica), and it decides nothing;
+  - **an ask of its is never shown as your agent's**, and your yes names it back. What each surface says is core's
+    (`app-ask.ts`, held by the vectors' `appAsks`): the app first, by the name you consented to, marked as outside, then
+    whom or what it would reach. A yes carries the app's grant (`app`), checked by the node: without it, as every app and
+    CLI from before this would send it, a 400 says to update. So at a task's approval and its resume, a call's approval
+    and its edit, and an order signed over one or naming an app. An app's call is approved on the node it is connected to
+    (another node's record of a yes sends nothing: an older one's names no app), never from a notification. Apps are turned
+    on only from what shows this (`asks`);
+  - **the primary gets no task of its run**: it neither approves nor declines one, nor takes up, gives again or re-words
+    one you haven't approved, nor ships or merges what came of one on its own word. The app follows its work
+    (`TeamTask.app`): what an agent proposes while it works for an app, and what is started from or after its task, is the
+    app's too. (The primary never declines, takes up or gives again another node's task either, nor re-words one that
+    hasn't run.)
+  - **a task of its is no way to what you keep private**: its lease has its agent's repository and none of the keys you
+    gave that agent; in a conversation its words began, an agent's tools are the app's, as the app's own principal; its
+    goal reaches its planner, engineer and reviewer fenced as the app's words; and it teaches no skill. It reads the kept
+    work of its own tasks, what followed from them and its own sandboxes, and of the archive your ideas and the teachings
+    alone (an artifact's copy, a model file in one and a lesson drawn from either are kept from it);
+  - **it overwrites nothing of yours or your agent's**: it asks for no key, drafts no loop, writes no skill and asks for no
+    connector (each is kept by a name, or beside your agent's own), and what it remembers is untrusted whatever it says,
+    and never a fact about you;
   - a task it asks for is a proposal of an agent its grant names, with a budget that fits what is left of its day,
     charged as it is asked against the authorization server's one count for the grant (`charge`: everything it committed
-    or spent in the last 24 hours, at whichever resource, a task you declined before it ran given back), at most 20 a day
+    or spent in the last 24 hours, at whichever resource, a task stopped before it ever began given back), at most 20 a day
     and 5 waiting; only you
-    approve it: the primary's own yes refuses it whatever it would spend. Its trail says the app asked, in the app's
+    approve it. Its trail says the app asked, in the app's
     words, not yours;
   - with no limit above zero (the default), nothing it does spends: its archive searches go by words alone, so a query
-    reaches no embedder; what it would write (`remember`, `note_idea`, `sandbox_save`, `skill_write`) is refused while a
+    reaches no embedder; what it would write (`remember`, `note_idea`, `sandbox_save`) is refused while a
     model that isn't on a machine of yours indexes the archive; the tasks it asks for are charged as they are asked. The
     refusal says how to raise the limit (tested end to end);
   - its sandboxes have no network and no models whatever it asks, and are never kept, so nothing it runs reaches out
@@ -1913,12 +1942,14 @@ internet, so it is off until you open it, and small.
   - `needs_you` shows it what waits for you (a private connector's withheld), each with the address where you decide;
     it can answer none.
 - **Counted and said.** 120 calls a minute and 5,000 a day a grant (the day's count kept across a restart); past
-  either, refused (429). Every call is a ledger line, replicated: `resource` `app`, `target` the tool, `run`
+  either, refused (429), a notification counted as a request is. Every call is a ledger line, replicated, one of a tool it
+  wasn't offered (`tool=unknown`) or with input that isn't the tool's too: `resource` `app`, `target` the tool, `run`
   `app.<grant>`, `reason` the app's name, `verdict` allow (or deny where the node refused it), and `detail`
   `app=<grant> client=<metadata host or registered id> tool=<name> agent=<asked or -> usd=<committed> ok|failed <status>|refused <status>`,
   never its arguments, what came back, or a word of an error (which may quote them). A new connection, a scope waiting, a limit reached and a sign-in used twice
   are each a notice to every device of yours, a limit told once a day for each kind (a notice replicates too); a
-  revocation clears them (`apps-said.test.ts`).
+  grant's end clears them, and is a line (`app=<grant> ended: <why>`), as is what a removed device had approved
+  (`apps-said.test.ts`).
 - **Your control.** Settings → Permissions → Connected apps (any device of yours sees each app's grant, last use,
   calls today and what it committed; a device that holds `fleet:admin` turns apps on and off, approves, and sets a
   limit; any of yours revokes), and `invincible apps list|on|off|approve|decline|limit|revoke`.
@@ -1936,8 +1967,13 @@ internet, so it is off until you open it, and small.
     token used twice, the notices, an app's sandbox isolated, a stranger's deep JSON.
   - `mcp-remote.test.ts`: 2026-07-28's headers, methods and codes, and a RangeError. `apps-said.test.ts`: the ledger
     lines, the notices told once, and $0. `apps-list.test.ts`: an A2A grant beside an MCP one, and every tool decided.
-    `app-asks.test.ts`: the primary can't approve an app's ask. `wire-bombs.test.ts`: above. `apps-cli.test.ts`, and the web app's `views/apps.test.ts`.
-  - 62 rules were taken out one at a time (30 November 2026), and each turned its test red. One more, that a route of an
+    `app-asks.test.ts`: the primary gets no app's ask run, the app follows its work, your yes names it, and whether
+    a task ever began. `app-asks-cli.test.ts`, core's `app-ask.test.ts` and the web's `lib/app-asks.test.ts` and
+    `lib/roster.test.ts`: what each surface says. `connectors.e2e.test.ts`: a yes here alone, naming the app.
+    `merge-proven.e2e.test.ts`: no ship or merge of its own. `apps-backup.e2e.test.ts`: a restored backup.
+    `team-runtime.test.ts` and `key-gateway.test.ts`: the fence, and no key. `wire-bombs.test.ts`: above. `apps-cli.test.ts`, and the web app's `views/apps.test.ts`.
+  - Rules were taken out one at a time (30 November 2026), 62 before the first independent review and 170 of those its
+    findings brought, and each turned its test red but where said here. One, that a route of an
     app's own checks its grant is still in force, stayed green: the token's check comes first, so it is a second lock that
     nothing reaches alone.
   - The consent page was pressed in a real Chrome by a paired browser (30 November 2026, light and dark): Allow, the choices
@@ -1956,14 +1992,18 @@ internet, so it is off until you open it, and small.
     uses it twice, which ends them all.
   - **The Host header isn't checked**: the issuer and the resource are the public origin, and a client that checks the
     resource its metadata names against the address it used (as the SDK's does) won't take tokens through a relay.
-  - **An approved task's goal is the app's words**, which reach the agent as the task's goal once you approve it, as a
-    backlog proposal's do; the runtime doesn't fence them as another's.
+  - **An approved task is done in its agent's own VM**, beside what that agent keeps there (its files, its notes, its
+    signed-in tools): no key of yours is leased to it, and what is in the VM already is in its reach. Its goal is fenced, and
+    a model can still be steered by what a fence holds; its title isn't fenced, and is shown as the app's.
+  - **An agent told of it in another conversation** (the list of its own tasks, a room's history) reads the app's title or
+    what came of the task there, as it reads a stranger's words anywhere.
   - **Rate limits per source** share one source behind a proxy you haven't named (`INVINCIBLE_TRUSTED_PROXIES`), as
     Easy Connect's do. Waiting authorizations are in memory: a restart forgets them.
   - **What it writes, above $0, is indexed by your archive's embedder**, and that indexing isn't counted against its day
     (a fraction of a cent an entry, with a paid embedder). A call that outlasts the node's 255 s idle timer is cut, as its
     answer says nothing until it ends.
-  - **Not yet:** the iPhone, iPad, Mac and Android apps don't show Connected apps (the web app and the CLI do); MCP Apps
+  - **Not yet:** the iPhone, iPad, Mac and Android apps don't show Connected apps, nor an app's asks as the app's (the web
+    app and the CLI do): until they do they can't approve one, and are told to update; MCP Apps
     views aren't served; no real claude.ai, ChatGPT, Grok, Cursor or VS Code has connected, and the MCP Inspector wasn't
     run. The MCP SDKs' own clients were, against a real node over https: 1.32.2 (2025-11-25, by registration) and 2.4.0
     (2026-07-28, by a metadata document and by registration, refusing a forged `iss`); 2.4.0 isn't a dependency here, so

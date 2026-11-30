@@ -44,8 +44,9 @@ notices). You choose each part on the consent page:
 
 Its tools are the primary's own (`tools.ts`, as stdio's), cut to its scopes, run in the node as the agent
 `app.<grant>` through the same routes, scope checks and input validation as every agent's. Two tools are its own:
-asking one of the agents it was given for a task, and reading the tasks it asked for. One is held back: `decide`,
-which spends model money outside any budget.
+asking one of the agents it was given for a task, and reading the tasks it asked for. Held back: `decide`, which spends
+model money outside any budget, and what puts an ask beside your agent's own (`request_secret`, `loop_draft`,
+`connector_request`, `skill_write`).
 
 ## How you consent
 
@@ -54,8 +55,10 @@ which spends model money outside any budget.
    RFC 8707). A bad client or redirect gets a page of the node's, never a redirect.
 2. The node sends your browser to its own web app's consent page at the same origin. You are signed in there already,
    or you sign in as Easy Connect has it (a provider of yours, or an invite).
-3. The page shows the client's name (its claim, quoted), its `client_id` and where it returns, each host in full,
-   warning when it returns to this computer (or to an app's own scheme, were one on the list: none is). You choose the scopes, agents, spend and expiry.
+3. The page shows the client's name (its claim, quoted), its whole `client_id` and the whole of where it returns, warning
+   when that isn't https (this computer, or an app's own scheme, were one on the list: none is), and says to allow it only
+   if you started it yourself just now. You choose the scopes, agents, spend and expiry, none that reads or writes memory
+   chosen for you; Allow answers a second after the page comes into view. It says the grant ends if this device is removed.
 4. Your device signs the consent, from a page at the node's public origin (its `Origin`). It grants only what that
    device holds itself. The client gets a code (single use, five minutes, bound to it, its redirect, its PKCE challenge
    and the resource), with `iss` (RFC 9207).
@@ -75,7 +78,8 @@ the others at its next call once you approve.
 ## How you revoke
 
 Settings → Permissions → Connected apps (any device of yours), `invincible apps revoke <id>`, or the app's own revocation (RFC
-7009). Revoked, or expired, its tokens are gone and its next call is refused (401). Each app shows its grant, its last
+7009). Revoked, expired, or with the device that allowed it removed, its tokens are gone, its next call is refused (401),
+and what it has open is withdrawn: its proposals, its calls waiting for you, its notices. Each app shows its grant, its last
 use, its calls and what it committed today.
 
 ## The remote MCP endpoint
@@ -95,8 +99,11 @@ said only inside the OAuth layer, where it is the specification's word.
 
 ## What an outside app can never do
 
-- approve or decline anything: an outward or destructive action it starts, a task it asks for, a pairing, or its own
-  wider scopes. Those wait for you on a device of yours, and the primary never approves one for it;
+- approve or decline anything: a connector call that isn't a read, a task it asks for, a pairing, or its own wider
+  scopes. Those wait for you on a device of yours, shown as the app's, and the primary never answers one for it, nor gets
+  one run some other way;
+- pose as your agent, or overwrite what it or you made;
+- reach through a task you approved what you keep private: your keys, your private connectors, other work you keep;
 - hold or reach a key: the vault, a device, a provider, the roster, loops' settings, the gateway;
 - use its token anywhere but the MCP endpoint: never `/api/*`, another listener or another resource;
 - use the primary's own tools (giving tasks on its word, its computer, a Mac's screen), your conversations or the
