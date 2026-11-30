@@ -121,6 +121,73 @@ describe("N1: a file's bytes", () => {
   }, 30_000);
 });
 
+describe("N2: an answer in a coding", () => {
+  const bombed = (bytes: Uint8Array, coding: string, type = "application/json") => new Response(bytes as BodyInit, { headers: { "content-encoding": coding, "content-type": type } });
+  const squeeze = { br: (text: string) => brotliCompressSync(text), gzip: (text: string) => gzipSync(text) };
+
+  test("is never asked for and never read: a card's, its keys', a call's, a stream's or an error's", async () => {
+    const asked: (string | null)[] = [];
+    const card = { name: "Trip Planner", description: "Plans trips.", supportedInterfaces: [{ url: "/rpc", protocolBinding: "JSONRPC", protocolVersion: "1.0" }], version: "1", capabilities: {}, defaultInputModes: ["text/plain"], defaultOutputModes: ["text/plain"], skills: [] };
+    for (const coding of ["br", "gzip"] as const) {
+      const coded = agent(() => new Response("no"), {}, { card: () => bombed(squeeze[coding](JSON.stringify(card)), coding) });
+      const refused = await node().outside.add({ url: coded, network: true }, "owner").then(() => "added", (error: Error) => error.message);
+      expect([coding, refused]).toEqual([coding, expect.stringContaining("in a coding that wasn't asked for")]);
+
+      for (const how of ["call", "stream", "error", "events"] as const) {
+        const url = agent(
+          ({ id, headers }) => {
+            asked.push(headers.get("accept-encoding"));
+            if (how === "error") return new Response(squeeze[coding](JSON.stringify({ error: { message: "x" } })) as BodyInit, { status: 400, headers: { "content-encoding": coding } });
+            if (how === "events") return bombed(squeeze[coding](line(id, { task: task("COMPLETED") })), coding, "text/event-stream");
+            return bombed(squeeze[coding](JSON.stringify(rpc(id, { task: task("COMPLETED") }))), coding);
+          },
+          how === "stream" || how === "events" ? streaming : {},
+        );
+        const { outside } = node();
+        await added(outside, url);
+        const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+        await outside.tick({ force: true });
+        expect([coding, how, outside.task(given.id).error]).toEqual([coding, how, expect.stringContaining("in a coding that wasn't asked for")]);
+      }
+    }
+    expect(new Set(asked)).toEqual(new Set(["identity"]));
+    // (Its keys' too: a signed card whose keys come in a coding is shown as not checked.)
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const head = b64u(utf8(JSON.stringify({ alg: "ES256", kid: "k", jku: "/jwks.json" })));
+    const sig = b64u(signWith("sha256", Buffer.from(`${head}.${b64u(utf8(cardSigningPayload(card)))}`), { key: privateKey, dsaEncoding: "ieee-p1363" }));
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => (new URL(req.url).pathname === "/jwks.json" ? bombed(squeeze.gzip('{"keys":[]}'), "gzip") : Response.json({ ...card, signatures: [{ protected: head, signature: sig }] })) });
+    ends.push(() => server.stop(true));
+    const shown = await node().outside.add({ url: `http://127.0.0.1:${server.port}`, network: true }, "owner");
+    expect(shown.signature).toMatchObject({ state: "unverifiable", why: expect.stringContaining("that wasn't asked for") });
+  }, 30_000);
+
+  test("takes none of the node's memory: 300 MB of it, in a few hundred bytes, isn't opened", async () => {
+    // (Made a little at a time, so the test itself holds none of it.)
+    const br = createBrotliCompress();
+    const out: Buffer[] = [];
+    br.pipe(new PassThrough()).on("data", (c: Buffer) => out.push(c));
+    const chunk = Buffer.alloc(1 << 20, 0x20);
+    for (let i = 0; i < 300; i++) if (!br.write(chunk)) await new Promise((resolve) => br.once("drain", resolve));
+    await new Promise<void>((resolve) => br.end(() => resolve()));
+    await Bun.sleep(50);
+    const bytes = Buffer.concat(out);
+    const url = agent(() => new Response("no"), {}, { card: () => bombed(bytes, "br") });
+    Bun.gc(true);
+    const before = process.memoryUsage.rss();
+    await node().outside.add({ url, network: true }, "owner").catch(() => {});
+    expect((process.memoryUsage.rss() - before) / (1 << 20)).toBeLessThan(120);
+  }, 30_000);
+
+  test("isn't opened by the call itself either (Bun opens one it can before anything is read of it)", async () => {
+    const inits: (RequestInit & { decompress?: boolean })[] = [];
+    const stub = (async (_url: unknown, init: RequestInit) => (inits.push(init), new Response("{}"))) as unknown as typeof fetch;
+    await call("https://agent.example.test/x", { method: "GET", headers: { accept: "a/b", "Accept-Encoding": "br" } }, { fetch: stub, resolve: async () => ["203.0.113.9"], yours: false, timeoutMs: 1000, cap: 100 });
+    expect(inits[0]).toMatchObject({ decompress: false, redirect: "manual" });
+    expect(new Headers(inits[0]!.headers).get("accept-encoding")).toBe("identity");
+    expect(new Headers(inits[0]!.headers).get("accept")).toBe("a/b");
+  });
+});
+
 describe("N6: the address to sign in at", () => {
   test("is one of a length an address has, so a list of tasks stays short", async () => {
     const long = `https://sign.example.test/${"é".repeat(150_000)}`;

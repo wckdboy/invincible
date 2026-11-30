@@ -5,8 +5,8 @@ import { addressKind, type AddressKind, localName, loopbackHost } from "@invinci
  * Where A2A's calls may go, and how they are read. Every address is judged by what its host resolves to, just before
  * the call: an outside agent's (its card, its keys, its service) on the internet unless you said it is on a network of
  * yours, and never at this machine's link-local addresses (a cloud's metadata service) whatever you said; a push
- * notification's on the internet alone, over https. No redirect is followed, every answer is capped, and a call that
- * takes too long is ended.
+ * notification's on the internet alone, over https. No redirect is followed, no answer in a coding is read (a few hundred
+ * bytes of one can be gigabytes), every answer is capped, and a call that takes too long is ended.
  *
  * Residual: the host is resolved here and again by the call itself, so a name whose answer changes between the two (DNS
  * rebinding, with a zero TTL) could pass the check and be called at another address. The window is one call's.
@@ -103,7 +103,10 @@ export async function open(url: string, init: RequestInit, opts: Omit<CallOption
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   let response: Response;
   try {
-    response = await opts.fetch(target.href, { ...init, redirect: "manual", signal });
+    // (Bun opens a coded answer as it comes, before anything here could count it, unless it is told not to.)
+    const headers = new Headers(init.headers);
+    headers.set("accept-encoding", "identity");
+    response = await opts.fetch(target.href, { ...init, headers, redirect: "manual", decompress: false, signal } as RequestInit);
   } catch (error) {
     if (timeout.aborted) throw new A2ANetError(`${target.host} didn't answer within ${Math.round(opts.timeoutMs / 1000)} s`);
     throw new A2ANetError(`${target.host} couldn't be reached: ${(error as Error).message.slice(0, 200)}`);
@@ -111,6 +114,10 @@ export async function open(url: string, init: RequestInit, opts: Omit<CallOption
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel().catch(() => {});
     throw new A2ANetError(`${target.host} answered with a redirect (${response.status}), which is never followed`);
+  }
+  if (response.headers.has("content-encoding")) {
+    await response.body?.cancel().catch(() => {});
+    throw new A2ANetError(`${target.host} answered in a coding that wasn't asked for: not read`);
   }
   return response;
 }
