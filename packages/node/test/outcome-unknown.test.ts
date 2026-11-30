@@ -439,6 +439,41 @@ describe("the same call, after one whose outcome is unknown", () => {
     await w.asked({ text: "other" });
   });
 
+  test("while it is being sent it asks too, before anyone knows what comes of it", async () => {
+    const w = world();
+    order(w);
+    let reached!: () => void;
+    const begun = new Promise<void>((resolve) => (reached = resolve));
+    let go!: () => void;
+    const released = new Promise<void>((resolve) => (go = resolve));
+    does = (socket) => {
+      reached();
+      void released.then(() => socket.end(says("201 Created", '{"id":1}')));
+    };
+    got.length = 0;
+    const first = w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop);
+    await begun;
+    const second = await w.asked({ text: "hello" });
+    expect(w.action(second).why).toMatch(/^The same call is being sent now \(a_[^)]+\): see what comes of it before you approve this one\.$/);
+    // (Another call isn't the same one; and once it is known, it isn't being sent.)
+    does = answer(says("201 Created", '{"id":2}'));
+    expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "other" } }, loop)).status).toBe("done");
+    go();
+    expect((await first).status).toBe("done");
+    expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop)).status).toBe("done");
+    expect(got).toHaveLength(3);
+    // One the node stopped in the middle of, as its outbox kept it, is being sent as far as anyone knows.
+    const v = world();
+    const held = await v.asked({ text: "stopped" });
+    order(v);
+    v.store.emit(v.identity, "action.decided", { id: held, verdict: "approved" }, { trust: "owner" });
+    v.local.query("INSERT INTO outbox (id, state, at) VALUES (?, 'sending', 0)").run(held);
+    expect(v.action(await v.asked({ text: "stopped" })).why).toStartWith(`The same call is being sent now (${held})`);
+    // (Said to be unknown once the node looks, and asked for that then; one sent, and known, isn't.)
+    await v.service.drain();
+    expect(v.action(await v.asked({ text: "stopped" })).why).toStartWith("The same call was sent at");
+  });
+
   test("a send your repeat's yes lost again asks again", async () => {
     const w = world();
     order(w);

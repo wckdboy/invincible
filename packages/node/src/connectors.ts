@@ -95,7 +95,7 @@ export type Caller = { kind: "owner"; device: string } | { kind: "agent"; by: st
 
 export type CallOutcome =
   | { status: "done"; class: string; target: string; result: ConnectorResult; order?: { id: string; label: string }; own?: string; commits?: string[]; action?: string; private?: true }
-  /** `before`: one like it (`same`: the same one) may have gone through, and this is asked of you for that (lostBefore). */
+  /** `before`: one like it (`same`: the same one) may have gone through, or is being sent, and this is asked of you for that (lostBefore). */
   | { status: "asked"; action: string; class: string; target: string; expires: number; before?: { said: string; same: boolean } };
 
 type StoredOrder = OrderTerms & { id: string; revoked: boolean; signedHlc: string; via?: string };
@@ -730,15 +730,17 @@ export class ConnectorService {
   }
 
   /**
-   * What a call is told before it is asked of you, where one like it may have gone through within a day:
+   * What a call is told before it is asked of you, where one like it may have gone through within a day, or is being sent:
    * the same one (as it is built, not as it is written), whatever you answered a repeat of it (a no says nothing of what
    * became of it, and a yes is that one sending's); or, where something of yours would have answered this one unseen, any of
    * its tool's, until your yes to the same call said what to do about it. Null: none. From the log, so whichever node sent
-   * it. Nothing anyone wrote of why they ask says which call it repeats.
+   * it; what is being sent, from this node's own outbox. Nothing anyone wrote of why they ask says which call it repeats.
    */
   private lostBefore(manifest: ConnectorManifest, tool: string, request: ConnectorRequest, unseen: boolean): { said: string; same: boolean } | null {
     const built = cameOf(request);
     const here = this.actions(10_000).filter((action) => action.connector === manifest.id && action.tool === tool);
+    const going = here.find((action) => this.beingSent(action) && this.built(manifest, action, sentAs) === sentAs(request));
+    if (going) return { said: `The same call is being sent now (${going.id}): see what comes of it before you approve this one.`, same: true };
     const lost = here.flatMap((action) => {
       const hlc = action.outcome === "unknown" ? this.o.store.lww(`action-done:${action.id}`)?.hlc : undefined;
       const at = hlc ? decodeHlc(hlc).ms : 0;
@@ -749,6 +751,11 @@ export class ConnectorService {
     const yours = (one: (typeof lost)[number]) => here.some((a) => a.requestedAt > one.hlc && YES.has(a.state) && !a.order && !a.self && one.built !== null && this.built(manifest, a, cameOf) === one.built);
     const any = unseen ? lost.find((one) => !yours(one)) : undefined;
     return any ? { said: `A call of the same tool was sent ${sentAt(any.at)} and nobody knows what came of it (${any.id}): look before you approve this one.`, same: false } : null;
+  }
+
+  /** Whether an approved action is being sent, as far as this node knows: now, or as it stopped in the middle of it. */
+  private beingSent(action: ActionView): boolean {
+    return this.inFlight.has(action.id) || (action.state === "approved" && !!this.o.local.query("SELECT 1 FROM outbox WHERE id = ? AND state = 'sending'").get(action.id));
   }
 
   /** An action's call as it is built now, as `said` says it; null where its tool no longer makes it. */
