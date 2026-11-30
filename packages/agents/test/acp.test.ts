@@ -2,7 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACP_BRIDGE, ACP_PROBE, acpDriver } from "../src/acp.ts";
+import { ACP_BRIDGE, ACP_PROBE, acpDriver, readSignedIn } from "../src/acp.ts";
 import { driverFor, OWN_SIGN_IN } from "../src/harnesses.ts";
 import { spawned } from "../../../bench/spawned.ts";
 import { standInProgram } from "../../../bench/stand-in.ts";
@@ -176,4 +176,16 @@ describe("any ACP agent as an agent's harness", () => {
     expect(driverFor("acp", "goose acp")?.title).toBe("Goose");
     expect(driverFor("acp")).toBeUndefined();
   });
+});
+
+test("a signed token a vendor's tool prints with what is never drawn between its characters is taken out whole, and one only that parts from the word before it", () => {
+  const signed = ["eyJGQUtFIjoibm90In0", "eyJGQUtFIjoibm90In0", "RkFLRS1ub3QtYQ"].join(".");
+  for (const hidden of ["\u200b", "\u{e0100}", "\u{e0041}", "\ufe0f", "\u00ad", "\u0000"]) {
+    const spelled = [...signed].join(hidden);
+    const said = (event: object) => readSignedIn(JSON.stringify(event));
+    expect(said({ type: "text", text: signed })).toEqual([{ type: "text", text: "[redacted token]" }]);
+    expect(said({ type: "text", text: `It printed ${spelled} and stopped.` })).toEqual([{ type: "text", text: "It printed [redacted token] and stopped." }]);
+    expect(said({ type: "error", message: `${spelled} ${signed}` })).toEqual([{ type: "error", message: "[redacted token] [redacted token]" }]);
+    expect(said({ type: "tool", tool: "sh", input: `cat ${spelled}`, output: `Bearer${hidden}${signed}${hidden}`, ok: true })).toEqual([{ type: "tool", tool: "sh", input: "cat [redacted token]", output: `Bearer${hidden}[redacted token]${hidden}`, ok: true }]);
+  }
 });

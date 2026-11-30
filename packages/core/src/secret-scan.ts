@@ -374,6 +374,20 @@ function outside(some: readonly SecretFinding[], others: readonly SecretFinding[
   });
 }
 
+/** What was found in a text as it is written and as it is shown (placed where it is written): each, but one within another of its kind. */
+function both(written: SecretFinding[], shown: SecretFinding[], from: Uint32Array): SecretFinding[] {
+  const placed = shown.map(({ kind, index, length }) => ({ kind, index: from[index]!, length: from[index + length - 1]! + 1 - from[index]! }));
+  const others = outside(placed, written);
+  return [...outside(written, others), ...others].sort((a, b) => a.index - b.index || b.length - a.length);
+}
+
+/** What a rule of one's own finds in a text (in order of where it is), read as findSecrets reads it. */
+export function foundAsShown(text: string, find: (text: string) => SecretFinding[]): SecretFinding[] {
+  if (!holdsHidden(text)) return find(text);
+  const shown = withoutHidden(text);
+  return both(find(text), find(shown.text), shown.from);
+}
+
 /**
  * What in a text looks like a secret, in order of where it is. A text that holds what is never drawn (core's plain.ts) is
  * read twice, as it is written and as it is shown: a key with a zero-width space, a tag or a variation selector between its
@@ -391,9 +405,7 @@ export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFindin
     // (Where the text was cut, so is this: an assignment that goes past the cut as it is shown isn't left half read.)
     const end = cut < whole.length ? lineCut(shown.text, shown.text.length) : shown.text.length;
     if (end < shown.text.length) rest = shown.from[end]!;
-    const more = read(shown.text.slice(0, end), opts, looks).map(({ kind, index, length }) => ({ kind, index: shown.from[index]!, length: shown.from[index + length - 1]! + 1 - shown.from[index]! }));
-    const others = outside(more, findings);
-    findings = [...outside(findings, others), ...others].sort((a, b) => a.index - b.index || b.length - a.length);
+    findings = both(findings, read(shown.text.slice(0, end), opts, looks), shown.from);
   }
   if (rest < whole.length) findings.push({ kind: "text too long to scan", index: rest, length: whole.length - rest });
   return rest < cut ? findings.sort((a, b) => a.index - b.index) : findings;
