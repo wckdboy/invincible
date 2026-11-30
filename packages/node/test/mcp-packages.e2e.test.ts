@@ -1203,6 +1203,40 @@ describe("a start, and what is held to what you approved", () => {
     expect((await admin("dismissPackageReview", { id: "leaving" })).status).toBe(404);
   });
 
+  test("L2: an update is one being prepared from its first step: left as its registry is asked what is newest, it ends there, and there is one at a time", async () => {
+    const manifest = await approved("asking", { ref: "npm:@example/notes-mcp@1.0.0" });
+    const source = { server: "io.github.example-org/notes", version: "1.0.0" };
+    let answer!: () => void;
+    for (const [whose, from] of [["the MCP Registry", source], ["npm", undefined]] as const) {
+      daemon.store.emit(daemon.identity, "connector.set", { id: "asking", manifest: { ...manifest, package: { ...manifest.package!, ...(from ? { source: from } : {}) } } as unknown as Record<string, unknown> });
+      const held = new Promise<void>((resolve) => (answer = resolve));
+      if (from) registryAnswers = held;
+      else npmAnswers = held;
+      const before = [registryAsked, asked.length];
+      const updating = admin("updatePackage", { id: "asking" });
+      await Bun.sleep(50);
+      expect([whose, (await admin("updatePackage", { id: "asking" })).body.error]).toEqual([whose, expect.stringContaining("being prepared already")]);
+      expect([whose, (await admin("reviewPackage", { id: "asking", ref: "npm:@example/notes-mcp@1.1.0" })).status]).toEqual([whose, 409]);
+      const began = Date.now();
+      expect([whose, (await admin("dismissPackageReview", { id: "asking" })).status]).toEqual([whose, 200]);
+      expect([whose, (await updating).status, (await updating).body.error]).toEqual([whose, 409, expect.stringContaining("you left asking's review")]);
+      expect([whose, Date.now() - began < 3_000]).toEqual([whose, true]);
+      expect(registryAsked - before[0]!).toBe(from ? 1 : 0);
+      expect(asked.slice(before[1]).filter((args) => args[0] === "run")).toEqual([]);
+      answer();
+      registryAnswers = npmAnswers = Promise.resolve();
+    }
+    // Left, it is there to be asked again; and one that is up to date says so, and leaves nothing being prepared.
+    expect((await admin<{ review: PackageReviewView }>("updatePackage", { id: "asking", version: "1.1.0" })).body.review.package.version).toBe("1.1.0");
+    expect((await admin("dismissPackageReview", { id: "asking" })).status).toBe(200);
+    const newest = latest;
+    latest = "1.0.0";
+    for (let i = 0; i < 2; i++) expect((await admin("updatePackage", { id: "asking" })).body.error).toContain("up to date");
+    latest = newest;
+    expect((await admin("dismissPackageReview", { id: "asking" })).status).toBe(404);
+    await remove("asking");
+  });
+
   test("a review prepared before you classed a tool otherwise isn't approved: your class stays", async () => {
     const manifest = await approved("stale", { classes: { "*": "read" } });
     const review = (await admin<{ review: PackageReviewView }>("updatePackage", { id: "stale", version: "2.0.0" })).body.review;
@@ -1389,6 +1423,19 @@ describe("the node stopping", () => {
       expect([step, asked.length - then, packages.reviews().length]).toEqual([step, 0, 0]);
       local.close();
     }
+  });
+
+  test("L2: an update ends with it as its registry is asked what is newest", async () => {
+    await approved("stopping");
+    const { packages, local } = another();
+    npmAnswers = new Promise<void>(() => {});
+    const updating = packages.update({ id: "stopping" }).then(() => "prepared", (error: Error) => error.message);
+    await Bun.sleep(30);
+    expect(await Promise.race([packages.close().then(() => "stopped"), Bun.sleep(5_000).then(() => "goes on")])).toBe("stopped");
+    expect(await Promise.race([updating, Bun.sleep(1_000).then(() => "goes on")])).toBe("the node is stopping");
+    npmAnswers = Promise.resolve();
+    local.close();
+    await remove("stopping");
   });
 
   test("M5: a server on its way up ends with it, and none is started after", async () => {

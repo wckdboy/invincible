@@ -284,20 +284,24 @@ export class McpPackages {
 
   /**
    * A review prepared: its pin from its registry, installed and held to it, started with no way out to list its tools.
-   * `kind`: an update of the connector installed, whose classes it keeps for the tools it still has.
    */
-  async prepare(input: PackageReviewInput, kind: "new" | "update" = "new"): Promise<PackageReviewView> {
+  prepare(input: PackageReviewInput): Promise<PackageReviewView> {
+    return this.reviewing(input.id, (signal) => this.prepareNow(input, "new", signal));
+  }
+
+  /** A review being prepared, from its first step: one at a time of a connector's, which may be left at any. */
+  private async reviewing(id: string, work: (signal: AbortSignal) => Promise<PackageReviewView>): Promise<PackageReviewView> {
     if (this.closed) throw new PackageError(503, "the node is stopping");
-    if (this.preparing.has(input.id)) throw new PackageError(409, `a review of ${input.id} is being prepared already`);
+    if (this.preparing.has(id)) throw new PackageError(409, `a review of ${id} is being prepared already`);
     const leaving = new AbortController();
-    this.preparing.set(input.id, leaving);
+    this.preparing.set(id, leaving);
     try {
-      return await this.working(input.id, () => this.prepareNow(input, kind, leaving.signal));
+      return await this.working(id, () => work(leaving.signal));
     } catch (error) {
       // (What it was doing as it was left says so in its own words: it was left.)
       throw leaving.signal.aborted ? leaving.signal.reason : error;
     } finally {
-      this.preparing.delete(input.id);
+      this.preparing.delete(id);
       // (The review it took the place of, or what it installed and couldn't be listed from.)
       void this.tidy();
     }
@@ -321,6 +325,7 @@ export class McpPackages {
     }
   }
 
+  /** `kind`: an update of the connector installed, whose classes it keeps for the tools it still has. */
   private async prepareNow(input: PackageReviewInput, kind: "new" | "update", signal: AbortSignal): Promise<PackageReviewView> {
     const host = this.o.host;
     if (!host) throw new PackageError(424, "this node runs no package's server (it has no Docker for its sandboxes): review it on a node that has");
@@ -533,32 +538,35 @@ export class McpPackages {
 
   /** An update's review: its newest version (the registry entry's, else its package registry's) or the one you named. */
   async update(input: z.infer<typeof PackageUpdateInput>): Promise<PackageReviewView> {
-    const installed = installedConnector(this.o.store, input.id);
-    if (!installed?.package) throw new PackageError(404, `${input.id} isn't a package's connector`);
-    const pkg = installed.package;
+    const pkg = installedConnector(this.o.store, input.id)?.package;
+    if (!pkg) throw new PackageError(404, `${input.id} isn't a package's connector`);
+    return await this.reviewing(input.id, (signal) => this.updateNow(input, pkg, signal));
+  }
+
+  private async updateNow(input: z.infer<typeof PackageUpdateInput>, pkg: ConnectorPackage, signal: AbortSignal): Promise<PackageReviewView> {
     let version = input.version;
     let server: PackageReviewInput["server"];
     try {
       if (!version && pkg.source) {
-        const view = await registryServer(this.fetch, pkg.source.server, "latest", this.o.registry ? { base: this.o.registry } : {});
+        const view = await registryServer(this.fetch, pkg.source.server, "latest", { signal, ...(this.o.registry ? { base: this.o.registry } : {}) });
         const same = view.packages.find((p) => p.registry === pkg.registry && p.name === pkg.name);
         if (same?.pinned) {
           version = same.version;
           server = { name: view.name, version: view.version, registry: pkg.registry };
         }
       }
-      version ??= (await latestVersion(this.fetch, pkg.registry, pkg.name)) ?? undefined;
+      version ??= (await latestVersion(this.fetch, pkg.registry, pkg.name, signal)) ?? undefined;
     } catch (error) {
       throw new PackageError(502, said(error));
     }
     if (!version) throw new PackageError(422, `${pkg.name} has no newest version its registry says: name one (--version)`);
     const { id: _, version: __, ...yours } = input;
     if (version === pkg.version && !input.version && !Object.keys(yours).length) {
-      const pinned = await pinPackage(this.fetch, pkg.registry, pkg.name, version).catch(() => null);
+      const pinned = await pinPackage(this.fetch, pkg.registry, pkg.name, version, signal).catch(() => null);
       if (pinned?.digest === pkg.digest) throw new PackageError(409, `${input.id} is up to date: ${pkg.name} ${pkg.version}`);
     }
     const sep = pkg.registry === "pypi" ? "==" : pkg.registry === "oci" ? ":" : "@";
-    return this.prepare({ id: input.id, ...yours, ...(server ? { server } : { ref: `${pkg.registry}:${pkg.name}${sep}${version}` }) }, "update");
+    return await this.prepareNow({ id: input.id, ...yours, ...(server ? { server } : { ref: `${pkg.registry}:${pkg.name}${sep}${version}` }) }, "update", signal);
   }
 
   /** Your yes to the review waiting, as it was shown: its connector written as reviewed. */
