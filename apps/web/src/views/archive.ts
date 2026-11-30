@@ -49,7 +49,7 @@ export function openNewIdea(ctx: Ctx): void {
   const text = h("textarea", { class: "textarea", id: "idea-text", rows: 5, maxlength: 20000, placeholder: "What it is, why, and how it might be tried" });
   const tags = chipInput({ id: "idea-tags", placeholder: "Add tags, then Enter", validate: (t) => (findSecrets(t).length ? "That tag looks like a secret." : null) });
   const status = h("div");
-  const save = button("Keep it", { variant: "primary", type: "submit", icon: "check" });
+  const save = button("Keep it", { variant: "primary", type: "submit", icon: "check", keeps: true });
   const form = h(
     "form",
     {

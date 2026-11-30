@@ -428,7 +428,7 @@ marked *app*); the Mac app's window has none of those, so there they are the app
 | ⌘D | A task's details, or an agent's side panel (from 1200 px), shown or hidden |
 | ⌘J | A task's terminal (from 1024 px), shown or hidden |
 | ⌘. | Stop what is running on screen: an answer, a task's run in its thread, a room's work |
-| ⌘Enter | Send what is written, from a message box or a form (a sheet's too) |
+| ⌘Enter | Send a message from its box; in a form or a sheet, keep what you typed where its button says it may (`keeps`: a memory, an idea, a title, notes, a skill). Never one that approves, sends outward, spends, runs, permits, deletes or ships: `lib/keeps.test.ts` lists every primary button |
 | J, K (and ↓ ↑ Home End in a list) | The row below, above: in the list in hand, else the page's own (Work, Needs you), else the sidebar from the row you are on; Enter opens it |
 | ⌘0 (*app*) | Your agent, by its name |
 | ⌘1–⌘9 (*app*) | The first nine threads in a desk's sidebar |

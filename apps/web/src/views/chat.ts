@@ -1538,7 +1538,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       title: "Rename this chat",
       size: "small",
       body: h("form", { onsubmit: (e: Event) => { e.preventDefault(); const title = field.value.trim(); if (title) void changeKept({ title }); sheet.close(); } }, field),
-      footer: [button("Cancel", { onClick: () => sheet.close() }), button("Save", { variant: "primary", onClick: () => { const title = field.value.trim(); if (title) void changeKept({ title }); sheet.close(); } })],
+      footer: [button("Cancel", { onClick: () => sheet.close() }), button("Save", { variant: "primary", keeps: true, onClick: () => { const title = field.value.trim(); if (title) void changeKept({ title }); sheet.close(); } })],
       initialFocus: () => field,
     });
   }

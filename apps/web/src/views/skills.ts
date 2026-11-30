@@ -89,7 +89,7 @@ export function openSkillEditor(ctx: Ctx, existing?: { id: string; doc: SkillDoc
   const inputs: Record<keyof SkillForm, HTMLInputElement | HTMLTextAreaElement> = { title, when: whenTo, steps, proof, pitfalls };
   for (const key of Object.keys(inputs) as (keyof SkillForm)[]) inputs[key].value = form[key];
   const status = h("div", { role: "status" });
-  const save = button(existing ? "Save a new version" : "Save skill", { variant: "primary", icon: "check", onClick: () => body.requestSubmit() });
+  const save = button(existing ? "Save a new version" : "Save skill", { variant: "primary", icon: "check", keeps: true, onClick: () => body.requestSubmit() });
   /** What's wrong, said where it's seen: beside the buttons, with the field marked. */
   const say = (tone: "warn" | "danger", message: string, at?: keyof SkillForm): void => {
     for (const key of Object.keys(inputs) as (keyof SkillForm)[]) inputs[key].toggleAttribute("aria-invalid", key === at);

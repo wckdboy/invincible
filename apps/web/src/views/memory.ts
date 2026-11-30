@@ -73,7 +73,7 @@ export function openRemember(ctx: Ctx, initial = ""): void {
   text.value = initial;
   const tags = chipInput({ id: "memory-tags", placeholder: "Add tags, then Enter", validate: (t) => (findSecrets(t).length ? "That tag looks like a secret." : null) });
   const status = h("div");
-  const save = button("Remember", { variant: "primary", type: "submit", icon: "check" });
+  const save = button("Remember", { variant: "primary", type: "submit", icon: "check", keeps: true });
   const form = h(
     "form",
     {

@@ -31,9 +31,9 @@ import { toast } from "../ui/toast.ts";
 export const WORK_TONE = { proposed: "accent", queued: "neutral", running: "accent", done: "ok", failed: "danger", stopped: "neutral", interrupted: "warn" } as const;
 
 /** Shared editor mechanics: validation/errors stay in the sheet, and duplicate submits are blocked. */
-function editor(ctx: Ctx, title: string, description: string, fields: Child[], saveLabel: string, save: () => Promise<void>): { close: () => void } {
+function editor(ctx: Ctx, title: string, description: string, fields: Child[], saveLabel: string, save: () => Promise<void>, o: { keeps?: boolean } = {}): { close: () => void } {
   const error = h("div", { role: "status" });
-  const submit = button(saveLabel, { variant: "primary", type: "submit" });
+  const submit = button(saveLabel, { variant: "primary", type: "submit", keeps: o.keeps === true });
   const form = h("form", { class: "stack" }, ...fields, error);
   let saving = false;
   const finish = async () => {
@@ -297,7 +297,7 @@ export function editNotes(ctx: Ctx, person: Agent): void {
   editor(ctx, `${person.name}'s working notes`, "Local working context for this agent. Knowledge the agents share belongs in Memory.", [field("Working notes", text, { hint: "Keep task context here. No credentials." })], "Save notes", async () => {
     if (findSecrets(text.value).length) throw new Error("This looks like it contains a secret. Keep it in the vault.");
     await ctx.api.post("/api/team/memory", { id: person.id, text: text.value });
-  });
+  }, { keeps: true });
 }
 
 /**

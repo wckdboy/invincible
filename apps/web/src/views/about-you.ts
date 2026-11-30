@@ -81,7 +81,7 @@ export function openAboutYou(ctx: Ctx, from?: MemoryView): void {
   const text = h("textarea", { class: "textarea", id: "about-you-text", rows: 3, maxlength: 2000, placeholder: "Short answers, the command first." });
   text.value = from?.text ?? "";
   const status = h("div");
-  const save = button("Keep", { variant: "primary", type: "submit", icon: "check" });
+  const save = button("Keep", { variant: "primary", type: "submit", icon: "check", keeps: true });
   const form = h(
     "form",
     {

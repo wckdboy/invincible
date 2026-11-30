@@ -101,6 +101,12 @@ export interface ButtonOptions {
   disabled?: boolean;
   title?: string;
   block?: boolean;
+  /**
+   * ⌘Enter in a field beside it presses it (the shell's sendForm): for one that keeps what you typed, and can be put right
+   * after. Never one that approves, sends outward, spends, runs, permits, deletes, revokes or ships (lib/keeps.test.ts lists
+   * every primary button, and which take the key).
+   */
+  keeps?: boolean;
   onClick?: (event: MouseEvent) => void;
 }
 
@@ -114,6 +120,7 @@ export function button(text: string, options: ButtonOptions = {}): HTMLButtonEle
       disabled: options.disabled ?? false,
       title: options.title ?? (options.iconOnly ? text : null),
       "aria-label": options.iconOnly ? (options.label ?? text) : (options.label ?? null),
+      "data-keeps": options.keeps ? "" : null,
     },
     options.icon ? icon(options.icon, { size: options.size === "sm" ? 14 : 16 }) : null,
     options.iconOnly ? null : h("span", {}, text),

@@ -79,7 +79,7 @@ export const KEY_ROWS: readonly { label: string; keys: readonly string[]; app?: 
   { label: "A task's details, an agent's side panel", keys: ["mod", "D"] },
   { label: "A task's terminal", keys: ["mod", "J"] },
   { label: "Stop what is running on screen", keys: ["mod", "."] },
-  { label: "Send what you wrote, from a box or a form", keys: ["mod", "Enter"] },
+  { label: "Send a message, or keep what a form holds", keys: ["mod", "Enter"] },
   { label: "The first nine threads in the sidebar", keys: ["mod", "1–9"], app: true },
   { label: "The thread above, below", keys: ["mod", "Shift", "[ ]"], app: true },
   { label: "Back, forward", keys: ["mod", "[ ]"], app: true },

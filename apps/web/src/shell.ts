@@ -680,7 +680,7 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   document.addEventListener("keydown", onKey, { signal: lifetime.signal });
   function onKey(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.isComposing) return;
-    // ⌘Enter sends what is written, from a form as from a message box (whose own Enter has it already), a sheet's too.
+    // ⌘Enter keeps what is written in a form or a sheet, where its button says so (a message box's own Enter sends it).
     if (sends(event, isMac()) && isTyping(event.target)) {
       if (sendForm(event.target as HTMLElement)) event.preventDefault();
       return;
@@ -734,11 +734,12 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
     }
   }
 
-  /** The form a field is in, sent as its own button sends it: its submit, or the sheet's one primary action. */
+  /** What was typed in a field, kept, by the button beside it that says it keeps it (ui/controls.ts `keeps`), in its form or
+   * its sheet. None there, and nothing is pressed: an ask's sheet can open under fingers that are typing a message. */
   function sendForm(field: HTMLElement): boolean {
-    const sheet = field.closest("dialog[open]");
-    const send = field.closest("form")?.querySelector<HTMLButtonElement>("button[type=submit]") ?? sheet?.querySelector<HTMLButtonElement>(".btn.primary");
-    if (!send || send.disabled) return false;
+    const holder = field.closest("form")?.querySelector("[data-keeps]") ? field.closest("form") : field.closest("dialog[open]");
+    const send = holder?.querySelector<HTMLButtonElement>("[data-keeps]");
+    if (!send || send.disabled || !send.getClientRects().length) return false;
     send.click();
     return true;
   }
