@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { events } from "../src/a2a/net.ts";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { atAddress, events, open } from "../src/a2a/net.ts";
 
 /** A response whose body comes in these pieces, and how many were asked for. */
 function pieces(next: (i: number) => string | null) {
@@ -40,4 +44,95 @@ describe("a stream of server-sent events", () => {
     await expect(all(p.response)).rejects.toThrow("larger than one may be");
     expect(p.asked()).toBeLessThan(1100);
   });
+});
+
+describe("a call", () => {
+  test("goes to the address that was checked, whatever its host would resolve to by then", async () => {
+    const went: { url: string; host: string | null; name: string | undefined }[] = [];
+    const fetched = (async (input: string | URL | Request, init?: RequestInit & { tls?: { serverName?: string } }) => {
+      went.push({ url: String(input), host: new Headers(init?.headers).get("host"), name: init?.tls?.serverName });
+      return new Response("ok");
+    }) as unknown as typeof fetch;
+    let asked = 0;
+    // (Resolved once, as it is judged: a second answer, inside, would never be asked for.)
+    const resolve = async () => (asked++ === 0 ? ["203.0.113.9"] : ["10.0.0.5"]);
+    await open("https://agent.example.test:8443/rpc?x=1", { method: "POST" }, { fetch: fetched, resolve, yours: false, timeoutMs: 1000 });
+    expect(went).toEqual([{ url: "https://203.0.113.9:8443/rpc?x=1", host: "agent.example.test:8443", name: "agent.example.test" }]);
+    expect(asked).toBe(1);
+    await open("https://v6.example.test/", {}, { fetch: fetched, resolve: async () => ["2001:db8::7"], yours: false, timeoutMs: 1000 });
+    expect(went[1]).toEqual({ url: "https://[2001:db8::7]/", host: "v6.example.test", name: "v6.example.test" });
+    expect(atAddress(new URL("http://127.0.0.1:80/x"), "127.0.0.1", {}).init).not.toHaveProperty("tls");
+  });
+
+  test("to a host one of whose addresses may not be called is refused, whatever the others are and in whatever order: nothing goes", async () => {
+    let went = 0;
+    const fetched = (async () => (went++, new Response("ok"))) as unknown as typeof fetch;
+    const call = (addresses: string[], yours = false) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => addresses, yours, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
+    const cases: [string[], boolean][] = [[["203.0.113.9", "10.0.0.5"], false], [["10.0.0.5", "203.0.113.9"], false], [["203.0.113.9", "fd00::1"], false], [["203.0.113.9", "127.0.0.1"], false], [["203.0.113.9", "169.254.169.254"], true], [["10.0.0.5", "fe80::1"], true]];
+    for (const [addresses, yours] of cases) expect([addresses, await call(addresses, yours)]).toEqual([addresses, expect.stringContaining("resolves to")]);
+    expect(went).toBe(0);
+    expect([await call(["203.0.113.9", "10.0.0.5"], true), went]).toEqual(["went", 1]);
+  });
+
+  test("goes to the next of the addresses that were checked only where no connection was made: never again after it may have gone", async () => {
+    const went: string[] = [];
+    const failing = (code: string | null) =>
+      (async (input: string) => {
+        went.push(new URL(input).hostname);
+        if (code && went.length < 3) throw Object.assign(new TypeError("no"), { code });
+        return new Response("ok");
+      }) as unknown as typeof fetch;
+    const call = (code: string | null, addresses: string[]) => ((went.length = 0), open("https://agent.example.test/", { method: "POST", body: "once" }, { fetch: failing(code), resolve: async () => addresses, yours: false, timeoutMs: 1000 }).then((r) => r.text(), (e: Error) => e.message));
+    const many = ["2001:db8::1", "203.0.113.1", "203.0.113.2", "2001:db8::2"];
+    for (const code of ["ConnectionRefused", "FailedToOpenSocket"]) expect([await call(code, many), [...went]]).toEqual(["ok", ["203.0.113.1", "203.0.113.2", "[2001:db8::1]"]]);
+    for (const code of ["ECONNRESET", "ConnectionClosed", "ERR_TLS_CERT_ALTNAME_INVALID"]) expect([code, await call(code, many), [...went]]).toEqual([code, `agent.example.test couldn't be reached (${code})`, ["203.0.113.1"]]);
+    expect([await call("ConnectionRefused", ["203.0.113.1"]), [...went]]).toEqual(["agent.example.test couldn't be reached (ConnectionRefused)", ["203.0.113.1"]]);
+    const refused = (async (input: string) => (went.push(input), Promise.reject(Object.assign(new TypeError("no"), { code: "ConnectionRefused" })))) as unknown as typeof fetch;
+    went.length = 0;
+    await open("https://agent.example.test/", {}, { fetch: refused, resolve: async () => Array.from({ length: 50 }, (_, i) => `203.0.113.${i + 1}`), yours: false, timeoutMs: 1000 }).catch(() => {});
+    expect(went).toHaveLength(4);
+  });
+
+  // (Certificates made as the test runs, by a fake authority the child trusts as it would the system's; where this machine
+  // has no openssl, said as skipped.)
+  const openssl = spawnSync("openssl", ["version"]).status === 0;
+  test.skipIf(!openssl)("made to an address still says and proves the host's own name in TLS, on a connection of that name's alone", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "invincible-a2a-tls-"));
+    const ssl = (...args: string[]) => expect([args[0], spawnSync("openssl", args, { cwd: dir }).status]).toEqual([args[0], 0]);
+    try {
+      ssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "1", "-subj", "/CN=Fake authority");
+      for (const name of ["agent", "bank"]) {
+        ssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", `${name}.key`, "-out", `${name}.csr`, "-subj", `/CN=${name}.example.test`);
+        writeFileSync(join(dir, `${name}.ext`), `subjectAltName=DNS:${name}.example.test\n`);
+        ssl("x509", "-req", "-in", `${name}.csr`, "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "1", "-extfile", `${name}.ext`, "-out", `${name}.pem`);
+      }
+      writeFileSync(
+        join(dir, "child.ts"),
+        `import { open } from ${JSON.stringify(join(import.meta.dir, "../src/a2a/net.ts"))};
+        const of = (n: string) => ({ key: Bun.file(n + ".key"), cert: Bun.file(n + ".pem") });
+        const reached: string[] = [];
+        const start = (tls: unknown) => Bun.serve({ hostname: "127.0.0.1", port: 0, tls: tls as never, fetch: (req) => (reached.push(req.headers.get("host")!.split(":")[0]!), new Response("ok")) });
+        const call = (server: { port: number }, host: string) => open("https://" + host + ":" + server.port + "/", {}, { fetch, resolve: async () => ["127.0.0.1"], yours: true, timeoutMs: 5000 }).then((r) => r.text(), (e: Error) => e.message.replace(/^.*\\(/, "("));
+        const alone = start(of("agent")), both = start([{ serverName: "agent.example.test", ...of("agent") }, { serverName: "bank.example.test", ...of("bank") }]);
+        const said = { alone: [] as string[], both: [] as string[], reached };
+        for (const host of ["agent", "agent", "bank", "agent"]) said.alone.push(host + " " + (await call(alone, host + ".example.test")));
+        for (const host of ["agent", "bank", "agent"]) said.both.push(host + " " + (await call(both, host + ".example.test")));
+        console.log(JSON.stringify(said));
+        process.exit(0);`,
+      );
+      const run = (env: Record<string, string>) => JSON.parse(spawnSync(process.execPath, ["run", "child.ts"], { cwd: dir, env: { ...process.env, ...env }, encoding: "utf8" }).stdout) as { alone: string[]; both: string[]; reached: string[] };
+      const trusted = run({ NODE_EXTRA_CA_CERTS: join(dir, "ca.pem") });
+      // (One certificate: the other name is refused, and nothing of it goes on the connection the first left open.)
+      expect(trusted.alone).toEqual(["agent ok", "agent ok", "bank (ERR_TLS_CERT_ALTNAME_INVALID)", "agent ok"]);
+      // (Two, chosen by the name said: each proves its own.)
+      expect(trusted.both).toEqual(["agent ok", "bank ok", "agent ok"]);
+      expect(trusted.reached).toEqual(["agent", "agent", "agent", "agent", "bank", "agent"].map((n) => `${n}.example.test`));
+      // (And by an authority that isn't trusted, neither.)
+      const untrusted = run({ NODE_EXTRA_CA_CERTS: "" });
+      expect([...untrusted.alone, ...untrusted.both].filter((line) => line.endsWith(" ok"))).toEqual([]);
+      expect(untrusted.reached).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

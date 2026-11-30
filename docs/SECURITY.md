@@ -475,7 +475,7 @@ back is a stranger's words, and everything sent to it leaves your machines. Test
 `packages/node/test/a2a-outside.test.ts` (against an in-process reference agent built from the spec's text,
 `packages/node/test/a2a-world.ts`), `a2a-review.test.ts`, `a2a-review-own.test.ts` and `a2a-rereview.test.ts` (an
 independent review's findings on 30 November 2026, what attacking their fixes found, and its re-review's),
-`a2a-net.test.ts`, `a2a-routes.e2e.test.ts` and `a2a-cli.test.ts`. A rule marked tested has a test; 98 of them were
+`a2a-net.test.ts`, `a2a-routes.e2e.test.ts` and `a2a-cli.test.ts`. A rule marked tested has a test; 107 of them were
 taken out one at a time on 30 November, and each one's test went red.
 
 - **Only you add, allow, answer and cancel.** Adding one, reading its card again and removing it need `brain:write`;
@@ -501,12 +501,16 @@ taken out one at a time on 30 November, and each one's test went red.
 - **SSRF through a card.** Its address is https (plain http only on this machine); a card at a private, shared
   (tailnet), loopback or link-local address is refused unless you said it is on a network of yours, and a link-local
   one never (tested with 169.254.169.254). Every call is judged again by what its host resolves to just before it
-  goes. Its service must be at the card's own origin, or the card is refused (tested), so a card can't point your words
-  at another host. No redirect is ever followed; no answer in a coding is asked for, opened or read (N2: 317 bytes of
-  brotli were 400 MB before any cap could count them); every answer is capped (a card 64 KB, an answer 1 MB, a stream
-  16 MB); every call has a deadline. Files it names are never fetched. (Tested: the origin, the private, loopback and
-  link-local addresses, the redirect, codings of a card, its keys, a call, a stream and an error, the caps on a stream;
-  the deadlines aren't.)
+  goes: every address it resolves to must be one that may be called, or nothing goes (one private among public ones
+  refuses it, tested). The call is made to one of those very addresses, never to the name, so a name whose answer changes
+  in between (DNS rebinding) changes nothing; TLS still says the host's own name and holds the certificate to it, by the
+  system's authorities, on a connection no other name's call shares (tested with certificates of its own). Another of its
+  addresses is tried only where no connection was made at all, so nothing goes twice (tested). Its service must be at the
+  card's own origin, or the card is refused (tested), so a card can't point your words at another host. No redirect is
+  ever followed; no answer in a coding is asked for, opened or read (N2: 317 bytes of brotli were 400 MB before any cap
+  could count them); every answer is capped (a card 64 KB, an answer 1 MB, a stream 16 MB); every call has a deadline.
+  Files it names are never fetched. (Tested: the origin, the private, loopback and link-local addresses, the redirect,
+  codings of a card, its keys, a call, a stream and an error, the caps on a stream; the deadlines aren't.)
 - **Card spoofing.** A signed card is checked with the key published at its own origin (ES256, EdDSA, RS256 of 2048
   bits or more; `crit` refused), and that key is pinned: a card signed by another key, or no longer signed, is refused
   until you add it again. A signature that doesn't match refuses the card (tested). An unsigned card is shown as
@@ -564,8 +568,7 @@ taken out one at a time on 30 November, and each one's test went red.
   an `a2a.*` secret: the key gateway refuses one entered for a purpose (tested).
 - **Residual risk.** An agent you allowed is sent whatever your agent writes to it, within those bounds: allow only
   one you would let read it. Its card's signature proves only that its own origin published that card and key: whoever
-  holds that origin can sign anything. A host's name is resolved to judge a call and again by the call itself, so a
-  name whose answer changes in between (DNS rebinding) could reach another address for one call. What it says it cost,
+  holds that origin can sign anything. What it says it cost,
   and its proof, are its own words. An answer you send goes as you wrote it, to the agent that asked.
 
 ## Self-action (tested)

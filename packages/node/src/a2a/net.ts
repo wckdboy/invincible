@@ -9,8 +9,8 @@ import { addressKind, type AddressKind, localName, loopbackHost } from "@invinci
  * bytes of one can be gigabytes), every answer is capped, and a call that takes too long is ended. A call that fails is
  * said in this node's own words, never in what the failure says (which can name a header's value).
  *
- * Residual: the host is resolved here and again by the call itself, so a name whose answer changes between the two (DNS
- * rebinding, with a zero TTL) could pass the check and be called at another address. The window is one call's.
+ * The call is made to the very address that was checked, TLS still held to the host's own name, so a name whose answer
+ * changes between the check and the call (DNS rebinding) changes nothing.
  */
 
 export type Resolve = (host: string) => Promise<string[]>;
@@ -30,10 +30,12 @@ export class A2ANetError extends Error {
 }
 
 /**
- * Whether a call may go to `url` now. `yours`: you said the agent is on a network of yours (its addresses may be
- * private); `httpsOnly`: plain http isn't taken even on this machine (a push notification's address).
+ * Whether a call may go to `url` now, and the addresses it may be made to: every one its host resolves to is judged, and
+ * one that may not be called refuses the call, whatever the others are. `yours`: you said the agent is on a network of
+ * yours (its addresses may be private); `httpsOnly`: plain http isn't taken even on this machine (a push notification's
+ * address).
  */
-export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve; httpsOnly?: boolean }): Promise<void> {
+export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve; httpsOnly?: boolean }): Promise<string[]> {
   if (url.username || url.password) throw new A2ANetError("an address with a name or password in it is never called", 400);
   if (url.protocol !== "https:") {
     if (opts.httpsOnly || url.protocol !== "http:" || !loopbackHost(url.hostname)) throw new A2ANetError(`${url.origin} isn't https: refused`, 400);
@@ -55,6 +57,24 @@ export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve
     const why = kind === "link-local" ? "a link-local address (where a cloud's metadata service answers), never called" : `a ${kind} address`;
     throw new A2ANetError(`${host} resolves to ${address}, ${why}${opts.yours || kind === "link-local" ? "" : ": an agent on a network of yours is added as on your network"}`, 400);
   }
+  return addresses;
+}
+
+/**
+ * A call to `url` as it is made to one address that was checked: the address in its place, the host it named in `Host`
+ * and as the name TLS must prove. `init` as it was otherwise; no redirect is followed.
+ */
+export function atAddress(url: URL, address: string, init: RequestInit): { url: string; init: RequestInit } {
+  const at = new URL(url);
+  at.hostname = addressKind(address) !== "invalid" && address.includes(":") ? `[${address.replace(/^\[|\]$/g, "")}]` : address;
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const named: RequestInit & { tls?: { serverName: string } } = {
+    ...init,
+    redirect: "manual",
+    headers: { ...Object.fromEntries(new Headers(init.headers).entries()), host: url.host },
+    ...(url.protocol === "https:" && addressKind(host) === "invalid" ? { tls: { serverName: host } } : {}),
+  };
+  return { url: at.href, init: named };
 }
 
 export interface Answer {
@@ -94,10 +114,15 @@ export interface CallOptions {
 }
 
 /** What kind of failure a call met, where it says in a word of its own (ConnectionRefused): never its message. */
-function kindOf(error: unknown): string {
+function codeOf(error: unknown): string | null {
   const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && /^[A-Z][A-Za-z0-9_]{1,48}$/.test(code) ? ` (${code})` : "";
+  return typeof code === "string" && /^[A-Z][A-Za-z0-9_]{1,48}$/.test(code) ? code : null;
 }
+
+/** The failures that come before a connection is made at all. */
+const UNREACHED = new Set(["ConnectionRefused", "FailedToOpenSocket"]);
+/** A host's addresses in the order they are tried, IPv4 first (one on a network without IPv6 never waits on it), four at most. */
+const inTurn = (addresses: readonly string[]): string[] => [...addresses.filter((a) => !a.includes(":")), ...addresses.filter((a) => a.includes(":"))].slice(0, 4);
 
 /**
  * One call's response, its body not yet read: checked where it goes, no redirect followed, ended at its time (a
@@ -105,19 +130,26 @@ function kindOf(error: unknown): string {
  */
 export async function open(url: string, init: RequestInit, opts: Omit<CallOptions, "cap">): Promise<Response> {
   const target = new URL(url);
-  await mayCall(target, opts);
+  const addresses = inTurn(await mayCall(target, opts));
   const timeout = AbortSignal.timeout(opts.timeoutMs);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
-  let response: Response;
-  try {
-    // (Bun opens a coded answer as it comes, before anything here could count it, unless it is told not to.)
-    const headers = new Headers(init.headers);
-    headers.set("accept-encoding", "identity");
-    response = await opts.fetch(target.href, { ...init, headers, redirect: "manual", decompress: false, signal } as RequestInit);
-  } catch (error) {
-    if (timeout.aborted) throw new A2ANetError(`${target.host} didn't answer within ${Math.round(opts.timeoutMs / 1000)} s`);
-    throw new A2ANetError(`${target.host} couldn't be reached${kindOf(error)}`);
-  }
+  const made = async (nth: number): Promise<Response> => {
+    try {
+      // (Bun opens a coded answer as it comes, before anything here could count it, unless it is told not to.)
+      const headers = new Headers(init.headers);
+      headers.set("accept-encoding", "identity");
+      const at = atAddress(target, addresses[nth]!, { ...init, headers, decompress: false, signal } as RequestInit);
+      return await opts.fetch(at.url, at.init);
+    } catch (error) {
+      if (timeout.aborted) throw new A2ANetError(`${target.host} didn't answer within ${Math.round(opts.timeoutMs / 1000)} s`);
+      // (No connection was made, so nothing of the call went: it may go to the next of its addresses. Any other failure
+      // may have come after it went, and is never tried again.)
+      if (UNREACHED.has(codeOf(error) ?? "") && nth + 1 < addresses.length) return made(nth + 1);
+      const code = codeOf(error);
+      throw new A2ANetError(`${target.host} couldn't be reached${code ? ` (${code})` : ""}`);
+    }
+  };
+  const response = await made(0);
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel().catch(() => {});
     throw new A2ANetError(`${target.host} answered with a redirect (${response.status}), which is never followed`);
