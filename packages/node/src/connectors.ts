@@ -669,7 +669,8 @@ export class ConnectorService {
         }
       }
       this.o.ledger({ class: request.class, resource, target: this.said(manifest.id, input.tool, request.target, by), verdict: "ask", reason: decision.reason, run, detail: `action ${id}, asked by ${caller.by}` });
-      return { status: "asked", action: id, class: request.class, target: request.target, expires, ...(before ? { before } : {}) };
+      // (A connected app isn't told of the call before it, which may be anyone's: its call waits for you whatever came before.)
+      return { status: "asked", action: id, class: request.class, target: request.target, expires, ...(before && !app ? { before } : {}) };
     }
 
     const approved = decision.verdict === "ask"; // the owner asked: that is the approval

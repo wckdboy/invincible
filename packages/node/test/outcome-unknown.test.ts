@@ -570,6 +570,21 @@ describe("the same call, after one whose outcome is unknown", () => {
     expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, { kind: "owner", device: "c_phone" })).status).toBe("done");
   });
 
+  // A connected app learns nothing of your agents' calls, nor of another app's: you are told, it isn't.
+  test("a connected app's repeat asks you and says why to you; the app is told it waits, and nothing of the call before it", async () => {
+    const w = world();
+    does = lost;
+    const first = await w.approved({ text: "hello" });
+    expect(first.outcome).toBe("unknown");
+    does = answer(says("201 Created", '{"id":1}'));
+    const outcome = await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" }, why: "It's nine." }, { kind: "agent", by: "arm:app.ag_AAAAAAAAAAAAAAAAAAAAAA" });
+    expect(Object.keys(outcome).sort()).toEqual(["action", "class", "expires", "status", "target"]);
+    expect(JSON.stringify(outcome)).not.toContain(first.id);
+    expect(w.action((outcome as { action: string }).action).why).toMatch(new RegExp(`^The same call was sent at .* \\(${first.id}\\): look before you approve it\\. It's nine\\.$`));
+    // (Your agent, as ever, is.)
+    expect(await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop)).toMatchObject({ status: "asked", before: { same: true } });
+  });
+
   test("as another node holds it too: what came of it is in the log every node replays", async () => {
     const w = world();
     does = lost;
