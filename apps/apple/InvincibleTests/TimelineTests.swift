@@ -19,7 +19,11 @@ struct TimelineTests {
 
     @Test func whoSaidItIsNamedAsThePWANamesThem() {
         let agents = Vectors.shared.agents.snapshot.agents
-        #expect(t.messages.map { Timeline.speaker($0, agents: agents) } == t.speakers)
+        // The vectors are made with an agent named "Your agent": by any other name, its words are that name's, and no one else's are.
+        #expect(t.speakers.contains("Your agent"))
+        for name in ["Your agent", "Argus"] {
+            #expect(t.messages.map { Timeline.speaker($0, agents: agents, primary: name) } == t.speakers.map { $0 == "Your agent" ? name : $0 }, "\(name)")
+        }
     }
 
     @Test func eachTasksCardSaysWhatThePWAsSays() {

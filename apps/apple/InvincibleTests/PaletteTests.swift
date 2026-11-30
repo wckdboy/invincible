@@ -17,6 +17,14 @@ struct PaletteTests {
         #expect(all.first { $0.place == .inbox }?.detail == "2 need you")
     }
 
+    @Test func yourAgentsChatIsFoundByItsNameAndAsYourAgent() {
+        let argus = CommandPalette.places(matching: "argus", needsYou: 0, primary: "Argus")
+        #expect(argus.map(\.place) == [.primary] && argus.first?.title == "Argus")
+        // As it was found by "your agent" until its place had its name (30 November 2026).
+        #expect(CommandPalette.places(matching: "your agent", needsYou: 0, primary: "Argus").first?.place == .primary)
+        #expect(CommandPalette.places(matching: "argus", needsYou: 0, primary: "Invincible").isEmpty)
+    }
+
     @Test func theWorkIsFoundByItsOldNameHomeToo() {
         #expect(CommandPalette.places(matching: "home", needsYou: 0).map(\.place) == [.home])
         #expect(CommandPalette.places(matching: "work", needsYou: 0).map(\.place) == [.home])

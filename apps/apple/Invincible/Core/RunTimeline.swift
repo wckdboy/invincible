@@ -72,7 +72,7 @@ struct RunTimeline: Equatable, Sendable {
         return f
     }
 
-    static func of(_ ids: [String], tasks all: [TeamTask], agents: [TasksGiven.Face], now: Double, zone: TimeZone = .current) -> RunTimeline {
+    static func of(_ ids: [String], tasks all: [TeamTask], agents: [TasksGiven.Face], now: Double, zone: TimeZone = .current, primary: String = Primary.name) -> RunTimeline {
         let tasks = ids.flatMap { id in all.filter { $0.id == id } }
         func name(_ id: String) -> String { agents.first { $0.id == id }?.name ?? id }
         func given(_ task: TeamTask) -> Double { task.createdAt ?? task.updatedAt }
@@ -104,7 +104,7 @@ struct RunTimeline: Equatable, Sendable {
             if let record = task.record { events.append(Event(at: record.startedAt, time: "", who: who, text: "Began", tone: .neutral)) }
             for steer in task.steers ?? [] {
                 let line = String(decoding: Array(steer.text.components(separatedBy: "\n")[0].utf16.prefix(160)), as: UTF16.self)
-                events.append(Event(at: steer.at, time: "", who: who, text: "\(steer.by == "owner" ? "You" : "Your agent"): \(line)", tone: .neutral))
+                events.append(Event(at: steer.at, time: "", who: who, text: "\(steer.by == "owner" ? "You" : primary): \(line)", tone: .neutral))
             }
             if let record = task.record, inHand(task.status) == nil {
                 let passed = task.status == "done" && task.verified

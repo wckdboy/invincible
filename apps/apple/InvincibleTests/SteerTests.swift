@@ -61,8 +61,13 @@ struct SteerTests {
         return try! JSONDecoder().decode(File.self, from: Data(contentsOf: url)).steer
     }()
 
-    private func same(_ group: Steps.Group, _ want: Cases.Group) -> Bool {
-        group.kind.rawValue == want.kind && group.text == want.text && group.tone.rawValue == want.tone && group.from == want.from && group.to == want.to
+    /// A line of the vectors', which are made with an agent named "Your agent", as your agent's name has it.
+    private func named(_ line: String, _ primary: String) -> String {
+        line.hasPrefix("Your agent: ") ? primary + line.dropFirst("Your agent".count) : line
+    }
+
+    private func same(_ group: Steps.Group, _ want: Cases.Group, primary: String) -> Bool {
+        group.kind.rawValue == want.kind && group.text == named(want.text, primary) && group.tone.rawValue == want.tone && group.from == want.from && group.to == want.to
             && group.at == want.at && group.by == want.by && group.items.map(\.text) == want.items.map(\.text) && group.items.map(\.exit) == want.items.map(\.exit)
     }
 
@@ -90,11 +95,15 @@ struct SteerTests {
     @Test func whatIsOnItsWayAndWhatNeverReachedItAreThePWAs() {
         #expect(cases.tasks.count == 7)
         for c in cases.tasks {
-            let waiting = SteerWords.waiting(status: c.task.status, steers: c.task.steers, name: c.name)
-            #expect(waiting?.title == c.waiting?.title && waiting?.lines == c.waiting?.lines, "waiting, \(c.task.status)")
-            let never = SteerWords.neverReached(status: c.task.status, steers: c.task.steers)
-            #expect(never?.title == c.never?.title && never?.lines == c.never?.lines, "never, \(c.task.status)")
+            for primary in ["Your agent", "Argus"] {
+                let waiting = SteerWords.waiting(status: c.task.status, steers: c.task.steers, name: c.name, primary: primary)
+                #expect(waiting?.title == c.waiting?.title && waiting?.lines == c.waiting?.lines.map { named($0, primary) }, "waiting, \(c.task.status), \(primary)")
+                let never = SteerWords.neverReached(status: c.task.status, steers: c.task.steers, primary: primary)
+                #expect(never?.title == c.never?.title && never?.lines == c.never?.lines.map { named($0, primary) }, "never, \(c.task.status), \(primary)")
+            }
         }
+        // (And the vectors hold a steer of your agent's, so the name is told.)
+        #expect(cases.tasks.contains { ($0.waiting?.lines ?? []).contains { $0.hasPrefix("Your agent: ") } })
     }
 
     @Test func whatItsProofWasJudgedAgainstIsThePWAs() {
@@ -103,9 +112,12 @@ struct SteerTests {
     }
 
     @Test func aTrailsSteersAreItsStepsAsThePWAReadsThem() {
-        let groups = Steps.groups(cases.trail)
-        #expect(groups.count == cases.groups.count)
-        for (group, want) in zip(groups, cases.groups) { #expect(same(group, want), "\(group.text) ≠ \(want.text)") }
+        #expect(cases.groups.contains { $0.by == "primary" && $0.text.hasPrefix("Your agent: ") })
+        for primary in ["Your agent", "Argus"] {
+            let groups = Steps.groups(cases.trail, primary: primary)
+            #expect(groups.count == cases.groups.count)
+            for (group, want) in zip(groups, cases.groups) { #expect(same(group, want, primary: primary), "\(group.text) ≠ \(want.text), \(primary)") }
+        }
         #expect(Steps.steersOf(cases.trail) == cases.steers.map { Steps.TrailSteer(by: $0.by, text: $0.text, n: $0.n, at: $0.at) })
         for c in cases.judgedWith { #expect(Steps.judgedWith(c.entries) == c.judged) }
         for c in cases.live {

@@ -58,4 +58,21 @@ struct RunTimelineTests {
             #expect(got == item.timeline, "\(item.ids): \(got)")
         }
     }
+
+    /// A steer is said as its speaker's: you, or your agent by its name. (The vectors' are all yours: the same, as your
+    /// agent's.)
+    @Test func yourAgentsSteersAreSaidByItsName() throws {
+        let v = Self.vectors
+        let item = try #require(v.cases.first { $0.timeline.events.contains { $0.text.hasPrefix("You: ") } })
+        let tasks = v.team.tasks.map { task in
+            var task = task
+            task.steers = task.steers?.map { TeamTask.Steer(by: "primary", text: $0.text, at: $0.at, taken: $0.taken) }
+            return task
+        }
+        for name in ["Your agent", "Argus"] {
+            let t = RunTimeline.of(item.ids, tasks: tasks, agents: v.team.agents, now: item.now, zone: try #require(TimeZone(identifier: v.zone)), primary: name)
+            let want = item.timeline.events.map { $0.text.hasPrefix("You: ") ? name + $0.text.dropFirst("You".count) : $0.text }
+            #expect(t.events.map(\.text) == want, "\(name)")
+        }
+    }
 }
