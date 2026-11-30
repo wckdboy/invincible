@@ -43,6 +43,7 @@ function hosted(over: { resource?: Record<string, unknown> | null; metadata?: Re
 
 /** Your agent's own client metadata document, as the node serves it at its public origin (CIMD). */
 const DOCUMENT = "https://ultra.example.test/oauth/client.json";
+const OWN = { id: DOCUMENT, redirect: `${new URL(DOCUMENT).origin}/oauth/callback/app` };
 const metadata = { issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, response_types_supported: ["code"] };
 
 describe("signing in to an MCP server", () => {
@@ -83,23 +84,25 @@ describe("signing in to an MCP server", () => {
 
 describe("signing in as MCP 2025-11-25 and 2026-07-28 say", () => {
   test("where its authorization server takes client metadata documents, your agent is known by its own (CIMD): nothing registered", async () => {
-    const h = hosted({ metadata: { client_id_metadata_document_supported: true } });
-    const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: h.fetch, document: DOCUMENT });
+    const h = hosted({ metadata: { client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true } });
+    const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: h.fetch, document: OWN });
     expect(h.registered).toEqual([]);
     expect(new URL(started.url).searchParams.get("client_id")).toBe(DOCUMENT);
+    // (Back to that document's own address, where no other sign-in comes back to.)
+    expect([started.redirect, new URL(started.url).searchParams.get("redirect_uri")]).toEqual([OWN.redirect, OWN.redirect]);
     expect(started.pending).toMatchObject({ client: { client_id: DOCUMENT }, issuer: AUTH, how: "document" });
   });
 
   test("one that doesn't take them: registered as before, saying what kind of client it is; one that takes neither: a key instead", async () => {
     const h = hosted();
-    const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: h.fetch, document: DOCUMENT });
+    const started = await startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: h.fetch, document: OWN });
     expect(h.registered).toEqual(["none"]);
     expect(h.bodies[0]).toMatchObject({ application_type: "web", redirect_uris: [BACK] });
     expect(started.pending).toMatchObject({ client: { client_id: "client-123" }, how: "registered" });
     const local = hosted();
     await startMcpSignIn({ server: SERVER, redirect: "http://127.0.0.1:7400/oauth/callback", state: "s", scopes: [], fetch: local.fetch });
     expect(local.bodies[0]).toMatchObject({ application_type: "native" });
-    await expect(startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: hosted({ metadata: { registration_endpoint: undefined, client_id_metadata_document_supported: false } }).fetch, document: DOCUMENT })).rejects.toThrow("give it a key instead");
+    await expect(startMcpSignIn({ server: SERVER, redirect: BACK, state: "s", scopes: [], fetch: hosted({ metadata: { registration_endpoint: undefined, client_id_metadata_document_supported: false } }).fetch, document: OWN })).rejects.toThrow("give it a key instead");
   });
 
   test("a registration is used again only at its issuer, for the return it was made for, and with no secret; else a new one", async () => {

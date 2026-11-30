@@ -10,6 +10,7 @@ import {
   validateAuthorizationResponseIssuer,
 } from "@modelcontextprotocol/client";
 import { boundedFetch } from "./bounded.ts";
+import { allowedScopes } from "./mcp-scopes.ts";
 import { OAuthError, type OAuthKeep } from "./oauth.ts";
 import { plainly } from "./plain-answers.ts";
 
@@ -44,8 +45,18 @@ export interface McpPending {
   scope?: string;
 }
 
-/** An address a sign-in may use: https, or plain http on this machine alone (a server on your network signs in over https). */
-function secure(address: string | undefined, what: string): string {
+/** Whether a host is this machine's own, by any of its names. */
+const onThisMachine = (host: string): boolean => {
+  const name = host.replace(/^\[|\]$/g, "").toLowerCase();
+  return name === "localhost" || name.endsWith(".localhost") || name === "::" || name === "::1" || name === "0.0.0.0" || /^127\./.test(name) || /^::ffff:(127\.|7f)/.test(name);
+};
+
+/**
+ * An address a sign-in may use: https, or plain http on this machine alone (a server on your network signs in over https);
+ * and one on this machine only for a server (`server`) that is on it too: one elsewhere never has the node ask, or send a
+ * code to, what listens here.
+ */
+function secure(address: string | undefined, what: string, server: string): string {
   let url: URL;
   try {
     url = new URL(address ?? "");
@@ -53,6 +64,7 @@ function secure(address: string | undefined, what: string): string {
     throw new OAuthError(`it gave no ${what} to sign in at`);
   }
   const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (onThisMachine(url.hostname) && !onThisMachine(new URL(server).hostname)) throw new OAuthError(`its ${what} is on this machine (${url.origin}), and it isn't: nothing of yours is asked or sent there`);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) throw new OAuthError(`its ${what} isn't on https (${url.origin}): Invincible signs in over https alone`);
   if (url.username || url.password) throw new OAuthError(`its ${what} carries credentials in its address`);
   return url.toString();
@@ -98,11 +110,14 @@ export async function startMcpSignIn(opts: {
   state: string;
   scopes: readonly string[];
   fetch?: typeof fetch;
-  /** The node's own client metadata document (an https address at its public origin), when it has one `redirect` is on. */
-  document?: string;
+  /**
+   * The node's own client metadata document (an https address at its public origin), when it has one `redirect` is on, and
+   * where a sign-in known by it returns: an address of that document's own, which no other sign-in returns to.
+   */
+  document?: { id: string; redirect: string };
   /** The registration kept from the sign-in you have: the issuer it was made at, and the address it may return to. */
   kept?: { issuer: string; client: string; redirect: string };
-}): Promise<{ url: string; verifier: string; pending: McpPending }> {
+}): Promise<{ url: string; verifier: string; redirect: string; pending: McpPending }> {
   const fetchFn = signingIn(opts.fetch);
   // Its authorization server, as its protected resource metadata names it; a server from before that, its own origin.
   let authServer = new URL(opts.server).origin;
@@ -114,18 +129,27 @@ export async function startMcpSignIn(opts: {
   } catch {
     /* it says none: its own origin answers for it */
   }
-  secure(authServer, "authorization server");
+  secure(authServer, "authorization server", opts.server);
   // RFC 8414's metadata, else OpenID Connect's; either must name the issuer it was asked of (the SDK checks it).
   const metadata = await discoverAuthorizationServerMetadata(authServer, { fetchFn });
   if (!metadata) throw new OAuthError("it names no authorization server Invincible can sign in with: give it a key instead");
-  secure(metadata.authorization_endpoint, "sign-in page");
-  secure(metadata.token_endpoint, "token address");
+  secure(metadata.authorization_endpoint, "sign-in page", opts.server);
+  secure(metadata.token_endpoint, "token address", opts.server);
   const issuer = metadata.issuer;
+  // Whose code comes back is known by who says it gave it (RFC 9207's iss, checked as it comes). A server whose metadata
+  // names someone else's sign-in page, or that sends your browser on to one, would be handed that one's code otherwise
+  // (a mix-up): so a page on another origin than the issuer's is used only where that is said, and so is the node's own
+  // document, which is the same client to every server, and may have been allowed at another already.
+  const saysWho = metadata.authorization_response_iss_parameter_supported === true;
+  const at = new URL(metadata.authorization_endpoint).origin;
+  if (at !== new URL(issuer).origin && !saysWho) throw new OAuthError(`its sign-in page is at another address (${at}) than the authorization server it names (${new URL(issuer).origin}), which doesn't say who answers (iss): a code could go to the wrong one. Give it a key instead`);
   let client: OAuthClientInformationFull;
   let how: McpClientHow;
-  if (opts.document && metadata.client_id_metadata_document_supported === true) {
+  let redirect = opts.redirect;
+  if (opts.document && saysWho && metadata.client_id_metadata_document_supported === true) {
     // Known by its own document: the authorization server reads it at the node's public origin, and nothing is registered.
-    client = { client_id: secure(opts.document, "client metadata document"), ...clientMetadata(opts.redirect) };
+    redirect = opts.document.redirect;
+    client = { client_id: opts.document.id, ...clientMetadata(redirect) };
     how = "document";
   } else if (opts.kept && opts.kept.issuer === issuer && opts.kept.redirect === opts.redirect && clientAuthMethod(metadata.token_endpoint_auth_methods_supported) === "none") {
     // Registered there before, to return here: the same client again (a client id is that authorization server's alone,
@@ -134,21 +158,23 @@ export async function startMcpSignIn(opts: {
     how = "kept";
   } else {
     if (!metadata.registration_endpoint) throw new OAuthError("its authorization server neither reads a client's own document nor lets a client register itself: give it a key instead");
-    secure(metadata.registration_endpoint, "registration address");
+    secure(metadata.registration_endpoint, "registration address", opts.server);
     client = await registerClient(authServer, { metadata, clientMetadata: clientMetadata(opts.redirect, clientAuthMethod(metadata.token_endpoint_auth_methods_supported)), fetchFn });
+    // (Never by an address of yours: that is the node's own document, which another server may know it by.)
+    if (URL.canParse(client.client_id) && /^https?:$/.test(new URL(client.client_id).protocol) && new URL(client.client_id).origin === new URL(opts.redirect).origin) throw new OAuthError("it registered Invincible by an address of your own, which is another sign-in's: nothing was asked of you");
     how = "registered";
   }
   // What it asks for: each scope once, in the order first asked (what you allowed before, then what it wants now).
-  const scope = computeScopeUnion(...scopes);
+  const scope = allowedScopes(computeScopeUnion(...scopes.map(String)));
   const { authorizationUrl, codeVerifier } = await startAuthorization(authServer, {
     metadata,
     clientInformation: client,
-    redirectUrl: opts.redirect,
+    redirectUrl: redirect,
     ...(scope ? { scope } : {}),
     state: opts.state,
     resource: new URL(opts.server),
   });
-  return { url: authorizationUrl.toString(), verifier: codeVerifier, pending: { server: opts.server, authServer, metadata, client, issuer, how, ...(scope ? { scope } : {}) } };
+  return { url: authorizationUrl.toString(), verifier: codeVerifier, redirect, pending: { server: opts.server, authServer, metadata, client, issuer, how, ...(scope ? { scope } : {}) } };
 }
 
 /**
@@ -177,7 +203,8 @@ export async function finishMcpSignIn(pending: McpPending, opts: { code: string;
     fetchFn: signingIn(opts.fetch),
   });
   const now = opts.now ?? Date.now();
-  const scope = tokens.scope ?? pending.scope;
+  // (What it says it allowed, as scopes are spelled: its words, kept within bounds.)
+  const scope = tokens.scope === undefined ? pending.scope : allowedScopes(tokens.scope);
   return {
     client: pending.client.client_id,
     ...(pending.client.client_secret ? { secret: pending.client.client_secret } : {}),

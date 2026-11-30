@@ -64,6 +64,9 @@ export function emailFrom(idToken: string | undefined): string | null {
   }
 }
 
+/** Where a sign-in known by the node's own document (CIMD) comes back to, and nothing else does. */
+export const DOCUMENT_CALLBACK = "/oauth/callback/app";
+
 /** Where Google may send you back: your app's own /oauth/callback, over https (plain http only on this machine). */
 export function callbackOf(redirect: string): string {
   let url: URL;
@@ -172,7 +175,7 @@ export class SignIns {
     const keep = this.keep(manifest);
     // Known by the node's own document where the sign-in returns to the origin it is served at; else as registered.
     const own = (await this.d.document?.().catch(() => null)) ?? null;
-    const document = own && new URL(back).origin === own.origin ? own.url : undefined;
+    const document = own && new URL(back).origin === own.origin ? { id: own.url, redirect: `${own.origin}${DOCUMENT_CALLBACK}` } : undefined;
     // (The registration behind the sign-in you have: signed out, it isn't kept, so a client its server has forgotten is
     // left behind by signing out and in again.)
     const kept = keep?.issuer && keep.redirect && (keep.refresh || keep.access) ? { issuer: keep.issuer, client: keep.client, redirect: keep.redirect } : undefined;
@@ -184,15 +187,18 @@ export class SignIns {
     } catch (error) {
       throw new SignInError(502, `${manifest.label}'s sign-in couldn't start: ${error instanceof OAuthError ? error.message : String((error as Error)?.message ?? error).slice(0, 200)}`);
     }
-    this.waiting.set(state, { connector: manifest.id, verifier: started.verifier, redirect: back, until: this.now() + WAIT_MS, mcp: started.pending });
+    this.waiting.set(state, { connector: manifest.id, verifier: started.verifier, redirect: started.redirect, until: this.now() + WAIT_MS, mcp: started.pending });
     return { flow: "code", url: started.url };
   }
 
   /** The return to /oauth/callback (Google's, or an MCP server's): the code traded for a sign-in, kept in the vault. What the page says. */
-  async callback(params: URLSearchParams): Promise<{ ok: boolean; message: string }> {
+  async callback(params: URLSearchParams, path = "/oauth/callback"): Promise<{ ok: boolean; message: string }> {
     const state = params.get("state") ?? "";
     const waited = this.waiting.get(state);
     this.waiting.delete(state);
+    // (One begun as the node's own document comes back to that document's address, and no other does: an answer given to
+    // that client, which every server knows it by, is never taken for another sign-in's.)
+    if (waited && new URL(waited.redirect).pathname !== path) return { ok: false, message: "This answer came back to another sign-in's address, so nothing in it was used and nothing was kept. Start it again from Invincible." };
     if (!waited || waited.until <= this.now()) return { ok: false, message: "This sign-in has expired or was already used. Start it again from Invincible." };
     // An MCP server's: from the authorization server it was sent to (RFC 9207), before anything in it is believed.
     const iss = params.get("iss") ?? undefined;

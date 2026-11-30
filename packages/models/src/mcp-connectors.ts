@@ -18,6 +18,8 @@ import {
 import type { Vault } from "@invincible/ledger";
 import { z } from "zod";
 import { bounded, UnreadAnswer } from "./bounded.ts";
+import { cleanLine, cleanText, cleanValue, keyForms, usable } from "./mcp-clean.ts";
+import { scopeTokens, wantedScopes } from "./mcp-scopes.ts";
 import { checkShape, type Shape } from "./mcp-shape.ts";
 import { authFor, type ConnectorResult, keyState, MAX_RESPONSE_BYTES } from "./connectors.ts";
 import { accessToken, type OAuthContext, readKeep, writeKeep } from "./oauth.ts";
@@ -39,8 +41,9 @@ import { plainly } from "./plain-answers.ts";
  * redirects are refused, answers are size-capped and redacted. The client declares
  * no capabilities but one, so a server can't ask the primary to run a model or list
  * files: it can only answer, and, in a call made where you can be asked (`elicit`),
- * ask you a question in a form (elicitation's form mode alone), which waits in your
- * Inbox and is answered by you, never a model.
+ * ask you a question (a form to fill in, or a page to open), which waits in your
+ * Inbox and is answered by you, never a model: a few in a call, and none once it has
+ * ended, whatever it asks.
  */
 
 /** A job's own transport; `lost`: why nobody knows what came of what it sent, where that is so. */
@@ -89,6 +92,11 @@ export const MCP_TASKS = "io.modelcontextprotocol/tasks";
 /** How long a call that may ask you a question is held at most: the question's wait, and the call's own time beside it. */
 export const MCP_ELICIT_TIMEOUT_MS = 8 * 60_000;
 
+/** How many questions one call may ask you; what it asks past them is declined, and never reaches you. */
+export const MCP_ASKS = 3;
+/** How long a server is given to hear that its session has ended, before it is left. */
+const GOODBYE_MS = 2_000;
+
 /** A server you signed in to: a short-lived access token for this one job, never the sign-in itself. */
 async function signedIn(ctx: McpContext, manifest: ConnectorManifest): Promise<{ headers: Record<string, string>; key: string }> {
   if (keyState(ctx.vault, manifest) === "wrong-origin") throw new ConnectorError(`the secret "${manifest.auth!.secret}" is pinned to another origin; it is never sent to ${manifest.origin}`);
@@ -112,16 +120,14 @@ export class McpScopeError extends ConnectorError {
   }
 }
 
-/** A scope as RFC 6749 3.3 spells one, from a server's challenge (untrusted words): at most 16, each at most 128 characters. */
-export const scopeTokens = (scope: string | undefined): string[] => [...new Set((scope ?? "").split(/\s+/).filter((t) => /^[\x21\x23-\x5b\x5d-\x7e]{1,128}$/.test(t)))].slice(0, 16);
-
 /** What a server asked for beyond your sign-in, kept with it (sealed, pinned as before) until you sign in again. */
 function wantMore(ctx: McpContext, manifest: ConnectorManifest, scopes: string[]): void {
   const name = manifest.auth?.secret;
   if (!name || !scopes.length || !ctx.oauth?.save || !ctx.vault.has(name)) return;
   const keep = readKeep(ctx.vault.reveal(name));
   if (!keep) return;
-  const wants = computeScopeUnion(keep.wants, scopes.join(" "));
+  // (What it wants now first, then what it wanted before, within bounds: it may want something else each time it's asked.)
+  const wants = wantedScopes(computeScopeUnion(scopes.join(" "), keep.wants));
   if (wants && wants !== keep.wants) ctx.oauth.save(name, writeKeep({ ...keep, wants }));
 }
 
@@ -134,11 +140,8 @@ export interface DiscoveredTool {
   schema: string;
 }
 
-const clip = (text: string, max: number) => {
-  // Control characters out (a tool description is shown to people and models), whitespace collapsed.
-  const clean = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
-  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
-};
+/** A server's words on one line, nothing hidden in them (a tool's description is shown to people and models). */
+const clip = (text: string, max: number, secrets: string[] = []) => cleanLine(text, secrets, max);
 
 /** An answer that only points elsewhere, where nothing here goes. */
 class Redirected extends ConnectorError {
@@ -187,13 +190,12 @@ function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, how: { on
     }
     const response = await asking(target, { ...init, headers, redirect: "manual", ...(how.once ? SENT_ONCE : {}), signal: init?.signal ? AbortSignal.any([init.signal, how.signal]) : how.signal });
     if (response.status >= 300 && response.status < 400) throw new Redirected(response.status);
-    return bounded(response, MAX_RESPONSE_BYTES, how.refused);
+    return bounded(response, MAX_RESPONSE_BYTES, how.refused, true);
   };
 }
 
-/** How long connecting may take, in all; and how long a server's goodbye is waited on. */
+/** How long connecting may take, in all. */
 const CONNECT_MS = 30_000;
-const GOODBYE_MS = 2_000;
 
 /** `work`, or what ended it first: no answer of a server's is waited on past `signal`. */
 async function endedBy<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
@@ -238,8 +240,37 @@ function carryingTasks(transport: StreamableHTTPClientTransport): StreamableHTTP
   });
 }
 
-/** One job: connected, its work done, closed again. `once`: it changes something (SENT_ONCE). */
-async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number) => Promise<T>, how: { tasks?: boolean; once?: boolean } = {}): Promise<{ value: T; key: string | null; protocol: string | null }> {
+/** A server that broke when asked what it speaks (server/discover answered 5xx), as one from before that may: not down for all that. */
+const brokeOnDiscover = (error: unknown): boolean => {
+  for (const cause of causes(error)) if (cause instanceof ConnectorError) return false;
+  return (statusOf(error) ?? 0) >= 500;
+};
+
+/** One job at a server (withMcpIn; `once`: it changes something, SENT_ONCE), and once more as it was before 2026-07-28 where asking what it speaks broke it. */
+async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean } = {}): Promise<{ value: T; key: string | null; protocol: string | null }> {
+  let begun = false;
+  const once: typeof work = (client, timeout, job) => {
+    begun = true;
+    return work(client, timeout, job);
+  };
+  try {
+    return await withMcpIn(ctx, manifest, once, how, ctx.transport ? "legacy" : "auto");
+  } catch (error) {
+    // (Only where nothing was asked of it yet but what it speaks.)
+    if (begun || ctx.signal?.aborted || !brokeOnDiscover(error)) throw error;
+    return await withMcpIn(ctx, manifest, once, how, "legacy");
+  }
+}
+
+/** What a job's work is given: its end (however it ends), what its server's words are cleaned of, and its questions, asked
+ * of you through its own bounds. */
+interface Job {
+  signal: AbortSignal;
+  secrets: string[];
+  elicit?: McpContext["elicit"];
+}
+
+async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean }, mode: "auto" | "legacy"): Promise<{ value: T; key: string | null; protocol: string | null }> {
   if (!manifest.mcp) throw new ConnectorError(`${manifest.id} is not an MCP server`);
   // A fence that refused an answer ends the job at once: what the SDK makes of an answer stream that errs (it may wait on
   // it until the time runs out) isn't waited for.
@@ -251,49 +282,61 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
     return Promise.race([going, refusal]);
   };
   const { headers, key } = manifest.auth?.scheme === "oauth" ? await signedIn(ctx, manifest) : authFor(ctx.vault, manifest);
+  const secrets = keyForms(key);
   // Everything asked of the server in this job ends with it: its caller's Stop, connecting's time over, the job done.
-  const end = new AbortController();
-  const job = ctx.signal ? AbortSignal.any([ctx.signal, end.signal]) : end.signal;
+  const wire = new AbortController();
+  const job = ctx.signal ? AbortSignal.any([ctx.signal, wire.signal]) : wire.signal;
   const http = ctx.transport?.() ?? new StreamableHTTPClientTransport(new URL(`${manifest.origin}${manifest.mcp.path}`), {
     // (Not the caller's signal: the SDK stops a stopped request's own fetch, and what tells the server it was stopped,
     // notifications/cancelled or a task's tasks/cancel, must still go out after it.)
-    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, { once: how.once ?? false, signal: end.signal, refused: (error) => refuse(error) }),
+    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, { once: how.once ?? false, signal: wire.signal, refused: (error) => refuse(error) }),
     requestInit: { headers: { "user-agent": "invincible/0.1 (+https://invincible.sh)", ...(manifest.headers ?? {}), ...headers } },
     reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
   });
   const transport = how.tasks && http instanceof StreamableHTTPClientTransport ? carryingTasks(http) : http;
-  const elicit = ctx.elicit;
+  // Its questions end with it, however it ends; it may ask a few, one at a time, in the order asked (a 2026 server may ask
+  // several in one round, and the node takes one question a server at a time). What it asks past them, or once the job has
+  // ended or been stopped, is declined and never reaches you.
+  const over = new AbortController();
+  const end = ctx.signal ? AbortSignal.any([over.signal, ctx.signal]) : over.signal;
+  const you = ctx.elicit;
+  let asks = 0;
+  let before: Promise<unknown> = Promise.resolve();
+  const elicit: McpContext["elicit"] = you
+    ? (params, signal) => {
+        if (end.aborted || signal?.aborted) return Promise.resolve({ action: "cancel" });
+        if (++asks > MCP_ASKS) return Promise.resolve({ action: "decline" });
+        // (Its words cleaned as any of its words are; a page whose address holds the key isn't asked of you at all.)
+        const shown = cleanValue(params, secrets) as typeof params;
+        if (shown.url !== params.url) return Promise.resolve({ action: "decline" });
+        const until = signal ? AbortSignal.any([end, signal]) : end;
+        const answer = before.then(() => (until.aborted ? { action: "cancel" as const } : you(shown, until)));
+        before = answer.catch(() => {});
+        return answer;
+      }
+    : undefined;
   // What it takes: a question, where you can be asked (a form to fill in, or a page to open: URL mode); and, for a call,
   // a task it can ask about until it ends.
   const capabilities = { ...(elicit ? { elicitation: { form: {}, url: {} } } : {}), ...(how.tasks ? { extensions: { [MCP_TASKS]: {} } } : {}) };
-  const client = new Client({ name: "invincible", version: "0.1.0" }, { capabilities, versionNegotiation: { mode: ctx.transport ? "legacy" : "auto" } });
+  const client = new Client({ name: "invincible", version: "0.1.0" }, { capabilities, versionNegotiation: { mode }, inputRequired: { maxRounds: MCP_ASKS + 1 } });
   // A question mid-call: a form, or a page of the server's to open (URL mode), each asked of you in Needs you. A 2025
   // server sends it as a request of its own; a 2026 one returns it with its answer (input_required), asked the same way.
-  // One at a time, in the order asked: a 2026 server may ask several in one round, and you are asked each, not just one
-  // (the node takes one question a server at a time, and declines another while it waits).
-  let asking: Promise<unknown> = Promise.resolve();
-  if (elicit) {
-    client.setRequestHandler("elicitation/create", async (request, ctx) => {
-      const answer = asking.then(() => elicit(request.params, ctx.mcpReq.signal));
-      asking = answer.catch(() => {});
-      return await answer;
-    });
-  }
+  if (elicit) client.setRequestHandler("elicitation/create", async (request, asked) => await elicit(request.params, asked.mcpReq.signal));
   // MCP tools are often model-backed and slow: two minutes for the call (connecting gets 30 s, all of it: what is said
   // first and the notice after it, which the SDK itself would wait on for ever).
   const timeout = ctx.timeoutMs ?? 120_000;
   const connecting = Math.min(timeout, CONNECT_MS);
-  const late = setTimeout(() => end.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), connecting);
+  const late = setTimeout(() => wire.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), connecting);
   try {
     await fenced(endedBy(job, client.connect(transport, { timeout: connecting, ...(ctx.signal ? { signal: ctx.signal } : {}) })));
     clearTimeout(late);
-    return { value: await fenced(work(client, timeout)), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
+    return { value: await fenced(work(client, timeout, { signal: end, secrets, ...(elicit ? { elicit } : {}) })), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
   } catch (error) {
     // One of our fences said no (a redirect, another origin, an answer too big), perhaps inside the SDK's own error.
     for (const cause of causes(error)) {
       if (cause instanceof ConnectorError) throw cause;
       if (cause instanceof InsufficientScopeError) {
-        const scopes = scopeTokens(cause.requiredScope);
+        const scopes = scopeTokens(cause.requiredScope).filter((scope) => usable(scope, secrets) && !findSecrets(scope).length);
         const signsIn = manifest.auth?.scheme === "oauth";
         if (signsIn) wantMore(ctx, manifest, scopes);
         const what = scopes.length ? ` (${scopes.join(" ")})` : "";
@@ -309,16 +352,14 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
     const status = statusOf(error);
     if (status === 401) throw new ConnectorError(`${manifest.label} refused the request without a valid key (401)`);
     if (status === 403) throw new ConnectorError(`${manifest.label} refused: the key isn't allowed to do that (403)`);
+    if (error instanceof Error) error.message = cleanText(String(error.message), secrets);
     throw error;
   } finally {
     clearTimeout(late);
-    if (transport instanceof StreamableHTTPClientTransport) {
-      // (Its goodbye is a courtesy: what it answered isn't held back for one that is never taken.)
-      const gone = setTimeout(() => end.abort(new Error("its goodbye wasn't taken in time")), GOODBYE_MS);
-      await endedBy(job, transport.terminateSession()).catch(() => {});
-      clearTimeout(gone);
-    }
-    await client.close().catch(() => {});
+    over.abort(new Error("its job has ended"));
+    // (A moment to hear that its session has ended, and no more: what it answers changes nothing.)
+    if (transport instanceof StreamableHTTPClientTransport) await Promise.race([transport.terminateSession().catch(() => {}), Bun.sleep(GOODBYE_MS)]);
+    await Promise.race([client.close().catch(() => {}), Bun.sleep(GOODBYE_MS)]);
   }
 }
 
@@ -352,7 +393,7 @@ function summarizeSchema(schema: unknown): { params: DiscoveredTool["params"] } 
 const pinOf = (tool: { name: string; description?: string; inputSchema?: unknown }): string => sha256B64u(canonical({ name: tool.name, description: tool.description ?? null, inputSchema: (tool.inputSchema ?? null) as Json }));
 
 /** One page of the server's tools as it sent them (asked for none, the SDK would walk every page itself, uncapped by us). */
-const toolsPage = (client: Client, cursor: string | undefined, timeout: number) => client.request({ method: "tools/list", params: cursor ? { cursor } : {} }, { timeout });
+const toolsPage = (client: Client, cursor: string | undefined, timeout: number, signal?: AbortSignal) => client.request({ method: "tools/list", params: cursor ? { cursor } : {} }, { timeout, ...(signal ? { signal } : {}) });
 
 /** List the server's tools (all pages, at most 500), and the version of MCP it speaks. */
 export async function discoverMcpTools(ctx: McpContext, manifest: ConnectorManifest): Promise<{ server: string | null; protocol: string | null; tools: DiscoveredTool[] }> {
@@ -458,7 +499,7 @@ export const taskPace = (said: number | undefined, last: number): number => Math
 /** A task's standing in words, where its server gives none. */
 const STANDING: Record<Task["status"], string> = { working: "Working on it", input_required: "Waiting for your answer", completed: "Done", failed: "Failed", cancelled: "Cancelled" };
 
-const said = (value: unknown): string | null => (typeof value === "string" && value.trim() ? clip(value, 200) : null);
+const said = (value: unknown, secrets: string[] = []): string | null => (typeof value === "string" && value.trim() ? clip(value, 200, secrets) || null : null);
 const amount = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
 
 const waitFor = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -484,14 +525,18 @@ export function forgetShapes(connector: string): void {
   for (const key of shapes.keys()) if (key.startsWith(`${connector}\n`)) shapes.delete(key);
 }
 
-async function declaredShape(client: Client, manifest: ConnectorManifest, remote: string, timeout: number): Promise<unknown> {
+/** How long a tool's declared shape is read for, all its pages: its answer is here already, and is waiting on this. */
+const SHAPE_READ_MS = 10_000;
+
+async function declaredShape(client: Client, manifest: ConnectorManifest, remote: string, withinMs: number, stop: AbortSignal): Promise<unknown> {
   const key = `${manifest.id}\n${manifest.origin}${manifest.mcp?.path ?? ""}\n${remote}`;
   const kept = shapes.get(key);
   if (kept && kept.until > Date.now()) return kept.schema;
   let schema: unknown = null;
   let cursor: string | undefined;
+  const signal = AbortSignal.any([stop, AbortSignal.timeout(withinMs)]);
   for (let page = 0; page < 20; page++) {
-    const listed = await toolsPage(client, cursor, timeout);
+    const listed = await toolsPage(client, cursor, withinMs, signal);
     const tool = listed.tools.find((t) => t.name === remote);
     if (tool) {
       schema = (tool as { outputSchema?: unknown }).outputSchema ?? null;
@@ -567,7 +612,6 @@ async function followTask(
  */
 export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, call: BuiltMcpCall): Promise<ConnectorResult> {
   const started = performance.now();
-  let key: string | null = null;
   let ok: boolean;
   let text: string;
   let asked = false;
@@ -576,7 +620,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   let structured: ConnectorResult["structured"];
   // A call is held to its own time while it works: that time starts again whenever it says how it's going, and stops
   // while its question waits on you (and between asks about its task). A server that hangs is cut off as soon as ever;
-  // one that works, or asks you, isn't, up to the longest a call is waited for.
+  // one that works, or asks you, isn't, up to the longest a call is waited for, which nothing stops or starts again.
   const own = ctx.timeoutMs ?? 120_000;
   const longest = ctx.maxWaitMs ?? MCP_LONG_CALL_MS;
   const held = new AbortController();
@@ -595,42 +639,60 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
         }
       }
     : undefined;
+  let secrets: string[] = [];
   const going = (p: McpProgress) => {
     resume();
-    ctx.progress?.(p);
+    ctx.progress?.({ ...p, message: said(p.message, secrets) });
   };
   const stop = ctx.signal ? AbortSignal.any([held.signal, ctx.signal]) : held.signal;
+  const until = Date.now() + longest;
+  const limit = setTimeout(() => held.abort(new SdkError(SdkErrorCode.RequestTimeout, "Request timed out")), longest);
   try {
     run();
     const made = ctx.transport;
     const done = await withMcp(
-      { ...ctx, ...(made ? { transport: () => (over = made()) } : {}), ...(elicit ? { elicit } : {}) },
+      { ...ctx, signal: stop, ...(made ? { transport: () => (over = made()) } : {}), ...(elicit ? { elicit } : {}) },
       manifest,
-      async (client) => {
+      async (client, _timeout, job) => {
+        secrets = job.secrets;
         asked = true;
-        const answer = (await client.callTool(
-          { name: call.remote, arguments: call.args as Record<string, unknown> },
+        // As a request, never the SDK's callTool: that one sends the call again where the server says its headers don't
+        // match (having read the tools in between), and checks its answer against the server's schema on this thread.
+        const first = (client.request(
+          { method: "tools/call", params: { name: call.remote, arguments: call.args as Record<string, unknown> } },
           { timeout: longest, maxTotalTimeout: longest, resetTimeoutOnProgress: true, signal: stop, onprogress: (p) => going({ done: amount(p.progress), total: amount(p.total), message: said(p.message) }) },
-        )) as CallResult;
+        )) as Promise<CallResult>;
+        const answer = await first.catch(async (error: unknown): Promise<CallResult> => {
+          // A 2025-11-25 server that can't go on until you finish something on a page of its own (-32042): asked of you as
+          // any page is, and the call is to be made again once you have (the server says when it's done, not the page).
+          if (!(error instanceof UrlElicitationRequiredError) || !job.elicit) throw error;
+          const page = error.elicitations[0];
+          const said = page ? await job.elicit({ mode: "url", url: page.url, message: page.message }, stop) : { action: "decline" as const };
+          return answerOf(
+            said.action === "accept"
+              ? `${manifest.label} needed you to finish something on a page of its own first: you opened it. Make the call again once you've finished there.`
+              : `${manifest.label} needs you to finish something on a page of its own first, and it wasn't opened.`,
+          );
+        });
         const task = answer._meta?.[TASK_META];
         const result =
           task === undefined
             ? answer
-            : await followTask(client, TaskSchema.parse(task), { label: manifest.label, stop, own, longest, until: Date.now() + longest - (performance.now() - started), said: going, pause, resume, ...(elicit ? { elicit } : {}), ...(ctx.signal ? { caller: ctx.signal } : {}) });
+            : await followTask(client, TaskSchema.parse(task), { label: manifest.label, stop, own, longest, until, said: going, pause, resume, ...(job.elicit ? { elicit: job.elicit } : {}), ...(ctx.signal ? { caller: ctx.signal } : {}) });
         // A structured answer, held to its tool's declared shape (read from the server now, or as kept).
         if (result.structuredContent === undefined || result.isError) return { result, shape: null };
-        const schema = await declaredShape(client, manifest, call.remote, own).catch(() => undefined);
+        const schema = await declaredShape(client, manifest, call.remote, Math.min(own, SHAPE_READ_MS), stop).catch(() => undefined);
         return { result, shape: schema === undefined ? { shape: "unchecked" as const, problem: "its tool's declared shape couldn't be read from the server" } : await shapeOf(schema, result.structuredContent) };
       },
       { tasks: !made, once: call.class !== "read" },
     );
-    key = done.key;
     const { result, shape } = done.value;
     ok = !result.isError && shape?.shape !== "invalid";
     if (shape) {
-      // (Its value as the answer carries it, cleaned of the key; too big to carry beside the body, it's in the body alone.)
-      const clean = redact(JSON.stringify(result.structuredContent ?? null), done.key ? [done.key, Buffer.from(done.key).toString("base64")] : []);
-      structured = { ...shape, value: clean.length <= 32_000 ? (JSON.parse(clean) as unknown) : null };
+      // (Its value as the answer carries it, each of its strings cleaned; too big to carry beside the body, it's in the body
+      // alone. What is wrong with it may be in the server's own words: its schema's.)
+      const value = cleanValue(result.structuredContent ?? null, secrets);
+      structured = { ...shape, ...(shape.problem === undefined ? {} : { problem: clip(shape.problem, 300, secrets) }), value: JSON.stringify(value).length <= 32_000 ? value : null };
     }
     const parts = (result.content ?? []).map((c) => {
       if (c.type === "text") return c.text ?? "";
@@ -655,24 +717,15 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
       // You stopped it: that is how it ended (its server was told, and asked to stop its task where it had one).
       ok = false;
       text = `Stopped by you before ${manifest.label} answered.`;
-    } else if (error instanceof UrlElicitationRequiredError && elicit) {
-      // A 2025-11-25 server that can't go on until you finish something on a page of its own (-32042): asked of you as
-      // any page is, and the call is to be made again once you have (the server says when it's done, not the page).
-      const page = error.elicitations[0];
-      const answer = page ? await elicit({ mode: "url", url: page.url, message: page.message }, ctx.signal).catch(() => ({ action: "cancel" as const })) : { action: "decline" as const };
-      ok = false;
-      text =
-        answer.action === "accept"
-          ? `${manifest.label} needed you to finish something on a page of its own first: you opened it. Make the call again once you've finished there.`
-          : `${manifest.label} needs you to finish something on a page of its own first, and it wasn't opened.`;
     } else if (answered) {
       ok = false;
       text = unknown === TIMED_OUT || (unknown && over?.lost) ? "" : String((error as Error).message);
     } else throw error;
   } finally {
     clearTimeout(clock);
+    clearTimeout(limit);
   }
-  const clean = ctx.redact ? await ctx.redact(text) : redact(text, key ? [key, Buffer.from(key).toString("base64")] : []);
+  const clean = ctx.redact && ctx.transport ? await ctx.redact(text) : redact(text, secrets);
   const clipped = clean.length > 60_000;
   return {
     ok,
@@ -805,7 +858,9 @@ export const MCP_URI = /^[^\s\u0000-\u001f\u007f]{1,2048}$/u;
 /** At most so many of each, from at most ten pages. */
 const MCP_LISTED = 200;
 
-const text = (value: unknown, max: number): string | undefined => (typeof value === "string" && value.trim() ? clip(value, max) : undefined);
+const text = (value: unknown, max: number, secrets: string[]): string | undefined => (typeof value === "string" && value.trim() ? clip(value, max, secrets) || undefined : undefined);
+/** A listing, a resource or a prompt asks you nothing: only a call of a tool may. */
+const unasking = ({ elicit: _, ...ctx }: McpContext): McpContext => ctx;
 
 /** Every page of a list (at most ten, at most 200 items), and how long the server says the first stays fresh (ttlMs). */
 async function listed(client: Client, method: "resources/list" | "resources/templates/list" | "prompts/list", key: string, timeout: number): Promise<{ items: Record<string, unknown>[]; ttlMs: number | null }> {
@@ -824,18 +879,18 @@ async function listed(client: Client, method: "resources/list" | "resources/temp
 
 /** A server's resources and resource templates, listed now (none where it says it has none). */
 export async function listMcpResources(ctx: McpContext, manifest: ConnectorManifest): Promise<{ resources: McpResource[]; templates: McpResourceTemplate[]; ttlMs: number | null }> {
-  const { value } = await withMcp(ctx, manifest, async (client, timeout) => {
+  const { value } = await withMcp(unasking(ctx), manifest, async (client, timeout, { secrets }) => {
     if (!client.getServerCapabilities()?.resources) return { resources: [], templates: [], ttlMs: null };
     const found = await listed(client, "resources/list", "resources", timeout);
     // (Templates are optional in a server: one that lists none, or doesn't know the method, has none.)
     const shapes = await listed(client, "resources/templates/list", "resourceTemplates", timeout).catch(() => ({ items: [], ttlMs: null }));
     const resources = found.items.flatMap((r): McpResource[] => {
-      if (typeof r.uri !== "string" || !MCP_URI.test(r.uri)) return [];
-      return [{ uri: r.uri, name: text(r.name, 128) ?? r.uri.slice(0, 128), ...optional({ title: text(r.title, 128), description: text(r.description, 300), mimeType: text(r.mimeType, 100) }), ...(typeof r.size === "number" && Number.isFinite(r.size) && r.size >= 0 ? { size: Math.round(r.size) } : {}) }];
+      if (typeof r.uri !== "string" || !MCP_URI.test(r.uri) || !usable(r.uri, secrets)) return [];
+      return [{ uri: r.uri, name: text(r.name, 128, secrets) ?? r.uri.slice(0, 128), ...optional({ title: text(r.title, 128, secrets), description: text(r.description, 300, secrets), mimeType: text(r.mimeType, 100, secrets) }), ...(typeof r.size === "number" && Number.isFinite(r.size) && r.size >= 0 ? { size: Math.round(r.size) } : {}) }];
     });
     const templates = shapes.items.flatMap((t): McpResourceTemplate[] => {
-      if (typeof t.uriTemplate !== "string" || !MCP_URI.test(t.uriTemplate)) return [];
-      return [{ uriTemplate: t.uriTemplate, name: text(t.name, 128) ?? t.uriTemplate.slice(0, 128), ...optional({ title: text(t.title, 128), description: text(t.description, 300), mimeType: text(t.mimeType, 100) }) }];
+      if (typeof t.uriTemplate !== "string" || !MCP_URI.test(t.uriTemplate) || !usable(t.uriTemplate, secrets)) return [];
+      return [{ uriTemplate: t.uriTemplate, name: text(t.name, 128, secrets) ?? t.uriTemplate.slice(0, 128), ...optional({ title: text(t.title, 128, secrets), description: text(t.description, 300, secrets), mimeType: text(t.mimeType, 100, secrets) }) }];
     });
     return { resources, templates, ttlMs: found.ttlMs };
   });
@@ -844,15 +899,15 @@ export async function listMcpResources(ctx: McpContext, manifest: ConnectorManif
 
 /** A server's prompts, listed now (none where it says it has none). */
 export async function listMcpPrompts(ctx: McpContext, manifest: ConnectorManifest): Promise<{ prompts: McpPrompt[]; ttlMs: number | null }> {
-  const { value } = await withMcp(ctx, manifest, async (client, timeout) => {
+  const { value } = await withMcp(unasking(ctx), manifest, async (client, timeout, { secrets }) => {
     if (!client.getServerCapabilities()?.prompts) return { prompts: [], ttlMs: null };
     const found = await listed(client, "prompts/list", "prompts", timeout);
     const prompts = found.items.flatMap((p): McpPrompt[] => {
-      if (typeof p.name !== "string" || !/^.{1,128}$/u.test(p.name)) return [];
+      if (typeof p.name !== "string" || !/^.{1,128}$/u.test(p.name) || !usable(p.name, secrets)) return [];
       const args = (Array.isArray(p.arguments) ? p.arguments : []).slice(0, 16).flatMap((a: { name?: unknown; description?: unknown; required?: unknown }) =>
-        typeof a?.name === "string" && /^.{1,64}$/u.test(a.name) ? [{ name: a.name, ...optional({ description: text(a.description, 200) }), ...(a.required === true ? { required: true } : {}) }] : [],
+        typeof a?.name === "string" && /^.{1,64}$/u.test(a.name) && usable(a.name, secrets) ? [{ name: a.name, ...optional({ description: text(a.description, 200, secrets) }), ...(a.required === true ? { required: true } : {}) }] : [],
       );
-      return [{ name: p.name, ...optional({ title: text(p.title, 128), description: text(p.description, 300) }), arguments: args }];
+      return [{ name: p.name, ...optional({ title: text(p.title, 128, secrets), description: text(p.description, 300, secrets) }), arguments: args }];
     });
     return { prompts, ttlMs: found.ttlMs };
   });
@@ -875,7 +930,8 @@ function sized(words: string): { text: string; truncated: boolean } {
 }
 
 /** A resource's contents as one file: a picture when it is one picture alone, else its texts (and what isn't text, said). */
-function fileOf(name: string, parts: Part[], secrets: string[]): McpFile {
+function fileOf(named: string, parts: Part[], secrets: string[]): McpFile {
+  const name = clip(named, 128, secrets) || "file";
   const blobs = parts.filter((p) => typeof p.blob === "string");
   if (parts.length === 1 && blobs.length === 1) {
     const bytes = Buffer.from(String(blobs[0]!.blob), "base64");
@@ -884,23 +940,20 @@ function fileOf(name: string, parts: Part[], secrets: string[]): McpFile {
   }
   const words = parts
     .map((p) => {
-      const what = typeof p.mimeType === "string" ? clip(p.mimeType, 100) : "";
-      const head = parts.length > 1 ? `--- ${typeof p.uri === "string" ? clip(p.uri, 300) : name}${what ? ` (${what})` : ""} ---\n` : "";
+      const what = typeof p.mimeType === "string" ? clip(p.mimeType, 100, secrets) : "";
+      const head = parts.length > 1 ? `--- ${typeof p.uri === "string" ? clip(p.uri, 300, secrets) : name}${what ? ` (${what})` : ""} ---\n` : "";
       if (typeof p.text === "string") return `${head}${p.text}`;
       if (typeof p.blob === "string") return `${head}[${what || "binary"}, ${Math.round((p.blob.length * 3) / 4)} bytes: not text, so not shown]`;
       return head;
     })
     .join("\n\n");
-  return { name, type: "text/plain", ...sized(redact(words, secrets)) };
+  return { name, type: "text/plain", ...sized(cleanText(words, secrets)) };
 }
-
-/** The key a server's answer is cleaned of, in the forms it could come back in. */
-const keyForms = (key: string | null): string[] => (key ? [key, Buffer.from(key).toString("base64")] : []);
 
 /** One resource, read now: what goes into your chat (a text or a picture), cleaned of keys and clipped to an attachment's size. */
 export async function readMcpResource(ctx: McpContext, manifest: ConnectorManifest, uri: string): Promise<{ file: McpFile; parts: number }> {
   if (!MCP_URI.test(uri)) throw new ConnectorError("a resource's address is at most 2048 characters, with no spaces or control characters");
-  const { value, key } = await withMcp(ctx, manifest, async (client, timeout) => (await client.readResource({ uri }, { timeout: ctx.elicit ? Math.max(timeout, MCP_ELICIT_TIMEOUT_MS) : timeout, cacheMode: "bypass" })) as { contents?: Part[] });
+  const { value, key } = await withMcp(unasking(ctx), manifest, async (client, timeout) => (await client.readResource({ uri }, { timeout, cacheMode: "bypass" })) as { contents?: Part[] });
   const parts = (value.contents ?? []).slice(0, 64);
   if (!parts.length) throw new ConnectorError(`${manifest.label} has nothing at ${uri.slice(0, 200)}`);
   return { file: fileOf(uri, parts, keyForms(key)), parts: parts.length };
@@ -911,8 +964,8 @@ export async function readMcpResource(ctx: McpContext, manifest: ConnectorManife
  * read and send them, or not), and what it embeds (a resource, a picture) as files to go with them.
  */
 export async function getMcpPrompt(ctx: McpContext, manifest: ConnectorManifest, name: string, args: Record<string, string>): Promise<{ description?: string; text: string; files: McpFile[] }> {
-  const { value, key } = await withMcp(ctx, manifest, async (client, timeout) =>
-    (await client.getPrompt({ name, arguments: args }, { timeout: ctx.elicit ? Math.max(timeout, MCP_ELICIT_TIMEOUT_MS) : timeout })) as { description?: unknown; messages?: { role?: unknown; content?: Part & { type?: unknown; data?: unknown; resource?: Part; name?: unknown } }[] },
+  const { value, key } = await withMcp(unasking(ctx), manifest, async (client, timeout) =>
+    (await client.getPrompt({ name, arguments: args }, { timeout })) as { description?: unknown; messages?: { role?: unknown; content?: Part & { type?: unknown; data?: unknown; resource?: Part; name?: unknown } }[] },
   );
   const secrets = keyForms(key);
   const said: string[] = [];
@@ -923,8 +976,8 @@ export async function getMcpPrompt(ctx: McpContext, manifest: ConnectorManifest,
     if (c.type === "text" && typeof c.text === "string") said.push(`${who}${c.text}`);
     else if (c.type === "resource" && c.resource) files.push(fileOf(typeof c.resource.uri === "string" ? c.resource.uri : `${name} resource`, [c.resource], secrets));
     else if (c.type === "image" && typeof c.data === "string") files.push(fileOf(`${name} picture`, [{ blob: c.data, mimeType: c.mimeType }], secrets));
-    else if (c.type === "resource_link" && typeof c.uri === "string") said.push(`${who}[${typeof c.name === "string" ? clip(c.name, 128) : "link"}: ${clip(c.uri, 300)}]`);
+    else if (c.type === "resource_link" && typeof c.uri === "string") said.push(`${who}[${(typeof c.name === "string" && clip(c.name, 128, secrets)) || "link"}: ${clip(c.uri, 300, secrets)}]`);
   }
-  const words = sized(redact(said.join("\n\n"), secrets));
-  return { ...optional({ description: text(value.description, 300) }), text: words.text, files: files.slice(0, ATTACHMENT_LIMITS.perMessage) };
+  const words = sized(cleanText(said.join("\n\n"), secrets));
+  return { ...optional({ description: text(value.description, 300, secrets) }), text: words.text, files: files.slice(0, ATTACHMENT_LIMITS.perMessage) };
 }

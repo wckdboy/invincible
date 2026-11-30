@@ -185,7 +185,7 @@ async function browse(url: string): Promise<string> {
 test("a node with a public origin is known by its own client metadata document there, where the authorization server reads them", async () => {
   const doc = await fetch(`http://127.0.0.1:${port}/oauth/client.json`);
   expect(doc.status).toBe(200);
-  expect(await doc.json()).toMatchObject({ client_id: `${PUBLIC}/oauth/client.json`, client_name: "Invincible", redirect_uris: [`${PUBLIC}/oauth/callback`], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"] });
+  expect(await doc.json()).toMatchObject({ client_id: `${PUBLIC}/oauth/client.json`, client_name: "Invincible", redirect_uris: [`${PUBLIC}/oauth/callback/app`], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"] });
   as.documents = true;
   as.iss = "self";
   as.saysIss = true;

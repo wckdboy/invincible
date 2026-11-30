@@ -234,7 +234,7 @@ import { randomBytes } from "node:crypto";
 import type { LoopDraft, LoopDrafts } from "./loop-drafts.ts";
 import type { ConnectorRequest, ConnectorRequests } from "./connector-requests.ts";
 import { type McpPackages, PackageError } from "./mcp-packages.ts";
-import { SignInError, SignIns } from "./sign-ins.ts";
+import { DOCUMENT_CALLBACK, SignInError, SignIns } from "./sign-ins.ts";
 import { TurnToolCalls } from "./tool-calls.ts";
 import { type OriginInfo, type SsoEndpoints, SsoError, type SsoLocalStore, SsoService } from "./sso.ts";
 import { type Candidate, Dispatched, fleetCandidates, place, sandboxHost, type SandboxNeeds, sandboxRefusals } from "./placement.ts";
@@ -1868,7 +1868,7 @@ export function createApp(ctx: AppContext) {
   async function clientDocumentResponse(): Promise<Response> {
     const own = await ownClientDocument();
     if (!own) return new Response("not found", { status: 404 });
-    return new Response(JSON.stringify({ client_id: own.url, ...clientMetadata(`${own.origin}/oauth/callback`) }), {
+    return new Response(JSON.stringify({ client_id: own.url, ...clientMetadata(`${own.origin}${DOCUMENT_CALLBACK}`) }), {
       headers: { "content-type": "application/json", "cache-control": "public, max-age=300", "x-content-type-options": "nosniff" },
     });
   }
@@ -6503,7 +6503,7 @@ export function createApp(ctx: AppContext) {
 
     if (req.method === "GET" && ctx.assets.has(path)) return ctx.assets.serve(path, req);
     // Google's return from its consent page: bound to the sign-in a device of yours started, by its state.
-    if (req.method === "GET" && path === "/oauth/callback") return signInPage(await signIns.callback(url.searchParams));
+    if (req.method === "GET" && (path === "/oauth/callback" || path === DOCUMENT_CALLBACK)) return signInPage(await signIns.callback(url.searchParams, path));
     // Its client metadata document, which an MCP server's authorization server reads to know the primary (CIMD).
     if (req.method === "GET" && path === "/oauth/client.json") return clientDocumentResponse();
 
