@@ -116,6 +116,8 @@ export interface ServeDeps {
   now?: () => number;
   /** The key its fences are marked with (a node's own, kept with its database, unless a test says). */
   fence?: string;
+  /** How long a call's body may take to come (SERVE_LIMITS.bodyMs, unless a test says). */
+  bodyMs?: number;
   log: (line: string) => void;
 }
 
@@ -130,6 +132,7 @@ export class ServeError extends Error {
 
 export const SERVE_LIMITS = {
   body: 256 * 1024,
+  bodyMs: 10_000,
   /** How long this node's public origin, once found, is taken as it was. */
   originMs: 5000,
   goal: 7000,
@@ -213,6 +216,8 @@ export class A2AServer {
   private readonly told = new Map<string, string>();
   private ports: Partial<A2APorts> = {};
   private signed: { of: string; body: string; etag: string } | null = null;
+  /** The node's own key as it publishes it, and its name, worked out once. */
+  private published: { jwk: ReturnType<typeof nodeJwk>; kid: string } | null = null;
   private found: { origin: string; at: number } | null = null;
   private finding: Promise<string | null> | null = null;
   private readonly fence: string;
@@ -337,8 +342,13 @@ export class A2AServer {
 
   // ---- the card -----------------------------------------------------------------------------------------------------
 
-  private kid(): string {
-    return thumbprint(nodeJwk(signingPublicKey(this.deps.identity.signSecret), ""));
+  private key(): { jwk: ReturnType<typeof nodeJwk>; kid: string } {
+    if (!this.published) {
+      const key = signingPublicKey(this.deps.identity.signSecret);
+      const kid = thumbprint(nodeJwk(key, ""));
+      this.published = { jwk: nodeJwk(key, kid), kid };
+    }
+    return this.published;
   }
 
   /** The card, signed by the node's key, once for what it says: anyone may ask for it, and asking costs a read. */
@@ -354,7 +364,7 @@ export class A2AServer {
       capabilities: { streaming: true, pushNotifications: true, extensions: [{ uri: INVINCIBLE_RECEIPT_EXTENSION, description: "Whether an ended task was proven, and its cost, in its metadata under this address." }] },
       defaultInputModes: ["text/plain"],
       defaultOutputModes: ["text/plain", "application/json"],
-      skills: this.offered().map(({ agent, description }) => ({ id: agent.id, name: plainLine(agent.name).slice(0, 80), description, tags: [agent.role] })),
+      skills: this.offered().map(({ agent, description }) => ({ id: agent.id, name: plainLine(agent.name).slice(0, 80), description, tags: ["agent"] })),
       securitySchemes: {
         invincible: {
           oauth2SecurityScheme: {
@@ -368,7 +378,7 @@ export class A2AServer {
     };
     const of = canonical(card);
     if (this.signed?.of !== of) {
-      const body = JSON.stringify(signCard(card, (message) => this.deps.identity.sign(message), this.kid(), `${origin}${A2A_RESOURCE.path}/jwks.json`));
+      const body = JSON.stringify(signCard(card, (message) => this.deps.identity.sign(message), this.key().kid, `${origin}${A2A_RESOURCE.path}/jwks.json`));
       this.signed = { of, body, etag: `"${b64u(createHash("sha256").update(body).digest()).slice(0, 22)}"` };
     }
     return this.signed;
@@ -381,7 +391,8 @@ export class A2AServer {
     return path === A2A_CARD_PATH || path === A2A_RESOURCE.path || path.startsWith(`${A2A_RESOURCE.path}/`);
   }
 
-  async handle(req: Request): Promise<Response> {
+  /** A call, answered. `lasts`: an answer that goes on (a stream), so whoever listens lets it outlast its idle timer. */
+  async handle(req: Request, lasts: (answer: Response) => void = () => {}): Promise<Response> {
     const url = new URL(req.url);
     const origin = await this.serving();
     const authority = this.ports.authority?.();
@@ -393,7 +404,7 @@ export class A2AServer {
       return req.headers.get("if-none-match") === card.etag ? new Response(null, { status: 304, headers }) : new Response(card.body, { headers });
     }
     if (url.pathname === `${A2A_RESOURCE.path}/jwks.json` && req.method === "GET") {
-      return said(200, { keys: [nodeJwk(signingPublicKey(this.deps.identity.signSecret), this.kid())] }, { "cache-control": "public, max-age=300" });
+      return said(200, { keys: [this.key().jwk] }, { "cache-control": "public, max-age=300" });
     }
     // Every call is authorized before anything else of it is read: a token that isn't a live grant's for this resource is
     // a 401, which names where to learn how to get one; a grant without the scope, a 403; a page of another site's, too.
@@ -415,7 +426,9 @@ export class A2AServer {
       return rpc ? rpcAnswer(null, { error: a2aRpcError("versionNotSupported", message) }) : restError("versionNotSupported", message);
     }
     try {
-      return rpc ? await this.jsonRpc(req, grant) : await this.rest(req, url, grant);
+      const answer = rpc ? await this.jsonRpc(req, grant) : await this.rest(req, url, grant);
+      if (answer.headers.get("content-type") === EVENTS) lasts(answer);
+      return answer;
     } catch (error) {
       if (error instanceof Forbidden) return said(403, a2aRestError("invalidRequest", error.message));
       if (error instanceof Ended) return said(401, a2aRestError("invalidRequest", error.message), { "www-authenticate": `${challenge}, error="invalid_token"` });
@@ -429,9 +442,9 @@ export class A2AServer {
   private async body(req: Request, grant: A2AGrant): Promise<unknown> {
     let text: string;
     try {
-      text = await readCapped(req as unknown as Response, SERVE_LIMITS.body);
+      text = await readCapped(req as unknown as Response, SERVE_LIMITS.body, this.deps.bodyMs ?? SERVE_LIMITS.bodyMs);
     } catch {
-      throw new ProtocolError("invalidRequest", `a call's body is ${SERVE_LIMITS.body / 1024} KB at most`);
+      throw new ProtocolError("invalidRequest", `a call's body is ${SERVE_LIMITS.body / 1024} KB at most, and comes within ${SERVE_LIMITS.bodyMs / 1000} seconds`);
     }
     if (!this.stands(grant.id)) throw new Ended();
     if (!nestsWithin(text, A2A_LIMITS.depth)) throw new ProtocolError("invalidRequest", `a call's body nests ${A2A_LIMITS.depth} levels deep at most`);
@@ -739,7 +752,7 @@ export class A2AServer {
       },
       cancel: ended,
     });
-    return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", ...SECURITY } });
+    return new Response(body, { headers: { "content-type": EVENTS, "cache-control": "no-store", ...SECURITY } });
   }
 
   // ---- push notifications --------------------------------------------------------------------------------------------
@@ -873,6 +886,7 @@ const appCalled = (name: string): string => `Connected app “${plainLine(name).
 
 /** What a caller is told of an ask that wasn't taken: these words and no others. */
 const REJECTED = { limits: "It is past what this node's owner allows this app now.", failed: "It can't be taken now." } as const;
+const EVENTS = "text/event-stream";
 
 const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } as const;
 const said = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY, ...headers } });

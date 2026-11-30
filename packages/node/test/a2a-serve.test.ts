@@ -107,10 +107,10 @@ function world(opts: Options = {}) {
     origins++;
     if (opts.originMs) await Bun.sleep(opts.originMs);
     return opts.without === "origin" ? null : origin;
-  }, ledger: (e) => void ledger.push(e), resolve: opts.resolve ?? (async () => ["203.0.113.10"]), ...(opts.fetch ? { fetch: opts.fetch } : {}), log: (l) => void logged.push(l), ...(opts.fence === null ? {} : { fence: opts.fence ?? "fake-fence-key-of-this-test" }) });
+  }, ledger: (e) => void ledger.push(e), resolve: opts.resolve ?? (async () => ["203.0.113.10"]), ...(opts.fetch ? { fetch: opts.fetch } : {}), log: (l) => void logged.push(l), ...(opts.bodyMs ? { bodyMs: opts.bodyMs } : {}), ...(opts.fence === null ? {} : { fence: opts.fence ?? "fake-fence-key-of-this-test" }) });
   server.attach({ team: () => (opts.without === "team" ? null : team), authority: () => (opts.without === "authority" ? null : authority), apps: () => (opts.without === "apps" ? null : rules) });
   const lasting: boolean[] = [];
-  const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => server.handle(req) });
+  const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => server.handle(req, () => void lasting.push(true)) });
   ends.push(() => void http.stop(true));
   origin = `http://127.0.0.1:${http.port}`;
   if (opts.on !== false) server.setOn(true);
@@ -169,6 +169,13 @@ describe("the node's card", () => {
     foundFleet(store, identity, { fleetName: "homelab", nodeName: "other" });
     const client = new OutsideAgents({ path: ":memory:", vault: new Vault(store, identity), log: () => {} });
     expect((await client.add({ url: w.origin, network: true }, "owner")).signature).toMatchObject({ state: "verified", alg: "EdDSA", keyAt: `${w.origin}/a2a/jwks.json` });
+  });
+
+  test("says of an agent only what you wrote of it: not its role, its job or its models (S11)", async () => {
+    const w = world();
+    const card = (await (await fetch(`${w.origin}/.well-known/agent-card.json`)).json()) as any;
+    expect(card.skills.map((s: any) => s.tags)).toEqual([["agent"], ["agent"]]);
+    expect(JSON.stringify(card.skills)).not.toMatch(/engineer|planner/);
   });
 
   test("it is signed once for what it says, however often it is asked for, and again when that changes", async () => {
@@ -570,6 +577,19 @@ describe("push notifications", () => {
     await w.server.push();
     expect(sent).toHaveLength(1);
   });
+
+  test("a call whose body never comes is ended, and a stream outlasts its listener's timer (S11)", async () => {
+    const w = world({ bodyMs: 200 });
+    const body = new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"jsonrpc":')) });
+    const began = performance.now();
+    const answer = await fetch(`${w.origin}/a2a/rpc`, { method: "POST", headers: w.headers("good"), body, duplex: "half" } as RequestInit).then((r) => r.json() as any, (e: Error) => e.message);
+    expect(performance.now() - began).toBeLessThan(10_000);
+    expect(answer.error?.code ?? answer).toBe(-32600);
+    const task = await w.send("good", "Fix it");
+    const stream = await w.rpc("good", "SubscribeToTask", { id: task.id });
+    expect(w.lasting).toEqual([true]);
+    await stream.body!.cancel();
+  }, 20_000);
 
   test("a message whose grant ended, or that is served no longer, while its push address was looked up asks for nothing; so does a call whose body came in after", async () => {
     for (const end of ["revoked", "off", "apps off"] as const) {

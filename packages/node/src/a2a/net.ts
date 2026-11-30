@@ -136,22 +136,29 @@ export interface Answer {
   text: string;
 }
 
-/** Reads at most `cap` bytes of a body; past it, the call failed (an answer that size isn't one). */
-export async function readCapped(response: Response, cap: number): Promise<string> {
+/** Reads at most `cap` bytes of a body, within `ms` where it is said; past either, the call failed (an answer that size, or
+ * a body that never comes, isn't one). */
+export async function readCapped(response: Response, cap: number, ms?: number): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
+  let late = false;
+  // (Let go of at its time: a read under way then ends, and says nothing more.)
+  const timer = ms === undefined ? undefined : setTimeout(() => ((late = true), void reader.cancel().catch(() => {})), ms);
   for (;;) {
     const { done, value } = await reader.read();
+    if (late) throw new A2ANetError("it didn't come in its time: not read");
     if (done) break;
     size += value.byteLength;
     if (size > cap) {
+      clearTimeout(timer);
       await reader.cancel().catch(() => {});
       throw new A2ANetError(`its answer was larger than ${Math.round(cap / 1024)} KB: not read`);
     }
     chunks.push(value);
   }
+  clearTimeout(timer);
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 

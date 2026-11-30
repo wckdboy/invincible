@@ -6583,7 +6583,7 @@ export function createApp(ctx: AppContext) {
     // door; never on loopback, which takes the admin token, nor over the tailnet or Q-AMP.
     if (A2AServer.owns(path)) {
       if (!ctx.a2aServer || listener !== "proxied") throw new HttpError(404, "not found");
-      return ctx.a2aServer.handle(req);
+      return ctx.a2aServer.handle(req, (answer) => void lasting.add(answer));
     }
     if (path.startsWith("/connect/")) {
       const ssoResponse = await sso.handleRequest(req, path, peer);
