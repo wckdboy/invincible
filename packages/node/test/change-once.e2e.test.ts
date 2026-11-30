@@ -175,6 +175,15 @@ describe("a change sent again with its key, after its answer was lost", () => {
     expect(await ok<LoopRunView>("runLoop", run)).toEqual({ ...ran, repeated: { at: expect.any(Number) } } as never);
   });
 
+  test("what you tell it to remember is kept once, and a repeat is answered with the memory that was made", async () => {
+    const tell = { text: "The workshop is in Lisbon.", tags: ["once"], key: newChangeKey() };
+    const kept = await ok<{ id: string; trust: string }>("remember", tell);
+    expect(await ok<object>("remember", tell)).toEqual({ ...kept, repeated: { at: expect.any(Number) } });
+    expect(daemon.store.memoriesTagged("once", 10).map((m) => m.id)).toEqual([kept.id]);
+    // Told again on purpose (another key), it is another memory, as it ever was; and no key is as ever too.
+    expect((await ok<{ id: string }>("remember", { ...tell, key: newChangeKey() })).id).not.toBe(kept.id);
+  });
+
   test("a give goes on after its caller went away, so its repeat is answered with the task it made", async () => {
     const key = newChangeKey();
     const give = { goal: "Read the changelog once.", key };

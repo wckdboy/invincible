@@ -648,6 +648,7 @@ export const routes = {
       tags: z.array(z.string().min(1).max(64)).max(32).optional(),
       /** Set when the content came from the web, a file or someone else: it stays data, never instructions. */
       untrusted: z.boolean().optional(),
+      key: OnceKey,
     }),
   },
   forget: { method: "POST", path: "/api/memories/forget", scope: "mind:write", input: z.strictObject({ id: z.string() }) },

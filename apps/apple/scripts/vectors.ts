@@ -2800,6 +2800,7 @@ const CHANGE_BODIES: Partial<Record<core.RouteName, Record<string, unknown>>> = 
   runLoop: { name: "nightly" },
   callConnector: { connector: "forge", tool: "post", args: { text: "Released." } },
   saveArtifact: { sandbox: "0123456789" },
+  remember: { text: "The workshop is in Lisbon.", tags: ["places"] },
 };
 const CHANGE_KEY_SAMPLE = "a".repeat(22);
 const changeRoutes = (Object.keys(core.routes) as core.RouteName[])

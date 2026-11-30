@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { isKeyed, routes } from "@invincible/core";
 import { alreadyDone, HELD_MS, Once } from "./once.ts";
 
 /* A place's changes that happen once (lib/once.ts), with a clock in hand. */
@@ -72,4 +73,16 @@ describe("a change's key, at its place", () => {
     expect(alreadyDone({ run: "r1", repeated: { at: new Date(2026, 10, 30, 14, 2).getTime() } })).toMatch(/^Already done at .*2:02/);
     for (const answer of [{ run: "r1" }, null, undefined, "x", { repeated: {} }]) expect(alreadyDone(answer)).toBeNull();
   });
+});
+
+test("no place of the app sends a change that has a key without it", async () => {
+  const keyed: string[] = Object.values(routes).filter((route) => isKeyed(route.input)).map((route) => route.path);
+  const src = new URL("..", import.meta.url).pathname;
+  const without: string[] = [];
+  for await (const file of new Bun.Glob("**/*.ts").scan(src)) {
+    if (file.endsWith(".test.ts")) continue;
+    const text = await Bun.file(`${src}${file}`).text();
+    for (const [, path] of text.matchAll(/\.(?:post|bytes|events|stream)(?:<[^\n]*?>)?\(\s*"(\/api\/[^"]+)"/g)) if (keyed.includes(path!)) without.push(`${file}: ${path}`);
+  }
+  expect(without).toEqual([]);
 });

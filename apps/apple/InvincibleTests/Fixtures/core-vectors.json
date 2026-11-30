@@ -48183,6 +48183,16 @@
         }
       },
       {
+        "path": "/api/memories",
+        "body": {
+          "text": "The workshop is in Lisbon.",
+          "tags": [
+            "places"
+          ],
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
         "path": "/api/chat",
         "body": {
           "role": "planner",

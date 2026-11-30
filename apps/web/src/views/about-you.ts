@@ -1,6 +1,7 @@
 import type { MemoryView } from "@invincible/core";
 import { findSecrets } from "@invincible/core/secret-scan";
 import { type Ctx, errorMessage } from "../context.ts";
+import { Once } from "../lib/once.ts";
 import { badge, busy, button, callout, field, formActions } from "../ui/controls.ts";
 import { confirmAction, openSheet } from "../ui/dialog.ts";
 import { h, replace } from "../ui/dom.ts";
@@ -76,6 +77,7 @@ export function openAboutYou(ctx: Ctx, from?: MemoryView): void {
     toast("This device can't write to memory", { tone: "warn" });
     return;
   }
+  const telling = new Once();
   const text = h("textarea", { class: "textarea", id: "about-you-text", rows: 3, maxlength: 2000, placeholder: "Short answers, the command first." });
   text.value = from?.text ?? "";
   const status = h("div");
@@ -84,6 +86,7 @@ export function openAboutYou(ctx: Ctx, from?: MemoryView): void {
     "form",
     {
       class: "stack loose",
+      oninput: () => telling.edited(),
       onsubmit: (event: Event) => {
         event.preventDefault();
         const value = text.value.trim();
@@ -93,7 +96,7 @@ export function openAboutYou(ctx: Ctx, from?: MemoryView): void {
         void busy(save, async () => {
           try {
             if (from) await ctx.api.post("/api/about-you/keep", { id: from.id, text: value });
-            else await ctx.api.post("/api/memories", { text: value, tags: [ABOUT_YOU_TAG] });
+            else await ctx.api.once(telling, "/api/memories", { text: value, tags: [ABOUT_YOU_TAG] });
             sheet.close();
             toast("Kept: it goes with every answer of its", { tone: "ok" });
             changed(ctx);

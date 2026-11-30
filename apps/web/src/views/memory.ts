@@ -2,6 +2,7 @@ import type { MemoryView } from "@invincible/core";
 import { findSecrets } from "@invincible/core/secret-scan";
 import { ApiError } from "../api.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
+import { Once } from "../lib/once.ts";
 import { shortId } from "../lib/text.ts";
 import { hlcMs, relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, chipInput, empty, errorState, field, formActions, pageBody, pageHead, section, skeletonRows, type Tone } from "../ui/controls.ts";
@@ -67,6 +68,7 @@ export function openRemember(ctx: Ctx, initial = ""): void {
     toast("This device can't write to memory", { tone: "warn" });
     return;
   }
+  const telling = new Once();
   const text = h("textarea", { class: "textarea", id: "memory-text", rows: 4, placeholder: "Something your agent should remember on every device", maxlength: 20000 });
   text.value = initial;
   const tags = chipInput({ id: "memory-tags", placeholder: "Add tags, then Enter", validate: (t) => (findSecrets(t).length ? "That tag looks like a secret." : null) });
@@ -76,6 +78,7 @@ export function openRemember(ctx: Ctx, initial = ""): void {
     "form",
     {
       class: "stack loose",
+      oninput: () => telling.edited(),
       onsubmit: (event: Event) => {
         event.preventDefault();
         const value = text.value.trim();
@@ -84,7 +87,7 @@ export function openRemember(ctx: Ctx, initial = ""): void {
         const tagList = tags.values();
         void busy(save, async () => {
           try {
-            await ctx.api.post("/api/memories", { text: value, ...(tagList.length ? { tags: tagList } : {}) });
+            await ctx.api.once(telling, "/api/memories", { text: value, ...(tagList.length ? { tags: tagList } : {}) });
             sheet.close();
             memoryChanged.update((n) => n + 1);
             toast("Remembered on every device", { tone: "ok" });
