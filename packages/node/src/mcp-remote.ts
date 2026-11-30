@@ -20,8 +20,9 @@ import { type PrimaryTool, schemaOf, type ToolApi } from "./tools.ts";
  */
 
 export const MODERN = "2026-07-28";
-/** The versions this endpoint speaks: the newest, statelessly, and the two before it through `initialize`. */
-export const SUPPORTED = [MODERN, "2025-11-25", "2025-06-18"] as const;
+/** The versions before it that this endpoint speaks too, through `initialize` and without a session. */
+export const LEGACY = ["2025-11-25", "2025-06-18"] as const;
+export const SUPPORTED = [MODERN, ...LEGACY] as const;
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO = "io.modelcontextprotocol/serverInfo";
@@ -30,7 +31,7 @@ const MAX_BODY = 1024 * 1024;
  * How deep a request may nest (its envelope, `_meta` and a tool's arguments): counted over its text before it is parsed,
  * so nothing deeper reaches zod, a tool, canonical(), the ledger or a log (json-bounded.ts).
  */
-export const MAX_DEPTH = 64;
+export const MAX_DEPTH = 32;
 
 const HEADERS: Record<string, string> = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
 
@@ -115,6 +116,14 @@ async function legacy(req: Request, body: unknown, deps: RemoteMcpDeps, grant: G
   }
 }
 
+/** A header value that permits the base64 form (`Mcp-Name`), decoded; null where it is missing or isn't what it says. */
+function named(value: string | null): string | null {
+  const encoded = value === null ? null : /^=\?base64\?(.*)\?=$/.exec(value)?.[1];
+  if (encoded === undefined) return value;
+  if (encoded === null || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) return null;
+  return Buffer.from(encoded, "base64").toString("utf8");
+}
+
 /** The newest era: one request, answered as it is (2026-07-28: no handshake, no session). */
 async function modern(req: Request, body: RpcRequest, deps: RemoteMcpDeps, grant: Grant, tools: PrimaryTool[]): Promise<Response> {
   const id = body.id ?? null;
@@ -122,10 +131,15 @@ async function modern(req: Request, body: RpcRequest, deps: RemoteMcpDeps, grant
   const version = meta[META_VERSION];
   const header = req.headers.get("mcp-protocol-version");
   if (typeof version !== "string") return rpcError(400, -32602, `the request names no ${META_VERSION} in its _meta`, id);
-  if (header !== version) return rpcError(400, -32602, "the MCP-Protocol-Version header isn't the version the request's _meta names", id);
+  // Its headers are held to its body, each a HeaderMismatch where it is missing or says otherwise: what routes a request
+  // by its headers and what runs it by its body read one thing.
+  if (header !== version) return rpcError(400, -32020, "Header mismatch: MCP-Protocol-Version isn't the version the request's _meta names", id);
   if (version !== MODERN) return rpcError(400, -32022, "Unsupported protocol version", id, { supported: [...SUPPORTED], requested: version });
   if (!meta[META_CAPABILITIES] || typeof meta[META_CAPABILITIES] !== "object") return rpcError(400, -32602, `the request names no ${META_CAPABILITIES} in its _meta`, id);
-  if (req.headers.get("mcp-method") !== body.method) return rpcError(400, -32020, "the Mcp-Method header isn't the request's method", id);
+  if (req.headers.get("mcp-method") !== body.method) return rpcError(400, -32020, "Header mismatch: Mcp-Method isn't the request's method", id);
+  const about = body.method === "tools/call" ? body.params?.name : body.method === "resources/read" ? body.params?.uri : null;
+  if (about !== null && typeof about !== "string") return rpcError(400, -32602, `${body.method} names nothing`, id);
+  if (about !== null && named(req.headers.get("mcp-name")) !== about) return rpcError(400, -32020, "Header mismatch: Mcp-Name isn't what the request names", id);
   // A notification asks for no answer: this revision defines none a client sends, and none is acted on.
   if (body.id === undefined) return new Response(null, { status: 202, headers: HEADERS });
 
@@ -134,24 +148,19 @@ async function modern(req: Request, body: RpcRequest, deps: RemoteMcpDeps, grant
     new Response(JSON.stringify({ jsonrpc: "2.0", id, result: { resultType: "complete", ...result, _meta: info } }), { status: 200, headers: { "content-type": "application/json", ...HEADERS } });
   switch (body.method) {
     case "server/discover":
-      return answer({ supportedVersions: [...SUPPORTED], capabilities: { tools: {}, resources: {} }, instructions: APP_INSTRUCTIONS, ttlMs: 60_000, cacheScope: "private" });
-    case "ping":
-      return answer({});
+      return answer({ supportedVersions: [MODERN], capabilities: { tools: {}, resources: {} }, instructions: APP_INSTRUCTIONS, ttlMs: 60_000, cacheScope: "private" });
     case "tools/list":
       // What it is offered turns on its grant (an approval widens it): its own, never another's.
       return answer({ tools: tools.map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: schemaOf(t), ...(t.annotations ? { annotations: t.annotations } : {}) })), ttlMs: 60_000, cacheScope: "private" });
     case "tools/call": {
-      const name = body.params?.name;
-      if (typeof name !== "string") return rpcError(400, -32602, "tools/call names no tool", id);
-      if (req.headers.get("mcp-name") !== name) return rpcError(400, -32020, "the Mcp-Name header isn't the tool the request calls", id);
-      const tool = tools.find((t) => t.name === name);
-      if (!tool) return rpcError(200, -32602, `there's no tool named ${name} for this app`, id);
+      const tool = tools.find((t) => t.name === about);
+      if (!tool) return rpcError(200, -32602, "Unknown tool: this app has none of that name", id);
       return answer(await callTool(deps, grant, tool, body.params?.arguments, req.signal));
     }
     case "resources/list":
       return answer({ resources: [{ uri: POLICY_URI, name: "policy", title: "Invincible's policy", mimeType: "text/markdown" }], ttlMs: 3_600_000, cacheScope: "private" });
     case "resources/read": {
-      if (body.params?.uri !== POLICY_URI) return rpcError(200, -32002, "no such resource", id);
+      if (body.params?.uri !== POLICY_URI) return rpcError(200, -32602, "Resource not found", id);
       return answer({ contents: [{ uri: POLICY_URI, mimeType: "text/markdown", text: deps.policy() }], ttlMs: 3_600_000, cacheScope: "private" });
     }
     default:
@@ -206,6 +215,9 @@ async function answerMcp(req: Request, deps: RemoteMcpDeps): Promise<Response> {
     if (limited) return rpcError(429, -32000, limited, request.id);
   }
   const tools = deps.toolsOf(grant, origin);
-  const era = request.method === "initialize" || (request.params?._meta?.[META_VERSION] === undefined && req.headers.get("mcp-protocol-version") !== MODERN) ? "legacy" : "modern";
+  // How it opens selects its era: an `initialize`, or no version of its own in `_meta` (or an older one there), the older.
+  const version = request.params?._meta?.[META_VERSION];
+  const older = version === undefined ? req.headers.get("mcp-protocol-version") !== MODERN : (LEGACY as readonly unknown[]).includes(version);
+  const era = request.method === "initialize" || older ? "legacy" : "modern";
   return era === "legacy" ? legacy(req, body, deps, grant, tools) : modern(req, request, deps, grant, tools);
 }

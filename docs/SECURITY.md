@@ -1851,9 +1851,9 @@ internet, so it is off until you open it, and small.
   ends its grant. An app's token opens `/mcp` alone: it is no arm token, admin token or signature, and `/api/*` and
   every other listener refuse it.
 - **The MCP endpoint.** Streamable HTTP, stateless: a 2026-07-28 request is answered as it is (its version in its
-  `_meta` and its `MCP-Protocol-Version` header, which must agree; its `Mcp-Method` and, for a tool's call, its
-  `Mcp-Name` checked against its body; an unknown version answered with the versions spoken here, -32022; an unknown
-  method, 404), with `server/discover`; an `initialize` (2025-06-18, 2025-11-25) is served the older way by the SDK's
+  `_meta`, and its `MCP-Protocol-Version`, `Mcp-Method` and, for a tool's call or a resource's read, `Mcp-Name` headers held
+  to its body, each missing or saying otherwise a HeaderMismatch, -32020; an unknown version answered with the versions
+  spoken here, -32022; an unknown method, 404), with `server/discover`; an `initialize` (2025-06-18, 2025-11-25) is served the older way by the SDK's
   transport, with no session. A browser's `Origin` that isn't the node's public origin is refused with 403 (DNS
   rebinding, other sites' pages); a request with none (an app's servers) goes on to its token. A missing, unknown,
   expired or revoked token, or one for another resource, gets 401 with where the resource's metadata is. Bodies are
@@ -1862,7 +1862,7 @@ internet, so it is off until you open it, and small.
   800 M characters through an indented `JSON.stringify`, and a RangeError from `canonical()`). Every JSON a client
   controls here is bounded in size and in depth before anything reads it (core's `json-bounded.ts`: the nesting counted
   over the text in one pass, with no recursion, before `JSON.parse`): a request to `/mcp` (its envelope, `_meta` and a
-  tool's arguments) at 1 MB and 64 levels; a registration's body and a metadata document at 16 KB and 16 levels. Deeper
+  tool's arguments) at 1 MB and 32 levels; a registration's body and a metadata document at 16 KB and 16 levels. Deeper
   is a 400 (`-32700` on `/mcp`, `invalid_client_metadata` at registration, the node's page for a metadata document),
   so nothing deeper reaches zod, a tool, `canonical()`, the ledger or a log; and a RangeError while either answers is a
   400, never a 500. The token and revocation endpoints read forms, which don't nest. Tested with 20,000 deep on `/mcp`

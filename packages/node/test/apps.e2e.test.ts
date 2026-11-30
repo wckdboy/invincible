@@ -425,7 +425,7 @@ describe("what a stranger's JSON can cost", () => {
     expect((await raw(deep)).status).toBe(400);
     const legacy = await raw(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ledger","arguments":{"x":${deep}}}}`, { "mcp-protocol-version": "2025-11-25" });
     expect(legacy.status).toBe(400);
-    expect(((await legacy.json()) as { error: { message: string } }).error.message).toContain("deeper than 64");
+    expect(((await legacy.json()) as { error: { message: string } }).error.message).toContain("deeper than 32");
     const meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{"x":${deep}}}`;
     expect((await raw(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{${meta}}}`, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" })).status).toBe(400);
     const registered = await fetch(`${origin}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: `{"client_name":"Deep","redirect_uris":["https://app.example.test/cb"],"x":${deep.slice(0, 8_000)}${deep.slice(-8_000)}}` });
@@ -477,7 +477,7 @@ describe("older and newer clients", () => {
     const modern = (id: number, method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
       rpc(token, { jsonrpc: "2.0", id, method, params: { ...params, _meta: meta } }, { "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...headers });
     const discover = (await (await modern(1, "server/discover")).json()) as { result: Record<string, unknown> };
-    expect(discover.result).toMatchObject({ resultType: "complete", supportedVersions: ["2026-07-28", "2025-11-25", "2025-06-18"], cacheScope: "private" });
+    expect(discover.result).toMatchObject({ resultType: "complete", supportedVersions: ["2026-07-28"], cacheScope: "private" });
     const tools = (await (await modern(2, "tools/list")).json()) as { result: { tools: { name: string }[]; ttlMs: number } };
     expect(tools.result.tools.map((t) => t.name)).toContain("recall");
     const call = await modern(3, "tools/call", { name: "ledger", arguments: {} }, { "mcp-name": "ledger" });
