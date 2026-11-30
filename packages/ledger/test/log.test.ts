@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -164,25 +164,39 @@ function twin(store: LedgerStore, node: NodeIdentity, text: string): GEvent {
 }
 
 describe("the log's running summaries equal the log", () => {
+  // (A test a delivery, over its seed's fleet made once: a replica checks the signature of every event it takes, and a fleet
+  // with four deliveries in one test was 972 checks, 0.75 to 1.3 s of CPU, which a busy machine stretches towards 5 s of wall.)
   for (const seed of [1, 2, 3, 4]) {
-    test(`PROPERTY seed ${seed}: any delivery order and batching, with duplicates and late arrivals, keeps them exact`, () => {
-      const fleet = busyFleet(seed);
-      const random = rng(seed * 101);
-      const reference = replicaOf(fleet);
-      reference.ingest(fleet.events);
-      const referenceDigest = reference.digest();
-      for (let evalCase = 0; evalCase < 4; evalCase++) {
-        const replica = replicaOf(fleet);
-        const delivery = shuffle([...fleet.events, ...fleet.events.filter(() => random() < 0.2)], random);
-        while (delivery.length) {
-          replica.ingest(delivery.splice(0, 1 + Math.floor(random() * 25)));
-          // After every batch, not just at the end.
+    describe(`PROPERTY seed ${seed}: any delivery order and batching, with duplicates and late arrivals, keeps them exact`, () => {
+      let fleet: Busy;
+      let referenceDigest: string;
+      let deliveries: GEvent[][][];
+      beforeAll(() => {
+        fleet = busyFleet(seed);
+        const reference = replicaOf(fleet);
+        reference.ingest(fleet.events);
+        referenceDigest = reference.digest();
+        const random = rng(seed * 101);
+        deliveries = Array.from({ length: 4 }, () => {
+          const delivery = shuffle([...fleet.events, ...fleet.events.filter(() => random() < 0.2)], random);
+          const batches: GEvent[][] = [];
+          while (delivery.length) batches.push(delivery.splice(0, 1 + Math.floor(random() * 25)));
+          return batches;
+        });
+      });
+      for (let delivery = 0; delivery < 4; delivery++) {
+        test(`delivery ${delivery + 1} of 4`, () => {
+          const replica = replicaOf(fleet);
+          for (const batch of deliveries[delivery]!) {
+            replica.ingest(batch);
+            // After every batch, not just at the end.
+            expectKeptMatchesLog(replica);
+          }
+          expect(replica.digest()).toBe(referenceDigest);
+          replica.rebuild();
+          expect(replica.digest()).toBe(referenceDigest);
           expectKeptMatchesLog(replica);
-        }
-        expect(replica.digest()).toBe(referenceDigest);
-        replica.rebuild();
-        expect(replica.digest()).toBe(referenceDigest);
-        expectKeptMatchesLog(replica);
+        });
       }
     });
   }
