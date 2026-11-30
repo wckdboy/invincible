@@ -81,21 +81,40 @@ describe("an image's layers", () => {
     }) as unknown as typeof fetch;
     return { fetcher, digest: sha(index), hosts };
   }
-  const gz = (text: string) => new Uint8Array(Bun.gzipSync(Buffer.from(text)));
+  const gz = (tar: Uint8Array<ArrayBuffer>) => new Uint8Array(Bun.gzipSync(tar));
+  /** A tar of these entries, as tar writes it; `type` and `size` are the header's own words, whatever its body is. */
+  function tar(...entries: { name?: string; body?: string | number; type?: string; size?: number | Buffer }[]): Uint8Array<ArrayBuffer> {
+    const blocks: Buffer[] = [];
+    for (const e of entries) {
+      const body = typeof e.body === "number" ? Buffer.alloc(e.body, "a") : Buffer.from(e.body ?? "");
+      const head = Buffer.alloc(512);
+      head.write(e.name ?? "a", 0);
+      head.write("0000644\0", 100);
+      if (typeof e.size === "object") e.size.copy(head, 124);
+      else head.write(`${(e.size ?? body.length).toString(8).padStart(11, "0")}\0`, 124);
+      head.write(e.type ?? "0", 156);
+      head.write("ustar\0" + "00", 257);
+      head.write("        ", 148);
+      head.write(`${[...head].reduce((sum, b) => sum + b, 0).toString(8).padStart(6, "0")}\0 `, 148);
+      blocks.push(head, body, Buffer.alloc((512 - (body.length % 512)) % 512));
+    }
+    return new Uint8Array(Buffer.concat([...blocks, Buffer.alloc(1024)]));
+  }
   const ask = (i: ReturnType<typeof image>, o: Partial<Parameters<typeof measureImage>[3]> = {}) => measureImage(i.fetcher, "ghcr.io/example/notes", i.digest, { arch: "amd64", allow: async () => true, ...o }).catch((error: Error) => error.message);
 
   test("are counted as they stream by, on the wire and unpacked, each held to its digest", async () => {
-    const [a, b] = [gz("a".repeat(5_000)), new Uint8Array(Buffer.from("b".repeat(700)))];
-    expect(await ask(image([{ body: a }, { body: b, mediaType: "application/vnd.oci.image.layer.v1.tar" }]))).toEqual({ wire: a.length + 700, unpacked: 5_700 });
-    expect(await ask(image([{ body: a }, { body: a }]))).toEqual({ wire: a.length, unpacked: 5_000 });
+    const [a, b] = [gz(tar({ body: 5_000 })), tar({ body: 700 }, { name: "dir", type: "5" })];
+    const [ofA, ofB] = [512 + 5_120 + 1024, 512 + 1024 + 512 + 1024];
+    expect(await ask(image([{ body: a }, { body: b, mediaType: "application/vnd.oci.image.layer.v1.tar" }]))).toEqual({ wire: a.length + b.length, unpacked: ofA + ofB });
+    expect(await ask(image([{ body: a }, { body: a }]))).toEqual({ wire: a.length, unpacked: ofA });
   });
 
   test("one past its cap, of another digest, of a kind that isn't read, or no gzip at all is refused", async () => {
-    const a = gz("a".repeat(5_000));
+    const a = gz(tar({ body: 5_000 }));
     expect(await ask(image([{ body: a }]), { max: { wire: 1 << 20, unpacked: 4_999 } })).toContain("unpacks to over");
     // (A manifest that says a layer is small, and a layer that isn't.)
     expect(await ask(image([{ body: a, size: 1 }]), { max: { wire: a.length - 1, unpacked: 1 << 20 } })).toContain("is over");
-    expect(await ask(image([{ body: a, size: 1 << 30 }, { body: gz("b"), size: 1 }]))).toContain("is over");
+    expect(await ask(image([{ body: a, size: 1 << 30 }, { body: gz(tar({ body: "b" })), size: 1 }]))).toContain("is over");
     expect(await ask(image([{ body: a, digest: sha("other") }], () => new Response(a)))).toContain("gave another layer");
     expect(await ask(image([{ body: a, mediaType: "application/vnd.oci.image.layer.v1.tar+lzma" }]))).toContain("isn't read");
     expect(await ask(image([{ body: new Uint8Array(Buffer.from("not gzip")) }]))).toContain("can't be read");
@@ -104,8 +123,34 @@ describe("an image's layers", () => {
     expect(await measureImage(fine.fetcher, "ghcr.io/example/notes", sha("nothing here"), { arch: "amd64", allow: async () => true }).catch((e: Error) => e.message)).toContain("another manifest");
   });
 
+  test("what Docker makes of a layer is what is counted: by what its bytes are, whatever its manifest calls it", async () => {
+    // (Docker looks at a layer's first bytes: a gzip called a plain tar is inflated all the same.)
+    const a = gz(tar({ body: 50_000 }));
+    expect(await ask(image([{ body: a, mediaType: "application/vnd.oci.image.layer.v1.tar" }]), { max: { wire: 1 << 20, unpacked: 49_999 } })).toContain("unpacks to over");
+    expect(await ask(image([{ body: tar({ body: 700 }) }]))).toEqual({ wire: 512 + 1024 + 1024, unpacked: 512 + 1024 + 1024 });
+    for (const [magic, name] of [["BZh91AY", "bzip2"], ["\u00fd7zXZ\0", "xz"]] as const) expect([name, await ask(image([{ body: new Uint8Array(Buffer.from(magic + "x".repeat(600), "latin1")), mediaType: "application/vnd.oci.image.layer.v1.tar" }]))]).toEqual([name, expect.stringContaining("can't be read")]);
+  });
+
+  test("one whose files are larger on a disk than in it (sparse), that says another size than it holds, or of too many files is refused", async () => {
+    const said = (...entries: Parameters<typeof tar>) => ask(image([{ body: gz(tar(...entries)) }]));
+    expect(await said({ type: "S", body: 512 })).toContain("sparse");
+    const pax = "25 GNU.sparse.major=1\n";
+    for (const type of ["x", "g"]) expect([type, await said({ type, body: pax }, { body: 600 })]).toEqual([type, expect.stringContaining("sparse")]);
+    // (A size in a pax record is the next file's; one past any image, or that isn't a number, is refused.)
+    expect(await said({ type: "x", body: "12 size=700\n" }, { body: 700, size: 0 })).toMatchObject({ wire: expect.any(Number) });
+    for (const size of ["20 size=99999999999\n", "11 size=-1\n", "12 size=0x9\n"]) expect([size, await said({ type: "x", body: size }, { body: 10, size: 0 })]).toEqual([size, expect.stringContaining("can't be read")]);
+    const huge = Buffer.alloc(12);
+    huge[0] = 0x80;
+    huge[6] = 0x7f;
+    expect(await said({ body: 10, size: huge })).toContain("can't be read");
+    expect(await said({ type: "x", body: 2 * 1024 * 1024 }, { body: 1 })).toContain("can't be read");
+    expect(await ask(image([{ body: gz(tar(...Array.from({ length: 40 }, () => ({ body: "" })))) }]), { max: { wire: 1 << 20, unpacked: 1 << 20, files: 39 } })).toContain("files");
+    // Cut short: the file it was in never ended.
+    expect(await ask(image([{ body: gz(tar({ body: 5_000 }).slice(0, 1_000)) }]))).toContain("can't be read");
+  });
+
   test("a layer kept elsewhere is read there once, at a name that is the internet's, with no token", async () => {
-    const a = gz("a".repeat(100));
+    const a = gz(tar({ body: 100 }));
     const to = (location: string) => image([{ body: a }], () => new Response(null, { status: 307, headers: { location } }));
     for (const location of ["http://cdn.example.test/x", "https://cdn.example.test:8443/x", "https://user@cdn.example.test/x", "nowhere"]) {
       const i = to(location);

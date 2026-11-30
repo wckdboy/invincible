@@ -2,6 +2,7 @@ import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createZstdDecompress } from "node:zlib";
 import { z } from "zod";
+import { TarWalk } from "./tar-walk.ts";
 import { MCP_LIBRARY, OUTSIDE_JSON_DEPTH, nestsWithin, ociAuth, PACKAGE_RULES, plainLine, type PackageRegistry, type RegistryServerView } from "@invincible/core";
 
 /*
@@ -310,9 +311,33 @@ async function withToken(fetcher: typeof fetch, host: string, repo: string, ask:
   return { response: await ask(token), token };
 }
 
+/** A layer's tar out of what it comes as, told by its first bytes as Docker tells it: gzip, zstd, or the tar itself. */
+async function* inflated(source: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
+  const from = source[Symbol.asyncIterator]();
+  let head = Buffer.alloc(0);
+  let done = false;
+  while (head.length < 6 && !done) {
+    const next = await from.next();
+    done = Boolean(next.done);
+    if (!next.done) head = Buffer.concat([head, next.value]);
+  }
+  const starts = (hex: string) => head.subarray(0, hex.length / 2).toString("hex") === hex;
+  if (starts("425a68") || starts("fd377a585a00")) throw new Error("it is compressed another way than gzip or zstd");
+  const rest = async function* () {
+    if (head.length) yield head;
+    for (let next = done ? null : await from.next(); next && !next.done; next = await from.next()) yield next.value;
+  };
+  const zip = starts("1f8b") ? createGunzip() : starts("28b52ffd") ? createZstdDecompress() : null;
+  if (!zip) return yield* rest();
+  const read = Readable.from(rest());
+  read.on("error", (error) => zip.destroy(error));
+  yield* read.pipe(zip) as AsyncIterable<Buffer>;
+}
+
 /** The most an image may be: its layers as they come, and as they unpack on this node's disk. */
 export const IMAGE_MAX_BYTES = 1024 * 1024 * 1024;
 export const IMAGE_MAX_UNPACKED = 3 * 1024 * 1024 * 1024;
+const IMAGE_MAX_FILES = 500_000;
 const IMAGE_MAX_LAYERS = 128;
 /** How long one layer may take to come. */
 const LAYER_MS = 10 * 60_000;
@@ -326,13 +351,14 @@ const IMAGE_DIGEST = /^sha256:[a-f0-9]{64}$/;
 /**
  * An image measured before this node's Docker is asked to pull it, which unpacks whatever its layers hold: each layer read
  * as it comes (never decoded whole, never kept), its bytes counted and held to its own digest, so that what is measured is
- * what Docker pulls by that digest, and what it unpacks to counted as it streams by. Past IMAGE_MAX_BYTES on the wire or
- * IMAGE_MAX_UNPACKED unpacked it is refused, where it stands. A layer is read where its registry keeps it: one redirect,
+ * what Docker pulls by that digest, and what it unpacks to counted as it streams by: read by what its bytes are, as Docker
+ * reads it, whatever its manifest calls it, and walked as a tar, with no file of it larger on a disk than in it. Past
+ * IMAGE_MAX_BYTES on the wire, IMAGE_MAX_UNPACKED unpacked or IMAGE_MAX_FILES it is refused, where it stands. A layer is read where its registry keeps it: one redirect,
  * to an https name `allow` says is the internet's, with no token. Says what it came to.
  */
-export async function measureImage(fetcher: typeof fetch, name: string, digest: string, o: { arch: "amd64" | "arm64"; allow: (host: string) => Promise<boolean>; max?: { wire: number; unpacked: number }; signal?: AbortSignal }): Promise<{ wire: number; unpacked: number }> {
+export async function measureImage(fetcher: typeof fetch, name: string, digest: string, o: { arch: "amd64" | "arm64"; allow: (host: string) => Promise<boolean>; max?: { wire: number; unpacked: number; files?: number }; signal?: AbortSignal }): Promise<{ wire: number; unpacked: number }> {
   if (!PACKAGE_RULES.oci.name.test(name) || !IMAGE_DIGEST.test(digest)) throw new RegistryError("an image of a public registry's, by its digest");
-  const max = o.max ?? { wire: IMAGE_MAX_BYTES, unpacked: IMAGE_MAX_UNPACKED };
+  const max = { files: IMAGE_MAX_FILES, ...(o.max ?? { wire: IMAGE_MAX_BYTES, unpacked: IMAGE_MAX_UNPACKED }) };
   const host = name.split("/")[0]!;
   const repo = name.slice(host.length + 1);
   const base = `https://${host === "docker.io" ? "registry-1.docker.io" : host}/v2/${repo}`;
@@ -349,20 +375,23 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     if (!read.success) throw new RegistryError(`${repo}'s manifest can't be read`);
     return read.data;
   };
-  let image = await manifest(digest);
+  let layers = [] as NonNullable<z.infer<typeof Manifest>["layers"]>;
+  const image = await manifest(digest);
   if (image.manifests) {
-    const own = image.manifests.find((m) => m.platform?.os === "linux" && m.platform.architecture === o.arch);
-    if (!own || !IMAGE_DIGEST.test(own.digest)) throw new RegistryError(`${repo} has no image for linux/${o.arch}`);
-    image = await manifest(own.digest);
-  }
-  if (!image.layers?.length) throw new RegistryError(`${repo}'s manifest names no layers`);
-  if (image.layers.reduce((sum, layer) => sum + layer.size, 0) > max.wire) throw new RegistryError(`${repo} is over ${Math.round(max.wire / 1024 / 1024)} MB`);
+    // (Every one of this kind of machine: which of several Docker takes is Docker's to choose.)
+    const own = image.manifests.filter((m) => m.platform?.os === "linux" && m.platform.architecture === o.arch);
+    if (!own.length || own.some((m) => !IMAGE_DIGEST.test(m.digest))) throw new RegistryError(`${repo} has no image for linux/${o.arch}`);
+    if (own.length > 4) throw new RegistryError(`${repo} has ${own.length} images for linux/${o.arch}`);
+    for (const one of own) layers.push(...((await manifest(one.digest)).layers ?? []));
+  } else layers = image.layers ?? [];
+  if (!layers.length) throw new RegistryError(`${repo}'s manifest names no layers`);
+  if (layers.reduce((sum, layer) => sum + layer.size, 0) > max.wire) throw new RegistryError(`${repo} is over ${Math.round(max.wire / 1024 / 1024)} MB`);
   let wire = 0;
   let unpacked = 0;
-  for (const layer of new Map(image.layers.map((l) => [l.digest, l])).values()) {
+  let files = 0;
+  for (const layer of new Map(layers.map((l) => [l.digest, l])).values()) {
     if (!IMAGE_DIGEST.test(layer.digest)) throw new RegistryError(`${repo}'s manifest names a layer by no digest`);
-    const zip = /\+gzip$|\.tar\.gzip$/.test(layer.mediaType) ? createGunzip() : /\+zstd$/.test(layer.mediaType) ? createZstdDecompress() : /\.tar$/.test(layer.mediaType) ? null : undefined;
-    if (zip === undefined) throw new RegistryError(`${repo} has a layer of a kind that isn't read (${plainLine(layer.mediaType).slice(0, 60)})`);
+    if (!/\.tar(?:\.gzip|\+gzip|\+zstd)?$/.test(layer.mediaType)) throw new RegistryError(`${repo} has a layer of a kind that isn't read (${plainLine(layer.mediaType).slice(0, 60)})`);
     let response = await asked(fetcher, `${base}/blobs/${layer.digest}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }, o.signal, LAYER_MS);
     if (response.status >= 300 && response.status < 400) {
       const to = httpsUrl(response.headers.get("location"));
@@ -372,12 +401,22 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     }
     if (response.status !== 200 || !response.body) throw new RegistryError(`${host} answered ${response.status} for a layer of ${repo}`);
     const hash = new Bun.CryptoHasher("sha256");
-    const past = (): RegistryError | null => (wire > max.wire ? new RegistryError(`${repo} is over ${Math.round(max.wire / 1024 / 1024)} MB`) : unpacked > max.unpacked ? new RegistryError(`${repo} unpacks to over ${Math.round(max.unpacked / 1024 / 1024)} MB`) : null);
-    const count = new Writable({ highWaterMark: 256 * 1024, write: (chunk: Uint8Array, _enc, done) => ((unpacked += chunk.length), done(past())) });
+    const past = (): RegistryError | null =>
+      wire > max.wire ? new RegistryError(`${repo} is over ${Math.round(max.wire / 1024 / 1024)} MB`) : unpacked > max.unpacked ? new RegistryError(`${repo} unpacks to over ${Math.round(max.unpacked / 1024 / 1024)} MB`) : files > max.files ? new RegistryError(`${repo} has over ${max.files} files`) : null;
+    const walk = new TarWalk(() => void files++);
+    const count = new Writable({
+      highWaterMark: 256 * 1024,
+      write: (chunk: Buffer, _enc, done) => {
+        unpacked += chunk.length;
+        const why = walk.take(chunk);
+        done(past() ?? (why ? new Error(why) : null));
+      },
+      final: (done) => done(walk.ended ? null : new Error("its tar is cut short")),
+    });
     const met = new Transform({ transform: (chunk: Uint8Array, _enc, done) => ((wire += chunk.length), hash.update(chunk), done(past(), chunk)) });
     const body = Readable.fromWeb(response.body as unknown as Parameters<typeof Readable.fromWeb>[0]);
     try {
-      await (zip ? pipeline(body, met, zip, count) : pipeline(body, met, count));
+      await pipeline(body, met, inflated, count);
     } catch (error) {
       throw error instanceof RegistryError ? error : new RegistryError(`a layer of ${repo} can't be read: ${plainLine(String((error as Error).message)).slice(0, 120)}`);
     }
