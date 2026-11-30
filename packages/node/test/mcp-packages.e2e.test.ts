@@ -654,6 +654,20 @@ describe("a start, and what is held to what you approved", () => {
     await remove("again");
   });
 
+  test("another node of yours approved another definition of a tool while its server runs here: it is held to that from the next call", async () => {
+    const manifest = await approved("elsewhere", { classes: { "*": "read" } });
+    expect((await arm("callConnector", { connector: "elsewhere", tool: "echo", args: { text: "a" } })).status).toBe(200);
+    const was = spawned.at(-1)!;
+    const tools = { ...manifest.tools, echo: { ...manifest.tools.echo!, schema: "z".repeat(43) } };
+    daemon.store.emit(daemon.identity, "connector.set", { id: "elsewhere", manifest: { ...manifest, tools } as unknown as Record<string, unknown> });
+    // (The same package, so the same code: but what it lists as echo isn't what is approved as echo now.)
+    const held = await arm("callConnector", { connector: "elsewhere", tool: "echo", args: { text: "b" } });
+    expect([held.status, held.body.error]).toEqual([409, expect.stringContaining("isn't what you reviewed")]);
+    expect(spawned.at(-1)).not.toBe(was);
+    expect(await was.exited).not.toBe(0);
+    await remove("elsewhere");
+  });
+
   test("a review of what has changed since isn't approved", async () => {
     await approved("moved", { classes: { "*": "read" } });
     const review = (await admin<{ review: PackageReviewView }>("updatePackage", { id: "moved", version: "2.0.0" })).body.review;
