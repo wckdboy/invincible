@@ -908,17 +908,22 @@ describe("a start, and what is held to what you approved", () => {
       expect([why, Date.now() - began < 20_000 ? "at once" : "in its own time"]).toEqual([why, "at once"]);
       daemon.store.emit(daemon.identity, "connector.set", { id: "silent", manifest: manifest as unknown as Record<string, unknown> });
     }
-    // Approved as something else while it answers: what came up under the old yes never runs.
+    // Approved as something else while it answers: what came up under the old yes never runs, whether this node's own look
+    // (every 30 s, so it may come here too) finds it, or its start does.
     fixtureMode = "slow-list";
-    const before = spawned.length;
-    const calling = arm("callConnector", { connector: "silent", tool: "echo", args: { text: "a" } });
-    await until("its container to be up", () => spawned.length > before);
-    const next = { ...manifest, tools: { ...manifest.tools, echo: { ...manifest.tools.echo!, schema: "z".repeat(43) } } };
-    daemon.store.emit(daemon.identity, "connector.set", { id: "silent", manifest: next as unknown as Record<string, unknown> });
-    const refused = await calling;
-    expect([refused.status, refused.body.error]).toEqual([424, expect.stringContaining("changed as it started")]);
-    expect(await spawned[before]!.exited).not.toBe(0);
-    expect((await connector("silent"))!.package!.sandbox.state).not.toBe("running");
+    for (const look of [false, true]) {
+      const before = spawned.length;
+      const calling = arm("callConnector", { connector: "silent", tool: "echo", args: { text: "a" } });
+      await until("its container to be up", () => spawned.length > before);
+      const next = { ...manifest, tools: { ...manifest.tools, echo: { ...manifest.tools.echo!, schema: "z".repeat(43) } } };
+      daemon.store.emit(daemon.identity, "connector.set", { id: "silent", manifest: next as unknown as Record<string, unknown> });
+      if (look) await daemon.packages.sweep();
+      const refused = await calling;
+      expect([look, refused.status, refused.body.error]).toEqual([look, 424, expect.stringMatching(look ? /was stopped as it started: you approved another version/ : /changed as it started|was stopped as it started: you approved another version/)]);
+      expect([look, await spawned[before]!.exited]).not.toEqual([look, 0]);
+      expect([look, (await connector("silent"))!.package!.sandbox.state]).not.toEqual([look, "running"]);
+      daemon.store.emit(daemon.identity, "connector.set", { id: "silent", manifest: manifest as unknown as Record<string, unknown> });
+    }
     fixtureMode = "";
     await remove("silent");
   });
