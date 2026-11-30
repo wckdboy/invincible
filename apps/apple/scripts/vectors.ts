@@ -2277,6 +2277,9 @@ const receipts = {
     receiptAction({ state: "failed", receipt: "422 Unprocessable Entity: a pull request already exists" }),
     receiptAction({ state: "approved" }),
     receiptAction({ state: "denied" }),
+    // One whose outcome is unknown is neither sent nor failed: it may have gone through, and says why nobody knows.
+    receiptAction({ state: "failed", outcome: "unknown", decidedVia: "c_phone", receipt: "outcome unknown: no answer came in time (POST /repos/acme/polykrom/pulls). It may have gone through: nothing is sent again by itself" }),
+    receiptAction({ state: "failed", outcome: "unknown", order: { id: "o", label: "Draft PRs on polykrom" }, receipt: `outcome unknown: it answered 503 (POST /x). It may have gone through: nothing is sent again by itself. It said: 503 ${"words ".repeat(60)}\nsecond`, note: "Draft only, please." }),
   ].map((action) => ({ action, receipt: actionReceipt(action, receiptNames) })),
 };
 

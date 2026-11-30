@@ -85,7 +85,7 @@ class ReceiptsVectorsTest {
 
     @Test fun actionsMatchVectors() {
         val cases = vectors["actions"].list
-        assertEquals(8, cases.size)
+        assertEquals(10, cases.size)
         for ((index, c) in cases.withIndex()) {
             val got = Receipts.actionReceipt(
                 action = c["action"]!!,

@@ -45417,6 +45417,106 @@
           "self": false
         },
         "receipt": null
+      },
+      {
+        "action": {
+          "id": "a_AAAAAAAAAAAAAAAAAAAAAA",
+          "connector": "github",
+          "tool": "create_pull_request",
+          "args": {},
+          "class": "outward",
+          "target": "acme/polykrom",
+          "by": "run:task-aaaaaaaaaaaa",
+          "why": null,
+          "node": "n_x",
+          "requestedAt": "",
+          "expires": 1764000000000,
+          "state": "failed",
+          "sendBy": null,
+          "decidedVia": "c_phone",
+          "order": null,
+          "receipt": "outcome unknown: no answer came in time (POST /repos/acme/polykrom/pulls). It may have gone through: nothing is sent again by itself",
+          "note": null,
+          "self": false,
+          "outcome": "unknown"
+        },
+        "receipt": {
+          "title": "It may have gone through",
+          "passed": false,
+          "line": "github.create_pull_request → acme/polykrom",
+          "rows": [
+            {
+              "label": "Asked by",
+              "value": "the run task-aaaaaaaaaaaa",
+              "tech": false
+            },
+            {
+              "label": "Approved",
+              "value": "by you, from Ada's iPhone",
+              "tech": false
+            },
+            {
+              "label": "Why",
+              "value": "no answer came in time (POST /repos/acme/polykrom/pulls). It may have gone through: nothing is sent again by itself",
+              "tech": false
+            }
+          ],
+          "link": null
+        }
+      },
+      {
+        "action": {
+          "id": "a_AAAAAAAAAAAAAAAAAAAAAA",
+          "connector": "github",
+          "tool": "create_pull_request",
+          "args": {},
+          "class": "outward",
+          "target": "acme/polykrom",
+          "by": "run:task-aaaaaaaaaaaa",
+          "why": null,
+          "node": "n_x",
+          "requestedAt": "",
+          "expires": 1764000000000,
+          "state": "failed",
+          "sendBy": null,
+          "decidedVia": null,
+          "order": {
+            "id": "o",
+            "label": "Draft PRs on polykrom"
+          },
+          "receipt": "outcome unknown: it answered 503 (POST /x). It may have gone through: nothing is sent again by itself. It said: 503 words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words words \nsecond",
+          "note": "Draft only, please.",
+          "self": false,
+          "outcome": "unknown"
+        },
+        "receipt": {
+          "title": "It may have gone through",
+          "passed": false,
+          "line": "github.create_pull_request → acme/polykrom",
+          "rows": [
+            {
+              "label": "Asked by",
+              "value": "the run task-aaaaaaaaaaaa",
+              "tech": false
+            },
+            {
+              "label": "Approved",
+              "value": "by your standing order “Draft PRs on polykrom”",
+              "tech": false
+            },
+            {
+              "label": "Why",
+              "value": "it answered 503 (POST /x). It may have gone through: nothing is sent again by itself. It said: 503 words words words words words words words words words words words words words words words words words",
+              "tech": false
+            },
+            {
+              "label": "Said",
+              "value": "Draft only, please.",
+              "tech": false
+            }
+          ],
+          "link": null
+        }
       }
     ]
   },

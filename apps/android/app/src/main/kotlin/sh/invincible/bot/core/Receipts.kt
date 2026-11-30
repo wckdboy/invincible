@@ -118,14 +118,16 @@ object Receipts {
         }
         val proof = (action["receipt"].string ?: "").split("\n").map(JsText::trim).firstOrNull { it.isNotEmpty() } ?: ""
         val note = action["note"].string?.takeIf { it.isNotEmpty() }
+        // Its outcome unknown, it is neither sent nor failed: it may have gone through, and says why nobody knows.
+        val unknown = action["outcome"].string == "unknown"
         val rows = buildList {
             add(Row("Asked by", askedBy(action["by"].string ?: "", agentName), false))
             add(Row("Approved", approved, false))
-            if (proof.isNotEmpty()) add(Row("Proof", proof.take(200), true))
+            if (proof.isNotEmpty()) add(if (unknown) Row("Why", proof.removePrefix("outcome unknown: ").take(200), false) else Row("Proof", proof.take(200), true))
             if (note != null) add(Row("Said", note, false))
         }
         return Receipt(
-            title = if (state == "done") "Sent" else "Failed",
+            title = if (state == "done") "Sent" else if (unknown) "It may have gone through" else "Failed",
             passed = state == "done",
             line = "${action["connector"].string ?: ""}.${action["tool"].string ?: ""} → ${action["target"].string ?: ""}",
             rows = rows,
