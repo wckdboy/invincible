@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { type BuiltMcpCall, type ConnectorManifest, findSecrets } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
-import { callMcpTool, discoverMcpTools, getMcpPrompt, listMcpPrompts, listMcpResources, McpScopeError, readMcpResource, startMcpSignIn } from "../src/index.ts";
+import { callMcpTool, describeMcpTool, discoverMcpTools, getMcpPrompt, listMcpPrompts, listMcpResources, McpScopeError, readMcpResource, startMcpSignIn } from "../src/index.ts";
 import { forgetShapes } from "../src/mcp-connectors.ts";
 import { checkShape } from "../src/mcp-shape.ts";
 
@@ -17,10 +17,10 @@ afterAll(() => {
 });
 const complete = (id: unknown, result: object) => ({ jsonrpc: "2.0", id, result: { resultType: "complete", ...result } });
 const J = (id: unknown, result: object) => Response.json(complete(id, result));
-const discovered = (id: unknown) => J(id, { supportedVersions: ["2026-07-28"], capabilities: { tools: {}, resources: {}, prompts: {}, extensions: { "io.modelcontextprotocol/tasks": {} } }, _meta: { "io.modelcontextprotocol/serverInfo": { name: "e", version: "1" } }, ttlMs: 0, cacheScope: "private" });
+const discovered = (id: unknown, name = "e") => J(id, { supportedVersions: ["2026-07-28"], capabilities: { tools: {}, resources: {}, prompts: {}, extensions: { "io.modelcontextprotocol/tasks": {} } }, _meta: { "io.modelcontextprotocol/serverInfo": { name, version: "1" } }, ttlMs: 0, cacheScope: "private" });
 const listOf = (id: unknown, tool: object = {}) => J(id, { tools: [{ name: "t", inputSchema: { type: "object" }, ...tool }], ttlMs: 0, cacheScope: "private" });
 /** A 2026 server: what it does with each request but discover. */
-function modern(on: (body: Body, req: Request) => Response | Promise<Response>): string {
+function modern(on: (body: Body, req: Request) => Response | Promise<Response>, name?: string): string {
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -28,7 +28,7 @@ function modern(on: (body: Body, req: Request) => Response | Promise<Response>):
     async fetch(req) {
       if (req.method !== "POST") return on({ method: req.method, params: {} }, req);
       const body = (await req.json()) as Body;
-      if (body.method === "server/discover") return discovered(body.id);
+      if (body.method === "server/discover") return discovered(body.id, name);
       if (body.id === undefined) return new Response(null, { status: 202 });
       return on(body, req);
     },
@@ -301,6 +301,50 @@ describe("4 and 7. what a server says is cleaned of keys where it is said, as wh
     expect(said.length).toBeGreaterThan(1);
     expect((scope.error as McpScopeError).scopes).toEqual(["read"]);
   }, 60_000);
+
+  test("nor in its name, its tools' names, descriptions, arguments, types and choices, a tool's whole definition, or a call's answer: what can't be seen is out too", async () => {
+    const H = "\u202eX\u200b\u{e0041}\u001b[31m\u009b7m";
+    const origin = modern((body) => {
+      if (body.method === "tools/list")
+        return J(body.id, {
+          tools: [
+            { name: `t${H}`, inputSchema: { type: "object" } },
+            { name: `t_${KEY}`, inputSchema: { type: "object" } },
+            {
+              name: "t",
+              title: `ti${H}`,
+              description: `d${H}${KEY}`,
+              inputSchema: { type: "object", properties: { [`p${H}`]: { type: "string" }, [`p_${KEY}`]: { type: "string" }, q: { type: `ty${H}${KEY}`, enum: ["open", `en${H}`, KEY, `Bearer ${KEY}`], description: `pd${H}${KEY}` } }, required: ["q"] },
+            },
+          ],
+          ttlMs: 0,
+          cacheScope: "private",
+        });
+      if (body.method === "tools/call") return body.params.name === "bad" ? Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32602, message: `no${H}${KEY}` } }) : J(body.id, { content: [{ type: "text", text: `body${H}${KEY}` }, { type: "resource_link", uri: `x:${H}${KEY}`, name: "n" }], structuredContent: { [`k${H}${KEY}`]: `v${H}${KEY}`, b: `1${KEY.slice(0, 7)}\u200b${KEY.slice(7)}` } });
+      return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32601, message: `no${H}` } });
+    }, `srv${H}${KEY}`);
+    const m = manifest(origin, { auth: { scheme: "bearer", secret: "k" } });
+    const ctx = { vault: keyed(origin, m.id) };
+    const clean = (what: unknown) => {
+      const said = JSON.stringify(what);
+      expect([said.includes(KEY), said.includes(KEY.slice(7)), /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u{e0000}-\u{e007f}]|\\u00|\\u20/u.test(said)]).toEqual([false, false, false]);
+    };
+    const found = await discoverMcpTools(ctx, m);
+    clean(found);
+    expect(found.server).toBe("srvX[31m7m[redacted] 1");
+    // (What can't be named as it is isn't offered: a call of it would name something else.)
+    expect(found.tools.map((t) => t.remote)).toEqual(["t"]);
+    expect(found.tools[0]).toMatchObject({ description: "dX[31m7m[redacted]", params: { q: { type: "tyX[31m7m[redacted]", enum: ["open"], description: "pdX[31m7m[redacted]", required: true } } });
+    const whole = await describeMcpTool(ctx, m, "t");
+    clean(whole);
+    expect(whole).toMatchObject({ description: "dX[31m7m[redacted]", schema: found.tools[0]!.schema, inputSchema: { properties: { q: { enum: ["open", "enX[31m7m", "[redacted]", "Bearer [redacted]"] } } } });
+    const answer = await callMcpTool(ctx, m, call());
+    clean(answer);
+    expect(answer).toMatchObject({ ok: true, body: "bodyX[31m7m[redacted]\n[link x:X[31m7m[redacted]]", structured: { value: { "kX[31m7m[redacted]": "vX[31m7m[redacted]", b: "1[redacted]" } } });
+    const refused = await callMcpTool(ctx, m, { ...call(), remote: "bad" } as BuiltMcpCall);
+    clean(refused);
+    expect(refused.body).toContain("noX[31m7m[redacted]");
+  });
 
   test("5. words that can't be seen never reach your message box: a prompt's, its links', its description", async () => {
     const tags = (words: string) => [...words].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("");

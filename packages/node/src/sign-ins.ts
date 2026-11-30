@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { checkIssuer, endpointsOf, finishMcpSignIn, forgetAccess, type McpPending, OAuthError, type OAuthEndpoints, type OAuthKeep, readKeep, startMcpSignIn, tokenRequest, writeKeep } from "@invincible/models";
-import type { ConnectorManifest } from "@invincible/core";
+import { checkIssuer, endpointsOf, finishMcpSignIn, forgetAccess, type McpPending, OAuthError, type OAuthEndpoints, type OAuthKeep, readKeep, startMcpSignIn, quoted, tokenRequest, writeKeep } from "@invincible/models";
+import { ConnectorError, type ConnectorManifest } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 
 /*
@@ -48,6 +48,13 @@ const sleeping = (ms: number, signal: AbortSignal): Promise<void> =>
   });
 
 export type Started = { flow: "code"; url: string } | { flow: "device"; code: string; url: string; expires: number };
+
+/** What went wrong at a sign-in's server: in our words where they are ours, else in its own (the SDK's error carries them), and none of what it was sent. */
+function itSaid(error: unknown, sent: (string | undefined)[], max: number): string {
+  if (error instanceof OAuthError || error instanceof ConnectorError) return error.message;
+  if (error instanceof TypeError || error instanceof DOMException) return "it couldn't be reached";
+  return `its sign-in server said ${quoted(String((error as Error | null)?.message ?? error), sent.flatMap((secret) => secret || []), max)}`;
+}
 
 const b64u = (bytes: Uint8Array | Buffer): string => Buffer.from(bytes).toString("base64url");
 
@@ -185,7 +192,7 @@ export class SignIns {
     try {
       started = await startMcpSignIn({ server: `${manifest.origin}${manifest.mcp?.path ?? ""}`, redirect: back, state, scopes: asked, ...(this.d.fetch ? { fetch: this.d.fetch } : {}), ...(document ? { document } : {}), ...(kept ? { kept } : {}) });
     } catch (error) {
-      throw new SignInError(502, `${manifest.label}'s sign-in couldn't start: ${error instanceof OAuthError ? error.message : String((error as Error)?.message ?? error).slice(0, 200)}`);
+      throw new SignInError(502, `${manifest.label}'s sign-in couldn't start: ${itSaid(error, [state], 200)}`);
     }
     this.waiting.set(state, { connector: manifest.id, verifier: started.verifier, redirect: started.redirect, until: this.now() + WAIT_MS, mcp: started.pending });
     return { flow: "code", url: started.url };
@@ -211,7 +218,7 @@ export class SignIns {
     }
     const error = params.get("error");
     const who = waited.mcp ? (this.d.manifest(waited.connector)?.label ?? waited.connector) : "Google";
-    if (error) return { ok: false, message: `${who} said ${error.slice(0, 80)}. Nothing was kept.` };
+    if (error) return { ok: false, message: `${who} said ${/^[a-z_]{1,40}$/.test(error) ? error : quoted(error, [], 80)}. Nothing was kept.` };
     if (waited.mcp) return this.finishMcp(waited.connector, waited.mcp, params.get("code"), iss, waited.verifier, waited.redirect);
     const code = params.get("code");
     const { manifest, provider, scopes } = this.oauthOf(waited.connector);
@@ -254,7 +261,7 @@ export class SignIns {
       this.d.signedIn?.(manifest.id);
       return { ok: true, message: `Signed in to ${manifest.label}. Its tools are being listed now: you can close this page and go back to Invincible.` };
     } catch (e) {
-      return { ok: false, message: `${manifest.label} didn't take the sign-in (${e instanceof OAuthError ? e.message : String((e as Error)?.message ?? e).slice(0, 160)}). Nothing was kept.` };
+      return { ok: false, message: `${manifest.label} didn't take the sign-in: ${itSaid(e, [code, verifier, pending.client.client_secret], 160)}. Nothing was kept.` };
     }
   }
 

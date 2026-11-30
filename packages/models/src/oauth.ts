@@ -1,6 +1,7 @@
 import type { ConnectorManifest } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import { boundedFetch } from "./bounded.ts";
+import { cleanLine, keyForms } from "./mcp-clean.ts";
 import { plainly } from "./plain-answers.ts";
 
 /*
@@ -116,8 +117,11 @@ export async function tokenRequest(ctx: OAuthContext, url: string, form: Record<
   });
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok || typeof body.access_token !== "string") {
-    const error = typeof body.error === "string" ? body.error : `status ${response.status}`;
-    throw new OAuthError(error);
+    // (Its word for it, in a line, with nothing in it of what it was sent.)
+    const basic = /^Basic (.+)$/.exec(headers.authorization ?? "")?.[1];
+    const inHeader = basic ? [basic, decodeURIComponent(Buffer.from(basic, "base64").toString().split(":")[1] ?? "")] : [];
+    const sent = [...["refresh_token", "client_secret", "code", "code_verifier", "device_code"].map((name) => form[name]), ...inHeader].flatMap((secret) => keyForms(secret || null));
+    throw new OAuthError((typeof body.error === "string" && cleanLine(body.error, sent, 100)) || `status ${response.status}`);
   }
   return {
     access: body.access_token,

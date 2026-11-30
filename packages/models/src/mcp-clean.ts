@@ -15,6 +15,9 @@ export function cleanLine(words: string, secrets: string[], max: number): string
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+/** A server's words as its own, quoted: one line of them, no longer than `max`, so that none reads as Invincible's. */
+export const quoted = (words: string, secrets: string[], max: number): string => `“${cleanLine(words, secrets, max).replace(/[“”]/g, '"')}”`;
+
 /** A server's words, their lines kept. */
 export const cleanText = (words: string, secrets: string[]): string => redact(plainText(words), secrets);
 
@@ -35,7 +38,7 @@ const SURELY = "Tr0ub4dor3x";
 const assigned = (name: string, value: string): boolean => findSecrets(`${name}="${value.replace(/["\n]/g, "x")}"`).some((f) => f.kind === "password assignment");
 
 /**
- * A value with each of its strings cleaned, its names too; one its name says is a credential is gone whole. A name is read
+ * A value with each of its strings cleaned, its names too, nothing hidden in either; one its name says is a credential is gone whole. A name is read
  * once, by its end, however many values are under it: the time it takes is in step with how much there is, and there is
  * so much (CLEANED_PIECES). Null: there is more, and none of it is cleaned so.
  */
@@ -54,13 +57,15 @@ export function cleanValue(value: unknown, secrets: string[]): { value: unknown 
     if (typeof part !== "string" && (part === null || typeof part !== "object")) return part;
     if (--left < 0) throw new TooMuch();
     if (typeof part === "string") {
-      const said = redact(part, secrets);
-      return said === part && under && part.length >= 8 && assigned(under, part) ? "[redacted password assignment]" : said;
+      const plain = plainText(part);
+      const said = redact(plain, secrets);
+      return said === plain && under && plain.length >= 8 && assigned(under, plain) ? "[redacted password assignment]" : said;
     }
     if (Array.isArray(part)) return part.map((item) => clean(item, under));
     return Object.fromEntries(
-      Object.entries(part).map(([name, item]) => {
+      Object.entries(part).map(([named, item]) => {
         if (--left < 0) throw new TooMuch();
+        const name = plainText(named);
         const end = endOf(name);
         return [redact(name, secrets), clean(item, end && names(end) ? end : "")];
       }),

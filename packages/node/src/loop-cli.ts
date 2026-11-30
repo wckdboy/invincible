@@ -159,11 +159,11 @@ function printDiscovered(connector: ConnectorView, d: { server: string | null; p
     console.log(`  invincible secret set ${connector.secret} --connector ${connector.id}   then   invincible connector refresh ${connector.id}`);
     return;
   }
-  const about = [d.server, d.protocol ? `MCP ${d.protocol}` : null].filter(Boolean).join(", ");
+  const about = plainLine([d.server, d.protocol ? `MCP ${d.protocol}` : null].filter(Boolean).join(", "));
   console.log(`${connector.label}${about ? ` (${about})` : ""}: ${d.tools} tools${d.skipped ? `, ${d.skipped} left out` : ""}.`);
-  if (d.added.length) console.log(`  new: ${d.added.join(", ")}`);
-  if (d.changed.length) console.log(bold(`  changed on the server since you installed it: ${d.changed.join(", ")} (your classes stay; orders on them stop applying)`));
-  if (d.removed.length) console.log(`  gone: ${d.removed.join(", ")}`);
+  if (d.added.length) console.log(`  new: ${plainLine(d.added.join(", "))}`);
+  if (d.changed.length) console.log(bold(`  changed on the server since you installed it: ${plainLine(d.changed.join(", "))} (your classes stay; orders on them stop applying)`));
+  if (d.removed.length) console.log(`  gone: ${plainLine(d.removed.join(", "))}`);
   for (const t of connector.tools) {
     const claimed = t.hints?.readOnly ? "says read-only" : t.hints?.destructive ? "says destructive" : "no hints";
     console.log(`  ${t.name.padEnd(28)} ${(t.asks ? bold(`${t.class}: asks you`) : t.class).padEnd(tty ? 26 : 18)} ${dim(claimed)}`);
@@ -492,9 +492,9 @@ export async function connectorCommand(node: Api, sub: string | undefined, rest:
         const where = c.package ? `${c.package.registry}:${c.package.name} ${c.package.version} (sandbox ${c.package.sandbox.state}${c.package.review ? `; an update waits: invincible connector review ${c.id}` : ""})` : (c.origin ?? dim("(your address)"));
         const said = c.package ? ({ "none-needed": "no env needed", ready: "env ✓", missing: "needs its env (invincible connector tools)", "wrong-origin": "a secret entered for something else" }[c.key] ?? c.key) : key;
         console.log(`  ${bold(c.id.padEnd(16))} ${(c.installed ? "installed" : dim("available")).padEnd(tty ? 18 : 9)} ${where}  ${c.installed ? said : ""}`);
-        if (c.problem) console.log(`      ${bold(c.problem)}`);
+        if (c.problem) console.log(`      ${bold(plainLine(c.problem))}`);
         // An MCP server that asks for more than you allowed it (a step-up): allowed only by signing in again.
-        if (c.key === "ready" && c.oauth?.wants?.length) console.log(`      ${bold(`asks for more: ${c.oauth.wants.join(" ")}`)} · invincible connector signin ${c.id} --redirect <your app's address>/oauth/callback`);
+        if (c.key === "ready" && c.oauth?.wants?.length) console.log(`      ${bold(`asks for more: ${plainLine(c.oauth.wants.join(" "))}`)} · invincible connector signin ${c.id} --redirect <your app's address>/oauth/callback`);
       }
       console.log(dim("\n  invincible connector add <id> · invincible connector tools <id> · invincible connector call <id>.<tool> --arg k=v"));
       const { requests } = await api.call<{ requests: ConnectorRequestView[] }>("connectorRequests").catch(() => ({ requests: [] as ConnectorRequestView[] }));
@@ -553,7 +553,7 @@ export async function connectorCommand(node: Api, sub: string | undefined, rest:
       if (!id) throw new Error("usage: invincible connector signin <id> [--redirect <your app's address>/oauth/callback] (Google returns there)");
       const redirect = str(flags, "redirect");
       const started = await api.call<{ flow: "code"; url: string } | { flow: "device"; code: string; url: string; expires: number }>("oauthStart", { connector: id, ...(redirect ? { redirect } : {}) });
-      if (started.flow === "code") console.log(`Open this page, choose your account and allow it:\n  ${started.url}\nIt comes back to ${redirect}, which says when you're signed in.`);
+      if (started.flow === "code") console.log(`Open this page, choose your account and allow it:\n  ${plainLine(started.url)}\nIt comes back to ${redirect}, which says when you're signed in.`);
       else console.log(`Open ${started.url} and type the code ${bold(started.code)}. This waits while you do.`);
       // Watched until it's done (or the wait ends): its card says when it's signed in, and as whom.
       for (const until = Date.now() + SIGN_IN_WAIT_MS; Date.now() < until; await sleep(3000)) {
@@ -769,7 +769,7 @@ export async function connectorCommand(node: Api, sub: string | undefined, rest:
         const t = await api.call<ConnectorToolDefinition>("connectorTool", { connector: id, tool: named });
         console.log(`  ${bold(`${t.connector}.${t.tool}`)}  ${t.asks ? bold(`(${t.class}: asks you)`) : dim(`(${t.class})`)}${t.changed ? `\n  ${bold("It differs on its server now from what you installed:")} invincible connector refresh ${t.connector} shows how.` : ""}`);
         // (Pretty-printed only where that is bounded: a server's schema nests as deep as it likes.)
-        console.log(`\n${t.description}\n\n${prettyJson(JSON.stringify(t.input) ?? "{}")}`);
+        console.log(`\n${plainText(t.description)}\n\n${plainText(prettyJson(JSON.stringify(t.input) ?? "{}"))}`);
         return;
       }
       const { connectors } = await api.call<{ connectors: ConnectorView[] }>("connectors");
@@ -784,7 +784,7 @@ export async function connectorCommand(node: Api, sub: string | undefined, rest:
       }
       for (const t of c.tools) {
         const params = Object.entries(t.params).map(([k, p]) => `${p.required ? k : `[${k}]`}${p.type !== "string" ? `:${p.type}` : ""}`).join(" ");
-        console.log(`  ${bold(`${c.id}.${t.name}`)} ${params}  ${t.asks ? bold(`(${t.class}: asks you)`) : dim(`(${t.class})`)}\n      ${line(t.description)}`);
+        console.log(`  ${bold(`${c.id}.${t.name}`)} ${plainLine(params)}  ${t.asks ? bold(`(${t.class}: asks you)`) : dim(`(${t.class})`)}\n      ${line(t.description)}`);
       }
       if (c.newTools?.length) console.log(`\nNew in the catalog, yours to add (nothing adds one by itself): ${c.newTools.join(", ")}. Add one: invincible connector tools ${c.id} --add ${c.newTools[0]}`);
       return;

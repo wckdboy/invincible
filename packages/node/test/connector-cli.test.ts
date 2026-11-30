@@ -57,6 +57,17 @@ test("what a server says is printed plain: nothing in it steers your terminal (t
   console.error = (line: unknown) => void errors.push(String(line));
   try {
     const out: string[] = [];
+    // (What it was installed as, its tools in short, one of them whole: an older node's connector, or another node's, may hold any of it.)
+    const C1 = "\u009b31m\u202e";
+    const held = { id: "srv", label: "Server", url: "https://srv.example.test/mcp", installed: true, key: "ready", oauth: { provider: "mcp", wants: [`w${osc}${C1}`] }, problem: `p${osc}${C1}`, tools: [{ name: "t", params: { [`p${osc}${C1}`]: { type: `ty${osc}${C1}`, required: true } }, asks: false, class: "read", description: `d${osc}${C1}`, hints: {} }] };
+    Object.assign(answers, {
+      connectors: { connectors: [held] },
+      connectorRequests: { requests: [] },
+      connectorTool: { connector: "srv", tool: "t", asks: false, class: "read", changed: false, description: `d${osc}${C1}\nsecond`, input: { [`a${osc}${C1}`]: `v${osc}${C1}` } },
+      refreshConnector: { connector: held, discovered: { server: `srv${osc}${C1}`, protocol: null, tools: 1, needsKey: false, added: [`n${osc}${C1}`], changed: [`c${osc}${C1}`], removed: [`r${osc}${C1}`], skipped: 0 } },
+    });
+    for (const [sub, rest] of [["refresh", ["srv"]], ["tools", ["srv"]], ["tools", ["srv", "t"]], ["ls", []]] as const) out.push(...(await printed(() => connectorCommand({ ...api, call: async <T,>(name: RouteName) => (answers[name] ?? answers.refreshConnector) as T }, sub, [...rest], {}))));
+    expect(out.length).toBeGreaterThan(6);
     for (const [sub, rest] of [["resources", []], ["read", ["srv", "x:y"]], ["prompts", []], ["prompt", ["srv", "p"]]] as const) out.push(...(await printed(() => connectorCommand({ ...api, call: async <T,>(name: RouteName) => answers[name] as T }, sub, [...rest], {}))));
     // (Its own colours are this terminal's: ESC [ … m, nothing else.)
     const left = [...out, ...errors].join("\n").replace(/\u001b\[[0-9;]*m/g, "");

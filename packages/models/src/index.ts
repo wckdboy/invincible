@@ -23,4 +23,5 @@ export * from "./agentic/index.ts";
 export * from "./decisions.ts";
 export * from "./embeddings.ts";
 export * from "./mcp-oauth.ts";
+export { cleanLine, quoted } from "./mcp-clean.ts";
 export { PackedAnswer, plainly } from "./plain-answers.ts";

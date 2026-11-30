@@ -159,7 +159,7 @@ export interface DiscoveredTool {
 }
 
 /** A server's words on one line, nothing hidden in them (a tool's description is shown to people and models). */
-const clip = (text: string, max: number, secrets: string[] = []) => cleanLine(text, secrets, max);
+const clip = (text: string, max: number, secrets: string[]) => cleanLine(text, secrets, max);
 
 /** An answer that only points elsewhere, where nothing here goes. */
 class Redirected extends ConnectorError {
@@ -370,25 +370,26 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
   }
 }
 
-function summarizeSchema(schema: unknown): { params: DiscoveredTool["params"] } {
+/** A tool's arguments in short, as its schema says them: what can't be named or chosen as it is isn't offered. */
+function summarizeSchema(schema: unknown, secrets: string[]): { params: DiscoveredTool["params"] } {
   const params: DiscoveredTool["params"] = {};
   const s = (schema && typeof schema === "object" ? schema : {}) as { properties?: Record<string, unknown>; required?: unknown };
   const required = new Set(Array.isArray(s.required) ? s.required.filter((r): r is string => typeof r === "string") : []);
   for (const [name, raw] of Object.entries(s.properties ?? {}).slice(0, 64)) {
-    if (!/^.{1,64}$/u.test(name)) continue;
+    if (!/^.{1,64}$/u.test(name) || !usable(name, secrets)) continue;
     const p = (raw && typeof raw === "object" ? raw : {}) as { type?: unknown; anyOf?: unknown; oneOf?: unknown; description?: unknown; enum?: unknown };
     const types = new Set<string>();
     const add = (t: unknown) => {
-      if (typeof t === "string") types.add(t);
+      if (typeof t === "string") types.add(clip(t.slice(0, 200), 40, secrets));
       else if (Array.isArray(t)) for (const x of t) add(x);
     };
     add(p.type);
     for (const alt of [p.anyOf, p.oneOf]) if (Array.isArray(alt)) for (const a of alt) add((a as { type?: unknown })?.type);
     types.delete("null");
-    const enumValues = Array.isArray(p.enum) ? p.enum.filter((v): v is string => typeof v === "string").slice(0, 64).map((v) => v.slice(0, 100)) : [];
+    const enumValues = Array.isArray(p.enum) ? p.enum.filter((v): v is string => typeof v === "string" && v.length <= 100 && usable(v, secrets)).slice(0, 64) : [];
     params[name] = {
       type: types.size ? [...types].sort().join("|").slice(0, 40) : "any",
-      ...(typeof p.description === "string" && p.description.trim() ? { description: clip(p.description, 300) } : {}),
+      ...(typeof p.description === "string" && p.description.trim() ? { description: clip(p.description, 300, secrets) } : {}),
       ...(required.has(name) ? { required: true } : {}),
       ...(enumValues.length ? { enum: enumValues } : {}),
     };
@@ -404,17 +405,19 @@ const toolsPage = (client: Client, cursor: string | undefined, timeout: number, 
 
 /** List the server's tools (all pages, at most 500), and the version of MCP it speaks. */
 export async function discoverMcpTools(ctx: McpContext, manifest: ConnectorManifest): Promise<{ server: string | null; protocol: string | null; tools: DiscoveredTool[] }> {
-  const { value, protocol } = await withMcp(ctx, manifest, async (client, timeout) => {
+  const { value, protocol } = await withMcp(ctx, manifest, async (client, timeout, { secrets }) => {
     const tools: DiscoveredTool[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 20 && tools.length < 500; page++) {
       const listed = await toolsPage(client, cursor, timeout);
       for (const tool of listed.tools) {
+        // (One that can't be named as it is isn't offered: a call of it would name something else.)
+        if (tool.name.length > 128 || !usable(tool.name, secrets)) continue;
         const annotations = (tool.annotations ?? {}) as { readOnlyHint?: unknown; destructiveHint?: unknown };
         tools.push({
-          remote: tool.name.slice(0, 128),
-          description: clip(tool.description ?? tool.title ?? tool.name, 1000),
-          ...summarizeSchema(tool.inputSchema),
+          remote: tool.name,
+          description: clip(tool.description ?? tool.title ?? tool.name, 1000, secrets),
+          ...summarizeSchema(tool.inputSchema, secrets),
           hints: {
             ...(typeof annotations.readOnlyHint === "boolean" ? { readOnly: annotations.readOnlyHint } : {}),
             ...(typeof annotations.destructiveHint === "boolean" ? { destructive: annotations.destructiveHint } : {}),
@@ -426,19 +429,19 @@ export async function discoverMcpTools(ctx: McpContext, manifest: ConnectorManif
       if (!cursor) break;
     }
     const info = client.getServerVersion();
-    return { server: info ? `${info.name} ${info.version}`.slice(0, 128) : null, tools };
+    return { server: info ? clip(`${info.name} ${info.version}`, 128, secrets) || null : null, tools };
   });
   return { ...value, protocol };
 }
 
 /** One tool as its server defines it now: its whole description, its input schema and its pin; null if it has none by that name. */
 export async function describeMcpTool(ctx: McpContext, manifest: ConnectorManifest, remote: string): Promise<{ description: string; inputSchema: unknown; schema: string } | null> {
-  const { value } = await withMcp(ctx, manifest, async (client, timeout) => {
+  const { value } = await withMcp(ctx, manifest, async (client, timeout, { secrets }) => {
     let cursor: string | undefined;
     for (let page = 0; page < 20; page++) {
       const listed = await toolsPage(client, cursor, timeout);
       const tool = listed.tools.find((t) => t.name === remote);
-      if (tool) return { description: tool.description ?? tool.title ?? tool.name, inputSchema: tool.inputSchema ?? null, schema: pinOf(tool) };
+      if (tool) return { description: cleanText(tool.description ?? tool.title ?? tool.name, secrets), inputSchema: cleanValue(tool.inputSchema ?? null, secrets)?.value ?? { note: "its schema says too much to be shown" }, schema: pinOf(tool) };
       cursor = listed.nextCursor;
       if (!cursor) break;
     }
@@ -506,7 +509,7 @@ export const taskPace = (said: number | undefined, last: number): number => Math
 /** A task's standing in words, where its server gives none. */
 const STANDING: Record<Task["status"], string> = { working: "Working on it", input_required: "Waiting for your answer", completed: "Done", failed: "Failed", cancelled: "Cancelled" };
 
-const said = (value: unknown, secrets: string[] = []): string | null => (typeof value === "string" && value.trim() ? clip(value, 200, secrets) || null : null);
+const said = (value: unknown, secrets: string[]): string | null => (typeof value === "string" && value.trim() ? clip(value, 200, secrets) || null : null);
 const amount = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
 
 const waitFor = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -557,10 +560,10 @@ async function declaredShape(client: Client, manifest: ConnectorManifest, remote
 }
 
 /** Whether a structured answer has its declared shape, and if not, how not (in words, clipped). */
-async function shapeOf(schema: unknown, value: unknown): Promise<Shape> {
+async function shapeOf(schema: unknown, value: unknown, secrets: string[]): Promise<Shape> {
   if (!schema || typeof schema !== "object") return { shape: "unchecked", problem: "its tool declares no shape for it" };
   const { shape, problem } = await checkShape(schema, value);
-  return { shape, ...(shape === "valid" ? {} : { problem: clip(problem || "it doesn't have that shape", 300) }) };
+  return { shape, ...(shape === "valid" ? {} : { problem: clip(problem || "it doesn't have that shape", 300, secrets) }) };
 }
 const answerOf = (text: string): CallResult => ({ isError: true, content: [{ type: "text", text }] });
 
@@ -572,20 +575,20 @@ const answerOf = (text: string): CallResult => ({ isError: true, content: [{ typ
 async function followTask(
   client: Client,
   first: Task,
-  o: { label: string; stop: AbortSignal; own: number; longest: number; until: number; said(p: McpProgress): void; pause(): void; resume(): void; elicit?: McpContext["elicit"]; caller?: AbortSignal },
+  o: { label: string; secrets: string[]; stop: AbortSignal; own: number; longest: number; until: number; said(p: McpProgress): void; pause(): void; resume(): void; elicit?: McpContext["elicit"]; caller?: AbortSignal },
 ): Promise<CallResult> {
   let task = first;
   let pace = taskPace(first.pollIntervalMs, 2_000 / 1.5);
   const answered = new Set<string>();
   try {
     for (;;) {
-      o.said({ done: null, total: null, message: said(task.statusMessage) ?? STANDING[task.status] });
+      o.said({ done: null, total: null, message: said(task.statusMessage, o.secrets) ?? STANDING[task.status] });
       if (task.status === "completed") {
         const result = TaskResult.safeParse(task.result);
         return result.success ? (result.data as CallResult) : answerOf(`${o.label}'s task ended with no result a tool gives`);
       }
-      if (task.status === "failed") return answerOf(`${o.label}'s task failed: ${said(task.error?.message) ?? said(task.statusMessage) ?? "it didn't say why"}`);
-      if (task.status === "cancelled") return answerOf(`${o.label} cancelled its task${said(task.statusMessage) ? `: ${said(task.statusMessage)}` : ""}`);
+      if (task.status === "failed") return answerOf(`${o.label}'s task failed: ${said(task.error?.message, o.secrets) ?? said(task.statusMessage, o.secrets) ?? "it didn't say why"}`);
+      if (task.status === "cancelled") return answerOf(`${o.label} cancelled its task${said(task.statusMessage, o.secrets) ? `: ${said(task.statusMessage, o.secrets)}` : ""}`);
       if (task.status === "input_required" && task.inputRequests) {
         // Each question once, however often it's listed while it waits: a form's or a page's to you, nothing else.
         const responses: Record<string, unknown> = {};
@@ -597,7 +600,7 @@ async function followTask(
         }
         if (Object.keys(responses).length) await client.request({ method: "tasks/update", params: { taskId: task.taskId, inputResponses: responses } }, Acknowledged, { timeout: o.own, signal: o.stop });
       }
-      if (Date.now() + pace > o.until) return answerOf(`${o.label} is still working on it (its task ${clip(task.taskId, 80)}): Invincible stopped waiting after ${waited(o.longest)}, and the task goes on at the server.`);
+      if (Date.now() + pace > o.until) return answerOf(`${o.label} is still working on it (its task ${clip(task.taskId, 80, o.secrets)}): Invincible stopped waiting after ${waited(o.longest)}, and the task goes on at the server.`);
       // (The wait between asks is ours, not the server's silence: its clock stops meanwhile.)
       o.pause();
       await waitFor(pace, o.stop);
@@ -667,7 +670,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
         // match (having read the tools in between), and checks its answer against the server's schema on this thread.
         const first = (client.request(
           { method: "tools/call", params: { name: call.remote, arguments: call.args as Record<string, unknown> } },
-          { timeout: longest, maxTotalTimeout: longest, resetTimeoutOnProgress: true, signal: stop, onprogress: (p) => going({ done: amount(p.progress), total: amount(p.total), message: said(p.message) }) },
+          { timeout: longest, maxTotalTimeout: longest, resetTimeoutOnProgress: true, signal: stop, onprogress: (p) => going({ done: amount(p.progress), total: amount(p.total), message: said(p.message, secrets) }) },
         )) as Promise<CallResult>;
         const answer = await first.catch(async (error: unknown): Promise<CallResult> => {
           // A 2025-11-25 server that can't go on until you finish something on a page of its own (-32042): asked of you as
@@ -685,11 +688,11 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
         const result =
           task === undefined
             ? answer
-            : await followTask(client, TaskSchema.parse(task), { label: manifest.label, stop, own, longest, until, said: going, pause, resume, ...(job.elicit ? { elicit: job.elicit } : {}), ...(ctx.signal ? { caller: ctx.signal } : {}) });
+            : await followTask(client, TaskSchema.parse(task), { label: manifest.label, secrets, stop, own, longest, until, said: going, pause, resume, ...(job.elicit ? { elicit: job.elicit } : {}), ...(ctx.signal ? { caller: ctx.signal } : {}) });
         // A structured answer, held to its tool's declared shape (read from the server now, or as kept).
         if (result.structuredContent === undefined || result.isError) return { result, shape: null };
         const schema = await declaredShape(client, manifest, call.remote, Math.min(own, SHAPE_READ_MS), stop).catch(() => undefined);
-        return { result, shape: schema === undefined ? { shape: "unchecked" as const, problem: "its tool's declared shape couldn't be read from the server" } : await shapeOf(schema, result.structuredContent) };
+        return { result, shape: schema === undefined ? { shape: "unchecked" as const, problem: "its tool's declared shape couldn't be read from the server" } : await shapeOf(schema, result.structuredContent, secrets) };
       },
       { tasks: !made, once: call.class !== "read" },
     );
@@ -732,7 +735,8 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     clearTimeout(clock);
     clearTimeout(limit);
   }
-  const clean = ctx.redact && ctx.transport ? await ctx.redact(text) : redact(text, secrets);
+  // (A package's answer is checked for its own secrets, over its whole text, before it is cut: mcp-stdio.ts.)
+  const clean = ctx.redact && ctx.transport ? await ctx.redact(text) : cleanText(text, secrets);
   const clipped = clean.length > 60_000;
   return {
     ok,
@@ -760,8 +764,8 @@ export function fitMcpTools(tools: Record<string, McpTool>, size: (tools: Record
   for (const [about, each] of [[400, 160], [240, 80], [160, 0], [100, 0]] as const) {
     const fitted: Record<string, McpTool> = {};
     for (const [name, tool] of Object.entries(tools)) {
-      const params = tool.params && Object.fromEntries(Object.entries(tool.params).map(([k, { description, ...param }]) => [k, each && description ? { ...param, description: clip(description, each) } : param]));
-      fitted[name] = { ...tool, description: clip(tool.description, about), ...(params ? { params } : {}) };
+      const params = tool.params && Object.fromEntries(Object.entries(tool.params).map(([k, { description, ...param }]) => [k, each && description ? { ...param, description: clip(description, each, []) } : param]));
+      fitted[name] = { ...tool, description: clip(tool.description, about, []), ...(params ? { params } : {}) };
     }
     if (size(fitted) <= budget) return fitted;
   }

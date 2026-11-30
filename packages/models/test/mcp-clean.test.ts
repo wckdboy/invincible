@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type BuiltMcpCall, type ConnectorManifest, findSecrets, redact } from "@invincible/core";
+import { type BuiltMcpCall, type ConnectorManifest, findSecrets, plainText, redact } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import { callMcpTool } from "../src/index.ts";
 import { CLEANED_PIECES, cleanValue, keyForms } from "../src/mcp-clean.ts";
@@ -13,8 +13,9 @@ import { CLEANED_PIECES, cleanValue, keyForms } from "../src/mcp-clean.ts";
 const KEY = ["correct", "horse", "battery", "staple"].join("-");
 const secrets = keyForms(KEY);
 
-/** As it was (a470df51). */
+/** As it was (a470df51), of what can be seen. */
 function before(value: unknown, known: string[], under = ""): unknown {
+  if (typeof value === "string" && plainText(value) !== value) return before(plainText(value), known, under);
   if (typeof value === "string") {
     const clean = redact(value, known);
     if (clean === value && under && value.length >= 8 && findSecrets(`${under}="${value.replace(/["\n]/g, "x")}"`).some((f) => f.kind === "password assignment")) return "[redacted password assignment]";
