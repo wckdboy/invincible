@@ -1,5 +1,6 @@
 import { type ProviderView, sha256B64u, type ThinkingEffort } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
+import { askedOf } from "./plain-answers.ts";
 
 export type ProviderKind = "openai" | "anthropic";
 
@@ -634,7 +635,7 @@ export async function listModels(provider: ResolvedProvider, fetchImpl: typeof f
   const headers: Record<string, string> = { ...keyHeaders(provider), ...(provider.kind === "anthropic" ? { "anthropic-version": "2023-06-01" } : {}) };
   let response: Response;
   try {
-    response = await fetchImpl(url, { headers, redirect: "manual", signal: AbortSignal.timeout(provider.local ? 1500 : 10_000) });
+    response = await askedOf(provider, fetchImpl)(url, { headers, redirect: "manual", signal: AbortSignal.timeout(provider.local ? 1500 : 10_000) });
   } catch (error) {
     throw new Error(`${provider.id} /models: ${(error as Error).message}`);
   }

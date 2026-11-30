@@ -1,5 +1,6 @@
 import { type DecisionAnswer, type DecisionRequest, type DecisionView, redact } from "@invincible/core";
 import { type ModelsContext } from "./chat.ts";
+import { askedOf } from "./plain-answers.ts";
 import { onPlan, originOf, resolveProvider, type ResolvedProvider } from "./providers.ts";
 import { parseRef, roleModels } from "./roster.ts";
 
@@ -84,7 +85,7 @@ export async function decide(ctx: ModelsContext, request: DecisionRequest, signa
     }
     try {
       const call = decisionCall(provider, model, request);
-      const response = await (ctx.fetch ?? fetch)(call.url, {
+      const response = await askedOf(provider, ctx.fetch)(call.url, {
         method: "POST",
         headers: call.headers,
         body: JSON.stringify(call.body),

@@ -1,5 +1,6 @@
 import { redact } from "@invincible/core";
 import type { ModelsContext } from "./chat.ts";
+import { askedOf } from "./plain-answers.ts";
 import { keyHeaders, resolveProvider, whyNoKey } from "./providers.ts";
 import { parseRef, roleModels } from "./roster.ts";
 
@@ -82,7 +83,7 @@ export async function embed(ctx: ModelsContext, texts: string[], opts: { as: "qu
   const signals = [AbortSignal.timeout(opts.timeoutMs ?? (provider.local ? 120_000 : 60_000)), ...(opts.signal ? [opts.signal] : [])];
   let response: Response;
   try {
-    response = await (ctx.fetch ?? fetch)(`${provider.baseUrl}/embeddings`, {
+    response = await askedOf(provider, ctx.fetch)(`${provider.baseUrl}/embeddings`, {
       method: "POST",
       headers: { "content-type": "application/json", ...keyHeaders(provider) },
       body: JSON.stringify({ model, input: texts.map((t) => embeddingInput(model, t, opts.as)), encoding_format: "float" }),

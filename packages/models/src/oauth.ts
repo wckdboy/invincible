@@ -1,5 +1,6 @@
 import type { ConnectorManifest } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
+import { plainly } from "./plain-answers.ts";
 
 /*
  * Signing in to a service as you (Gmail, Outlook): OAuth, with an app you registered yourself, so nobody else's app
@@ -97,7 +98,7 @@ export function forgetAccess(connector: string): void {
 
 /** The provider's answer to a token request, read strictly. */
 export async function tokenRequest(ctx: OAuthContext, url: string, form: Record<string, string>, headers: Record<string, string> = {}): Promise<{ access: string; refresh?: string; expiresIn: number; idToken?: string; scope?: string }> {
-  const response = await (ctx.fetch ?? fetch)(url, {
+  const response = await plainly(ctx.fetch, (why) => new OAuthError(why))(url, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json", ...headers },
     body: new URLSearchParams(form).toString(),

@@ -18,6 +18,7 @@ import {
 import type { Vault } from "@invincible/ledger";
 import { authFor, type ConnectorResult, keyState, MAX_RESPONSE_BYTES } from "./connectors.ts";
 import { accessToken, type OAuthContext } from "./oauth.ts";
+import { plainly } from "./plain-answers.ts";
 
 /*
  * Remote MCP servers as connectors. The node is the MCP client: it connects for one
@@ -75,12 +76,13 @@ const clip = (text: string, max: number) => {
 
 function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, signal?: AbortSignal): (url: string | URL, init?: RequestInit) => Promise<Response> {
   const origin = new URL(manifest.origin).origin;
+  const asking = plainly(base, (why) => new ConnectorError(why));
   return async (url, init) => {
     const target = new URL(String(url));
     // Belt and braces: whatever a server says (an endpoint event, a redirect), we only ever talk to the pinned origin.
     if (target.origin !== origin) throw new ConnectorError("refusing a request off the connector's origin");
     const signals = [init?.signal, signal].filter((s): s is AbortSignal => !!s);
-    const response = await base(target, { ...init, redirect: "manual", ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
+    const response = await asking(target, { ...init, redirect: "manual", ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
     if (response.status >= 300 && response.status < 400) throw new ConnectorError(`the server redirected (${response.status}); redirects are never followed`);
     if (!response.body) return response;
     let size = 0;

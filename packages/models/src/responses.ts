@@ -1,6 +1,7 @@
 import type { Usage } from "@invincible/core";
 import { anthropicConversation, CONTINUE, carriedFor, carryOf, type CompletionInput, type Conversation, INTERJECTED, openAIConversation, picturesInWords, RefusalError, sseData, type ToolImage, withoutImages } from "./adapters.ts";
 import { responsesUsage } from "./gateway-usage.ts";
+import { askedOf } from "./plain-answers.ts";
 import { keyHeaders, originOf, type ResolvedProvider } from "./providers.ts";
 
 /*
@@ -98,7 +99,7 @@ export function openAIResponsesConversation(input: CompletionInput): Conversatio
       spent = undefined;
       const functions = tools.filter((t) => !t.native);
       const post = (reasons: boolean): Promise<Response> =>
-        (input.fetch ?? fetch)(`${input.provider.baseUrl}/responses`, {
+        askedOf(input.provider, input.fetch)(`${input.provider.baseUrl}/responses`, {
           method: "POST",
           headers: { "content-type": "application/json", ...keyHeaders(input.provider) },
           body: JSON.stringify({

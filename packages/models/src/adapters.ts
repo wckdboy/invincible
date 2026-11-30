@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ChatMessage, Usage } from "@invincible/core";
+import { askedOf } from "./plain-answers.ts";
 import type { Effort } from "./roster.ts";
 import { conversationSession, effortOf, keyHeaders, preset, type ResolvedProvider, selfHeaders, withoutRedirects } from "./providers.ts";
 
@@ -244,7 +245,7 @@ const EFFORT_INSIDE = /^claude-(fable-5-1|mythos-5-1|opus-5-5|opus-5|sonnet-5-5|
 
 /** Claude via the official SDK: adaptive thinking, explicit effort, streaming, tools. */
 export function anthropicConversation(input: CompletionInput): Conversation {
-  const client = new Anthropic({ apiKey: input.provider.apiKey ?? "", baseURL: input.provider.baseUrl, maxRetries: 2, fetch: withoutRedirects(input.fetch) });
+  const client = new Anthropic({ apiKey: input.provider.apiKey ?? "", baseURL: input.provider.baseUrl, maxRetries: 2, fetch: withoutRedirects(askedOf(input.provider, input.fetch)) });
   const firstParty = input.provider.baseUrl === "https://api.anthropic.com";
   const serverFallback = firstParty && SERVER_FALLBACK_MODELS.has(input.model);
   // Anthropic caches only what a call marks. On its own API each call marks the tools and the system prompt (the same
@@ -511,7 +512,7 @@ export function openAIConversation(input: CompletionInput): Conversation {
       spent = undefined;
       const functions = tools.filter((t) => !t.native);
       const post = (askUsage: boolean, askEffort: boolean): Promise<Response> =>
-        (input.fetch ?? fetch)(`${input.provider.baseUrl}/chat/completions`, {
+        askedOf(input.provider, input.fetch)(`${input.provider.baseUrl}/chat/completions`, {
           method: "POST",
           // (To a coding plan it says who it is, and which conversation this is: selfHeaders.)
           headers: { "content-type": "application/json", ...keyHeaders(input.provider), ...selfHeaders(input.provider, session) },

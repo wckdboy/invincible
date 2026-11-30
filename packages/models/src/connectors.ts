@@ -2,6 +2,7 @@ import { type BuiltRequest, ConnectorError, ConnectorManifest, redact } from "@i
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { privateConnector, publicIds } from "./connector-catalog.ts";
 import { accessToken, type OAuthContext, readKeep } from "./oauth.ts";
+import { PackedAnswer, plainly } from "./plain-answers.ts";
 
 /*
  * The connector broker's outbound half: send one built request with the key
@@ -145,20 +146,27 @@ export async function sendConnectorRequest(ctx: SendContext, manifest: Connector
 
   const started = performance.now();
   const timeout = AbortSignal.timeout(ctx.timeoutMs ?? 30_000);
-  const response = await (ctx.fetch ?? fetch)(request.url, {
+  const answer = await plainly(ctx.fetch)(request.url, {
     method: request.method,
     headers,
     body: request.body,
     redirect: "manual",
     signal: ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout,
+  }).catch((error: unknown) => {
+    if (error instanceof PackedAnswer) return error;
+    throw error;
   });
-  const { text, truncated } = await readCapped(response, MAX_RESPONSE_BYTES);
+  // (One that came packed isn't read, so it isn't ok, whatever its status; what was asked may have been done all the same,
+  // so its status is said as it is.)
+  const packed = answer instanceof PackedAnswer;
+  const response = packed ? answer.response : answer;
+  const { text, truncated } = packed ? { text: `[${manifest.label}: ${answer.message}]`, truncated: true } : await readCapped(response, MAX_RESPONSE_BYTES);
   const known = key ? [key, Buffer.from(key).toString("base64")] : [];
   const ids = publicIds(manifest);
   const clean = redact(text, known, ids ? { isPublic: ids } : {});
   const clipped = clean.length > RETURNED_CHARS;
   return {
-    ok: response.ok,
+    ok: response.ok && !packed,
     status: response.status,
     contentType: response.headers.get("content-type"),
     body: clipped ? clean.slice(0, RETURNED_CHARS) : clean,

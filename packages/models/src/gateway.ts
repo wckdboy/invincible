@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { isReservedGatewayScope, randomId, redact, sha256B64u, type Usage } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { usageReader } from "./gateway-usage.ts";
+import { askedOf } from "./plain-answers.ts";
 import { gatewaySession, keyHeaders, planOf, preset, resolveProvider } from "./providers.ts";
 import { refusedKeysOf } from "./refused-keys.ts";
 import { type Pacer, WAITED, waitingOutBursts } from "./bursts.ts";
@@ -441,8 +442,8 @@ export async function handleGateway(request: Request, ctx: GatewayContext): Prom
   // your own machine, isn't anyone's plan: its refusals are said as they come.)
   const asking =
     request.method === "POST" && !provider.local
-      ? waitingOutBursts(ctx.fetch ?? fetch, { provider: providerId, now: () => windows.now(), ...(ctx.sleep ? { sleep: ctx.sleep } : {}), ...(ctx.pacer && preset(providerId)?.pace ? { pace: { pacer: ctx.pacer, perMinute: preset(providerId)!.pace! } } : {}) })
-      : (ctx.fetch ?? fetch);
+      ? waitingOutBursts(askedOf(provider, ctx.fetch), { provider: providerId, now: () => windows.now(), ...(ctx.sleep ? { sleep: ctx.sleep } : {}), ...(ctx.pacer && preset(providerId)?.pace ? { pace: { pacer: ctx.pacer, perMinute: preset(providerId)!.pace! } } : {}) })
+      : askedOf(provider, ctx.fetch);
   let upstream: Response;
   // The provider's call has an end of its own. Until its answer starts, its client's going ends it, as ever; once a
   // counted answer has started, the going is weighed below (read on for the provider's last word on usage, or cut).

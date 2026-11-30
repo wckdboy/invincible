@@ -7,6 +7,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { AuthorizationServerMetadata, OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { OAuthError, type OAuthKeep } from "./oauth.ts";
+import { plainly } from "./plain-answers.ts";
 
 /*
  * Signing in to a remote MCP server as you, by MCP's authorization spec: its authorization server is found from the
@@ -49,9 +50,12 @@ export function clientAuthMethod(supported: readonly string[] | undefined): "non
   return supported.includes("client_secret_post") || !supported.includes("client_secret_basic") ? "client_secret_post" : "client_secret_basic";
 }
 
+/** What a sign-in is asked with: its servers' answers taken plain (plain-answers.ts). */
+const signingIn = (base?: typeof fetch) => plainly(base, (why) => new OAuthError(why));
+
 /** Starts a sign-in to the MCP server at `server`: where your browser goes, and what finishing it needs. */
 export async function startMcpSignIn(opts: { server: string; redirect: string; state: string; scopes: readonly string[]; fetch?: typeof fetch }): Promise<{ url: string; verifier: string; pending: McpPending }> {
-  const fetchFn = opts.fetch;
+  const fetchFn = signingIn(opts.fetch);
   // Its authorization server, as its protected resource metadata names it; a server from before that, its own origin.
   let authServer = new URL(opts.server).origin;
   let scopes = [...opts.scopes];
@@ -63,7 +67,7 @@ export async function startMcpSignIn(opts: { server: string; redirect: string; s
     /* it says none: its own origin answers for it */
   }
   secure(authServer, "authorization server");
-  const metadata = await discoverAuthorizationServerMetadata(authServer, fetchFn ? { fetchFn } : {});
+  const metadata = await discoverAuthorizationServerMetadata(authServer, { fetchFn });
   if (!metadata) throw new OAuthError("it names no authorization server Invincible can sign in with: give it a key instead");
   secure(metadata.authorization_endpoint, "sign-in page");
   secure(metadata.token_endpoint, "token address");
@@ -72,7 +76,7 @@ export async function startMcpSignIn(opts: { server: string; redirect: string; s
   const client = await registerClient(authServer, {
     metadata,
     clientMetadata: { client_name: "Invincible", redirect_uris: [opts.redirect], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: clientAuthMethod(metadata.token_endpoint_auth_methods_supported) },
-    ...(fetchFn ? { fetchFn } : {}),
+    fetchFn,
   });
   const { authorizationUrl, codeVerifier } = await startAuthorization(authServer, {
     metadata,
@@ -94,7 +98,7 @@ export async function finishMcpSignIn(pending: McpPending, opts: { code: string;
     codeVerifier: opts.verifier,
     redirectUri: opts.redirect,
     resource: new URL(pending.server),
-    ...(opts.fetch ? { fetchFn: opts.fetch } : {}),
+    fetchFn: signingIn(opts.fetch),
   });
   const now = opts.now ?? Date.now();
   return {
