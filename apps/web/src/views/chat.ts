@@ -48,7 +48,7 @@ import { primaryAsks } from "./primary-asks.ts";
 import { rosterBack } from "./sidebar.ts";
 import { awayShown } from "../lib/away.ts";
 import { macApp, macVoiceOver, nodeHost } from "../lib/mac-app.ts";
-import { type Once, onceAt } from "../lib/once.ts";
+import { Once, onceAt } from "../lib/once.ts";
 import { primaryName } from "../lib/primary.ts";
 import { restWhenIdle } from "../ui/rest.ts";
 
@@ -556,7 +556,10 @@ export function startNewChat(): void {
 
 const toolCount = (turn: Turn): number => turn.steps.filter((s) => s.tool).length;
 
-function send(api: Api, text: string, again = false, attachments: AttachmentRef[] = []): void {
+/** Each answer's message as it was sent, for as long as it may have to go again as it was (its own answer was lost). */
+const sentFor = new WeakMap<Turn, { one: Once; body: Record<string, unknown> }>();
+
+function send(api: Api, text: string, again = false, attachments: AttachmentRef[] = [], was: { one: Once; body: Record<string, unknown> } | null = null): void {
   if (live) return;
   const history: ChatMessage[] = thread.turns
     .filter((t) => (t.content || t.attachments?.length) && t.status !== "error")
@@ -564,14 +567,16 @@ function send(api: Api, text: string, again = false, attachments: AttachmentRef[
   const asked: ChatMessage = { role: "user", content: text, ...(attachments.length ? { attachments } : {}) };
   beginTurn(thread, text, role, Date.now(), attachments);
   // A kept conversation: the node holds what was said, so only the question goes. A new one is kept from now (unless temporary).
-  const body = current
+  const body = was?.body ?? (current
     ? { role, conversation: current.id, messages: [asked], ...(again ? { retry: true } : {}) }
     : temporary
       ? { role, messages: [...history, asked] }
-      : { role, save: true, messages: [...history, asked], ...(startIn ? { project: startIn } : {}) };
+      : { role, save: true, messages: [...history, asked], ...(startIn ? { project: startIn } : {}) });
+  const one = was?.one ?? new Once();
+  if (thread.target) sentFor.set(thread.target, { one, body });
   const w = watching(api);
   emit(null);
-  void follow(w, (signal) => api.chat(body, signal));
+  void follow(w, (signal) => api.chat(one, body, signal));
 }
 
 function retry(api: Api, turn: Turn): void {
@@ -584,8 +589,17 @@ function retry(api: Api, turn: Turn): void {
   if (asked < 0) return;
   const { content: text, attachments } = thread.turns[asked]!;
   thread.turns.length = asked;
+  // (One whose answer was lost goes as it went, as the same message: its turn is watched, where it began one.)
+  const was = sentFor.get(turn);
+  if (was?.one.lostWhere(() => true)) return send(api, text, false, attachments, was);
   send(api, text, true, attachments);
 }
+
+/** The last answer's Retry (the tests press it). */
+export const retryLast = (api: Api): void => {
+  const last = thread.turns.at(-1);
+  if (last) retry(api, last);
+};
 
 /** What goes from the composer and may have to go again (lib/once.ts): this chat's, or the one on screen that isn't kept. */
 const composer = (): Once => onceAt(`chat ${current?.id ?? "unkept"}`);

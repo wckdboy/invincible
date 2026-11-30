@@ -4190,15 +4190,37 @@ export function createApp(ctx: AppContext) {
       return { roster: roster(ctx.store) };
     },
     chat: (input, p, req) => {
-      const asked = input as ChatInput;
+      const { key, ...asked } = input as ChatInput & { key?: string };
       // Your own chat, with its tools, is a turn the node owns: it runs to its end whoever is listening. A run's
       // or an agent's call (and yours without tools: a run you run) lives and ends with its request, as ever.
       const owned = isOwner(p) && asked.tools !== false && !asked.attempt;
+      const said = req.headers.get(ZONE_HEADER);
+      const zone = said && isTimeZone(said) ? said : null;
+      // Your message, with a key: it starts its turn once, and a repeat watches that turn (change-keys.ts).
+      if (key !== undefined) {
+        if (!owned) throw new HttpError(400, "a key is for a message of your own, whose turn the node owns");
+        return ctx.changeKeys
+          .once(
+            { who: `${p.kind}:${p.device}`, key, route: "chat", input: asked },
+            () => {
+              turnErrors(() => ctx.turns.admit(asked.conversation ?? null));
+              return { turn: turnErrors(() => ctx.turns.start(turnSpec(prepareAnswer(asked, p, undefined, zone), p))).id };
+            },
+            (error) => {
+              const { status, body } = refusal(error, req, false);
+              return { status, error: body.error };
+            },
+          )
+          .then(({ value, at }) => {
+            const turn = ctx.turns.get((value as { turn: string }).turn);
+            if (!turn) throw new HttpError(409, "It was taken already, and answered a while ago: its chat has the answer");
+            return watchTurn(turn, req, at === null);
+          });
+      }
       // Asked before anything is written: one turn a chat, so many on the node.
       if (owned) turnErrors(() => ctx.turns.admit(asked.conversation ?? null));
       else if (asked.conversation && ctx.turns.runningIn(asked.conversation)) throw new HttpError(409, "it's still working in that chat");
-      const said = req.headers.get(ZONE_HEADER);
-      const ready = prepareAnswer(asked, p, undefined, said && isTimeZone(said) ? said : null);
+      const ready = prepareAnswer(asked, p, undefined, zone);
       if (owned) return watchTurn(turnErrors(() => ctx.turns.start(turnSpec(ready, p))), req, true);
 
       const { request, wantTools, kept, messages, project, known, fromArchive, attempt, run } = ready;
@@ -5996,7 +6018,7 @@ export function createApp(ctx: AppContext) {
   /** A route's work. A change sent with a key is done once, whatever becomes of the request it came in (core's
    * change-key.ts): its caller gone away, it goes on, and a repeat is answered with what came of it. */
   function perform(name: RouteName, input: any, p: Principal, req: Request): unknown {
-    if (!isKeyed(routes[name].input)) return handlers[name](input, p, req);
+    if (!isKeyed(routes[name].input) || "raw" in routes[name]) return handlers[name](input, p, req);
     const { key, ...rest } = input as { key?: string };
     if (key === undefined) return handlers[name](input, p, req);
     const on = new Request(req.url, { headers: req.headers });

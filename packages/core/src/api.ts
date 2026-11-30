@@ -789,6 +789,8 @@ export const routes = {
       project: ProjectId.optional(),
       /** Ask again: the conversation's last exchange is replaced by this one, when it asked the same (one it never had is just asked). */
       retry: z.boolean().optional(),
+      /** Your own chat's message, sent again with the same key: the turn the first started, watched from its start, and no other (change-key.ts). */
+      key: OnceKey,
       /**
        * Offer the archive's most relevant entries as context (fenced as data). Default: on when
        * the answer has tools, off without them; runs turn it on for the plan only.

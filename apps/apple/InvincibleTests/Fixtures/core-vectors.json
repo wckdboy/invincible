@@ -47979,6 +47979,20 @@
         }
       },
       {
+        "path": "/api/chat",
+        "body": {
+          "role": "planner",
+          "conversation": "cv_0123456789abcdefghijkl",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Tidy the logs."
+            }
+          ],
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
         "path": "/api/turns/steer",
         "body": {
           "turn": "tn_0123456789abcdefghijkl",

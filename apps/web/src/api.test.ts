@@ -104,7 +104,7 @@ describe("a link that answers nothing", () => {
       if (request.method === "POST") await request.arrayBuffer();
       if (url.pathname.startsWith("/api/quick")) return Response.json({ ok: true });
       await Bun.sleep(1_000);
-      if (["/api/live", "/api/chat", "/api/terminals/attach"].includes(url.pathname)) return new Response('data: {"n":1}\n\n', { headers: { "content-type": "text/event-stream" } });
+      if (["/api/live", "/api/turns/attach", "/api/terminals/attach"].includes(url.pathname)) return new Response('data: {"n":1}\n\n', { headers: { "content-type": "text/event-stream" } });
       if (url.pathname === "/api/artifacts/file") return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "application/octet-stream" } });
       return Response.json({ ok: true });
     },
@@ -216,7 +216,7 @@ describe("a link that answers nothing", () => {
     };
     const signal = new AbortController().signal;
     expect(
-      await Promise.all([api.bytes("/api/artifacts/file", { id: "a" }).then((answer) => [...answer.data]), first(api.chat({ messages: [] }, signal)), first(api.stream("/api/terminals/attach", {}, signal)), first(api.listen("/api/live", signal))]),
+      await Promise.all([api.bytes("/api/artifacts/file", { id: "a" }).then((answer) => [...answer.data]), first(api.events("/api/turns/attach", {}, signal)), first(api.stream("/api/terminals/attach", {}, signal)), first(api.listen("/api/live", signal))]),
     ).toEqual([[1, 2, 3], { n: 1 }, { n: 1 }, { n: 1 }]);
   });
 
@@ -438,6 +438,46 @@ describe("a change that happens once", () => {
     const all = keys();
     expect(new Set(all).size).toBe(4);
   });
+
+  test("a chat's message is one: its answer not begun in time, it may have gone through, and sent again it has the same key", async () => {
+    const asked: { key: string }[] = [];
+    let quiet = true;
+    const chats = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      idleTimeout: 30,
+      fetch: async (request) => {
+        asked.push((await request.json()) as { key: string });
+        if (quiet) return new Promise<Response>(() => {});
+        return new Response('data: {"type":"turn","id":"tn_1"}\n\ndata: {"type":"done"}\n\n', { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    try {
+      at(chats.port!);
+      setUnknownHandler(async () => true);
+      const one = new Once();
+      const read = async () => {
+        const events: unknown[] = [];
+        try {
+          for await (const event of apiFor(identity, short).chat(one, { messages: [{ role: "user", content: "hello" }] }, new AbortController().signal)) events.push((event as { type: string }).type);
+        } catch (error) {
+          return error;
+        }
+        return events;
+      };
+      const lost = (await read()) as ApiError;
+      expect([lost instanceof ApiError, mayHaveDone(lost)]).toEqual([true, true]);
+      expect(lost.message).toContain("won't do it twice");
+      quiet = false;
+      expect(await read()).toEqual(["turn", "done"]);
+      expect(asked[1]!.key).toBe(asked[0]!.key);
+      // Once the node has said which turn it is, its outcome is known: the same words again are another message.
+      await read();
+      expect(asked[2]!.key).not.toBe(asked[0]!.key);
+    } finally {
+      chats.stop(true);
+    }
+  }, 15_000);
 
   test("called off on its way (its page left), it is still the same change when it is sent again", async () => {
     at(node.port!);

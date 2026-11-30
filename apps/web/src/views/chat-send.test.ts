@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { ApiError, type Api } from "../api.ts";
 import type { Once } from "../lib/once.ts";
-import { composerEdited, openConversation, sendMessage } from "./chat.ts";
+import { composerEdited, openConversation, retryLast, sendMessage } from "./chat.ts";
 
 /*
  * What you typed while it worked, whose answer was lost: pressed again it goes where it went first, as the same change,
@@ -25,20 +25,32 @@ function chat(id: string) {
   let end: () => void = () => {};
   const ended = new Promise<void>((resolve) => (end = resolve));
   let working = true;
+  let chatLost = false;
+  const chats: { key: string; retry: boolean }[] = [];
+  /** What the node keeps of the chat. */
+  let held: unknown[] = [];
   const summary = { id, title: "Plans", project: null, role: "planner", pinned: false, createdAt: 1, updatedAt: 1, count: 0, state: "streaming", queued: 0, held: null, needs: null };
   const turn = { id: TURN, conversation: id, state: "streaming", startedAt: 1, deadline: 9e15, steering: 0, text: "", watchable: true };
   const api = {
     peek: () => null,
     get: async (path: string) => (path === "/api/turns" ? { turns: working ? [turn] : [], chats: "a" } : { conversations: [summary] }),
-    post: async (path: string) => (asked.push(path), { conversation: { ...summary, messages: [], turn: working ? turn : null, queue: [] } }),
+    post: async (path: string) => (asked.push(path), { conversation: { ...summary, messages: held, turn: working ? turn : null, queue: [] } }),
     events: async function* () {
       yield { type: "turn", id: TURN, deadline: 9e15 };
       await ended;
       working = false;
       yield { type: "done", ref: "m", usage: null };
     },
-    chat: async function* (body: unknown) {
+    chat: async function* (one: Once, body: Record<string, unknown>) {
+      const sent = one.begin("/api/chat", body);
       asked.push(`chat ${JSON.stringify(body).slice(0, 40)}`);
+      chats.push({ key: sent.key, retry: body.retry === true });
+      one.end(sent, chatLost);
+      if (chatLost) throw lostError();
+      const content = (body.messages as { content: string }[]).at(-1)!.content;
+      held = [{ id: 1, role: "user", content, status: "done", at: 1, steps: [] }, { id: 2, role: "assistant", content: "Done.", status: "done", at: 2, steps: [] }];
+      yield { type: "turn", id: TURN, deadline: 9e15 };
+      yield { type: "done", ref: "m", usage: null };
     },
     once: async (one: Once, path: string, body: Record<string, unknown>) => {
       const sent = one.begin(path, body);
@@ -49,7 +61,7 @@ function chat(id: string) {
       return answer;
     },
   } as unknown as Api;
-  return { api, calls, asked, ends: async () => (end(), await Bun.sleep(20)), replies: (fn: typeof reply) => void (reply = fn) };
+  return { api, calls, asked, chats, chatIsLost: (yes: boolean) => void (chatLost = yes), ends: async () => (end(), await Bun.sleep(20)), replies: (fn: typeof reply) => void (reply = fn) };
 }
 
 test("a steer whose answer was lost, pressed again after its turn ended, is sent as that steer again: never as a message", async () => {
@@ -87,4 +99,25 @@ test("edited since, or refused for good, it is what it says now: a new message o
   expect(await sendMessage(c.api, "shorter")).toBe("sent");
   expect(c.calls).toHaveLength(1);
   expect(c.asked.filter((path) => path.startsWith("chat"))).toHaveLength(1);
+});
+
+test("a message whose answer was lost, retried, is sent as it was and is the same one; after it was answered, Retry asks again", async () => {
+  const c = chat("cv_EEEEEEEEEEEEEEEEEEEEEE");
+  await openConversation(c.api, "cv_EEEEEEEEEEEEEEEEEEEEEE");
+  await Bun.sleep(10);
+  await c.ends();
+  c.chatIsLost(true);
+  expect(await sendMessage(c.api, "Tidy the logs.")).toBe("sent");
+  await Bun.sleep(10);
+  // (Other words typed into the box since are another message's: this one is still this one.)
+  composerEdited();
+  c.chatIsLost(false);
+  retryLast(c.api);
+  await Bun.sleep(10);
+  expect(c.chats.map(({ retry }) => retry)).toEqual([false, false]);
+  expect(c.chats[1]!.key).toBe(c.chats[0]!.key);
+  retryLast(c.api);
+  await Bun.sleep(10);
+  expect(c.chats[2]).toMatchObject({ retry: true });
+  expect(c.chats[2]!.key).not.toBe(c.chats[0]!.key);
 });

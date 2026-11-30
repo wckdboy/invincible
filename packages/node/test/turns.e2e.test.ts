@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ChatStreamEvent, clientIdFromKey, type ConversationSummary, type ConversationView, type QueuedMessage, type RouteName, routes, type Scope, signRequest, type TurnLimits, type TurnView, type UnreadChat, utf8 } from "@invincible/core";
+import { type ChatStreamEvent, clientIdFromKey, newChangeKey, type ConversationSummary, type ConversationView, type QueuedMessage, type RouteName, routes, type Scope, signRequest, type TurnLimits, type TurnView, type UnreadChat, utf8 } from "@invincible/core";
 import { requestPairing, waitForApproval } from "@invincible/link";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
@@ -317,6 +317,62 @@ describe("a turn outlives the connection that started it", () => {
     pace.go();
     // Only one model call was ever made for it: nothing is retried.
     expect(bodies.filter((b) => b.messages.at(-1)?.content === "Write a long report.")).toHaveLength(1);
+  });
+});
+
+describe("a message sent again after its answer was lost", () => {
+  test("starts one turn: the repeat watches the one the first started, from its start, while it works and after it ended", async () => {
+    await idle();
+    const pace = paced("Thinking", " and done.");
+    script = [pace.reply];
+    const asked = bodies.length;
+    const key = newChangeKey();
+    const body = { role: "planner", save: true, messages: [{ role: "user", content: "Tidy the logs, once." }], key };
+    // Its answer is lost: the connection goes as the turn works.
+    const lost = new AbortController();
+    const first = watch(await admin("chat", body, lost.signal));
+    await first.seen("text");
+    lost.abort();
+    await first.done;
+    const again = watch(await admin("chat", body));
+    await again.seen("text");
+    expect([again.turn().id, again.turn().conversation]).toEqual([first.turn().id, first.turn().conversation]);
+    pace.go();
+    await again.done;
+    expect(again.text()).toBe("Thinking and done.");
+    // And once it has ended.
+    const after = watch(await admin("chat", body));
+    await after.done;
+    expect([after.turn().id, after.text()]).toEqual([first.turn().id, "Thinking and done."]);
+    expect(bodies.length - asked).toBe(1);
+    expect((await chatOf(first.turn().conversation!)).messages.map((m) => [m.role, m.content])).toEqual([["user", "Tidy the logs, once."], ["assistant", "Thinking and done."]]);
+    // Another key is another message; a key used for other words is refused.
+    script = [say("Again.")];
+    const other = watch(await admin("chat", { ...body, conversation: first.turn().conversation!, save: undefined, key: newChangeKey() }));
+    await other.done;
+    expect(other.turn().id).not.toBe(first.turn().id);
+    expect((await admin("chat", { ...body, messages: [{ role: "user", content: "Other words." }] })).status).toBe(409);
+  });
+
+  test("one refused was refused, and is again; a key is yours alone, for a turn the node owns", async () => {
+    const key = newChangeKey();
+    const secret = { messages: [{ role: "user", content: `the token is ghp_${"a1B2".repeat(9)}` }], key };
+    const refused = await admin("chat", secret);
+    expect(refused.status).toBe(422);
+    expect((await admin("chat", secret)).status).toBe(422);
+    expect((await admin("chat", { messages: [{ role: "user", content: "hi" }], tools: false, key: newChangeKey() })).status).toBe(400);
+  });
+
+  test("its answer begins within a second, however long its model takes to say a word", async () => {
+    script = [() => new Response(new ReadableStream({}), { headers: { "content-type": "text/event-stream" } })];
+    const from = performance.now();
+    const stop = new AbortController();
+    const watching = watch(await admin("chat", { messages: [{ role: "user", content: "Are you there?" }], key: newChangeKey() }, stop.signal));
+    await watching.seen("turn");
+    expect(performance.now() - from).toBeLessThan(1_000);
+    await json(admin("stopTurn", { turn: watching.turn().id }));
+    await watching.done;
+    stop.abort();
   });
 });
 

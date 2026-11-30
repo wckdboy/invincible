@@ -2782,6 +2782,7 @@ const signInAsks = {
 // (with a body the node reads), which answers say what came of a change, the keys a place sends, step by step (numbered as
 // they are made), and how a GET says it reads a failure that comes after its answer began (`{ error, status }` at 200).
 const CHANGE_BODIES: Partial<Record<core.RouteName, Record<string, unknown>>> = {
+  chat: { role: "planner", conversation: "cv_0123456789abcdefghijkl", messages: [{ role: "user", content: "Tidy the logs." }] },
   postTeamMessage: { room: "forge", text: "Please look at the importer." },
   giveTeamTask: { goal: "Write the notes of the week." },
   createTeamTask: { room: "forge", assignee: "ada", title: "Notes", goal: "Write the notes of the week." },

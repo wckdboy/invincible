@@ -393,7 +393,9 @@ export interface Api {
   once<T>(one: Once, path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
   /** A POST whose answer is bytes (an artifact's file), not JSON. */
   bytes(path: string, body: unknown, signal?: AbortSignal): Promise<Bytes>;
-  chat(body: unknown, signal: AbortSignal): AsyncGenerator<ChatStreamEvent>;
+  /** Your message, with its key (lib/once.ts): its turn's events, from its start; sent again, the same turn's. Its answer
+   * has as long to begin as any (LIMITS), and one that may have gone through says so, as a change does. */
+  chat(one: Once, body: Record<string, unknown>, signal: AbortSignal): AsyncGenerator<ChatStreamEvent>;
   /** A POST that answers with a turn's events (watching a turn the node runs, a side question). Aborting the signal ends the watching, never the turn. */
   events(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<ChatStreamEvent>;
   /** A POST that answers with events of another kind (a terminal's screen). Aborting the signal ends the watching. */
@@ -571,7 +573,39 @@ export function apiFor(identity: BrowserIdentity, limits: Limits = LIMITS): Api 
       const data = new Uint8Array(await response.arrayBuffer().finally(() => letGo(response)));
       return { data, type: response.headers.get("content-type") ?? "application/octet-stream" };
     },
-    chat: (body: unknown, signal: AbortSignal) => events("/api/chat", body, signal),
+    async *chat(one: Once, body: Record<string, unknown>, signal: AbortSignal) {
+      const sent = one.begin("/api/chat", body);
+      changing("/api/chat");
+      /** The node has said which turn it is: from there on it is watched, and can be watched again. */
+      let begun = false;
+      let response: Response | null = null;
+      try {
+        response = await signedFetch(identity, "POST", "/api/chat", { ...body, key: sent.key }, signal, { limits, change: true });
+        if (!response.body) throw new ApiError(0, `${nodeHost()} stopped answering`);
+        for await (const data of sseData(response.body)) {
+          let event: ChatStreamEvent;
+          try {
+            event = JSON.parse(data) as ChatStreamEvent;
+          } catch {
+            continue; /* ignore malformed frames */
+          }
+          if (!begun) one.end(sent, false);
+          begun = true;
+          yield event;
+        }
+        if (!begun) throw new ApiError(0, `${nodeHost()} stopped answering`);
+      } catch (error) {
+        if (begun) throw error;
+        begun = true;
+        const said = await failedChange(error, true);
+        one.end(sent, (mayHaveDone(said) && (said as ApiError).away) || isAbort(said));
+        throw said;
+      } finally {
+        // (Left before a word of it came: it may have gone through, and stays the same message.)
+        if (!begun) one.end(sent, true);
+        if (response) letGo(response);
+      }
+    },
     events,
     stream,
     frames,
