@@ -52,6 +52,11 @@ export class TarWalk {
   private readonly folders = new Set<bigint>();
   private readonly others = new Set<bigint>();
   readonly links = new Set<bigint>();
+  /**
+   * Whether it is folders alone, each named before what is in it, as a WORKDIR makes: each of them takes the place of a link
+   * that is where it is, so it is the same wherever it comes.
+   */
+  plain = true;
 
   /** `entry`: how many more things of it are on a disk. `before`: the links of the layers under it. */
   constructor(
@@ -204,6 +209,7 @@ export class TarWalk {
       this.folders.add(at);
       made++;
     }
+    if (type !== "5" || made > 0 || parts.some((part) => part.startsWith(".wh."))) this.plain = false;
     this.disk += made * BLOCK;
     this.entry(made + (type === "g" ? 0 : 1));
     return null;

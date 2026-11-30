@@ -232,6 +232,33 @@ describe("an image's layers", () => {
     expect(await ask(image([empty, files, empty, link, empty, empty]))).toMatchObject({ unpacked: expect.any(Number) });
   });
 
+  test("N6: a layer of plainly named folders alone, as a WORKDIR makes, is the same again whatever came between; one with anything more to it isn't", async () => {
+    const layer = (...entries: Buffer[]) => ({ body: gz(new Uint8Array(Buffer.concat([...entries, END]))) });
+    const dir = (name: string) => entry({ name, type: "5" });
+    const folders = layer(dir("./"), dir("app/"), dir("app/data/"), dir("app/data/in/"));
+    const once = ((await ask(image([folders]))) as { unpacked: number }).unpacked;
+    for (const [where, link] of Object.entries({ elsewhere: "s", "at one of them": "app/data", "at the first of them": "app" })) {
+      const between = layer(entry({ name: link, type: "2", link: "t/a/b" }));
+      const alone = ((await ask(image([between]))) as { unpacked: number }).unpacked;
+      expect([where, await ask(image([folders, between, folders, folders]))]).toEqual([where, expect.objectContaining({ unpacked: 3 * once + alone })]);
+    }
+    // (A folder made for what is in it, a file, a link, a name that takes away, a record of them all, or a folder named after what is in it.)
+    const link = layer(entry({ name: "s", type: "2", link: "t" }));
+    const more: Record<string, ReturnType<typeof layer>> = {
+      "a folder it doesn't name": layer(dir("app/"), dir("app/data/in/")),
+      "a file": layer(dir("app/"), entry({ name: "app/a" })),
+      "a link": layer(dir("app/"), entry({ name: "app/l", type: "2", link: "t" })),
+      "a name that takes away": layer(dir("app/"), dir("app/.wh.data/")),
+      "a folder's being opaque": layer(dir("app/"), entry({ name: "app/.wh..wh..opq" })),
+      "a folder named after what is in it": layer(dir("app/data/"), dir("app/")),
+      "a record of them all": layer(entry({ name: "pax", type: "g", body: "10 a=bcde\n" }), dir("app/")),
+    };
+    for (const [what, one] of Object.entries(more)) {
+      expect([what, await ask(image([one, one]))]).toEqual([what, expect.objectContaining({ unpacked: expect.any(Number) })]);
+      expect([what, await ask(image([one, link, one]))]).toEqual([what, expect.stringContaining("a layer of it again")]);
+    }
+  });
+
   test("each layer a tool makes is measured as what it unpacks to; each that is two things is refused", async () => {
     for (const [name, layer] of Object.entries(PLAIN)) {
       const asked = (files: number) => ask(image([layer]), { max: { wire: 1 << 22, unpacked: 1 << 30, files } });

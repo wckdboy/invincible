@@ -745,7 +745,8 @@ your agents (prompt injection through tool output). What holds:
   (40 of three entries, seen on Docker 29.5.2). A hard link is to what its own layer has; what AUFS keeps of its own
   (`.wh..wh.`, but a folder's being opaque) is refused, as a hard link to it is a copy to a Docker that applies a layer
   itself (200 links of 1 MB were 209 MB of a layer measured at 1.87 MB). A layer an image has again after links is
-  refused: its first count isn't its second.
+  refused, as its first count isn't its second, but one of folders alone, each named before what is in it (a WORKDIR's):
+  each takes the place of a link that is there.
   Its entries, their sizes and the folders made for them are held to Go's archive/tar, which is how Docker reads one: 72
   made-up tars to what Go makes of each, and 195,000 at random (30 November 2026), of which 18,700 were read and none came
   to more in Go; and whatever two readers could read two ways (an old kind of file, a size in two places, a record of a

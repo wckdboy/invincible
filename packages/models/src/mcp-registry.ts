@@ -485,7 +485,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
   if (labels.some((label) => folded(label).startsWith("dev.invincible"))) throw new RegistryError(`${repo}'s image sets a label that is this node's own`);
   const runs = runsOf(repo, config.config);
 
-  const measured = new Map<string, { unpacked: number; files: number; links: number }>();
+  const measured = new Map<string, { unpacked: number; files: number; links: number; plain: boolean }>();
   /** The links of every layer so far: a later one's files aren't placed through them. */
   const links = new Set<bigint>();
   for (const layer of image.layers) {
@@ -494,7 +494,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     const again = measured.get(layer.digest);
     if (again) {
       // (With links since, what it places could go through one, and make more than it did: it isn't read a second time.)
-      if (again.files > 0 && links.size !== again.links) throw new RegistryError(`${repo} has a layer of it again after links it could go through`);
+      if (again.files > 0 && !again.plain && links.size !== again.links) throw new RegistryError(`${repo} has a layer of it again after links it could go through`);
       unpacked += again.unpacked;
       files += again.files;
       const why = past();
@@ -526,7 +526,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     if (`sha256:${hash.digest("hex")}` !== layer.digest) throw new RegistryError(`${host} gave another layer than ${layer.digest}`);
     if (wire - before.wire !== layer.size) throw new RegistryError(`a layer of ${repo} is another size than it says`);
     for (const link of walk.links) links.add(link);
-    measured.set(layer.digest, { unpacked: unpacked - before.unpacked, files: files - before.files, links: links.size });
+    measured.set(layer.digest, { unpacked: unpacked - before.unpacked, files: files - before.files, links: links.size, plain: walk.plain });
   }
   return { wire, unpacked, manifest: one, labels, runs };
 }
