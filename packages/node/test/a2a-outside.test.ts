@@ -135,6 +135,22 @@ describe("an outside agent's card", () => {
 });
 
 describe("a task given to an outside agent", () => {
+  test("may name one of its skills, sent with its first message alone", async () => {
+    const w = world();
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
+    const given = outside.give({ agent: "trip-planner", goal: "ask about Lisbon", skill: "plan" }, "owner");
+    await outside.tick({ force: true });
+    await outside.answer({ task: given.id, text: "12 to 14 May" }, "owner");
+    await settle(outside, given.id);
+    const sent = w.taken.map((t) => (t.body as { method?: string; params?: { message?: { metadata?: unknown; taskId?: string } } } | null)?.params?.message).filter(Boolean);
+    expect(sent.map((m) => [m!.metadata, m!.taskId])).toEqual([[{ skill: "plan" }, undefined], [undefined, "t-1"]]);
+    const plain = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+    await settle(outside, plain.id);
+    expect(JSON.stringify(w.taken.at(-2)!.body)).not.toContain("skill");
+  });
+
   test("sending is outward: it asks you, and nothing leaves until you say yes", async () => {
     const w = world();
     const { outside, ledger } = node();

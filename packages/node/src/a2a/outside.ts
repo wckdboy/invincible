@@ -137,6 +137,7 @@ interface TaskRow {
   question: string | null;
   sign_in: string | null;
   pending: string | null;
+  skill: string | null;
   sent: string;
   sent_digest: string | null;
   got_digest: string | null;
@@ -201,7 +202,7 @@ export class OutsideAgents {
         id TEXT PRIMARY KEY, agent TEXT NOT NULL, agent_name TEXT NOT NULL, host TEXT NOT NULL, title TEXT NOT NULL,
         goal TEXT NOT NULL, state TEXT NOT NULL, given_by TEXT NOT NULL, conversation TEXT,
         remote_task TEXT, remote_context TEXT, said TEXT, question TEXT, sign_in TEXT,
-        pending TEXT,
+        pending TEXT, skill TEXT,
         sent TEXT NOT NULL DEFAULT '[]', sent_digest TEXT, got_digest TEXT, digest_note TEXT, card_digest TEXT NOT NULL, cost_usd REAL, proof TEXT, error TEXT,
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, sent_at INTEGER, ended_at INTEGER,
         next_look INTEGER, looks INTEGER NOT NULL DEFAULT 0, app TEXT);
@@ -220,10 +221,12 @@ export class OutsideAgents {
     this.wire = { fetch: deps.fetch ?? fetch, resolve: deps.resolve ?? systemResolve, signal: this.stopping.signal };
   }
 
-  /** A database made when a task's artifacts were in its own row: they are put where they now are, once. */
+  /** A database made before: what a task may name (its skill) is added, and a task's artifacts, once in its own row, are
+   * put where they now are. */
   private apart(): void {
-    const kept = this.db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('tasks') WHERE name IN ('artifacts', 'raw_artifacts')").all();
-    if (kept.length < 2) return;
+    const columns = new Set(this.db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('tasks')").all().map((c) => c.name));
+    if (!columns.has("skill")) this.db.exec("ALTER TABLE tasks ADD COLUMN skill TEXT");
+    if (!columns.has("artifacts") || !columns.has("raw_artifacts")) return;
     this.db.transaction(() => {
       this.db.exec("INSERT OR IGNORE INTO results (task, views, raw) SELECT id, artifacts, raw_artifacts FROM tasks WHERE artifacts != '[]' OR raw_artifacts != '[]'");
       this.db.exec("ALTER TABLE tasks DROP COLUMN artifacts; ALTER TABLE tasks DROP COLUMN raw_artifacts;");
@@ -531,8 +534,8 @@ export class OutsideAgents {
     const state: OutsideTaskState = agent.allowed === 1 && !app ? "sending" : "asks";
     const title = line(input.title ?? "", 200) || line(goal.split("\n")[0]!, 80);
     this.db
-      .query("INSERT INTO tasks (id, agent, agent_name, host, title, goal, state, given_by, conversation, pending, card_digest, created_at, updated_at, app) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, agent.id, agent.name, outsideHost(agent.origin), title, goal, state, by, input.conversation ?? null, goal, agent.digest, now, now, app ? JSON.stringify(app) : null);
+      .query("INSERT INTO tasks (id, agent, agent_name, host, title, goal, state, given_by, conversation, pending, skill, card_digest, created_at, updated_at, app) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, agent.id, agent.name, outsideHost(agent.origin), title, goal, state, by, input.conversation ?? null, goal, input.skill ?? null, agent.digest, now, now, app ? JSON.stringify(app) : null);
     const target = `${agent.id} ${outsideHost(agent.origin)}`;
     if (state === "asks") this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "ask", reason: "sending a task to an outside agent waits for your yes", detail: `${id} · given by ${by === "owner" ? "you" : "your agent"}${askedBy(app)}` });
     else this.deps.ledger?.({ class: "outward", resource: "a2a", target, verdict: "allow", reason: "you allowed this agent to be sent tasks without asking", detail: `${id} · given by ${by === "owner" ? "you" : "your agent"}` });
@@ -788,6 +791,7 @@ export class OutsideAgents {
       messageId: randomUUID(),
       role: "ROLE_USER",
       parts: [{ text: words }],
+      ...(row.skill && !row.remote_task ? { metadata: { skill: row.skill } } : {}),
       ...(row.remote_task ? { taskId: row.remote_task, ...(row.remote_context ? { contextId: row.remote_context } : {}) } : {}),
     };
     const card = JSON.parse(agent.card) as A2AAgentCard;

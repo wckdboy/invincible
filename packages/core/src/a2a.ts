@@ -563,6 +563,9 @@ export const OutsideGiveInput = z.strictObject({
   title: z.string().trim().min(1).max(200).optional(),
   /** The chat it was given from (its card is drawn under the answer that gave it). */
   conversation: z.string().max(100).optional(),
+  /** Which of its skills (its card's id for it): sent in the message's metadata as `skill`, which an Invincible node takes
+   * as the agent it asks; another agent ignores it. */
+  skill: z.string().trim().min(1).max(256).optional(),
 });
 export type OutsideGiveInput = z.infer<typeof OutsideGiveInput>;
 

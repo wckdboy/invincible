@@ -934,7 +934,7 @@ describe("F1: what is written as a task is followed", () => {
     db.close();
   }, 20_000);
 
-  test("a database made before is taken up: each task's artifacts where they now are, none lost", () => {
+  test("a database made before is taken up: each task's artifacts where they now are, none lost", async () => {
     const path = join(folder(), "a2a.db");
     const db = new Database(path);
     db.exec(`CREATE TABLE agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, origin TEXT NOT NULL, card_url TEXT NOT NULL, card TEXT NOT NULL,
@@ -960,6 +960,13 @@ describe("F1: what is written as a task is followed", () => {
       expect(outside.tasks().map((t) => [t.id, t.artifacts.map((a) => a.text)])).toEqual([["ot_cccccccccccc", []], ["ot_bbbbbbbbbbbb", ["a draft"]], ["ot_aaaaaaaaaaaa", ["its result"]]]);
       expect(outside.task("ot_aaaaaaaaaaaa").artifacts[0]!.text).toBe("its result");
     }
+    // (And it takes a task that names a skill, as one made now does.)
+    const { outside } = node({ path });
+    const url = agent(({ id }) => Response.json(rpc(id, { task: task("COMPLETED") })));
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go", skill: "plan" }, "owner");
+    await outside.tick();
+    expect(outside.task(given.id).state).toBe("completed");
     const after = new Database(path, { readonly: true });
     expect(after.query<{ name: string }, []>("SELECT name FROM pragma_table_info('tasks') WHERE name LIKE '%artifacts'").all()).toEqual([]);
     expect(after.query<{ raw: string }, []>("SELECT raw FROM results WHERE task = 'ot_bbbbbbbbbbbb'").get()!.raw).toContain("a draft");
