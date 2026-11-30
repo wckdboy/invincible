@@ -68,14 +68,16 @@ export function addOutsideAgent(ctx: Ctx): void {
     { class: "stack" },
     field("Its address", url, { hint: "Its own address, or its card's. Read over https from there; plain http only on this machine." }),
     switchControl("It is on a network of mine", false, (on) => (network = on), { hint: "Your LAN or your tailnet: only then may its address be a private one. Never a cloud's metadata address." }),
-    switchControl("Send it tasks without asking me", false, (on) => (allow = on), { hint: "Off: each task waits for your yes, with exactly the words that would go." }),
+    // (Allowing it is its own word, fleet:admin's: a device without it adds one that asks.)
+    ctx.can("fleet:admin") ? switchControl("Send it tasks without asking me", false, (on) => (allow = on), { hint: "Off: each task waits for your yes, with exactly the words that would go." }) : null,
     error,
   );
   const finish = () =>
     void busy(submit, async () => {
       if (!form.reportValidity()) return;
       try {
-        const { agent } = await ctx.api.post<{ agent: OutsideAgentView }>("/api/a2a/agents", { url: url.value.trim(), ...(network ? { network } : {}), ...(allow ? { allow } : {}) });
+        const { agent } = await ctx.api.post<{ agent: OutsideAgentView }>("/api/a2a/agents", { url: url.value.trim(), ...(network ? { network } : {}) });
+        if (allow) await ctx.api.post("/api/a2a/agents/set", { id: agent.id, allow: true });
         sheet.close();
         await refresh(ctx);
         openOutsideAgent(ctx, agent.id);

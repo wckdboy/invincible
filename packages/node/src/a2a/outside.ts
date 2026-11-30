@@ -315,8 +315,8 @@ export class OutsideAgents {
     const now = this.now();
     this.db
       .query("INSERT INTO agents (id, name, origin, card_url, card, digest, signature, endpoint, binding, tenant, network, allowed, key_secret, key_header, added_at, refreshed_at, added_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)")
-      .run(id, line(read.card.name, 120), at.origin, at.card, JSON.stringify(read.card), read.digest, JSON.stringify(read.signature), read.endpoint, read.binding, read.tenant, network ? 1 : 0, input.allow ? 1 : 0, now, now, by);
-    this.deps.ledger?.({ class: "create", resource: "a2a.agent", target: outsideHost(at.origin), verdict: "allow", reason: "you added an outside agent", detail: `${id} · ${read.signature.state} · card ${read.digest}${input.allow ? " · allowed to be sent tasks without asking" : ""}` });
+      .run(id, line(read.card.name, 120), at.origin, at.card, JSON.stringify(read.card), read.digest, JSON.stringify(read.signature), read.endpoint, read.binding, read.tenant, network ? 1 : 0, 0, now, now, by);
+    this.deps.ledger?.({ class: "create", resource: "a2a.agent", target: outsideHost(at.origin), verdict: "allow", reason: "you added an outside agent", detail: `${id} · ${read.signature.state} · card ${read.digest}` });
     this.changed();
     return this.agent(id);
   }

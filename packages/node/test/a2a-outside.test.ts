@@ -131,7 +131,8 @@ describe("a task given to an outside agent", () => {
   test("an agent you allowed is sent to at once, said so in the ledger as your standing word", async () => {
     const w = world();
     const { outside, ledger } = node();
-    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
     const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
     expect(given.state).toBe("sending");
     expect((await settle(outside, given.id)).state).toBe("completed");
@@ -145,7 +146,8 @@ describe("a task given to an outside agent", () => {
   test("input-required becomes an ask: its question, as data, waits for your answer", async () => {
     const w = world();
     const { outside } = node();
-    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
     const given = outside.give({ agent: "trip-planner", goal: "ask me before you book" }, "owner");
     const asked = await settle(outside, given.id);
     expect(asked.state).toBe("input-required");
@@ -162,7 +164,8 @@ describe("a task given to an outside agent", () => {
   test("auth-required becomes a sign-in you do; it goes on once you have", async () => {
     const w = world();
     const { outside } = node();
-    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
     const given = outside.give({ agent: "trip-planner", goal: "auth then book" }, "owner");
     const waiting = await settle(outside, given.id);
     expect(waiting.state).toBe("auth-required");
@@ -175,7 +178,8 @@ describe("a task given to an outside agent", () => {
   test("a failed task says why, in its words, as data", async () => {
     const w = world();
     const { outside } = node();
-    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
     const given = outside.give({ agent: "trip-planner", goal: "fail please" }, "owner");
     expect(await settle(outside, given.id)).toMatchObject({ state: "failed", said: "No trains run there." });
   });
@@ -183,7 +187,8 @@ describe("a task given to an outside agent", () => {
   test("a message answer, with no task, is its result", async () => {
     const w = world();
     const { outside } = node();
-    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
     const given = outside.give({ agent: "trip-planner", goal: "reply now" }, "owner");
     const done = await settle(outside, given.id);
     expect(done.state).toBe("completed");
@@ -194,7 +199,8 @@ describe("a task given to an outside agent", () => {
     for (const binding of ["JSONRPC", "HTTP+JSON"] as const) {
       const w = world({ binding, streaming: true });
       const { outside } = node();
-      await outside.add({ url: w.url, network: true, allow: true }, "owner");
+      await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
       const given = outside.give({ agent: "trip-planner", goal: "Three days in Porto" }, "owner");
       const done = await settle(outside, given.id);
       expect([binding, done.state]).toEqual([binding, "completed"]);
@@ -208,7 +214,8 @@ describe("a task given to an outside agent", () => {
   test("its receipt: digests of what went and came back, its card's, and the cost and proof it says", async () => {
     const w = world({ receipt: { "https://invincible.sh/a2a/receipt/v1": { verified: true, line: "Proven · 2 gates · reviewed", costUsd: 0.42 } } });
     const { outside } = node();
-    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
     const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
     const done = await settle(outside, given.id);
     expect(done.receipt).toMatchObject({ costUsd: 0.42, proof: { verified: true, line: "Proven · 2 gates · reviewed" }, card: outside.agent("trip-planner").digest });
@@ -219,7 +226,8 @@ describe("a task given to an outside agent", () => {
   test("its key goes only to its own origin, for it alone", async () => {
     const w = world({ bearer: "fake-outside-token" });
     const { outside, vault } = node();
-    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
     vault.set("a2a.trip-planner", "fake-outside-token", { origin: "https://elsewhere.example.test", provider: "a2a.trip-planner" });
     expect(outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } }).key).toMatchObject({ ready: false, why: expect.stringContaining("pinned") });
     vault.set("a2a.trip-planner", "fake-outside-token", { origin: w.origin, provider: "a2a.trip-planner" });
@@ -232,7 +240,8 @@ describe("a task given to an outside agent", () => {
   test("words that look like a key are never sent", async () => {
     const w = world();
     const { outside } = node();
-    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
     expect(() => outside.give({ agent: "trip-planner", goal: `Book it with ${FAKE_TOKEN}` }, "owner")).toThrow(OutsideError);
     expect(() => outside.give({ agent: "nobody", goal: "Three days in Lisbon" }, "owner")).toThrow(/no outside agent/);
     expect(outside.tasks()).toEqual([]);

@@ -961,7 +961,8 @@ try {
     const planner = startWorld({ name: "Trip Planner", signed: true, streaming: true });
     const desk = startWorld({ name: "Booking Desk" });
     held.push(() => planner.stop(), () => desk.stop());
-    await admin("addOutsideAgent", { url: planner.url, network: true, allow: true });
+    await admin("addOutsideAgent", { url: planner.url, network: true });
+    await admin("setOutsideAgent", { id: "trip-planner", allow: true });
     await admin("addOutsideAgent", { url: desk.url, network: true });
     const outsideIn = await fetch(`http://127.0.0.1:${port}${routes.chat!.path}`, {
       method: "POST",

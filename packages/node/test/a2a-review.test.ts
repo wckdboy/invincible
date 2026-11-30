@@ -127,3 +127,17 @@ describe("R3: a stream call's answer that isn't events", () => {
     expect(w.pulled()).toBeLessThan(2 * 1024 * 1024);
   });
 });
+
+describe("R4: allowing one to be sent tasks without asking", () => {
+  test("is never part of adding it (which needs less): only setting it, which needs fleet:admin", async () => {
+    expect(OutsideAddInput.safeParse({ url: "https://agent.example.test", allow: true }).success).toBe(false);
+    const calls: { name: string; input: unknown }[] = [];
+    const agent = { id: "trip-planner", name: "Trip Planner", host: "agent.example.test", signature: { state: "unsigned" }, allowed: false, inHand: 0, skills: [] } as unknown as OutsideAgentView;
+    const api = { call: async <T,>(name: string, input?: unknown): Promise<T> => (calls.push({ name, input }), { agent: { ...agent, allowed: name === "setOutsideAgent" } } as T) };
+    await a2aCommand(api, "add", ["https://agent.example.test"], { "without-asking": true }, () => {});
+    expect(calls).toEqual([
+      { name: "addOutsideAgent", input: { url: "https://agent.example.test" } },
+      { name: "setOutsideAgent", input: { id: "trip-planner", allow: true } },
+    ]);
+  });
+});

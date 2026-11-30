@@ -86,7 +86,9 @@ export async function a2aCommand(api: Api, sub: string | undefined, args: string
   }
   if (sub === "add") {
     const url = need(args[0], "agents add <https://…> [--without-asking] [--private-network]");
-    const { agent } = await api.call<{ agent: OutsideAgentView }>("addOutsideAgent", { url, ...(flags["without-asking"] === true ? { allow: true } : {}), ...(flags["private-network"] === true ? { network: true } : {}) });
+    const added = (await api.call<{ agent: OutsideAgentView }>("addOutsideAgent", { url, ...(flags["private-network"] === true ? { network: true } : {}) })).agent;
+    // (Allowing it is its own word, which needs fleet:admin: never part of adding it.)
+    const agent = flags["without-asking"] === true ? (await api.call<{ agent: OutsideAgentView }>("setOutsideAgent", { id: added.id, allow: true })).agent : added;
     print(`Added ${agentLine(agent)}`);
     for (const s of agent.skills) print(`  skill: ${plainLine(s.name)}: ${plainLine(s.description)}`);
     print(agent.allowed ? `It is sent tasks without asking you: invincible a2a allow ${agent.id} off to be asked again.` : `Give it a task with invincible a2a give ${agent.id} "…": it asks you before it is sent.`);

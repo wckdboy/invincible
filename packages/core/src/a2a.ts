@@ -503,8 +503,6 @@ export function outsideHandle(name: string, taken: ReadonlySet<string>): string 
 export const OutsideAddInput = z.strictObject({
   /** Its address: its card's, or its home (its card is then at the well-known path). */
   url: z.string().trim().min(1).max(2048),
-  /** Send it tasks without asking you each time (your word; off unless you say). */
-  allow: z.boolean().optional(),
   /** It is on a network of yours (your LAN, your tailnet): only then may its address be a private one. */
   network: z.boolean().optional(),
 });
