@@ -142,7 +142,7 @@ export interface McpPackagesOptions {
   vault: Vault;
   store: LedgerStore;
   identity: NodeIdentity;
-  /** What a crash left of packages' servers here, cleared (host.reap): nothing is started before, so it never takes one just started. */
+  /** What a crash left of packages' servers here, cleared (host.reap): nothing is tidied before, and the host itself starts nothing before. */
   ready?: Promise<unknown>;
   /** This node's name, as views say where a server runs. */
   node: string;
