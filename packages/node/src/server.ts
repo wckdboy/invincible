@@ -2209,7 +2209,8 @@ export function createApp(ctx: AppContext) {
         leave();
       },
     });
-    return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache", ...SECURITY_HEADERS } });
+    // (Nothing on the way gathers it up: its first event is what says it was taken, and a page waits for it so long.)
+    return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", ...SECURITY_HEADERS } });
   }
 
   /** This node's terminals, for you alone: a shell is never opened for an agent or another node. */

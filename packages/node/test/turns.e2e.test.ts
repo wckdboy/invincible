@@ -367,7 +367,10 @@ describe("a message sent again after its answer was lost", () => {
     script = [() => new Response(new ReadableStream({}), { headers: { "content-type": "text/event-stream" } })];
     const from = performance.now();
     const stop = new AbortController();
-    const watching = watch(await admin("chat", { messages: [{ role: "user", content: "Are you there?" }], key: newChangeKey() }, stop.signal));
+    const answer = await admin("chat", { messages: [{ role: "user", content: "Are you there?" }], key: newChangeKey() }, stop.signal);
+    // (And nothing on the way gathers it up, which would hold that second back.)
+    expect([answer.headers.get("cache-control"), answer.headers.get("x-accel-buffering")]).toEqual(["no-cache, no-transform", "no"]);
+    const watching = watch(answer);
     await watching.seen("turn");
     expect(performance.now() - from).toBeLessThan(1_000);
     await json(admin("stopTurn", { turn: watching.turn().id }));
