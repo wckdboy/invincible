@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawned } from "../../../bench/spawned.ts";
-import { atAddress, events, open } from "../src/a2a/net.ts";
+import { atAddress, events, open, ownLinks } from "../src/a2a/net.ts";
 
 /** A response whose body comes in these pieces, and how many were asked for. */
 function pieces(next: (i: number) => string | null) {
@@ -73,6 +73,29 @@ describe("a call", () => {
     for (const [addresses, yours] of cases) expect([addresses, await call(addresses, yours)]).toEqual([addresses, expect.stringContaining("resolves to")]);
     expect(went).toBe(0);
     expect([await call(["203.0.113.9", "10.0.0.5"], true), went]).toEqual(["went", 1]);
+  });
+
+  test("to a host on a network this computer is on is refused, its own address too, whatever kind of address it has, unless you said it is on your network (S10)", async () => {
+    let went = 0;
+    const fetched = (async () => (went++, new Response("ok"))) as unknown as typeof fetch;
+    // (A LAN's hosts have global addresses in IPv6; a server's neighbours, in IPv4.)
+    const links = () => ["2001:db8:1:2:aaaa::1/64", "203.0.113.5/29", "127.0.0.1/8"];
+    const call = (addresses: string[], yours = false) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => addresses, yours, links, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
+    for (const address of ["2001:db8:1:2::99", "2001:db8:1:2:aaaa::1", "203.0.113.5", "203.0.113.6", "::ffff:203.0.113.6"]) expect([address, await call([address])]).toEqual([address, expect.stringContaining("a network this computer is on")]);
+    expect(await call(["198.51.100.7", "203.0.113.6"])).toContain("a network this computer is on");
+    expect(went).toBe(0);
+    expect([await call(["2001:db8:1:2::99"], true), await call(["203.0.113.6"], true), await call(["203.0.113.9"]), await call(["2001:db8:1:3::99"])]).toEqual(["went", "went", "went", "went"]);
+    // (And what this computer's own interfaces say is read, where a test says nothing.)
+    const own = ownLinks();
+    expect(own.length).toBeGreaterThan(0);
+    for (const cidr of own) expect(cidr).toMatch(/^[0-9a-f.:]+\/\d{1,3}$/);
+    expect(own.some((cidr) => cidr.startsWith("127."))).toBe(true);
+  });
+
+  test("a prefix that is everything is no network of this computer's", async () => {
+    const fetched = (async () => new Response("ok")) as unknown as typeof fetch;
+    const call = (links: string[]) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => ["203.0.113.9"], yours: false, links: () => links, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
+    expect(await call(["10.8.0.1/0", "fd00::1/0", "10.8.0.1/4"])).toBe("went");
   });
 
   test("goes to the next of the addresses that were checked only where no connection was made: never again after it may have gone", async () => {

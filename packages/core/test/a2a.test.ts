@@ -10,6 +10,7 @@ import {
   artifactView,
   cardSigningPayload,
   chooseInterface,
+  inNetwork,
   localName,
   outsideCardUrl,
   outsideHandle,
@@ -190,5 +191,30 @@ describe("what an outside agent may make the node work out", () => {
   test("the protocol's errors are named as its table names them (§5.4)", () => {
     const statuses = { taskNotFound: "NOT_FOUND", taskNotCancelable: "FAILED_PRECONDITION", pushNotSupported: "FAILED_PRECONDITION", unsupportedOperation: "FAILED_PRECONDITION", contentType: "INVALID_ARGUMENT", invalidAgentResponse: "INTERNAL", extendedCardNotConfigured: "FAILED_PRECONDITION", extensionRequired: "FAILED_PRECONDITION", versionNotSupported: "FAILED_PRECONDITION" } as const;
     for (const [name, status] of Object.entries(statuses)) expect([name, a2aRestError(name as keyof typeof statuses).error.status]).toEqual([name, status]);
+  });
+});
+
+describe("an address that carries another, or is on a network this computer is on (S10)", () => {
+  test("an IPv4 address translated into IPv6 is judged as that address; the local NAT64 prefix is never called", () => {
+    expect(["::ffff:0:10.0.0.5", "::ffff:0:a00:5", "::ffff:0:127.0.0.1", "::ffff:0:169.254.169.254", "::ffff:0:203.0.113.9"].map(addressKind)).toEqual(["private", "private", "loopback", "link-local", "public"]);
+    expect(["64:ff9b:1::a00:5", "64:ff9b:1:fffe::1", "64:ff9b:1:ffff:ffff:ffff:ffff:ffff"].map(addressKind)).toEqual(["reserved", "reserved", "reserved"]);
+    // (Beside them: the well-known NAT64 prefix carries one, and the next prefix is nobody's.)
+    expect(["64:ff9b::a00:5", "64:ff9b::cb00:7109", "64:ff9b:2::1"].map(addressKind)).toEqual(["private", "public", "public"]);
+  });
+
+  test("a prefix holds the addresses that share its bits, in either family, however each is written", () => {
+    const held = (address: string, network: string) => inNetwork(address, network);
+    expect(held("203.0.113.77", "203.0.113.5/24")).toBe(true);
+    expect(held("203.0.114.1", "203.0.113.5/24")).toBe(false);
+    expect(held("203.0.113.5", "203.0.113.5/32")).toBe(true);
+    expect(held("203.0.113.6", "203.0.113.5/32")).toBe(false);
+    expect(held("203.0.113.129", "203.0.113.200/25")).toBe(true);
+    expect(held("203.0.113.1", "203.0.113.200/25")).toBe(false);
+    expect(held("::ffff:203.0.113.77", "203.0.113.5/24")).toBe(true);
+    expect(held("2001:db8:1:2::99", "2001:db8:1:2:aaaa::1/64")).toBe(true);
+    expect(held("2001:DB8:1:2:0:0:0:99", "2001:db8:1:2::/64")).toBe(true);
+    expect(held("2001:db8:1:3::99", "2001:db8:1:2::1/64")).toBe(false);
+    expect(held("2001:db8:1:2::99", "2001:db8:1:2::1/128")).toBe(false);
+    for (const [a, n] of [["203.0.113.77", "2001:db8::/32"], ["32.1.13.184", "2001:db8::/32"], ["2001:db8::1", "32.1.13.184/32"], ["2001:db8::1", "203.0.113.0/24"], ["nothing", "203.0.113.0/24"], ["203.0.113.1", "203.0.113.0"], ["203.0.113.1", "203.0.113.0/33"], ["203.0.113.1", "x/8"], ["203.0.113.1", "203.0.113.0/"], ["203.0.113.1", "203.0.113.0/-1"]] as const) expect([a, n, held(a, n)]).toEqual([a, n, false]);
   });
 });

@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises";
-import { addressKind, type AddressKind, localName, loopbackHost } from "@invincible/core/a2a";
+import { networkInterfaces } from "node:os";
+import { addressKind, type AddressKind, inNetwork, localName, loopbackHost } from "@invincible/core/a2a";
 import { plainly } from "@invincible/models";
 
 /*
@@ -17,6 +18,14 @@ import { plainly } from "@invincible/models";
 export type Resolve = (host: string) => Promise<string[]>;
 
 export const systemResolve: Resolve = async (host) => (await lookup(host, { all: true, verbatim: true })).map((a) => a.address);
+
+/** The networks this computer is on, as its interfaces write them (`203.0.113.5/24`). */
+export type Links = () => readonly string[];
+export const ownLinks: Links = () => Object.values(networkInterfaces()).flatMap((list) => (list ?? []).flatMap((one) => (one.cidr ? [one.cidr] : [])));
+
+/** Whether an address is on a network this computer is on, its own among them, whatever kind it is (a LAN's hosts have
+ * global addresses in IPv6). A prefix that is everything, or nearly, is a tunnel's, not a network. */
+const onLink = (address: string, links: Links): boolean => links().some((cidr) => Number(cidr.slice(cidr.lastIndexOf("/") + 1)) >= (cidr.includes(":") ? 16 : 8) && inNetwork(address, cidr));
 
 /** What a network of yours may be: your LAN, your tailnet, this machine. Never link-local, never nothing. */
 const YOURS: ReadonlySet<AddressKind> = new Set(["loopback", "private", "shared"]);
@@ -36,7 +45,7 @@ export class A2ANetError extends Error {
  * yours (its addresses may be private); `httpsOnly`: plain http isn't taken even on this machine (a push notification's
  * address).
  */
-export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve; httpsOnly?: boolean; signal?: AbortSignal }): Promise<string[]> {
+export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve; links?: Links; httpsOnly?: boolean; signal?: AbortSignal }): Promise<string[]> {
   if (url.username || url.password) throw new A2ANetError("an address with a name or password in it is never called", 400);
   if (url.protocol !== "https:") {
     if (opts.httpsOnly || url.protocol !== "http:" || !loopbackHost(url.hostname)) throw new A2ANetError(`${url.origin} isn't https: refused`, 400);
@@ -54,10 +63,12 @@ export async function mayCall(url: URL, opts: { yours: boolean; resolve: Resolve
   }
   if (!addresses.length) throw new A2ANetError(`${host} resolves to no address`);
   for (const address of addresses) {
-    const kind = addressKind(address);
+    const said = addressKind(address);
+    const near = said === "public" && onLink(address, opts.links ?? ownLinks);
+    const kind: AddressKind = near ? "private" : said;
     if (kind === "public") continue;
     if (opts.yours && YOURS.has(kind)) continue;
-    const why = kind === "link-local" ? "a link-local address (where a cloud's metadata service answers), never called" : `a ${kind} address`;
+    const why = kind === "link-local" ? "a link-local address (where a cloud's metadata service answers), never called" : near ? "an address on a network this computer is on" : `a ${kind} address`;
     throw new A2ANetError(`${host} resolves to ${address}, ${why}${opts.yours || kind === "link-local" ? "" : ": an agent on a network of yours is added as on your network"}`, 400);
   }
   return addresses;
@@ -137,6 +148,8 @@ export interface CallOptions {
   resolve: Resolve;
   /** You said it is on a network of yours: its addresses may be private (never link-local). */
   yours: boolean;
+  /** The networks this computer is on (its interfaces', unless a test says). */
+  links?: Links;
   httpsOnly?: boolean;
   timeoutMs: number;
   cap: number;

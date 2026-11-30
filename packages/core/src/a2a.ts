@@ -376,6 +376,10 @@ export function addressKind(address: string): AddressKind {
   if (zero(0, 10) && b[10] === 0xff && b[11] === 0xff) return v4Kind(b.slice(12));
   if (zero(0, 12)) return v4Kind(b.slice(12));
   if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zero(4, 12)) return v4Kind(b.slice(12));
+  // IPv4-translated (::ffff:0:a.b.c.d, RFC 2765): as it too. 64:ff9b:1::/48 (RFC 8215) is translation within a network, to
+  // whatever that network says: never called.
+  if (zero(0, 8) && b[8] === 0xff && b[9] === 0xff && zero(10, 12)) return v4Kind(b.slice(12));
+  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && b[4] === 0x00 && b[5] === 0x01) return "reserved";
   // 6to4 (2002::/16) carries an IPv4 address in its next four bytes.
   if (b[0] === 0x20 && b[1] === 0x02) return v4Kind(b.slice(2, 6));
   if (b[0] === 0xff) return "multicast";
@@ -384,6 +388,28 @@ export function addressKind(address: string): AddressKind {
   // (fec0::/10, the old site-local; 2001:db8::/32 is documentation, which leads nowhere: public, as above.)
   if (b[0] === 0xfe && (b[1]! & 0xc0) === 0xc0) return "private";
   return "public";
+}
+
+/** An address's bytes: four of IPv4 (one mapped into IPv6 too), sixteen of IPv6; null where it is none. */
+function addressBytes(address: string): number[] | null {
+  const text = address.replace(/^\[|\]$/g, "");
+  const v4 = v4Of(text);
+  if (v4) return v4;
+  const b = v6Bytes(text);
+  return b && b.slice(0, 10).every((x) => x === 0) && b[10] === 0xff && b[11] === 0xff ? b.slice(12) : b;
+}
+
+/** Whether an address is in a network, written as an interface's is (`203.0.113.5/24`, `2001:db8::1/64`). */
+export function inNetwork(address: string, network: string): boolean {
+  const slash = network.lastIndexOf("/");
+  const [a, n] = [addressBytes(address), addressBytes(network.slice(0, slash))];
+  const bits = /^\d{1,3}$/.test(network.slice(slash + 1)) ? Number(network.slice(slash + 1)) : -1;
+  if (slash < 0 || !a || !n || a.length !== n.length || bits < 0 || bits > a.length * 8) return false;
+  return a.every((byte, i) => {
+    const kept = Math.max(0, Math.min(8, bits - i * 8));
+    const mask = (0xff << (8 - kept)) & 0xff;
+    return (byte & mask) === (n[i]! & mask);
+  });
 }
 
 /** Names that are this machine or a network of yours whatever they resolve to (a tailnet's resolve to its shared addresses,
