@@ -132,3 +132,19 @@ test("a steer its node stopped in the middle of may have been taken: it isn't se
   expect(await sendMessage(c.api, "shorter")).toEqual({ problem: expect.stringContaining("may have gone through") });
   expect(c.asked.filter((path) => path.startsWith("chat"))).toEqual([]);
 });
+
+test("words the page puts in the box are another message's, as typed ones are: a choice tapped, a suggestion, a secret taken out", async () => {
+  // (A choice whose words were a lost steer's, tapped within five minutes, was sent as that steer again and swallowed.)
+  const source = await Bun.file(new URL("./chat.ts", import.meta.url)).text();
+  const sets = source.split("\n").map((line) => line.trim()).filter((line) => /\binput\.value = /.test(line));
+  expect(sets).toEqual([
+    // The box as the page opens, with its draft; what is put in it for you (and lets go of what was lost there); sent; and
+    // given back, as it was, where it wasn't taken.
+    "input.value = opts.query ?? draft;",
+    "input.value = text;",
+    'input.value = "";',
+    "input.value = text;",
+  ]);
+  expect(source).toContain("const put = (text: string): void => {\n    composerEdited();\n    input.value = text;\n  };");
+  expect(source).toContain("choose: answerable ? (text) => (put(text), void deliver()) : undefined");
+});

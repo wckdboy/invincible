@@ -760,6 +760,11 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     enterkeyhint: "send",
   });
   input.value = opts.query ?? draft;
+  /** Words the page puts in the box: another message's, as typed ones are. */
+  const put = (text: string): void => {
+    composerEdited();
+    input.value = text;
+  };
   const sendButton = h("button", { class: "btn primary send", type: "submit", "aria-label": "Send" }, icon("arrow-up", { size: 18 }));
   // ---- files with your message: chosen, pasted or dropped; each goes up as it's added, and the message names them ----
   const tray = attachTray(ctx, { files: { get: () => waiting, set: (next) => void (waiting = next) }, enabled: () => canChat, changed: syncComposer, disposed: () => scope.disposed });
@@ -1024,7 +1029,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     // Its latest answer, once it's done: a choice it offered is tapped to answer with it, sent as if typed (the same
     // checks). While it's writing, a page it makes waits for the end.
     const answerable = thread.turns.at(-1) === turn && turn.status === "done" && canChat;
-    content.append(renderMarkdown(turn.content, { live: turn.status === "streaming", choose: answerable ? (text) => ((input.value = text), void deliver()) : undefined }));
+    content.append(renderMarkdown(turn.content, { live: turn.status === "streaming", choose: answerable ? (text) => (put(text), void deliver()) : undefined }));
     if (turn.status === "streaming") {
       if (turn.content) {
         const last = content.lastElementChild;
@@ -1143,7 +1148,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
                   type: "button",
                   title: text,
                   onclick: () => {
-                    input.value = text;
+                    put(text);
                     grow();
                     input.focus();
                   },
@@ -1375,7 +1380,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
                 size: "sm",
                 icon: "vault",
                 onClick: () => {
-                  input.value = "";
+                  put("");
                   draft = "";
                   blocked = null;
                   replace(alerts);
@@ -1387,7 +1392,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
           button("Remove it from my message", {
             size: "sm",
             onClick: () => {
-              input.value = input.value.split(secret).join("").replace(/[ \t]{2,}/g, " ");
+              put(input.value.split(secret).join("").replace(/[ \t]{2,}/g, " "));
               check();
               input.focus();
             },
