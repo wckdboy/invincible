@@ -411,8 +411,15 @@ export class OutsideAgents {
     };
   }
 
+  /** The latest, and every one that hasn't ended, in short (task() says one in full): the first of its artifacts' words,
+   * and of its own but where it waits for your yes, which says exactly what would go. */
   tasks(limit = 100): OutsideTaskView[] {
-    return this.db.query<TaskRow, [number]>("SELECT * FROM tasks ORDER BY created_at DESC, id LIMIT ?").all(limit).map((row) => this.taskView(row));
+    const rows = this.db.query<TaskRow, [number]>("SELECT * FROM tasks WHERE ended_at IS NULL OR id IN (SELECT id FROM tasks ORDER BY created_at DESC, id LIMIT ?) ORDER BY created_at DESC, id").all(limit);
+    return rows.map((row) => {
+      const view = this.taskView(row);
+      const goal = view.state !== "asks" && view.goal.length > A2A_LIMITS.listed ? `${view.goal.slice(0, A2A_LIMITS.listed - 1)}…` : view.goal;
+      return { ...view, goal, artifacts: withinText(view.artifacts.slice(0, 2), A2A_LIMITS.listed).map((a) => ({ ...a, files: a.files.slice(0, 4) })) };
+    });
   }
 
   task(id: string): OutsideTaskView {
@@ -859,21 +866,21 @@ export class OutsideAgents {
   private write(held: Held): boolean {
     if (!held.dirty) return true;
     for (const at of held.changed) held.views[at] = this.render(held.raw[at]!);
-    const artifacts = JSON.stringify(held.views);
+    const artifacts = JSON.stringify(withinText(held.views));
     held.changed.clear();
     held.dirty = false;
     held.writtenAt = this.now();
     const fields = { state: held.state, remote_task: held.remoteTask, remote_context: held.remoteContext, said: held.said, question: held.question, sign_in: held.signIn, artifacts };
     if (!held.end) return this.updateLive(held.id, { ...fields, raw_artifacts: JSON.stringify(held.raw) });
     // It ended: its receipt's cost and proof read from what it said (Invincible's receipt extension), and what came back
-    // digested once.
+    // digested once. Its raw artifacts aren't kept past it: its words are, and the digest of the rest.
     const receipt = InvincibleReceipt.safeParse(held.end.metadata?.[INVINCIBLE_RECEIPT_EXTENSION]);
     const done = held.end.state === "completed";
     const got = done ? digestOrNull(held.raw) : null;
     const wrote = this.updateLive(held.id, {
       ...fields,
       state: held.end.state,
-      raw_artifacts: JSON.stringify(held.raw),
+      raw_artifacts: "[]",
       got_digest: got,
       digest_note: done && got === null ? "what came back couldn't be digested" : null,
       ended_at: this.now(),
@@ -884,7 +891,13 @@ export class OutsideAgents {
     if (!wrote) return false;
     const row = this.taskRow(held.id);
     this.deps.ledger?.({ class: "read", resource: "a2a", target: `${row.agent} ${row.host}`, verdict: "allow", reason: `an outside agent's task ended: ${held.end.state}`, detail: `${held.id} · got ${got ?? (done ? "an answer that couldn't be digested" : "nothing")}${row.cost_usd !== null ? ` · it says $${row.cost_usd}` : ""}` });
+    this.letGo();
     return true;
+  }
+
+  /** The ended tasks past the latest A2A_LIMITS.kept aren't kept (their ledger lines are). */
+  private letGo(): void {
+    this.db.query("DELETE FROM tasks WHERE ended_at IS NOT NULL AND id NOT IN (SELECT id FROM tasks WHERE ended_at IS NOT NULL ORDER BY ended_at DESC, id LIMIT ?)").run(A2A_LIMITS.kept);
   }
 }
 
@@ -908,6 +921,16 @@ interface Held {
   dirty: boolean;
   writtenAt: number;
   end: { state: OutsideTaskState; metadata: Record<string, unknown> | undefined } | null;
+}
+
+/** Its artifacts' words, all of them within A2A_LIMITS.taskText: the first that don't fit cut, the rest without words. */
+function withinText(views: readonly OutsideArtifactView[], max: number = A2A_LIMITS.taskText): OutsideArtifactView[] {
+  let left = max;
+  return views.map((view) => {
+    const text = view.text.slice(0, left);
+    left -= text.length;
+    return text.length === view.text.length ? view : { ...view, text, cut: true };
+  });
 }
 
 /** What a card read again changed of what the agent is or does, in words. Its version, its links, its examples and tags

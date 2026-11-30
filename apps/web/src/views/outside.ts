@@ -219,9 +219,24 @@ function taskRow(ctx: Ctx, task: OutsideTaskView): HTMLElement {
 export function openOutsideTask(ctx: Ctx, id: string): void {
   const body = h("div", { class: "stack outside-page" });
   const sheet = openSheet({ title: "A task given to an outside agent", size: "wide", fill: true, body });
+  // (The list says it in short: read in full here, again as it moves on.)
+  let whole: OutsideTaskView | null = null;
+  let reading = "";
   const draw = (): void => {
-    const task = ctx.live.outside.value?.tasks.find((one) => one.id === id);
-    if (!task) return void replace(body, callout("quiet", "This task isn't here any more."));
+    const listed = ctx.live.outside.value?.tasks.find((one) => one.id === id);
+    if (!listed) return void replace(body, callout("quiet", "This task isn't here any more."));
+    const version = `${listed.state}.${listed.updatedAt}`;
+    if (version !== reading) {
+      reading = version;
+      ctx.api.post<{ task: OutsideTaskView }>("/api/a2a/task", { task: id }, sheet.scope.signal).then(
+        ({ task }) => {
+          whole = task;
+          draw();
+        },
+        () => {},
+      );
+    }
+    const task = whole && whole.updatedAt >= listed.updatedAt ? whole : listed;
     const r = task.receipt;
     replace(
       body,

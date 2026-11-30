@@ -15,8 +15,12 @@ export const A2A_LIMITS = {
   /** What is kept of an answer's words: each artifact's, and the status line. */
   artifactText: 20_000,
   said: 2000,
-  /** What one stream may say before it is let go of, and looked at again. */
+  /** All of a task's artifacts' words together, and of a task as a list shows it. */
+  taskText: 100_000,
+  listed: 1000,
+  /** What one stream may say before it is let go of, and the ended tasks a node keeps. */
   events: 5000,
+  kept: 500,
   skills: 64,
   interfaces: 16,
   parts: 64,

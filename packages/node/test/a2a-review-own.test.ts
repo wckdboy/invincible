@@ -168,6 +168,28 @@ describe("C: the day's bound", () => {
   }, 30_000);
 });
 
+describe("D: what is listed", () => {
+  test("is short, each task in full on its own, and what came back raw isn't kept once it ended", async () => {
+    const url = hostile((_method, body) => Response.json(rpc(body.id, { task: { id: crypto.randomUUID(), status: { state: "TASK_STATE_COMPLETED" }, artifacts: Array.from({ length: 32 }, (_, i) => ({ artifactId: `a${i}`, parts: [{ text: `${i} `.repeat(12_000) }] })) } })));
+    const dir = mkdtempSync(join(tmpdir(), "invincible-a2a-own-"));
+    ends.push(() => rmSync(dir, { recursive: true, force: true }));
+    const { outside } = node(join(dir, "a2a.db"));
+    await added(outside, url);
+    let last = "";
+    for (let i = 0; i < 20; i++) {
+      last = outside.give({ agent: "trip-planner", goal: `g${i} ${"w ".repeat(3000)}` }, "owner").id;
+      await outside.tick({ force: true });
+    }
+    expect(JSON.stringify(outside.tasks()).length).toBeLessThan(200_000);
+    const whole = outside.task(last);
+    expect(whole.artifacts.reduce((n, a) => n + a.text.length, 0)).toBeGreaterThan(20_000);
+    expect(whole.artifacts.reduce((n, a) => n + a.text.length, 0)).toBeLessThanOrEqual(100_000);
+    expect(whole.goal.length).toBeGreaterThan(5000);
+    // (20 of them kept whole, raw and as rendered, were 28 MB.)
+    expect(statSync(join(dir, "a2a.db")).size).toBeLessThan(8 * 1024 * 1024);
+  }, 30_000);
+});
+
 describe("E: what an agent's words do in a refusal", () => {
   test("is nothing: no control character of theirs reaches an error, whatever it is printed on", async () => {
     const url = hostile(() => new Response("no"), { securitySchemes: { "\u001b[2J‮owned\nin you go": { apiKeySecurityScheme: { location: "nowhere", name: "x" } } } });
