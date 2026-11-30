@@ -95,6 +95,28 @@ struct TerminalInput: Encodable, Sendable, Equatable {
 }
 
 enum Terminals {
+    private struct Listed: Decodable { let terminals: [TerminalRecord] }
+    private struct Opened: Decodable { let terminal: TerminalRecord }
+    private struct Open: Encodable { let sandbox: String; let size: TerminalSize }
+
+    /// The terminal in `sandbox`: the one open there, else one opened at `size` (`fresh`), once however often it is asked for:
+    /// one left as it opened, or whose answer was lost, is asked for again as it was.
+    static func open(_ client: NodeClient, sandbox: String, size: TerminalSize) async throws -> (terminal: TerminalRecord, fresh: Bool) {
+        let one = Once.at("terminal \(sandbox)")
+        if let open = try await client.get("/api/terminals", as: Listed.self).terminals.first(where: { $0.sandbox == sandbox && $0.exitCode == nil }) {
+            one.edited()
+            return (open, false)
+        }
+        // (Its size is told it once it is watched.)
+        func ask() async throws -> TerminalRecord {
+            let body = try one.lostWhere { _ in true }?.body ?? NodeClient.object(Open(sandbox: sandbox, size: size))
+            return try await client.once(one, "/api/terminals", body, as: Opened.self).value.terminal
+        }
+        let opened = try await ask()
+        // (That one has ended since: this is another.)
+        return (opened.exitCode != nil ? try await ask() : opened, true)
+    }
+
     /// What a terminal shows, as text: its escape sequences (colours, moves, titles) taken out.
     static func plain(_ text: String) -> String {
         text.replacing(#/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b[()][0-9A-Za-z]|\x1b[=>78]/#, with: "")

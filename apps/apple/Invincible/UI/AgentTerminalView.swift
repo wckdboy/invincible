@@ -242,12 +242,7 @@ struct TerminalScreen: NSViewRepresentable {
         let opened: TerminalRecord
         var fresh = false
         do {
-            struct Listed: Decodable { let terminals: [TerminalRecord] }
-            struct Open: Encodable { let sandbox: String; let size: TerminalSize }
-            struct Opened: Decodable { let terminal: TerminalRecord }
-            let open = try await client.get("/api/terminals", as: Listed.self).terminals.first { $0.sandbox == sandbox && $0.exitCode == nil }
-            fresh = open == nil
-            if let open { opened = open } else { opened = try await client.post("/api/terminals", Open(sandbox: sandbox, size: bridge.size ?? TerminalSize(cols: 80, rows: 24)), as: Opened.self).terminal }
+            (opened, fresh) = try await Terminals.open(client, sandbox: sandbox, size: bridge.size ?? TerminalSize(cols: 80, rows: 24))
         } catch {
             status = error.localizedDescription
             return
