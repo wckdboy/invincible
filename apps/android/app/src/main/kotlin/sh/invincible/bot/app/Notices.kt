@@ -1,5 +1,6 @@
 package sh.invincible.bot.app
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,17 +16,21 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
+import androidx.annotation.RequiresApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import sh.invincible.bot.MainActivity
 import sh.invincible.bot.R
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeClient
 import sh.invincible.bot.core.NodeError
+import sh.invincible.bot.core.NoticeButtons
 import sh.invincible.bot.core.NotifyPayload
 import sh.invincible.bot.core.Reach
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.bool
 import sh.invincible.bot.core.get
 import sh.invincible.bot.core.list
@@ -167,11 +172,13 @@ object Notices {
     /** The app, opened at a place: what a tap or a button hands it (read again there, `opening`). */
     private fun app(context: Context) = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
-    /** A button that opens the app, behind the phone's own unlock. */
-    private fun opener(context: Context, label: String, code: Int, intent: Intent): Notification.Action =
-        Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_notify), label, PendingIntent.getActivity(context, code, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            .setAuthenticationRequired(true)
-            .build()
+    /** A button, behind the phone's own unlock. */
+    @RequiresApi(NoticeButtons.UNLOCKS)
+    private fun button(context: Context, b: NoticeButtons.Button, press: PendingIntent): Notification.Action =
+        Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_notify), b.words, press).setAuthenticationRequired(true).build()
+
+    /** The app, opened at a place by a button. */
+    private fun opens(context: Context, code: Int, intent: Intent): PendingIntent = PendingIntent.getActivity(context, code, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     private fun show(context: Context, n: NotifyPayload.Notice, quiet: Boolean) {
         val tag = n.tag
@@ -188,29 +195,23 @@ object Notices {
             .setStyle(Notification.BigTextStyle().bigText(n.body))
             .setContentIntent(PendingIntent.getActivity(context, tag.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setAutoCancel(true)
-        // Its buttons work only behind the phone's unlock, which Android 12 and later can ask for.
-        if (Build.VERSION.SDK_INT >= 31) {
-            val action = n.action
-            if (action != null && n.kind == "approval") {
+        // Its buttons work only behind the phone's unlock, which Android 12 and later can ask for: before, it has none
+        // (NoticeButtons), and a tap opens the app, behind the keyguard.
+        if (Build.VERSION.SDK_INT >= NoticeButtons.UNLOCKS) for (b in NoticeButtons.of(n, Build.VERSION.SDK_INT)) {
+            val press = when (b) {
                 // Approve… opens that approval's card, the whole request in front of you (a yes is never given from the lock
                 // screen); a delete is approved only where its name is typed, in the app, all the same.
-                if (n.approvable) note.addAction(opener(context, "Approve…", (tag + "approve").hashCode(), app(context).putExtra(OPEN, "inbox").putExtra(APPROVAL, action)))
-                note.addAction(
-                    Notification.Action.Builder(
-                        Icon.createWithResource(context, R.drawable.ic_notify),
-                        "Decline",
-                        PendingIntent.getBroadcast(
-                            context,
-                            (tag + false).hashCode(),
-                            Intent(context, NoticeAnswer::class.java).putExtra(ACTION, action).putExtra(APPROVE, false).putExtra(TAG, tag),
-                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                        ),
-                    ).setAuthenticationRequired(true).build(),
+                NoticeButtons.Button.APPROVE -> opens(context, (tag + "approve").hashCode(), app(context).putExtra(OPEN, "inbox").putExtra(APPROVAL, n.action))
+                NoticeButtons.Button.DECLINE -> PendingIntent.getBroadcast(
+                    context,
+                    (tag + false).hashCode(),
+                    Intent(context, NoticeAnswer::class.java).putExtra(ACTION, n.action).putExtra(APPROVE, false).putExtra(TAG, tag),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
+                // A task's work that can be shipped: Ship it… opens the task with its ship asked (as the iPhone's, behind Face ID).
+                NoticeButtons.Button.SHIP -> opens(context, (tag + "ship").hashCode(), app(context).putExtra(OPEN, "task").putExtra(TASK, n.task).putExtra(SHIP, true))
             }
-            // A task's work that can be shipped: Ship it… opens the task with its ship asked (as the iPhone's, behind Face ID).
-            val task = n.task
-            if (task != null && n.ship) note.addAction(opener(context, "Ship it…", (tag + "ship").hashCode(), app(context).putExtra(OPEN, "task").putExtra(TASK, task).putExtra(SHIP, true)))
+            note.addAction(button(context, b, press))
         }
         context.getSystemService(NotificationManager::class.java).notify(tag, 0, note.build())
     }
@@ -271,25 +272,29 @@ class CollectJob : JobService() {
 }
 
 /**
- * Decline, from an approval's notification: signed by this phone, as the Inbox's answer is. Never a yes: Approve opens the
- * Inbox (a notification shown before that was so still asks for one here, and is told to open the app instead).
+ * Decline, from an approval's notification: signed by this phone, as the Inbox's answer is, and refused while the phone is
+ * locked, whatever pressed it (NoticeButtons). Never a yes: Approve opens the Inbox (a notification shown before that was so
+ * still asks for one here, and is told to open the app instead).
  */
 class NoticeAnswer : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val (action, approve, tag) = Notices.answerOf(intent) ?: return
-        if (approve) {
-            Notices.said(context, tag, "Open Invincible to approve it", "A yes is given in the app, with the request in front of you.", passes = false)
-            return
-        }
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
         val app = AppModel.of(context)
-        if (app.client == null) return
         val done = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                // (Sent only once its node has proved itself this session: refused, or not proven yet, the answer stays.)
-                val client = app.provenClient() ?: throw (app.client?.pin?.refused ?: NodeError.unproven())
-                client.post("/api/actions/decide", Json.obj("id" to action, "approve" to approve))
-                Notices.said(context, tag, if (approve) "Approved" else "Declined", "${Primary.name} goes on from there.", passes = true)
+                when (NoticeButtons.answer(approve, locked = { keyguard.isDeviceLocked }, pause = { delay(it) })) {
+                    NoticeButtons.Answer.OPEN_APP -> Notices.said(context, tag, "Open Invincible to approve it", "A yes is given in the app, with the request in front of you.", passes = false)
+                    NoticeButtons.Answer.LOCKED -> Notices.said(context, tag, "Unlock this ${ThisDevice.kind} to decline it", "Nothing was answered: it still waits in Needs you.", passes = false)
+                    NoticeButtons.Answer.SEND -> {
+                        if (app.client == null) return@launch
+                        // (Sent only once its node has proved itself this session: refused, or not proven yet, the answer stays.)
+                        val client = app.provenClient() ?: throw (app.client?.pin?.refused ?: NodeError.unproven())
+                        client.post("/api/actions/decide", Json.obj("id" to action, "approve" to false))
+                        Notices.said(context, tag, "Declined", "${Primary.name} goes on from there.", passes = true)
+                    }
+                }
             } catch (e: NodeError) {
                 Notices.said(context, tag, "Still in Needs you", e.message ?: "The answer didn't reach your node.", passes = false)
             } finally {
