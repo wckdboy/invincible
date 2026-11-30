@@ -19,6 +19,7 @@ export * from "./lookalike.ts";
 export * from "./live.ts";
 export * from "./before-words.ts";
 export * from "./plain.ts";
+export * from "./structured.ts";
 export * from "./skills.ts";
 export * from "./skills-input.ts";
 export * from "./bytes.ts";
