@@ -959,7 +959,7 @@ export class A2AServer {
         { fetch: this.fetch, resolve: this.resolve, yours: false, timeoutMs: 10_000, still: () => this.wanted(p) },
       );
       await response.body?.cancel().catch(() => {});
-      this.deps.ledger?.({ class: "outward", resource: "app", target: host, verdict: "allow", run: appArm(p.grant), reason: "a connected app told of its task, where it asked", detail: `app=${p.grant} push=${p.task} ${response.status}` });
+      this.deps.ledger?.({ class: "outward", resource: "a2a", target: `${appArm(p.grant)} ${host}`, verdict: "allow", run: appArm(p.grant), reason: "a connected app told of its task, where it asked", detail: `${p.task} · ${response.status}` });
       return response.status >= 200 && response.status < 300;
     } catch (error) {
       this.deps.log(`a2a push to ${host}: ${why(error)}`);

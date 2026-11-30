@@ -763,6 +763,14 @@ describe("push notifications", () => {
     expect(sent).toHaveLength(1);
   });
 
+  test("is a line of what went out, by its host and its task's id, as no app reads any but its own sends", async () => {
+    const { stub } = sending();
+    const w = world({ fetch: stub });
+    const task = await w.send("good", "Fix it", { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook?token=fake" } } });
+    await w.server.push();
+    expect(w.ledger.filter((l) => l.class === "outward")).toEqual([{ class: "outward", resource: "a2a", target: "app.g1 push.example.test", verdict: "allow", run: "app.g1", reason: "a connected app told of its task, where it asked", detail: `${task.id} · 204` }]);
+  });
+
   test("a call whose body never comes is ended, and a stream outlasts its listener's timer (S11)", async () => {
     const w = world({ bodyMs: 200 });
     const body = new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"jsonrpc":')) });
