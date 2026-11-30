@@ -233,9 +233,12 @@ struct ActionView: Decodable, Sendable, Identifiable, Equatable {
     var receipt: String? = nil
     var note: String? = nil
     var approvedItself: Bool? = nil
+    /// "unknown": it may have gone through, and nobody knows what came of it (its state is "failed" all the same, as a client
+    /// from before reads it). Absent: it is known.
+    var outcome: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, connector, tool, args, kind = "class", target, by, why, node, requestedAt, expires, state, decidedVia, order, receipt, note
+        case id, connector, tool, args, kind = "class", target, by, why, node, requestedAt, expires, state, decidedVia, order, receipt, note, outcome
         case approvedItself = "self"
     }
 

@@ -89,7 +89,7 @@ enum Receipts {
         return "\(label) \(who)"
     }
 
-    /// An approval that was sent (or failed): what it did and to what, who asked, who approved it, the first line of its
+    /// An approval that was sent (or failed, or may have gone through): what it did and to what, who asked, who approved it, the first line of its
     /// receipt as proof, and what you said with your answer. Nil: not sent (waiting, declined, expired, lapsed, or
     /// approved and on its way).
     static func action(_ action: ActionView, device: (String) -> String?, agent: (String) -> String?) -> Receipt? {
@@ -105,10 +105,16 @@ enum Receipts {
             approved = "by you"
         }
         let proof = (action.receipt ?? "").components(separatedBy: "\n").map(Markdown.trim).first { !$0.isEmpty } ?? ""
+        // Its outcome unknown, it is neither sent nor failed: it may have gone through, and says why nobody knows.
+        let unknown = action.outcome == "unknown"
+        let why = "outcome unknown: "
+        func cut(_ words: some StringProtocol) -> String { String(decoding: Array(words.utf16.prefix(200)), as: UTF16.self) }
         var rows = [Row(label: "Asked by", value: askedBy(action.by, agent: agent), tech: false), Row(label: "Approved", value: approved, tech: false)]
-        if !proof.isEmpty { rows.append(Row(label: "Proof", value: String(decoding: Array(proof.utf16.prefix(200)), as: UTF16.self), tech: true)) }
+        if !proof.isEmpty {
+            rows.append(unknown ? Row(label: "Why", value: cut(proof.hasPrefix(why) ? proof.dropFirst(why.count) : proof[...]), tech: false) : Row(label: "Proof", value: cut(proof), tech: true))
+        }
         // What you said with your answer; for one you edited, which it was sent as; for one it approved itself, why.
         if let note = action.note, !note.isEmpty { rows.append(Row(label: "Said", value: note, tech: false)) }
-        return Receipt(title: action.state == "done" ? "Sent" : "Failed", passed: action.state == "done", line: "\(action.connector).\(action.tool) → \(action.target)", rows: rows, link: nil)
+        return Receipt(title: action.state == "done" ? "Sent" : unknown ? "It may have gone through" : "Failed", passed: action.state == "done", line: "\(action.connector).\(action.tool) → \(action.target)", rows: rows, link: nil)
     }
 }

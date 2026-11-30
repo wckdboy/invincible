@@ -5,7 +5,7 @@ import Testing
 /// Receipts (the PWA's lib/receipt.ts), against the vectors' `receipts`: every shipped task's (prices known, none,
 /// uncounted, unpriced; a pull request or a branch), every ship mark said the same in the receipt, the given card's row
 /// and the proof summary, and every decided approval's (from a device, by a standing order, by your agent itself, asked
-/// by an agent, a loop or a run, failed, approved and on its way, declined).
+/// by an agent, a loop or a run, failed, approved and on its way, declined, its outcome unknown).
 struct ReceiptsTests {
     private final class Token {}
 
@@ -104,7 +104,7 @@ struct ReceiptsTests {
     }
 
     @Test func everyDecidedApprovalsReceiptIsTheWebs() {
-        #expect(Self.vectors.actions.count == 8)
+        #expect(Self.vectors.actions.count == 10)
         for (n, item) in Self.vectors.actions.enumerated() {
             let got = Receipts.action(item.action, device: { $0 == "c_phone" ? "Ada's iPhone" : nil }, agent: { $0 == "ada" ? "Ada" : nil })
             #expect(Self.shown(got) == item.receipt, "action \(n) (\(item.action.state))")
