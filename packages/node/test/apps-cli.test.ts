@@ -49,14 +49,14 @@ function api(answers: Partial<Record<RouteName, unknown>>) {
 
 describe("invincible apps", () => {
   test("lists each app: its own name quoted and plain, where it's from, what it holds and waits for, its money and its use", async () => {
-    const view: AppsView = { on: true, origin: "https://node.example.test", endpoint: "https://node.example.test/mcp", grants: [grant({ client: { ...grant().client, name: "Evil\u001b[2J‮App" } }), grant({ id: "ag_BBBBBBBBBBBBBBBBBBBBBB", state: "revoked" })] };
+    const view: AppsView = { on: true, origin: "https://node.example.test", endpoint: "https://node.example.test/mcp", grants: [grant({ client: { ...grant().client, name: "Evil\u001b[2J\u202eApp" } }), grant({ id: "ag_BBBBBBBBBBBBBBBBBBBBBB", state: "revoked" })] };
     const a = api({ apps: view });
     await appsCommand(a, undefined, [], () => at);
     const out = printed.join("\n");
     expect(out).toContain("https://node.example.test/mcp");
     expect(out).toContain("“Evil[2JApp”");
     expect(out).not.toContain("\u001b[2J");
-    expect(out).not.toContain("‮");
+    expect(out).not.toContain("\u202e");
     expect(out).toContain("waits for your approval: sandbox");
     expect(out).toContain("$1.50 of $5.00 a day");
     expect(out).toContain("used 2 min ago, 12 calls today");

@@ -16,7 +16,7 @@ const NEVER = [
   "https://*.example.test/cb", "https://app.example.test/*", "https://app.example.test/cb?x=*", "http://127.0.0.1:5000/*", "example-app://*/cb",
   "http://app.example.test/cb", "http://127.0.0.2:5000/cb", "http://127.1:5000/cb", "http://0x7f.0.0.1:5000/cb", "http://2130706433:5000/cb", "http://localhost.example.test:5000/cb", "http://LOCALHOST:5000/cb", "http://[::ffff:127.0.0.1]:5000/cb",
   "https://user@app.example.test/cb", "https://@app.example.test/cb", "https:app.example.test/cb", "https://user:pw@app.example.test/cb", "https://app.example.test/cb#f", "https://app.example.test/cb#", "http://127.0.0.1:5000/cb#f", "http://a@127.0.0.1:5000/cb", "http://127.0.0.1:0/cb",
-  "https:\\\\app.example.test/cb", "https://app.example.test/c b", "https://app.example.test/‮cb", "//app.example.test/cb", "/cb", "not an address", "",
+  "https:\\\\app.example.test/cb", "https://app.example.test/c b", "https://app.example.test/\u202ecb", "//app.example.test/cb", "/cb", "not an address", "",
 ];
 /** https written so that a page's reader, or a check of the words, sees one place and a browser goes to another (the re-review's N6). */
 const DISGUISED = [

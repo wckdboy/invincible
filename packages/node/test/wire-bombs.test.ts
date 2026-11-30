@@ -113,7 +113,7 @@ test("text a stranger wrote is read in time that grows with its length alone: a 
   const n = 1_000_000;
   const worst: [string, () => unknown][] = [
     ["spaces, then a letter", () => clientWords(`${" ".repeat(n)}x`)],
-    ["joiners", () => clientWords("‍".repeat(n))],
+    ["joiners", () => clientWords("\u200d".repeat(n))],
     ["a loopback redirect of slashes", () => redirectRegistered(["http://127.0.0.1/cb"], `http://127.0.0.1:1${"/".repeat(n)}#`)],
     ["a redirect of colons", () => redirectRegistered(["http://127.0.0.1/cb"], `http://127.0.0.1${":1".repeat(n / 2)}`)],
     ["a redirect's dots", () => redirectProblem(`https://app.example.test/${".".repeat(n)}`)],
