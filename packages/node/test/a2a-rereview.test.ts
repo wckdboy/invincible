@@ -1083,6 +1083,27 @@ describe("C1: a key said back with characters in it that are cleaned away", () =
   });
 });
 
+describe("C2: a lookup told to end before it began", () => {
+  test("is never left to fail on its own: what it throws later is nobody's to catch, and nothing is", async () => {
+    const stray: unknown[] = [];
+    const heard = (reason: unknown) => void stray.push(reason);
+    process.on("unhandledRejection", heard);
+    try {
+      const stop = new AbortController();
+      stop.abort();
+      const resolve = async () => {
+        await Bun.sleep(5);
+        throw new Error("a lookup that failed");
+      };
+      await open("https://agent.example.test/", {}, { fetch, resolve, yours: false, timeoutMs: 1000, signal: stop.signal }).catch(() => {});
+      await Bun.sleep(50);
+      expect(stray).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", heard);
+    }
+  });
+});
+
 describe("F5: what an agent names", () => {
   const bad = "\u202egnp.exe\u0007\u200b";
   /** Every string of it that holds a character that hides, reorders or steers. */
