@@ -84,6 +84,32 @@ describe("a layer's tar", () => {
     expect(next(entry({ name: "s", type: "2", link: "u" }), entry({ name: "r/f" }))).toBeNull();
   });
 
+  test("what AUFS keeps of its own is refused, wherever it is named: its hard links are copies", () => {
+    const refused = "it has what AUFS keeps of its own";
+    // (Docker, where it applies a layer itself, writes each link into .wh..wh.plnk as a file of its own.)
+    const plnk = entry({ name: ".wh..wh.plnk/1.2", body: "x".repeat(10_000) });
+    expect(walked(Buffer.concat([plnk, entry({ name: "a", type: "1", link: ".wh..wh.plnk/1.2" }), END])).why).toBe(refused);
+    for (const name of [".wh..wh.plnk", ".wh..wh.plnk/", "./.wh..wh.plnk/1.2", "/.wh..wh.aufs", "d/.wh..wh.x", "d/.wh..wh.x/y", ".wh..wh..opq/x", ".wh..wh..opq2", ".wh..wh."]) {
+      for (const made of [entry({ name, type: name.endsWith("/") ? "5" : "0" }), Buffer.concat([pax({ path: name }), entry({ name: "f" })]), Buffer.concat([long(name), entry({ name: "f", magic: "gnu" })])]) expect([name, walked(Buffer.concat([made, END])).why]).toEqual([name, refused]);
+    }
+    for (const link of [".wh..wh.plnk/1.2", "./.wh..wh.plnk/1.2", "/.wh..wh.plnk/1.2", "d/.wh..wh.x", ".wh..wh..opq"]) {
+      expect([link, walked(Buffer.concat([entry({ name: "h", type: "1", link }), END])).why]).toEqual([link, refused]);
+      expect([link, walked(Buffer.concat([pax({ linkpath: link }), entry({ name: "h", type: "1", link: "a" }), END])).why]).toEqual([link, refused]);
+      expect([link, walked(Buffer.concat([long(link, "K"), entry({ name: "h", type: "1", magic: "gnu" }), END])).why]).toEqual([link, refused]);
+    }
+    // (A symlink may lead anywhere: nothing is placed through it.)
+    expect(walked(Buffer.concat([entry({ name: "s", type: "2", link: ".wh..wh.plnk/1" }), END])).why).toBeNull();
+  });
+
+  test("a whiteout, or an opaque folder, is counted as a thing and is nothing a link may be to; what it takes away is counted still", () => {
+    expect(walked(Buffer.concat([entry({ name: "d/a", body: "x" }), entry({ name: "d/.wh..wh..opq" }), entry({ name: "d/.wh.a" }), entry({ name: "d/e/f", body: "x" }), END]))).toMatchObject({ why: null, things: 1 + 2 + 2 + 1 });
+    for (const link of ["d/.wh.a", "d/.wh..wh..opq"]) expect([link, walked(Buffer.concat([entry({ name: "d/.wh.a" }), entry({ name: "d/.wh..wh..opq" }), entry({ name: "h", type: "1", link }), END])).why]).toEqual([link, expect.any(String)]);
+    // A link, or a folder, taken away: what comes after it is judged as if it were there, which is refused, never less.
+    expect(walked(Buffer.concat([entry({ name: "s", type: "2", link: "t" }), entry({ name: ".wh.s" }), entry({ name: "s/f" }), END])).why).toBe("a file of it is placed through a link");
+    expect(walked(Buffer.concat([entry({ name: "d/f" }), entry({ name: ".wh.d" }), entry({ name: "d", type: "2", link: "t" }), END])).why).toBe("a name of it is a folder's and a link's");
+    expect(walked(Buffer.concat([entry({ name: "d/e/f" }), entry({ name: ".wh..wh..opq" }), entry({ name: "d/e/f" }), END]))).toMatchObject({ why: null, things: 3 + 1 + 1 });
+  });
+
   test("a link is to what its own layer has", () => {
     // (To another layer's, some ways of keeping layers copy what it links to, however large.)
     expect(walked(Buffer.concat([entry({ name: "d/a", body: "x" }), entry({ name: "h", type: "1", link: "./d/a" }), entry({ name: "i", type: "1", link: "/h" }), END]))).toMatchObject({ why: null, things: 4 });

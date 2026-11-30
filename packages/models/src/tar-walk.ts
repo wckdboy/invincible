@@ -28,6 +28,9 @@ const EMPTY = "123456";
 const HARD = "1";
 const LINK = "2";
 const ABOUT = "xgLK";
+/** What AUFS names its own by, and the one of it that says a folder is opaque. */
+const AUFS = ".wh..wh.";
+const OPAQUE = ".wh..wh..opq";
 
 export class TarWalk {
   /** What its files come to, and what they, its folders and its links take on a disk by the block. */
@@ -173,6 +176,10 @@ export class TarWalk {
   private placed(name: string, type: string, to: string): string | null {
     const parts = placeOf(name);
     if (!parts) return "a name of it can't be read";
+    const target = type === HARD ? placeOf(to) : null;
+    // (Opaque, a folder's: the one name of AUFS's that layers have. The rest is its own: a hard link to what it keeps is a
+    // copy to a Docker that applies a layer itself.)
+    if (parts.some((part, i) => part.startsWith(AUFS) && !(part === OPAQUE && i === parts.length - 1)) || target?.some((part) => part.startsWith(AUFS))) return "it has what AUFS keeps of its own";
     const own = hashed(parts);
     if (type === "g") {
       // (Nothing of its own.)
@@ -182,11 +189,11 @@ export class TarWalk {
       // (A link in a folder's place has what is in that folder go, and what comes after it be placed through it.)
       if (type === LINK || type === HARD) {
         if (this.folders.has(own)) return "a name of it is a folder's and a link's";
-        const target = type === HARD ? placeOf(to) : null;
         if (type === HARD && !(target && this.others.has(hashed(target)))) return "a link of it is to what it hasn't";
         this.links.add(own);
       }
-      this.others.add(own);
+      // (A whiteout, or a folder's being opaque, is no file: it takes away what is there.)
+      if (!parts.at(-1)?.startsWith(".wh.")) this.others.add(own);
     }
     let made = 0;
     for (let depth = parts.length - 1; depth > 0; depth--) {
