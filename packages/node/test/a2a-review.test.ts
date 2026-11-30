@@ -142,3 +142,24 @@ describe("R4: allowing one to be sent tasks without asking", () => {
     ]);
   });
 });
+
+describe("R5: what was sent", () => {
+  test("is kept, and when, before the call goes: an answer that fails still counts, and the receipt says what went", async () => {
+    const w = world({ failSend: 503 });
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+    const ended = await settle(outside, given.id);
+    expect(ended.state).toBe("unreachable");
+    const nothing = node().outside;
+    // (The digest of what went is not the digest of nothing.)
+    const empty = (await (async () => {
+      const w2 = world();
+      await nothing.add({ url: w2.url, network: true }, "owner");
+      return nothing.give({ agent: "trip-planner", goal: "x" }, "owner").receipt.sent;
+    })());
+    expect(ended.receipt.sent).not.toBe(empty);
+    expect(outside.agent("trip-planner").sentToday).toBe(1);
+  });
+});

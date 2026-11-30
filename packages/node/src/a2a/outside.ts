@@ -582,19 +582,28 @@ export class OutsideAgents {
     const request: A2ASendRequest = { message, configuration: { returnImmediately: true, historyLength: 0, acceptedOutputModes: ["text/plain", "application/json"] } };
     const first = !row.remote_task;
     const sent = [...(JSON.parse(row.sent) as string[]), words];
+    // (A key it names that isn't ready sends nothing: said, and nothing is recorded as sent.)
+    const key = this.keyOf(agent);
+    if (key && !key.ready) {
+      this.update(row.id, first ? { state: "unreachable", pending: null, error: `its key isn't ready: ${key.why}`, ended_at: this.now(), next_look: null } : { state: row.question ? "input-required" : "auth-required", pending: null, error: `your answer wasn't sent: its key isn't ready: ${key.why}` });
+      return;
+    }
+    // What goes, and when, is kept before it goes: a call that fails after the agent read it still counts in the day's
+    // bounds, and the receipt says what went.
+    this.update(row.id, { sent: JSON.stringify(sent), sent_digest: digestOrNull(sent), sent_at: row.sent_at ?? this.now() });
     try {
       const client = this.client(agent);
       if (card.capabilities.streaming === true) {
         let any = false;
         for await (const event of client.stream(request)) {
-          if (!any) this.update(row.id, { sent: JSON.stringify(sent), sent_digest: digestOrNull(sent), pending: null, sent_at: row.sent_at ?? this.now(), state: "submitted" });
+          if (!any) this.update(row.id, { pending: null, state: "submitted" });
           any = true;
           this.apply(row.id, event);
         }
         if (!any) throw new A2ACallError("its stream ended with nothing in it");
       } else {
         const answer = await client.send(request);
-        this.update(row.id, { sent: JSON.stringify(sent), sent_digest: digestOrNull(sent), pending: null, sent_at: row.sent_at ?? this.now(), state: "submitted" });
+        this.update(row.id, { pending: null, state: "submitted" });
         this.apply(row.id, answer.task ? { task: answer.task } : { message: answer.message! });
       }
       this.schedule(row.id);
@@ -610,7 +619,8 @@ export class OutsideAgents {
         // (A stream that broke after the task began: it is followed from here.)
         this.update(row.id, { error: null, next_look: this.now() + LOOK_MIN_MS });
       } else {
-        this.update(row.id, { state: "unreachable", pending: null, error: line(why, 500), ended_at: this.now(), next_look: null });
+        // (Its words went, and may have reached it: what went is in its receipt, and counts in the day's bounds.)
+        this.update(row.id, { state: "unreachable", pending: null, error: line(`${why} (what was sent may have reached it)`, 500), ended_at: this.now(), next_look: null });
       }
     }
   }
