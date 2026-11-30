@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OutsideAddInput, OutsideAnswerInput, OutsideDecideInput, OutsideGiveInput, OutsideIdInput, OutsideSetInput, OutsideTaskIdInput } from "./a2a.ts";
 import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { AttachmentId, AttachmentName, AttachmentRef, AttachmentType } from "./attachment-ref.ts";
 export { AttachmentId, AttachmentName, AttachmentRef, AttachmentType };
@@ -1582,6 +1583,32 @@ export const routes = {
   stopHanded: { method: "POST", path: "/api/fabric/handed/stop", scope: "fleet:admin", input: z.strictObject({ id: HandId }) },
   /** Cut a handed task's run off from this node's tools (its grant revoked: its next call refused); the task goes on there. Yours alone. */
   revokeHandedRun: { method: "POST", path: "/api/fabric/handed/revoke", scope: "fleet:admin", input: z.strictObject({ id: HandId }) },
+
+  // ---- Outside agents: someone else's agents, over A2A (node-local: a2a.db) ------------------------------------------
+  /** The outside agents you added: each one's card as checked (its host in full, its skills, its signature), and whether it may be sent tasks without asking. You or your agent. */
+  outsideAgents: { method: "GET", path: "/api/a2a/agents", scope: "mind:read", input: null },
+  /** Add one by its address: its card is read from its own origin and checked. Yours alone. */
+  addOutsideAgent: { method: "POST", path: "/api/a2a/agents", scope: "brain:write", input: OutsideAddInput },
+  /** Read its card again from where you added it: its service still at that origin, its signing key still the one pinned. Yours alone. */
+  refreshOutsideAgent: { method: "POST", path: "/api/a2a/agents/refresh", scope: "brain:write", input: OutsideIdInput },
+  /** Allow it to be sent tasks without asking (or take that back), and name the vault's key its calls carry. Yours alone. */
+  setOutsideAgent: { method: "POST", path: "/api/a2a/agents/set", scope: "fleet:admin", input: OutsideSetInput },
+  /** Remove it: its tasks stay as they ended; one under way is let go of. Yours alone. */
+  removeOutsideAgent: { method: "POST", path: "/api/a2a/agents/remove", scope: "brain:write", input: OutsideIdInput },
+  /** The tasks given to outside agents, newest first: each one's state, what it said, its result and its receipt. You or your agent. */
+  outsideTasks: { method: "GET", path: "/api/a2a/tasks", scope: "mind:read", input: null },
+  /** One of them. You or your agent. */
+  outsideTask: { method: "POST", path: "/api/a2a/task", scope: "mind:read", input: OutsideTaskIdInput },
+  /** Give an outside agent a task: it waits for your yes (outward) unless you allowed that agent. You, or your agent in your conversation. */
+  giveOutside: { method: "POST", path: "/api/a2a/give", scope: "mind:write", input: OutsideGiveInput },
+  /** Your yes or no to sending one (and, with always, to that agent from now on). Yours alone. */
+  decideOutside: { method: "POST", path: "/api/a2a/decide", scope: "fleet:admin", input: OutsideDecideInput },
+  /** Your answer to its question (input-required), sent as the task's next message. Yours alone. */
+  answerOutside: { method: "POST", path: "/api/a2a/answer", scope: "fleet:admin", input: OutsideAnswerInput },
+  /** You signed in where it asked (auth-required): it is looked at again now. Yours alone. */
+  signedInOutside: { method: "POST", path: "/api/a2a/signed-in", scope: "fleet:admin", input: OutsideTaskIdInput },
+  /** Cancel one: unsent, it is never sent; under way, the agent is asked to cancel it. Yours alone. */
+  cancelOutside: { method: "POST", path: "/api/a2a/cancel", scope: "fleet:admin", input: OutsideTaskIdInput },
 
   // ---- The archive (node-local: what this node keeps, for good) -----------------
   /** Entries, chunks embedded, the backlog, the embedder, the last integrity check, disk used. */

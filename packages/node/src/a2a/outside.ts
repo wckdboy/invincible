@@ -78,8 +78,6 @@ export interface OutsideDeps {
   resolve?: Resolve;
   now?: () => number;
   log: (line: string) => void;
-  /** Told after every write (the live stream). */
-  changed?: () => void;
 }
 
 /** How long an ask waits for your answer before it lapses (unsent), and how long a task sent is followed. */
@@ -155,6 +153,11 @@ export class OutsideAgents {
   private readonly wire: Wire;
   /** Each task whose next step is under way, and its promise: never two at once for one task. */
   private readonly driving = new Map<string, Promise<void>>();
+  private readonly listeners = new Set<() => void>();
+  private readonly stopping = new AbortController();
+  /** Writes since it opened, after when it opened: what the live stream's stamp says of it. */
+  private writes = 0;
+  private readonly opened = Date.now().toString(36);
 
   constructor(private readonly deps: OutsideDeps) {
     if (deps.path !== ":memory:" && !existsSync(deps.path)) closeSync(openSync(deps.path, "wx", 0o600));
@@ -176,15 +179,30 @@ export class OutsideAgents {
       CREATE INDEX IF NOT EXISTS tasks_by_state ON tasks (state, next_look);
       CREATE INDEX IF NOT EXISTS tasks_by_agent ON tasks (agent, created_at);`);
     this.now = deps.now ?? Date.now;
-    this.wire = { fetch: deps.fetch ?? fetch, resolve: deps.resolve ?? systemResolve };
+    this.wire = { fetch: deps.fetch ?? fetch, resolve: deps.resolve ?? systemResolve, signal: this.stopping.signal };
   }
 
-  close(): void {
-    this.db.close();
+  /** Told after every write (the live stream). */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   private changed(): void {
-    this.deps.changed?.();
+    this.writes++;
+    for (const listener of this.listeners) listener();
+  }
+
+  /** Changes whenever anything of it is written. */
+  version(): string {
+    return `${this.opened}.${this.writes}`;
+  }
+
+  /** The node stops: every call under way ends (a task is looked at again when it starts), then the database closes. */
+  async stop(): Promise<void> {
+    this.stopping.abort();
+    await Promise.allSettled([...this.driving.values()]);
+    this.db.close();
   }
 
   // ---- the agents ---------------------------------------------------------------------------------------------------
@@ -487,7 +505,8 @@ export class OutsideAgents {
    * Moves what is due: an ask unanswered for a day lapses; what waits to be sent is sent; what is under way is looked at
    * when its look is due (`force`: now). Resolves when the work it started has rested.
    */
-  async tick(opts: { force?: boolean } = {}): Promise<void> {
+  async tick(opts: { force?: boolean; wait?: boolean } = {}): Promise<void> {
+    if (this.stopping.signal.aborted) return;
     const now = this.now();
     const lapsed = this.db.query<{ id: string }, [number]>("SELECT id FROM tasks WHERE state = 'asks' AND created_at <= ?").all(now - ASK_TTL_MS);
     for (const { id } of lapsed) this.update(id, { state: "declined", pending: null, error: "no answer within a day: it was never sent", ended_at: now });
@@ -496,13 +515,14 @@ export class OutsideAgents {
       .all(opts.force ? Number.MAX_SAFE_INTEGER : now)
       .filter(({ id }) => !this.driving.has(id));
     for (const { id } of due) void this.drive(id);
-    await Promise.all([...this.driving.values()]);
+    if (opts.wait !== false) await Promise.all([...this.driving.values()]);
   }
 
   /** One task's next step: its words sent, or a look at it. Never two at once for one task. */
   private drive(id: string): Promise<void> {
     const under = this.driving.get(id);
     if (under) return under;
+    if (this.stopping.signal.aborted) return Promise.resolve();
     const step = this.step(id).finally(() => this.driving.delete(id));
     this.driving.set(id, step);
     return step;

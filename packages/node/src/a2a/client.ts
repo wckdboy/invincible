@@ -29,6 +29,8 @@ import { A2ANetError, call, events, open, type Resolve } from "./net.ts";
 export interface Wire {
   fetch: typeof fetch;
   resolve: Resolve;
+  /** Aborted when the node stops: every call under way ends. */
+  signal?: AbortSignal;
 }
 
 export interface Target {
@@ -216,7 +218,7 @@ export class A2AClient {
         headers: this.headers("text/event-stream", true),
         body: JSON.stringify(rpc ? { jsonrpc: "2.0", id: rpcId, method: how.method, params: this.withTenant(how.params) } : this.withTenant(how.body)),
       },
-      { ...this.wire, yours: this.target.network, timeoutMs: STREAM_MS, ...(signal ? { signal } : {}) },
+      { ...this.wire, yours: this.target.network, timeoutMs: STREAM_MS, ...(signal || this.wire.signal ? { signal: signal && this.wire.signal ? AbortSignal.any([signal, this.wire.signal]) : (signal ?? this.wire.signal)! } : {}) },
     );
     const type = response.headers.get("content-type") ?? "";
     if (response.status !== 200 || !type.startsWith("text/event-stream")) {

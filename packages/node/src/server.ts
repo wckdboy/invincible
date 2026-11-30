@@ -240,6 +240,7 @@ import { coarseStamp, LiveChanges, LedgerCounts, timedStamp } from "./live.ts";
 import { grantScopes, QampGrantError, QampGrants } from "./qamp-grants.ts";
 import { type Fabric, fabricPrincipalOf } from "./fabric/service.ts";
 import { handleFabricTool, type Handoffs } from "./fabric/handoff.ts";
+import { OutsideError, type OutsideAgents } from "./a2a/outside.ts";
 
 /**
  * loopback  127.0.0.1:<port>         local processes only: CLI (admin token), model gateway
@@ -351,6 +352,8 @@ export interface AppContext {
   trustedProxies?: readonly string[];
   /** Aborted when the node stops: what would otherwise hold it up (a doctor's full check under way) ends. */
   shutdown?: AbortSignal;
+  /** Outside agents over A2A, and the tasks given them (a2a/outside.ts; a2a.db, node-local). Absent: none on this node. */
+  outside?: OutsideAgents | null;
   /** How often the chats' pull requests are read again (chat-pulls.ts; false: never, for tests). Only with `shutdown`. */
   pullWatchMs?: number | false;
 }
@@ -1934,11 +1937,15 @@ export function createApp(ctx: AppContext) {
         if ((name === "lookLater" || name === "cancelLook") && turn.conversation) {
           input = { ...(input as object), turn: { conversation: turn.conversation, by: turn.by, zone: turn.zone } };
         }
+        // A task it gives an outside agent from a kept chat is drawn on that chat's card of what it gave (never written
+        // first about: write-first.ts reads your agents' tasks alone).
+        if (name === "giveOutside" && turn.conversation) input = { ...(input as object), conversation: turn.conversation };
         const result = await api.call<T>(name, input);
         // A task it gave an agent from a kept chat: in that chat's row of what is under way while it runs.
         const given = result as { task?: { id?: unknown } } | null;
         // When it ends, it writes first there, as this turn's device in its zone (write-first.ts).
         if (name === "giveToTeam" && turn.conversation && typeof given?.task?.id === "string") ctx.chats.handoff(turn.conversation, given.task.id, { by: turn.by, zone: turn.zone });
+        if (name === "giveOutside" && turn.conversation && typeof given?.task?.id === "string") ctx.chats.handoff(turn.conversation, given.task.id);
         const filed = result as { status?: unknown; action?: unknown } | null;
         if (name === "callConnector" && filed?.status === "asked" && typeof filed.action === "string") waits.actions.push(filed.action);
         const wanted = input as { name?: unknown } | null;
@@ -2245,7 +2252,9 @@ export function createApp(ctx: AppContext) {
       notify: () => ctx.notify.stamp(),
       // Which runs are in hand and how each stands; not each step one reports.
       runs: () => ctx.runs.list().map((q) => `${q.by}\u0000${q.run}\u0000${q.state}\u0000${q.silent ? 1 : 0}`).join("\u0001"),
-      team: () => ctx.team?.store.version() ?? "",
+      // (And the outside agents' tasks with them: the pages that draw your agents' tasks draw theirs. LIVE_TOPICS is a
+      // contract every app holds, so they go on this topic rather than one of their own.)
+      team: () => `${ctx.team?.store.version() ?? ""}${ctx.outside ? `.a2a${ctx.outside.version()}` : ""}`,
       // Your chats as kept, and which turns run; not each step a turn takes.
       turns: () => `${ctx.chats.version()}.${ctx.turns.running().map((turn) => turn.id).join(",")}`,
       // A line was recorded (one with each command an agent runs): told at most every LIVE_LEDGER_MS, not once a line.
@@ -2268,6 +2277,7 @@ export function createApp(ctx: AppContext) {
     ctx.loopDrafts.onChange(() => liveChanges.poke()),
     ctx.connectorRequests.onChange(() => liveChanges.poke()),
     ctx.questions?.onChange(() => liveChanges.poke()) ?? (() => {}),
+    ctx.outside?.onChange(() => liveChanges.poke()) ?? (() => {}),
     ctx.sync.onChange(() => liveChanges.poke()),
     // A ship that went marks its task as it goes (markShipOf).
     ctx.store.onEmit((event) => markShipOf(event)),
@@ -5494,6 +5504,60 @@ export function createApp(ctx: AppContext) {
       if (!ctx.rotateTransport) throw new HttpError(424, "this node has no fabric");
       return ctx.rotateTransport();
     },
+    outsideAgents: (_input, p) => {
+      ownerOrPrimary(p);
+      return { agents: outsideOf().agents() };
+    },
+    addOutsideAgent: (input, p) => {
+      yoursAlone(p, "only you add an outside agent");
+      return outsideErrors(async () => ({ agent: await outsideOf().add(input, p.device) }));
+    },
+    refreshOutsideAgent: (input, p) => {
+      yoursAlone(p, "only you read an outside agent's card again");
+      return outsideErrors(async () => ({ agent: await outsideOf().refresh(input.id) }));
+    },
+    setOutsideAgent: (input, p) => {
+      yoursAlone(p, "only you say what an outside agent may be sent, and with which key");
+      return outsideErrors(() => ({ agent: outsideOf().set(input) }));
+    },
+    removeOutsideAgent: (input, p) => {
+      yoursAlone(p, "only you remove an outside agent");
+      return outsideErrors(() => {
+        outsideOf().remove(input.id);
+        return { ok: true };
+      });
+    },
+    outsideTasks: (_input, p) => {
+      ownerOrPrimary(p);
+      return { tasks: outsideOf().tasks() };
+    },
+    outsideTask: (input, p) => {
+      ownerOrPrimary(p);
+      return outsideErrors(() => ({ task: outsideOf().task(input.task) }));
+    },
+    giveOutside: (input, p) => {
+      // Yours, or your agent's in your conversation with it (on a device that could give it yourself); never another
+      // agent's, a loop's or an app's. Outward either way: it waits for your yes unless you allowed that agent.
+      if (!isOwner(p) && !leadsTeam(p)) throw new HttpError(403, "only you, or your agent in your conversation with it, give an outside agent a task");
+      if (input.conversation && !ctx.chats.summary(input.conversation)) throw new HttpError(404, "no such chat");
+      return outsideErrors(() => ({ task: outsideOf().give(input, isOwner(p) ? "owner" : "primary") }));
+    },
+    decideOutside: (input, p) => {
+      yoursAlone(p, "only you say whether a task is sent to an outside agent");
+      return outsideErrors(() => ({ task: outsideOf().decide(input, p.device) }));
+    },
+    answerOutside: (input, p) => {
+      yoursAlone(p, "only you answer an outside agent's question");
+      return outsideErrors(async () => ({ task: await outsideOf().answer(input, p.device) }));
+    },
+    signedInOutside: (input, p) => {
+      yoursAlone(p, "only you say you signed in for an outside agent");
+      return outsideErrors(() => ({ task: outsideOf().signedIn(input, p.device) }));
+    },
+    cancelOutside: (input, p) => {
+      yoursAlone(p, "only you cancel a task given to an outside agent");
+      return outsideErrors(async () => ({ task: await outsideOf().cancel(input, p.device) }));
+    },
     handTask: (input, p) => {
       ownerOnly(p);
       return handErrors(() => {
@@ -5780,6 +5844,24 @@ export function createApp(ctx: AppContext) {
     if (from.id === to.id) throw new HttpError(400, "a node hands tasks to another node's agents: name two nodes");
     if (!ending) for (const node of [from, to]) if (node.role !== "full" || node.revokedHlc) throw new HttpError(400, `${node.name} isn't an active full node: only full nodes hand tasks over and run them`);
     return [from, to];
+  };
+
+  /** Outside agents: yours to read, and your agent's (the primary itself) to read in your conversation; no other agent's. */
+  function ownerOrPrimary(p: Principal): void {
+    if (!isOwner(p) && !himself(p)) throw new HttpError(403, "outside agents and their tasks are yours, and your agent's");
+  }
+  const outsideOf = (): OutsideAgents => {
+    if (!ctx.outside) throw new HttpError(424, "this node has no outside agents (its a2a.db isn't open)");
+    return ctx.outside;
+  };
+  /** What the outside agents say went wrong, as the API says it. */
+  const outsideErrors = async <T,>(work: () => T | Promise<T>): Promise<T> => {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof OutsideError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
   };
 
   /** What the hand-off says went wrong, as the API says it. */

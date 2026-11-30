@@ -33,6 +33,7 @@ import { ArchiveService } from "./archive/service.ts";
 import { backupDirFor, BackupRunner } from "./backups.ts";
 import { ArchiveStore } from "./archive/store.ts";
 import { ChatStore } from "./chats.ts";
+import { OutsideAgents } from "./a2a/outside.ts";
 import { TeamStore } from "./team-store.ts";
 import type { TeamService } from "./team.ts";
 import { type HubLimits, TurnHub } from "./turns.ts";
@@ -778,6 +779,10 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   computeService = compute;
   const artifacts = new ArtifactStore({ store, identity, dir: join(home.dir, "artifacts"), ledger });
   const chats = new ChatStore(join(home.dir, "chats.db"));
+  // Outside agents over A2A: their cards, the tasks given them, what went and what came back (a2a.db, node-local, never
+  // replicated). What is due is moved every two seconds; a stream under way is held, never waited on here.
+  const outside = new OutsideAgents({ path: join(home.dir, "a2a.db"), vault, ledger, log, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+  const outsideLoop = setInterval(() => void outside.tick({ wait: false }).catch((error: unknown) => log(`a2a: ${(error as Error).message}`)), 2000);
   // What you attach to your messages: kept while a kept chat or a room's message carries it (or a chat used it this
   // week), then removed.
   const uploads = new Uploads(join(home.dir, "uploads"));
@@ -1102,6 +1107,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     connectorRequests,
     heartbeatCheck: () => lookAround(taskDeps),
     chats,
+    outside,
     uploads,
     turns,
     looks,
@@ -1335,6 +1341,8 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       const teamEnded = Promise.all([team.service?.stop(), team.outcomes?.stop(), team.backlog?.stop()]);
       clearInterval(outbox);
       clearInterval(uploadSweep);
+      clearInterval(outsideLoop);
+      const outsideStopped = outside.stop();
       if (refresh) clearInterval(refresh);
       if (reaper) clearInterval(reaper);
       if (gatewayRetry) clearInterval(gatewayRetry);
@@ -1346,6 +1354,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       looks.stop();
       governor.close();
       await upkeeping;
+      await outsideStopped;
       // It tells nobody anything more; a send under way is cut off.
       await notify.stop();
       // The archive starts nothing new, and its round under way (an embedding call) is cut off.
