@@ -4742,7 +4742,8 @@ export function createApp(ctx: AppContext) {
       // An arm's sandboxes all belong to its own run and are always ephemeral.
       const scoped = p.kind === "arm" ? { ...request, run: armRun(p.label!), persistent: false } : request;
       // Creating may pull an image: long-running.
-      // It takes a slot on its host first, and waits for one when the host is full (a caller that goes away leaves the queue).
+      // It takes a slot on its host first, and waits for one when the host is full (a caller that goes away leaves the queue; one that
+      // sent a key may ask again for the same one, so that waits on, for as long as any waits: half an hour).
       return onNode<{ sandbox: { id: string; node: string } }>(p, on, routes.createSandbox.path, scoped, async () => ({ sandbox: await ctx.sandbox!.create(scoped, { signal: req.signal }) }), {
           create: true,
           // (What it asks of its host: a Mac makes no isolated sandbox, no desktop, no Lab; an image of its own
@@ -6028,6 +6029,11 @@ export function createApp(ctx: AppContext) {
         }
       },
     },
+    createSandbox: {
+      keep: ({ sandbox }: { sandbox: SandboxView }) => sandbox,
+      // (As it stands, where it is this node's: gone, it says so. Another node's is told of as it was made.)
+      again: async (sandbox: SandboxView) => ({ sandbox: sandbox.node === ctx.identity.id && ctx.sandbox ? ((await ctx.sandbox.get(sandbox.id)) ?? { ...sandbox, status: "gone" }) : sandbox }),
+    },
     callConnector: {
       // (Its target is a path, which may name whom it was to: its connector and its tool are what is kept of it.)
       keep: (outcome: CallOutcome, input) =>
@@ -6060,7 +6066,7 @@ export function createApp(ctx: AppContext) {
         },
         kept ? (value) => kept.keep(value, rest) : undefined,
       )
-      .then(({ value, at }) => (at === null ? value : { ...((kept ? kept.again(value, rest, p) : value) as object | undefined), repeated: { at } }));
+      .then(async ({ value, at }) => (at === null ? value : { ...((await (kept ? kept.again(value, rest, p) : value)) as object | undefined), repeated: { at } }));
   }
 
   /** What a JSON route answered with: its value, never an answer of its own making (the dispatcher begins it). */

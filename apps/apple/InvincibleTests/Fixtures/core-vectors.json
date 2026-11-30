@@ -48235,6 +48235,13 @@
         }
       },
       {
+        "path": "/api/sandboxes",
+        "body": {
+          "network": "isolated",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
         "path": "/api/loops/run",
         "body": {
           "name": "nightly",

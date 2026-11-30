@@ -1,6 +1,7 @@
 import type { FleetView, ProviderView, SandboxView } from "@invincible/core";
 import { ApiError, isUnavailable } from "../api.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
+import { Once } from "../lib/once.ts";
 import { diskUse, gatewayUse, IMAGES, isLab, ISOLATION, type IsolationChoice, isolationPlan, makesSandboxes } from "../lib/sandbox.ts";
 import { gb, parseCommand, plural } from "../lib/text.ts";
 import { duration, minutesLabel, relativeTime } from "../lib/time.ts";
@@ -184,10 +185,12 @@ export function openCreateSandbox(ctx: Ctx): void {
 
   const status = h("div");
   const create = button("Create sandbox", { variant: "primary", type: "submit", icon: "sandbox" });
+  const making = new Once();
   const form = h(
     "form",
     {
       class: "stack loose",
+      oninput: () => making.edited(),
       onsubmit: (event: Event) => {
         event.preventDefault();
         const body = {
@@ -204,7 +207,7 @@ export function openCreateSandbox(ctx: Ctx): void {
         };
         void busy(create, async () => {
           try {
-            const { sandbox } = await ctx.api.post<{ sandbox: SandboxView }>("/api/sandboxes", body);
+            const { sandbox } = await ctx.api.once<{ sandbox: SandboxView }>(making, "/api/sandboxes", body);
             sheet.close();
             sandboxesChanged.update((n) => n + 1);
             toast(`${sandbox.name} is ready`, { tone: "ok", description: `On ${sandbox.node}, ${NETWORK[sandbox.network]?.label.toLowerCase() ?? sandbox.network}.` });

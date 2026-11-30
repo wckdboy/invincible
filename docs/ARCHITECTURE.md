@@ -600,7 +600,7 @@ The models layer, carried (§10):
     the page's cancels the app's own request, so the same limits hold there.
   - **A change that isn't safe to repeat happens once** (core's change-key.ts): a chat's message, posting to a room, giving
     and making a task, an outcome, steering, queueing, running a loop, calling a connector's tool, keeping an artifact, a
-    memory, an idea (the owner's routes whose input has a key, core's `isKeyed`; no agent's tool has one) take an optional
+    memory, an idea, making a sandbox (the owner's routes whose input has a key, core's `isKeyed`; no agent's tool has one) take an optional
     key, made by the client for that one change. The node remembers (who asked, key) → what came of the first for 24 hours, in local.db
     (change-keys.ts; the names of what was made, never its words, and nothing of a private connector's answer): a repeat
     waits for it or is answered with it, marked as one (`repeated`, when the first ended), and a change under way as the node stopped is said to

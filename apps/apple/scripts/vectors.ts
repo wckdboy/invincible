@@ -2802,6 +2802,7 @@ const CHANGE_BODIES: Partial<Record<core.RouteName, Record<string, unknown>>> = 
   saveArtifact: { sandbox: "0123456789" },
   setTeamOutcome: { title: "Tidy the docs", goal: "Every page read once, and what is wrong in it filed.", agents: ["ada"], budgetUsd: 5 },
   noteIdea: { title: "Warm the greenhouse", text: "With the rack's own heat, at night." },
+  createSandbox: { network: "isolated" },
   remember: { text: "The workshop is in Lisbon.", tags: ["places"] },
 };
 const CHANGE_KEY_SAMPLE = "a".repeat(22);

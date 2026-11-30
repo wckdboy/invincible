@@ -1011,7 +1011,7 @@ export const routes = {
    * has started). Unpinned, it goes to the sandbox host with the most room. More CPUs or memory than the
    * host's ceiling gets the ceiling.
    */
-  createSandbox: { method: "POST", path: "/api/sandboxes", scope: "sandbox", input: SandboxRequest.extend({ on: NodeRef.optional(), attempt: AttemptTag.optional() }) },
+  createSandbox: { method: "POST", path: "/api/sandboxes", scope: "sandbox", input: SandboxRequest.extend({ on: NodeRef.optional(), attempt: AttemptTag.optional(), key: OnceKey }) },
   execSandbox: {
     method: "POST",
     path: "/api/sandboxes/exec",
