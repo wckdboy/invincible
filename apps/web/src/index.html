@@ -270,7 +270,7 @@
       @media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .boot img { animation: none; } }
 
       /* ---------- shell: the roster beside one pane, as T3 Code's sidebar beside its thread (the owner's word, 27 November
-         2026); an icon rail on a screen between; on a phone the pane alone, the roster a drawer from the left ---------- */
+         2026); an icon rail on a screen between; on a phone the pane alone, its home the list (views/list.ts) ---------- */
       .shell { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: 1fr; }
       .sidebar { display: none; }
       .main-col { min-width: 0; display: flex; flex-direction: column; }
@@ -363,11 +363,9 @@
         .sidebar .roster-needs { min-height: 32px; }
         .sidebar .roster-place { min-height: 30px; }
       }
-      /* A phone's drawer: a finger's rows, and the roster's own head is the sheet's. */
-      dialog.sheet.drawer .roster-name { font-size: var(--fs-15); }
-      dialog.sheet.drawer .roster-line { font-size: var(--fs-13); line-height: 18px; }
-      /* …and the drawer as a phone's list (I10's phone-gaps): face, name, a plain line, when, and an ink dot; no colour or
-         weight in a line, no dot on a face (its glass still moves as it stands), the latest first. */
+      /* A phone's list (views/list.ts, a phone's home; a tablet's sidebar the same; I10's phone-gaps): face, name, a plain
+         line, when, and an ink dot; no colour or weight in a line, no dot on a face (its glass still moves as it stands),
+         the latest first. */
       .roster[data-phone] .roster-row { gap: var(--sp-3); min-height: 72px; padding: var(--sp-2); }
       .roster[data-phone] .roster-face { width: 44px; height: 44px; }
       .roster[data-phone] .gl-dot { display: none; }
@@ -384,7 +382,7 @@
       .roster-time { flex: none; min-height: 16px; font-size: var(--fs-12); line-height: 16px; color: var(--text-3); }
       .roster-mark { width: 10px; height: 10px; border-radius: var(--r-full); }
       .roster-mark[data-on] { background: var(--accent-fill); }
-      /* A list's search and + (views/sidebar.ts listActions, a phone's drawer and a tablet's sidebar): at its bottom,
+      /* A list's search and + (views/sidebar.ts listActions, a phone's list and a tablet's sidebar): at its bottom,
          within a thumb's reach (the owner's word of 28 November 2026), over the rows, which scroll under them and end
          clear of them. Search a pill, + round at the right, its menu above it; the keys reach the rows, then search, then +. */
       .roster[data-phone] { position: relative; --list-actions-h: 56px; }
@@ -401,13 +399,13 @@
       .selector-trigger.icon-only.list-plus { width: var(--list-actions-h); height: var(--list-actions-h); border: 0; border-radius: var(--r-full); background: var(--accent-fill); color: var(--on-accent); box-shadow: var(--shadow-3); }
       .selector-trigger.icon-only.list-plus:hover { background: var(--accent-fill); }
       .list-plus .sel-lead svg { width: 24px; height: 24px; }
-      /* (The sidebar reaches the screen's bottom: its bar stands above the home indicator's inset; a drawer's sheet keeps it.) */
+      /* (The sidebar reaches the screen's bottom: its bar stands above the home indicator's inset; so does a phone's list.) */
       .sidebar .roster[data-phone] .roster-body { padding-bottom: calc(var(--list-actions-h) + 2 * var(--sp-3) + var(--safe-bottom)); }
       .sidebar .list-actions { --list-bg: var(--sidebar); padding-bottom: calc(var(--sp-1) + var(--safe-bottom)); }
       .side-settings { display: none; }
 
       /* A tablet's (768–1023 px): the list as the sidebar, open beside the chat (I10's structure for tablets, the lead's
-         yes of 28 November 2026): the phone drawer's rows (views/sidebar.ts rosterNav's list), its head the mark, the name
+         yes of 28 November 2026): a phone's list's rows (views/sidebar.ts rosterNav's list), its head the mark, the name
          and search; no keys' hint and no fold, which only a desk's has. */
       @media (min-width: 768px) and (max-width: 1023px) {
         :root { --sidebar-w: 300px; }
@@ -415,7 +413,7 @@
         /* (Its head the gear and the name; its search at the list's bottom, beside +.) */
         .sidebar .side-search { display: none; }
         .sidebar .side-settings { display: inline-flex; }
-        /* (The name as a phone's drawer and the apps write it, "Invincible": the desk's spaced capitals are the desk's.) */
+        /* (The name as a phone's list and the apps write it, "Invincible": the desk's spaced capitals are the desk's.) */
         .sidebar .wordmark-text { font-size: var(--fs-20); font-weight: 750; letter-spacing: -0.02em; text-transform: none; }
       }
       @media (min-width: 1024px) { :root { --sidebar-w: 268px; } }
@@ -642,9 +640,19 @@
       /* The roster, on a phone: the arrow at a timeline's start opens it (a wide screen has it beside the pane). (Two
          classes: .btn would show it.) */
       .btn.pane-back { display: none; }
-      /* A timeline (its, an agent's, a room's) has no top bar and no bar under it: its header is whose it is. */
-      .shell[data-pane="timeline"] { --topbar-h: 0px; --tabbar-h: 0px; }
-      .shell[data-pane="timeline"] .topbar { display: none; }
+      /* A timeline (its, an agent's, a room's) has no top bar and no bar under it: its header is whose it is. A phone's list
+         neither: its head is its own. */
+      .shell:is([data-pane="timeline"], [data-pane="list"]) { --topbar-h: 0px; --tabbar-h: 0px; }
+      .shell:is([data-pane="timeline"], [data-pane="list"]) .topbar { display: none; }
+      /* A phone's home, the list (views/list.ts; the iPhone's and Android's HomeList): the screen's whole height, its head
+         (the gear at its top left, then Invincible), its rows scrolling under search and + at its bottom. */
+      .shell[data-route="list"] main.view { padding: 0; }
+      .list-page { display: flex; flex-direction: column; height: 100dvh; padding: 0 calc(var(--sp-2) + var(--safe-right)) 0 calc(var(--sp-2) + var(--safe-left)); }
+      .list-head { flex: none; display: flex; align-items: center; gap: var(--sp-1); min-height: calc(56px + var(--safe-top)); padding: var(--safe-top) var(--sp-2) 0 0; }
+      .list-head h1 { margin: 0; font-size: var(--fs-20); font-weight: 750; letter-spacing: -0.02em; }
+      .list-page .roster { --list-bg: var(--bg); }
+      .list-page .roster[data-phone] .roster-body { padding-bottom: calc(var(--list-actions-h) + 2 * var(--sp-3) + var(--safe-bottom)); }
+      .list-page .list-actions { padding-bottom: calc(var(--sp-3) + var(--safe-bottom)); }
       @media (max-width: 767px) {
         .btn.pane-back { display: inline-flex; }
       }
@@ -1153,24 +1161,9 @@
         /* A sheet's buttons, in its foot or at the end of its form, thumb-sized and as wide as the sheet. */
         :is(.sheet-foot, dialog.sheet .form-actions) .btn { flex: 1; min-height: 48px; border-radius: var(--r-full); }
       }
-      /* The drawer (views/places.ts: Home's I-beam, "…", or a swipe from the left edge, wherever no sidebar shows): the
-         screen's whole height at its left, sliding in on the drawer's curve; a swipe back towards the edge closes it. */
-      dialog.sheet.drawer {
-        width: min(360px, calc(100vw - 48px)); max-width: min(360px, calc(100vw - 48px)); height: 100dvh; max-height: 100dvh; margin: 0 auto 0 0;
-        border: 0; border-right: 1px solid var(--border); border-radius: 0 28px 28px 0; box-shadow: var(--shadow-3);
-        padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left); opacity: 1; transform: translateX(-100%); touch-action: pan-y;
-        transition: transform var(--d-sheet) var(--ease-drawer), overlay var(--d-sheet) allow-discrete, display var(--d-sheet) allow-discrete;
-      }
-      dialog.sheet.drawer[open].shown { transform: none; transition: transform var(--d-sheet) var(--ease-drawer), overlay var(--d-sheet) allow-discrete, display var(--d-sheet) allow-discrete; }
-      dialog.sheet.drawer .sheet-handle { display: none; }
-      dialog.sheet.drawer .sheet-head { align-items: center; padding: var(--sp-4) var(--sp-4) var(--sp-2) var(--sp-3); }
-      dialog.sheet.drawer .sheet-head h2 { font-size: var(--fs-20); font-weight: 750; letter-spacing: -0.02em; }
-      /* (The gear in a list's head, the drawer's and a tablet's sidebar's: as the apps draw it, beside the name; a small
+      /* (The gear in a list's head, a phone's and a tablet's sidebar's: as the apps draw it, beside the name; a small
          button's 14 px made its teeth a blur.) */
       .btn.icon-only.head-gear > svg { width: 18px; height: 18px; }
-      /* (Its rows scroll in the list, so search and + stay at its bottom.) */
-      dialog.sheet.drawer .sheet-body { flex: 1; min-height: 0; overflow: hidden; gap: 0; padding: 0 var(--sp-2); }
-      .sheet-lead { flex: none; display: grid; place-items: center; width: 40px; height: 40px; }
 
       /* ---------- command palette ---------- */
       dialog.palette {
@@ -1349,7 +1342,7 @@
       .toast .toast-close:hover { color: var(--text); }
       /* Each control of an alert takes a finger: 44 px to touch however small it is drawn (an action's reach grows up and
          down only, so it never takes its neighbour's). */
-      :is(.toast, .banner-pill, .sheet-head) .btn.sm::after { content: ""; position: absolute; inset: calc((var(--control-h-sm) - 44px) / 2); }
+      :is(.toast, .banner-pill, .sheet-head, .list-head) .btn.sm::after { content: ""; position: absolute; inset: calc((var(--control-h-sm) - 44px) / 2); }
       .toast .toast-action::after { inset: calc((var(--control-h-sm) - 44px) / 2) 0; }
 
       /* ---------- markdown ---------- */

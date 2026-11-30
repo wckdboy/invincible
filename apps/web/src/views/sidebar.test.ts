@@ -1,36 +1,43 @@
 import { describe, expect, test } from "bun:test";
 
 /*
- * A phone's list (the drawer, views/sidebar.ts openRoster), held to the owner's rules and the iPhone's list (the lead's
- * word, 30 November 2026): the gear at its top left, your node's quiet status at its foot, and each row's line as wide as
- * the row allows. The page has no DOM here, so what it is made of is read from its source; the pictures
- * (apps/web/measure/first-load.ts --shots, sheet-roster) show it drawn.
+ * A phone's list (views/list.ts, its home since list-first phones; the rows views/sidebar.ts rosterNav's), held to the
+ * owner's rules and the iPhone's and Android's lists (the lead's word, 30 November 2026): the gear at its top left, your
+ * node's quiet status at its foot, each row's line as wide as the row allows, and back coming home to it. The page has
+ * no DOM here, so what it is made of is read from its source; the pictures (apps/web/measure/first-load.ts --shots,
+ * list) show it drawn.
  */
 
 const source = (name: string) => Bun.file(new URL(name, import.meta.url)).text();
-/** openRoster's openSheet({ ... }) call, as written. */
-const listSheet = async () => /export function openRoster[^]*?openSheet\(\{([^]*?)\n {2}\}\);/.exec(await source("./sidebar.ts"))![1]!;
 
 describe("a phone's list", () => {
-  test("has its gear at its top left, before its title, as the iPhone's: a sheet's head takes what starts it before the title", async () => {
-    const sheet = await listSheet();
-    expect(sheet).toMatch(/\bstart: [^\n]*headGear\(/);
-    expect(sheet).not.toMatch(/\bactions:/);
-    // (Its first row is your agent's I-beam: the head doesn't draw it again beside the title.)
-    expect(sheet).not.toMatch(/\blead:/);
-    const dialog = await source("../ui/dialog.ts");
-    const head = /const head = h\(\n\s*"header",[^]*?\n {2}\);/.exec(dialog)![0];
-    expect(head.indexOf("options.start")).toBeGreaterThan(0);
-    expect(head.indexOf("options.start")).toBeLessThan(head.indexOf("options.title"));
+  test("is a page, its home: its head the gear at its top left, then Invincible, as the iPhone's and Android's", async () => {
+    const list = await source("./list.ts");
+    // (Its head, in order: the gear (Settings), then the title; its rows the list a tablet's sidebar is.)
+    expect(list).toMatch(/h\("header", \{ class: "list-head" \}, [^\n]*headGear\([^\n]*h\("h1", \{ id: "list-title" \}, "Invincible"\)\)/);
+    expect(list).toMatch(/rosterNav\(ctx, .*\{ list: true \}\)/);
+  });
+
+  test("is where back comes home to on a phone, by the way the app came where it came from there: no drawer", async () => {
+    const [sidebar, shell, dialog] = await Promise.all([source("./sidebar.ts"), source("../shell.ts"), source("../ui/dialog.ts")]);
+    // The arrow at a thread's start, the top bar's, and a swipe from the left edge.
+    expect(sidebar).toMatch(/class: "btn ghost sm icon-only pane-back"[^\n]*onclick: \(\) => backToList\(ctx\)/);
+    expect(shell).toMatch(/icon: "chevron-left", onClick: \(\) => backToList\(ctx\)/);
+    expect(shell).toMatch(/if \(decided\) backToList\(ctx\);/);
+    // (Popped to the list it came from, lib/back.ts, whose tests walk it; else the list opened.)
+    expect(sidebar).toMatch(/const steps = backSteps\(stampOf\(history\.state\)\);\s*if \(steps < 0\) history\.go\(steps\);\s*else ctx\.navigate\("list"\);/);
+    expect(shell).toMatch(/entry = stampedAs\(own, entry, route === "list"\);/);
+    // The drawer is gone, and with it a sheet from the left edge.
+    for (const text of [sidebar, shell]) expect(text).not.toContain("openRoster");
+    expect(dialog).not.toContain('side?: "left"');
   });
 });
 
 describe("a phone's list, at its foot", () => {
-  test("says your node quietly, with its rows (so its coming moves nothing), and its head says only Invincible", async () => {
+  test("says your node quietly, with its rows (so its coming moves nothing)", async () => {
     const sidebar = await source("./sidebar.ts");
     // (Everything else and the node's line come in with the rows: one replace, once the team is known.)
     expect(sidebar).toMatch(/replace\(moreSlot, place\("more", "more", "Everything else"\), nodeLine\)/);
-    expect(await listSheet()).not.toMatch(/\bdescription:/);
   });
 });
 

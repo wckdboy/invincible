@@ -120,7 +120,7 @@ export const nextId = (prefix = "g"): string => `${prefix}-${++uid}`;
  */
 /**
  * Where the app is list-first, a phone's or a tablet's (I10's phone-gaps and its structure, the lead's word of 28
- * November 2026): the list (a phone's drawer, a tablet's sidebar) and a chat, its bar back, the name pill and •••,
+ * November 2026): the list (a phone's home, a tablet's sidebar) and a chat, its bar back, the name pill and •••,
  * nothing pinned between its messages and its box, Send steering while it works. From 1024 px, the desk (T3 Code's).
  */
 export const LIST_WIDTH = "(max-width: 1023px)";

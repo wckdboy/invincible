@@ -14,6 +14,7 @@ import { appMark, agentFace, orb } from "./ui/orb.ts";
 import { guardianMark } from "./ui/glass.ts";
 import { agentMark } from "./ui/mark.ts";
 import { agentOfCaller } from "./lib/roster.ts";
+import { type Stamp, stampedAs, stampOf, withStamp } from "./lib/back.ts";
 import { type Findable, listFinds } from "./lib/find.ts";
 import { type Command, isPaletteOpen, openPalette, type PaletteSource } from "./ui/palette.ts";
 import { toast } from "./ui/toast.ts";
@@ -51,7 +52,7 @@ import { forgetThisBrowser, groupOf, openSettingsSheet, settingsView } from "./v
 import { evalsView } from "./views/evals.ts";
 import { teamView } from "./views/team.ts";
 import { homeView } from "./views/home.ts";
-import { openRoster, type Sidebar, sidebarNav } from "./views/sidebar.ts";
+import { backToList, type Sidebar, sidebarNav } from "./views/sidebar.ts";
 import { deskNav, deskThreadRows } from "./views/desk-nav.ts";
 import { taskView } from "./views/task.ts";
 import { giveToAgents, openDirect } from "./views/team-forms.ts";
@@ -60,10 +61,12 @@ import { homeTimes, tableOf } from "./views/roster.ts";
 import { teamLocation } from "./lib/team.ts";
 import { openAddKey, vaultView } from "./views/vault.ts";
 import { seatsView } from "./views/seats.ts";
+import { listView } from "./views/list.ts";
 
 /** Each place's page (the places themselves, and where each is reached from, are lib/nav.ts). */
 const VIEWS: Record<Route, View> = {
   home: homeView,
+  list: listView,
   chat: chatView,
   team: teamView,
   task: taskView,
@@ -111,6 +114,8 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   const home = (): Route => homeOf(visible, { narrow: narrow.matches });
 
   let current: Route | null = null;
+  /** The stamp of the entry the app is on (lib/back.ts). */
+  let entry: Stamp | null = null;
   let viewScope: Scope | null = null;
   let pending: { route: Route; opts: NavigateOptions } | null = null;
   let titleObserver: IntersectionObserver | null = null;
@@ -180,10 +185,9 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   const topTitle = h("span", { class: "title" });
 
   // The roster (views/sidebar.ts): a sidebar beside the pane on a wide screen, a rail of faces on one between. A phone has
-  // none: the arrow at a timeline's start, the top bar's button or a swipe from the left edge opens it as a drawer.
-  // Made only where it shows (from 768 px), and again as the screen grows to that: a phone's roster is its drawer, made as
-  // it opens, so a phone does none of the sidebar's work (its faces, its table kept true; it was made there and hidden, and
-  // a phone's first render paid for it).
+  // none: its home is the list (views/list.ts), and the arrow at a thread's start, the top bar's button or a swipe from the
+  // left edge goes back to it. Made only where it shows (from 768 px), and again as the screen grows to that, so a phone
+  // does none of the sidebar's work.
   // From 1024 px it is a desk's: T3 Code's projects and their threads (views/desk-nav.ts); between 768 and 1023 px the rail.
   let sidebar: Sidebar | null = null;
   let sidebarKind: "desk" | "rail" | null = null;
@@ -208,9 +212,9 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   // Search on a phone: a button at the top bar's end, which the palette grows out of.
   const searchButton = (): HTMLButtonElement =>
     button("Search", { variant: "ghost", iconOnly: true, icon: "search", onClick: (event) => ctx.palette(undefined, event.currentTarget as Element), label: `Search and commands (${isMac() ? "⌘" : "Ctrl"}+K)` });
-  // The roster, on a phone: its agents, what needs you, and everything else, from the top bar's start (or a swipe).
+  // Back to the list, a phone's home, from the top bar's start (or a swipe from the left edge).
   const rosterButton = (): HTMLButtonElement => {
-    const el = button("Your agents", { variant: "ghost", iconOnly: true, icon: "chevron-left", onClick: () => openRoster(ctx) });
+    const el = button("Your agents", { variant: "ghost", iconOnly: true, icon: "chevron-left", onClick: () => backToList(ctx) });
     el.classList.add("roster-button");
     return el;
   };
@@ -275,9 +279,9 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
     { capture: true, passive: true, signal: lifetime.signal },
   );
 
-  // ---------- the drawer by a finger ----------
-  // A swipe from the screen's left edge opens the drawer wherever no sidebar shows, as the iPhone's (lib/swipe.ts); not
-  // over a row scrolled across, which the swipe scrolls back instead.
+  // ---------- back by a finger ----------
+  // A swipe from the screen's left edge goes back to the list wherever no sidebar shows, as the iPhone's back gesture
+  // (lib/swipe.ts); not on the list itself, and not over a row scrolled across, which the swipe scrolls back instead.
   const sidebarShows = (): boolean => Boolean(sidebar) && !narrow.matches && !sidebarCollapsed();
   const scrolledAcross = (target: EventTarget | null): boolean => {
     for (let el = target instanceof Element ? target : null; el; el = el.parentElement) if (el.scrollLeft > 0) return true;
@@ -289,7 +293,7 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
     (event) => {
       const touch = event.touches[0];
       const at = touch ? { x: touch.clientX, y: touch.clientY } : null;
-      edge = at && event.touches.length === 1 && fromEdge(at) && !sidebarShows() && !isPaletteOpen() && !document.querySelector("dialog[open]") && !scrolledAcross(event.target) ? at : null;
+      edge = at && event.touches.length === 1 && current !== "list" && fromEdge(at) && !sidebarShows() && !isPaletteOpen() && !document.querySelector("dialog[open]") && !scrolledAcross(event.target) ? at : null;
     },
     { passive: true, signal: lifetime.signal },
   );
@@ -298,10 +302,10 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
     (event) => {
       const touch = event.touches[0];
       if (!edge || !touch) return;
-      const decided = swiped(edge, { x: touch.clientX, y: touch.clientY }, 1);
+      const decided = swiped(edge, { x: touch.clientX, y: touch.clientY });
       if (decided === null) return;
       edge = null;
-      if (decided) openRoster(ctx);
+      if (decided) backToList(ctx);
     },
     { passive: true, signal: lifetime.signal },
   );
@@ -326,7 +330,7 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
 
   // ---------- live chrome ----------
   // One count of what needs you, everywhere (the iPhone's): the page's title and the app's icon say the count Home's
-  // header, its Needs you and the drawer say (views/needs.ts needsCount: each thing waiting, and each task that needs
+  // header, its Needs you and the list say (views/needs.ts needsCount: each thing waiting, and each task that needs
   // you), never the Inbox's alone beside it.
   const needsNow = (): number => {
     const work = hasWork ? workNow(ctx) : null;
@@ -388,8 +392,9 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
 
   /** How often the team is asked for (while the node's live stream is down): every two seconds where the work is the page
    * (Home, a task, the agents), slowly while it is only the sidebar, never when nothing shows it. */
-  const watch = (): void => live.watchTeam(!hasWork ? null : current === "home" || current === "task" || current === "team" ? 2000 : narrow.matches ? null : 6000);
-  narrow.addEventListener("change", () => (watch(), syncSidebar()), { signal: lifetime.signal });
+  const watch = (): void => live.watchTeam(!hasWork ? null : current === "home" || current === "list" || current === "task" || current === "team" ? 2000 : narrow.matches ? null : 6000);
+  // (A phone's list grown to a wider screen is its sidebar there: the pane goes to your agent's conversation.)
+  narrow.addEventListener("change", () => (watch(), syncSidebar(), current === "list" && !narrow.matches && render()), { signal: lifetime.signal });
   desk.addEventListener("change", () => syncSidebar(), { signal: lifetime.signal });
 
   function render(): void {
@@ -405,6 +410,12 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
       openWaiting(ctx, "approval" in opts && typeof opts.approval === "string" ? opts.approval : undefined);
       return;
     }
+    // A phone's home is its list; a wider screen has the list as its sidebar, and its address opens your agent's chat.
+    if (route === "list" && !narrow.matches) {
+      history.replaceState(history.state, "", "#/chat");
+      render();
+      return;
+    }
     // A tablet opens Settings as a sheet over the list and the chat (I10's structure), its address too.
     if (route === "settings" && tabletWide.matches) {
       // (The group it named opens in the sheet: read before the address is the chat's.)
@@ -417,11 +428,15 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
     viewScope?.dispose();
     viewScope = new Scope();
     const changed = current !== route;
+    // (Each entry stamped as the app comes to it, for the way back to a phone's list: lib/back.ts.)
+    const own = stampOf(history.state);
+    entry = stampedAs(own, entry, route === "list");
+    if (own?.at !== entry.at || own.list !== entry.list) history.replaceState(withStamp(history.state, entry), "");
     current = route;
     shell.dataset.route = route;
     // A thread (its, an agent's, a room's, a task's) has no top bar: its header is whose it is. On a phone it is the whole
-    // screen, its arrow opening the roster.
-    shell.dataset.pane = route === "chat" || route === "task" || (route === "team" && opts.room) ? "timeline" : "page";
+    // screen, its arrow going back to the list.
+    shell.dataset.pane = route === "list" ? "list" : route === "chat" || route === "task" || (route === "team" && opts.room) ? "timeline" : "page";
     sidebarAt = { route, room: route === "team" ? (opts.room ?? null) : null, task: route === "task" ? (opts.task ?? null) : null };
     sidebar?.at(sidebarAt);
     watch();
@@ -702,9 +717,9 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   if (location.hash !== landing) history.replaceState(null, "", landing);
   render();
   work();
-  // A phone's roster is a drawer, made as it opens (views/sidebar.ts openRoster), and a phone's chat doesn't watch the
-  // team: the team it lists is read once the page is up, so the drawer opens whole the first time (the lead's note, 27
-  // November 2026). Not on the page's way up: the sidebar's reading there slowed a phone's first render.
+  // A phone's chat doesn't watch the team: the team its list shows is read once the page is up, so the list is whole when
+  // the way back comes to it (the lead's note, 27 November 2026). Not on the page's way up: the sidebar's reading there
+  // slowed a phone's first render. (The list, a phone's home, reads it as it opens.)
   if (hasWork && can("chat")) {
     const early = setTimeout(() => {
       if (narrow.matches && !live.team.value) void live.refreshTeam();

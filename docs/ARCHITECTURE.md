@@ -576,9 +576,9 @@ The models layer, carried (§10):
 ## 8. Clients
 
 - **One interface, every device.**
-  - Phones: no tab bar. Home is your agent: the agents in a strip, what needs you (decisions only, each with its one
-    answer in place), then the work by proof; a bar at its foot to search, ask and give; a drawer for every other place,
-    two taps from Home; notifications and `invincible://` links that land on the exact task, agent, approval or chat.
+  - Phones: no tab bar, list-first (the owner's word, 28 November 2026). Home is the list: your agent pinned, then the
+    agents and the rooms, each opening its chat; the gear at its top left, search and + at its bottom right; every other
+    place under Everything else; notifications and `invincible://` links that land on the exact task, agent, approval or chat.
   - Every client keeps up over the node's live stream (core's live.ts): nothing asked while nothing changes, a dead link
     told within three of the node's beats (4.5 s), and the stream opened again from where it left off, so a renewal
     reads only what changed meanwhile.

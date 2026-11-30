@@ -14,7 +14,7 @@ const BEFORE: Record<string, [scope: AnyScope | null, alsoFor?: AnyScope]> = {
   connectors: ["mind:read"], settings: [null],
 };
 /** Places added since, each for any device that may chat (More for any). */
-const ADDED = ["more", "home", "task"];
+const ADDED = ["more", "home", "task", "list"];
 const OWNER: AnyScope[] = ["chat", "mind:read", "mind:write", "vault:read", "vault:write", "brain:write", "fleet:admin", "sandbox"];
 const device = (...scopes: AnyScope[]) => placesFor((scope) => scopes.includes(scope));
 const ids = (places: readonly { id: string }[]) => places.map((place) => place.id);
@@ -94,8 +94,6 @@ describe("the app's places", () => {
     expect(index.every((group) => group.places.length > 0)).toBe(true);
   });
 
-  // Your words, 26 November 2026: "agent first ([the primary])"; on a phone, no tab bar: Home is the primary. And I11: at
-  // desktop width the drawer's places are a sidebar that stays open, with Home beside it.
   test("an approval has an address of its own, kept when the app opens at it: its card first in the Inbox", () => {
     const id = "a_0123456789abcdefghijkl";
     expect(hashOf("inbox", { approval: id })).toBe(`#/inbox?a=${id}`);
@@ -105,11 +103,19 @@ describe("the app's places", () => {
     expect(routeOf(`#/inbox?a=${id}`, PLACES as never)).toBe("inbox");
   });
 
-  // The owner's word, 27 November 2026: "something like t3code on desktop, and openmausbot/grokbot on mobile": the app opens
-  // on your agent's conversation, as T3 Code opens on a thread, with the roster beside it (or a swipe away on a phone).
-  test("a phone and a wide screen both open on your agent's conversation; a device that may not chat opens on its Inbox", () => {
-    expect(homeOf(device(...OWNER), { narrow: true })).toBe("chat");
+  // The owner's word, 27 November 2026: "something like t3code on desktop, and openmausbot/grokbot on mobile": a wide screen
+  // opens on your agent's conversation, as T3 Code opens on a thread, with the roster beside it; and of 28 November 2026,
+  // for phones, list-first as Grok Bot: home is the list (the lead's word of 30 November 2026, the web as the apps).
+  test("a phone opens on its list, a wider screen on your agent's conversation; a device that may not chat opens on its Inbox", () => {
+    // (The owner's word of 28 November 2026, list-first phones as Grok Bot's: home is the list, each row opening its chat.
+    // A wider screen has the list as its sidebar, and opens on the conversation as T3 Code opens on a thread.)
+    expect(homeOf(device(...OWNER), { narrow: true })).toBe("list");
     expect(homeOf(device(...OWNER), { narrow: false })).toBe("chat");
+    // The list is an address of its own, #/list, and listed nowhere: no key, not in More, not among the palette's pages.
+    expect(routeOf("#/list", device(...OWNER))).toBe("list");
+    expect(PLACES.find((place) => place.id === "list")).toMatchObject({ scope: "chat", key: "" });
+    expect(ids(goToOf(device(...OWNER)))).not.toContain("list");
+    expect(moreIndex(device(...OWNER)).flatMap((group) => ids(group.places))).not.toContain("list");
     for (const narrow of [true, false]) {
       expect(homeOf(device("mind:read"), { narrow })).toBe("inbox");
       expect(homeOf(device(), { narrow })).toBe("inbox");
@@ -129,20 +135,21 @@ describe("the app's places", () => {
     expect(index.slice(1)).toEqual(moreIndex(device(...OWNER)));
     const listed = index.flatMap((group) => ids(group.places));
     expect(new Set(listed).size).toBe(listed.length);
-    // Nothing this device may see is out of reach: what isn't listed is a tap away anywhere (Home, the primary), or a row's.
-    expect(ids(device(...OWNER)).filter((id) => !listed.includes(id)).sort()).toEqual(["chat", "home", "more", "task"]);
+    // Nothing this device may see is out of reach: what isn't listed is a tap away anywhere (Home, the primary, a phone's
+    // list, which back comes home to), or a row's.
+    expect(ids(device(...OWNER)).filter((id) => !listed.includes(id)).sort()).toEqual(["chat", "home", "list", "more", "task"]);
     // A device that may only read sees only what it may open, and no Agents.
     expect(placesIndex(device("mind:read")).every((group) => group.heading !== null)).toBe(true);
   });
 
-  test("every place has its own key after G, and none is G itself; a task's thread has none, and the palette doesn't offer it", () => {
+  test("every place has its own key after G, and none is G itself; a task's thread and a phone's list have none, and the palette offers neither", () => {
     const keyed = keyedOf(PLACES as typeof PLACES & import("./nav.ts").Place[]);
     const keys = keyed.map((place) => place.key);
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys).not.toContain("g");
-    expect(ids(PLACES.filter((place) => !keyed.includes(place)))).toEqual(["task"]);
+    expect(ids(PLACES.filter((place) => !keyed.includes(place)))).toEqual(["list", "task"]);
     expect(ids(goToOf(device(...OWNER)))).not.toContain("task");
-    expect(goToOf(device(...OWNER))).toHaveLength(device(...OWNER).length - 1);
+    expect(goToOf(device(...OWNER))).toHaveLength(device(...OWNER).length - 2);
     // The keys people already know still go where they went (Work's, J, to Home, where the work is now).
     const key = (id: string) => PLACES.find((place) => place.id === id)!.key;
     expect([key("overview"), key("inbox"), key("chat"), key("team"), key("fleet"), key("settings"), key("home")]).toEqual(["o", "i", "c", "h", "f", ",", "j"]);

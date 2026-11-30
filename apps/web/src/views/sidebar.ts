@@ -3,7 +3,6 @@ import type { Ctx, Route } from "../context.ts";
 import { type AgentState, primaryState, withState } from "../lib/agent-state.ts";
 import { glassState } from "@invincible/core/glass";
 import { button, dot, kbd } from "../ui/controls.ts";
-import { openSheet } from "../ui/dialog.ts";
 import { arrowsThrough, h, isMac, replace } from "../ui/dom.ts";
 import { guardianMark } from "../ui/glass.ts";
 import { icon, type IconName } from "../ui/icons.ts";
@@ -13,8 +12,8 @@ import { needsCount } from "./needs.ts";
 import { homeTimes, tableOf, tableSources } from "./roster.ts";
 import { askProjects, projectNames, workNow, workSources } from "./work-rows.ts";
 import { editAgent, editRoom, openDirect } from "./team-forms.ts";
-import { placesFor, taskOf } from "../lib/nav.ts";
-import { teamLocation } from "../lib/team.ts";
+import { backSteps, stampOf } from "../lib/back.ts";
+import { placesFor } from "../lib/nav.ts";
 import { listTime } from "../lib/time.ts";
 import { TABLET_WIDTH } from "../ui/dom.ts";
 import { openSettingsSheet } from "./settings.ts";
@@ -23,7 +22,7 @@ import { startNewChat } from "./chat.ts";
 
 /*
  * The roster (the owner's word of 27 November 2026: "something like t3code on desktop, and openmausbot/grokbot on
- * mobile"): a wide screen's sidebar, an icon rail on a screen between, and a phone's drawer, the same list in each. What
+ * mobile"): a wide screen's sidebar, the list beside the chat on a tablet, and a phone's home (views/list.ts), the same list in each. What
  * needs you first, its count, to its page; then your agent, with its line; then each agent (its glass, its state the
  * glass's dot, its name and its latest line, muted), each room and each project. At its foot the work, Settings,
  * everything else and the machine it talks to. Drawn from the table the app has (views/roster.ts tableOf) and kept true
@@ -54,12 +53,12 @@ interface Row {
 }
 
 /**
- * [look].list: the list, as a phone's drawer and a tablet's sidebar show it (I10's phone-gaps and structure, the lead's
+ * [look].list: the list, as a phone's home and a tablet's sidebar show it (I10's phone-gaps and structure, the lead's
  * word of 28 November 2026): your agent pinned, then every agent and room the latest first, each its face (its glass
  * moves as it stands, no dot on it), its name, its line in plain words (RosterRow.plain), and at its end when, and an
  * ink dot where something waits on you or is new; no Needs you row (each ask is in its own chat), no section's head, no
- * projects; Everything else its last row, and your node's quiet line under it. Settings is the gear in its head (the
- * drawer's at its top left, the sidebar's), and search and + (a new chat, agent or room) sit at its bottom, within a
+ * projects; Everything else its last row, and your node's quiet line under it. Settings is the gear at the top left of
+ * its head (views/list.ts's, the sidebar's), and search and + (a new chat, agent or room) sit at its bottom, within a
  * thumb's reach (the owner's word of 28 November 2026).
  */
 export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?: boolean } = {}): Roster {
@@ -286,7 +285,7 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
 }
 
 /** Whether this device sees a place. */
-const placesHave = (ctx: Ctx, id: Route): boolean => placesFor(ctx.can).some((place) => place.id === id);
+export const placesHave = (ctx: Ctx, id: Route): boolean => placesFor(ctx.can).some((place) => place.id === id);
 
 export interface Sidebar {
   el: HTMLElement;
@@ -333,26 +332,20 @@ export function sidebarNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   };
 }
 
-/** A phone's drawer: the roster from the screen's left edge (the menu in a page's header, or a swipe), as a phone's list. */
-export function openRoster(ctx: Ctx): void {
-  const roster = rosterNav(ctx, () => sheet.close(), { list: true });
-  const sheet = openSheet({
-    // (Its title alone: your node's line is at the list's foot.)
-    title: "Invincible",
-    // (Its head: the gear at its top left, as the iPhone's list has it, then the title; search and + are at the list's
-    // bottom right, and its first row is your agent's I-beam.)
-    start: placesHave(ctx, "settings") ? headGear(() => (sheet.close(), ctx.navigate("settings"))) : null,
-    side: "left",
-    body: roster.el,
-    initialFocus: () => roster.el.querySelector<HTMLElement>("[aria-current='page']") ?? roster.el.querySelector<HTMLElement>(".roster-row"),
-    onClose: () => roster.dispose(),
-  });
-  roster.at(whereNow());
-  void ctx.live.refreshTeam();
+/**
+ * Back to a phone's list, its home (views/list.ts; the owner's word of 28 November 2026, list-first phones): popped to
+ * the list the app came from, however many chats were opened since (lib/back.ts, from the stamp the shell sets on each
+ * entry), else the list opened (a link opened cold). The arrow at a thread's start, a page's top bar's, and a swipe from
+ * the screen's left edge take it.
+ */
+export function backToList(ctx: Ctx): void {
+  const steps = backSteps(stampOf(history.state));
+  if (steps < 0) history.go(steps);
+  else ctx.navigate("list");
 }
 
-/** Settings in a list's head, a phone's drawer's and a tablet's sidebar's: the gear, as the apps have it. */
-function headGear(onClick: () => void): HTMLButtonElement {
+/** Settings in a list's head, a phone's and a tablet's sidebar's: the gear, as the apps have it. */
+export function headGear(onClick: () => void): HTMLButtonElement {
   const gear = button("Settings", { variant: "ghost", size: "sm", iconOnly: true, icon: "gear", onClick });
   gear.classList.add("head-gear");
   return gear;
@@ -399,13 +392,7 @@ function listActions(ctx: Ctx, picked: () => void): HTMLElement {
   return h("div", { class: "list-actions" }, search, plus.el);
 }
 
-/** Where the address is now (for the drawer's mark): its place, and the room or the task it names. */
-function whereNow(): { route: Route; room: string | null; task: string | null } {
-  const route = (location.hash.match(/^#\/([a-z]+)/)?.[1] ?? "chat") as Route;
-  return { route, room: route === "team" ? (teamLocation(location.hash).room ?? null) : null, task: route === "task" ? taskOf(location.hash) : null };
-}
-
-/** The arrow at a timeline's start, on a phone (a wide screen has the roster beside it): it opens the roster. */
+/** The arrow at a thread's start, on a phone (a wider screen has the list beside it): back to the list, its home. */
 export function rosterBack(ctx: Ctx): HTMLButtonElement {
-  return h("button", { type: "button", class: "btn ghost sm icon-only pane-back", "aria-label": "Your agents", title: "Your agents", onclick: () => openRoster(ctx) }, icon("chevron-left", { size: 16 }));
+  return h("button", { type: "button", class: "btn ghost sm icon-only pane-back", "aria-label": "Your agents", title: "Your agents", onclick: () => backToList(ctx) }, icon("chevron-left", { size: 16 }));
 }

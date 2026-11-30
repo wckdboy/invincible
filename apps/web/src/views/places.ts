@@ -5,7 +5,7 @@ import { h } from "../ui/dom.ts";
 
 /*
  * Every place, as More (#/more) lists them: the whole index as a page, with a line saying what is in each. The agents,
- * what needs you and your agent are the roster's (views/sidebar.ts: a wide screen's sidebar, a phone's drawer); this is
+ * what needs you and your agent are the roster's (views/sidebar.ts: a wide screen's sidebar, a phone's list); this is
  * everything else, and the command palette reaches each place too.
  */
 

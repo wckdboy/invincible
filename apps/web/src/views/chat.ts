@@ -236,7 +236,7 @@ async function refreshProjects(api: Api): Promise<void> {
   }
 }
 
-/** For the drawer: told when your kept chats (or projects) change. */
+/** Told when your kept chats (or projects) change. */
 export function onChatsChanged(fn: () => void): () => void {
   keptChanged.add(fn);
   return () => keptChanged.delete(fn);
@@ -767,7 +767,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   const composerBranch = h("span", { class: "tech ellipsis", hidden: true });
   const answers = h("span", { class: "chat-as ellipsis" });
   const who = h("button", { class: "chat-who", type: "button", onclick: () => openInHand(ctx) }, face, h("span", { class: "chat-who-text" }, h("span", { class: "chat-name" }, "Your agent", answers), nowLine));
-  // On a phone its conversation is the whole screen: its arrow opens the roster.
+  // On a phone its conversation is the whole screen: its arrow goes back to the list, its home.
   const back = rosterBack(ctx);
   // Needs you, one tap from it, counting what waits for you that is no other agent's (theirs is on their own rows).
   const inboxCount = h("span", { class: "count", hidden: true });
@@ -1833,7 +1833,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     if (thread.turns.length) newConversation(opts.project);
     else startIn = opts.project;
   } else if (!opts.conversation && !opts.query && canChat) restoreOpenChat(ctx.api);
-  // All your chats, from the drawer.
+  // All your chats, where an address asks for them.
   if (opts.intent === "history" && canChat) openHistory();
   // (After the chat you had open is asked for, so a welcome that is only passing through shows none of it.)
   asks?.render();

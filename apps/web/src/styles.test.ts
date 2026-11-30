@@ -72,7 +72,7 @@ describe("the stylesheet", () => {
         const computed = px(size.trim(), vars);
         if (!(computed >= 16)) small.push(`${targets.join(", ")}: ${size.trim()} = ${computed}px`);
       }
-      // (A phone is under 768 px, where the roster becomes a drawer; a touch screen of any width is one too.)
+      // (A phone is under 768 px, where the list is its home; a touch screen of any width is one too.)
       expect({ screen, small }).toEqual({ screen, small: screen.touch || screen.width < 768 ? [] : small });
     }
   });

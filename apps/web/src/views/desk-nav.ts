@@ -24,7 +24,7 @@ import { editProject } from "./project-edit.ts";
 
 /*
  * A desk's sidebar, from 1024 px (the owner's word of 28 November 2026: "a near copy of t3code"; the lead gave the wide
- * layout to the Mac desktop work, a phone's drawer and the rail between staying views/sidebar.ts's). T3 Code's shape:
+ * layout to the Mac desktop work, a phone's list and a tablet's staying views/sidebar.ts's). T3 Code's shape:
  * the app's mark with a new chat, search and the fold; your agent, its own chats folded under it; what needs you; your
  * projects, each with its threads newest first (lib/threads.ts: its agents' tasks and your agent's chats in it); your
  * agents and rooms; at its foot the node and Settings. A thread is one line: its face and dot, its title, how long ago.

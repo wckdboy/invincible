@@ -21,7 +21,7 @@ interface PlaceSpec {
   label: string;
   icon: IconName;
   /** Where it's reached from: the top of the app (primary), a heading of the index, its row (a thread: a task's own
-   * address, never listed), or (null) the index itself. */
+   * address; and a phone's list, its home: neither ever listed), or (null) the index itself. */
   under: "primary" | "thread" | keyof typeof HEADINGS | null;
   scope: AnyScope | null;
   /** Also listed (read-only) for devices holding this scope. */
@@ -43,6 +43,11 @@ const LIST = [
   { id: "home", label: "Work", icon: "layers", under: "primary", scope: "chat", key: "j", keywords: ["home", "work", "tasks", "projects", "threads", "repositories", "under way", "needs you", "jobs", "code", "today"], about: "What needs you, and every task" },
   // (Its address stays #/team, and #/agents is the same page. Its older names still find it.)
   { id: "team", label: "Agents", icon: "agents", under: "primary", scope: "chat", key: "h", keywords: ["agents", "give", "rooms", "messages", "tasks", "coordination", "team", "hermes"], about: "The agents: who works on what, their rooms" },
+  // A phone's home, the list (#/list; the owner's word of 28 November 2026, list-first phones as Grok Bot's: "like a chat
+  // app, with the primary at the top, the other agents, and a settings menu"): your agent pinned, then every agent and
+  // room, each row opening its chat; the gear, search and + about it. Where the app opens on a phone; a wider screen has
+  // it as its sidebar, and #/list opens your agent's conversation there.
+  { id: "list", label: "Invincible", icon: "agents", under: "thread", scope: "chat", key: "", keywords: [], about: "" },
   // A task's own thread (#/task/<id>): its brief, its work folded, what proves it, and its details. Opened from its row;
   // #/task alone opens the one that needs you most.
   { id: "task", label: "Task", icon: "layers", under: "thread", scope: "chat", key: "", keywords: [], about: "" },
@@ -126,12 +131,14 @@ export function landingOf(route: Route, hash: string): string {
 export const primaryOf = (visible: Place[]): Place[] => visible.filter((place) => place.under === "primary");
 
 /**
- * The place the app opens on, and falls back to: your agent's own conversation (the owner's word, 27 November 2026:
- * "something like t3code on desktop, and openmausbot/grokbot on mobile"), with the roster beside it on a wide screen and a
- * swipe away on a phone (views/sidebar.ts). A device that may not chat opens on its Inbox. (The screen is asked still, so
- * the rule can tell them apart again.)
+ * The place the app opens on, and falls back to. On a phone, its list (the owner's word of 28 November 2026, list-first
+ * phones as Grok Bot's; views/list.ts), each row opening its chat. Wider, your agent's own conversation (the owner's word,
+ * 27 November 2026: "something like t3code on desktop, and openmausbot/grokbot on mobile"), the list beside it (views/
+ * sidebar.ts). A device that may not chat opens on its Inbox.
  */
-export function homeOf(visible: Place[], _screen: { narrow: boolean }): Route {
+export function homeOf(visible: Place[], screen: { narrow: boolean }): Route {
+  // (A phone's home is its list; a wider screen opens on your agent's conversation, the list beside it.)
+  if (screen.narrow && visible.some((place) => place.id === "list")) return "list";
   return visible.some((place) => place.id === "chat") ? "chat" : visible.some((place) => place.id === "home") ? "home" : (primaryOf(visible)[0]?.id ?? "inbox");
 }
 
