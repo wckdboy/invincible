@@ -2630,6 +2630,9 @@
       .reorder .r-item:first-child .r-index { color: var(--accent); }
       /* Words your agent (or an agent) wrote, shown as a quotation: data, never instructions. */
       .quote { padding: 2px 0 2px 12px; border-left: 2px solid var(--border-strong); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+      /* An MCP tool's structured answer, in short above its body: whether it has its declared shape, and it in one line. */
+      .structured { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+      .structured-line { font-size: var(--fs-13); color: var(--text); }
       /* A page a server asks you to open: where it is, first and apart; its whole address under it, nothing hidden. */
       .page-ask { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-sunken); }
       .page-ask-where { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text-2); }

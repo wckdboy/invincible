@@ -1,5 +1,6 @@
 import type { ArgValue, ConnectorRequestView, ConnectorToolView, ConnectorView, OrderView, TeamMergeView } from "@invincible/core";
 import { findSecrets } from "@invincible/core/secret-scan";
+import { compactValue } from "@invincible/core/structured";
 import { chatAppsSection } from "./chat-apps.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { connectorStateOf, KEY_STATE } from "../lib/connector-state.ts";
@@ -221,8 +222,15 @@ function deleteName(tool: ConnectorToolView, args: Record<string, ArgValue>): st
 }
 
 type CallOutcome =
-  | { status: "done"; class: string; target: string; result: { ok: boolean; status: number; body: string; truncated: boolean; durationMs: number; mcp?: boolean }; withheld?: number }
+  | { status: "done"; class: string; target: string; result: { ok: boolean; status: number; body: string; truncated: boolean; durationMs: number; mcp?: boolean; structured?: { shape: "valid" | "invalid" | "unchecked"; value: unknown; problem?: string } }; withheld?: number }
   | { status: "asked"; action: string; class: string; target: string; expires: number };
+
+/** A structured answer's shape, as its badge says it. */
+const STRUCTURED: Record<"valid" | "invalid" | "unchecked", { label: string; tone: Tone }> = {
+  valid: { label: "its declared shape", tone: "ok" },
+  invalid: { label: "not its declared shape", tone: "danger" },
+  unchecked: { label: "shape unchecked", tone: "neutral" },
+};
 
 function outcomeView(outcome: CallOutcome): HTMLElement {
   if (outcome.status === "asked") return callout("info", `Filed for approval: it waits in Needs you as ${outcome.action}.`);
@@ -233,6 +241,17 @@ function outcomeView(outcome: CallOutcome): HTMLElement {
   } catch {
     /* not JSON: shown as it came */
   }
+  // An MCP tool's structured answer: in short, with whether it has the shape its tool declares; the whole of it a fold away.
+  const shaped = r.structured;
+  const structured = shaped
+    ? h(
+        "div",
+        { class: "structured" },
+        h("div", { class: "row wrap" }, badge(STRUCTURED[shaped.shape].label, STRUCTURED[shaped.shape].tone), h("span", { class: "structured-line mono wrap-anywhere" }, shaped.value === null ? "too big to show here: it's in the body" : compactValue(shaped.value))),
+        shaped.problem ? h("p", { class: "tiny subtle wrap-anywhere" }, shaped.problem) : null,
+        shaped.value !== null ? h("details", { class: "process" }, h("summary", {}, icon("chevron-right", { size: 14, class: "chev" }), "Its structured answer, whole"), h("pre", { class: "result" }, JSON.stringify(shaped.value, null, 2))) : null,
+      )
+    : null;
   return h(
     "div",
     { class: "stack tight", "aria-live": "polite" },
@@ -244,6 +263,7 @@ function outcomeView(outcome: CallOutcome): HTMLElement {
       h("span", { class: "tnum" }, duration(r.durationMs)),
       r.truncated ? h("span", {}, "clipped") : null,
     ),
+    structured,
     body ? h("pre", { class: "result" }, body) : h("p", { class: "small subtle" }, outcome.withheld !== undefined ? `Its answer (${bytesLabel(outcome.withheld)}) was private, so it wasn't kept to be shown again.` : "No body."),
   );
 }

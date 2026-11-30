@@ -17,6 +17,7 @@ import {
 } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import { z } from "zod";
+import { checkShape, type Shape } from "./mcp-shape.ts";
 import { authFor, type ConnectorResult, keyState, MAX_RESPONSE_BYTES } from "./connectors.ts";
 import { accessToken, type OAuthContext, readKeep, writeKeep } from "./oauth.ts";
 import { StdioUnsent } from "./mcp-stdio.ts";
@@ -462,6 +463,47 @@ const waitFor = (ms: number, signal: AbortSignal): Promise<void> =>
   });
 
 type CallResult = { content?: Content[]; structuredContent?: unknown; isError?: boolean; toolResult?: unknown; _meta?: Record<string, unknown> };
+
+/*
+ * A tool's structured answer, held to the shape its tool declares (outputSchema; MCP since 2025-06-18: a client SHOULD
+ * check it). The shape is read from the server when an answer has one, and kept five minutes per tool: one more request
+ * now and then, and only for tools that answer so. JSON Schema 2020-12 by default; nothing it names is fetched (a
+ * network $ref is never followed), and it's checked in a process of its own (mcp-shape.ts).
+ */
+const shapes = new Map<string, { until: number; schema: unknown }>();
+const SHAPE_KEPT_MS = 5 * 60_000;
+
+/** A server's declared shapes are read afresh (it was refreshed, or installed again). */
+export function forgetShapes(connector: string): void {
+  for (const key of shapes.keys()) if (key.startsWith(`${connector}\n`)) shapes.delete(key);
+}
+
+async function declaredShape(client: Client, manifest: ConnectorManifest, remote: string, timeout: number): Promise<unknown> {
+  const key = `${manifest.id}\n${manifest.origin}${manifest.mcp?.path ?? ""}\n${remote}`;
+  const kept = shapes.get(key);
+  if (kept && kept.until > Date.now()) return kept.schema;
+  let schema: unknown = null;
+  let cursor: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    const listed = await toolsPage(client, cursor, timeout);
+    const tool = listed.tools.find((t) => t.name === remote);
+    if (tool) {
+      schema = (tool as { outputSchema?: unknown }).outputSchema ?? null;
+      break;
+    }
+    cursor = listed.nextCursor;
+    if (!cursor) break;
+  }
+  shapes.set(key, { until: Date.now() + SHAPE_KEPT_MS, schema });
+  return schema;
+}
+
+/** Whether a structured answer has its declared shape, and if not, how not (in words, clipped). */
+async function shapeOf(schema: unknown, value: unknown): Promise<Shape> {
+  if (!schema || typeof schema !== "object") return { shape: "unchecked", problem: "its tool declares no shape for it" };
+  const { shape, problem } = await checkShape(schema, value);
+  return { shape, ...(shape === "valid" ? {} : { problem: clip(problem || "it doesn't have that shape", 300) }) };
+}
 const answerOf = (text: string): CallResult => ({ isError: true, content: [{ type: "text", text }] });
 
 /**
@@ -525,6 +567,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   let asked = false;
   let unknown: string | null = null;
   let over: McpTransport | undefined;
+  let structured: ConnectorResult["structured"];
   // A call is held to its own time while it works: that time starts again whenever it says how it's going, and stops
   // while its question waits on you (and between asks about its task). A server that hangs is cut off as soon as ever;
   // one that works, or asks you, isn't, up to the longest a call is waited for.
@@ -564,14 +607,25 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
           { timeout: longest, maxTotalTimeout: longest, resetTimeoutOnProgress: true, signal: stop, onprogress: (p) => going({ done: amount(p.progress), total: amount(p.total), message: said(p.message) }) },
         )) as CallResult;
         const task = answer._meta?.[TASK_META];
-        if (task === undefined) return answer;
-        return followTask(client, TaskSchema.parse(task), { label: manifest.label, stop, own, longest, until: Date.now() + longest - (performance.now() - started), said: going, pause, resume, ...(elicit ? { elicit } : {}), ...(ctx.signal ? { caller: ctx.signal } : {}) });
+        const result =
+          task === undefined
+            ? answer
+            : await followTask(client, TaskSchema.parse(task), { label: manifest.label, stop, own, longest, until: Date.now() + longest - (performance.now() - started), said: going, pause, resume, ...(elicit ? { elicit } : {}), ...(ctx.signal ? { caller: ctx.signal } : {}) });
+        // A structured answer, held to its tool's declared shape (read from the server now, or as kept).
+        if (result.structuredContent === undefined || result.isError) return { result, shape: null };
+        const schema = await declaredShape(client, manifest, call.remote, own).catch(() => undefined);
+        return { result, shape: schema === undefined ? { shape: "unchecked" as const, problem: "its tool's declared shape couldn't be read from the server" } : await shapeOf(schema, result.structuredContent) };
       },
       { tasks: !made, once: call.class !== "read" },
     );
     key = done.key;
-    const result = done.value;
-    ok = !result.isError;
+    const { result, shape } = done.value;
+    ok = !result.isError && shape?.shape !== "invalid";
+    if (shape) {
+      // (Its value as the answer carries it, cleaned of the key; too big to carry beside the body, it's in the body alone.)
+      const clean = redact(JSON.stringify(result.structuredContent ?? null), done.key ? [done.key, Buffer.from(done.key).toString("base64")] : []);
+      structured = { ...shape, value: clean.length <= 32_000 ? (JSON.parse(clean) as unknown) : null };
+    }
     const parts = (result.content ?? []).map((c) => {
       if (c.type === "text") return c.text ?? "";
       if (c.type === "resource") return c.resource?.text ?? `[resource ${c.resource?.uri ?? ""}]`;
@@ -581,6 +635,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     text = parts.join("\n").trim();
     if (!text && result.structuredContent !== undefined) text = JSON.stringify(result.structuredContent);
     if (!text && result.toolResult !== undefined) text = JSON.stringify(result.toolResult);
+    if (shape?.shape === "invalid") text = `[${manifest.label}'s structured answer doesn't have the shape its tool declares (${shape.problem}): don't rely on it]\n${text}`;
   } catch (error) {
     // (You stopped it: what it asked may have been done all the same, where it changes something.)
     const stopped = ctx.signal?.aborted === true;
@@ -622,6 +677,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     durationMs: Math.round(performance.now() - started),
     mcp: true,
     ...(unknown ? { unknown } : {}),
+    ...(structured ? { structured } : {}),
   };
 }
 

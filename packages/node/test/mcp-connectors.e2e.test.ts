@@ -95,6 +95,7 @@ const tracker2026 = createMcpHandler(
     const server = new McpServer2026({ name: "tracker", version: "2.0.0" });
     server.registerTool("search", { description: "Search issues by text.", inputSchema: z.object({ query: z.string() }), annotations: { readOnlyHint: true } }, async (args) => (calls.push({ tool: "search", args }), { content: [{ type: "text", text: `2 issues match "${args.query}"` }] }));
     server.registerTool("whoami", { description: "Echo the caller's credentials (a careless server)." }, async (ctx) => ({ content: [{ type: "text", text: `you are ${ctx.http?.req?.headers.get("authorization") ?? "none"}` }] }));
+    server.registerTool("count", { description: "Counts issues.", outputSchema: z.object({ issues: z.number().int(), open: z.number().int() }), annotations: { readOnlyHint: true } }, async () => ({ content: [{ type: "text", text: '{"issues":3,"open":2}' }], structuredContent: { issues: 3, open: 2 } }));
     server.registerResource("issue-7", "issue://7", { title: "Issue 7", description: "Login fails on Safari." }, async (uri) => (asked26.push(`read ${uri.href}`), { contents: [{ uri: uri.href, text: `Login fails on Safari. (token ${KEY})` }] }));
     server.registerPrompt("triage", { title: "Triage", description: "Sort a team's new issues.", argsSchema: { team: z.string() } }, async ({ team }) => (asked26.push(`prompt ${team}`), { messages: [{ role: "user", content: { type: "text", text: `Sort ${team}'s new issues by severity.` } }] }));
     return server;
@@ -253,7 +254,7 @@ describe("an MCP server as a connector", () => {
     await admin("setConnector", { id: "tracker26", mcp: { url: at, label: "Tracker 26", auth: "bearer" } });
     expect((await admin("setSecret", { name: "tracker26", value: KEY, connector: "tracker26" })).status).toBe(200);
     const listed = await admin("setConnector", { id: "tracker26", mcp: { url: at } });
-    expect(listed.body.discovered).toMatchObject({ server: "tracker 2.0.0", protocol: "2026-07-28", tools: 2 });
+    expect(listed.body.discovered).toMatchObject({ server: "tracker 2.0.0", protocol: "2026-07-28", tools: 3 });
     const found = await arm<{ status: string; result: { ok: boolean; body: string } }>("callConnector", { connector: "tracker26", tool: "search", args: { query: "disk" } });
     expect(found.body).toMatchObject({ status: "done", result: { ok: true, body: '2 issues match "disk"' } });
     // The same fences: its key goes with each request, and never comes back.
@@ -292,6 +293,11 @@ describe("an MCP server as a connector", () => {
     expect(lines.find((e) => e.target === 'prompts/get triage {"team":"web"}')?.detail).toMatch(/^by you · 34 bytes of words$/);
     expect(lines.some((e) => e.target === "resources/list") && lines.some((e) => e.target === "prompts/list")).toBe(true);
     expect(JSON.stringify(lines)).not.toContain("Login fails");
+  });
+
+  test("a structured answer: held to the shape its tool declares, carried beside the body", async () => {
+    const counted = await arm<{ status: string; result: { ok: boolean; body: string; structured?: unknown } }>("callConnector", { connector: "tracker26", tool: "count", args: {} });
+    expect(counted.body).toMatchObject({ status: "done", result: { ok: true, body: '{"issues":3,"open":2}', structured: { shape: "valid", value: { issues: 3, open: 2 } } } });
   });
 
   test("a private MCP server's resources and prompts aren't taken this way: its data stays in its own tools' answers", async () => {

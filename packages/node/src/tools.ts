@@ -1,5 +1,6 @@
 import type { ChatTools, ToolCall, ToolImage } from "@invincible/models";
 import {
+  compactValue,
   describeWake,
   ABOUT_YOU_TAG,
   ARCHIVE_KINDS,
@@ -551,7 +552,7 @@ export const TOOLS: PrimaryTool[] = [
     routes: ["callConnector"],
     flow: "egress",
     async run(api, { connector, tool: name, args, why }) {
-      const outcome = await api.call<{ status: string; action?: string; before?: { said: string }; target: string; order?: { label: string }; own?: string; result?: { status: number; body: string; truncated: boolean }; private?: boolean }>(
+      const outcome = await api.call<{ status: string; action?: string; before?: { said: string }; target: string; order?: { label: string }; own?: string; result?: { status: number; body: string; truncated: boolean; structured?: { shape: string; value: unknown; problem?: string } }; private?: boolean }>(
         "callConnector",
         { connector, tool: name, ...(args ? { args } : {}), ...(why ? { why } : {}) },
       );
@@ -564,7 +565,10 @@ export const TOOLS: PrimaryTool[] = [
         : outcome.own
           ? `Sent on your own approval, as the user lets you give it (${outcome.own}; action ${outcome.action}): tell them what you sent.\n`
           : "";
-      const text = `${under}${outcome.target} → ${result.status}${result.truncated ? " (truncated)" : ""}\n${clip(result.body)}`;
+      // An MCP tool's structured answer: in short on the first line (what the chat's step shows), whole in the body.
+      const shaped = result.structured;
+      const head = shaped ? (shaped.shape === "invalid" ? " · its structured answer doesn't have its declared shape" : ` · ${compactValue(shaped.value)}`) : "";
+      const text = `${under}${outcome.target} → ${result.status}${result.truncated ? " (truncated)" : ""}${head}\n${clip(result.body)}`;
       return outcome.private ? { text, private: connector } : text;
     },
   }),

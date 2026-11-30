@@ -631,6 +631,14 @@ describe("one answer's tools", () => {
     expect((await later.run({ id: "5", name: "remember", input: {} })).isError).toBe(true);
   });
 
+  test("an MCP tool's structured answer is in short on the call's first line (what its step shows), and whole in the body", async () => {
+    const answer = (structured: unknown) => ({ call: async <T,>() => ({ status: "done", target: "mcp count {}", result: { status: 200, body: '{"issues":3,"open":2}', truncated: false, structured } }) as T, bytes: async () => ({ bytes: new Uint8Array(), type: "" }) }) as ToolApi;
+    const run = (structured: unknown) => chatTools([TOOLS.find((t) => t.name === "connector_call")!], answer(structured), explain).run({ id: "1", name: "connector_call", input: { connector: "tracker", tool: "count" } });
+    expect(await run({ shape: "valid", value: { issues: 3, open: 2 } })).toMatchObject({ summary: "mcp count {} → 200 · issues: 3 · open: 2", content: 'mcp count {} → 200 · issues: 3 · open: 2\n{"issues":3,"open":2}' });
+    expect((await run({ shape: "invalid", value: { issues: "three" }, problem: "issues must be integer" })).summary).toBe("mcp count {} → 200 · its structured answer doesn't have its declared shape");
+    expect((await run(undefined)).summary).toBe("mcp count {} → 200");
+  });
+
   test("once a private connector's data is in the answer, nothing that can carry it out runs", async () => {
     let searched = 0;
     const tools = chatTools([mailRead(), fake("web_search", "egress", async () => `result ${++searched}`)], api, explain);

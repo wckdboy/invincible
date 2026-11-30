@@ -65,6 +65,7 @@ import {
   discoverMcpTools,
   excerpt,
   fitMcpTools,
+  forgetShapes,
   getMcpPrompt,
   installedConnectors,
   listMcpPrompts,
@@ -1561,6 +1562,7 @@ export class ConnectorService {
     this.o.store.emit(this.o.identity, "connector.set", { id, manifest: manifest.data as unknown as Record<string, unknown> });
     // (Refreshed: what it offers besides tools is asked of it afresh.)
     this.offered.delete(id);
+    forgetShapes(id);
     this.o.ledger({
       class: "modify",
       resource: "connector.mcp",

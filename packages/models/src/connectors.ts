@@ -75,6 +75,12 @@ export interface ConnectorResult {
   mcp?: boolean;
   /** It changes something and may have gone through, though what came of it isn't known: why (outcome.ts). */
   unknown?: string;
+  /**
+   * An MCP tool's structured answer (structuredContent), cleaned of keys, and whether it has the shape its tool declares
+   * (outputSchema): valid, invalid (and the call isn't ok), or unchecked (it declares none, or one that can't be read).
+   * Its value is null when it's too big to carry here (the body has it).
+   */
+  structured?: { shape: "valid" | "invalid" | "unchecked"; value: unknown; problem?: string };
 }
 
 export const MAX_RESPONSE_BYTES = 512 * 1024;
