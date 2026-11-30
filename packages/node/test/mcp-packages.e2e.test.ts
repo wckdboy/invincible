@@ -339,6 +339,18 @@ describe("an MCP server shipped as a package", () => {
     expect(spawned.at(-1)).toBe(started);
   });
 
+  test("it offers the tools you reviewed and nothing else: no resource, no prompt, and no letting agents read them", async () => {
+    for (const [name, input] of [
+      ["connectorResources", { connector: "notes" }],
+      ["connectorPrompts", { connector: "notes" }],
+      ["readConnectorResource", { connector: "notes", uri: "notes://1" }],
+      ["setConnectorReads", { id: "notes", agents: true }],
+    ] as const)
+      expect([name, await admin(name, input)]).toEqual([name, expect.objectContaining({ status: 400, body: expect.objectContaining({ error: "Notes runs from a package: it has the tools you reviewed alone" }) })]);
+    for (const name of ["connectorResources", "connectorPrompts"] as const) expect((await admin<{ servers: { connector: string }[] }>(name, {})).body.servers.map((s) => s.connector)).not.toContain("notes");
+    expect((await connector("notes"))!.agentsRead).toBeUndefined();
+  });
+
   test("a secret entered for one package's server never reaches another's sandbox", async () => {
     const prepared = await admin<{ review: PackageReviewView }>("reviewPackage", { id: "other", ref: "npm:@example/other-mcp@2.0.0", env: { FIXTURE_KEY: { secret: "notes.FIXTURE_KEY" } } });
     expect(prepared.status).toBe(200);
