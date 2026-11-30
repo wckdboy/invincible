@@ -2181,7 +2181,8 @@
       .given-name { font-size: var(--fs-14); font-weight: 600; line-height: 18px; }
       .given-line { overflow: hidden; color: var(--text-2); font-size: var(--fs-13); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
       .given-verdict { color: var(--failed); }
-      .given-end { align-self: start; margin-top: 1px; color: var(--text-3); font-size: var(--fs-12); white-space: nowrap; }
+      /* (On its agent's name's line: the name and its line, 18 + 2 + 18 px, are centred in the 56 px row, so it starts 9 px down.) */
+      .given-end { align-self: start; margin-top: 9px; color: var(--text-3); font-size: var(--fs-12); line-height: 18px; white-space: nowrap; }
       .given-row[data-tone="work"] .given-end { color: var(--text); }
       /* A receipt (ui/receipt.ts, lib/receipt.ts; DESIGN.md, the receipt): after a ship or an approval, what was done, by
          whom, its proof and its cost, in one card filled one step off the page; red only where it failed. Still. */

@@ -245,6 +245,21 @@ describe("the welcome under a new chat", () => {
   });
 });
 
+describe("the card of the tasks a chat gave", () => {
+  test("a row's end (its pull request, Working) stands on its agent's name's line, not at the row's top edge", () => {
+    const value = (selector: string, property: string) => {
+      const found = all.filter((rule) => rule.media.length === 0 && rule.selectors.includes(selector)).map((rule) => new RegExp(`(?:^|;)\\s*${property}:\\s*([^;]+)`).exec(rule.body)?.[1]?.trim()).filter(Boolean);
+      return found.at(-1) ?? "";
+    };
+    const n = (text: string) => parseFloat(text);
+    // The name and its line are a block centred in the row: the name's line starts this far down.
+    const text = n(value(".given-name", "line-height")) + n(value(".given-text", "gap")) + n(value(".given-line", "line-height"));
+    const nameTop = (n(value(".given-row", "height")) - text) / 2;
+    expect(value(".given-end", "align-self")).toBe("start");
+    expect([n(value(".given-end", "margin-top")), n(value(".given-end", "line-height"))]).toEqual([nameTop, n(value(".given-name", "line-height"))]);
+  });
+});
+
 describe("a desk's chat header", () => {
   test("has no Needs-you button of its own while the sidebar beside it shows Needs you with its count (one ink count a screen); folded, it has", () => {
     const desk: Screen = { width: 1280, touch: false };
