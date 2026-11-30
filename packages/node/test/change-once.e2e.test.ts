@@ -249,6 +249,29 @@ describe("a change sent again with its key, after its answer was lost", () => {
     const lost = await said<{ error: string; unknown?: boolean }>("runLoop", { name: "away", key: newChangeKey() });
     expect([lost.status, lost.body.unknown]).toEqual([502, true]);
     cut.stop(true);
+    // What another node says late that it doesn't know, it is asked to say; and a proxy's own words are no word of its.
+    const asked: string[] = [];
+    let how: "late" | "proxy" | "large" = "late";
+    const far = Bun.serve({
+      hostname: "127.0.0.1",
+      port: port2,
+      fetch: (req) => {
+        asked.push(new URL(req.url).search);
+        if (how !== "late") return new Response("Bad Gateway", { status: how === "proxy" ? 502 : 413, headers: { "content-type": "text/plain" } });
+        return new Response(` ${JSON.stringify({ error: "shed stopped answering after it was asked", status: 502, ...(asked.at(-1) === "?late=1" ? { unknown: true } : {}) })}`, { headers: { "content-type": "application/json" } });
+      },
+    });
+    try {
+      for (how of ["late", "proxy"] as const) {
+        const said2 = await said<{ error: string; unknown?: boolean }>("runLoop", { name: "away", key: newChangeKey() });
+        expect([how, said2.status, said2.body.unknown]).toEqual([how, 502, true]);
+      }
+      how = "large";
+      expect((await said<{ unknown?: boolean }>("runLoop", { name: "away", key: newChangeKey() })).body.unknown).toBeUndefined();
+      expect(new Set(asked)).toEqual(new Set(["?late=1"]));
+    } finally {
+      far.stop(true);
+    }
     const never = await said<{ error: string; unknown?: boolean }>("runLoop", { name: "away", key: newChangeKey() });
     expect([never.status, never.body.unknown]).toEqual([502, undefined]);
   });

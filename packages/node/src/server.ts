@@ -8,6 +8,7 @@ import {
   CHANGE_KEYS_READ,
   isKeyed,
   LATE,
+  readsLate,
   type FabricSettingView,
   type SandboxLayoutView,
   type HandoffGrantView,
@@ -509,10 +510,10 @@ export const listening =
   };
 
 /** Unwrap a `{ error, status }` body produced by a streamed long-running response. */
-export function streamedError(body: unknown): { error: string; status: number } | null {
+export function streamedError(body: unknown): { error: string; status: number; unknown?: true } | null {
   if (body && typeof body === "object" && "error" in body && "status" in body) {
-    const { error, status } = body as { error: unknown; status: unknown };
-    if (typeof error === "string" && typeof status === "number") return { error, status };
+    const { error, status, unknown } = body as { error: unknown; status: unknown; unknown?: unknown };
+    if (typeof error === "string" && typeof status === "number") return { error, status, ...(unknown === true ? { unknown: true as const } : {}) };
   }
   return null;
 }
@@ -636,14 +637,15 @@ export function createApp(ctx: AppContext) {
       }
       result = viaQamp.body as T;
       const failed = streamedError(result);
-      if (failed) throw new HttpError(failed.status, `${target.name}: ${failed.error}`);
+      if (failed) throw new HttpError(failed.status, `${target.name}: ${failed.error}`, failed.unknown);
       return result;
     }
     // Never over plain HTTP off the tailnet to a node that speaks Q-AMP: it waits for Q-AMP, and says why.
     const refused = ctx.fabric?.httpRefused(target) ?? null;
     if (refused) throw new HttpError(424, refused);
     try {
-      result = await signedPost<T>(ctx.identity, peerOf(target), path, body, { timeoutMs: 75 * 60_000 });
+      // (It is asked for all it would say of a late failure, whether it knows what came of it too.)
+      result = await signedPost<T>(ctx.identity, peerOf(target), readsLate(path), body, { timeoutMs: 75 * 60_000 });
     } catch (error) {
       const match = String((error as Error).message).match(/→ (\d{3}) (.*)$/s);
       // (Where no connection was made it never left; where one was, it may have been done there.)
@@ -655,12 +657,13 @@ export function createApp(ctx: AppContext) {
         message = said.error ?? message;
         unknown = saidUnknown(said);
       } catch {
-        /* plain text */
+        // Plain text: no node's word but what stands before it, so nobody knows (but for what was too large to be read).
+        unknown = Number(match[1]) !== 413;
       }
       throw new HttpError(Number(match[1]), `${target.name}: ${message}`, unknown);
     }
     const failed = streamedError(result);
-    if (failed) throw new HttpError(failed.status, `${target.name}: ${failed.error}`);
+    if (failed) throw new HttpError(failed.status, `${target.name}: ${failed.error}`, failed.unknown);
     return result;
   }
 

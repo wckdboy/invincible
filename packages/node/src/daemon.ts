@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, type SandboxLayoutView, type NodeIdentity, pricesOf, PublicOrigin, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView, type RouteName } from "@invincible/core";
+import { canonical, decodeHlc, type FabricSettingView, fitLedger, moneyPrices, type SandboxLayoutView, type NodeIdentity, pricesOf, PublicOrigin, QAMP_SIDECAR_PORT, type QampEndpoint, REQUESTS_READ, SEATS_READ, screenSessionView, type RouteName, readsLate } from "@invincible/core";
 import { type ModelsContext, CATALOG, GatewayTokens, installedConnectors, type OAuthEndpoints, PLAN_PROVIDERS, pinLegacyKeys, refusedKeysOf, signInWindowsOf, windowsOf } from "@invincible/models";
 // The apps' own words for a task's verdict, cost and what can be done with it (the CLI reads them too).
 import { activityOf } from "../../../apps/web/src/lib/live-activity.ts";
@@ -509,7 +509,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     // A route a node forwarded over Q-AMP: the same door as over HTTP, for the principal its key proved.
     route: async (path, body, principal: FabricPrincipal, signal) => {
       if (!routes) return { status: 503, body: { error: "this node is starting" } };
-      const res = await routes(fabricRequest(path, body, principal, signal), "fabric");
+      const res = await routes(fabricRequest(readsLate(path), body, principal, signal), "fabric");
       const text = await res.text();
       try {
         return { status: res.status, body: text.trim() ? JSON.parse(text) : null };
