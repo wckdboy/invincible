@@ -44,9 +44,10 @@ export function slashOffers(ctx: Ctx, parts: SlashParts): SlashMenu {
     toast(`${offer.server}'s /${offer.prompt.name} is in your message`, { description: "Its words are the server's: read them, change them, and send them, or not." });
   }
 
-  async function readInto(connector: string, server: string, uri: string): Promise<void> {
+  /** A resource read now, into the tray as a file, named by its server and its own title where it has one. */
+  async function readInto(connector: string, server: string, uri: string, title?: string): Promise<void> {
     const read = await ctx.api.post<ConnectorResourceRead>("/api/connectors/resources/read", { connector, uri });
-    parts.attach([fileOf(server, read.file)]);
+    parts.attach([fileOf(server, title ? { ...read.file, name: title } : read.file)]);
     if (read.file.type === "text/plain" && read.file.truncated) toast(`${server}'s resource was clipped`, { tone: "warn", description: "A text goes with a message up to 256 KB: the rest was left out." });
   }
 
@@ -139,7 +140,7 @@ export function slashOffers(ctx: Ctx, parts: SlashParts): SlashMenu {
         keywords: [offer.server, offer.resource.uri],
         run: () => {
           write(input, "");
-          void readInto(offer.connector, offer.server, offer.resource.uri).catch((error: unknown) => toast(`Couldn't read it from ${offer.server}`, { tone: "error", description: errorMessage(error) }));
+          void readInto(offer.connector, offer.server, offer.resource.uri, offer.resource.title ?? offer.resource.name).catch((error: unknown) => toast(`Couldn't read it from ${offer.server}`, { tone: "error", description: errorMessage(error) }));
         },
       };
     });
