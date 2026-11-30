@@ -1,4 +1,9 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
+import { createHash, createHmac } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { newNodeIdentity, type TeamTask } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
@@ -34,6 +39,15 @@ interface Options {
   fetch?: typeof fetch;
   expose?: string[];
   on?: boolean;
+  path?: string;
+  /** The key its fences are marked with (null: its own, as a node's is). */
+  fence?: string | null;
+  /** How long a call's body may take to come. */
+  bodyMs?: number;
+  /** What an ask throws instead of answering, while it says so. */
+  throws?: () => Error | null;
+  /** How long this node's public origin takes to be found. */
+  originMs?: number;
   without?: "authority" | "apps" | "team" | "origin";
   appsOn?: boolean;
 }
@@ -68,6 +82,8 @@ function world(opts: Options = {}) {
     on: () => apps,
     count: () => (++counted > 1000 ? "this app made its most calls in a minute" : null),
     ask: (grant, input) => {
+      const thrown = opts.throws?.();
+      if (thrown) throw thrown;
       if (!grant.agents.includes(input.agent)) return { ok: false, why: "this app may ask only its own agents" };
       const used = charged.get(grant.id) ?? 0;
       const daily = opts.dailyUsd ?? 2;
@@ -83,10 +99,17 @@ function world(opts: Options = {}) {
   const team: A2ATeam = { agent: (id) => agents[id] ?? null, task: (id) => tasks.get(id) ?? null, stop: (id) => void move(id, { status: "stopped" }), costUsd: (task) => (task.status === "done" ? 0.37 : null) };
   const ledger: LedgerEntryInput[] = [];
   let signs = 0;
+  let origins = 0;
+  const logged: string[] = [];
   const identity = newNodeIdentity();
   const counting = { ...identity, sign: (m: Uint8Array) => (signs++, identity.sign(m as never)) } as typeof identity;
-  const server = new A2AServer({ path: ":memory:", identity: counting, origin: () => (opts.without === "origin" ? null : origin), ledger: (e) => void ledger.push(e), resolve: opts.resolve ?? (async () => ["203.0.113.10"]), ...(opts.fetch ? { fetch: opts.fetch } : {}), log: () => {} });
+  const server = new A2AServer({ path: opts.path ?? ":memory:", identity: counting, origin: async () => {
+    origins++;
+    if (opts.originMs) await Bun.sleep(opts.originMs);
+    return opts.without === "origin" ? null : origin;
+  }, ledger: (e) => void ledger.push(e), resolve: opts.resolve ?? (async () => ["203.0.113.10"]), ...(opts.fetch ? { fetch: opts.fetch } : {}), log: (l) => void logged.push(l), ...(opts.bodyMs ? { bodyMs: opts.bodyMs } : {}) });
   server.attach({ team: () => (opts.without === "team" ? null : team), authority: () => (opts.without === "authority" ? null : authority), apps: () => (opts.without === "apps" ? null : rules) });
+  const lasting: boolean[] = [];
   const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => server.handle(req) });
   ends.push(() => void http.stop(true));
   origin = `http://127.0.0.1:${http.port}`;
@@ -98,17 +121,20 @@ function world(opts: Options = {}) {
     rpc(token, "SendMessage", { message: { messageId: more.id ?? crypto.randomUUID(), role: "ROLE_USER", parts: [{ text: words }], ...(more.skill ? { metadata: { skill: more.skill } } : {}) }, ...(more.metadata ? { metadata: more.metadata } : {}), ...(more.configuration ? { configuration: more.configuration } : {}) });
   const send = async (token: string, words: string, more: Parameters<typeof say>[2] = {}) => ((await (await say(token, words, more)).json()) as any).result.task;
   const call = async (token: string, method: string, params: unknown) => (await (await rpc(token, method, params)).json()) as any;
-  return { server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
+  return { server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
 }
 const done: Partial<TeamTask> = { status: "done", verified: true, progress: "", output: "Fixed the import of ISO dates; four tests cover it.\n\nReview: PASS", record: { startedAt: 0, endedAt: 42_000, ended: "done", commands: 3, revisions: 0, spent: [], proof: { before: [1], after: [0], review: "pass", sameModel: false } } };
 
 describe("the node's card", () => {
   test("nothing is served while it is off, or anything it needs is missing", async () => {
+    const whys: (string | null)[] = [];
     for (const opts of [{ on: false }, { expose: [] }, { appsOn: false }, { without: "authority" }, { without: "apps" }, { without: "team" }, { without: "origin" }] satisfies Options[]) {
       const w = world(opts);
       expect([JSON.stringify(opts), (await fetch(`${w.origin}/.well-known/agent-card.json`)).status, (await w.rpc("good", "GetTask", { id: "x" })).status, (await fetch(`${w.origin}/a2a/jwks.json`)).status]).toEqual([JSON.stringify(opts), 404, 404, 404]);
-      expect((await w.server.status()).why).not.toBeNull();
+      whys.push((await w.server.status()).why);
     }
+    // (And yours to see says which.)
+    expect(whys.map((why) => why?.replace(/[:(].*/, "").trim())).toEqual(["it is off", "no agent is offered", "connected apps are off", "this node has no authorization server", "this node has no authorization server", "this node runs no agents", "this node has no public origin"]);
   });
 
   test("it is signed by the node's key, lists only the agents you offer, and an A2A client verifies it", async () => {
@@ -406,6 +432,25 @@ describe("push notifications", () => {
       expect(w.asked.length).toBe(before);
     }
     expect((await w.call("good", "CreateTaskPushNotificationConfig", { taskId: task.id, url: "https://push.example.test/hook" })).result).toMatchObject({ taskId: task.id, url: "https://push.example.test/hook" });
+  });
+
+  test("refused, says one thing whatever it was refused for, so it answers nothing about the names and networks inside (S2)", async () => {
+    const inside: Record<string, string[]> = { "lan.example.test": ["10.1.2.3"], "meta.example.test": ["169.254.169.254"], "none.example.test": [] };
+    const w = world({ dailyUsd: 100, resolve: async (host) => {
+      if (host === "gone.example.test") throw new Error("ENOTFOUND");
+      return inside[host] ?? ["203.0.113.11"];
+    } });
+    const task = await w.send("good", "Fix it");
+    const said = new Set<string>();
+    for (const url of ["https://lan.example.test/h", "https://meta.example.test/h", "https://none.example.test/h", "https://gone.example.test/h", "https://10.0.0.5/h", "https://localhost/h", "https://nas.local/h", "http://push.example.test/h", "https://u:p@push.example.test/h", "nonsense"]) {
+      said.add(JSON.stringify((await w.call("good", "CreateTaskPushNotificationConfig", { taskId: task.id, url })).error));
+      said.add(JSON.stringify(((await (await w.say("good", "And this", { configuration: { taskPushNotificationConfig: { url } } })).json()) as any).error));
+      const rest = await fetch(`${w.origin}/a2a/tasks/${task.id}/pushNotificationConfigs`, { method: "POST", headers: w.headers("good"), body: JSON.stringify({ url }) });
+      said.add(String(rest.status === 400 && !/10\.|169\.|resolve|local|lan|meta|gone/i.test(await rest.text())));
+    }
+    expect([said.size, said.has("true"), [...said].some((one) => one.includes("a push notification goes to an https address on the internet alone"))]).toEqual([2, true, true]);
+    // (Why is this node's to know: in its log.)
+    expect(w.logged.join("\n")).toContain("10.1.2.3");
   });
 
   test("whose host isn't looked up in time is refused, and what came with it asks for nothing", async () => {

@@ -537,7 +537,7 @@ export class A2AServer {
     const push = request.configuration?.taskPushNotificationConfig;
     if (push) {
       this.pushRoom(grant);
-      await this.pushable(push.url);
+      await this.pushable(push.url, grant);
     }
     const usd = request.metadata?.budgetUsd;
     const budgetUsd = typeof usd === "number" && usd > 0 ? Math.round(Math.min(usd, SERVE_LIMITS.perTaskUsd) * 100) / 100 || 0.01 : SERVE_LIMITS.defaultTaskUsd;
@@ -691,19 +691,21 @@ export class A2AServer {
   // ---- push notifications --------------------------------------------------------------------------------------------
 
   /** An address a push notification may go to: https, on the internet, nothing in it but the address. Refused otherwise. */
-  private async pushable(raw: string): Promise<URL> {
+  private async pushable(raw: string, grant: A2AGrant): Promise<URL> {
     try {
       const url = new URL(raw);
       await mayCall(url, { yours: false, resolve: this.resolve, signal: AbortSignal.timeout(SERVE_LIMITS.lookupMs) });
       return url;
     } catch (error) {
-      throw new ProtocolError("invalidParams", `a push notification goes to an https address on the internet alone${error instanceof A2ANetError ? `: ${plainLine(error.message)}` : ""}`);
+      // (One sentence, whatever it is refused for: which names resolve here, and to what, is this node's alone to know.)
+      this.deps.log(`a2a serve: ${grant.principal} asked to be told at an address that is refused: ${plainLine((error as Error).message).slice(0, 200)}`);
+      throw new ProtocolError("invalidParams", "a push notification goes to an https address on the internet alone");
     }
   }
 
   private async pushCreate(config: z.infer<typeof A2APushConfig>, grant: A2AGrant): Promise<z.infer<typeof A2APushConfig>> {
     const row = this.mine(config.taskId ?? "", grant);
-    await this.pushable(config.url);
+    await this.pushable(config.url, grant);
     return this.pushKeep(row, grant, config);
   }
 
