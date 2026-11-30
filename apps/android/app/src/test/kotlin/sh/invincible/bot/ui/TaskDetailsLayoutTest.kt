@@ -68,6 +68,23 @@ class TaskDetailsLayoutTest {
         }
     }
 
+    /** At work, its gates and its reviewer are the details': neither runs into the other, nor breaks a word of it. */
+    @Test fun whileItWorksItsGatesAndItsReviewerAreSaidApart() {
+        val running = Fixture.vectors["proofSummaries"]!!.list.filter { it["task"]["status"].string == "running" }
+        assertEquals(3, running.size)
+        for (c in running) for (fontScale in listOf(1f, 1.3f, 1.75f, 2f)) {
+            val task = TeamTask.of(c["task"]!!)
+            val proof = Steps.proofOf(task.status, task.gates, c["lines"].list.mapIndexed { i, line -> TrailEntry(i + 1L, 1_764_000_000_000L + i * 10_000L, line.string!!) })
+            val words = LayoutProbe(1000, fontScale) { Column(Modifier.width(Space.details)) { Details(task, "Cole", proof, null, emptyMap(), agent, emptyList(), direct = true, summarised = false, held = false, go = {}) } }.let { probe ->
+                assertEquals("${c["name"].string}, text $fontScale", emptyList<String>(), probe.overlaps + probe.broken)
+                probe.words
+            }
+            val gates = words.single { it.words!!.startsWith("Gates ·") || it.words == "No gates" }.at
+            val reviewer = words.single { it.words!!.startsWith("Reviewer ") }.at
+            assertTrue("${c["name"].string}, text $fontScale: $gates and $reviewer", reviewer.top >= gates.bottom || reviewer.left - gates.right >= 8)
+        }
+    }
+
     /** Its ship under way, the summary doesn't offer it: the details say it is there. */
     @Test fun aShipUnderWayIsNotOfferedBeside() {
         val words = beside(ended.first { it.name == "proven" }, 1f, held = true).words.map { it.words!! }

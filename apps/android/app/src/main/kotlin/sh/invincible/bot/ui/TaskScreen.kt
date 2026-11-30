@@ -802,11 +802,12 @@ internal fun Details(task: TeamTask, name: String, proof: Steps.Proof, changes: 
             end?.invoke()
         }
     }
+    // (A line each: side by side in 320 dp, "Gates · 0 of 1 passed" ran into "Reviewer waits for the gates".)
     @Composable
-    fun label(left: String, right: String) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = Space.s4).padding(top = Space.s3, bottom = Space.s1).semantics(mergeDescendants = true) { heading() }, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(left, style = Type.section, color = quiet)
-            Text(right, style = Type.section, color = quiet)
+    fun label(first: String, second: String) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Space.s4).padding(top = Space.s3, bottom = Space.s1).semantics(mergeDescendants = true) { heading() }) {
+            Text(first, style = Type.section, color = quiet)
+            Text(second, style = Type.section, color = quiet)
         }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = Space.s2)) {
