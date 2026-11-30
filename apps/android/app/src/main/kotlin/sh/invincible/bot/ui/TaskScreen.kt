@@ -137,6 +137,11 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
         app.shipAsked.value = null
         if ("ship" in TaskWords.actions(task) && app.ships.offered(task.id)) shipping = true
     }
+    // (Why an answer of yours here didn't go through, said over the box.)
+    var trouble by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    fun answer(action: String) {
+        app.launch { trouble = control(app, id, action) }
+    }
     val list = rememberLazyListState()
     val status = task?.status
 
@@ -232,7 +237,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                             AskItem(a, null, name, decide = { approve -> scope.launch { runCatching { app.decide(a["id"].string!!, approve) } } }, more = { nav.go("inbox") }, lead = i == 0)
                         }
                     }
-                    item(key = "asks") { InPlace(app, task, TaskWords.ask(task, name, node, proposer), give = { giving = true }, lead = asks.isEmpty()) }
+                    item(key = "asks") { InPlace(app, task, TaskWords.ask(task, name, node, proposer), answer = ::answer, give = { giving = true }, lead = asks.isEmpty()) }
                     // (An agent's bare "Verified." would say the verdict twice beside its proof, in its own voice: left out.)
                     TaskWords.saidBesideProof(TaskWords.end(task)?.said)?.let { said -> item(key = "said") { Said(task, name, agent?.avatar, said) } }
                     if (task.status == "done" || task.status == "failed") item(key = "proof") {
@@ -244,7 +249,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                             onOpen = { proofSheet = true },
                             ship = { shipping = true },
                             again = { giving = true },
-                            resume = { scope.launch { control(app, task.id, "resume") } },
+                            resume = { answer("resume") },
                             lead = asks.isEmpty(),
                             // When shipped, the ReceiptCard directly below carries Open pull request / Open its branch.
                             showShippedLink = task.shipped == null,
@@ -258,7 +263,8 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                     item(key = "end") { Spacer(Modifier.size(Space.s2)) }
                 }
             }
-            if (running) LiveLine(trail.entries, stop = { scope.launch { control(app, task.id, "stop") } })
+            if (running) LiveLine(trail.entries, stop = { answer("stop") })
+            trouble?.let { Unsent(it) }
             // While it runs: Steer this task (it's told at its next safe point, and its proof is judged against your steer
             // too), or Queue for after it (a task given to the same agent once this one ends). Otherwise a word to its room.
             val running = task.status == "running"
@@ -321,8 +327,8 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
             where = vmNodeName(app, agent?.workspace),
             ship = { shipping = true },
             again = { giving = true },
-            resume = { scope.launch { control(app, task.id, "resume") } },
-            approve = { scope.launch { control(app, task.id, "approve") } },
+            resume = { answer("resume") },
+            approve = { answer("approve") },
             onDismiss = { proofSheet = false },
         )
     }
@@ -330,9 +336,13 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
     if (shipping) ShipDialog(app, Json.obj("id" to task.id, "title" to task.title, "changes" to task.changes?.let { Json.obj("files" to it.files) })) { shipping = false }
 }
 
-private suspend fun control(app: AppModel, task: String, action: String) {
-    runCatching { app.client?.post("/api/team/control", Json.obj("task" to task, "action" to action)) }
+/** Approves, stops or resumes a task: null, or why it couldn't be. */
+private suspend fun control(app: AppModel, task: String, action: String): String? = try {
+    (app.client ?: return "This phone isn't paired.").post("/api/team/control", Json.obj("task" to task, "action" to action))
     app.refresh()
+    null
+} catch (e: NodeError) {
+    e.message
 }
 
 // ---- its head ----------------------------------------------------------------------------------------------------------
@@ -536,8 +546,7 @@ private fun StepLine(g: Steps.Group) {
 /** What only you can move on in place: a proposal to approve, work cut short to resume, stopped work, queued work. [lead]:
  * whether its first answer may take the ink (not where an ask above holds it). */
 @Composable
-private fun InPlace(app: AppModel, task: TeamTask, ask: String, give: () -> Unit, lead: Boolean = true) {
-    val scope = rememberCoroutineScope()
+private fun InPlace(app: AppModel, task: TeamTask, ask: String, answer: (String) -> Unit, give: () -> Unit, lead: Boolean = true) {
     val brand = LocalBrand.current
     @Composable
     fun callout(text: String, tone: Color, actions: @Composable () -> Unit) {
@@ -551,18 +560,18 @@ private fun InPlace(app: AppModel, task: TeamTask, ask: String, give: () -> Unit
     }
     when (task.status) {
         "proposed" -> callout(ask, brand.needs) {
-            ActionButton("Approve", { scope.launch { control(app, task.id, "approve") } }, primary = lead)
-            ActionButton("Decline", { scope.launch { control(app, task.id, "stop") } }, primary = false)
+            ActionButton("Approve", { answer("approve") }, primary = lead)
+            ActionButton("Decline", { answer("stop") }, primary = false)
         }
         "interrupted" -> callout("The node was cut off while this ran. Look at what it did, then resume it, or give it again.", brand.needs) {
-            ActionButton("Resume", { scope.launch { control(app, task.id, "resume") } }, primary = lead)
+            ActionButton("Resume", { answer("resume") }, primary = lead)
             ActionButton("Give again…", give, primary = false)
         }
         "stopped" -> callout("Stopped before it was done.", MaterialTheme.colorScheme.onSurfaceVariant) {
-            ActionButton("Resume", { scope.launch { control(app, task.id, "resume") } }, primary = false)
+            ActionButton("Resume", { answer("resume") }, primary = false)
             ActionButton("Give again…", give, primary = false)
         }
-        "queued" -> ActionButton("Stop it", { scope.launch { control(app, task.id, "stop") } }, primary = false, icon = StopIcon)
+        "queued" -> ActionButton("Stop it", { answer("stop") }, primary = false, icon = StopIcon)
     }
 }
 
