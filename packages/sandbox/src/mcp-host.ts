@@ -192,6 +192,8 @@ export class McpServerHost {
     try {
       ran = await this.docker(installArgs({ id, node: this.o.node, tag, image: this.image, way: out.way, volume, pkg: pkg as ConnectorPackage, ...(command ? { command } : {}) }), 10 * 60_000);
     } finally {
+      // (Its time up kills docker's client, not its container: it goes by its own name, as it may be there still.)
+      await this.docker(["rm", "--force", mcpContainer(id, "install", tag)], 30_000).catch(() => null);
       await out.end();
     }
     const said = redact(ran.stderr.trim()).slice(-600);
@@ -271,6 +273,9 @@ export class McpServerHost {
         }
         await this.docker(["rm", "--force", name], 30_000).catch(() => null);
         proc.kill("SIGKILL");
+        // Its client stopped as it started may have had its container made after that: once it has ended, by name again.
+        await Promise.race([proc.exited, this.pause(5_000)]);
+        await this.docker(["rm", "--force", name], 30_000).catch(() => null);
         return out ? await out.end() : null;
       })());
     // However it ends, its way out ends with it.

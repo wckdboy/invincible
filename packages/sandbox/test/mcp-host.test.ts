@@ -65,10 +65,17 @@ describe("an install", () => {
     const { host, asked } = standIn((args) => (args[0] === "run" && args.includes("/bin/bash") ? { code: 0, stdout: `added 91 packages\n{"lock":{"digest":"${"y".repeat(43)}","packages":91},"command":"mcp-server-everything"}\n` } : { code: 0 }));
     const installed = await host.install("everything", pkg);
     expect(installed).toEqual({ lock: { digest: "y".repeat(43), packages: 91 }, command: "mcp-server-everything", volume: mcpPackageVolume("n1", "everything", pkg) });
-    expect(asked.map(verb)).toEqual(["volume rm", "volume create", "run own", "run way", "exec invincible-mcp-everything-way-" + asked[4]![1]!.split("-way-")[1], "run install", "rm --force"]);
+    expect(asked.map(verb)).toEqual(["volume rm", "volume create", "run own", "run way", "exec invincible-mcp-everything-way-" + asked[4]![1]!.split("-way-")[1], "run install", "rm --force", "rm --force"]);
     // The new volume is given to the server's user by chown alone, with the one capability it needs.
     expect(asked[2]!.join(" ")).toContain("--cap-drop ALL --cap-add CHOWN");
     for (const args of asked) expect(args.join(" ")).not.toContain(SECRET);
+  });
+
+  test("one that ran out of its time is removed by its name: killing its docker client leaves its container running", async () => {
+    const { host, asked } = standIn((args) => (args[0] === "run" && args.includes("/bin/bash") ? { code: 137 } : { code: 0 }));
+    await expect(host.install("everything", pkg)).rejects.toThrow();
+    const name = asked.find((a) => a[0] === "run" && a.includes("/bin/bash"))!;
+    expect(asked.some((a) => a[0] === "rm" && a.includes(name[name.indexOf("--name") + 1]!))).toBe(true);
   });
 
   test("a digest mismatch is refused, and its volume goes with it", async () => {
@@ -89,7 +96,7 @@ describe("a server", () => {
     // Nothing is given a way out when it declares no origin (its data volume is there already).
     expect(asked.map(verb)).toEqual(["volume inspect"]);
     await server.stop();
-    expect(asked.map(verb)).toEqual(["volume inspect", "rm --force"]);
+    expect(asked.map(verb)).toEqual(["volume inspect", "rm --force", "rm --force"]);
   });
 
   test("one that declares origins starts its way out first; ending, however it ends, takes its way out with it", async () => {
@@ -99,9 +106,22 @@ describe("a server", () => {
     expect(spawned[0]!.argv.join(" ")).toMatch(/--network container:invincible-mcp-everything-way-[0-9a-f]{10}/);
     for (const args of asked) expect(args.join(" ")).not.toContain(SECRET);
     exit(1);
-    await server.exited;
-    await Bun.sleep(10);
-    expect(asked.filter((a) => a[0] === "rm").map((a) => a[2]!.replace(/-[0-9a-f]{10}$/, ""))).toEqual(["invincible-mcp-everything-server", "invincible-mcp-everything-way"]);
+    await server.stop(); // (the one end it has, under way since it exited)
+    expect(asked.filter((a) => a[0] === "rm").map((a) => a[2]!.replace(/-[0-9a-f]{10}$/, ""))).toEqual(["invincible-mcp-everything-server", "invincible-mcp-everything-server", "invincible-mcp-everything-way"]);
+  });
+
+  test("one stopped as it starts leaves nothing: its container is removed again once its docker client has ended", async () => {
+    const order: string[] = [];
+    let exit: (code: number) => void = () => {};
+    const host = new McpServerHost({
+      node: "n1",
+      root,
+      bin: "/usr/bin/docker",
+      runner: async (args) => (args[0] === "rm" && order.push("rm"), { code: 0, stdout: args[0] === "info" ? "linux" : "", stderr: "" }),
+      spawn: (): ServerProcess => ({ stdin: { write: () => 0, end: () => {} }, stdout: new ReadableStream({}), stderr: new ReadableStream({ start: (c) => c.close() }), exited: new Promise((resolve) => (exit = resolve)), kill: () => (order.push("kill"), setTimeout(() => (order.push("ended"), exit(137)), 5)) }),
+    });
+    await (await host.start("everything", pkg, {})).stop();
+    expect(order).toEqual(["rm", "kill", "ended", "rm"]);
   });
 
   test("its volumes are its node's own: another node's on the same Docker, by the same connector's name, are never mounted or removed", async () => {
