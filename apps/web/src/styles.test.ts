@@ -386,3 +386,12 @@ test("a plan's steps in an answer are the app's own list: its marks on their wor
   expect(rule(".md .viz-steps li > svg")).toMatch(/margin-top:\s*3px/);
   expect(rule(".md .viz-steps li > .viz-todo")).toMatch(/margin-top:\s*3px/);
 });
+
+// The lead's word, 30 November 2026: the rules under what needs you ran from 478 to 1,230 px, the work's from 474 to 1,234.
+test("Work's two lists are one column: their rules the page's width, their words in from it alike", () => {
+  const value = (selector: string, property: string) => all.filter((r) => r.media.length === 0 && r.selectors.includes(selector)).map((r) => r.body.match(new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`))?.[1]?.trim()).filter(Boolean).at(-1);
+  expect(value(".home-needs", "margin")).toBe("0 0 var(--sp-5)");
+  const inset = "calc(var(--sp-4) + var(--safe-right))";
+  for (const row of [".home-needs > .home-needs-head", ".home-needs > .decision", ".home-needs > .home-needs-more"]) expect([row, value(row, "padding-inline")]).toEqual([row, `calc(var(--sp-4) + var(--safe-left)) ${inset}`]);
+  expect(value(".home-work-rows > .work-row", "padding")).toBe(`10px ${inset} 11px calc(var(--sp-4) + var(--safe-left))`);
+});

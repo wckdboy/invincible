@@ -556,7 +556,7 @@
       .home-needs-more > svg { color: var(--text-3); }
       /* What needs you: amber, only while something waits, each with its answer in place (views/needs.ts). */
       /* (Its surface, edge and light are the alerts' .alert-card, in amber.) */
-      .home-needs { margin: 0 calc(var(--sp-1) + var(--safe-right)) var(--sp-5) calc(var(--sp-1) + var(--safe-left)); }
+      .home-needs { margin: 0 0 var(--sp-5); }
       .home-needs[hidden] { display: none; }
       /* A section's heading, as the iPhone's: small capitals in ink, and its count beside it as a figure. */
       .home-needs-head, .home-work-head h2 { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); font-weight: 750; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text); }
@@ -581,6 +581,8 @@
       /* A row with nothing more keeps its ⋯'s place, so every answer stands in one column. */
       .decision-more-space { flex: none; width: var(--control-h-sm); }
       @media (pointer: coarse) { :is(.decision-more.selector-trigger, .decision-more-space) { width: 44px; } .decision-more.selector-trigger { height: 44px; } }
+      /* One column with the work under it: its rules the page's width, its words in from it as a task's row's. */
+      .home-needs > .home-needs-head, .home-needs > .decision, .home-needs > .home-needs-more { padding-inline: calc(var(--sp-4) + var(--safe-left)) calc(var(--sp-4) + var(--safe-right)); }
       .home-needs .decision-what { font-size: var(--fs-16); letter-spacing: -0.01em; }
       .home-needs .decision-who { font-size: var(--fs-13); }
       /* Needs you, its page: each part a list under its heading, as Home's (no card round it), and its note under it. */
