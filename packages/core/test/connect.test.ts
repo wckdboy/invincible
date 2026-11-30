@@ -26,6 +26,8 @@ import {
   serializeSsoVaultRecord,
   sha256B64u,
   signEvent,
+  signInPageProblem,
+  SSO_SIGN_IN_ORIGINS,
   utf8,
   signP256,
   SSO_FINISH_DOMAIN,
@@ -483,6 +485,65 @@ describe("a completion code names the address it was shown at", () => {
     ]) {
       expect(parseCompletionCode(bad)).toBeNull();
     }
+  });
+});
+
+describe("a sign-in's page, checked before anyone signs in", () => {
+  /*
+   * The re-check of 30 November 2026, L-b: a relay passing a node's answers on, or another name for the node, is caught
+   * right after the start, before a provider's sign-in: Google's and GitHub's page on their own host, returning to the
+   * address asked; Cloudflare's at the address asked. It takes away a relay's choice of the page you sign in on, and adds
+   * to the check of the answer's own address, never replacing it.
+   */
+  const asked = "https://node.example.test";
+  const back = (origin: string, provider = "github") => encodeURIComponent(`${origin}/connect/sso/callback/${provider}`);
+
+  test("Google's and GitHub's page on their own host, returning to the address asked", () => {
+    expect(SSO_SIGN_IN_ORIGINS).toEqual({ google: "https://accounts.google.com", github: "https://github.com" });
+    expect(signInPageProblem("github", `https://github.com/login/oauth/authorize?client_id=x&redirect_uri=${back(asked)}&state=s`, asked)).toBeNull();
+    expect(signInPageProblem("google", `https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=${back(asked, "google")}`, asked)).toBeNull();
+    // The address asked however it is written.
+    expect(signInPageProblem("github", `https://github.com/login/oauth/authorize?redirect_uri=${back("https://NODE.example.test:443")}`, "https://node.example.test.")).toBeNull();
+    // Their page elsewhere: another host, plain http, a lookalike, userinfo, not a URL.
+    for (const page of [
+      `https://github.example.test/login/oauth/authorize?redirect_uri=${back(asked)}`,
+      `http://github.com/login/oauth/authorize?redirect_uri=${back(asked)}`,
+      `https://github.com.example.test/login/oauth/authorize?redirect_uri=${back(asked)}`,
+      `https://gist.github.com/login/oauth/authorize?redirect_uri=${back(asked)}`,
+      `https://user@github.com/login/oauth/authorize?redirect_uri=${back(asked)}`,
+      `https://github.com:8443/login/oauth/authorize?redirect_uri=${back(asked)}`,
+      `https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=${back(asked)}`,
+      "javascript:alert(1)",
+      "not a url",
+    ]) {
+      expect(signInPageProblem("github", page, asked)).toBe("not-the-providers");
+    }
+    // Returning to another address than the one asked, or to none, or to two.
+    for (const page of [
+      `https://github.com/login/oauth/authorize?redirect_uri=${back("https://node-example.test")}`,
+      `https://github.com/login/oauth/authorize?redirect_uri=${back("https://evil.node.example.test")}`,
+      `https://github.com/login/oauth/authorize?redirect_uri=${back("http://node.example.test")}`,
+      `https://github.com/login/oauth/authorize?redirect_uri=${back("https://user@node.example.test")}`,
+      `https://github.com/login/oauth/authorize?redirect_uri=${back(asked)}&redirect_uri=${back("https://evil.example.test")}`,
+      "https://github.com/login/oauth/authorize?redirect_uri=nowhere",
+      "https://github.com/login/oauth/authorize?state=s",
+    ]) {
+      expect(signInPageProblem("github", page, asked)).toBe("returns-elsewhere");
+    }
+  });
+
+  test("Cloudflare's page at the address asked", () => {
+    expect(signInPageProblem("cloudflare", `${asked}/connect/sso/cloudflare/complete?tx=t`, asked)).toBeNull();
+    expect(signInPageProblem("cloudflare", "https://node-example.test/connect/sso/cloudflare/complete?tx=t", asked)).toBe("page-elsewhere");
+    expect(signInPageProblem("cloudflare", "https://user@node.example.test/connect/sso/cloudflare/complete?tx=t", asked)).toBe("page-elsewhere");
+    expect(signInPageProblem("cloudflare", "not a url", asked)).toBe("page-elsewhere");
+  });
+
+  test("a provider's stand-in only where its taker names one (tests)", () => {
+    const at = { google: "https://mock-google.example.test", github: "http://127.0.0.1:8787" };
+    expect(signInPageProblem("github", `http://127.0.0.1:8787/login/oauth/authorize?redirect_uri=${back(asked)}`, asked, at)).toBeNull();
+    expect(signInPageProblem("github", `http://127.0.0.1:8787/login/oauth/authorize?redirect_uri=${back(asked)}`, asked)).toBe("not-the-providers");
+    expect(signInPageProblem("github", `https://github.com/login/oauth/authorize?redirect_uri=${back(asked)}`, asked, at)).toBe("not-the-providers");
   });
 });
 

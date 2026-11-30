@@ -10,7 +10,10 @@ import {
   randomBytes,
   sameOrigin,
   sha256B64u,
+  signInPageProblem,
+  type SignInPageProblem,
   SSO_PROVIDERS,
+  SSO_SIGN_IN_ORIGINS,
   type SsoFinishResponse,
   ssoFinishSigningInput,
   type SsoProvider,
@@ -49,6 +52,8 @@ export interface ConnectCmdOptions {
   name?: string | undefined;
   fetch?: FetchLike | undefined;
   openBrowser?: ((url: string) => void | Promise<void>) | undefined;
+  /** Where Google's and GitHub's sign-in pages are (tests: the node's stand-ins); else their own hosts. */
+  signInAt?: Readonly<Record<"google" | "github", string>> | undefined;
   /** Override wait timeout for loopback callback (default: 5 minutes). */
   callbackTimeoutMs?: number | undefined;
   pairTimeoutMs?: number | undefined;
@@ -124,6 +129,24 @@ async function fetchJson<T>(
     );
   }
   return (await response.json()) as T;
+}
+
+/**
+ * The sign-in's page the start named, checked before you sign in anywhere (core's signInPageProblem): a relay passing a
+ * node's answers on, or another name for the node, is caught here and never picks the page you sign in on. It adds to the
+ * check of the return's own address, never replaces it. The words name the address asked, never one the page named.
+ */
+function checkSignInPage(provider: SsoProvider, authorizeUrl: string, origin: string, at: Readonly<Record<"google" | "github", string>>): void {
+  const problem = signInPageProblem(provider, authorizeUrl, origin, at);
+  if (!problem) return;
+  const asked = new URL(origin).host;
+  const passing = "something there may be passing a node's answers on. Nothing was connected: connect to the address you know is your node's own";
+  const words: Record<SignInPageProblem, string> = {
+    "not-the-providers": `the sign-in page the node at ${asked} named isn't ${PROVIDER_NAMES[provider]}'s own: ${passing}`,
+    "returns-elsewhere": `the sign-in would come back to another address than the one inv asked, ${asked}: ${passing}`,
+    "page-elsewhere": `the sign-in's page is at another address than the one inv asked, ${asked}: ${passing}`,
+  };
+  throw new CliError(words[problem], EXIT.refused);
 }
 
 export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo): Promise<PairResult> {
@@ -242,6 +265,7 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
       if (!verifyNodeProof(start.node, challenge1, start.proof)) {
         throw new CliError(`${origin}'s node identity proof failed on start; aborting`, EXIT.refused);
       }
+      checkSignInPage(provider, start.authorizeUrl, origin, opts.signInAt ?? SSO_SIGN_IN_ORIGINS);
 
       io.say(`Open this URL in a browser to sign in with ${PROVIDER_NAMES[provider]}:`);
       io.say(`  ${start.authorizeUrl}`);
@@ -349,6 +373,7 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
         if (!verifyNodeProof(start.node, challenge1, start.proof)) {
           throw new CliError(`${origin}'s node identity proof failed on start; aborting`, EXIT.refused);
         }
+        checkSignInPage(provider, start.authorizeUrl, origin, opts.signInAt ?? SSO_SIGN_IN_ORIGINS);
         expectedTx = start.tx;
 
         io.say(`Opening ${PROVIDER_NAMES[provider]} sign-in in your browser…`);

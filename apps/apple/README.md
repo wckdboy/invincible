@@ -169,7 +169,10 @@ device's Secure Enclave key over core's bytes, a verifier committed to at the st
 proof of its id checked both times, and the provider and the node's confirmation page in the system's web session
 (ASWebAuthenticationSession, Safari's own, returning to `invincible://sso-callback`), whose answer is taken only where
 the node's own address in it (`origin`) is the address the app asked, so a relay at another address can't connect it
-to your fleet through itself (docs/SECURITY.md); its page opens over https, or plain http only to this machine. Signed in, the app is paired as a
+to your fleet through itself (docs/SECURITY.md). Its page is checked before it opens, right after the start: Google's
+and GitHub's on their own host (`accounts.google.com`, `github.com`; a Debug build also takes the dev node's stand-ins
+on this machine), returning to the address asked, and Cloudflare's at the address asked, so a relay passing your node's
+answers on is refused before you sign in anywhere; it opens over https, or plain http only to this machine. Signed in, the app is paired as a
 pairing leaves it; where fleet:admin, vault:write or brain:write wait, it shows the code another device of yours approves
 them by first. That ask reads in Needs you in core's words (`signInAsk`, ported in `Core/SignInAsk.swift` and held to the
 vectors' `signInAsks`): "<name> signed in with GitHub" over "Asks for: …", Approve only where this device holds every

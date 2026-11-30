@@ -43,6 +43,9 @@ uses an invite; an invite or a `#pair=` link given to it is passed to `inv pair`
 - It makes a new P-256 key, signs the start and the finish with it, and checks the node's proof of its id on both.
   In a terminal it waits on `127.0.0.1` for the browser's return; over SSH, piped, or with `--manual`, it prints the
   sign-in link and you paste the completion code back.
+- Before you sign in anywhere, it checks the sign-in's page the node named: Google's and GitHub's on their own host,
+  returning to the address `inv connect` was given, and Cloudflare's at that address; anything else is refused (exit
+  30) before the browser opens or a link is printed.
 - It takes the browser's return only where it names the address `inv connect` was given (the node's own, as its page
   writes it): one that names another, or none, is refused (exit 30) and nothing is connected, so an address that
   forwards to your node can't connect `inv` to your fleet through itself (docs/SECURITY.md, "a relay"). Give it your

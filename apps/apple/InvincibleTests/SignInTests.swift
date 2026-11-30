@@ -34,7 +34,13 @@ struct SignInTests {
     private let tx = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY"
     private let ticket = "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8"
 
-    private func started(_ node: Node, by proven: String? = nil, proof said: String? = nil, at authorize: String = "https://github.example.test/login/oauth/authorize?state=x") {
+    /// A provider's own sign-in page, returning to `back` (the node's callback at the address asked, unless a test says).
+    private static func page(_ provider: String = "github", back: String = "https://keep.example.test") -> String {
+        let callback = "\(back)/connect/sso/callback/\(provider)".addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        return provider == "google" ? "https://accounts.google.com/o/oauth2/v2/auth?state=x&redirect_uri=\(callback)" : "https://github.com/login/oauth/authorize?state=x&redirect_uri=\(callback)"
+    }
+
+    private func started(_ node: Node, by proven: String? = nil, proof said: String? = nil, at authorize: String = SignInTests.page()) {
         node.answers["/connect/sso/start"] = (200, #"{"tx":"\#(tx)","authorizeUrl":"\#(authorize)","expiresAt":1797206700000,"node":"\#(proven ?? proof.node)","proof":"\#(said ?? proof.proof)"}"#)
     }
 
@@ -72,7 +78,7 @@ struct SignInTests {
         let (signIn, key) = try signIn(node)
         let start = try await signIn.start(.github, name: "Ada's iPhone")
         #expect(start.tx == tx && start.node == proof.node && start.provider == .github)
-        #expect(start.authorize.host() == "github.example.test")
+        #expect(start.authorize.host() == "github.com")
         let sent = try json(node.sent.last?.body)
         #expect(node.sent.last?.path == "/connect/sso/start" && node.sent.last?.method == "POST")
         #expect(sent["provider"] == .string("github") && sent["returnTo"] == .string("native") && sent["name"] == .string("Ada's iPhone"))
@@ -128,7 +134,7 @@ struct SignInTests {
 
     @Test func aCallbackForAnotherSignInOrWithItsProvidersNoIsNeverSentOn() async throws {
         let node = Node()
-        started(node)
+        started(node, at: Self.page("google"))
         let (signIn, _) = try signIn(node)
         let start = try await signIn.start(.google, name: "iPhone")
         let sent = node.sent.count
@@ -217,11 +223,71 @@ struct SignInTests {
             ("http://127.0.0.1.example.test/login/oauth/authorize?state=x", false),
             ("javascript:alert(1)", false),
         ] {
-            let node = Node()
-            started(node, at: authorize)
-            let start = try? await signIn(node).0.start(.github, name: "iPhone")
-            #expect((start != nil) == taken, "\(authorize)")
+            #expect(SignIn.mayOpen(try #require(URL(string: authorize))) == taken, "\(authorize)")
         }
+        // And a start naming one that isn't is refused.
+        let node = Node()
+        started(node, at: "javascript:alert(1)")
+        await #expect(throws: SignIn.Stop.self) { _ = try await signIn(node).0.start(.github, name: "iPhone") }
+    }
+
+    // L-b of the re-check of 30 November 2026: the page you'd sign in on, checked right after the start, before you sign in
+    // anywhere (core's signInPageProblem). Google's and GitHub's on their own host, returning to the address asked;
+    // Cloudflare's at the address asked. A relay passing your node's answers on, or another name for it, is caught there,
+    // and can't pick the page you sign in on; the finish's check of the answer's own address stays.
+    @Test func aSignInsPageIsTheProvidersOwnAndReturnsToTheAddressAskedBeforeAnyoneSignsIn() async throws {
+        let tx = self.tx
+        func start(_ provider: SsoProvider, at authorize: String, asked: String = "https://keep.example.test") async -> (SignIn.Started?, String, Int) {
+            let node = Node()
+            node.origin = URL(string: asked)!
+            started(node, at: authorize)
+            do {
+                let begun = try await signIn(node).0.start(provider, name: "iPhone")
+                return (begun, "", node.sent.count)
+            } catch let stop as SignIn.Stop {
+                return (nil, stop.errorDescription ?? "", node.sent.count)
+            } catch {
+                return (nil, "\(error)", node.sent.count)
+            }
+        }
+        // The provider's own page, returning to the address asked (however it is written): taken.
+        for (provider, authorize) in [(SsoProvider.github, Self.page()), (.google, Self.page("google")), (.github, Self.page(back: "HTTPS://Keep.Example.Test:443"))] {
+            #expect(await start(provider, at: authorize).0 != nil, "\(authorize)")
+        }
+        #expect(await start(.cloudflare, at: "https://keep.example.test/connect/sso/cloudflare/complete?tx=\(tx)").0 != nil)
+
+        // At a pass-through relay's address: the node's own page returns to the node's own address, not the one asked.
+        // Refused there, nothing more sent, naming the address asked and never the one the page named.
+        let relayed = await start(.github, at: Self.page(), asked: "https://keep-example.test")
+        #expect(relayed.0 == nil && relayed.2 == 1)
+        #expect(relayed.1.contains("come back to another address") && relayed.1.contains("keep-example.test") && !relayed.1.contains("keep.example.test"), "\(relayed.1)")
+        let cloudflare = await start(.cloudflare, at: "https://keep.example.test/connect/sso/cloudflare/complete?tx=\(tx)", asked: "https://keep-example.test")
+        #expect(cloudflare.0 == nil && cloudflare.1.contains("keep-example.test") && !cloudflare.1.contains("keep.example.test"), "\(cloudflare.1)")
+
+        // Not the provider's own page (a lookalike, another provider's, plain http, another port), or no single return.
+        for (provider, authorize) in [
+            (SsoProvider.github, "https://github.example.test/login/oauth/authorize?redirect_uri=https%3A%2F%2Fkeep.example.test%2Fconnect%2Fsso%2Fcallback%2Fgithub"),
+            (.github, "https://github.com.example.test/login/oauth/authorize?redirect_uri=https%3A%2F%2Fkeep.example.test%2Fconnect%2Fsso%2Fcallback%2Fgithub"),
+            (.github, "https://github.com:8443/login/oauth/authorize?redirect_uri=https%3A%2F%2Fkeep.example.test%2Fconnect%2Fsso%2Fcallback%2Fgithub"),
+            (.github, "https://user@github.com/login/oauth/authorize?redirect_uri=https%3A%2F%2Fkeep.example.test%2Fconnect%2Fsso%2Fcallback%2Fgithub"),
+            (.google, Self.page()),
+            (.github, "https://github.com/login/oauth/authorize?state=x"),
+            (.github, Self.page() + "&redirect_uri=https%3A%2F%2Fkeep-example.test%2Fconnect%2Fsso%2Fcallback%2Fgithub"),
+            (.github, Self.page(back: "https://evil.keep.example.test")),
+            (.cloudflare, "https://keep-example.test/connect/sso/cloudflare/complete?tx=\(tx)"),
+        ] {
+            let refused = await start(provider, at: authorize)
+            #expect(refused.0 == nil && refused.1.contains("keep.example.test") && refused.1.contains("nothing was connected"), "\(provider) \(authorize): \(refused.1)")
+            #expect(!refused.1.contains("github.example.test") && !refused.1.contains("keep-example.test") && !refused.1.contains("evil."), "\(refused.1)")
+        }
+
+        // The dev node's stand-in GitHub, on this machine: a Debug build's alone.
+        let standIn = await start(.github, at: "http://127.0.0.1:8787/login/oauth/authorize?redirect_uri=https%3A%2F%2Fkeep.example.test%2Fconnect%2Fsso%2Fcallback%2Fgithub")
+        #if DEBUG
+        #expect(standIn.0 != nil, "\(standIn.1)")
+        #else
+        #expect(standIn.0 == nil)
+        #endif
     }
 
     @Test func theNodesRefusalsAreSaidInPlainWords() {

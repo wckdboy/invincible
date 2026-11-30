@@ -652,6 +652,48 @@ function rootless(raw: string): string | null {
   return `${u.protocol}//${host}${u.port ? `:${u.port}` : ""}`;
 }
 
+// ---- A sign-in's page, checked before anyone signs in ---------------------------------------------------------------
+
+/** Where Google's and GitHub's own sign-in pages are. */
+export const SSO_SIGN_IN_ORIGINS: Readonly<Record<"google" | "github", string>> = {
+  google: "https://accounts.google.com",
+  github: "https://github.com",
+};
+
+/** Why a start's sign-in page isn't where the address asked would put it. */
+export type SignInPageProblem = "not-the-providers" | "returns-elsewhere" | "page-elsewhere";
+
+/**
+ * Whether the sign-in page a node's start names is where the address asked (`asked`) would put it, checked by an app or
+ * inv right after the start, before you sign in anywhere: Google's and GitHub's on the provider's own host (`at`: a
+ * test's stand-ins), its redirect_uri on the address asked; Cloudflare's at the address asked. A relay passing a node's
+ * answers on, or another name for the node, is caught here, before a provider's sign-in, and can't pick the page you
+ * sign in on. It adds to the check of the answer's own address (`sameOrigin`), never replaces it (docs/SECURITY.md).
+ */
+export function signInPageProblem(
+  provider: SsoProvider,
+  authorizeUrl: string,
+  asked: string,
+  at: Readonly<Record<"google" | "github", string>> = SSO_SIGN_IN_ORIGINS,
+): SignInPageProblem | null {
+  const page = urlOf(authorizeUrl);
+  if (provider === "cloudflare") return page && sameOrigin(page.origin, asked) ? null : "page-elsewhere";
+  if (!page || !sameOrigin(page.origin, at[provider])) return "not-the-providers";
+  const back = page.searchParams.getAll("redirect_uri");
+  const returns = back.length === 1 ? urlOf(back[0]!) : null;
+  return returns && sameOrigin(returns.origin, asked) ? null : "returns-elsewhere";
+}
+
+/** A URL as written, with no userinfo (which can make one host read as another), or null. */
+function urlOf(raw: string): URL | null {
+  try {
+    const url = new URL(raw);
+    return url.username || url.password ? null : url;
+  } catch {
+    return null;
+  }
+}
+
 // ---- A completion code: a sign-in's ticket, carried where its browser can't return to ------------------------------
 
 /**

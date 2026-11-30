@@ -131,7 +131,56 @@ struct SignIn: Sendable {
         guard JS.isB64u(answer.tx, length: 32), let authorize = URL(string: answer.authorizeUrl), Self.mayOpen(authorize) else {
             throw Stop.refused("Your node's answer to the sign-in wasn't one this app can read. Update it, or use an invite.")
         }
+        if let stop = Self.pageProblem(provider, authorize, asked: transport.origin) { throw stop }
         return Started(tx: answer.tx, authorize: authorize, node: answer.node, verifier: verifier, provider: provider)
+    }
+
+    /// Where Google's and GitHub's own sign-in pages are (core's SSO_SIGN_IN_ORIGINS).
+    static let providerPages: [SsoProvider: String] = [.google: "https://accounts.google.com", .github: "https://github.com"]
+
+    /// Whether the page a start named is where the address this device asked would put it, checked before you sign in
+    /// anywhere (core's signInPageProblem): Google's and GitHub's on the provider's own host, returning to the address
+    /// asked; Cloudflare's at the address asked. A relay passing your node's answers on, or another name for your node, is
+    /// refused here, before a provider's sign-in, and can't choose the page you sign in on. It adds to the finish's check
+    /// of the answer's own address, never replaces it, and names the address asked, never one the page named.
+    static func pageProblem(_ provider: SsoProvider, _ authorize: URL, asked: URL) -> Stop? {
+        let place = Connect.place(asked)
+        let passing = "Something there may be passing your node's answers on, so nothing was connected. Use the address you know is your node's own."
+        if provider == .cloudflare {
+            guard let page = origin(of: authorize), samePlace(page, asked) else {
+                return .refused("This sign-in's page is at another address than the one this app asked, \(place). \(passing)")
+            }
+            return nil
+        }
+        guard providersOwn(provider, authorize) else {
+            return .refused("This sign-in's page isn't \(provider.title)'s own. Something at \(place) may be passing your node's answers on, so nothing was connected. Use the address you know is your node's own.")
+        }
+        let returns = URLComponents(url: authorize, resolvingAgainstBaseURL: false)?.queryItems?.filter { $0.name == "redirect_uri" } ?? []
+        guard returns.count == 1, let back = returns[0].value.flatMap({ URL(string: $0) }), let at = origin(of: back), samePlace(at, asked) else {
+            return .refused("This sign-in would come back to another address than the one this app asked, \(place). \(passing)")
+        }
+        return nil
+    }
+
+    /// The provider's own page: https on its own host. A Debug build also takes plain http on this machine, the dev
+    /// node's stand-ins (scripts/dev-node.ts); a Release build never does.
+    private static func providersOwn(_ provider: SsoProvider, _ url: URL) -> Bool {
+        guard let page = origin(of: url) else { return false }
+        if page == providerPages[provider] { return true }
+        #if DEBUG
+        if let local = ConnectLink.strictOrigin(page), local.hasPrefix("http://") { return true }
+        #endif
+        return false
+    }
+
+    /// A URL's origin, written one way (`scheme://host[:port]`, in lower case, a default port left out), or nil for one
+    /// with userinfo (which can make one host read as another) or no host.
+    private static func origin(of url: URL) -> String? {
+        guard url.user == nil, url.password == nil, let scheme = url.scheme?.lowercased(), let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty else { return nil }
+        let named = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        let standard = scheme == "https" ? 443 : scheme == "http" ? 80 : nil
+        let port = url.port.flatMap { $0 == standard ? nil : $0 }
+        return "\(scheme)://\(named)\(port.map { ":\($0)" } ?? "")"
     }
 
     /// Finishes `started` with the node's answer (`invincible://sso-callback?tx=…&ticket=…&origin=…`): only where it came

@@ -625,8 +625,14 @@ yours alone). It is an enrolment, never a session: the device makes its own P-25
   your browser loaded from the node itself. Google sends the browser only
   to the redirect_uri registered for the node, GitHub only to the registered callback's host, and Cloudflare's token
   is minted only by the edge of the node's own host, for its own Access application, so the relay can neither take the
-  browser's return nor stand in for it. Their refusal names the address asked, never the one the answer named, which
-  whoever answers at the address asked picks. The web's return lands on the node's public origin (`/#sso=…`), so the
+  browser's return nor stand in for it. And before anyone signs in, right after the start, the app and `inv` check the
+  sign-in's page the start named (core's `signInPageProblem`): Google's and GitHub's on the provider's own host
+  (`accounts.google.com`, `github.com`; the Apple app's Debug build also takes the dev node's stand-ins on its own
+  machine), with its redirect_uri on the address asked, and Cloudflare's at the address asked. A relay passing your
+  node's answers on, or another name for your node, is refused there, before a provider's sign-in, and can't choose the
+  page you sign in on; this adds to the check of the answer's own address, never replaces it (tested in
+  `connect-cli.test.ts`, core's `connect.test.ts` and `SignInTests`). Their refusal names the address asked, never the
+  one the answer or a page named, which whoever answers at the address asked picks. The web's return lands on the node's public origin (`/#sso=…`), so the
   web app signs in only from a page there: the web app opened at another address (a relay passing your node's own web
   app on, or another name for the node) would start a sign-in whose return lands at the node's origin, where the page
   shows a completion code to paste back into the page you started from, which would finish it through itself (the
@@ -636,9 +642,10 @@ yours alone). It is an enrolment, never a session: the device makes its own P-25
   at your node's own. The code the web app shows names the address it was shown at, and its paste box takes a code only
   where that is the page's own (`location.origin`), so a relay that also rewrites the `Origin` it passes on still can't
   take one (tested in `sso.test.ts`, with a relay, and in `apps/web/src/connect.test.ts`). Where it doesn't hold:
-  - a relay that rewrites what it passes on, the pages included (a lookalike site), defeats this, as it defeats any
-    site: its page is its own, and can do with a code or a sign-in what it likes. Open the web app only at your node's
-    own address, read the address before you sign in, and never paste a completion code into a page at another;
+  - the web app's checks are the node's own page's: a relay that rewrites what it passes on, its pages included (a
+    lookalike site), defeats them, as it defeats any site, since its page is its own and can do with a code or a
+    sign-in what it likes. Open the web app only at your node's own address, read the address before you sign in, and
+    never paste a completion code into a page at another;
   - GitHub also takes a redirect_uri on a subdomain of the registered callback's host, so whoever can make names under
     your node's host could take the browser's return there: keep the node on a host no one else makes names under (and
     never a wildcard Access application, above);

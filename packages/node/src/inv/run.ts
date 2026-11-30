@@ -144,6 +144,8 @@ export interface RunOptions {
   pairIntervalMs?: number;
   /** Open the browser for `inv connect` (tests: drive the loopback callback directly). */
   openBrowser?: (url: string) => void | Promise<void>;
+  /** Where Google's and GitHub's sign-in pages are for `inv connect` (tests: the node's stand-ins); else their own. */
+  signInAt?: Readonly<Record<"google" | "github", string>>;
   /** How long `inv connect` waits for the loopback callback. */
   connectTimeoutMs?: number;
 }
@@ -226,6 +228,7 @@ export async function run(argv: readonly string[], io: Io, opts: RunOptions = {}
           name: flags.name,
           fetch: opts.fetch,
           openBrowser: opts.openBrowser,
+          signInAt: opts.signInAt,
           callbackTimeoutMs: opts.connectTimeoutMs,
           pairTimeoutMs: opts.pairTimeoutMs,
           pairIntervalMs: opts.pairIntervalMs,
