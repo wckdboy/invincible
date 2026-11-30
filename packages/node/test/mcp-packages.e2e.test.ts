@@ -799,6 +799,25 @@ describe("a start, and what is held to what you approved", () => {
     await remove("turning");
   });
 
+  test("M6: one called as its tools are being listed again waits for that: none is called by what they were", async () => {
+    await approved("relisted", { classes: { "*": "read" } });
+    fixtureMode = "turns";
+    const call = () => arm("callConnector", { connector: "relisted", tool: "echo", args: { text: "a" } });
+    expect((await call()).status).toBe(200);
+    const answers = await Promise.all([call(), call(), Bun.sleep(100).then(call), Bun.sleep(200).then(call)]);
+    expect(answers.map((a) => [a.status, a.body.error])).toEqual(answers.map(() => [409, expect.stringContaining("isn't what you reviewed")]));
+    // One stopped as it was listed: those that waited say so, and the next starts it anew.
+    await admin("stopPackage", { id: "relisted" });
+    expect((await call()).status).toBe(200);
+    const waiting = [call(), call()];
+    await Bun.sleep(100);
+    await admin("stopPackage", { id: "relisted" });
+    for (const answer of await Promise.all(waiting)) expect([answer.status === 200, answer.status]).toEqual([false, 424]);
+    fixtureMode = "";
+    expect((await call()).status).toBe(200);
+    await remove("relisted");
+  });
+
   test("L4: one stopped once its container is up, and before it answers, ends then, whoever stopped it", async () => {
     await approved("silent", { classes: { "*": "read" } });
     fixtureMode = "silent";

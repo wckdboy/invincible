@@ -102,6 +102,8 @@ interface Running {
   changed: Map<string, string>;
   /** It said its tools changed: listed and held again before its next job. */
   recheck: boolean;
+  /** Its tools being listed and held, now: every job waits for it. */
+  holding: Promise<void> | null;
 }
 
 interface Review {
@@ -775,8 +777,12 @@ export class McpPackages {
     }
   }
 
-  /** Its tools held to their pins, as its server lists them now: each whose definition isn't the one reviewed is held. */
-  private async hold(run: Running): Promise<void> {
+  /** Its tools held to their pins, as its server lists them now: each whose definition isn't the one reviewed is held. One at a time of a run. */
+  private hold(run: Running): Promise<void> {
+    return (run.holding ??= this.holdNow(run).finally(() => void (run.holding = null)));
+  }
+
+  private async holdNow(run: Running): Promise<void> {
     let defined: Listing["defined"] = new Map();
     // (Again where it says they changed as they are listed; one that says so each time is listed again at its next job too.)
     for (let i = 0; i === 0 || (run.recheck && i < 3); i++) {
@@ -878,7 +884,7 @@ export class McpPackages {
       throw this.unstarted(manifest, "its sandbox couldn't be started", error);
     }
     const channel = new StdioMcpServer(process, Object.values(secrets), this.now);
-    const run: Running = { key: own.key, manifest, process, channel, startedAt: this.now(), lastUsed: this.now(), changed: new Map(), recheck: false };
+    const run: Running = { key: own.key, manifest, process, channel, startedAt: this.now(), lastUsed: this.now(), changed: new Map(), recheck: false, holding: null };
     // (Told from its first word: a change it says of as it is listed is one to list again.)
     channel.onToolsChanged = () => (run.recheck = true);
     try {
@@ -916,16 +922,18 @@ export class McpPackages {
     const live = this.running.get(manifest.id);
     if (live && live.key === key && !live.channel.ended && (this.now() - live.startedAt < PACKAGE_LIFE_MS || live.channel.inFlight > 0)) {
       live.manifest = manifest;
-      if (live.recheck) {
-        try {
-          await this.hold(live);
-        } catch (error) {
-          // (Not listed, nothing of it is known to be what you reviewed: it is stopped, and started and held anew.)
-          live.recheck = true;
-          await this.stopRun(live, "its tools couldn't be listed again");
-          throw this.unstarted(manifest, "its tools couldn't be listed again", error);
-        }
+      if (!live.recheck && !live.holding) return live;
+      try {
+        await this.hold(live);
+      } catch (error) {
+        // (One stopped as it was listed, by you or as it changed, is that.)
+        if (this.running.get(manifest.id) !== live) throw new ConnectorError(`${manifest.label} was stopped as its tools were listed again: ask again`);
+        // (Not listed, nothing of it is known to be what you reviewed: it is stopped, and started and held anew.)
+        live.recheck = true;
+        await this.stopRun(live, "its tools couldn't be listed again");
+        throw this.unstarted(manifest, "its tools couldn't be listed again", error);
       }
+      if (this.running.get(manifest.id) !== live || live.channel.ended) throw new ConnectorError(`${manifest.label} was stopped as its tools were listed again: ask again`);
       return live;
     }
     if (live) await this.stopRun(live, live.key !== key ? "you approved another version" : "it ran its time: started anew");
