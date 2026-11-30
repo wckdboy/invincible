@@ -98,6 +98,29 @@ describe("a call", () => {
     expect(await call(["10.8.0.1/0", "fd00::1/0", "10.8.0.1/4"])).toBe("went");
   });
 
+  test("that asks or changes something is made on a connection of its own, as every such send is; one that reads may use one kept", async () => {
+    let sockets = 0;
+    const server = createServer((socket) => {
+      sockets++;
+      socket.on("error", () => {});
+      socket.on("data", (d) => {
+        if (!/^(GET|POST) /.test(d.toString())) return;
+        socket.write("HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 2\r\n\r\nok");
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+    const go = async (init: RequestInit) => (await (await open(url, init, { fetch, resolve: async () => ["127.0.0.1"], yours: true, timeoutMs: 3000 })).text());
+    try {
+      for (const init of [{ method: "POST", body: "{}" }, { method: "POST", body: "{}" }]) expect(await go(init)).toBe("ok");
+      expect(sockets).toBe(2);
+      for (let i = 0; i < 3; i++) expect(await go({ method: "GET" })).toBe("ok");
+      expect(sockets).toBe(3);
+    } finally {
+      server.close();
+    }
+  });
+
   test("is made once, to the first of its addresses that takes a connection, IPv4 first and four at most: a failure is never tried again, whatever it is called", async () => {
     const went: string[] = [];
     const asked: string[] = [];

@@ -2,7 +2,7 @@ import { lookup } from "node:dns/promises";
 import { createConnection } from "node:net";
 import { networkInterfaces } from "node:os";
 import { addressKind, type AddressKind, inNetwork, localName, loopbackHost } from "@invincible/core/a2a";
-import { plainly } from "@invincible/models";
+import { plainly, SENT_ONCE } from "@invincible/models";
 
 /*
  * Where A2A's calls may go, and how they are read. Every address is judged by what its host resolves to, just before
@@ -100,6 +100,8 @@ export function atAddress(url: URL, address: string, init: RequestInit): { url: 
   const named: RequestInit & { tls?: { serverName: string } } = {
     ...init,
     redirect: "manual",
+    // (What asks or changes something goes on a connection of its own, as every such send of this node's does.)
+    ...((init.method ?? "GET") === "GET" ? {} : SENT_ONCE),
     headers: { ...Object.fromEntries(new Headers(init.headers).entries()), host: url.host },
     ...(url.protocol === "https:" && addressKind(host) === "invalid" ? { tls: { serverName: host } } : {}),
   };
