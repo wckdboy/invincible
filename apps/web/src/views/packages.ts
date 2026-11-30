@@ -122,24 +122,32 @@ export function openAddConnector(ctx: Ctx, connectors: ConnectorView[], deps: Mc
 
   /** A package of a server's (or one you named) prepared for review, in this sheet. */
   const review = (input: Record<string, unknown>, label: string) => {
-    replace(
-      sheet.body,
-      h(
-        "div",
-        { class: "stack loose", "aria-busy": "true" },
-        h("p", { class: "row" }, spinner(), h("span", { class: "strong" }, `Preparing ${label} for your review`)),
-        h("p", { class: "small muted" }, "Installing it in a sandbox whose only way out is its registry, held to its digest; then starting it there with no way out at all, to list its tools. Nothing is added until you approve what it shows. This takes about half a minute."),
+    const preparing = h(
+      "div",
+      { class: "stack loose", "aria-busy": "true" },
+      h("p", { class: "row" }, spinner(), h("span", { class: "strong" }, `Preparing ${label} for your review`)),
+      h("p", { class: "small muted" }, "Installing it in a sandbox whose only way out is its registry, held to its digest; then starting it there with no way out at all, to list its tools. Nothing is added until you approve what it shows. This takes about half a minute."),
+      formActions(
+        button("Leave it", {
+          onClick: () => {
+            // (It ends where it stands; what it answers then is for nobody.)
+            void ctx.api.post("/api/connectors/package/dismiss", { id: input.id }).catch(() => null);
+            replace(sheet.body, body);
+          },
+        }),
       ),
     );
+    replace(sheet.body, preparing);
     void ctx.api
       .post<{ review: PackageReviewView }>("/api/connectors/package/review", input)
-      .then(({ review }) => showReview(ctx, sheet, review, deps))
-      .catch((error) =>
+      .then(({ review }) => (preparing.isConnected ? showReview(ctx, sheet, review, deps) : undefined))
+      .catch((error) => {
+        if (!preparing.isConnected) return;
         replace(
           sheet.body,
           h("div", { class: "stack loose" }, callout("danger", errorMessage(error), { title: `Couldn't prepare ${label}` }), formActions(button("Back", { icon: "chevron-left", onClick: () => replace(sheet.body, body) }))),
-        ),
-      );
+        );
+      });
   };
 
   const draw = (found: RegistrySearchView) => {
@@ -345,7 +353,9 @@ export function showReview(ctx: Ctx, sheet: Sheet, review: PackageReviewView, de
         ["Publisher", h("span", {}, [ns ? publisherWords(ns).label + " (checked by the registry)" : null, review.publisher.maintainers.length ? `maintainers ${review.publisher.maintainers.join(", ")}` : null, ns ? null : REGISTRY_NAMES[review.publisher.registry] ?? review.publisher.registry].filter(Boolean).join(" · "))],
         ["Digest", h("span", { class: "mono", title: p.digest }, shortDigest(p.digest))],
         ...(p.lock ? ([["Dependencies", h("span", { title: p.lock.digest }, `${plural(p.lock.packages, "package")}, each held to its digest`)]] as [string, HTMLElement][]) : []),
-        ["Command", h("span", { class: "mono wrap-anywhere" }, [p.command ?? "its image's own", ...p.args].join(" "))],
+        ["Command", h("span", { class: "mono wrap-anywhere" }, p.command ?? "its image's own")],
+        // (Each whole, on a line of its own: one with a space in it isn't two.)
+        ...(p.args.length ? ([["Arguments", h("div", { class: "stack tight" }, ...p.args.map((arg) => h("span", { class: "mono wrap-anywhere" }, arg)))]] as [string, HTMLElement][]) : []),
         ["May reach", h("span", {}, reach.explain)],
         ["Env", env.length ? h("span", {}, ...env.map(([name, ref], i) => h("span", {}, i ? ", " : "", h("span", { class: "mono" }, name), ` ← ${ref.secret}${ref.optional ? " (optional)" : ""}`))) : h("span", {}, "None")],
         ["Caps", h("span", {}, capsWords({ cpus: 1, memoryMb: 512, idleMinutes: 10, ...p.limits }))],

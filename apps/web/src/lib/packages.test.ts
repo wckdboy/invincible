@@ -29,7 +29,7 @@ test("what an update changes, each in a few words", () => {
     "A new digest: other code",
     "Other dependencies",
     "Started by its own command, not notes",
-    "Its arguments: --all x (were none)",
+    "Its arguments: \"--all\" \"x\" (were none)",
     "Other caps",
     "Reaches api.example.test too",
     "No longer reaches old.example.test",

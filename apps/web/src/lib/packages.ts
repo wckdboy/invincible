@@ -68,7 +68,8 @@ export function changeWords(changes: NonNullable<PackageReviewView["changes"]>):
     changes.digest ? "A new digest: other code" : null,
     changes.lock ? "Other dependencies" : null,
     changes.command ? `Started by ${changes.command[1] ?? "its own command"}, not ${changes.command[0] ?? "its own command"}` : null,
-    changes.args ? `Its arguments: ${changes.args[1].join(" ") || "none"} (were ${changes.args[0].join(" ") || "none"})` : null,
+    // (Each in quotes, whole: one with a space in it isn't two.)
+    changes.args ? `Its arguments: ${changes.args[1].map((arg) => JSON.stringify(arg)).join(" ") || "none"} (were ${changes.args[0].map((arg) => JSON.stringify(arg)).join(" ") || "none"})` : null,
     changes.limits ? "Other caps" : null,
     ...changes.reach.added.map((o) => `Reaches ${o.replace(/^https:\/\//, "")} too`),
     ...changes.reach.removed.map((o) => `No longer reaches ${o.replace(/^https:\/\//, "")}`),
