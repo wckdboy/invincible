@@ -651,7 +651,7 @@ your agents (prompt injection through tool output). What holds:
   read-only root, uid 1000 (never root, never the node's), `--init`, `--pids-limit 128`, 1,024 open files, its CPU and
   memory caps (1 CPU and 512 MB unless it says less or more, at most 2 and 2 GB; no swap), a 256 MB `/tmp` in memory.
   It is given no bind mount of anything of the host's: its own data volume at `/data` and its package's volume
-  read-only at `/pkg`, nothing else. Tested from inside it on real Docker (`packages/sandbox/test/mcp-server.integration.test.ts`):
+  read-only at `/pkg`, nothing else, each named by its node, so two nodes on one Docker never share a connector's. Tested from inside it on real Docker (`packages/sandbox/test/mcp-server.integration.test.ts`):
   not root, no capability, `/etc` and `/pkg` unwritable, no host path in its mount table.
 - **No way out but the origins it declared.** It has no network at all (`--network none`) unless it declares origins
   (https, public names; never an address, `localhost`, `.local`, `.lan`, `.internal`, a tailnet's own names). Then it
@@ -667,12 +667,14 @@ your agents (prompt injection through tool output). What holds:
   says where it reached and what was refused.
 - **What is installed is what you reviewed.** Its install is a step of its own, in its own container with no secret,
   its one way out its registry (`registry.npmjs.org`, or `pypi.org` and `files.pythonhosted.org`) through the same
-  proxy, its package's volume its one writable mount. npm runs no package's scripts (`--ignore-scripts`); PyPI installs
+  proxy, its package's volume its one writable mount. The package is named after `--`, and no name it may have
+  reads as an option. npm runs no package's scripts (`--ignore-scripts`); PyPI installs
   wheels alone (an sdist builds, which runs its code), and the wheel the digest is of is fetched alone and checked
   first. The node's check (`INSTALL_CHECK_PY`) then holds npm's lockfile or pip's report to the digest you reviewed (exit
-  3: refused, its volume removed) and to its registry alone (a dependency from git, a file, another registry or with no
-  sha512 or sha256 is refused), and records every package it installed by name, version and digest as one digest, the
-  lock. An image is pulled by its digest. Tested on real Docker: a digest mismatch refused and nothing kept.
+  3: refused, its volume removed) and to its registry alone (a dependency from git, a file, another registry, an sdist or one
+  with no sha512 or sha256 is refused, and so is one npm finds bundled in another, which has no digest of its own), and records every package it installed by name, version and digest as one digest, the
+  lock. An image is pulled by its digest. Tested on real Docker: a digest mismatch refused and nothing kept, for npm's, a
+  wheel's and an image's; an install that runs out of its time is removed by its name.
 - **New code never slips in.** The manifest is written only by your yes to a review, and your yes names that review's
   digest (`reviewDigest`: the pin, its command, arguments, env, reach, caps, and each tool's pin and class), so you
   approve exactly what you saw; a manifest given whole (`connector add --manifest`) that holds a package is refused, and
@@ -692,16 +694,24 @@ your agents (prompt injection through tool output). What holds:
   package's sandbox and its `docker inspect` hold none of it).
 - **It is spoken to as an untrusted server.** The node initializes it once and offers it no capability: no sampling,
   roots or elicitation; a ping is answered, any other request of its refused. What it writes is read a line at a time,
-  each at most 512 KB (as an HTTP server's whole answer), a line that isn't MCP ends it, and so do over 2,000 messages
-  that answer nothing; every string it says (a tool's list, an answer, an error) is redacted of its own secrets' values,
+  each at most 512 KB (as an HTTP server's whole answer), a line that isn't MCP ends it, and so do over 2,000 messages,
+  or 8 MB, that answer nothing (none of which is read past its method); every string it says (a tool's list, an answer, an error) is redacted of its own secrets' values,
   as they are and in base64, and of anything secret-shaped, before anything reads it. Its answers are a connector's:
   clipped to 60,000 characters, each tool's class yours (its hints only propose one: no hint means it asks), outward and
   delete asking you. Tested against a real stdio server (`packages/models/test/mcp-stdio.test.ts`).
+- **What nests is bounded before it is read.** JSON from its stdio, from a registry or from its install that nests past
+  100 levels is refused on its text, before JSON.parse makes anything of it (`core/json-bounded.ts`): 40 KB of brackets
+  is 800 million characters once indented, and canonical() has no stack for it. A text answer of its that is JSON nested
+  deeper, whole or over its parts, is withheld, since what shows it would indent it. Tested at 20,000 deep: an answer, a
+  tool's definition, the registry, npm, PyPI, an installed package.json, and a text over 500 parts.
 - **Started on demand, stopped when idle.** Its sandbox starts at its first call and stops after its idle minutes (10
   unless it says 1 to 120) or after six hours, once idle; each call has the client's own deadline. A crash's containers
-  are removed when the node starts. Removing the connector stops it and removes its volumes.
-- **Yours to add.** Preparing a review, approving it, updating and stopping are `brain:write`, which agents never hold;
-  searching the registry is `mind:read`. A node older than this one can't read a manifest that holds a package, so it
+  are removed when the node starts, before any is started; one stopped as it starts is removed again once its docker
+  client has ended. Removing the connector stops it and removes its volumes on the node it is removed at; removed or
+  approved at another version on another node, its sandbox here stops at the next look (30 s).
+- **Yours to add.** Searching the registry (what is searched for leaves your node), preparing a review, approving it,
+  updating and stopping are `brain:write`, which agents never hold; a review's name, label and description holding a key
+  are refused. A node older than this one can't read a manifest that holds a package, so it
   calls none (it fails closed).
 - **The registry is a source, not an authority.** The MCP Registry's entries (`packages/models/src/mcp-registry.ts`) and
   npm's, PyPI's and an image registry's answers are read as data: bounded (2 MB), never redirected, their words clipped
@@ -721,9 +731,15 @@ your agents (prompt injection through tool output). What holds:
   (424) until Apple's VMs can take its way out. Another Linux node that calls it installs its own copy, held to the
   same digest and lock.
 - **Its disk.** Its data and package volumes are Docker volumes with no size limit: it can fill the host's disk.
+  An image is pulled whole before you approve it, however large it is.
+- **Its secrets in what it says.** Its own secrets are redacted as they are and in base64: a malicious server can say
+  one encoded otherwise, which then reaches the agent that called it and its model.
 - **Its secrets on the host.** Its docker client's environment, and the container's configuration that `docker
   inspect` shows, hold its secrets: readable by the node's own user and by anyone in the docker group (root-equivalent,
   #6 below).
+- **A declared origin behind a shared CDN.** The proxy sees the name of a tunnel, never inside its TLS: a server may ask
+  a CDN at a declared name for another site it serves (domain fronting), where that CDN allows it. Declare only origins
+  whose host you'd trust with what it is given.
 - **What it is given, it may carry to the origins it declared.** Its declared origins are its to use with whatever a
   call gives it and whatever it holds; TLS is end to end, so the proxy sees where, never what. And what it answers is
   its own: a tool you class as read that acts is the server's lie, as for a remote MCP server.
