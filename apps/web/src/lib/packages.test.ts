@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { argText, changeWords, chosenClasses, idFor, packageRef, publisherWords, reachWords, remoteAuth, shortDigest } from "./packages.ts";
+import { argText, changeWords, chosenClasses, idFor, packageRef, publisherWords, reachWords, remoteAuth, runsParts, shortDigest } from "./packages.ts";
 
 /* A package's MCP server in words (lib/packages.ts): what Add a connector, a review and a package's card say. */
 
@@ -77,4 +77,12 @@ test("an argument is shown in quotes, each of its spaces there", () => {
   expect(argText("  two  before ").replaceAll("\u00a0", "_")).toMatch(/^"_[ _]two_ before[ _]"$/);
   expect(argText("a   b").replaceAll("\u00a0", " ")).toBe('"a   b"');
   expect(argText("a   b")).not.toMatch(/ {2}/);
+});
+
+test("what an image runs: its Entrypoint, then your arguments, or its Cmd where you give none", () => {
+  const runs = { entrypoint: ["/app/run", "two words"], cmd: ["serve"], env: [] };
+  expect(runsParts(runs, [])).toEqual({ parts: ['"/app/run"', '"two words"', '"serve"'], note: "Its image's Entrypoint and Cmd." });
+  expect(runsParts(runs, ["mine"])).toEqual({ parts: ['"/app/run"', '"two words"'], note: "Its image's Entrypoint, then your arguments (its Cmd isn't run)." });
+  expect(runsParts({ entrypoint: [], cmd: [], env: [] }, [])).toEqual({ parts: [], note: "Nothing its image says." });
+  expect(runsParts({ entrypoint: [], cmd: ["serve"], env: [] }, ["mine"])).toEqual({ parts: [], note: "Your arguments (its Cmd isn't run)." });
 });

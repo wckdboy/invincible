@@ -367,9 +367,21 @@ export interface PackageReviewView {
   offers: string[];
   /** It started, and said what it is; or why it didn't (and what to do). */
   server: string | null;
+  /**
+   * An image's: what it runs (its Entrypoint, then your arguments, or its Cmd where you give none), each part whole, and
+   * the variables it sets, their values short; what can't be seen in any of it shown as ⟨U+XXXX⟩. Null: no image's.
+   */
+  runs: ImageRuns | null;
   problem: string | null;
   preparedAt: number;
   node: string;
+}
+
+/** What an image runs, as its config says it. */
+export interface ImageRuns {
+  entrypoint: string[];
+  cmd: string[];
+  env: { name: string; value: string }[];
 }
 
 const ToolClassName = z.enum(["read", "create", "modify", "outward", "delete"]);

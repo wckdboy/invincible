@@ -73,7 +73,7 @@ describe("an image's layers", () => {
   /** A registry that holds one image, of these layers; `serve` answers a blob another way; `as` makes its documents otherwise. */
   function image(layers: Layer[], serve?: (digest: string) => Response | null, elsewhere?: (url: string) => Response, as: { config?: string; child?: (made: string) => string; index?: (made: string, child: string) => string; configSize?: number; docs?: string[] } = {}) {
     const config = as.config ?? CONFIG;
-    const made = JSON.stringify({ config: { digest: sha(config), size: as.configSize ?? config.length, mediaType: "application/vnd.oci.image.config.v1+json" }, layers: layers.map((l) => ({ digest: l.digest ?? sha(l.body), size: l.size ?? l.body.length, mediaType: l.mediaType ?? "application/vnd.oci.image.layer.v1.tar+gzip", ...l.more })) });
+    const made = JSON.stringify({ config: { digest: sha(config), size: as.configSize ?? Buffer.byteLength(config), mediaType: "application/vnd.oci.image.config.v1+json" }, layers: layers.map((l) => ({ digest: l.digest ?? sha(l.body), size: l.size ?? l.body.length, mediaType: l.mediaType ?? "application/vnd.oci.image.layer.v1.tar+gzip", ...l.more })) });
     const child = as.child?.(made) ?? made;
     const indexed = JSON.stringify({ manifests: [{ digest: sha("another"), platform: { os: "linux", architecture: "arm64" } }, { digest: sha(child), platform: { os: "linux", architecture: "amd64" } }] });
     const index = as.index?.(indexed, child) ?? indexed;
@@ -115,7 +115,7 @@ describe("an image's layers", () => {
     const [ofA, ofB] = [512 + 5_120 + 1024, 512 + 1024 + 512 + 1024];
     const both = image([{ body: a }, { body: b, mediaType: "application/vnd.oci.image.layer.v1.tar" }]);
     // (On a disk, by the block: where it comes to more than its tar does.)
-    expect(await ask(both)).toEqual({ wire: a.length + b.length + CONFIG.length, unpacked: Math.max(ofA, 8_192) + Math.max(ofB, 8_192), manifest: both.child, labels: ["org.opencontainers.image.title", "maintainer"] });
+    expect(await ask(both)).toEqual({ wire: a.length + b.length + CONFIG.length, unpacked: Math.max(ofA, 8_192) + Math.max(ofB, 8_192), manifest: both.child, labels: ["org.opencontainers.image.title", "maintainer"], runs: { entrypoint: [], cmd: [], env: [{ name: "PATH", value: "/bin" }] } });
     // (A layer twice comes once, and is unpacked twice.)
     expect(await ask(image([{ body: a }, { body: a }]))).toMatchObject({ wire: a.length + CONFIG.length, unpacked: 2 * Math.max(ofA, 8_192) });
   });
@@ -187,6 +187,18 @@ describe("an image's layers", () => {
     expect(await ask(image([link, layer(entry({ name: "g" })), link, through]))).toContain("placed through a link");
     expect(await ask(image([through, link]))).toMatchObject({ unpacked: 2 * 4096 });
     expect(await ask(image([link, layer(entry({ name: "s", type: "5" }), entry({ name: "s/f" }))]))).toMatchObject({ unpacked: 4096 * 2 });
+  });
+
+  test("what its image runs is said: its Entrypoint, its Cmd and its variables, each whole; what can't be is refused", async () => {
+    const of = (config: unknown) => ask(image([{ body: gz(tar({ body: "a" })) }], undefined, undefined, { config: JSON.stringify({ os: "linux", architecture: "amd64", config }) }));
+    expect(await of({ Entrypoint: ["/bin/sh", "-c", "run  it\u202e"], Cmd: ["--all", ""], Env: ["PATH=/bin", "A=b=c", "EMPTY=", "NODE_OPTIONS=--require /x.js"] })).toMatchObject({
+      runs: { entrypoint: ["/bin/sh", "-c", "run  it\u202e"], cmd: ["--all", ""], env: [{ name: "PATH", value: "/bin" }, { name: "A", value: "b=c" }, { name: "EMPTY", value: "" }, { name: "NODE_OPTIONS", value: "--require /x.js" }] },
+    });
+    for (const none of [null, undefined, {}, { Entrypoint: null, Cmd: null, Env: null }, { Entrypoint: [], Cmd: [], Env: [] }]) expect(await of(none)).toMatchObject({ runs: { entrypoint: [], cmd: [], env: [] } });
+    // (A string, which Docker takes for one of it; another case, which is the same key to it; too much; a variable with no name.)
+    for (const config of [{ Entrypoint: "/bin/sh" }, { entrypoint: ["/x"] }, { CMD: ["/x"] }, { env: ["A=b"] }, { Cmd: [1] }, { Env: ["NOEQUALS"] }, { Env: ["=x"] }, { Env: ["A B=x"] }, { Env: ["A\u200b=x"] }, { Env: ["A=1", "A=2"] }, { Env: Array.from({ length: 200 }, (_, i) => `A${i}=x`) }, { Cmd: Array.from({ length: 100 }, () => "x") }, { Entrypoint: ["x".repeat(20_000)] }, { Cmd: ["x".repeat(9_000), "y".repeat(9_000)] }]) {
+      expect([JSON.stringify(config).slice(0, 40), await of(config)]).toEqual([JSON.stringify(config).slice(0, 40), expect.stringMatching(/can't be (read|shown)/)]);
+    }
   });
 
   test("a layer again is the same again only where no link came between: what it places could go through one", async () => {

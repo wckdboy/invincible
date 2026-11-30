@@ -3,7 +3,7 @@ import { pipeline } from "node:stream/promises";
 import { createGunzip, createZstdDecompress } from "node:zlib";
 import { z } from "zod";
 import { TarWalk } from "./tar-walk.ts";
-import { MCP_LIBRARY, OUTSIDE_JSON_DEPTH, nestsWithin, ociAuth, PACKAGE_RULES, parseStrictJson, plainLine, type PackageRegistry, type RegistryServerView } from "@invincible/core";
+import { MCP_LIBRARY, OUTSIDE_JSON_DEPTH, nestsWithin, ociAuth, PACKAGE_RULES, parseStrictJson, plainLine, type PackageRegistry, type RegistryServerView, type ImageRuns } from "@invincible/core";
 
 /*
  * The official MCP Registry (registry.modelcontextprotocol.io, API v0.1, checked against its live OpenAPI on 30 November
@@ -343,6 +343,10 @@ const IMAGE_MAX_FILES = 500_000;
 const IMAGE_MAX_LAYERS = 128;
 const IMAGE_MAX_CONFIG = 1024 * 1024;
 const IMAGE_MAX_LABELS = 64;
+/** The most an image runs that a review shows: how many parts, their length in all, and how many variables it sets. */
+const IMAGE_MAX_PARTS = 64;
+const IMAGE_MAX_RUNS = 16 * 1024;
+const IMAGE_MAX_ENV = 128;
 /** How long one layer may take to come. */
 const LAYER_MS = 10 * 60_000;
 
@@ -352,7 +356,7 @@ const LAYER_TYPES = ["application/vnd.oci.image.layer.v1.tar", "application/vnd.
 const Descriptor = z.looseObject({ digest: z.string().regex(IMAGE_DIGEST), size: z.number().int().min(0), mediaType: z.string().optional() });
 const Index = z.looseObject({ manifests: z.array(z.looseObject({ digest: z.string(), platform: z.looseObject({ os: z.string(), architecture: z.string() }).optional() })).max(64), layers: z.never().optional(), config: z.never().optional() });
 const Manifest = z.looseObject({ config: Descriptor, layers: z.array(Descriptor.extend({ mediaType: z.string(), urls: z.never().optional() })).min(1).max(IMAGE_MAX_LAYERS), manifests: z.never().optional() });
-const Config = z.looseObject({ os: z.string(), architecture: z.string(), config: z.looseObject({ Volumes: z.record(z.string(), z.unknown()).nullish(), Labels: z.record(z.string(), z.unknown()).nullish() }).nullish() });
+const Config = z.looseObject({ os: z.string(), architecture: z.string(), config: z.looseObject({ Volumes: z.record(z.string(), z.unknown()).nullish(), Labels: z.record(z.string(), z.unknown()).nullish(), Entrypoint: z.array(z.string()).nullish(), Cmd: z.array(z.string()).nullish(), Env: z.array(z.string()).nullish() }).nullish() });
 
 /** A key as Go's JSON compares it with a field's name: in any case. */
 const folded = (key: string): string => key.toUpperCase().toLowerCase();
@@ -372,15 +376,25 @@ function oneReading(value: unknown, known: ReadonlySet<string>, names = false, d
   return true;
 }
 const MAPS = ["Labels", "Volumes", "ExposedPorts", "annotations"];
-const KNOWN_KEYS = ["manifests", "layers", "config", "digest", "size", "mediaType", "urls", "platform", "os", "architecture", "Volumes", "Labels"];
+const KNOWN_KEYS = ["manifests", "layers", "config", "digest", "size", "mediaType", "urls", "platform", "os", "architecture", "Volumes", "Labels", "Entrypoint", "Cmd", "Env"];
 const KNOWN = new Set(KNOWN_KEYS.map(folded));
 
-/** What an image came to, the manifest of it that is pulled (by its own digest), and the labels it sets on what runs from it. */
+/** What an image runs, as its config says it, where a review can show all of it. */
+function runsOf(repo: string, config: { Entrypoint?: string[] | null; Cmd?: string[] | null; Env?: string[] | null } | null | undefined): ImageRuns {
+  const [entrypoint, cmd, set] = [config?.Entrypoint ?? [], config?.Cmd ?? [], config?.Env ?? []];
+  const env = set.map((one) => ({ name: one.slice(0, Math.max(one.indexOf("="), 0)), value: one.slice(one.indexOf("=") + 1) }));
+  const shown = entrypoint.length <= IMAGE_MAX_PARTS && cmd.length <= IMAGE_MAX_PARTS && [...entrypoint, ...cmd].join("").length <= IMAGE_MAX_RUNS && env.length <= IMAGE_MAX_ENV && new Set(env.map((one) => one.name)).size === env.length && env.every((one) => /^[\x21-\x3c\x3e-\x7e]{1,128}$/.test(one.name));
+  if (!shown) throw new RegistryError(`${repo}'s image runs what can't be shown for your review (its Entrypoint, its Cmd or its Env)`);
+  return { entrypoint, cmd, env };
+}
+
+/** What an image came to, the manifest of it that is pulled (by its own digest), the labels it sets on what runs from it, and what that is. */
 export interface MeasuredImage {
   wire: number;
   unpacked: number;
   manifest: string;
   labels: string[];
+  runs: ImageRuns;
 }
 
 /**
@@ -469,6 +483,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
   const labels = Object.keys(config.config?.Labels ?? {});
   if (labels.length > IMAGE_MAX_LABELS || labels.some((label) => !/^[\x21-\x3c\x3e-\x7e]{1,200}$/.test(label))) throw new RegistryError(`${repo}'s image has labels that can't be read`);
   if (labels.some((label) => folded(label).startsWith("dev.invincible"))) throw new RegistryError(`${repo}'s image sets a label that is this node's own`);
+  const runs = runsOf(repo, config.config);
 
   const measured = new Map<string, { unpacked: number; files: number; links: number }>();
   /** The links of every layer so far: a later one's files aren't placed through them. */
@@ -513,7 +528,7 @@ export async function measureImage(fetcher: typeof fetch, name: string, digest: 
     for (const link of walk.links) links.add(link);
     measured.set(layer.digest, { unpacked: unpacked - before.unpacked, files: files - before.files, links: links.size });
   }
-  return { wire, unpacked, manifest: one, labels };
+  return { wire, unpacked, manifest: one, labels, runs };
 }
 
 /** An answer's bytes, at most `most` of them. */

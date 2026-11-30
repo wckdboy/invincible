@@ -28,8 +28,7 @@ import {
   type RegistryServerView,
   reviewDigest,
   sha256B64u,
-  toolPin,
-} from "@invincible/core";
+  toolPin, type ImageRuns } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
 import { type DiscoveredTool, discoverMcpTools, fitMcpTools, installedConnector, installedConnectors, latestVersion, measureImage, mergeMcpTools, pinPackage, redactShort, registryServer, RegistryError, searchRegistry, StdioBroken, StdioMcpServer } from "@invincible/models";
 import { IMAGE_ARCH, imageName, type Installed, InstallRefused, type LedgerEntryInput, type McpServerHost, type McpServerProcess, type McpVolume, pinTag, publicName, type PulledImage, SandboxStuck } from "@invincible/sandbox";
@@ -80,6 +79,12 @@ const DEFINITIONS_MAX = 512 * 1024;
 const said = (value: unknown, max = 400): string => {
   const line = redactShort(plainLine(onlyDrawn(String((value as Error)?.message ?? value).slice(0, 4_000))));
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+
+/** A variable's value as a review shows it: its beginning, with no key in it and what can't be seen shown. */
+const short = (value: string): string => {
+  const line = drawnText(redactShort(value.slice(0, 4_000))).replaceAll("\n", "⟨U+000A⟩");
+  return line.length > 200 ? `${line.slice(0, 200)}… (${value.length} characters)` : line;
 };
 
 export class PackageError extends Error {
@@ -199,8 +204,8 @@ export class McpPackages {
     // Each lock itself, as its install's check said it: an install made again is made from it, by its hashes.
     o.local.exec("CREATE TABLE IF NOT EXISTS mcp_locks (lock TEXT PRIMARY KEY, pins TEXT NOT NULL, at INTEGER NOT NULL)");
     // Each package's image as it was measured on this node: the one manifest of it that runs here, the labels it would set,
-    // and whether this node pulled it (one that was here before isn't its own to remove).
-    o.local.exec("CREATE TABLE IF NOT EXISTS mcp_package_images (name TEXT PRIMARY KEY, ref TEXT NOT NULL, labels TEXT NOT NULL, pulled INTEGER NOT NULL, at INTEGER NOT NULL)");
+    // what it runs, and whether this node pulled it (one that was here before isn't its own to remove).
+    o.local.exec("CREATE TABLE IF NOT EXISTS mcp_package_images (name TEXT PRIMARY KEY, ref TEXT NOT NULL, labels TEXT NOT NULL, runs TEXT NOT NULL, pulled INTEGER NOT NULL, at INTEGER NOT NULL)");
   }
 
   // ---- the registry -------------------------------------------------------------------------------------------------
@@ -388,7 +393,7 @@ export class McpPackages {
     if (unavailable) throw new PackageError(424, unavailable);
     let pkg: ConnectorPackage;
     let volume: string | null = null;
-    let image: PulledImage | null = null;
+    let image: Awaited<ReturnType<McpPackages["image"]>> | null = null;
     try {
       if (draft.registry === "oci") {
         image = await this.image(draft, signal);
@@ -501,6 +506,7 @@ export class McpPackages {
       changes,
       offers,
       server,
+      runs: image ? { entrypoint: image.runs.entrypoint.map(drawnText), cmd: image.runs.cmd.map(drawnText), env: image.runs.env.map(({ name, value }) => ({ name, value: short(value) })) } : null,
       problem,
       preparedAt: this.now(),
       node: this.o.node,
@@ -608,16 +614,16 @@ export class McpPackages {
    * A package's image on this node: the one manifest of it this kind of machine runs, measured before it is ever pulled or
    * run here (one that was here already too), and pulled by its own digest.
    */
-  private async image(pkg: Pick<ConnectorPackage, "name" | "digest">, signal?: AbortSignal): Promise<PulledImage> {
+  private async image(pkg: Pick<ConnectorPackage, "name" | "digest">, signal?: AbortSignal): Promise<PulledImage & { runs: ImageRuns }> {
     const host = this.o.host!;
-    const row = this.o.local.query<{ ref: string; labels: string }, [string]>("SELECT ref, labels FROM mcp_package_images WHERE name = ?").get(imageName(pkg));
-    if (row && (await host.hasImage(row.ref))) return { ref: row.ref, labels: JSON.parse(row.labels) as string[] };
+    const row = this.o.local.query<{ ref: string; labels: string; runs: string }, [string]>("SELECT ref, labels, runs FROM mcp_package_images WHERE name = ?").get(imageName(pkg));
+    if (row && (await host.hasImage(row.ref))) return { ref: row.ref, labels: JSON.parse(row.labels) as string[], runs: JSON.parse(row.runs) as ImageRuns };
     const measured = await measureImage(this.fetch, pkg.name, pkg.digest, { arch: IMAGE_ARCH, allow: this.o.publicName ?? publicName, ...(signal ? { signal } : {}) });
-    const image = { ref: `${pkg.name}@${measured.manifest}`, labels: measured.labels };
+    const image = { ref: `${pkg.name}@${measured.manifest}`, labels: measured.labels, runs: measured.runs };
     const here = await host.hasImage(image.ref);
     signal?.throwIfAborted();
     if (!here) await host.pull(image.ref, signal);
-    this.o.local.query("INSERT OR REPLACE INTO mcp_package_images (name, ref, labels, pulled, at) VALUES (?, ?, ?, ?, ?)").run(imageName(pkg), image.ref, JSON.stringify(image.labels), here ? 0 : 1, this.now());
+    this.o.local.query("INSERT OR REPLACE INTO mcp_package_images (name, ref, labels, runs, pulled, at) VALUES (?, ?, ?, ?, ?, ?)").run(imageName(pkg), image.ref, JSON.stringify(image.labels), JSON.stringify(image.runs), here ? 0 : 1, this.now());
     return image;
   }
 

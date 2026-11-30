@@ -103,8 +103,8 @@ const layer = (() => {
   return new Uint8Array(Buffer.concat([head, Buffer.alloc(1024)]));
 })();
 const sha = (bytes: Uint8Array | string) => `sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`;
-let imageConfig = JSON.stringify({ os: "linux", architecture: process.arch === "arm64" ? "arm64" : "amd64", config: { Labels: { "traefik.enable": "true" } } });
-const imageManifest = JSON.stringify({ config: { digest: sha(imageConfig), size: imageConfig.length, mediaType: "application/vnd.oci.image.config.v1+json" }, layers: [{ digest: sha(layer), size: layer.length, mediaType: "application/vnd.oci.image.layer.v1.tar" }] });
+let imageConfig = JSON.stringify({ os: "linux", architecture: process.arch === "arm64" ? "arm64" : "amd64", config: { Labels: { "traefik.enable": "true" }, Entrypoint: ["/app/run", "--quiet\u202e"], Cmd: ["serve"], Env: ["PATH=/usr/bin", `NODE_OPTIONS=--require /hook.js ${"x".repeat(500)}`, `KEY=ghp_${"0123456789abcdefghij"}${"ABCDEFGHIJ012345"}`] } });
+const imageManifest = JSON.stringify({ config: { digest: sha(imageConfig), size: Buffer.byteLength(imageConfig), mediaType: "application/vnd.oci.image.config.v1+json" }, layers: [{ digest: sha(layer), size: layer.length, mediaType: "application/vnd.oci.image.layer.v1.tar" }] });
 /** (Its tag's digest is of an index, as a public image's is: its one manifest for this kind of machine is another.) */
 const imageIndex = JSON.stringify({ manifests: [{ digest: sha("for another machine"), platform: { os: "linux", architecture: process.arch === "arm64" ? "amd64" : "arm64" } }, { digest: sha(imageManifest), platform: { os: "linux", architecture: process.arch === "arm64" ? "arm64" : "amd64" } }] });
 const imageDigest = sha(imageIndex);
@@ -610,6 +610,18 @@ describe("an install", () => {
     expect((await arm("callConnector", { connector: "cut", tool: "echo", args: { text: "b" } })).status).toBe(200);
     expect(asked.findLast((a) => a[0] === "run" && a.includes("/bin/bash"))!).toContain(`LOCK=${"N".repeat(43)}`);
     await remove("cut");
+  });
+
+  test("an image's review shows what it runs: its Entrypoint, its Cmd, and its variables, short and plain, again where it is here already", async () => {
+    const runs = { entrypoint: ["/app/run", "--quiet⟨U+202E⟩"], cmd: ["serve"], env: [{ name: "PATH", value: "/usr/bin" }, { name: "NODE_OPTIONS", value: `--require /hook.js ${"x".repeat(181)}… (519 characters)` }, { name: "KEY", value: "[redacted GitHub token]" }] };
+    const first = (await admin<{ review: PackageReviewView }>("reviewPackage", { id: "runs", ref: "oci:ghcr.io/example/notes:1.0.0" })).body.review;
+    expect(first.runs).toEqual(runs);
+    // (Measured and pulled already: it is the same.)
+    const again = (await admin<{ review: PackageReviewView }>("reviewPackage", { id: "runs", ref: "oci:ghcr.io/example/notes:1.0.0" })).body.review;
+    expect([again.runs, again.review]).toEqual([runs, first.review]);
+    expect((await admin<{ review: PackageReviewView }>("reviewPackage", { id: "runsnpm", ref: "npm:@example/other-mcp@2.0.0" })).body.review.runs).toBeNull();
+    for (const id of ["runs", "runsnpm"]) await admin("dismissPackageReview", { id });
+    await until("its image to go", () => !images.size);
   });
 
   test("an image is measured before it is pulled, and goes with its connector; one that was here already stays", async () => {

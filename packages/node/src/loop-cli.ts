@@ -377,6 +377,16 @@ export function printReview(r: PackageReviewView): void {
   if (p.lock) console.log(`  lock       ${p.lock.digest} · ${p.lock.packages} package${p.lock.packages === 1 ? "" : "s"} with their digests`);
   console.log(`  command    ${p.command ?? "(its image's own)"}${p.args.length ? `, with ${p.args.length} argument${p.args.length === 1 ? "" : "s"}:` : ""}`);
   args(p.args, "             ");
+  if (r.runs) {
+    // (What its image says of itself: its Cmd is run where you give it no arguments.)
+    const { entrypoint, cmd } = r.runs;
+    const own = !p.args.length && cmd.length > 0;
+    console.log(`  runs       ${entrypoint.length ? "its Entrypoint:" : own ? "its Cmd:" : "nothing its image says"}${cmd.length && !own ? dim(" (its Cmd isn't run: your arguments are)") : ""}`);
+    args(entrypoint, "             ");
+    if (own && entrypoint.length) console.log("             then its Cmd:");
+    if (own) args(cmd, "             ");
+    for (const [i, { name, value }] of r.runs.env.entries()) console.log(`  ${i ? "    " : "sets"}       ${plainLine(name)}=${plainLine(value)}`);
+  }
   const env = Object.entries(p.env);
   console.log(`  env        ${env.length ? env.map(([name, ref]) => `${name} ← vault ${ref.secret}${ref.optional ? " (optional)" : ""}`).join(", ") : "none"}`);
   console.log(`  reach      ${p.reach.length ? `${p.reach.join(", ")}, through the node's proxy alone` : "none: no network at all"}`);

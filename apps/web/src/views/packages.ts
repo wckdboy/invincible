@@ -3,7 +3,7 @@ import { findSecrets } from "@invincible/core/secret-scan";
 import { type Ctx, errorMessage } from "../context.ts";
 import { CONNECTOR_ID, stopsAsking, type ToolClass } from "../lib/connectors.ts";
 import { list } from "../lib/orders.ts";
-import { argText, capsWords, changeWords, chosenClasses, idFor, packageRef, publisherWords, reachWords, REGISTRY_NAMES, remoteAuth, SANDBOX_STATE, shortDigest, waysOf } from "../lib/packages.ts";
+import { argText, capsWords, changeWords, chosenClasses, idFor, packageRef, publisherWords, reachWords, REGISTRY_NAMES, remoteAuth, runsParts, SANDBOX_STATE, shortDigest, waysOf } from "../lib/packages.ts";
 import { plural } from "../lib/text.ts";
 import { relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, dot, field, formActions, kv, listRow, rows, secretInput, spinner } from "../ui/controls.ts";
@@ -354,6 +354,7 @@ export function showReview(ctx: Ctx, sheet: Sheet, review: PackageReviewView, de
         ["Digest", h("span", { class: "mono", title: p.digest }, shortDigest(p.digest))],
         ...(p.lock ? ([["Dependencies", h("span", { title: p.lock.digest }, `${plural(p.lock.packages, "package")}, each held to its digest`)]] as [string, HTMLElement][]) : []),
         ["Command", h("span", { class: "mono wrap-anywhere" }, p.command ?? "its image's own")],
+        ...(review.runs ? runsRows(review.runs, p.args) : []),
         // (Each whole, on a line of its own: one with a space in it isn't two.)
         ...(p.args.length ? ([["Arguments", h("div", { class: "stack tight" }, ...p.args.map((arg) => h("span", { class: "mono wrap-anywhere" }, argText(arg))))]] as [string, HTMLElement][]) : []),
         ["May reach", h("span", {}, reach.explain)],
@@ -367,6 +368,16 @@ export function showReview(ctx: Ctx, sheet: Sheet, review: PackageReviewView, de
       formActions(dismiss, approve),
     ),
   );
+}
+
+/** What an image runs, and the variables it sets, as a review shows them: each part whole, on a line of its own. */
+function runsRows(runs: NonNullable<PackageReviewView["runs"]>, args: readonly string[]): [string, HTMLElement][] {
+  const { parts, note } = runsParts(runs, args);
+  const lines = (said: string[]) => said.map((one) => h("span", { class: "mono wrap-anywhere pre-wrap" }, one));
+  return [
+    ["Runs", h("div", { class: "stack tight" }, ...lines(parts), h("span", { class: "small muted" }, note))],
+    ...(runs.env.length ? ([["Its image sets", h("div", { class: "stack tight" }, ...lines(runs.env.map(({ name, value }) => `${name}=${value}`)))]] as [string, HTMLElement][]) : []),
+  ];
 }
 
 /** A review waiting for you, opened in a sheet of its own (from a card's "Review it"). */

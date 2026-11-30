@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import type { ConnectorRequestView, ConnectorView, PackageReviewView, RouteName } from "@invincible/core";
-import { connectorCommand } from "../src/loop-cli.ts";
+import { printReview, connectorCommand } from "../src/loop-cli.ts";
 
 /* `invincible connector requests` and `connector dismiss` at a terminal, against what the node would answer. */
 
@@ -156,6 +156,7 @@ const review: PackageReviewView = {
   changes: null,
   offers: [],
   server: "notes 1.0.0",
+  runs: null,
   problem: null,
   preparedAt: 1,
   node: "box",
@@ -292,4 +293,16 @@ test("what a server, a package or a registry says steers no terminal, and forges
   } finally {
     process.stdout.isTTY = was;
   }
+});
+
+test("an image's review at a terminal says what it runs, each part whole, and what of it your arguments take the place of", async () => {
+  const runs = { entrypoint: ["/app/run", "two words"], cmd: ["serve", ""], env: [{ name: "PATH", value: "/usr/bin" }, { name: "NODE_OPTIONS", value: "--require /hook.js\u001b[2J" }] };
+  const image: PackageReviewView = { ...review, package: { registry: "oci", name: "ghcr.io/example/notes", version: "1.0.0", digest: `sha256:${"a".repeat(64)}`, args: [], env: {}, reach: [] }, runs };
+  const said = (await printed(() => Promise.resolve(printReview(image)))).join("\n");
+  for (const line of ["runs       its Entrypoint:", '"/app/run"', '"two words"', "then its Cmd:", '"serve"', '""', "sets       PATH=/usr/bin", "NODE_OPTIONS=--require /hook.js"]) expect(said).toContain(line);
+  expect(said).not.toContain("\u001b[2J");
+  const given = (await printed(() => Promise.resolve(printReview({ ...image, package: { ...image.package, args: ["mine"] } })))).join("\n");
+  expect(given).toContain("(its Cmd isn't run: your arguments are)");
+  expect(given).not.toContain('"serve"');
+  expect((await printed(() => Promise.resolve(printReview({ ...image, runs: { entrypoint: [], cmd: [], env: [] } })))).join("\n")).toContain("runs       nothing its image says");
 });
