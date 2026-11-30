@@ -81,6 +81,11 @@ export function workNow(ctx: Ctx): Attended | null {
   return attended({ snapshot, projects: projectNames.value, asks, now });
 }
 
+export const NO_WORK: Attended = { needs: [], active: [], working: [], done: [], projects: [] };
+/** The same, for what is drawn from more than the work (what needs you): none of it where the team can't be read (by a
+ * device that may not, or just now), so the rest is still said; null only while it may still come. */
+export const workKnown = (ctx: Ctx): Attended | null => workNow(ctx) ?? (!ctx.can("chat") || ctx.live.teamProblem.value ? NO_WORK : null);
+
 /** A row's words, for a screen reader and a tooltip: what it is, where, how it stands and who is on it. */
 export const rowLabel = (row: WorkRow): string => [row.title, row.project.name, row.word, `${row.agent.name}${row.detail ? `: ${row.detail}` : ""}`, row.age ? `${row.age} ago` : null].filter(Boolean).join(", ");
 

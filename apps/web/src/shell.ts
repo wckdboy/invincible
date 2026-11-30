@@ -25,7 +25,7 @@ import { projectsView } from "./views/projects.ts";
 import { chatActivityPill, chatsForPalette, chatView, lookAtWork, startNewChat } from "./views/chat.ts";
 import { filterConversations } from "./lib/chats.ts";
 import { KEY_ROWS, type KeyAction, keyAction } from "./lib/keys.ts";
-import { asksOverChat, goToOf, hashOf, homeOf, keyedOf, landingOf, placesFor, routeOf, taskOf } from "./lib/nav.ts";
+import { asksOverChat, goToOf, hashOf, homeOf, keyedOf, landingOf, placesFor, routeOf, taskOf, teamPace } from "./lib/nav.ts";
 import { closesKeyboard, keyboardOpen } from "./lib/viewport.ts";
 import { fromEdge, type Point, swiped } from "./lib/swipe.ts";
 import { approvalFromHash, conversationFromHash } from "@invincible/core/notify-payload";
@@ -392,9 +392,13 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   // (The agents are at #/team, and #/agents as well.)
   const routeFromHash = (): Route | null => routeOf(location.hash, visible);
 
-  /** How often the team is asked for (while the node's live stream is down): every two seconds where the work is the page
-   * (Home, a task, the agents), slowly while it is only the sidebar, never when nothing shows it. */
-  const watch = (): void => live.watchTeam(!hasWork ? null : current === "home" || current === "list" || current === "task" || current === "team" ? 2000 : narrow.matches ? null : 6000);
+  /** The page has had its first render to itself (a phone's, whose team is read after it: lib/nav.ts teamPace). */
+  let up = false;
+  /** How the team is read: as the page on screen has it, on this screen (not at all by a device that may not). */
+  const watch = (): void => {
+    const pace = hasWork && current ? teamPace(current, { narrow: narrow.matches, up }) : null;
+    live.watchTeam(pace?.every ?? null, pace?.gap);
+  };
   // (A phone's list grown to a wider screen is its sidebar there: the pane goes to your agent's conversation.)
   narrow.addEventListener("change", () => (watch(), syncSidebar(), current === "list" && !narrow.matches && render()), { signal: lifetime.signal });
   desk.addEventListener("change", () => syncSidebar(), { signal: lifetime.signal });
@@ -719,15 +723,14 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   if (location.hash !== landing) history.replaceState(null, "", landing);
   render();
   work();
-  // A phone's chat doesn't watch the team: the team its list shows is read once the page is up, so the list is whole when
-  // the way back comes to it (the lead's note, 27 November 2026). Not on the page's way up: the sidebar's reading there
-  // slowed a phone's first render. (The list, a phone's home, reads it as it opens.)
-  if (hasWork && can("chat")) {
-    const early = setTimeout(() => {
-      if (narrow.matches && !live.team.value) void live.refreshTeam();
-    }, 2000);
-    lifetime.signal.addEventListener("abort", () => clearTimeout(early));
-  }
+  // A phone's chat, and its other pages, read the team once the page is up, and follow it from then on (what needs you, a
+  // chat's tasks and the count are drawn from it, and the list is whole when the way back comes to it). Not on the page's
+  // way up: the sidebar's reading there slowed a phone's first render. (The list, a phone's home, reads it as it opens.)
+  const early = setTimeout(() => {
+    up = true;
+    watch();
+  }, 2000);
+  lifetime.signal.addEventListener("abort", () => clearTimeout(early));
   return {
     dispose() {
       lifetime.abort();

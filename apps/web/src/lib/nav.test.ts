@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AnyScope } from "../types.ts";
 import { rank } from "./fuzzy.ts";
-import { ALIASES, asksOverChat, goToOf, hashOf, homeOf, keyedOf, landingOf, moreIndex, PLACES, placesFor, placesIndex, primaryOf, routeOf, taskOf } from "./nav.ts";
+import { ALIASES, asksOverChat, goToOf, hashOf, homeOf, keyedOf, landingOf, moreIndex, PLACES, placesFor, placesIndex, primaryOf, routeOf, taskOf, teamPace } from "./nav.ts";
 
 /* Every address the app had before it was a roster and More, with the scope each asked for (and Sandboxes'
  * second one): an address is a contract, and what a device may see follows its scopes as it did. */
@@ -57,6 +57,21 @@ describe("the app's places", () => {
         expect([scopes, narrow, listFirst, page("#/inbox", visible, { narrow, listFirst })]).toEqual([scopes, narrow, listFirst, chats && listFirst ? "chat" : "inbox"]);
       }
     }
+  });
+
+  test("the team is read on every page of every screen, once the page is up: what needs you, a chat's tasks and the count are drawn from it", () => {
+    for (const { id } of PLACES)
+      for (const narrow of [true, false]) {
+        const pace = teamPace(id, { narrow, up: true });
+        expect([id, narrow, pace === null]).toEqual([id, narrow, false]);
+        // (Two seconds where the work is the page, or a chat; slower, and no closer together, on a phone's other pages.)
+        const work = ["home", "list", "task", "team"].includes(id);
+        expect([id, narrow, pace]).toEqual([id, narrow, work ? { every: 2_000, gap: 2_000 } : narrow && id !== "chat" ? { every: 30_000, gap: 10_000 } : { every: 6_000, gap: 2_000 }]);
+      }
+    // On a phone, a page that isn't the work reads it only once it is up (its first render is its own).
+    expect(teamPace("chat", { narrow: true, up: false })).toBeNull();
+    expect(teamPace("list", { narrow: true, up: false })).not.toBeNull();
+    expect(teamPace("chat", { narrow: false, up: false })).not.toBeNull();
   });
 
   test("your agent's own conversation comes first, then the work (Home's address, called Work), then the agents", () => {

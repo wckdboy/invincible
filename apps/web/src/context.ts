@@ -72,7 +72,7 @@ export interface Live {
   outside: Signal<OutsideState | null>;
   refreshTeam(): Promise<void>;
   /** How often the team is asked for while the app is visible (null: not at all). The shell says, from what is on screen. */
-  watchTeam(everyMs: number | null): void;
+  watchTeam(everyMs: number | null, gapMs?: number): void;
   refreshFleet(): Promise<void>;
   refreshActions(): Promise<void>;
   refreshNotices(): Promise<void>;

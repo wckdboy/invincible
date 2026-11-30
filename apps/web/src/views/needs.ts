@@ -30,7 +30,7 @@ import { controlTeam } from "./team-forms.ts";
 import { secretRequestCard } from "./vault.ts";
 import { outsideAsks, outsideAskWords, outsideChanged } from "../lib/outside.ts";
 import { openOutsideAgent, outsideAskBody } from "./outside.ts";
-import { rowsVersion, workNow, workSources } from "./work-rows.ts";
+import { NO_WORK, rowsVersion, workKnown, workSources } from "./work-rows.ts";
 
 /*
  * What needs you (the iPhone's Needs you, I10), built one way for Home (three at most) and for its own page (every one):
@@ -389,16 +389,17 @@ export const needsView: View = (root, ctx, { scope, opts }) => {
 
   function draw(): void {
     const loaded = ctx.live.inboxLoaded.value;
-    const work = workNow(ctx);
+    const work = workKnown(ctx);
     const version = JSON.stringify([loaded, needsVersion(ctx), work ? rowsVersion(work.needs) : null, admin]);
     if (version !== shown) {
       shown = version;
-      const asks = work ? decisions(ctx, work) : [];
+      const asks = decisions(ctx, work ?? NO_WORK);
       const told = news(ctx);
-      // Until the first answer, a placeholder: "nothing needs you" would be a guess, and pushed away a moment later.
+      // Until the first answers (the Inbox's, and the team's), a placeholder: "nothing needs you", or a list without half
+      // of it, would be a guess, and pushed away a moment later.
       replace(
         lists,
-        ...(!loaded
+        ...(!loaded || !work
           ? [card({ flush: true }, skeletonRows(3, { avatar: true }))]
           : !asks.length && !told.length
             ? [
@@ -443,8 +444,11 @@ export const needsView: View = (root, ctx, { scope, opts }) => {
     ),
   );
   for (const source of [...workSources(ctx), knownLabels, ctx.live.pairings, ctx.live.secretRequests, ctx.live.loopDrafts, ctx.live.connectorRequests, ctx.live.aboutYou, ctx.live.screenSessions, ctx.live.questions, ctx.live.notices, ctx.live.inboxLoaded] as { subscribe(listener: () => void): () => void }[]) scope.add(source.subscribe(draw));
+  scope.add((ctx.live.teamProblem as { subscribe(listener: () => void): () => void }).subscribe(draw));
   draw();
   void ctx.live.refreshInbox();
+  // (Over a phone's chat, opened by its link, the team isn't read yet: lib/nav.ts teamPace.)
+  if (ctx.can("chat") && !ctx.live.team.value) void ctx.live.refreshTeam();
   // Each part is read again as the node's live stream says it changed (live.ts); while that stream is down, the whole
   // Inbox every two seconds while it is open.
   scope.add(ctx.live.follow([], () => ctx.live.refreshInbox(), 2000));

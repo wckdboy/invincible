@@ -339,15 +339,17 @@ export function startLive(api: Api, can: (scope: AnyScope) => boolean, events: L
   // is asked for here and now, ahead of anything the stream's coming up reads: the agents waits on it.
   let teamEvery: number | null = null;
   let unfollowTeam: (() => void) | null = null;
-  function watchTeam(everyMs: number | null = teamEvery): void {
-    if (everyMs === teamEvery && (unfollowTeam || everyMs === null)) return;
+  let teamGap = TEAM_GAP_MS;
+  function watchTeam(everyMs: number | null = teamEvery, gapMs: number = TEAM_GAP_MS): void {
+    if (everyMs === teamEvery && gapMs === teamGap && (unfollowTeam || everyMs === null)) return;
     teamEvery = everyMs;
+    teamGap = gapMs;
     unfollowTeam?.();
     unfollowTeam = null;
     if (everyMs === null) return;
     const shown = !document.hidden;
     if (shown) void refreshTeam();
-    unfollowTeam = followers.follow(["team"], () => refreshTeam(), everyMs, TEAM_GAP_MS, shown ? "owner" : "later");
+    unfollowTeam = followers.follow(["team"], () => refreshTeam(), everyMs, gapMs, shown ? "owner" : "later");
   }
 
   // (Read first when the stream comes up or goes down: after the page's own first reads, which are asked for as it is drawn.)

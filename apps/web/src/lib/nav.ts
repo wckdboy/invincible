@@ -150,6 +150,20 @@ export function homeOf(visible: Place[], screen: { narrow: boolean }): Route {
  */
 export const asksOverChat = (visible: Place[], listFirst: boolean): boolean => listFirst && visible.some((place) => place.id === "chat");
 
+/**
+ * How the team is read while a page is on screen: as it changes, no closer together than `gap` (and every `every` while the
+ * node's stream is down). On every page, for what needs you, a chat's tasks and the count in the title and on the icon are
+ * drawn from it: two seconds where the work is the page, six beside it (a desk's sidebar, a chat), and seldom on a phone's
+ * other pages. Null, not yet: a phone's page that isn't the work is drawn first, and the team read once it is up (`up`).
+ * (A phone's chat read it once, two seconds in, and never again: Waiting on you over it, opened by its link, had no
+ * decision until then, and none at all where that one read failed.)
+ */
+export function teamPace(route: Route, on: { narrow: boolean; up: boolean }): { every: number; gap: number } | null {
+  if (route === "home" || route === "list" || route === "task" || route === "team") return { every: 2_000, gap: 2_000 };
+  if (on.narrow && !on.up) return null;
+  return on.narrow && route !== "chat" ? { every: 30_000, gap: 10_000 } : { every: 6_000, gap: 2_000 };
+}
+
 /** More's index: every other place this device may see, under its heading. */
 export function moreIndex(visible: Place[]): { heading: string; places: Place[] }[] {
   return Object.entries(HEADINGS)
