@@ -477,6 +477,7 @@ describe("one server at a time on what a connector keeps", () => {
 
   test("M3: one left at any step of its start is never spawned, nor given its secrets; they are read as it is", async () => {
     const steps: Record<string, (args: string[]) => boolean> = {
+      "what was left is looked for": (args) => args[0] === "ps" && args.some((a) => a.startsWith("label=")),
       "its volume is looked for": (args) => args[0] === "volume" && args[1] === "inspect",
       "its volume is made": (args) => args[0] === "volume" && args[1] === "create",
       "its volume is given to it": (args) => args.includes("/bin/chown"),
@@ -515,5 +516,46 @@ describe("one server at a time on what a connector keeps", () => {
     const before = asked.filter((args) => args.includes("/bin/chown")).length;
     await host.start("everything", pkg, opts);
     expect(asked.filter((args) => args.includes("/bin/chown")).length).toBe(before + 1);
+  });
+
+  test("M4: nothing is started until Docker has said what was left from before, and it is cleared: asked again at each start until it does", async () => {
+    let trouble = true;
+    const left = "invincible-mcp-everything-server-0123456789";
+    let there = true;
+    const isList = (args: string[]) => args[0] === "ps" && args.some((a) => a.startsWith("label="));
+    const { host, spawned, asked } = slowDocker(
+      () => undefined,
+      (args) => {
+        if (isList(args)) return trouble ? { code: 1, stderr: "Cannot connect to the Docker daemon" } : { code: 0, stdout: there ? `${left}\teverything\n` : "" };
+        if (args[0] === "ps") return { code: 0, stdout: there && args.some((a) => a.includes(left)) ? left : "" };
+        if (args[0] === "rm" && args.at(-1) === left) return (there = false), { code: 0, stdout: left };
+        return { code: 0 };
+      },
+    );
+    await expect(host.reap()).rejects.toThrow(/Docker isn't answering/);
+    for (const start of [() => host.start("everything", pkg, opts), () => host.start("other", pkg, opts), () => host.probe("everything", pkg, { volume: "vol", env: {} }), () => host.install("everything", pkg)]) await expect(start()).rejects.toThrow(/Docker isn't answering/);
+    expect(spawned.length).toBe(0);
+    expect(asked.filter((args) => args[0] === "run")).toEqual([]);
+    trouble = false;
+    await host.start("everything", pkg, opts);
+    const gone = asked.findIndex((args) => args[0] === "rm" && args.includes(left));
+    expect([there, gone >= 0, spawned.length]).toEqual([false, true, 1]);
+    // Once it has, it isn't asked again: what runs now is this node's own.
+    const lists = asked.filter(isList).length;
+    await host.start("other", pkg, opts);
+    await host.probe("everything", pkg, { volume: "vol", env: {} });
+    expect([asked.filter(isList).length, spawned.length]).toEqual([lists, 3]);
+  });
+
+  test("M4: many that start at once wait for the one look, and none of them is taken for left", async () => {
+    const look = held();
+    const { host, spawned, asked } = slowDocker((args) => (args[0] === "ps" && args.some((a) => a.startsWith("label=")) ? look.promise : undefined));
+    const reaping = host.reap();
+    const starts = ["one", "two", "three"].map((id) => host.start(id, pkg, opts));
+    await Bun.sleep(20);
+    expect(spawned.length).toBe(0);
+    look.go();
+    await Promise.all([reaping, ...starts]);
+    expect([spawned.length, asked.filter((args) => args[0] === "ps" && args.some((a) => a.startsWith("label="))).length]).toEqual([3, 1]);
   });
 });

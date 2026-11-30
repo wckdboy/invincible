@@ -132,6 +132,8 @@ export class McpServerHost {
   private readonly stuck = new Set<string>();
   /** One start of a connector's server at a time, by connector. */
   private readonly starts = new Map<string, Promise<unknown>>();
+  /** What was left from before this node started, looked for: once Docker has answered, for good. */
+  private looked: Promise<unknown> | null = null;
 
   constructor(private readonly o: McpServerHostOptions) {
     this.bin = o.bin ?? Bun.which("docker") ?? "docker";
@@ -282,7 +284,7 @@ export class McpServerHost {
     const tag = newTag();
     const volume = mcpInstallVolume(this.o.node, id, tag);
     const { signal, ...made } = opts;
-    signal?.throwIfAborted();
+    await this.seen(signal);
     let ran: { code: number; stdout: string; stderr: string };
     // (Left at any step of it, it ends there: the docker client it waits on is ended, its container goes, and its volume.)
     try {
@@ -387,7 +389,7 @@ export class McpServerHost {
 
   private async startNow(id: string, pkg: ConnectorPackage, o: Parameters<McpServerHost["start"]>[2]): Promise<McpServerProcess> {
     const { signal } = o;
-    signal?.throwIfAborted();
+    await this.seen(signal);
     for (const [name, of] of [...this.there]) {
       if (of.connector !== id || !of.keeps) continue;
       await of.end();
@@ -417,7 +419,8 @@ export class McpServerHost {
    * A server being reviewed, started to list its tools: with no way out, no secret (`env` holds stand-ins for the variables
    * it takes), no data but memory of its own, which goes with it, and its stderr read for why it doesn't start.
    */
-  async probe(id: string, pkg: ConnectorPackage, o: { volume: string | null; image?: PulledImage | null; env: Record<string, string> }): Promise<McpServerProcess> {
+  async probe(id: string, pkg: ConnectorPackage, o: { volume: string | null; image?: PulledImage | null; env: Record<string, string>; signal?: AbortSignal }): Promise<McpServerProcess> {
+    await this.seen(o.signal);
     const tag = newTag();
     const proc = this.spawnWith(serverArgs({ id, node: this.o.node, tag, pkg, workshop: this.image, env: Object.keys(o.env), way: null, volume: o.volume, data: null, image: o.image ?? null }), o.env);
     return this.held(id, mcpContainer(id, "server", tag), proc, null, STDERR_READ);
@@ -482,9 +485,30 @@ export class McpServerHost {
     };
   }
 
-  /** Every container of a package's server this node left running (a crash's): removed, or kept in mind where Docker won't. */
-  async reap(): Promise<string[]> {
+  /** Once what was left from before this node started was looked for and cleared; nothing is started until it was. */
+  private async seen(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    const looked = (this.looked ??= this.reap());
+    await Promise.race([looked, ...(signal ? [new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))] : [])]);
+    signal?.throwIfAborted();
+  }
+
+  /**
+   * Every container of a package's server this node left running (a crash's): removed, or kept in mind where Docker won't.
+   * Where Docker doesn't say what there is, that is so, and it is asked again before anything is started.
+   */
+  reap(): Promise<string[]> {
+    const looked = this.reapNow();
+    this.looked = looked;
+    looked.catch(() => {
+      if (this.looked === looked) this.looked = null;
+    });
+    return looked;
+  }
+
+  private async reapNow(): Promise<string[]> {
     const listed = await this.docker(["ps", "-a", "--filter", `label=${MCP_LABEL}.node=${this.o.node}`, "--format", `{{.Names}}\t{{.Label "${MCP_LABEL}"}}`], 30_000);
+    if (listed.code !== 0) throw trouble(listed);
     const left = listed.stdout.split("\n").flatMap((line) => {
       const [name, connector] = line.trim().split("\t");
       return name ? [{ name, connector: connector ?? "" }] : [];
