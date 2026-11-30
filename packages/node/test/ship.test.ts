@@ -599,10 +599,15 @@ describe("the gate, end to end", () => {
     expect(waiting).toHaveLength(1);
     expect(waiting[0]!.why).toContain(`(${lostOne.id})`);
     expect((await taskOf(work)).shipped ?? null).toBeNull();
-    // Declined: you've looked. Your next tap is your word, as ever.
+    // Declined: your next tap shows it again (a no says nothing of what became of the first). Approved there, it goes.
     expect((await send(home.adminToken(), "decideAction", { id: waiting[0]!.id, approve: false })).status).toBe(200);
     const last = await send(home.adminToken(), "shipTeamTask", { task: work, title: "Another title for it" });
-    expect([last.status, last.body.pr]).toEqual([200, 7]);
+    expect([last.status, last.body.error]).toEqual([409, expect.stringMatching(/^it may have been shipped already\./)]);
+    expect(pulls()).toBe(before[0]!);
+    const asked = ((await send(home.adminToken(), "actions")).body.actions as ActionView[]).find((a) => a.state === "waiting" && a.tool === "ship" && a.args.title === "Another title for it")!;
+    expect((await send(home.adminToken(), "decideAction", { id: asked.id, approve: true })).status).toBe(200);
+    expect(pulls()).toBe(before[0]! + 1);
+    expect((await taskOf(work)).shipped).toMatchObject({ pr: 7, by: "you" });
   });
 
   test("a ship whose files never came to be on a branch isn't one that may have been shipped: its tap says so, and the next ships it", async () => {

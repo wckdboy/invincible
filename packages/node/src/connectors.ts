@@ -79,9 +79,9 @@ import { callerOfLoops, connectorIsPrivate, privateLoops } from "./private-data.
  * goes out, and writes the receipt to the mind afterwards. A crash in between is
  * reported as "outcome unknown", never retried: an approval sends at most once. So is
  * one whose answer was lost (it may have gone through, so it is never said not to have
- * been sent): it shows in Needs you, and for a day, or until you answer it, a repeat
- * asks you, whatever would have answered it: the same call, and under an order of yours
- * (or its own approval) any of that tool's.
+ * been sent): it shows in Needs you, and for a day a repeat asks you, whatever would
+ * have answered it: the same call, and under an order of yours (or its own approval)
+ * any of that tool's.
  *
  * A standing order is your answer given in advance. An agent's call that one covers
  * is still filed as an action (so you see it), answered by the order on the spot,
@@ -95,8 +95,8 @@ export type Caller = { kind: "owner"; device: string } | { kind: "agent"; by: st
 
 export type CallOutcome =
   | { status: "done"; class: string; target: string; result: ConnectorResult; order?: { id: string; label: string }; own?: string; commits?: string[]; action?: string; private?: true }
-  /** `before`: one like it may have gone through, and this is asked of you for that (lostBefore). */
-  | { status: "asked"; action: string; class: string; target: string; expires: number; before?: string };
+  /** `before`: one like it (`same`: the same one) may have gone through, and this is asked of you for that (lostBefore). */
+  | { status: "asked"; action: string; class: string; target: string; expires: number; before?: { said: string; same: boolean } };
 
 type StoredOrder = OrderTerms & { id: string; revoked: boolean; signedHlc: string; via?: string };
 const DAY_MS = 24 * 60 * 60_000;
@@ -109,19 +109,18 @@ export type ShipGate = (args: Record<string, unknown>) => { task: string; refuse
 
 /** When a send left, in words. */
 const sentAt = (at: number): string => `at ${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-/** A send as a repeat's reason names it, in brackets: only this node writes one there (ownWords). */
-const repeats = (why: string | null, id: string): boolean => !!why?.includes(`(${id})`);
-/** What a caller says of why, which names no send as this node does. */
-const ownWords = (why: string): string => redact(why).replace(/\((a_[A-Za-z0-9_-]+)\)/g, "$1");
-/**
- * What a request sends, in one text: two that are the same send the same, whatever words they were made from. (A ship of
- * the same kept work is the same one, whatever its title and its branch.)
- */
+/** Where an action stands once it was approved. */
+const YES = new Set<ActionView["state"]>(["approved", "done", "failed", "lapsed"]);
+/** What a request sends, in one text: two that are the same send the same, whatever words they were made from. */
 function sentAs(request: ConnectorRequest): string {
   if (request.kind === "http") return canonical({ method: request.method, url: request.url, body: request.body ?? null });
-  if (request.kind === "mcp") return canonical({ remote: request.remote, args: request.args } as Json);
+  return canonical((request.kind === "mcp" ? { remote: request.remote, args: request.args } : { native: request.native, args: request.args }) as Json);
+}
+/** What would have come of it: for a ship, its work in that repository, whatever its title and its branch; else what it sends. */
+function cameOf(request: ConnectorRequest): string {
+  if (request.kind !== "native" || request.native !== "github.ship") return sentAs(request);
   const { owner, repo, artifact } = request.args;
-  return canonical({ native: request.native, args: request.native === "github.ship" ? { owner: String(owner).toLowerCase(), repo: String(repo).toLowerCase(), artifact } : request.args } as Json);
+  return canonical({ ship: artifact, owner: String(owner).toLowerCase(), repo: String(repo).toLowerCase() } as Json);
 }
 
 /** A call that left, or may have, and whose outcome nobody knows: why, the request it was, and what was said with it (its native's word of it, or the service's), where its words may be shown. */
@@ -606,12 +605,12 @@ export class ConnectorService {
       const covering = this.activeOrders().find(
         (o) => orderCovers(o, { connector: manifest.id, tool: input.tool, class: request.class, args, by: caller.by, digest, ...(native ? { native } : {}) }, this.now()) && (native === undefined || !MAIL_SENDS.has(native) || sendCovered(o, args)),
       );
-      // (Where one like it may have gone through, neither answers it, for a day or until you have: an order, or its own
-      // approval, answered the first, and knows nothing of what became of it.)
+      // (Where one like it may have gone through, neither answers it, for a day: an order, or its own approval, answered the
+      // first, and knows nothing of what became of it.)
       const before = this.lostBefore(manifest, input.tool, request, !!judged || !!covering);
       const own = before ? null : judged;
       const order = before ? undefined : covering;
-      const why = [before, input.why ? ownWords(input.why) : ""].filter(Boolean).join(" ").slice(0, 500);
+      const why = [before?.said ?? "", input.why ? redact(input.why) : ""].filter(Boolean).join(" ").slice(0, 500);
       this.o.store.emit(this.o.identity, "action.requested", {
         id,
         connector: manifest.id,
@@ -731,38 +730,31 @@ export class ConnectorService {
   }
 
   /**
-   * The latest send within a day, `like` these, whose outcome is unknown and whose repeat you haven't answered (a repeat's
-   * reason names the one it repeats: repeats). From the log, so whichever node sent it.
+   * What a call is told before it is asked of you, where one like it may have gone through within a day:
+   * the same one (as it is built, not as it is written), whatever you answered a repeat of it (a no says nothing of what
+   * became of it, and a yes is that one sending's); or, where something of yours would have answered this one unseen, any of
+   * its tool's, until your yes to the same call said what to do about it. Null: none. From the log, so whichever node sent
+   * it. Nothing anyone wrote of why they ask says which call it repeats.
    */
-  private unsettled(like: (action: ActionView) => boolean): { id: string; at: number } | null {
-    const all = this.actions(10_000);
-    for (const action of all) {
-      if (action.outcome !== "unknown" || !like(action)) continue;
-      const hlc = this.o.store.lww(`action-done:${action.id}`)?.hlc;
+  private lostBefore(manifest: ConnectorManifest, tool: string, request: ConnectorRequest, unseen: boolean): { said: string; same: boolean } | null {
+    const built = cameOf(request);
+    const here = this.actions(10_000).filter((action) => action.connector === manifest.id && action.tool === tool);
+    const lost = here.flatMap((action) => {
+      const hlc = action.outcome === "unknown" ? this.o.store.lww(`action-done:${action.id}`)?.hlc : undefined;
       const at = hlc ? decodeHlc(hlc).ms : 0;
-      if (this.now() - at >= UNKNOWN_ASKS_MS) continue;
-      const answered = all.some((a) => a.connector === action.connector && a.tool === action.tool && a.state !== "waiting" && a.state !== "expired" && repeats(a.why, action.id));
-      if (!answered) return { id: action.id, at };
-    }
-    return null;
+      return hlc && this.now() - at < UNKNOWN_ASKS_MS ? [{ id: action.id, at, hlc, built: this.built(manifest, action, cameOf) }] : [];
+    });
+    const same = lost.find((one) => one.built === built);
+    if (same) return { said: `The same call was sent ${sentAt(same.at)} and nobody knows what came of it (${same.id}): look before you approve it.`, same: true };
+    const yours = (one: (typeof lost)[number]) => here.some((a) => a.requestedAt > one.hlc && YES.has(a.state) && !a.order && !a.self && one.built !== null && this.built(manifest, a, cameOf) === one.built);
+    const any = unseen ? lost.find((one) => !yours(one)) : undefined;
+    return any ? { said: `A call of the same tool was sent ${sentAt(any.at)} and nobody knows what came of it (${any.id}): look before you approve this one.`, same: false } : null;
   }
 
-  /**
-   * What a call is told before it is asked of you, where one like it may have gone through: the same one (as it is built,
-   * not as it is written), or, where something of yours would have answered this one unseen, any of its tool's. Null: none.
-   */
-  private lostBefore(manifest: ConnectorManifest, tool: string, request: ConnectorRequest, unseen: boolean): string | null {
-    const here = (action: ActionView) => action.connector === manifest.id && action.tool === tool;
-    const built = sentAs(request);
-    const same = this.unsettled((action) => here(action) && this.built(manifest, action) === built);
-    const any = same ?? (unseen ? this.unsettled(here) : null);
-    return any && `${same ? "The same call" : "A call of the same tool"} was sent ${sentAt(any.at)} and nobody knows what came of it (${any.id}): look before you approve ${same ? "it" : "this one"}.`;
-  }
-
-  /** What an action's call sends, as sentAs says it; null where its tool no longer makes it. */
-  private built(manifest: ConnectorManifest, action: ActionView): string | null {
+  /** An action's call as it is built now, as `said` says it; null where its tool no longer makes it. */
+  private built(manifest: ConnectorManifest, action: ActionView, said: (request: ConnectorRequest) => string): string | null {
     try {
-      return sentAs(buildCall(manifest, action.tool, ConnectorArgs.parse(action.args)));
+      return said(buildCall(manifest, action.tool, ConnectorArgs.parse(action.args)));
     } catch {
       return null;
     }

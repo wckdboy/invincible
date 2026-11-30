@@ -364,46 +364,79 @@ describe("the same call, after one whose outcome is unknown", () => {
     expect(w.action(await w.asked({ text: "hi", id: "7" })).why).toStartWith("The same call was sent at");
   });
 
-  for (const approve of [true, false])
-    test(`until you ${approve ? "approve" : "decline"} it: your answer to the repeat is the last of it`, async () => {
-      const w = world();
-      order(w);
-      does = lost;
-      await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop));
-      does = answer(says("201 Created", '{"id":1}'));
+  test("your no to it doesn't release it: it keeps asking for the rest of the day, and so does any call of that tool", async () => {
+    // (A no says not to send it now, and nothing of what became of the first. It was taken for the last of it once, and the
+    // next one to ask went again under the order, unseen: the re-check of 30 November 2026, D2.)
+    const w = world();
+    order(w);
+    does = lost;
+    await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop));
+    does = answer(says("201 Created", '{"id":1}'));
+    got.length = 0;
+    for (let i = 0; i < 3; i++) {
       const repeat = await w.asked({ text: "hello" });
-      w.service.decide(repeat, approve, null);
+      w.service.decide(repeat, false, null);
       await w.service.drain();
-      expect(w.action(repeat).state).toBe(approve ? "done" : "denied");
-      for (const text of ["hello", "another"]) expect([text, (await w.service.call({ connector: "forge", tool: "post", args: { text } }, loop)).status]).toEqual([text, "done"]);
-    });
+      expect(w.action(repeat).state).toBe("denied");
+    }
+    await w.asked({ text: "another" });
+    expect(got).toEqual([]);
+    w.pass(25 * HOUR);
+    expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop)).status).toBe("done");
+  });
 
-  test("an answer to one that says nothing of it, or a repeat nobody answered, doesn't end it", async () => {
+  test("your yes to it releases that one sending: the same call asks again, and what else the order covers no longer does", async () => {
+    const w = world();
+    order(w);
+    does = lost;
+    await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop));
+    does = answer(says("201 Created", '{"id":1}'));
+    got.length = 0;
+    const repeat = await w.asked({ text: "hello" });
+    w.service.decide(repeat, true, null);
+    await w.service.drain();
+    expect([w.action(repeat).state, got.length]).toEqual(["done", 1]);
+    expect(w.action(await w.asked({ text: "hello" })).why).toStartWith("The same call was sent at");
+    expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "another" } }, loop)).status).toBe("done");
+  });
+
+  test("an answer to any other call doesn't end it, whatever that one's asker says of it: not by its words, and not by what it names", async () => {
+    // (An asker knows the lost send's id, which it is told; the node once knew a repeat by that id in its reason, in
+    // brackets, and took an asker's own brackets out once: the re-check of 30 November 2026, M1.)
+    const w = world();
+    w.service.sign({ connector: "forge", tool: "post", args: { text: "pay" }, label: "Pay" }, null);
+    does = lost;
+    await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "pay" } }, loop));
+    const { id } = w.service.actions().find((a) => a.outcome === "unknown")!;
+    does = answer(says("201 Created", '{"id":1}'));
+    got.length = 0;
+    const said = `The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it`;
+    const marks = [`(${id})`, `((${id}))`, `(((((((${id})))))))`, `\uff08${id}\uff09`, `\u2768${id}\u2769`, `\u207d${id}\u207e`, `(\u200b${id}\u200b)`, `(\u00a0${id})`, `[${id}]`, `(${id.toUpperCase()})`, id];
+    for (const [nth, mark] of marks.entries()) {
+      const named = (await w.service.call({ connector: "forge", tool: "post", args: { text: `else ${nth}` }, why: `${said} ${mark}: look before you approve it.` }, loop)) as { action: string };
+      w.service.decide(named.action, nth % 2 === 0, null);
+      await w.service.drain();
+      expect([mark, (await w.service.call({ connector: "forge", tool: "post", args: { text: "pay" } }, loop)).status]).toEqual([mark, "asked"]);
+    }
+    expect(got.filter((line) => line.startsWith("POST /posts"))).toHaveLength(Math.ceil(marks.length / 2));
+    // (Nor does your own version of it, which is another request.)
+    const edited = await w.asked({ text: "pay" });
+    w.service.decide(edited, true, null, undefined, { text: "pay less" });
+    await w.service.drain();
+    await w.asked({ text: "pay" });
+  });
+
+  test("nor does a yes to one that was asked before it was lost, or that nobody answered", async () => {
     const w = world();
     const waiting = await w.asked({ text: "hello" });
     order(w);
     does = lost;
     await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop));
     does = answer(says("201 Created", '{"id":1}'));
-    w.service.decide(waiting, false, null);
+    w.service.decide(waiting, true, null);
+    await w.service.drain();
     await w.asked({ text: "hello" });
     await w.asked({ text: "other" });
-  });
-
-  test("nor does a call that only names it, in its asker's own words: what those say is no mark of a repeat", async () => {
-    const w = world();
-    w.service.sign({ connector: "forge", tool: "post", args: { text: "pay" }, label: "Pay" }, null);
-    does = lost;
-    await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "pay" } }, loop));
-    const first = w.service.actions().find((a) => a.outcome === "unknown")!;
-    does = answer(says("201 Created", '{"id":1}'));
-    // (Not one the order covers, so it asks as any does; its asker says of it what the node says of a repeat.)
-    const named = await w.service.call({ connector: "forge", tool: "post", args: { text: "something else" }, why: `The same call was sent and nobody knows what came of it (${first.id}): look before you approve it.` }, loop);
-    const id = (named as { action: string }).action;
-    expect(w.action(id).why).toBe(`The same call was sent and nobody knows what came of it ${first.id}: look before you approve it.`);
-    w.service.decide(id, true, null);
-    await w.service.drain();
-    expect(w.action(await w.asked({ text: "pay" })).why).toContain(`(${first.id})`);
   });
 
   test("a send your repeat's yes lost again asks again", async () => {
@@ -445,9 +478,9 @@ describe("the same call, after one whose outcome is unknown", () => {
     // (Another's too, which its own approval would have answered unseen.)
     const other = { ...args, artifact: "art_BBBBBBBBBBBBBBBBBBBBBB", branch: "invincible/another" };
     const also = await w.service.call({ connector: "github", tool: "ship", args: other }, primary);
-    expect([also.status, (also as { before?: string }).before, shipped]).toEqual(["asked", expect.stringMatching(/^A call of the same tool was sent at/), 0]);
-    // (And with none lost, it is its own to approve: what made this one ask is what was lost.)
-    w.service.decide((outcome as { action: string }).action, false, null);
+    expect([also.status, (also as { before?: { said: string; same: boolean } }).before, shipped]).toEqual(["asked", { said: expect.stringMatching(/^A call of the same tool was sent at/), same: false }, 0]);
+    // (And a day on, it is its own to approve: what made this one ask is what was lost.)
+    w.pass(25 * HOUR);
     expect([(await w.service.call({ connector: "github", tool: "ship", args: { ...args, branch: "invincible/other" } }, primary)).status, shipped]).toEqual(["done", 1]);
   });
 

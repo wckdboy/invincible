@@ -3037,9 +3037,10 @@ export function createApp(ctx: AppContext) {
     if (asked.status === "done") {
       if (!asked.result.ok) throw new HttpError(502, `not shipped: ${asked.result.body}`);
       receipt = asked.result.body;
-    } else if (yours && asked.before) {
-      // (One of it may have gone through: your tap shows you that, and sends nothing. Your yes in Needs you, beside it, does.)
-      throw new HttpError(409, `it may have been shipped already. ${asked.before} Look on GitHub: it goes again once you approve it in Needs you (action ${asked.action})`);
+    } else if (yours && asked.before?.same) {
+      // (One of it may have gone through: your tap shows you that, and sends nothing. Your yes in Needs you, beside it, does.
+      // One of other work isn't it: your tap is your yes to this.)
+      throw new HttpError(409, `it may have been shipped already. ${asked.before.said} Look on GitHub: it goes again once you approve it in Needs you (action ${asked.action})`);
     } else if (yours) {
       await connectorErrors(() => ctx.connectors.decide(asked.action, true, yours.kind === "client" ? yours.device : null));
       // (Its own send, behind any other already under way: never "not sent yet" for a ship that goes out after.)
