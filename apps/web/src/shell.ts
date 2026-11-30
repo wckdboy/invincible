@@ -33,6 +33,7 @@ import { readOpenMessage } from "./lib/push.ts";
 import { isShowingQuestion, showingAnswer } from "./lib/showing.ts";
 import { badgeMessage, type Badging, showBadge } from "./lib/badge.ts";
 import { readsFor } from "./lib/prefetch.ts";
+import { primaryName } from "./lib/primary.ts";
 import { reachability } from "./lib/reach.ts";
 import { accessExpiredBanner, connectionBanner } from "./ui/banner.ts";
 import { syncPush, takeDownWithdrawn } from "./views/notifications.ts";
@@ -134,7 +135,7 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
       // Who asks, by name and with their orb, still: an agent while its task runs, else the primary (its loops are its).
       const agent = agentOfCaller(action.by);
       const mate = agent ? live.team.value?.agents.find((one) => one.id === agent) : undefined;
-      const who = agent ? (mate?.name ?? agent) : "Your agent";
+      const who = agent ? (mate?.name ?? agent) : primaryName();
       toast(action.class === "delete" ? `${who} asks to delete something` : `${who} asks for your approval`, {
         description: `${action.connector}.${action.tool}: ${action.target}`,
         lead: agent ? agentFace({ id: agent, profile: mate?.avatar, size: 28 }) : orb({ size: 28 }),
@@ -339,7 +340,8 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
   let titleLabel = "Invincible";
   const retitle = (): void => {
     const n = needsNow();
-    const title = `${n ? `(${n}) ` : ""}${titleLabel} · Invincible`;
+    // (A phone's list, and your agent until it is named, are called what the app is: said once.)
+    const title = `${n ? `(${n}) ` : ""}${titleLabel === "Invincible" ? "" : `${titleLabel} · `}Invincible`;
     if (document.title !== title) document.title = title;
   };
   // The number on the app's icon, once the Inbox has been read (lib/badge.ts). The service worker is told it too, and
@@ -569,7 +571,7 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
       const times = homeTimes(ctx);
       const latestFirst = (a: { key: string }, b: { key: string }) => (times.get(b.key) ?? 0) - (times.get(a.key) ?? 0);
       const rows: (Findable & { key: string; face: () => Element; run: () => void })[] = [
-        ...(primary ? [{ kind: "primary" as const, key: "primary", name: "Your agent", line: primary.line, face: () => guardianMark({ size: 32 }), run: () => ctx.navigate("chat") }] : []),
+        ...(primary ? [{ kind: "primary" as const, key: "primary", name: primaryName(), line: primary.line, face: () => guardianMark({ size: 32 }), run: () => ctx.navigate("chat") }] : []),
         ...seats
           .map((seat) => ({
             kind: "agent" as const,

@@ -140,7 +140,7 @@ describe("an agent in its seat", () => {
     const shown = (node: Node_) => node.children[0]!.attrs;
     expect([shown(needs!).class, shown(needs!)["data-tone"], shown(needs!).style!.split(";")[0]]).toEqual(["guardian-mark gm-mono orb orb-mark", "warn", "--orb-size:40px"]);
     expect([shown(resting!)["data-tone"], shown(card!)["data-tone"], shown(card!).style!.split(";")[0]]).toEqual(["neutral", "accent", "--orb-size:102px"]);
-    expect(shown(needs!)["aria-label"]).toBe("Your agent");
+    expect(shown(needs!)["aria-label"]).toBe("Invincible");
     // Still in a seat: no mood. Its mark alone: no ring round it, nor a seat drawn on one.
     expect(shown(card!)["data-mood"]).toBeUndefined();
     expect(walk(card!).map((child) => child.attrs.class).filter(Boolean)).toEqual(["seat seat-m seat-orb", "guardian-mark gm-mono orb orb-mark", "ibeam"]);

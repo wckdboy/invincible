@@ -1,6 +1,7 @@
 import type { ActionView, LoopDraftView, LoopView, QuestionField, QuestionView, ScreenSessionView } from "@invincible/core";
 import { type Ctx, errorMessage } from "../context.ts";
 import { callerName, defaultLabel, deleteName, rowsFromCall } from "../lib/orders.ts";
+import { primaryName } from "../lib/primary.ts";
 import { hlcMs, relativeTime } from "../lib/time.ts";
 import type { ActionClass } from "../types.ts";
 import { badge, busy, button, callout, card, empty, field, formActions, listRow, note, rows, type Tone } from "../ui/controls.ts";
@@ -102,7 +103,7 @@ export function loopDraftCard(ctx: Ctx, draft: LoopDraftView): HTMLElement {
   add.addEventListener("click", () => void answer(add, true));
   dismiss.addEventListener("click", () => void answer(dismiss, false));
   return card(
-    { tone: "accent", label: `Your agent drafted a loop: ${draft.label ?? draft.name}` },
+    { tone: "accent", label: `${primaryName()} drafted a loop: ${draft.label ?? draft.name}` },
     listRow({
       lead: "repeat",
       leadTone: "agent",
@@ -249,7 +250,7 @@ export function actionCard(ctx: Ctx, action: ActionView): HTMLElement {
   similar.addEventListener("click", () => allowSimilar(ctx, action));
 
   return card(
-    { tone: destructive ? "danger" : "accent", label: `Your agent asks to ${info?.label.toLowerCase() ?? action.class}: ${action.target}` },
+    { tone: destructive ? "danger" : "accent", label: `${primaryName()} asks to ${info?.label.toLowerCase() ?? action.class}: ${action.target}` },
     listRow({
       lead: "mark",
       leadTone: "agent",
@@ -298,8 +299,8 @@ export function screenSessionCard(ctx: Ctx, s: ScreenSessionView): HTMLElement {
     const end = button("End now", { variant: "danger", icon: "x" });
     end.addEventListener("click", () => void answer("/api/screen/end", { id: s.id }, end, "Ended: nothing of that Mac is its now."));
     return card(
-      { tone: "warn", label: `Your agent is using ${s.nodeName} itself` },
-      listRow({ lead: "mark", leadTone: "agent", top: true, title: `Your agent is using ${s.nodeName} itself`, sub: `Until ${clock(s.until!)}, or until you end it.`, meta: [h("span", { title: new Date(s.until!).toLocaleString() }, `ends ${relativeTime(s.until!)}`)] }),
+      { tone: "warn", label: `${primaryName()} is using ${s.nodeName} itself` },
+      listRow({ lead: "mark", leadTone: "agent", top: true, title: `${primaryName()} is using ${s.nodeName} itself`, sub: `Until ${clock(s.until!)}, or until you end it.`, meta: [h("span", { title: new Date(s.until!).toLocaleString() }, `ends ${relativeTime(s.until!)}`)] }),
       h("div", { class: "quote small" }, s.why),
       admin ? formActions(end) : callout("quiet", h("span", {}, "This device can't end it (no fleet:admin scope): ", h("code", {}, `invincible screen end ${s.id}`))),
       outcome,
@@ -321,8 +322,8 @@ export function screenSessionCard(ctx: Ctx, s: ScreenSessionView): HTMLElement {
   });
   no.addEventListener("click", () => void answer("/api/screen/decide", { id: s.id, allow: false }, no, "Said no: nothing of it is its."));
   return card(
-    { tone: "accent", label: `Your agent asks to use ${s.nodeName} itself` },
-    listRow({ lead: "mark", leadTone: "agent", top: true, title: `Your agent asks to use ${s.nodeName} itself`, sub: `For ${s.minutes} minutes, if you let it.`, meta: [h("span", { title: new Date(s.askedAt).toLocaleString() }, relativeTime(s.askedAt))] }),
+    { tone: "accent", label: `${primaryName()} asks to use ${s.nodeName} itself` },
+    listRow({ lead: "mark", leadTone: "agent", top: true, title: `${primaryName()} asks to use ${s.nodeName} itself`, sub: `For ${s.minutes} minutes, if you let it.`, meta: [h("span", { title: new Date(s.askedAt).toLocaleString() }, relativeTime(s.askedAt))] }),
     h("div", { class: "quote small" }, s.why),
     note(`Answer by ${clock(s.answerBy)}. No answer means no.`),
     admin ? formActions(no, yes) : callout("quiet", h("span", {}, "This device can't answer (no fleet:admin scope): ", h("code", {}, `invincible screen approve ${s.id}`))),

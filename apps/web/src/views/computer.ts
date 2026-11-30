@@ -3,6 +3,7 @@ import type { Agent } from "@invincible/core/team";
 import { isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import { hasDesktop } from "../lib/desktop.ts";
+import { primaryName } from "../lib/primary.ts";
 import { busy, button, callout } from "../ui/controls.ts";
 import { openSheet } from "../ui/dialog.ts";
 import { h, replace } from "../ui/dom.ts";
@@ -18,7 +19,7 @@ import { openTerminal } from "./terminal.ts";
  * has none, give it one.
  */
 
-const HIM: Pick<Agent, "id" | "name"> = { id: "primary", name: "Your agent" };
+const HIM: Pick<Agent, "id" | "name"> = { id: "primary", get name() { return primaryName(); } };
 
 export function openComputer(ctx: Ctx): void {
   const sheet = openSheet({

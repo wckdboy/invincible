@@ -1,4 +1,5 @@
 import type { TeamDelivery, TeamEngramStatus, TeamHarness, TeamMessage, TeamSnapshot, TeamTask, Agent } from "@invincible/core/team";
+import { primaryName } from "./primary.ts";
 
 /** What an agent's page shows: its timeline, or its Workspace panel. (A room has only its timeline.) */
 export type TeamTab = "chat" | "workspace";
@@ -6,7 +7,7 @@ export interface TeamLocation { room?: string; teamTab?: TeamTab; task?: string 
 
 /** An agent's coding harness, as it is named to you: its own, or a tool that does the engineer's part in the VM
  * (the vendors' own tools by their own names, in plain text; any other that speaks ACP, by the command you give it). */
-export const HARNESS: Record<TeamHarness, string> = { native: "Your agent", opencode: "OpenCode", hermes: "Hermes Agent", claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", acp: "Any ACP agent" };
+export const HARNESS: Record<TeamHarness, string> = { get native() { return primaryName(); }, opencode: "OpenCode", hermes: "Hermes Agent", claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", acp: "Any ACP agent" };
 
 /** What the node found of one harness in an agent's VM: `on`, what it would run on there; `reason`, why it can't yet. */
 export interface HarnessStatus { id: string; ready: boolean; on?: string; reason?: string }
@@ -187,7 +188,7 @@ export function removalPlan(person: Pick<Agent, "id" | "name" | "workspace" | "w
 /** Historical attribution survives a profile rename or removal. */
 export function teamSpeaker(message: Pick<TeamMessage, "speaker" | "speakerName">, agents: Agent[]): string {
   if (message.speaker === "owner") return "You";
-  if (message.speaker === "primary") return "Your agent";
+  if (message.speaker === "primary") return primaryName();
   if (message.speaker === "system") return "The agents";
   return message.speakerName || agents.find((person) => person.id === message.speaker)?.name || message.speaker;
 }

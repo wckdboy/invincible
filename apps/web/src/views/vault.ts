@@ -1,5 +1,6 @@
 import type { ProviderView, SecretRequestView, SecretView } from "@invincible/core";
 import { type Ctx, errorMessage, type View } from "../context.ts";
+import { primaryName } from "../lib/primary.ts";
 import { detectProvider, detectSignIn, planLine, providerSetup, type SignInForm } from "../lib/text.ts";
 import { hlcMs, relativeTime } from "../lib/time.ts";
 import type { PresetView } from "../types.ts";
@@ -312,7 +313,7 @@ export function secretRequestCard(ctx: Ctx, request: SecretRequestView): HTMLEle
         h(
           "div",
           { class: "grow stack tight" },
-          h("div", { class: "row wrap" }, h("strong", {}, "Your agent asks for "), h("span", { class: "mono strong" }, request.name), request.provider ? badge(request.provider, "neutral") : null),
+          h("div", { class: "row wrap" }, h("strong", {}, `${primaryName()} asks for `), h("span", { class: "mono strong" }, request.name), request.provider ? badge(request.provider, "neutral") : null),
           h("p", { class: "small" }, request.purpose),
           h("p", { class: "tiny subtle" }, ms ? `Asked ${relativeTime(ms)}. ` : "", "It'll learn that it exists, never what it is."),
         ),
@@ -462,7 +463,7 @@ export const vaultView: View = (root, ctx, { scope, opts }) => {
       replace(explainerBox, explainer(secrets.unlocked));
       replace(
         requestsBox,
-        requests.requests.length ? section("Your agent is asking", { count: String(requests.requests.length) }, ...requests.requests.map((r) => secretRequestCard(ctx, r))) : null,
+        requests.requests.length ? section(`${primaryName()} is asking`, { count: String(requests.requests.length) }, ...requests.requests.map((r) => secretRequestCard(ctx, r))) : null,
       );
       count = String(secrets.secrets.length);
       listSection.querySelector(".count-label")?.remove();

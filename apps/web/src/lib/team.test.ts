@@ -108,10 +108,10 @@ describe("team navigation and identity", () => {
     expect(teamSpeaker({ speaker: "former", speakerName: "Former agent" }, [])).toBe("Former agent");
   });
   test("Your agent's own words in a room are said to be its, and who made a worker is said only when it wasn't you", () => {
-    expect(teamSpeaker({ speaker: "primary", speakerName: "Your agent" }, [])).toBe("Your agent");
+    expect(teamSpeaker({ speaker: "primary", speakerName: "Your agent" }, [])).toBe("Invincible");
     // What the node notes in a conversation itself is the agents'.
     expect(teamSpeaker({ speaker: "system", speakerName: "system" }, [])).toBe("The agents");
-    expect(teamSpeaker({ speaker: "primary", speakerName: "" }, [{ ...person, id: "invincible-2", name: "Not it" }])).toBe("Your agent");
+    expect(teamSpeaker({ speaker: "primary", speakerName: "" }, [{ ...person, id: "invincible-2", name: "Not it" }])).toBe("Invincible");
     expect(agentMaker(person, [])).toBeNull();
     expect(agentMaker({ ...person, createdBy: "owner" }, [])).toBeNull();
     expect(agentMaker({ ...person, createdBy: "primary" }, [])).toBe("your agent");
@@ -168,7 +168,7 @@ describe("team work is reported from server facts", () => {
 describe("an agent's coding harness", () => {
   test("every harness the node takes has a name here, the vendors' own tools by their own names", () => {
     expect(Object.keys(HARNESS).sort()).toEqual([...TeamHarness.options].sort());
-    expect(HARNESS).toMatchObject({ native: "Your agent", claude: "Claude Code", codex: "Codex" });
+    expect(HARNESS).toMatchObject({ native: "Invincible", claude: "Claude Code", codex: "Codex" });
   });
   test("readiness says what a harness would run on, or what to do so that it can", () => {
     expect(harnessNote({ id: "claude", ready: true, on: "its own sign-in in this VM (claude.ai), then anthropic/claude-opus-5-5 through the gateway" })).toBe("Runs on its own sign-in in this VM (claude.ai), then anthropic/claude-opus-5-5 through the gateway");

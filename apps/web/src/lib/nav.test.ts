@@ -39,7 +39,7 @@ describe("the app's places", () => {
 
   test("your agent's own conversation comes first, then the work (Home's address, called Work), then the agents", () => {
     expect(ids(primaryOf(device(...OWNER)))).toEqual(["chat", "home", "team"]);
-    expect(primaryOf(device(...OWNER)).map((place) => place.label)).toEqual(["Your agent", "Work", "Agents"]);
+    expect(primaryOf(device(...OWNER)).map((place) => place.label)).toEqual(["Invincible", "Work", "Agents"]);
   });
 
   test("#/agents is the agents' address as well as #/team; nothing else has a second name but #/work", () => {

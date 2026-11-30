@@ -1,6 +1,7 @@
 import { boundWord, costOf, type Prices, spendTotal, type UsageLine } from "@invincible/core/spend";
 import type { TeamTask, TeamTrailEntry } from "@invincible/core/team";
 import { moneyWords } from "./usage.ts";
+import { primaryName } from "./primary.ts";
 
 /*
  * A task's work, folded (T3 Code's "Worked for 2m 14s ›", its steps grouped: "Read 6 files", "Edited 3 files", "Ran 4
@@ -241,7 +242,7 @@ export function stepGroups(entries: readonly TeamTrailEntry[]): StepGroup[] {
     else if (line.kind === "gate") one("gate", `Gate ${line.index} of ${line.of} · ${line.exit === 0 ? "passed" : `failed, exit ${line.exit}`}`, line.exit === 0 ? "ok" : "failed", [{ text: line.command, exit: line.exit }]);
     else if (line.kind === "review") one("review", line.verdict === "pass" ? "The reviewer passed it" : "The reviewer sent it back", line.verdict === "pass" ? "ok" : "warn", line.notes ? [{ text: firstLine(line.notes), exit: null }] : []);
     else if (line.kind === "note") one("note", line.text, line.tone);
-    else if (line.kind === "steer") groups.push({ kind: "steer", text: `${line.by === "owner" ? "You" : "Your agent"}: ${firstLine(line.text)}`, items: [{ text: line.text, exit: null }], tone: "neutral", from: entry.n, to: entry.n, at: entry.at, by: line.by });
+    else if (line.kind === "steer") groups.push({ kind: "steer", text: `${line.by === "owner" ? "You" : primaryName()}: ${firstLine(line.text)}`, items: [{ text: line.text, exit: null }], tone: "neutral", from: entry.n, to: entry.n, at: entry.at, by: line.by });
   }
   close();
   return groups;

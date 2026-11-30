@@ -10,6 +10,7 @@ import { PRIMARY } from "../lib/arrange.ts";
 import { hasDesktop, hasHardware } from "../lib/desktop.ts";
 import { besideChip } from "../lib/agent-state.ts";
 import { keyWords } from "../lib/keys.ts";
+import { primaryName } from "../lib/primary.ts";
 import { rosterRows } from "../lib/roster.ts";
 import { beginLines } from "../lib/routing.ts";
 import { handedFrom, type TaskAction, taskStanding, taskWord } from "../lib/task-card.ts";
@@ -135,7 +136,7 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
   const nameOf = (id: string): string => {
     const from = handedFrom(id);
     if (from) return nodeOf(from);
-    return id === "primary" ? "Your agent" : snapshot?.agents.find((person) => person.id === id)?.name ?? snapshot?.removed?.find((person) => person.id === id)?.name ?? id;
+    return id === "primary" ? primaryName() : snapshot?.agents.find((person) => person.id === id)?.name ?? snapshot?.removed?.find((person) => person.id === id)?.name ?? id;
   };
   const roomName = (id: string): string => snapshot?.rooms.find((candidate) => candidate.id === id)?.name ?? id;
   /** "made by the primary", for an agent it (or another agent) made; nothing for one of yours. */
@@ -244,7 +245,7 @@ export const teamView: View = (root, ctx, { scope, opts }) => {
             "div",
             { class: "grow" },
             h("div", { class: "team-head-title" }, h("h2", { class: "ellipsis" }, person?.name ?? current.name), person ? stateChip(seated?.state) : null),
-            h("p", { class: "meta ellipsis" }, person ? [agentWorksOn(person), madeBy(person)].filter(Boolean).join(" · ") : [...(current.direct ? [] : ["Your agent"]), ...current.members.map(nameOf)].join(" · ")),
+            h("p", { class: "meta ellipsis" }, person ? [agentWorksOn(person), madeBy(person)].filter(Boolean).join(" · ") : [...(current.direct ? [] : [primaryName()]), ...current.members.map(nameOf)].join(" · ")),
           ),
         ),
         current.paused ? badge("Paused", "warn") : null,

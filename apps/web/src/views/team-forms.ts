@@ -7,6 +7,7 @@ import { isAbort } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
 import { hasDesktop, hasHardware } from "../lib/desktop.ts";
 import { budgetFrom, gatesFrom, type Given, giveInput, givenTo } from "../lib/give.ts";
+import { primaryName } from "../lib/primary.ts";
 import { growWords } from "../lib/sandbox.ts";
 import { shipAnswered, shipOffered, shipOutcome, shipRefused, shipUnderWay, type ShipAnswer } from "../lib/ship.ts";
 import { STEER_WORDS } from "../lib/steer.ts";
@@ -196,13 +197,13 @@ export async function editAgent(ctx: Ctx, existing?: Agent, draft?: AgentFile): 
   name.addEventListener("input", () => appearance.refreshIdentity());
   id.addEventListener("input", () => appearance.refreshIdentity());
   // A job the primary wrote is its brief to this worker, and is told to it as its. Changing it here makes it yours.
-  const author = existing?.instructionsBy && existing.instructionsBy !== "owner" ? (existing.instructionsBy === "primary" ? "Your agent" : (snapshot?.agents.find((person) => person.id === existing.instructionsBy)?.name ?? existing.instructionsBy)) : null;
+  const author = existing?.instructionsBy && existing.instructionsBy !== "owner" ? (existing.instructionsBy === "primary" ? primaryName() : (snapshot?.agents.find((person) => person.id === existing.instructionsBy)?.name ?? existing.instructionsBy)) : null;
   const form = editor(ctx, existing ? `Edit ${existing.name}` : "New agent", "An agent at your Agents, beside your agent: a name, a lasting job and a workspace of its own.", [
     // A new agent may start from an agent file of yours (invincible agents export, or an agent's page): shown here to check.
     !existing && !draft ? h("div", { class: "row" }, button("From an agent file", { size: "sm", variant: "ghost", icon: "folder", onClick: () => takeInAgent(ctx, () => form.close()) })) : null,
     draft ? callout("info", `From an agent file: check it, then create it here.${draft.keys?.length ? ` Where it came from it was given ${draft.keys.join(", ")}; none is given here unless you tick it below.` : ""}`, { title: `${draft.name}, taken in` }) : null,
     appearance.element,
-    existing && author ? callout("info", `${author} wrote this job when making ${existing.name}, and it is told to ${existing.name} as ${author === "Your agent" ? "your agent" : author}'s brief. Change its words here and the instructions are yours.`, { title: `Made by ${author}` }) : null,
+    existing && author ? callout("info", `${author} wrote this job when making ${existing.name}, and it is told to ${existing.name} as ${existing.instructionsBy === "primary" ? "your agent" : author}'s brief. Change its words here and the instructions are yours.`, { title: `Made by ${author}` }) : null,
     field("Name", name), field("Handle", id, { hint: "Used to address this agent. It stays the same after a rename." }),
     field("Job and instructions", instructions, { hint: "No keys or passwords. Those belong in the vault." }),
     field("Repository (optional)", repository, { hint: "An HTTPS GitHub repository. Tasks get their own worktrees in the VM." }),

@@ -4,6 +4,7 @@ import { isWaiting } from "../live.ts";
 import { PRIMARY, seating } from "../lib/arrange.ts";
 import { primaryState, type AgentState } from "../lib/agent-state.ts";
 import { primaryNow, type Now } from "../lib/now.ts";
+import { primaryName } from "../lib/primary.ts";
 import { homeRows, primaryNeeds, rosterRows, type RosterRow, type Said } from "../lib/roster.ts";
 import { teamHash } from "../lib/team.ts";
 import { seat } from "../ui/avatar.ts";
@@ -70,7 +71,7 @@ export function tableOf(ctx: Ctx): Table {
   const agents = rows.filter((row) => row.kind === "agent");
   const primary = primaryNow({ ...primaryWork(), needs: ctx.live.inboxLoaded.value ? primaryNeeds(ctx.live.inboxCount.value, asks, snapshot?.agents.map((person) => person.id) ?? []) : null });
   const seats = seating(agents.map((row) => row.id)).map((id): Seat => {
-    if (id === PRIMARY) return { id, name: "Your agent", line: primary.text, state: primaryState(primary), needs: primary.tone === "warn", href: "#/chat", room: null, row: null, now: primary };
+    if (id === PRIMARY) return { id, name: primaryName(), line: primary.text, state: primaryState(primary), needs: primary.tone === "warn", href: "#/chat", room: null, row: null, now: primary };
     const row = agents.find((agent) => agent.id === id)!;
     return { id, name: row.name, line: row.line, state: row.state ?? "resting", needs: row.needs, href: row.room ? teamHash({ room: row.room }) : "#/team", room: row.room, row, now: null };
   });

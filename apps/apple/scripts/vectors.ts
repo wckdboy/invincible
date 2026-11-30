@@ -37,6 +37,7 @@ import {
   PRIMARY_FIELD, PRIMARY_BEAM, agentField, beamAt, beamLine, RIM_ANGLE, RIM_DIM, strokeLight, type FieldClock, type FieldIdentity,
 } from "../../web/src/lib/field-orb.ts";
 import { ORB_ARRIVE, ORB_BURST, ORB_BURST_MOTES, ORB_EASE, ORB_LONGEST_STEP, ORB_MOODS, ORB_MOTION, ORB_MOVES, ORB_STAGES, orbBursts, orbClock, orbFrame, orbMoodOfExpression, orbMoodOfState, orbRand, orbSeed, orbStep, type OrbClock, type OrbMood } from "../../web/src/lib/orb-motion.ts";
+import { namePrimary } from "../../web/src/lib/primary.ts";
 import { connectorState } from "../../web/src/lib/connector-state.ts";
 import { noticeFrom } from "../../web/src/lib/notices.ts";
 import { PRESETS, SIGN_INS } from "../../../packages/models/src/providers.ts";
@@ -62,6 +63,10 @@ import { commandKind, costWords, factsOfRecord, gateRows, judgedWith, liveStep, 
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../../web/src/lib/steer.ts";
 import { MARK_BOX, MARK_POLYGON, MARK_RECTS } from "../../../scripts/mark.ts";
 import { GAP_MS, HELLO_WAIT_MS, liveLink, RETRY_FIRST_MS, RETRY_MAX_MS, SILENT_MS, STEADY_MS } from "../../web/src/lib/live-link.ts";
+
+// The vectors' agent is one its owner named "Your agent", as every app still says in the lines these hold (who spoke in a
+// room, whose steer it was): each app's own name for it, held by the same lines once they take it (Primary.name).
+namePrimary("Your agent");
 
 // The chats list groups at midnight: UTC here, and in the Swift tests, whatever this machine's own zone is.
 process.env.TZ = "UTC";

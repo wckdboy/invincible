@@ -4,6 +4,7 @@ import { AVATAR_EXPRESSIONS, type AvatarExpression } from "@invincible/core/avat
 import { type AgentState, STATES } from "../lib/agent-state.ts";
 import { orbToneOfState } from "../lib/orb.ts";
 import { orbMoodOfExpression } from "../lib/orb-motion.ts";
+import { primaryName } from "../lib/primary.ts";
 import { button, dot } from "./controls.ts";
 import { h, replace } from "./dom.ts";
 import { glassAvatar } from "./glass.ts";
@@ -92,7 +93,7 @@ export function seat(options: WorkerAvatarOptions & { state?: AgentState }): HTM
   const state = options.state ?? "resting";
   const name = String(options.name || "Agent").slice(0, 160);
   if (options.id === "primary") {
-    return h("span", { class: `seat seat-${scale} seat-orb`, "data-state": state }, orb({ size: size + 2 * SEAT_PAD[scale], tone: orbToneOfState(state), label: "Your agent" }));
+    return h("span", { class: `seat seat-${scale} seat-orb`, "data-state": state }, orb({ size: size + 2 * SEAT_PAD[scale], tone: orbToneOfState(state), label: primaryName() }));
   }
   const id = String(options.id);
   const words = STATES[state]?.words;

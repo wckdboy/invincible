@@ -41,7 +41,7 @@ describe("the task's composer", () => {
 describe("what was said to it", () => {
   test("on its way: what its run hasn't taken yet, in order, as whose words; nothing once it has ended", () => {
     const task = { status: "running" as const, steers: [steer("owner", "Use the new schema.", 3), steer("primary", "Keep the old reader."), steer("owner", "And name it v2.")] };
-    expect(steersWaiting(task, "Ada")).toEqual({ title: "On its way to Ada, at its next safe point", lines: ["Your agent: Keep the old reader.", "You: And name it v2."] });
+    expect(steersWaiting(task, "Ada")).toEqual({ title: "On its way to Ada, at its next safe point", lines: ["Invincible: Keep the old reader.", "You: And name it v2."] });
     expect(steersWaiting({ status: "running", steers: [steer("owner", "x", 1)] }, "Ada")).toBeNull();
     expect(steersWaiting({ status: "running" }, "Ada")).toBeNull();
     expect(steersWaiting({ ...task, status: "done" }, "Ada")).toBeNull();

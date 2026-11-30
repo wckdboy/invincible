@@ -2,6 +2,7 @@ import { approvalFromHash, isNotifyActionId } from "@invincible/core/notify-payl
 import type { AnyScope } from "../types.ts";
 import type { IconName } from "../ui/icons.ts";
 import { teamHash, teamLocation, type TeamLocation } from "./team.ts";
+import { primaryName } from "./primary.ts";
 
 /*
  * The app's places, as one list (pure: no DOM; the shell gives each its view). The primary comes first everywhere (your
@@ -36,7 +37,7 @@ interface PlaceSpec {
 const LIST = [
   // The primary itself, the one you talk to (your word, 23 November 2026), where the app opens: its address stays #/chat, and
   // "chat" still finds it.
-  { id: "chat", label: "Your agent", icon: "chat", under: "primary", scope: "chat", key: "c", keywords: ["primary", "chat", "counsel", "ask", "talk", "history", "conversations", "orb"], about: "" },
+  { id: "chat", get label() { return primaryName(); }, icon: "chat", under: "primary", scope: "chat", key: "c", keywords: ["primary", "chat", "counsel", "ask", "talk", "history", "conversations", "orb"], about: "" },
   // The work (Home's address, #/home, and #/work its second; the owner's word, 27 November 2026: the app opens on your
   // agent's conversation, as T3 Code opens on a thread): what needs you with its answers in place, and every task by
   // attention, a filter for each project. Its key stays J.

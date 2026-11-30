@@ -1,3 +1,5 @@
+import { primaryName } from "./primary.ts";
+
 /*
  * T3 Code's keys, where Invincible has what they do (the owner's word, 28 November 2026: the Mac app "a near copy of
  * t3code", its keyboard included), and Invincible's own where T3 Code leaves a key free: ⌘0 your agent, ⌘⇧I Needs you.
@@ -66,7 +68,7 @@ export const KEY_ROWS: readonly { label: string; keys: readonly string[]; app?: 
   { label: "Search and commands", keys: ["mod", "K"] },
   { label: "New chat with your agent", keys: ["mod", "N"] },
   { label: "Give a task to the agents", keys: ["mod", "Shift", "N"] },
-  { label: "Your agent", keys: ["mod", "0"], app: true },
+  { get label() { return primaryName(); }, keys: ["mod", "0"], app: true },
   { label: "Needs you", keys: ["mod", "Shift", "I"] },
   { label: "Show or hide the sidebar", keys: ["mod", "B"] },
   { label: "A task's details, an agent's side panel", keys: ["mod", "D"] },

@@ -4,6 +4,7 @@ import type { Ctx, Route } from "../context.ts";
 import { type AgentState, primaryState, STATES, withState } from "../lib/agent-state.ts";
 import { keyWords } from "../lib/keys.ts";
 import { taskOf } from "../lib/nav.ts";
+import { primaryName } from "../lib/primary.ts";
 import { teamLocation } from "../lib/team.ts";
 import { age, type Thread, type ThreadProject, threadsOf } from "../lib/threads.ts";
 import { workOf } from "../lib/work.ts";
@@ -63,7 +64,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   const fold = button("Hide the sidebar", { variant: "ghost", size: "sm", iconOnly: true, icon: "sidebar", title: `Hide the sidebar  (${keyWords(["mod", "B"], isMac())} or [ )`, onClick: () => shell.toggle() });
   const search = button("Search", { variant: "ghost", size: "sm", iconOnly: true, icon: "search", title: `Search and commands  (${isMac() ? "⌘" : "Ctrl"} K)`, onClick: () => ctx.palette() });
   const fresh = button("New chat", { variant: "ghost", size: "sm", iconOnly: true, icon: "edit", title: `New chat with your agent  (${keyWords(["mod", "N"], isMac())})`, onClick: () => (startNewChat(), ctx.navigate("chat")) });
-  const brand = h("a", { class: "side-mark", href: "#/chat", title: "Your agent" }, appMark(20), h("span", { class: "wordmark-text" }, "Invincible"));
+  const brand = h("a", { class: "side-mark", href: "#/chat", title: primaryName() }, appMark(20), h("span", { class: "wordmark-text" }, "Invincible"));
   const head = h("div", { class: "side-head" }, brand, fresh, search, fold);
 
   // ---- one row: a thread, an agent, your agent ----
@@ -79,7 +80,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     const face = thread.agent
       ? agentMark({ id: thread.agent.id, profile: thread.agent.avatar as never, size: 16, state: markStateOfAgent(thread.state) })
       : guardianMark({ size: 14, state: glassState(markStateOfAgent(thread.state)) });
-    const who = thread.agent ? thread.agent.name : "Your agent";
+    const who = thread.agent ? thread.agent.name : primaryName();
     // (Its pull request, "#12 · open", toned by how it stands, where its forge has said one (the projects page's chip);
     // else its branch's own part, after invincible/, its first six: enough to tell two apart. Both whole in its label.)
     const chip = thread.pull ? `#${thread.pull.number} · ${thread.pull.state}` : thread.branch ? thread.branch.replace(/^invincible\//, "").slice(0, 6) : undefined;
@@ -143,9 +144,9 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   const meState = h("span", { class: "desk-me-state" });
   const meAgent = h(
     "a",
-    { class: "desk-me-agent", href: "#/chat", "data-key": "primary", "aria-label": "Your agent" },
+    { class: "desk-me-agent", href: "#/chat", "data-key": "primary", "aria-label": primaryName() },
     meFace,
-    h("span", { class: "desk-me-name ellipsis" }, "Your agent"),
+    h("span", { class: "desk-me-name ellipsis" }, primaryName()),
     meState,
   );
   const machine = h("a", { class: "desk-me-node", href: "#/fleet", hidden: !ctx.can("mind:read") });
@@ -173,7 +174,7 @@ export function deskNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
     meCard.dataset.state = state;
     replace(meFace, guardianMark({ size: 20, state: glassState(markStateOfAgent(state)) }));
     meState.textContent = words;
-    const label = withState("Your agent", state) + (line ? `: ${line}` : "");
+    const label = withState(primaryName(), state) + (line ? `: ${line}` : "");
     meAgent.setAttribute("aria-label", label);
     meAgent.title = label;
   };

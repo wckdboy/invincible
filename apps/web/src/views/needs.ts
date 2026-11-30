@@ -7,6 +7,7 @@ import { askPlain, connectorLabels } from "../lib/asks.ts";
 import { signal } from "../ui/signal.ts";
 import { hashOf } from "../lib/nav.ts";
 import { noticeFrom } from "../lib/notices.ts";
+import { primaryName } from "../lib/primary.ts";
 import { agentOfCaller } from "../lib/roster.ts";
 import { relativeTime } from "../lib/time.ts";
 import type { Attended, WorkRow } from "../lib/work.ts";
@@ -140,7 +141,7 @@ function askerName(ctx: Ctx, by: string): string {
   const agent = agentOfCaller(by);
   if (agent) return ctx.live.team.value?.agents.find((person) => person.id === agent)?.name ?? agent;
   if (by.startsWith("loop:")) return `The loop ${by.slice(5)}`;
-  return "Your agent";
+  return primaryName();
 }
 
 /** A task only you can move on: its proposal (Approve; Decline under its ⋯), its work cut short (Resume), an agent you
@@ -191,13 +192,13 @@ function decisions(ctx: Ctx, work: Attended): Need[] {
     const signIn = signInAsk(p, null);
     out.push(sheetNeed(`pairing:${p.device}`, "pairing", leadIcon(p.kind === "node" ? "server" : "phone"), signIn?.line ?? (p.kind === "node" ? "A machine asks to join" : "A device asks to join"), signIn?.asks ?? p.name, admin ? "Compare…" : null, signIn?.title ?? `${p.name} asks to join`, () => pairingCard(ctx, p)));
   }
-  for (const r of l.secretRequests.value) out.push(sheetNeed(`key:${r.name}`, "key", leadIcon("key"), "Your agent asks for a key", [h("span", { class: "mono" }, r.name), ` · ${r.purpose}`], ctx.can("vault:write") ? "Add…" : null, `A key for ${r.name}`, () => secretRequestCard(ctx, r)));
+  for (const r of l.secretRequests.value) out.push(sheetNeed(`key:${r.name}`, "key", leadIcon("key"), `${primaryName()} asks for a key`, [h("span", { class: "mono" }, r.name), ` · ${r.purpose}`], ctx.can("vault:write") ? "Add…" : null, `A key for ${r.name}`, () => secretRequestCard(ctx, r)));
   for (const q of l.questions.value.filter((one) => one.expires > now)) out.push(sheetNeed(`question:${q.id}`, "question", leadIcon("plug"), `${q.label} asks`, q.message, "Answer…", `${q.label} asks`, () => questionCard(ctx, q)));
   for (const s of l.screenSessions.value.filter((one) => one.state === "waiting" || one.state === "allowed")) {
     const using = s.state === "allowed";
-    out.push(sheetNeed(`screen:${s.id}`, "screen", leadIcon("monitor"), using ? `Your agent is using ${s.nodeName}` : `Your agent asks to use ${s.nodeName}`, s.why, using ? "See it…" : "Answer…", s.nodeName, () => screenSessionCard(ctx, s)));
+    out.push(sheetNeed(`screen:${s.id}`, "screen", leadIcon("monitor"), using ? `${primaryName()} is using ${s.nodeName}` : `${primaryName()} asks to use ${s.nodeName}`, s.why, using ? "See it…" : "Answer…", s.nodeName, () => screenSessionCard(ctx, s)));
   }
-  for (const d of l.loopDrafts.value) out.push(sheetNeed(`draft:${d.id}`, "draft", leadIcon("repeat"), "Your agent drafted a loop", d.label ?? d.name, "Review…", `A loop: ${d.label ?? d.name}`, () => loopDraftCard(ctx, d)));
+  for (const d of l.loopDrafts.value) out.push(sheetNeed(`draft:${d.id}`, "draft", leadIcon("repeat"), `${primaryName()} drafted a loop`, d.label ?? d.name, "Review…", `A loop: ${d.label ?? d.name}`, () => loopDraftCard(ctx, d)));
   for (const c of l.connectorRequests.value) out.push(sheetNeed(`connector:${c.id}`, "connector", leadIcon("plug"), `${c.by} asks for a connector`, c.label ?? c.connector, "Review…", `A connector: ${c.label ?? c.connector}`, () => connectorRequestCard(ctx, c)));
   // An outside agent's (A2A): a task waiting for your yes to go, its question, or a sign-in it needs; each with its host.
   for (const t of outsideAsks(l.outside.value?.tasks ?? [])) {
@@ -255,7 +256,7 @@ function news(ctx: Ctx): Need[] {
     key: `fact:${m.id}`,
     kind: "fact",
     lead: leadIcon("user"),
-    who: "Your agent noticed about you",
+    who: `${primaryName()} noticed about you`,
     what: m.text.split("\n")[0] ?? "",
     answer: canKeep ? { label: "Keep", run: (trigger) => void keepFact(ctx, m, trigger) } : null,
     rest: canKeep

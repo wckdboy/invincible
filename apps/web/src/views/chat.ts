@@ -47,6 +47,7 @@ import { primaryAsks } from "./primary-asks.ts";
 import { rosterBack } from "./sidebar.ts";
 import { awayShown } from "../lib/away.ts";
 import { macApp, macVoiceOver, nodeHost } from "../lib/mac-app.ts";
+import { primaryName } from "../lib/primary.ts";
 import { restWhenIdle } from "../ui/rest.ts";
 
 /*
@@ -767,7 +768,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   const composerAgent = h("span", { class: "ellipsis" });
   const composerBranch = h("span", { class: "tech ellipsis", hidden: true });
   const answers = h("span", { class: "chat-as ellipsis" });
-  const who = h("button", { class: "chat-who", type: "button", onclick: () => openInHand(ctx) }, face, h("span", { class: "chat-who-text" }, h("span", { class: "chat-name" }, "Your agent", answers), nowLine));
+  const who = h("button", { class: "chat-who", type: "button", onclick: () => openInHand(ctx) }, face, h("span", { class: "chat-who-text" }, h("span", { class: "chat-name" }, primaryName(), answers), nowLine));
   // On a phone its conversation is the whole screen: its arrow goes back to the list, its home.
   const back = rosterBack(ctx);
   // Needs you, one tap from it, counting what waits for you that is no other agent's (theirs is on their own rows).
@@ -788,7 +789,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
       nowLine.textContent = now.text;
       nowLine.dataset.tone = now.tone;
       if (away && awayCounted !== (now.tone === "warn")) showAway();
-      who.setAttribute("aria-label", `Your agent: ${now.text}. See what it has in hand.`);
+      who.setAttribute("aria-label", `${primaryName()}: ${now.text}. See what it has in hand.`);
     }
     inboxCount.hidden = !needs;
     inboxCount.textContent = String(needs ?? "");
@@ -804,7 +805,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
     }
     // Who answers and with what, beside its name: the model, and the role when it isn't the planner (the menu changes both).
     const as = [role === "planner" ? null : role, modelName((roster ?? DEFAULT_ROLES)[role]?.models[0])].filter(Boolean).join(" · ");
-    const agent = role === "planner" ? "Your agent" : role;
+    const agent = role === "planner" ? primaryName() : role;
     if (composerAgent.textContent !== agent) composerAgent.textContent = agent;
     if (answers.textContent !== as) answers.textContent = as;
   }
@@ -1008,7 +1009,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
         : null;
     return h(
       "article",
-      { class: `turn assistant${thread.turns.at(-1) === turn ? " last" : ""}${turn.status === "streaming" ? " writing" : ""}${turn.status === "error" ? " failed" : ""}`, "aria-label": "Your agent said" },
+      { class: `turn assistant${thread.turns.at(-1) === turn ? " last" : ""}${turn.status === "streaming" ? " writing" : ""}${turn.status === "error" ? " failed" : ""}`, "aria-label": `${primaryName()} said` },
       // Its orb beside each answer of its, still and at rest, but for the one it is writing, which is at work (and kept
       // while it writes, as the answer is drawn again with each word): the colour of its state is its line's, above.
       h("span", { class: "avatar agent orb-avatar", "aria-hidden": "true" }, turn.status === "streaming" ? writingOrb(turn.id) : orb({ size: 28 })),

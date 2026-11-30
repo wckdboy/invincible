@@ -2,6 +2,7 @@ import type { RunView } from "@invincible/core";
 import type { TurnLimits, TurnView } from "@invincible/core/turns";
 import { type Ctx, errorMessage } from "../context.ts";
 import { needsYou } from "../lib/now.ts";
+import { primaryName } from "../lib/primary.ts";
 import { gateOwner, gateResult, runBadge, runInHand, runWhere } from "../lib/runs.ts";
 import { duration, relativeTime } from "../lib/time.ts";
 import { stopsIn } from "../lib/turns.ts";
@@ -143,7 +144,7 @@ export function inHandSection(ctx: Ctx, scope: Scope, options: { always?: boolea
 export function openInHand(ctx: Ctx): void {
   const needs = h("div");
   const sheet = openSheet({
-    title: "Your agent",
+    title: primaryName(),
     description: "What it has in hand, and what needs you.",
     size: "wide",
     body: needs,

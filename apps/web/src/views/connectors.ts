@@ -4,6 +4,7 @@ import { chatAppsSection } from "./chat-apps.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { connectorStateOf, KEY_STATE } from "../lib/connector-state.ts";
 import { argKind, claimSentence, type ToolClass } from "../lib/connectors.ts";
+import { primaryName } from "../lib/primary.ts";
 import { plural } from "../lib/text.ts";
 import { duration, relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, empty, errorState, field, formActions, pageBody, pageHead, secretInput, section, skeletonBlock, type Tone } from "../ui/controls.ts";
@@ -478,7 +479,7 @@ function accessBlock(ctx: Ctx, c: ConnectorView): HTMLElement | null {
           h(
             "span",
             {},
-            "Your agent's alone",
+            `${primaryName()}'s alone`,
             allowed.length ? ", and " : ": an agent or another agent asks you first.",
             ...allowed.map((agent, i) => [
               i ? ", " : "",

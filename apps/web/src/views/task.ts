@@ -9,6 +9,7 @@ import { isWaiting } from "../live.ts";
 import { keyWords } from "../lib/keys.ts";
 import { hashOf } from "../lib/nav.ts";
 import { orbMoodOfState } from "../lib/orb-motion.ts";
+import { primaryName } from "../lib/primary.ts";
 import { agentOfCaller } from "../lib/roster.ts";
 import { costWords, factsOfProof, factsOfRecord, type GateRow, judgedWith, liveStep, type Proof, proofOf, saidBesideProof, type StepGroup, stepGroups, summaryWords, verdictOf, workedLine, workSummary } from "../lib/steps.ts";
 import { proofSummary } from "../lib/proof.ts";
@@ -774,7 +775,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     if (version === threadVersion && !force) return;
     threadVersion = version;
     const from = handedFrom(task.givenBy);
-    const proposer = from ? (ctx.live.fleet.value?.devices.find((device) => device.id === from)?.name ?? null) : task.proposedBy ? (n.snapshot.agents.find((person) => person.id === task.proposedBy)?.name ?? (task.proposedBy === "primary" ? "Your agent" : task.proposedBy)) : null;
+    const proposer = from ? (ctx.live.fleet.value?.devices.find((device) => device.id === from)?.name ?? null) : task.proposedBy ? (n.snapshot.agents.find((person) => person.id === task.proposedBy)?.name ?? (task.proposedBy === "primary" ? primaryName() : task.proposedBy)) : null;
     const nearEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
     const startedAgo = shortSpan(Date.now() - task.createdAt);
     const facts = [sensitiveLine(task), steppedLine(task), task.outcome ? "A step of an outcome your agent owns" : null, task.fix ? `It fixes pull request ${task.fix.pr ? `#${task.fix.pr}` : task.fix.branch}` : null, task.from ? `Started where step ${task.from.step} of another task left its files` : null].filter(Boolean);

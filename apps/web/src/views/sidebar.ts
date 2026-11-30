@@ -14,6 +14,7 @@ import { askProjects, projectNames, workNow, workSources } from "./work-rows.ts"
 import { editAgent, editRoom, openDirect } from "./team-forms.ts";
 import { backSteps, stampOf } from "../lib/back.ts";
 import { placesFor } from "../lib/nav.ts";
+import { primaryName } from "../lib/primary.ts";
 import { listTime } from "../lib/time.ts";
 import { TABLET_WIDTH } from "../ui/dom.ts";
 import { openSettingsSheet } from "./settings.ts";
@@ -148,7 +149,7 @@ export function rosterNav(ctx: Ctx, picked: () => void = () => {}, look: { list?
     };
     if (primary) {
       const state = primary.now ? primaryState(primary.now) : "resting";
-      replace(primarySlot, draw({ key: "primary", href: "#/chat", face: () => guardianMark({ size, state: glassState(markStateOfAgent(state)) }), look: `primary:${state}:${size}`, name: "Your agent", line: primary.line, state, ...(phone ? { end: { time: "", mark: primary.needs ? "Needs you" : null } } : {}) }));
+      replace(primarySlot, draw({ key: "primary", href: "#/chat", face: () => guardianMark({ size, state: glassState(markStateOfAgent(state)) }), look: `primary:${state}:${size}`, name: primaryName(), line: primary.line, state, ...(phone ? { end: { time: "", mark: primary.needs ? "Needs you" : null } } : {}) }));
     }
     const agentRows = seats.map((seat) => {
       const state = seat.state;
@@ -303,7 +304,7 @@ export function sidebarNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   // search is at the list's bottom. A desk's has search, no gear.)
   const settings = headGear(() => openSettingsSheet(ctx));
   settings.classList.add("side-settings");
-  const mark = h("a", { class: "side-mark", href: "#/chat", title: "Your agent" }, appMark(20), h("span", { class: "wordmark-text" }, "Invincible"));
+  const mark = h("a", { class: "side-mark", href: "#/chat", title: primaryName() }, appMark(20), h("span", { class: "wordmark-text" }, "Invincible"));
   const head = h("div", { class: "side-head" }, settings, mark, h("span", { class: "side-keys", "aria-hidden": "true" }, ...kbd(isMac() ? "⌘" : "Ctrl", "K")), search, collapse);
   // A tablet's (768-1023 px) sidebar is the list, open beside the chat, and its Settings a sheet (I10's structure for
   // tablets); a desk's, the roster as it was. Drawn again as the window crosses either edge.

@@ -1,5 +1,6 @@
 import type { Agent, TeamTask } from "@invincible/core/team";
 import { factsOfRecord, verdictOf } from "./steps.ts";
+import { primaryName } from "./primary.ts";
 
 /*
  * A run's timeline: the tasks one answer of your agent gave, as a bar for each agent over the run's own time, and the
@@ -87,7 +88,7 @@ export function runTimeline(ids: readonly string[], team: { tasks: readonly Team
     const who = name(task.assignee);
     events.push({ at: task.createdAt, time: "", who, text: `Given “${task.title}”`, tone: "neutral" });
     if (task.record) events.push({ at: task.record.startedAt, time: "", who, text: "Began", tone: "neutral" });
-    for (const steer of task.steers ?? []) events.push({ at: steer.at, time: "", who, text: `${steer.by === "owner" ? "You" : "Your agent"}: ${steer.text.split("\n")[0]!.slice(0, 160)}`, tone: "neutral" });
+    for (const steer of task.steers ?? []) events.push({ at: steer.at, time: "", who, text: `${steer.by === "owner" ? "You" : primaryName()}: ${steer.text.split("\n")[0]!.slice(0, 160)}`, tone: "neutral" });
     if (task.record && !IN_HAND[task.status]) {
       const passed = task.status === "done" && task.verified;
       events.push({ at: task.record.endedAt, time: "", who, text: `Ended · ${verdictOf(task, factsOfRecord(task.record))?.word ?? (passed ? "Reviewed" : "Not verified")}`, tone: passed ? "passed" : "failed" });

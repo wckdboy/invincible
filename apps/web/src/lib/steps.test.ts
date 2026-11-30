@@ -306,7 +306,7 @@ describe("a steer, as its trail says it", () => {
     expect(groups.map((g) => [g.kind, g.text])).toEqual([
       ["run", "Ran bun test packages/link · failed"],
       ["steer", "You: Use the new schema."],
-      ["steer", "Your agent: Keep the old reader."],
+      ["steer", "Invincible: Keep the old reader."],
       ["run", "Ran bun test packages/link"],
       ["submitted", "Submitted it for its gates and review"],
       ["gate", "Gate 1 of 1 · passed"],

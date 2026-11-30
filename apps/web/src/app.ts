@@ -10,6 +10,7 @@ import type { WhoAmI } from "./types.ts";
 import { toast } from "./ui/toast.ts";
 import { handShared } from "./views/chat.ts";
 import { isShare, readShare } from "./lib/share.ts";
+import { namePrimary } from "./lib/primary.ts";
 import { syncPush, takeDownWithdrawn } from "./views/notifications.ts";
 import { preloadTerminal } from "./views/terminal.ts";
 
@@ -151,6 +152,7 @@ async function boot(): Promise<void> {
       return;
     }
     whoami = answered.whoami;
+    namePrimary(whoami.primaryName);
     unreachable = 0;
   } catch (error) {
     link.stop();

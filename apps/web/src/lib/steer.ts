@@ -1,5 +1,6 @@
 import type { TeamSteer, TeamTask } from "@invincible/core/team";
 import { composerAction, type EnterPref } from "./turns.ts";
+import { primaryName } from "./primary.ts";
 
 /*
  * Steering an agent's running task, in words (pure: no DOM). While a task runs its composer does one of two things: it
@@ -35,7 +36,7 @@ export function steerHint(input: { status: TeamTask["status"]; name: string; ent
 }
 
 /** A steer as a line: whose words, then what they said (its first line). */
-const lineOf = (steer: Pick<TeamSteer, "by" | "text">): string => `${steer.by === "owner" ? "You" : "Your agent"}: ${steer.text.trim().split("\n")[0]}`;
+const lineOf = (steer: Pick<TeamSteer, "by" | "text">): string => `${steer.by === "owner" ? "You" : primaryName()}: ${steer.text.trim().split("\n")[0]}`;
 
 /** What is on its way to the work: what you and your agent said that its run hasn't taken yet, in order (null: nothing, or it has ended). */
 export function steersWaiting(task: Pick<TeamTask, "status" | "steers">, name: string): { title: string; lines: string[] } | null {
