@@ -1,7 +1,7 @@
 import type { SandboxView } from "@invincible/core";
 import type { Caps } from "../types.ts";
 import { gb } from "./text.ts";
-import { clockTime, dayKey } from "./time.ts";
+import { clockTime, dayKey, relativeTime } from "./time.ts";
 
 /*
  * Sandboxes as people read them: how a sandbox is isolated, what Automatic picks
@@ -31,6 +31,11 @@ export function sandboxTitle(
   if (run && run !== `adhoc-${sandbox.id}`) return run;
   return `${known.machine} · ${dayKey(sandbox.createdAt) === dayKey(known.now) ? clockTime(sandbox.createdAt) : new Date(sandbox.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
 }
+
+/** How long a sandbox lasts, in words: an ephemeral one goes when its time is up, with what is in it; a persistent one's
+ * time is nothing's (the host reaps ephemeral ones alone), so it isn't said. */
+export const sandboxLife = (sandbox: Pick<SandboxView, "ephemeral" | "expiresAt">, now = Date.now()): string =>
+  sandbox.ephemeral ? `ephemeral · ${sandbox.expiresAt > now ? `expires ${relativeTime(sandbox.expiresAt, now)}` : "expired"}` : "persistent · kept until you destroy it";
 
 /** The two images: the workshop (everyday work) and the Lab (mathematics, physics, engineering). */
 export const IMAGES = {

@@ -3,7 +3,7 @@ import { ApiError, isUnavailable } from "../api.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { bytesLabel } from "../lib/artifacts.ts";
 import { Once } from "../lib/once.ts";
-import { diskUse, gatewayUse, IMAGES, isLab, ISOLATION, type IsolationChoice, isolationPlan, machineOf, makesSandboxes, sandboxTitle } from "../lib/sandbox.ts";
+import { diskUse, gatewayUse, IMAGES, isLab, ISOLATION, type IsolationChoice, isolationPlan, machineOf, makesSandboxes, sandboxLife, sandboxTitle } from "../lib/sandbox.ts";
 import { gb, parseCommand, plural } from "../lib/text.ts";
 import { duration, minutesLabel, relativeTime } from "../lib/time.ts";
 import { asCaps, type ExecResult, type NetworkMode } from "../types.ts";
@@ -388,11 +388,6 @@ function diskLine(sandbox: SandboxView): HTMLElement {
 
 function sandboxCard(ctx: Ctx, sandbox: SandboxView, on: string | null): HTMLElement {
   const net = NETWORK[sandbox.network];
-  const expires = h("span", { class: "tnum" });
-  const tick = () => {
-    expires.textContent = sandbox.ephemeral || sandbox.expiresAt ? (sandbox.expiresAt > Date.now() ? `expires ${relativeTime(sandbox.expiresAt)}` : "expired") : "persistent";
-  };
-  tick();
   return h(
     "article",
     { class: "card node-card" },
@@ -411,7 +406,7 @@ function sandboxCard(ctx: Ctx, sandbox: SandboxView, on: string | null): HTMLEle
           net ? badge(net.label, net.tone, net.icon) : badge(sandbox.network),
           isolationBadge(sandbox),
         ),
-        h("div", { class: "node-sub" }, h("span", { class: "tech" }, sandbox.name), h("span", {}, "·"), expires, ...(sandbox.ephemeral || sandbox.expiresAt ? [h("span", {}, "·"), h("span", {}, sandbox.ephemeral ? "ephemeral" : "persistent")] : [])),
+        h("div", { class: "node-sub" }, h("span", { class: "tech" }, sandbox.name), h("span", {}, "·"), h("span", { class: "tnum" }, sandboxLife(sandbox))),
       ),
     ),
     h(

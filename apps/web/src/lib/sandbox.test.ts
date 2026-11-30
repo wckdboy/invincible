@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { autoIsolation, diskUse, gatewayUse, growWords, isLab, isolationPlan, machineOf, makesSandboxes, sandboxTitle } from "./sandbox.ts";
+import { autoIsolation, diskUse, gatewayUse, growWords, isLab, isolationPlan, machineOf, makesSandboxes, sandboxLife, sandboxTitle } from "./sandbox.ts";
 import { gb } from "./text.ts";
 
 const ultra = { name: "ultra", vm: true };
@@ -142,4 +142,12 @@ describe("a sandbox's title", () => {
     expect(sandboxTitle(box(), { ...known, now: at + 3 * 86_400_000 })).toMatch(/^keep · .*30/);
     for (const run of ["", "adhoc-40eb831685", "arm.team.f9a410eeae.docs", "arm.x", "soak"]) expect(sandboxTitle(box({ run }), known)).not.toMatch(/40eb831685|f9a410eeae/);
   });
+});
+
+// (Seen on 30 November 2026: every agent's VM said "expires in 2 h · persistent"; only an ephemeral one is ever reaped.)
+test("how long a sandbox lasts: an ephemeral one until it expires, a persistent one until you destroy it, whatever its time says", () => {
+  const now = Date.now();
+  expect(sandboxLife({ ephemeral: true, expiresAt: now + 2 * 3_600_000 }, now)).toBe("ephemeral · expires in 2 h");
+  expect(sandboxLife({ ephemeral: true, expiresAt: now - 1 }, now)).toBe("ephemeral · expired");
+  for (const expiresAt of [now + 2 * 3_600_000, now - 1, 0]) expect(sandboxLife({ ephemeral: false, expiresAt }, now)).toBe("persistent · kept until you destroy it");
 });
