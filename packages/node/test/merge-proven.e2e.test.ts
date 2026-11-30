@@ -138,11 +138,11 @@ async function keep(label: string, base: string, files: Record<string, string>):
   return (await daemon.artifacts.save(collector, { sandbox: "0123456789", label })).artifact!.id;
 }
 /** A task of Noa's (the repository is the one you gave her), ended as said: proven (verified) or not, with its kept work. */
-function ended(title: string, artifact: string, verified: boolean): string {
+function ended(title: string, artifact: string, verified: boolean, app?: { id: string; name: string }): string {
   const team = new TeamStore(join(home.dir, "team.db"));
   try {
     team.saveAgent({ id: "noa", name: "Noa", repository: REMOTE });
-    const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title, goal: `${title}.` });
+    const work = team.createTask({ room: team.direct("noa").id, assignee: "noa", title, goal: `${title}.` }, app ? { app } : {});
     team.finish(work.id, verified ? "done" : "failed", verified ? null : "Its gates failed.", { verified, output: `${title}: ${verified ? "done" : "half done"}.\n\nReview: ${verified ? "PASS" : "FAIL"}`, changes: { artifact, files: 1, base: MAIN } });
     return work.id;
   } finally {
@@ -317,6 +317,25 @@ test("a tap on Ship it while your agent's own ship of the task is being filed (i
   expect((await api<TeamSnapshot>("team")).tasks.find((t) => t.id === work)!.shipped).toMatchObject({ pull: true, by: "primary" });
 }, 30_000);
 
+// The connected apps' security review, 30 November 2026: what an app asked for is never your agent's own to land.
+test("work a connected app asked for, proven and kept: your agent's own ship of it waits for you, and shipped on your word, its merge is yours too", async () => {
+  const app = { id: `ag_${"A".repeat(22)}`, name: "Example App" };
+  const work = ended("An app's units", await keep("an app's", MAIN, { "src/app.ts": "export const k = 1e3;\n" }), true, app);
+  const before = pulls.size;
+  script = [callTool("team_ship", { task: work }), say("It waits.")];
+  expect((await ask("Ship the app's units.")).map((r) => [r.name, r.ok])).toEqual([["team_ship", true]]);
+  expect(pulls.size).toBe(before);
+  const waiting = (await api<{ actions: { id: string; state: string; tool: string; args: Record<string, unknown> }[] }>("actions")).actions.find((a) => a.state === "waiting" && a.tool === "ship")!;
+  expect(String(waiting.args.body)).toContain(work);
+  await api("decideAction", { id: waiting.id, approve: true });
+  for (let i = 0; i < 100 && pulls.size === before; i++) await Bun.sleep(20);
+  expect(pulls.size).toBe(before + 1);
+  const pr = [...pulls.keys()].at(-1)!;
+  script = [callTool("team_merge", { task: work }), say("It waits.")];
+  expect((await ask("Merge it.")).map((r) => [r.name, r.ok])).toEqual([["team_merge", true]]);
+  expect(merged.find((m) => m.number === pr)).toBeUndefined();
+  expect((await api<{ actions: { state: string; tool: string; args: Record<string, unknown> }[] }>("actions")).actions.find((a) => a.args.number === pr)).toMatchObject({ state: "waiting" });
+}, 30_000);
 // The re-check of 30 November 2026 (F2): its own ship and merge, their answers lost, and what waits for you because of it.
 test("its own ship or merge whose answer is lost is told as one that may have gone through; one that then waits for you says why it does", async () => {
   const first = ended("Round SI units", await keep("round", MAIN, { "src/round.ts": "export const r = 1;\n" }), true);
