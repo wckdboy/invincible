@@ -28,6 +28,8 @@ const Env = z.object({
     .optional(),
   /** "off": the node keeps no daily backups of its databases (backups.ts). */
   INVINCIBLE_BACKUPS: z.enum(["on", "off"]).optional(),
+  /** "keep": started on a restored backup, the node keeps the connected apps' grants it holds; otherwise they end (auth-server.ts fromBackup). */
+  INVINCIBLE_APPS_FROM_BACKUP: z.enum(["end", "keep"]).optional(),
   /**
    * Notifications. Who operates this node, as push services are told (RFC 8292's contact: a mailto: or https: address;
    * default: one that names nobody). And push services to allow beyond Apple, Google, Mozilla, Microsoft and ntfy.sh: host

@@ -874,6 +874,17 @@ export class AuthServer {
     return rows.map((row) => grantOf(row, this.stands));
   }
 
+  /**
+   * The node's own database is a restored backup's (backups.ts marks its copies): it brings back grants you may have ended
+   * since, and tokens someone may have kept, so each is ended and told, unless you said to keep them. Once.
+   */
+  fromBackup(keep: boolean): void {
+    if (!this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'backup_of'").get()) return;
+    const day = this.db.query<{ day: string }, []>("SELECT day FROM backup_of").get()?.day ?? "an unknown day";
+    if (!keep) for (const { id } of this.db.query<{ id: string }, []>("SELECT id FROM oauth_grants WHERE revoked_at IS NULL").all()) this.end(id, `restored from a backup of ${day}`);
+    this.db.exec("DROP TABLE backup_of");
+  }
+
   /** A grant ends: its tokens are gone at once, and it is kept as ended (by whom or why), and told. False if it had ended. */
   end(id: string, why: string): boolean {
     this.endTokens(id);

@@ -373,6 +373,8 @@ export interface AppContext {
    */
   appsDb?: Database | null;
   appsLookup?: (host: string) => Promise<string[]>;
+  /** A restored backup's grants are kept, on your word (INVINCIBLE_APPS_FROM_BACKUP); otherwise they end. */
+  appsFromBackup?: "keep";
   /** This node's canonical HTTPS origin for Easy Connect SSO callbacks & Quick Connect QR (never HTTP Host). */
   getPublicOrigin?: () => Promise<OriginInfo> | OriginInfo;
   /** Persist or clear node-local publicOrigin in config.json. */
@@ -1726,6 +1728,8 @@ export function createApp(ctx: AppContext) {
     for (const task of ctx.team?.store.appsOpen() ?? []) if (ended(task.app!.id)) (ctx.team!.service ? ctx.team!.service.withdrawProposal(task.id, said) : ctx.team!.store.finish(task.id, "stopped", said));
     for (const action of ctx.connectors.actions(10_000)) if (action.state === "waiting" && action.node === ctx.identity.id && ended(appOfCaller(action.by))) ctx.connectors.withdraw(action.id, said);
   }
+  // A restored backup's grants end as the node starts on it, unless you said to keep them.
+  authServer?.fromBackup(ctx.appsFromBackup === "keep");
   if (authServer) {
     const look = () => {
       try {

@@ -24,8 +24,9 @@ function world(document: Record<string, unknown> = {}) {
   const addresses = { of: ["203.0.113.7"] };
   const events: AuthEvent[] = [];
   const doc = { body: { client_id: CIMD, client_name: "Example", redirect_uris: ["http://127.0.0.1/callback", "http://localhost:3000/cb", "https://app.example.test/cb"], ...document } as Record<string, unknown> };
+  const db = new Database(":memory:");
   const auth = new AuthServer({
-    db: new Database(":memory:"),
+    db,
     origin: () => ORIGIN,
     on: () => true,
     resources: [{ path: "/mcp", scopes: ["mind:read", "connect", "sandbox", "mind:write"], waiting: ["connect", "sandbox", "mind:write"] }],
@@ -51,7 +52,7 @@ function world(document: Record<string, unknown> = {}) {
     const a = await allow(redirect, by, waiting);
     return { ...a, ...((await token({ grant_type: "authorization_code", code: a.code, redirect_uri: a.redirect, code_verifier: VERIFIER })) as { access_token: string; refresh_token: string }) };
   };
-  return { auth, clock, yours, fetched, addresses, doc, authorize, idOf, raw, token, allow, connect, events };
+  return { auth, db, clock, yours, fetched, addresses, doc, authorize, idOf, raw, token, allow, connect, events };
 }
 
 describe("a native app's loopback redirect", () => {
@@ -306,5 +307,36 @@ describe("an authorization that fails before you are asked", () => {
     }
     w.auth.end(a.grant, "you");
     for (const over of bad) expect((await w.authorize({ ...over, redirect_uri: site })).headers.get("location")).toBeNull();
+  });
+});
+
+// L9: a restored backup brings back grants you may have ended since, and tokens someone may have kept.
+describe("the grants of a restored backup", () => {
+  const restored = async (keep: boolean) => {
+    const w = world();
+    const a = await w.connect();
+    const b = await w.connect();
+    w.auth.end(b.grant, "you");
+    w.events.length = 0;
+    w.db.exec("CREATE TABLE backup_of (day TEXT NOT NULL); INSERT INTO backup_of VALUES ('20261120')");
+    w.auth.fromBackup(keep);
+    return { w, a, b };
+  };
+  test("are ended as the node starts on it, their tokens with them, and told; once, so what you allow after stands", async () => {
+    const { w, a, b } = await restored(false);
+    expect(w.auth.verify(a.access_token, "/mcp").ok).toBe(false);
+    expect((await w.token({ grant_type: "refresh_token", refresh_token: a.refresh_token })).error).toBe("invalid_grant");
+    expect(w.events.map((e) => [e.kind, e.grant.id, e.kind === "ended" ? e.why : null])).toEqual([["ended", a.grant, "restored from a backup of 20261120"]]);
+    expect(w.auth.grant(b.grant)).toMatchObject({ ended: "you" });
+    const c = await w.connect();
+    w.auth.fromBackup(false);
+    expect(w.auth.verify(c.access_token, "/mcp").ok).toBe(true);
+  });
+  test("stand where you said so, once; and a database that is no backup's ends none", async () => {
+    const { w, a } = await restored(true);
+    expect(w.auth.verify(a.access_token, "/mcp").ok).toBe(true);
+    w.auth.fromBackup(false);
+    expect(w.auth.verify(a.access_token, "/mcp").ok).toBe(true);
+    expect(w.events).toEqual([]);
   });
 });

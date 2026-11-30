@@ -44,6 +44,24 @@ test("once a day each of its databases is copied whole, owner-only, and a copy o
 
 // The ledger's file was renamed (mind.db became ledger.db) while the list of what is copied still said "mind": the
 // ledger, every event the node has, was then never backed up, and nothing said so. A home's own names decide it.
+// The connected apps' security review, 30 November 2026 (L9).
+test("the node's own database is copied saying it is a copy, and of which day; what it was copied from isn't", () => {
+  const h = home();
+  const own = new Database(join(h.dir, "local.db"));
+  own.exec("PRAGMA journal_mode=WAL; CREATE TABLE t(x TEXT); INSERT INTO t VALUES ('kept');");
+  const out = join(h.root, "backups");
+  backupOnce(h.dir, out, at("2026-11-20"));
+  const copy = new Database(join(out, "local-nightly-20261120.db"), { readonly: true });
+  expect(copy.query("SELECT x FROM t").get()).toEqual({ x: "kept" });
+  expect(copy.query("SELECT day FROM backup_of").all()).toEqual([{ day: "20261120" }]);
+  copy.close();
+  expect(own.query("SELECT name FROM sqlite_master WHERE name = 'backup_of'").get()).toBeNull();
+  own.close();
+  const team = new Database(join(out, "team-nightly-20261120.db"), { readonly: true });
+  expect(team.query("SELECT name FROM sqlite_master WHERE name = 'backup_of'").get()).toBeNull();
+  team.close();
+});
+
 test("the ledger and the node's own database are copied by the names a home gives them", () => {
   const root = mkdtempSync(join(tmpdir(), "invincible-backups-"));
   dirs.push(root);

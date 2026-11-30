@@ -71,6 +71,17 @@ export function backupOnce(home: string, dir: string, now: number = Date.now()):
       } finally {
         source.close();
       }
+      // The node's own database says it is a copy, and of which day: a node started on one (a restore) ends what apps held
+      // when it was made, unless you say otherwise (auth-server.ts fromBackup).
+      if (db === "local") {
+        const copy = new Database(partial);
+        try {
+          copy.exec("CREATE TABLE IF NOT EXISTS backup_of (day TEXT NOT NULL); DELETE FROM backup_of");
+          copy.query("INSERT INTO backup_of VALUES (?)").run(day);
+        } finally {
+          copy.close();
+        }
+      }
       chmodSync(partial, 0o600);
       renameSync(partial, target);
       result.made.push(target);

@@ -1157,6 +1157,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     ...(opts.oauthEndpoints ? { oauthEndpoints: opts.oauthEndpoints } : {}),
     ssoLocal,
     appsDb: local,
+    ...(env.INVINCIBLE_APPS_FROM_BACKUP === "keep" ? { appsFromBackup: "keep" as const } : {}),
     ...(opts.appsLookup ? { appsLookup: opts.appsLookup } : {}),
     getPublicOrigin,
     setPublicOrigin,

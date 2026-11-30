@@ -542,6 +542,7 @@ Maintenance
 Options: --home <dir> (or INVINCIBLE_HOME); init and join also take --keystore os|file and --advertise <tailnet ip>
 Environment: INVINCIBLE_PORT, INVINCIBLE_KEYSTORE=os|file, INVINCIBLE_ADVERTISE=<tailnet ip>, INVINCIBLE_ARCHIVE_DIR=<absolute path>, INVINCIBLE_ARCHIVE=off,
   INVINCIBLE_BACKUP_DIR=<absolute path> (where the node keeps its daily backups, and the doctor looks), INVINCIBLE_BACKUPS=off,
+  INVINCIBLE_APPS_FROM_BACKUP=keep (started on a restored backup, keep the connected apps it holds; they end otherwise),
   INVINCIBLE_PUSH_CONTACT=mailto:…|https://… (who operates this node, as push services are told; default names nobody),
   INVINCIBLE_PUSH_HOSTS=host,*.host (push services to allow beyond Apple, Google, Mozilla, Microsoft and ntfy.sh)`;
 
