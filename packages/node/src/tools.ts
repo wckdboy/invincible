@@ -550,12 +550,12 @@ export const TOOLS: PrimaryTool[] = [
     routes: ["callConnector"],
     flow: "egress",
     async run(api, { connector, tool: name, args, why }) {
-      const outcome = await api.call<{ status: string; action?: string; target: string; order?: { label: string }; own?: string; result?: { status: number; body: string; truncated: boolean }; private?: boolean }>(
+      const outcome = await api.call<{ status: string; action?: string; before?: string; target: string; order?: { label: string }; own?: string; result?: { status: number; body: string; truncated: boolean }; private?: boolean }>(
         "callConnector",
         { connector, tool: name, ...(args ? { args } : {}), ...(why ? { why } : {}) },
       );
       if (outcome.status === "asked") {
-        return `Filed for the user's approval as action ${outcome.action} (${outcome.target}). Nothing has been sent. It will be sent once, by Invincible, if they approve.`;
+        return `Filed for the user's approval as action ${outcome.action} (${outcome.target}). ${outcome.before ? `It asks them because one like it may have gone through. ${outcome.before} This one hasn't been sent.` : "Nothing has been sent."} It will be sent once, by Invincible, if they approve.`;
       }
       const result = outcome.result!;
       const under = outcome.order

@@ -578,6 +578,33 @@ describe("the gate, end to end", () => {
     expect((await send(home.adminToken(), "shipTeamTask", { task: work })).status).toBe(409);
   });
 
+  test("a ship whose answer was lost: your tap says it may have been shipped, a second tap shows that again and sends nothing until your yes in Needs you", async () => {
+    const work = verified("Units that were lost", await keep("lost units", [{ path: "src/lost.ts" }]));
+    lose = "/git/refs";
+    try {
+      const first = await send(home.adminToken(), "shipTeamTask", { task: work });
+      expect([first.status, first.body.error]).toEqual([502, expect.stringMatching(/^it may have been shipped: outcome unknown: the connection was lost before an answer came \(POST \/repos\/amiriteorg\/shipyard\/git\/refs\).*Look on GitHub before you ship it again$/)]);
+    } finally {
+      lose = null;
+    }
+    const lostOne = ((await send(home.adminToken(), "actions")).body.actions as ActionView[]).find((a) => a.outcome === "unknown")!;
+    const before = [pulls(), seen.length];
+    for (const tap of [() => send(home.adminToken(), "shipTeamTask", { task: work, title: "Another title for it" }), () => asPhone("shipTeamTask", { task: work })]) {
+      const again = await tap();
+      expect(again.status).toBe(409);
+      expect(again.body.error).toMatch(/^it may have been shipped already\. The same call was sent at .* UTC and nobody knows what came of it \(a_[^)]+\): look before you approve it\. Look on GitHub: it goes again once you approve it in Needs you \(action a_[^)]+\)$|^a ship of it waits for your word in Needs you already/);
+    }
+    expect([pulls(), seen.length]).toEqual(before);
+    const waiting = ((await send(home.adminToken(), "actions")).body.actions as ActionView[]).filter((a) => a.state === "waiting" && a.tool === "ship" && a.args.title === "Another title for it");
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]!.why).toContain(`(${lostOne.id})`);
+    expect((await taskOf(work)).shipped ?? null).toBeNull();
+    // Declined: you've looked. Your next tap is your word, as ever.
+    expect((await send(home.adminToken(), "decideAction", { id: waiting[0]!.id, approve: false })).status).toBe(200);
+    const last = await send(home.adminToken(), "shipTeamTask", { task: work, title: "Another title for it" });
+    expect([last.status, last.body.pr]).toEqual([200, 7]);
+  });
+
   test("a ship whose files never came to be on a branch isn't one that may have been shipped: its tap says so, and the next ships it", async () => {
     const work = verified("Units half sent", await keep("half units", [{ path: "src/half.ts" }]));
     for (const path of ["/git/blobs", "/git/trees", "/git/commits"]) {

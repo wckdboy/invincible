@@ -4,7 +4,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { type ActionView, type ConnectorManifest, HlcClock, newNodeIdentity } from "@invincible/core";
 import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
 import { CATALOG, type ConnectorResult } from "@invincible/models";
-import { type Caller, ConnectorCallError, ConnectorService, type NativeTool } from "../src/connectors.ts";
+import { type Caller, ConnectorCallError, ConnectorService, type ConnectorServiceOptions, type NativeTool } from "../src/connectors.ts";
 import { mergeNative } from "../src/merge.ts";
 
 /*
@@ -55,7 +55,7 @@ const forge = (origin = `http://127.0.0.1:${port}`) => ({
   },
 });
 
-function world(o: { natives?: Record<string, NativeTool>; manifest?: unknown; id?: string; timeoutMs?: number } = {}) {
+function world(o: { natives?: Record<string, NativeTool>; manifest?: unknown; id?: string; own?: Pick<ConnectorServiceOptions, "repositories" | "shipment"> } = {}) {
   let now = START;
   const identity = newNodeIdentity();
   const store = new LedgerStore(":memory:", new HlcClock(() => now));
@@ -66,7 +66,7 @@ function world(o: { natives?: Record<string, NativeTool>; manifest?: unknown; id
   const local = new Database(":memory:");
   // (A catalog's connector goes to its own origin, which is the service on this machine here.)
   const fetchHere = ((input: string | URL | Request, init?: RequestInit) => fetch(String(input).replace(/^https:\/\/(api\.github\.com|gmail\.googleapis\.com)/, `http://127.0.0.1:${port}`), init)) as typeof fetch;
-  const make = () => new ConnectorService({ fetch: fetchHere, store, vault, identity, local, ledger: (e) => void ledger.push(e), log: () => {}, now: () => now, ...(o.natives ? { natives: o.natives } : {}) });
+  const make = () => new ConnectorService({ fetch: fetchHere, store, vault, identity, local, ledger: (e) => void ledger.push(e), log: () => {}, now: () => now, ...(o.natives ? { natives: o.natives } : {}), ...o.own });
   const service = make();
   const notices = () => store.lwwPrefix<{ key: string; title: string; body: string; severity: string; source: string; dismissed?: boolean }>("notice:").flatMap((e) => (e.value ? [e.value] : []));
   const action = (id: string): ActionView => service.actions(10_000).find((a) => a.id === id)!;
@@ -127,8 +127,9 @@ describe("an approved send whose answer is lost", () => {
     expect(w.notices()[0]!.body).not.toContain("try later");
     const own = await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "mine" } }, { kind: "owner", device: "c_phone" }));
     expect(own.message).toBe('Forge: it answered 503, so it may have gone through. Look before you send it again. It said: 503 {"error":"try later"}');
-    w.service.sign({ connector: "forge", tool: "post", args: { text: "under" }, label: "Posts" }, null);
-    const under = await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "under" } }, { kind: "agent", by: "arm:team.0123456789.ada" }));
+    const u = world();
+    u.service.sign({ connector: "forge", tool: "post", args: { text: "under" }, label: "Posts" }, null);
+    const under = await thrown(u.service.call({ connector: "forge", tool: "post", args: { text: "under" } }, { kind: "agent", by: "arm:team.0123456789.ada" }));
     expect(under.message).toBe('outcome unknown: it answered 503. Don\'t send it again: it may have gone through, and your owner is told. It said: 503 {"error":"try later"}');
     const v = world({ manifest: { ...forge(), private: true } });
     const secret = await v.approved();
@@ -318,7 +319,7 @@ describe("github.merge, over the connection its reads used", () => {
 describe("the same call, after one whose outcome is unknown", () => {
   const order = (w: ReturnType<typeof world>) => w.service.sign({ connector: "forge", tool: "post", args: { text: "*" }, label: "Posts" }, null);
 
-  test("asks you for a day, though your standing order covers it, and says why; another call, and another day's, don't", async () => {
+  test("asks you for a day, though your standing order covers it, and says why; another day's doesn't", async () => {
     const w = world();
     order(w);
     does = lost;
@@ -332,9 +333,114 @@ describe("the same call, after one whose outcome is unknown", () => {
     const again = await w.asked({ text: "hello" });
     expect(w.action(again)).toMatchObject({ state: "waiting", why: expect.stringMatching(new RegExp(`^The same call was sent at 2026-12-01 09:00 UTC and nobody knows what came of it \\(${first.id}\\): look before you approve it`)) });
     expect(got).toEqual([]);
-    expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "another" } }, loop)).status).toBe("done");
     w.pass(2 * HOUR);
     expect((await w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop)).status).toBe("done");
+  });
+
+  test("under an order, so does any call of the same tool, however its words differ; another tool's doesn't", async () => {
+    const w = world({ manifest: { ...forge(), tools: { ...forge().tools, post: { ...forge().tools.post, params: { text: { type: "string", required: true }, note: { type: "string" } } }, other: { ...forge().tools.post, path: "/other" } } } });
+    for (const tool of ["post", "other"]) w.service.sign({ connector: "forge", tool, args: { text: "*" }, label: tool }, null);
+    does = lost;
+    await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "pay 2" } }, loop));
+    does = answer(says("201 Created", '{"id":1}'));
+    got.length = 0;
+    for (const args of [{ text: "pay 2 " }, { text: "pay 2", note: "" }, { text: "pay 3" }, { text: "PAY 2" }]) {
+      const id = await w.asked(args as Record<string, string>);
+      expect([args, w.action(id).why]).toEqual([args, expect.stringMatching(/^A call of the same tool was sent at 2026-12-01 09:00 UTC and nobody knows what came of it \(a_[^)]+\): look before you approve this one/)]);
+    }
+    expect(got).toEqual([]);
+    expect((await w.service.call({ connector: "forge", tool: "other", args: { text: "pay 2" } }, loop)).status).toBe("done");
+  });
+
+  test("asked anyway, another call of that tool says nothing of it; the same one does, as it is built and not as it is written", async () => {
+    const w = world({ manifest: { ...forge(), tools: { ...forge().tools, post: { ...forge().tools.post, path: "/posts/{id}", params: { id: { type: "string", required: true }, text: { type: "string" } } } } } });
+    does = lost;
+    await w.approved({ id: "7", text: "hi" });
+    expect(w.action(await w.asked({ id: "8", text: "hi" })).why).toBeNull();
+    expect(w.action(await w.asked({ text: "hi", id: "7" })).why).toStartWith("The same call was sent at");
+  });
+
+  for (const approve of [true, false])
+    test(`until you ${approve ? "approve" : "decline"} it: your answer to the repeat is the last of it`, async () => {
+      const w = world();
+      order(w);
+      does = lost;
+      await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop));
+      does = answer(says("201 Created", '{"id":1}'));
+      const repeat = await w.asked({ text: "hello" });
+      w.service.decide(repeat, approve, null);
+      await w.service.drain();
+      expect(w.action(repeat).state).toBe(approve ? "done" : "denied");
+      for (const text of ["hello", "another"]) expect([text, (await w.service.call({ connector: "forge", tool: "post", args: { text } }, loop)).status]).toEqual([text, "done"]);
+    });
+
+  test("an answer to one that says nothing of it, or a repeat nobody answered, doesn't end it", async () => {
+    const w = world();
+    const waiting = await w.asked({ text: "hello" });
+    order(w);
+    does = lost;
+    await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop));
+    does = answer(says("201 Created", '{"id":1}'));
+    w.service.decide(waiting, false, null);
+    await w.asked({ text: "hello" });
+    await w.asked({ text: "other" });
+  });
+
+  test("nor does a call that only names it, in its asker's own words: what those say is no mark of a repeat", async () => {
+    const w = world();
+    w.service.sign({ connector: "forge", tool: "post", args: { text: "pay" }, label: "Pay" }, null);
+    does = lost;
+    await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "pay" } }, loop));
+    const first = w.service.actions().find((a) => a.outcome === "unknown")!;
+    does = answer(says("201 Created", '{"id":1}'));
+    // (Not one the order covers, so it asks as any does; its asker says of it what the node says of a repeat.)
+    const named = await w.service.call({ connector: "forge", tool: "post", args: { text: "something else" }, why: `The same call was sent and nobody knows what came of it (${first.id}): look before you approve it.` }, loop);
+    const id = (named as { action: string }).action;
+    expect(w.action(id).why).toBe(`The same call was sent and nobody knows what came of it ${first.id}: look before you approve it.`);
+    w.service.decide(id, true, null);
+    await w.service.drain();
+    expect(w.action(await w.asked({ text: "pay" })).why).toContain(`(${first.id})`);
+  });
+
+  test("a send your repeat's yes lost again asks again", async () => {
+    const w = world();
+    order(w);
+    does = lost;
+    await thrown(w.service.call({ connector: "forge", tool: "post", args: { text: "hello" } }, loop));
+    const repeat = await w.asked({ text: "hello" });
+    w.service.decide(repeat, true, null);
+    await w.service.drain();
+    expect(w.action(repeat).outcome).toBe("unknown");
+    expect(w.action(await w.asked({ text: "hello" })).why).toContain(`(${repeat})`);
+  });
+
+  test("one lost while its own approval was being read is seen: nothing awaits between the two", async () => {
+    let shipped = 0;
+    const natives: Record<string, NativeTool> = { "github.ship": async () => (shipped++, { ok: true, status: 201, contentType: null, body: "shipped", truncated: false, durationMs: 1 }) };
+    const w = world({ id: "github", manifest: CATALOG.github!.manifest, natives, own: { repositories: () => ["https://github.com/ada/app"], shipment: () => ({ files: ["src/a.ts"], base: "a".repeat(40) }) } });
+    // (What GitHub says counts only with a key of yours there: an obvious fake.)
+    w.vault.set(CATALOG.github!.manifest.auth!.secret, ["FAKE", "github", "key"].join("-"), { origin: "https://api.github.com", provider: "github" });
+    const args = { owner: "ada", repo: "app", artifact: "art_AAAAAAAAAAAAAAAAAAAAAA", branch: "invincible/units", title: "Units" };
+    const first = await w.asked(args, { kind: "agent", by: "primary", yours: true }, "ship", "github");
+    let reading!: () => void;
+    const begun = new Promise<void>((resolve) => (reading = resolve));
+    let go!: () => void;
+    const released = new Promise<void>((resolve) => (go = resolve));
+    does = (socket, request) => {
+      reading();
+      void released.then(() => socket.end(request.includes("/git/ref/") ? says("200 OK", JSON.stringify({ ref: "refs/heads/main", object: { sha: "a".repeat(40), type: "commit" } })) : says("200 OK", JSON.stringify({ full_name: "ada/app", default_branch: "main", private: true, fork: false, owner: { login: "ada", id: 1, type: "Organization" } }))));
+    };
+    const own = w.service.call({ connector: "github", tool: "ship", args }, primary);
+    await begun;
+    w.store.emit(w.identity, "action.decided", { id: first, verdict: "approved" }, { trust: "owner" });
+    w.store.emit(w.identity, "action.done", { id: first, ok: false, receipt: "outcome unknown: no answer came in time. It may have gone through" });
+    go();
+    const outcome = await own;
+    expect([outcome.status, shipped]).toEqual(["asked", 0]);
+    expect(w.action((outcome as { action: string }).action).why).toStartWith("The same call was sent at");
+    // (And with none lost, it is its own to approve: what made this one ask is what was lost.)
+    w.service.decide((outcome as { action: string }).action, false, null);
+    expect([(await w.service.call({ connector: "github", tool: "ship", args: { ...args, branch: "invincible/other" } }, primary)).status, shipped]).toEqual(["done", 1]);
   });
 
   test("a 504 in the service's own JSON is no word that it wasn't done: under your order it goes once", async () => {
