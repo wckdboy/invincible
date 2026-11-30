@@ -339,7 +339,7 @@ describe("the egress proxy", () => {
     const socket = join(scratch(), "h.sock");
     const proxy = await egressProxy(socket, [{ host: "api.example.test", port: 443 }], { lookup: async () => [] });
     // (Each keeps its own side open, reads nothing more, and goes on writing.)
-    const held = await Promise.all(
+    const clients = await Promise.all(
       Array.from({ length: 110 }, (_, i) => new Promise<{ gone: () => boolean; write: () => void }>((resolve) => {
         let gone = false;
         const one = { gone: () => gone, write: () => void client.write("x") };
@@ -350,13 +350,24 @@ describe("the egress proxy", () => {
         client.on("data", () => {}).on("error", () => ((gone = true), resolve(one))).on("close", () => ((gone = true), resolve(one)));
       })),
     );
+    // How many it holds. On Linux the kernel says: each connection it accepted and hasn't closed has the socket's path, and is
+    // connected (03). (A client of Bun's hears no close there until it writes.) Elsewhere each client's own word is all there is.
+    const held = () =>
+      process.platform === "linux"
+        ? readFileSync("/proc/net/unix", "utf8").split("\n").filter((line) => line.endsWith(` ${socket}`) && line.split(/\s+/)[5] === "03").length
+        : clients.filter((one) => !one.gone()).length;
     // (Those past the most are gone at once, told nothing: telling them would hold them.)
-    for (const until = Date.now() + 700; held.filter((one) => !one.gone()).length > 64 && Date.now() < until; ) await Bun.sleep(5);
-    expect(held.filter((one) => !one.gone()).length).toBeLessThanOrEqual(64);
-    for (const until = Date.now() + 5_000; held.slice(0, 50).some((one) => !one.gone()) && Date.now() < until; await Bun.sleep(20)) for (const one of held.slice(0, 50)) if (!one.gone()) one.write();
+    for (const until = Date.now() + 700; held() > 64 && Date.now() < until; ) await Bun.sleep(5);
+    expect(held()).toBe(64);
     // (The fifty that asked for what it may not are gone; the rest are as many as may be open, which have asked for nothing.)
-    expect([held.slice(0, 50).filter((one) => !one.gone()).length, held.filter((one) => !one.gone()).length <= 64]).toEqual([0, true]);
+    for (const until = Date.now() + 5_000; held() > 14 && Date.now() < until; await Bun.sleep(20)) for (const one of clients.slice(0, 50)) if (!one.gone()) one.write();
+    expect(held()).toBe(14);
+    const refused = clients.slice(0, 50);
+    for (const until = Date.now() + 2_000; refused.some((one) => !one.gone()) && Date.now() < until; await Bun.sleep(10)) for (const one of refused) if (!one.gone()) one.write();
+    expect(refused.filter((one) => !one.gone()).length).toBe(0);
     proxy.close();
+    for (const until = Date.now() + 2_000; held() > 0 && Date.now() < until; ) await Bun.sleep(5);
+    expect(held()).toBe(0);
   }, 20_000);
 
   test("M3: of a refused request it keeps the method, the host and the port, and nothing a request could carry", async () => {
