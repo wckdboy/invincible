@@ -53,7 +53,7 @@ function redacted(value: unknown, known: readonly string[]): unknown {
   return value;
 }
 
-type Job = { onmessage?: (message: JSONRPCMessage) => void; pending: Map<string, string | number> };
+type Job = { onmessage?: (message: JSONRPCMessage) => void; seen?: (result: unknown) => void; pending: Map<string, string | number> };
 
 export class StdioMcpServer {
   private readonly jobs = new Set<Job>();
@@ -191,6 +191,7 @@ export class StdioMcpServer {
       this.routes.delete(key);
       route.job.pending.delete(key);
       if (this.routes.size === 0) this.quietSince = this.now();
+      if (isJSONRPCResultResponse(message)) route.job.seen?.(message.result);
       route.job.onmessage?.({ ...message, id: route.id } as JSONRPCMessage);
     }
   }
@@ -236,10 +237,14 @@ export class StdioMcpServer {
     this.send({ jsonrpc: "2.0", method: "notifications/initialized" });
   }
 
-  /** A job's own Transport over it (open() first): its initialize answered from the server's, its answers its own. */
-  transport(): Transport {
+  /**
+   * A job's own Transport over it (open() first): its initialize answered from the server's, its answers its own. `seen` is
+   * shown each result of the job's as the job is given it, before the MCP client makes anything of it (a review shows a
+   * tool's whole definition, which the client's own listing shortens).
+   */
+  transport(seen?: (result: unknown) => void): Transport {
     if (!this.initialized) throw new StdioBroken("it isn't open yet");
-    const job: Job = { pending: new Map() };
+    const job: Job = { pending: new Map(), ...(seen ? { seen } : {}) };
     const server = this;
     const transport: Transport = {
       async start() {

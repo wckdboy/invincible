@@ -226,6 +226,15 @@ export function parsePackageRef(text: string): { registry: PackageRegistry; name
   return { registry: kind, name, version, ...(digest ? { digest } : {}) };
 }
 
+/**
+ * What a tool is pinned by, as its server says it: its name, its description and its input schema (models'
+ * mcp-connectors.ts digests the same). A review shows exactly this, whole.
+ */
+export function pinnedDefinition(tool: { name?: unknown; description?: unknown; inputSchema?: unknown }): { definition: Json; pin: string } {
+  const definition = { name: tool.name as Json, description: (tool.description ?? null) as Json, inputSchema: (tool.inputSchema ?? null) as Json };
+  return { definition, pin: b64u(sha256Bytes(utf8(canonical(definition)))) };
+}
+
 /** The tools a review shows, as the manifest keeps them (connectors.ts McpTool). */
 interface ReviewedTool {
   remote: string;

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { buildMcpCall, ConnectorManifest, type ConnectorPackage, packageOrigin } from "@invincible/core";
+import { buildMcpCall, ConnectorManifest, type ConnectorPackage, packageOrigin, pinnedDefinition } from "@invincible/core";
 import { Vault } from "@invincible/ledger";
 import { callMcpTool, describeMcpTool, discoverMcpTools, StdioBroken, StdioMcpServer, type StdioServer } from "../src/index.ts";
 
@@ -56,6 +56,21 @@ describe("an MCP server over its stdio", () => {
     // Nothing in flight now: quiet since its last answer.
     expect(channel.inFlight).toBe(0);
     expect(channel.idleSince).not.toBeNull();
+  });
+
+  test("a job is shown each of its results as it is given it: a review's definitions are the ones that are pinned, whole", async () => {
+    const channel = new StdioMcpServer(spawn("keyed", { FIXTURE_KEY: KEY }), [KEY]);
+    await channel.open();
+    const seen: { tools?: { name: string }[] }[] = [];
+    const { tools } = await discoverMcpTools({ vault, transport: () => channel.transport((result) => seen.push(result as { tools?: { name: string }[] })) }, manifest);
+    const raw = new Map(seen.flatMap((result) => result.tools ?? []).map((tool) => [tool.name, pinnedDefinition(tool)]));
+    expect(raw.size).toBe(4);
+    for (const tool of tools) expect([tool.remote, raw.get(tool.remote)?.pin]).toEqual([tool.remote, tool.schema]);
+    // (Its own secret is never in them; and another job's results are never this one's.)
+    expect(JSON.stringify(seen)).not.toContain(KEY);
+    const before = seen.length;
+    await discoverMcpTools({ vault, transport: () => channel.transport() }, manifest);
+    expect(seen.length).toBe(before);
   });
 
   test("jobs at once each get their own answers, whichever comes first", async () => {

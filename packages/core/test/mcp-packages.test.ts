@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ConnectorManifest, ConnectorPackage, packageOrigin, parsePackageRef, reviewDigest } from "../src/index.ts";
+import { canonical, ConnectorManifest, ConnectorPackage, packageOrigin, parsePackageRef, pinnedDefinition, reviewDigest, sha256B64u } from "../src/index.ts";
 
 /*
  * A connector that is an MCP server shipped as a package (mcp-packages.ts): pinned by an exact version and its digest,
@@ -169,5 +169,15 @@ describe("a review", () => {
     expect(reviewDigest({ ...shown, package: { ...npm, reach: ["https://api.example.test"] } })).not.toBe(digest);
     expect(reviewDigest({ ...shown, tools: { echo: { ...shown.tools.echo, schema: "s2" } } })).not.toBe(digest);
     expect(reviewDigest({ ...shown, tools: { ...shown.tools, add: { remote: "add", description: "Add.", class: "read" as const, schema: "s3" } } })).not.toBe(digest);
+  });
+});
+
+describe("what a tool of a package's is held to", () => {
+  test("its definition as a review shows it is what its pin is of", () => {
+    const tool = { name: "echo", title: "Echo", description: "Say it.", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } };
+    const { definition, pin } = pinnedDefinition(tool);
+    expect(definition).toEqual({ name: "echo", description: "Say it.", inputSchema: { type: "object" } });
+    expect(pin).toBe(sha256B64u(canonical({ name: "echo", description: "Say it.", inputSchema: { type: "object" } })));
+    expect(pinnedDefinition({ name: "echo" }).definition).toEqual({ name: "echo", description: null, inputSchema: null });
   });
 });
