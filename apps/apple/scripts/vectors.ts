@@ -2590,6 +2590,31 @@ const connect = (() => {
     "",
   ].map((raw) => ({ raw, parsed: core.parseConnectLink(raw) }));
 
+  // A completion code (inv connect --manual, the web app's other window) names the address it was shown at, and is taken
+  // only where that is the address asked (M1 and W1, a relay). An older node's two-part code reads as v 1, naming none.
+  const shownAt = (origin: string) => b64u(utf8(origin));
+  const codeCases = [
+    core.formatCompletionCode({ tx, ticket, origin: "https://keep.example.test" }),
+    core.formatCompletionCode({ tx, ticket, origin: "HTTPS://Keep.Example.Test:443/" }),
+    core.formatCompletionCode({ tx, ticket, origin: "http://127.0.0.1:7778" }),
+    core.formatCompletionCode({ tx, ticket, origin: "https://keep.example.test:8443" }),
+    `  ${core.formatCompletionCode({ tx, ticket, origin: "https://keep.example.test" })}\n`,
+    `${tx}.${ticket}`,
+    // No code: no address, one written otherwise than an origin is, another version or case, a part too short.
+    `ic2.${tx}.${ticket}`,
+    `ic2.${tx}.${ticket}.${shownAt("http://keep.example.test")}`,
+    `ic2.${tx}.${ticket}.${shownAt("https://keep.example.test/")}`,
+    `ic2.${tx}.${ticket}.${shownAt("https://Keep.example.test")}`,
+    `ic2.${tx}.${ticket}.${shownAt("https://user@keep.example.test")}`,
+    `ic2.${tx}.${ticket}.${shownAt("javascript:alert(1)")}`,
+    `IC2.${tx}.${ticket}.${shownAt("https://keep.example.test")}`,
+    `ic3.${tx}.${ticket}.${shownAt("https://keep.example.test")}`,
+    `ic2.${tx.slice(1)}.${ticket}.${shownAt("https://keep.example.test")}`,
+    `${tx}.${ticket}.extra`,
+    "",
+  ].map((raw) => ({ raw, parsed: core.parseCompletionCode(raw) }));
+  if (codeCases[0]!.raw !== `ic2.${tx}.${ticket}.${shownAt("https://keep.example.test")}`) fail("core's completion code isn't ic2.<tx>.<ticket>.<address>");
+
   const ssoStart = (
     [
       { provider: "google" as const, device, name: "Invincible on iPhone", returnTo: "native" as const, clientCommitment, challenge: challenge1, ts: 1_797_206_400_000 },
@@ -2708,6 +2733,7 @@ const connect = (() => {
       maxPending: core.SSO_MAX_PENDING,
     },
     links: linkCases,
+    codes: { prefix: core.COMPLETION_CODE_PREFIX, cases: codeCases },
     ssoStart,
     ssoFinish,
     events,

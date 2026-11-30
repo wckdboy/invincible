@@ -7,11 +7,15 @@ import {
   CLIENT_DEFAULT_SCOPES,
   clientIdentity,
   CloudflareVerifyInput,
+  COMPLETION_CODE_PREFIX,
+  CompletionCode,
   encodeInvite,
+  formatCompletionCode,
   isWord,
   newClientSecret,
   newInvite,
   newNodeIdentity,
+  parseCompletionCode,
   parseConnectLink,
   parseEvent,
   parseSsoVaultRecord,
@@ -22,6 +26,7 @@ import {
   serializeSsoVaultRecord,
   sha256B64u,
   signEvent,
+  utf8,
   signP256,
   SSO_FINISH_DOMAIN,
   SSO_START_DOMAIN,
@@ -418,6 +423,65 @@ describe("parseConnectLink", () => {
       "",
     ]) {
       expect(parseConnectLink(bad)).toBeNull();
+    }
+  });
+});
+
+describe("a completion code names the address it was shown at", () => {
+  /*
+   * A pasted completion code (inv connect --manual, the web app's other window) is carried by you, so whoever takes it
+   * can't tell which address showed it unless the code says: one a relay's page made the node show would finish through
+   * the relay (the re-check of 30 November 2026, M1 and W1). The code says the address it was shown at, and is taken
+   * only where that is the address asked.
+   */
+  const tx = b64u(randomBytes(24));
+  const ticket = b64u(randomBytes(32));
+  const at = (origin: string) => b64u(utf8(origin));
+
+  test("written as ic2.<tx>.<ticket>.<address>, and read back as it was written, however it is pasted", () => {
+    expect(COMPLETION_CODE_PREFIX).toBe("ic2");
+    const code = formatCompletionCode({ tx, ticket, origin: "https://node.example.test" });
+    expect(code).toBe(`ic2.${tx}.${ticket}.${at("https://node.example.test")}`);
+    expect(parseCompletionCode(code)).toEqual({ v: 2, tx, ticket, origin: "https://node.example.test" });
+    expect(parseCompletionCode(`  ${code}\n`)).toEqual({ v: 2, tx, ticket, origin: "https://node.example.test" });
+    expect(CompletionCode.parse(code)).toEqual({ v: 2, tx, ticket, origin: "https://node.example.test" });
+    // An address is written as an origin is: the node's own, or one on this machine for testing.
+    expect(formatCompletionCode({ tx, ticket, origin: "HTTPS://Node.Example.Test:443/" })).toBe(code);
+    expect(parseCompletionCode(formatCompletionCode({ tx, ticket, origin: "http://127.0.0.1:7778" }))).toMatchObject({ origin: "http://127.0.0.1:7778" });
+    expect(() => formatCompletionCode({ tx, ticket, origin: "http://node.example.test" })).toThrow();
+    expect(() => formatCompletionCode({ tx: "short", ticket, origin: "https://node.example.test" })).toThrow();
+  });
+
+  test("an older node's two-part code is read as naming no address, so a client can say to update the node", () => {
+    expect(parseCompletionCode(`${tx}.${ticket}`)).toEqual({ v: 1, tx, ticket });
+    expect(parseCompletionCode(` ${tx}.${ticket}\n`)).toEqual({ v: 1, tx, ticket });
+  });
+
+  test("anything else is no code: a missing or bad address, one written otherwise than an origin is, another version", () => {
+    for (const bad of [
+      `ic2.${tx}.${ticket}`,
+      `ic2.${tx}.${ticket}.`,
+      `ic2.${tx}.${ticket}.${at("http://node.example.test")}`,
+      `ic2.${tx}.${ticket}.${at("https://node.example.test/")}`,
+      `ic2.${tx}.${ticket}.${at("https://Node.example.test")}`,
+      `ic2.${tx}.${ticket}.${at("https://user@node.example.test")}`,
+      `ic2.${tx}.${ticket}.${at("https://node.example.test/path")}`,
+      `ic2.${tx}.${ticket}.${at("javascript:alert(1)")}`,
+      `ic2.${tx}.${ticket}.${at("https://node.example.test")}=`,
+      `ic2.${tx}.${ticket}.${at("https://node.example.test")}.${at("https://evil.example.test")}`,
+      `ic2.${tx}.${ticket}.!!!`,
+      `IC2.${tx}.${ticket}.${at("https://node.example.test")}`,
+      `ic3.${tx}.${ticket}.${at("https://node.example.test")}`,
+      `ic2.${tx.slice(1)}.${ticket}.${at("https://node.example.test")}`,
+      `ic2.${tx}.${ticket.slice(1)}.${at("https://node.example.test")}`,
+      `ic2.${tx}.${ticket}.${at("https://node.example.test")}\n${tx}`,
+      `${tx}.${ticket}.extra`,
+      `${tx}.<script>`,
+      "short.code",
+      `ic2.${tx}.${ticket}.${at(`https://${"a".repeat(300)}.example.test`)}`,
+      "",
+    ]) {
+      expect(parseCompletionCode(bad)).toBeNull();
     }
   });
 });

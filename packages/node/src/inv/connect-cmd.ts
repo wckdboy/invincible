@@ -5,6 +5,7 @@ import {
   type ConnectMethodsResponse,
   DeviceName,
   nodeChallenge,
+  parseCompletionCode,
   parseConnectLink,
   randomBytes,
   sameOrigin,
@@ -247,12 +248,21 @@ export async function connectCommand(opts: ConnectCmdOptions, io: ConnectCmdIo):
       if (!io.readLine) {
         throw new CliError("manual sign-in requires an interactive terminal to paste the completion code", EXIT.error);
       }
-      const pasted = (await io.readLine("Paste the completion code from your browser: "))?.trim() ?? "";
-      const parts = pasted.split(".");
-      if (parts.length !== 2 || parts[0] !== start.tx || !B64u32.safeParse(parts[1]).success) {
+      const pasted = parseCompletionCode((await io.readLine("Paste the completion code from your browser: ")) ?? "");
+      // The code names the address its page was at, which the node's own page writes: it is taken only where that is the
+      // address inv asked, so a relay inv was given can't finish a sign-in through itself (docs/SECURITY.md, "a relay").
+      // (Never the address the code named, in the words: whoever answers at the address asked could name a lookalike.)
+      const asked = new URL(origin).host;
+      if (pasted?.v === 1) {
+        throw new CliError(`that completion code doesn't say which address showed it, so inv can't tell it came from ${asked}: the node is older than this inv. Nothing was connected: update the node, or pair with an invite`, EXIT.refused);
+      }
+      if (pasted && !sameOrigin(pasted.origin, origin)) {
+        throw new CliError(`that completion code was shown at another address than the one inv asked, ${asked}: something there may be passing a node's answers on. Nothing was connected: connect to the address you know is your node's own`, EXIT.refused);
+      }
+      if (!pasted || pasted.tx !== start.tx) {
         throw new CliError("invalid completion code (expected the exact code shown after signing in)", EXIT.refused);
       }
-      ticket = parts[1]!;
+      ticket = pasted.ticket;
     } else {
       // Ephemeral loopback listener (`127.0.0.1:0`, `returnTo: "cli-loopback"`)
       type Outcome = { ok: true; ticket: string } | { ok: false; error: string; words?: string };

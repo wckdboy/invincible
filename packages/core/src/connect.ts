@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { b64u, fromB64u } from "./bytes.ts";
+import { b64u, fromB64u, fromUtf8, utf8 } from "./bytes.ts";
 import { canonical, type Json } from "./canonical.ts";
 import { sha256B64u, verifyP256 } from "./crypto.ts";
 import { domain, isClientId } from "./identity.ts";
@@ -644,6 +644,67 @@ function rootless(raw: string): string | null {
   const u = new URL(origin);
   const host = u.hostname.endsWith(".") ? u.hostname.slice(0, -1) : u.hostname;
   return `${u.protocol}//${host}${u.port ? `:${u.port}` : ""}`;
+}
+
+// ---- A completion code: a sign-in's ticket, carried where its browser can't return to ------------------------------
+
+/**
+ * A completion code is pasted by you (`inv connect --manual`, the web app's other window), so whoever takes it can't tell
+ * which address showed it unless it says: a code the node showed for a sign-in a relay started would finish through the
+ * relay (docs/SECURITY.md, "a relay"). So it names the address it was shown at, `ic2.<tx>.<ticket>.<address>` (the
+ * address as an origin is written, its UTF-8 in base64url), and is taken only where that is the address asked
+ * (`sameOrigin`). An older node's `<tx>.<ticket>` names none: it reads as `v: 1`, for its taker to refuse in words.
+ */
+export const COMPLETION_CODE_PREFIX = "ic2";
+
+export interface CompletionCodeFields {
+  tx: string;
+  ticket: string;
+  /** Where the code was shown: the node's own public address, or the web app's page. */
+  origin: string;
+}
+
+export type ParsedCompletionCode = ({ v: 2 } & CompletionCodeFields) | { v: 1; tx: string; ticket: string };
+
+const CODE_V2 = /^ic2\.([A-Za-z0-9_-]{32})\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{1,344})$/;
+const CODE_V1 = /^([A-Za-z0-9_-]{32})\.([A-Za-z0-9_-]{43})$/;
+
+/** The address a code names: exactly an origin as it is written (one way only), else null. */
+function codeOrigin(encoded: string): string | null {
+  try {
+    const bytes = fromB64u(encoded);
+    if (b64u(bytes) !== encoded) return null;
+    const text = fromUtf8(bytes);
+    return parseStrictOrigin(text) === text ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A pasted completion code, read: `v: 2` names where it was shown; `v: 1`, an older node's, names nowhere. */
+export const CompletionCode = z
+  .string()
+  .trim()
+  .max(512)
+  .transform((raw, ctx): ParsedCompletionCode => {
+    const v2 = CODE_V2.exec(raw);
+    const origin = v2 ? codeOrigin(v2[3]!) : null;
+    if (v2 && origin) return { v: 2, tx: v2[1]!, ticket: v2[2]!, origin };
+    const v1 = v2 ? null : CODE_V1.exec(raw);
+    if (v1) return { v: 1, tx: v1[1]!, ticket: v1[2]! };
+    ctx.addIssue({ code: "custom", message: "not a completion code" });
+    return z.NEVER;
+  });
+
+export function parseCompletionCode(raw: string): ParsedCompletionCode | null {
+  const parsed = CompletionCode.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/** The code for a sign-in's ticket, shown at `origin` (written as an origin is). Throws on anything that isn't one. */
+export function formatCompletionCode(fields: CompletionCodeFields): string {
+  const origin = PublicOrigin.parse(fields.origin);
+  return `${COMPLETION_CODE_PREFIX}.${TxId.parse(fields.tx)}.${B64u32.parse(fields.ticket)}.${b64u(utf8(origin))}`;
 }
 
 /** Build an origin-only Quick Connect deep link (zero secret). */

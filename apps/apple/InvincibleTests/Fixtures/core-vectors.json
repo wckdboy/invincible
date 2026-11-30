@@ -47400,6 +47400,108 @@
         "parsed": null
       }
     ],
+    "codes": {
+      "prefix": "ic2",
+      "cases": [
+        {
+          "raw": "ic2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cHM6Ly9rZWVwLmV4YW1wbGUudGVzdA",
+          "parsed": {
+            "v": 2,
+            "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+            "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+            "origin": "https://keep.example.test"
+          }
+        },
+        {
+          "raw": "ic2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cHM6Ly9rZWVwLmV4YW1wbGUudGVzdA",
+          "parsed": {
+            "v": 2,
+            "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+            "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+            "origin": "https://keep.example.test"
+          }
+        },
+        {
+          "raw": "ic2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cDovLzEyNy4wLjAuMTo3Nzc4",
+          "parsed": {
+            "v": 2,
+            "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+            "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+            "origin": "http://127.0.0.1:7778"
+          }
+        },
+        {
+          "raw": "ic2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cHM6Ly9rZWVwLmV4YW1wbGUudGVzdDo4NDQz",
+          "parsed": {
+            "v": 2,
+            "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+            "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+            "origin": "https://keep.example.test:8443"
+          }
+        },
+        {
+          "raw": "  ic2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cHM6Ly9rZWVwLmV4YW1wbGUudGVzdA\n",
+          "parsed": {
+            "v": 2,
+            "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+            "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+            "origin": "https://keep.example.test"
+          }
+        },
+        {
+          "raw": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+          "parsed": {
+            "v": 1,
+            "tx": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY",
+            "ticket": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8"
+          }
+        },
+        {
+          "raw": "ic2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+          "parsed": null
+        },
+        {
+          "raw": "ic2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cDovL2tlZXAuZXhhbXBsZS50ZXN0",
+          "parsed": null
+        },
+        {
+          "raw": "ic2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cHM6Ly9rZWVwLmV4YW1wbGUudGVzdC8",
+          "parsed": null
+        },
+        {
+          "raw": "ic2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cHM6Ly9LZWVwLmV4YW1wbGUudGVzdA",
+          "parsed": null
+        },
+        {
+          "raw": "ic2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cHM6Ly91c2VyQGtlZXAuZXhhbXBsZS50ZXN0",
+          "parsed": null
+        },
+        {
+          "raw": "ic2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.amF2YXNjcmlwdDphbGVydCgxKQ",
+          "parsed": null
+        },
+        {
+          "raw": "IC2.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cHM6Ly9rZWVwLmV4YW1wbGUudGVzdA",
+          "parsed": null
+        },
+        {
+          "raw": "ic3.AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cHM6Ly9rZWVwLmV4YW1wbGUudGVzdA",
+          "parsed": null
+        },
+        {
+          "raw": "ic2.QIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.aHR0cHM6Ly9rZWVwLmV4YW1wbGUudGVzdA",
+          "parsed": null
+        },
+        {
+          "raw": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8.extra",
+          "parsed": null
+        },
+        {
+          "raw": "",
+          "parsed": null
+        }
+      ]
+    },
     "ssoStart": [
       {
         "fields": {

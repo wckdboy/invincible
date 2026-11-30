@@ -617,8 +617,12 @@ yours alone). It is an enrolment, never a session: the device makes its own P-25
   take it only where that is the address they asked (core's `sameOrigin`: case, a default port and a host's final dot
   aside; the Apple app also reads a node on its own machine at 127.0.0.1), refusing one that names another address or
   none, before anything more is sent (tested with a relay in `packages/node/test/sso.test.ts` and
-  `connect-cli.test.ts`, and in the Apple app's `SignInTests`). The relay can't rewrite that answer: it is a redirect
-  from the node's own confirmation page, which your browser loaded from the node itself. Google sends the browser only
+  `connect-cli.test.ts`, and in the Apple app's `SignInTests`). A completion code you paste (`inv connect --manual`,
+  the default over SSH) names it too: `ic2.<tx>.<ticket>.<address>` (core's `formatCompletionCode`), written by the
+  node's own page, and `inv` takes it only where that address is the one it asked; an older node's two-part code, which
+  names none, is refused saying to update the node (tested with a relay in `connect-cli.test.ts`). The relay can't
+  rewrite that answer: it is a redirect from (or, for a code, the text of) the node's own confirmation page, which
+  your browser loaded from the node itself. Google sends the browser only
   to the redirect_uri registered for the node, GitHub only to the registered callback's host, and Cloudflare's token
   is minted only by the edge of the node's own host, for its own Access application, so the relay can neither take the
   browser's return nor stand in for it. Their refusal names the address asked, never the one the answer named, which
@@ -629,9 +633,6 @@ yours alone). It is an enrolment, never a session: the device makes its own P-25
     enrols your browser in your fleet through itself (proved by the re-check of 30 November 2026, W1). Open the web
     app only at your node's own address, and never paste a completion code into a page at another; the node will
     refuse a web sign-in whose page isn't at its origin (to come);
-  - a pasted completion code (`inv connect --manual`, the default over SSH): you carry it, so `inv` can't tell which
-    address its page was at, and a relay pairs through itself this way (proved by the same re-check, M1). Check that
-    the page showing it is at the address you gave `inv connect`; the code will carry the node's address (to come);
   - GitHub also takes a redirect_uri on a subdomain of the registered callback's host, so whoever can make names under
     your node's host could take the browser's return there: keep the node on a host no one else makes names under (and
     never a wildcard Access application, above);

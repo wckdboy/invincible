@@ -12,6 +12,7 @@ import {
   type ConnectMethodsResponse,
   equalBytes,
   fitLedger,
+  formatCompletionCode,
   MAX_REQUEST_SKEW_MS,
   type NodeIdentity,
   nodeProofInput,
@@ -1069,11 +1070,17 @@ export class SsoService {
       // Fragment keeps ticket out of server logs and Referer headers; cleared immediately via history.replaceState.
       return connectRedirect(`${origin}/#sso=${encodeURIComponent(tx.tx)}.${encodeURIComponent(result.ticket)}`, status);
     }
-    // `code` (SSH / headless CLI manual paste or fallback)
-    const code = `${tx.tx}.${result.ticket}`;
+    // `code` (SSH / headless CLI manual paste or fallback). It names this node's own address, which this page (served by
+    // the node itself, to a browser the provider sent here) writes, so inv takes it only where it asked that address: a
+    // relay that started the sign-in can't finish it through itself (core's formatCompletionCode; docs/SECURITY.md).
+    if (!origin) {
+      this.txs.delete(tx.tx);
+      return connectHtml("Could not sign in", "<p>This node has no public address set, so it can't show a code. Return to Invincible and try again once it has one.</p>", 403);
+    }
+    const code = formatCompletionCode({ tx: tx.tx, ticket: result.ticket, origin });
     return connectHtml(
       "Sign-in confirmed",
-      `<p>Paste this one-time completion code into Invincible on <strong>${escapeHtml(tx.name)}</strong> within 90 seconds:</p><pre>${escapeHtml(code)}</pre><p class="warn">Don't share this code with anyone. Whoever pastes it first connects their device to your fleet.</p><p class="hint">It works once, for the device that started this sign-in.</p>`,
+      `<p>Paste this one-time completion code into Invincible on <strong>${escapeHtml(tx.name)}</strong> within 90 seconds:</p><pre>${escapeHtml(code)}</pre><p class="warn">Don't share this code with anyone. Whoever pastes it first connects their device to your fleet.</p><p class="hint">It works once, for the device that started this sign-in, and only where it was given this node's address, ${escapeHtml(new URL(origin).host)}.</p>`,
       200,
     );
   }

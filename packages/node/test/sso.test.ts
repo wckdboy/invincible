@@ -11,6 +11,7 @@ import {
   newClientSecret,
   newNodeIdentity,
   nodeChallenge,
+  parseCompletionCode,
   parseConnectLink,
   randomBytes,
   SCOPES,
@@ -535,9 +536,12 @@ describe("Easy Connect: Google OIDC end-to-end + sub pinning", () => {
     const html = await cb.text();
     const match = html.match(/<pre>([^<]+)<\/pre>/);
     expect(match).not.toBeNull();
-    const [txId, ticket] = match![1]!.split(".");
-    expect(txId).toBe(start.tx);
-    const { res: fin } = await h.finishFlow(client, { tx: txId!, ticket: ticket! });
+    // The code names the node's own address, which inv takes it only where it asked (core's completion code, M1).
+    const code = parseCompletionCode(match![1]!);
+    expect(code).toMatchObject({ v: 2, tx: start.tx, origin: NODE_ORIGIN });
+    if (code?.v !== 2) throw new Error("no code");
+    expect(html).toContain(new URL(NODE_ORIGIN).host);
+    const { res: fin } = await h.finishFlow(client, { tx: code.tx, ticket: code.ticket });
     expect(fin.status).toBe(200);
   });
 });
@@ -686,7 +690,7 @@ describe("Easy Connect: nothing is issued until you confirm, on the node's own p
     const codePage = await done.text();
     expect(codePage).toContain("My Laptop");
     expect(codePage).toMatch(/don't share this code/i);
-    const ticket = codePage.match(/<pre>[^.<]+\.([^<]+)<\/pre>/)![1]!;
+    const { ticket } = parseCompletionCode(codePage.match(/<pre>([^<]+)<\/pre>/)![1]!)!;
     expect((await h.finishFlow(mine, { tx: started.tx, ticket })).res.status).toBe(200);
 
     // A native return: confirmed, then a 303 to the app's own scheme, which the page's form-action allows.
@@ -1610,7 +1614,7 @@ describe("Easy Connect: Section 4 negative security & threat suite", () => {
     const owner = h.makeClient();
     const started = await (await h.startFlow(owner, "github", { returnTo: "code" })).res.json();
     const page = await (await h.callback(`/connect/sso/callback/github?code=c&state=${encodeURIComponent(new URL(started.authorizeUrl).searchParams.get("state")!)}`)).text();
-    const ticket = page.match(/<pre>[^.<]+\.([^<]+)<\/pre>/)![1]!;
+    const { ticket } = parseCompletionCode(page.match(/<pre>([^<]+)<\/pre>/)![1]!)!;
     // Someone who saw the sign-in's id (it is in the link) but not the ticket tries to finish it, with the owner's
     // device id and with their own.
     const stranger = h.makeClient();

@@ -3,7 +3,7 @@ import { createSign, generateKeyPairSync, type KeyObject } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type RouteName, routes } from "@invincible/core";
+import { b64u, type RouteName, routes, utf8 } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type ConnectAdminClient, connectCliCommand } from "../src/connect-cli.ts";
@@ -405,6 +405,84 @@ describe("inv connect (client CLI)", () => {
       expect(saw[1]?.answered).toBe(403);
       expect(bare.getStderr()).toContain("didn't say which address");
       expect(new CliHome(bareDir).pairing()).toBeNull();
+    } finally {
+      relay.stop(true);
+    }
+  });
+
+  test("a pasted completion code is taken only where the address it names is the one inv asked; an older node's, naming none, is refused", async () => {
+    // The relay (the re-check of 30 November 2026, M1): inv connect --manual given its address, forwarding all to the node.
+    // The code page is the node's own (the provider sends your browser to the node's callback), and you carry the code.
+    const seen: string[] = [];
+    const relay = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        const u = new URL(req.url);
+        seen.push(`${req.method} ${u.pathname}`);
+        const headers = new Headers(req.headers);
+        headers.delete("host");
+        const body = req.method === "GET" ? undefined : new Uint8Array(await req.arrayBuffer());
+        const answer = await fetch(proxyOrigin + u.pathname + u.search, { method: req.method, headers, body, redirect: "manual" });
+        return new Response(await answer.arrayBuffer(), { status: answer.status, headers: answer.headers });
+      },
+    });
+    const relayOrigin = `http://127.0.0.1:${relay.port}`;
+    /** inv connect --manual at `asked`: you sign in, confirm on the node's own page, and paste its code (as `edit` makes it). */
+    const manual = async (asked: string, dir: string, edit: (shown: string) => string = (shown) => shown) => {
+      let authorizeUrl = "";
+      const shown: string[] = [];
+      const run = makeInvIo({
+        env: { INVINCIBLE_CLI_HOME: join(root, dir), INVINCIBLE_KEYSTORE: "file" },
+        isTty: true,
+        readLine: async () => {
+          const u = new URL(authorizeUrl);
+          // GitHub sends your browser to the callback registered for the node: the node's own address.
+          const back = new URL(u.searchParams.get("redirect_uri")!);
+          const page = await confirmInBrowser(`${back.origin}${back.pathname}?code=manual-relay-code&state=${encodeURIComponent(u.searchParams.get("state")!)}`);
+          const code = (await page.text()).match(/<pre>([^<]+)<\/pre>/)![1]!;
+          shown.push(code);
+          return edit(code);
+        },
+      });
+      const err = run.io.err;
+      run.io.err = (text) => {
+        err(text);
+        const m = text.match(/https?:\/\/\S+/);
+        if (m && !authorizeUrl) authorizeUrl = m[0];
+      };
+      const code = await invRun(["connect", asked, "--github", "--manual", "--name", "CLI Manual", "--json"], run.io);
+      return { code, stderr: run.getStderr(), shown, paired: new CliHome(join(root, dir)).pairing() };
+    };
+    const refusal = (stderr: string) => stderr.split("\n").find((line) => line.includes("Nothing was connected")) ?? "";
+    try {
+      // At the relay's address: the code names the node's own address, which isn't the one inv asked. Refused, naming the
+      // address asked and never the one the code named, and nothing is finished through the relay or kept.
+      const atRelay = await manual(relayOrigin, "inv-manual-relay");
+      expect(atRelay.code).toBe(30);
+      expect(refusal(atRelay.stderr)).toContain(new URL(relayOrigin).host);
+      expect(refusal(atRelay.stderr)).not.toContain(new URL(proxyOrigin).host);
+      expect(seen).not.toContain("POST /connect/sso/finish");
+      expect(atRelay.paired).toBeNull();
+
+      // At the node's own address, a code that names another (pasted from another page) is refused the same way.
+      const elsewhere = await manual(proxyOrigin, "inv-manual-elsewhere", (shown) => `${shown.split(".").slice(0, 3).join(".")}.${b64u(utf8("https://elsewhere.example.test"))}`);
+      expect(elsewhere.code).toBe(30);
+      expect(refusal(elsewhere.stderr)).toContain(new URL(proxyOrigin).host);
+      expect(refusal(elsewhere.stderr)).not.toContain("elsewhere.example.test");
+      expect(elsewhere.paired).toBeNull();
+
+      // An older node's code, <tx>.<ticket>, names no address: refused, saying to update the node.
+      const older = await manual(proxyOrigin, "inv-manual-older", (shown) => shown.split(".").slice(-3, -1).join("."));
+      expect(older.code).toBe(30);
+      expect(refusal(older.stderr)).toContain("update the node");
+      expect(older.paired).toBeNull();
+
+      // At the node's own address, the code it shows, as shown, connects.
+      const direct = await manual(proxyOrigin, "inv-manual-direct");
+      expect(direct.shown[0]?.startsWith("ic2.")).toBe(true);
+      expect(direct.code).toBe(0);
+      expect(direct.paired?.node).toBe(proxyOrigin);
     } finally {
       relay.stop(true);
     }

@@ -46,8 +46,9 @@ uses an invite; an invite or a `#pair=` link given to it is passed to `inv pair`
 - It takes the browser's return only where it names the address `inv connect` was given (the node's own, as its page
   writes it): one that names another, or none, is refused (exit 30) and nothing is connected, so an address that
   forwards to your node can't connect `inv` to your fleet through itself (docs/SECURITY.md, "a relay"). Give it your
-  node's own public address. A pasted completion code (`--manual`) can't be checked so: before you paste one, check
-  that the page showing it is at the address you gave `inv connect`.
+  node's own public address. A pasted completion code (`--manual`) names the address its page was at (`ic2.…`, which
+  the node's own page writes), and is taken only where that is the address `inv connect` was given: one that names
+  another is refused the same way, and an older node's code, which names none, is refused saying to update the node.
 - Signed in, it may do the everyday things at once. What a sign-in never grants by itself (`fleet:admin`,
   `vault:write`, `brain:write`) waits for your approval on a device that already holds `fleet:admin`, as a pairing
   does: `inv connect` prints a code of six digits, and the request waits in Needs you and in `invincible pairings`
