@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { AgentInput, TeamEngramInput, TeamRecruitInput, TeamRemoveInput, TeamRoomInput, TeamControlInput, TeamPostInput, TeamSayInput, TeamTaskInput, TeamWorkspaceRun, teamArmLabel, AvatarProfileSchema, heldModels, mergingOf } from "../src/team.ts";
 import { routes } from "../src/api.ts";
+import { NoteIdeaInput } from "../src/archive.ts";
 import { isKeyed } from "../src/change-key-input.ts";
 import { TeamGiveInput, TeamSteerInput } from "../src/team.ts";
 
@@ -213,7 +214,7 @@ describe("where its own merging stands", () => {
 });
 
 test("a change's key is the routes' alone, never an agent's: the inputs its own tools are made from have none", () => {
-  for (const input of [TeamGiveInput, TeamTaskInput, TeamPostInput, TeamSteerInput]) expect(Object.keys(input.shape)).not.toContain("key");
+  for (const input of [TeamGiveInput, TeamTaskInput, TeamPostInput, TeamSteerInput, NoteIdeaInput]) expect(Object.keys(input.shape)).not.toContain("key");
   const keyed = Object.entries(routes).filter(([, route]) => isKeyed(route.input)).map(([name]) => name).sort();
-  expect(keyed).toEqual(["callConnector", "chat", "createTeamTask", "giveTeamTask", "postTeamMessage", "queueMessage", "remember", "runLoop", "saveArtifact", "steerTeamTask", "steerTurn"]);
+  expect(keyed).toEqual(["callConnector", "chat", "createTeamTask", "giveTeamTask", "noteIdea", "postTeamMessage", "queueMessage", "remember", "runLoop", "saveArtifact", "steerTeamTask", "steerTurn"]);
 });

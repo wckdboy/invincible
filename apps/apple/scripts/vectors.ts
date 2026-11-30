@@ -2800,6 +2800,7 @@ const CHANGE_BODIES: Partial<Record<core.RouteName, Record<string, unknown>>> = 
   runLoop: { name: "nightly" },
   callConnector: { connector: "forge", tool: "post", args: { text: "Released." } },
   saveArtifact: { sandbox: "0123456789" },
+  noteIdea: { title: "Warm the greenhouse", text: "With the rack's own heat, at night." },
   remember: { text: "The workshop is in Lisbon.", tags: ["places"] },
 };
 const CHANGE_KEY_SAMPLE = "a".repeat(22);

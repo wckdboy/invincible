@@ -4,6 +4,7 @@ import { ApiError, isUnavailable } from "../api.ts";
 import { type Ctx, errorMessage, type View } from "../context.ts";
 import { type ArchiveFilter, bytesShort, deleteName, embeddedShare, embedderLine, emptyFilter, filtering, filterSummary, KIND_INFO, kindInfo, searchBody, SPANS, type Span, TRUST_LABEL, type Trust } from "../lib/archive.ts";
 import { fileKind, imageDataUrl, previewText, sha256Hex, shortSha, shownAs } from "../lib/artifacts.ts";
+import { Once } from "../lib/once.ts";
 import { absoluteTime, relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, chipInput, dot, empty, errorState, field, formActions, meter, pageBody, pageHead, section, skeletonRows } from "../ui/controls.ts";
 import { openSheet, type Sheet } from "../ui/dialog.ts";
@@ -43,6 +44,7 @@ export function openNewIdea(ctx: Ctx): void {
     toast("This device can't add to the archive", { tone: "warn" });
     return;
   }
+  const noting = new Once();
   const title = h("input", { class: "input", id: "idea-title", maxlength: 200, placeholder: "The idea in a few words", autocomplete: "off" });
   const text = h("textarea", { class: "textarea", id: "idea-text", rows: 5, maxlength: 20000, placeholder: "What it is, why, and how it might be tried" });
   const tags = chipInput({ id: "idea-tags", placeholder: "Add tags, then Enter", validate: (t) => (findSecrets(t).length ? "That tag looks like a secret." : null) });
@@ -52,6 +54,7 @@ export function openNewIdea(ctx: Ctx): void {
     "form",
     {
       class: "stack loose",
+      oninput: () => noting.edited(),
       onsubmit: (event: Event) => {
         event.preventDefault();
         const t = title.value.trim();
@@ -65,7 +68,7 @@ export function openNewIdea(ctx: Ctx): void {
         const tagList = tags.values();
         void busy(save, async () => {
           try {
-            const noted = await ctx.api.post<{ id: string; created: boolean; node: string }>("/api/archive/ideas", { title: t, text: body, ...(tagList.length ? { tags: tagList } : {}) });
+            const noted = await ctx.api.once<{ id: string; created: boolean; node: string }>(noting, "/api/archive/ideas", { title: t, text: body, ...(tagList.length ? { tags: tagList } : {}) });
             sheet.close();
             archiveChanged.update((n) => n + 1);
             toast(noted.created ? "Kept for good" : "Already in the archive", { tone: "ok", description: `In the archive on ${noted.node}.` });

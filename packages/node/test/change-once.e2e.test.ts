@@ -184,6 +184,20 @@ describe("a change sent again with its key, after its answer was lost", () => {
     expect((await ok<{ id: string }>("remember", { ...tell, key: newChangeKey() })).id).not.toBe(kept.id);
   });
 
+  test("an idea is noted once, and its repeat is answered as the first was, not as one that was there already", async () => {
+    const note = { title: "Warm the greenhouse", text: "With the rack's own heat, at night.", tags: ["once"], key: newChangeKey() };
+    const noted = await ok<{ id: string; created: boolean }>("noteIdea", note);
+    expect(noted.created).toBe(true);
+    expect(await ok<object>("noteIdea", note)).toEqual({ ...noted, repeated: { at: expect.any(Number) } });
+    // (The archive knows an idea by who said it and its words: another key's is the one that is there.)
+    expect(await ok<object>("noteIdea", { ...note, key: newChangeKey() })).toEqual({ ...noted, created: false });
+    // What is kept for the repeat is its name, never its words.
+    const kept = new Database(home.localPath, { readonly: true });
+    const rows = JSON.stringify(kept.query("SELECT * FROM change_keys").all());
+    kept.close();
+    expect([rows.includes("greenhouse"), rows.includes("own heat")]).toEqual([false, false]);
+  });
+
   test("a give goes on after its caller went away, so its repeat is answered with the task it made", async () => {
     const key = newChangeKey();
     const give = { goal: "Read the changelog once.", key };

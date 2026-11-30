@@ -1635,7 +1635,7 @@ export const routes = {
   /** One file of an entry, as bytes (checked against its SHA-256 before it's sent). */
   archiveFile: { method: "POST", path: "/api/archive/file", scope: "mind:read", raw: true, input: z.strictObject({ id: ArchiveId, path: z.string().min(1).max(512) }) },
   /** An idea, kept: yours from the app or a terminal, the primary's from its note_idea tool. */
-  noteIdea: { method: "POST", path: "/api/archive/ideas", scope: "mind:write", input: NoteIdeaInput },
+  noteIdea: { method: "POST", path: "/api/archive/ideas", scope: "mind:write", input: NoteIdeaInput.safeExtend({ key: OnceKey }) },
   /** Only you delete, with a reason; a tombstone stays so it's never archived again. */
   deleteArchived: { method: "POST", path: "/api/archive/delete", scope: "fleet:admin", input: ArchiveDeleteInput },
   /** Embed (and optionally summarise) everything again, in the background. */

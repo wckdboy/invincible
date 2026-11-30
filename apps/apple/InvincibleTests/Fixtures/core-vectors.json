@@ -48246,6 +48246,14 @@
           "sandbox": "0123456789",
           "key": "aaaaaaaaaaaaaaaaaaaaaa"
         }
+      },
+      {
+        "path": "/api/archive/ideas",
+        "body": {
+          "title": "Warm the greenhouse",
+          "text": "With the rack's own heat, at night.",
+          "key": "aaaaaaaaaaaaaaaaaaaaaa"
+        }
       }
     ],
     "outcomes": [
