@@ -61,6 +61,20 @@ interface Active {
 const ANSWERS = { atOnce: 3, timeoutMs: 10 * 60_000 } as const;
 /** A goal as giving it again is judged: its words, whatever their spacing and case. */
 const sameGoal = (goal: string): string => goal.replace(/\s+/g, " ").trim().toLowerCase();
+/** Words asked for elsewhere, as finding them again is judged: their letters and numbers, whatever is between them. */
+const plainWords = (words: string): string => words.normalize("NFKC").toLowerCase().replace(/['’]/g, "").replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
+/** The fewest letters of words asked for elsewhere that count wherever they are found: fewer are a word or two of everyone's. */
+const OWN_WORDS = 16;
+/**
+ * Whether work is made of words asked for elsewhere: its goal or its title is the goal or the title asked, or holds the
+ * whole of one. The same thing asked in other words can't be told from the primary's own (SECURITY.md says so).
+ */
+function inWords(work: { goal: string; title?: string }, asked: { goal: string; title: string }): boolean {
+  const ours = [work.goal, work.title ?? ""].map(plainWords);
+  return [asked.goal, asked.title].map(plainWords).some((theirs) => theirs !== "" && ours.some((said) => said === theirs || (theirs.length >= OWN_WORDS && ` ${said} `.includes(` ${theirs} `))));
+}
+/** A verb of yours on a connected app's work, as a refusal says it. */
+const YES_TO = { approve: "approve it", resume: "take it up", again: "give it again" } as const;
 /** How a refusal of its own word names what it would have done (TeamService.whyYours). */
 const YOURS_DOING = {
   give: { agent: "giving it work", room: "giving work in it", goal: "giving it again" },
@@ -225,19 +239,32 @@ export class TeamService {
    * (approveOwn), what the backlog says when its proposal waits for you. Never behind a pause of yours: it would wait
    * there, holding its money, and run the moment you resume (the review of 27 November, S1, and its re-review, T1), as
    * work given again would (againOwn). Nor a goal you stopped, paused or declined in the last day, anew as another task,
-   * as that work is never given again (againOwn; S9).
+   * as that work is never given again (againOwn; S9). Nor words somebody else asked for that you haven't said yes to
+   * (whyTheirs), whoever made the work of them.
    */
-  whyYours(work: { assignee: string; room: string; goal: string }, doing: keyof typeof YOURS_DOING): string | null {
+  whyYours(work: { assignee: string; room: string; goal: string; title?: string; id?: string; createdAt?: number }, doing: keyof typeof YOURS_DOING): string | null {
     const words = YOURS_DOING[doing];
     if (this.store.agent(work.assignee)?.enabled === false) return `You paused @${work.assignee}: ${words.agent} is yours.`;
     if (this.store.room(work.room)?.paused) return `Its conversation is paused: ${words.room} is yours.`;
     const goal = sameGoal(work.goal);
-    const asked = doing === "give" ? this.store.appsUnapproved(this.store.now() - 86_400_000).find((task) => sameGoal(task.goal) === goal) : undefined;
-    if (asked) return `An app you connected asked for that work (“${asked.title}”, ${asked.id}) and you haven't approved it: giving it is yours.`;
-    const handed = doing === "give" ? this.store.handedUnrun(this.store.now() - 86_400_000).find((task) => sameGoal(task.goal) === goal) : undefined;
-    if (handed) return `Another node handed that work over (“${handed.title}”, ${handed.id}) beyond your grant, and it hasn't run: giving it is yours.`;
+    const theirs = this.whyTheirs(work, doing);
+    if (theirs) return theirs;
     const ended = this.store.yoursEnded(this.store.now() - 86_400_000).find((task) => sameGoal(task.goal) === goal);
     return ended ? `${YOURS_STOPPED.get(ended.error!)!.replace(/ it$/, "")} that work in the last day (“${ended.title}”, ${ended.id}): ${words.goal} is yours.` : null;
+  }
+  /**
+   * Why work is yours to start because its words were asked for elsewhere, and you haven't said yes to them: a connected
+   * app's, or another node's beyond your grant, waiting for you or ended so in the last day. Work from before they were
+   * asked for isn't made of them.
+   */
+  whyTheirs(work: { goal: string; title?: string; id?: string; createdAt?: number }, doing: keyof typeof YOURS_DOING): string | null {
+    const since = this.store.now() - 86_400_000;
+    const among = (tasks: TeamTask[]) => tasks.find((task) => task.id !== work.id && (work.createdAt === undefined || task.createdAt <= work.createdAt) && inWords(work, task));
+    const verb = { give: "giving it", approve: "approving it", resume: "taking it up" }[doing];
+    const asked = among(this.store.appsUnapproved(since));
+    if (asked) return `An app you connected asked for that work (“${asked.title}”, ${asked.id}) and you haven't approved it: ${verb} is yours.`;
+    const handed = among(this.store.handedUnrun(since));
+    return handed ? `Another node handed that work over (“${handed.title}”, ${handed.id}) beyond your grant, and it hasn't run: ${verb} is yours.` : null;
   }
   /**
    * A task the primary gives on its own word (team_give, team_again, from your conversation): within mayGiveOwn, judged
@@ -780,6 +807,9 @@ export class TeamService {
         const saved = this.store.createTask({ ...task, room: job.room }, { words: { of: "agent", agent: job.agent, chainId: job.chainId } });
         // An agent's proposal within a budget it names is its to approve (approveOwn); any other waits for you.
         const given = saved.status === "proposed" ? this.approveOwn(saved.id, `proposed by @${job.agent} in ${this.store.room(job.room)?.name ?? job.room}`) : null;
+        // In words somebody else asked for, it waits for you, and its trail says whose they are.
+        const theirs = given || saved.app ? null : this.whyTheirs(saved, "approve");
+        if (theirs) this.store.noteTask(saved.id, theirs);
         this.changed(); this.kick(); return given ?? saved;
       },
       recruit: (worker) => { budget(); const made = this.store.recruit(worker, job.agent, job.room); this.recruited(made); return made; },

@@ -900,7 +900,8 @@ export interface TeamOverview {
   rooms: Pick<TeamRoom, "id" | "name" | "members" | "direct" | "paused" | "turnBudget">[];
   room?: Pick<TeamRoom, "id" | "name" | "members" | "direct" | "paused"> & {
     messages: Pick<TeamMessage, "speaker" | "speakerName" | "text" | "createdAt">[];
-    tasks: Pick<TeamTask, "id" | "title" | "assignee" | "status" | "verified">[];
+    /** `app`: a connected app's words, its title among them, and whether you approved it. */
+    tasks: (Pick<TeamTask, "id" | "title" | "assignee" | "status" | "verified"> & { app?: { name: string; approved: boolean } })[];
   };
   /** How many more workers it may make: on this node in all, and today. */
   spare: { workers: number; today: number };

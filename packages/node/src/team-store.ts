@@ -10,6 +10,7 @@ import {
   type Agent, type TeamRoom, type TeamMessage, type TeamTask, type TeamDelivery, type TeamSnapshot, type TeamRoomView, type TeamWorkStatus, type TeamOverview,
   mergingOf, TeamMergeInput, TeamOutcomeInput, TeamOwnDailyInput, type TeamOutcomeStatus, type TeamTaskApp, type TeamTaskFix, type TeamTaskShipped, type TeamCheckpoint, type TeamSteer, heldModels, SENSITIVE_WORK,
 } from "../../core/src/team.ts";
+import { appName } from "../../core/src/app-ask.ts";
 import { appGiver } from "../../core/src/apps.ts";
 import { type InterventionKind, type NorthStar, northStar } from "../../core/src/interventions.ts";
 import { TaskAccount } from "../../core/src/seats.ts";
@@ -1037,7 +1038,7 @@ export class TeamStore {
       ...(asked ? { room: {
         id: asked.id, name: asked.name, members: asked.members, direct: asked.direct, paused: asked.paused,
         messages: this.messages(asked.id, OVERVIEW.messages).map(({ speaker, speakerName, text, createdAt }) => ({ speaker, speakerName, text: clipped(text, OVERVIEW.message), createdAt })),
-        tasks: this.tasks(asked.id).slice(0, 32).map(({ id, title, assignee, status, verified }) => ({ id, title, assignee, status, verified })),
+        tasks: this.tasks(asked.id).slice(0, 32).map(({ id, title, assignee, status, verified, app }) => ({ id, title, assignee, status, verified, ...(app ? { app: { name: appName(app.name), approved: app.approved !== undefined } } : {}) })),
       } } : {}),
       spare: this.spare(all),
     };

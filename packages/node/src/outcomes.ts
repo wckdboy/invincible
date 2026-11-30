@@ -419,7 +419,7 @@ export class OutcomeRunner {
         // Its look gives on its own word, so never behind a pause of yours, nor a goal you stopped in the last day: it
         // would wait there, holding the outcome's money, and run the moment you resume (the re-check of 27 November, U1).
         const goal = text("goal", 8000);
-        const yours = this.o.service().whyYours({ assignee: agent, room: outcome.room, goal }, "give");
+        const yours = this.o.service().whyYours({ assignee: agent, room: outcome.room, goal, title: text("title", 200) }, "give");
         if (yours) throw new Error(yours);
         const budget = Number(input.budgetUsd);
         if (!Number.isFinite(budget) || budget <= 0) throw new Error("give it a budget in US dollars");
