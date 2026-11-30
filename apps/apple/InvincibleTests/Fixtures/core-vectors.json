@@ -48262,5 +48262,555 @@
         "asked": "/api/whoami?challenge=abc&late=1"
       }
     ]
+  },
+  "handoffs": {
+    "from": [
+      {
+        "by": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "from": "n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "by": "node:",
+        "from": ""
+      },
+      {
+        "by": "owner",
+        "from": null
+      },
+      {
+        "by": "primary",
+        "from": null
+      },
+      {
+        "by": "ada",
+        "from": null
+      },
+      {
+        "by": "node",
+        "from": null
+      },
+      {
+        "by": "",
+        "from": null
+      }
+    ],
+    "cases": [
+      {
+        "name": "under your grant, queued",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "queued",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "under",
+        "line": "Handed over by laptop",
+        "dispatch": "laptop handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "under your grant, queued",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "queued",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "under",
+        "line": "Handed over by another node of yours",
+        "dispatch": "Another node of yours handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "under your grant, running",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "running",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "under",
+        "line": "Handed over by laptop",
+        "dispatch": "laptop handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "under your grant, running",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "running",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "under",
+        "line": "Handed over by another node of yours",
+        "dispatch": "Another node of yours handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "under your grant, done",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "done",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "under",
+        "line": "Handed over by laptop",
+        "dispatch": "laptop handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "under your grant, done",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "done",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "under",
+        "line": "Handed over by another node of yours",
+        "dispatch": "Another node of yours handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "under your grant, failed",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "failed",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "under",
+        "line": "Handed over by laptop",
+        "dispatch": "laptop handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "under your grant, failed",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "failed",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "under",
+        "line": "Handed over by another node of yours",
+        "dispatch": "Another node of yours handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "under your grant, stopped",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "stopped",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "under",
+        "line": "Handed over by laptop",
+        "dispatch": "laptop handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "under your grant, stopped",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "stopped",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "under",
+        "line": "Handed over by another node of yours",
+        "dispatch": "Another node of yours handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "under your grant, interrupted",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "interrupted",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "under",
+        "line": "Handed over by laptop",
+        "dispatch": "laptop handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "under your grant, interrupted",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "interrupted",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "under",
+        "line": "Handed over by another node of yours",
+        "dispatch": "Another node of yours handed it over under your grant, and Ada took it"
+      },
+      {
+        "name": "beyond it, proposed",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "proposed",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "waits",
+        "line": "laptop handed this over beyond your grant: it starts when you approve it",
+        "dispatch": "laptop handed it over beyond your grant: it starts when you approve it"
+      },
+      {
+        "name": "beyond it, proposed",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "proposed",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "waits",
+        "line": "Another node of yours handed this over beyond your grant: it starts when you approve it",
+        "dispatch": "Another node of yours handed it over beyond your grant: it starts when you approve it"
+      },
+      {
+        "name": "beyond it, queued",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "queued",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "approved",
+        "line": "Handed over by laptop, beyond your grant",
+        "dispatch": "laptop handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "beyond it, queued",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "queued",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "approved",
+        "line": "Handed over by another node of yours, beyond your grant",
+        "dispatch": "Another node of yours handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "beyond it, running",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "running",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "approved",
+        "line": "Handed over by laptop, beyond your grant",
+        "dispatch": "laptop handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "beyond it, running",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "running",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "approved",
+        "line": "Handed over by another node of yours, beyond your grant",
+        "dispatch": "Another node of yours handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "beyond it, done",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "done",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "approved",
+        "line": "Handed over by laptop, beyond your grant",
+        "dispatch": "laptop handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "beyond it, done",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "done",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "approved",
+        "line": "Handed over by another node of yours, beyond your grant",
+        "dispatch": "Another node of yours handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "beyond it, failed",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "failed",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "approved",
+        "line": "Handed over by laptop, beyond your grant",
+        "dispatch": "laptop handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "beyond it, failed",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "failed",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "approved",
+        "line": "Handed over by another node of yours, beyond your grant",
+        "dispatch": "Another node of yours handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "beyond it, interrupted",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "interrupted",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "approved",
+        "line": "Handed over by laptop, beyond your grant",
+        "dispatch": "laptop handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "beyond it, interrupted",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "interrupted",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "approved",
+        "line": "Handed over by another node of yours, beyond your grant",
+        "dispatch": "Another node of yours handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "beyond it, declined",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "stopped",
+          "error": "Declined by you."
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "declined",
+        "line": "Handed over by laptop, beyond your grant",
+        "dispatch": "laptop handed it over beyond your grant, and you declined it"
+      },
+      {
+        "name": "beyond it, declined",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "stopped",
+          "error": "Declined by you."
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "declined",
+        "line": "Handed over by another node of yours, beyond your grant",
+        "dispatch": "Another node of yours handed it over beyond your grant, and you declined it"
+      },
+      {
+        "name": "beyond it, its node revoked while it waited",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "stopped",
+          "error": "The node that handed it over was revoked."
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "beyond",
+        "line": "Handed over by laptop, beyond your grant",
+        "dispatch": "laptop handed it over beyond your grant"
+      },
+      {
+        "name": "beyond it, its node revoked while it waited",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "stopped",
+          "error": "The node that handed it over was revoked."
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "beyond",
+        "line": "Handed over by another node of yours, beyond your grant",
+        "dispatch": "Another node of yours handed it over beyond your grant"
+      },
+      {
+        "name": "beyond it, approved, stopped as it ran",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "stopped",
+          "error": "Stopped by you.",
+          "record": {
+            "startedAt": 1763196400000,
+            "endedAt": 1763196460000,
+            "ended": "stopped",
+            "spent": []
+          }
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": "approved",
+        "line": "Handed over by laptop, beyond your grant",
+        "dispatch": "laptop handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "beyond it, approved, stopped as it ran",
+        "task": {
+          "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "stopped",
+          "error": "Stopped by you.",
+          "record": {
+            "startedAt": 1763196400000,
+            "endedAt": 1763196460000,
+            "ended": "stopped",
+            "spent": []
+          }
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": "approved",
+        "line": "Handed over by another node of yours, beyond your grant",
+        "dispatch": "Another node of yours handed it over beyond your grant, and you approved it"
+      },
+      {
+        "name": "your own",
+        "task": {
+          "givenBy": "owner",
+          "status": "running",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": null,
+        "line": null,
+        "dispatch": null
+      },
+      {
+        "name": "your own",
+        "task": {
+          "givenBy": "owner",
+          "status": "running",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": null,
+        "line": null,
+        "dispatch": null
+      },
+      {
+        "name": "your agent's",
+        "task": {
+          "givenBy": "primary",
+          "status": "running",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": null,
+        "line": null,
+        "dispatch": null
+      },
+      {
+        "name": "your agent's",
+        "task": {
+          "givenBy": "primary",
+          "status": "running",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": null,
+        "line": null,
+        "dispatch": null
+      },
+      {
+        "name": "an agent's, proposed",
+        "task": {
+          "proposedBy": "ada",
+          "status": "proposed",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": "laptop",
+        "state": null,
+        "line": null,
+        "dispatch": null
+      },
+      {
+        "name": "an agent's, proposed",
+        "task": {
+          "proposedBy": "ada",
+          "status": "proposed",
+          "error": null
+        },
+        "agent": "Ada",
+        "node": null,
+        "state": null,
+        "line": null,
+        "dispatch": null
+      }
+    ],
+    "waits": [
+      {
+        "node": "laptop",
+        "agent": "Ada",
+        "titled": "“Sync the wiki”",
+        "ask": "laptop handed this over beyond your grant. Nothing runs until you approve it.",
+        "who": "laptop hands over to Ada",
+        "row": "laptop hands over “Sync the wiki”"
+      },
+      {
+        "node": null,
+        "agent": "Ada",
+        "titled": "“Sync the wiki”",
+        "ask": "Another node of yours handed this over beyond your grant. Nothing runs until you approve it.",
+        "who": "Another node of yours hands over to Ada",
+        "row": "Another node of yours hands over “Sync the wiki”"
+      }
+    ]
   }
 }

@@ -10,6 +10,7 @@ import {
   HANDOFF_DAY_MS,
   HandArgs,
   HandChunk,
+  handedBy,
   type HandedView,
   HandInputChunk,
   LINK_PATHS,
@@ -61,8 +62,7 @@ import { type Call, type Invocation, SidecarError, type ToolSpec } from "./socke
  */
 export type HandHow = { by: string; budgetUsd: number; agents?: readonly string[] } | { by: string; propose: string };
 
-/** Who handed a task over, as its task here records it. */
-export const handedBy = (node: string): string => `node:${node}`;
+export { handedBy };
 
 /** What the runner's agents need: the team service's own operations (the server binds them). */
 export interface HandTeam {

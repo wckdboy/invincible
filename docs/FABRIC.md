@@ -167,6 +167,8 @@ transport keys carries all of it:
      are open there at once (waiting for you, queued or running, those still waiting their turn to be given, and
      those you take up again by their id). One node's hand-offs are looked at one at a time: each is counted, given and
      written before the next, so a burst keeps the day's budget and the 8 at once.
+     How such a task is said to you is core's (handoff-words.ts; the vectors' `handoffs`): which node, under your grant or
+     beyond it, and beyond it whether it waits, you approved it, you declined it, or it ended before you did either.
    - **It ends with what it was taken under, and with its call.** Your grant revoked stops what was handed under it,
      and so does a grant whose recorder is revoked (below), whether a call still follows the task or not. A pause ends
      it too (its agent, its room or the task paused, or the agent turned off): its call ends then, and nobody follows

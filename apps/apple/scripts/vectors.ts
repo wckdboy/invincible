@@ -2840,6 +2840,28 @@ const changeKeys = {
   late: ["/api/team", "/api/whoami?challenge=abc"].map((path) => ({ path, asked: core.readsLate(path) })),
 };
 
+// ---- a task another node handed over (core's handoff-words.ts): where it stands with you, and how it is said, under your
+// grant and beyond it, its node named by your fleet and not --------------------------------------------------------------
+const HANDED = core.handedBy(`n_${"b".repeat(43)}`);
+const HANDED_STATES: { name: string; task: core.HandedTask }[] = [
+  ...(["queued", "running", "done", "failed", "stopped", "interrupted"] as const).map((status) => ({ name: `under your grant, ${status}`, task: { givenBy: HANDED, status, error: null } })),
+  ...(["proposed", "queued", "running", "done", "failed", "interrupted"] as const).map((status) => ({ name: `beyond it, ${status}`, task: { givenBy: HANDED, proposedBy: HANDED, status, error: null } })),
+  { name: "beyond it, declined", task: { givenBy: HANDED, proposedBy: HANDED, status: "stopped", error: "Declined by you." } },
+  { name: "beyond it, its node revoked while it waited", task: { givenBy: HANDED, proposedBy: HANDED, status: "stopped", error: "The node that handed it over was revoked." } },
+  { name: "beyond it, approved, stopped as it ran", task: { givenBy: HANDED, proposedBy: HANDED, status: "stopped", error: "Stopped by you.", record: { startedAt: at(60), endedAt: at(59), ended: "stopped", spent: [] } as unknown as core.TeamTask["record"] } },
+  { name: "your own", task: { givenBy: "owner", status: "running", error: null } },
+  { name: "your agent's", task: { givenBy: "primary", status: "running", error: null } },
+  { name: "an agent's, proposed", task: { proposedBy: "ada", status: "proposed", error: null } },
+];
+const handoffs = {
+  from: [HANDED, "node:", "owner", "primary", "ada", "node", ""].map((by) => ({ by, from: core.handedFrom(by) })),
+  cases: HANDED_STATES.flatMap(({ name, task }) =>
+    ["laptop", null].map((node) => ({ name, task, agent: "Ada", node, state: core.handedState(task), line: core.handedLine(task, node), dispatch: core.handedDispatch(task, "Ada", node) })),
+  ),
+  // (While it waits for you: over its answers in its thread, who asks where what waits is listed, and its row in the list.)
+  waits: ["laptop", null].map((node) => ({ node, agent: "Ada", titled: "“Sync the wiki”", ask: core.handedAsk(node), who: core.handedProposal("Ada", node), row: core.handedRow("“Sync the wiki”", node) })),
+};
+
 const vectors = {
   about: "Made by apps/apple/scripts/vectors.ts from packages/core (and the PWA's roster). Every key here is a fake made for these tests.",
   auth: {
@@ -2914,6 +2936,7 @@ const vectors = {
   connect,
   signInAsks,
   changeKeys,
+  handoffs,
 };
 const text = `${JSON.stringify(vectors, null, 2)}\n`;
 if (Bun.argv.includes("--check")) {

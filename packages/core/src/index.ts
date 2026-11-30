@@ -48,6 +48,7 @@ export * from "./qamp.ts";
 export * from "./cbor.ts";
 export * from "./qdt.ts";
 export * from "./fabric.ts";
+export * from "./handoff-words.ts";
 export * from "./request-auth.ts";
 export * from "./web-bundle.ts";
 export * from "./json-strict.ts";
