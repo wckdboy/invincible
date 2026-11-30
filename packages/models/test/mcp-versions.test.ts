@@ -94,3 +94,16 @@ describe("each server in the version it speaks", () => {
     }
   });
 });
+
+test("the SDK it is spoken with is one exact version, in each manifest that names it and in the lock", async () => {
+  const root = new URL("../../../", import.meta.url);
+  const named = await Promise.all(
+    ["models", "node"].map(async (of) => {
+      const manifest = (await Bun.file(new URL(`packages/${of}/package.json`, root)).json()) as Record<"dependencies" | "devDependencies", Record<string, string>>;
+      return Object.entries({ ...manifest.dependencies, ...manifest.devDependencies }).filter(([name]) => name === "@modelcontextprotocol/client" || name === "@modelcontextprotocol/server");
+    }),
+  );
+  expect(named.flat().map(([name, version]) => `${name.split("/")[1]} ${version}`).sort()).toEqual(["client 2.4.0", "server 2.4.0", "server 2.4.0"]);
+  const lock = await Bun.file(new URL("bun.lock", root)).text();
+  expect([...lock.matchAll(/"@modelcontextprotocol\/(client|server|core)@([^"]+)"/g)].map(([, name, version]) => `${name} ${version}`).sort()).toEqual(["client 2.4.0", "core 2.4.0", "server 2.4.0"]);
+});
