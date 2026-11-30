@@ -4376,6 +4376,9 @@ describe("a task a connected app asked for", () => {
         const offered = (f.bodies[0].tools as { function: { name: string } }[]).map((tool) => tool.function.name);
         for (const name of ["workspace_exec", "remember_for_me", "recruit_agent"]) expect([app, name, offered.includes(name)]).toEqual([app, name, app === null]);
         for (const name of ["message_agent", "delegate_task", "search_conversations"]) expect(offered).toContain(name);
+        // (Whose work a task gives again is yours to say, never an agent's: there is no app to name.)
+        const delegate = f.bodies[0].tools.find((tool: { function: { name: string } }) => tool.function.name === "delegate_task").function.parameters;
+        expect(Object.keys(delegate.properties)).not.toContain("app");
       }
     });
   });

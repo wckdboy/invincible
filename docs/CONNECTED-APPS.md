@@ -27,8 +27,8 @@ notices). You choose each part on the consent page:
 - **Scopes**, from five: `mind:read` and `chat` at once; `mind:write`, `connect` and `sandbox` wait for your approval
   (below). Never `vault:read`, `vault:write`, `fleet:admin`, `brain:write` or `gateway:mint`, whatever is asked. The
   page says each in plain words: `mind:read` reads your agent's memory and its ledger, anything private already noted
-  there included (a mail's first lines can reach the ledger), and what it reads goes to the app's company; `chat` drafts
-  loops for you to add and asks the agents you name for tasks, which wait for you.
+  there included (a mail's first lines can reach the ledger), and what it reads goes to the app's company; `chat` asks
+  the agents you name for tasks, which wait for you.
 - **What it reads**: your memory and the ledger, or the ledger alone (the ledger, what needs you, and nothing of your
   memory, the archive, skills or kept work). An app's only door is its tools, so this is a cut of the tools it is
   offered.

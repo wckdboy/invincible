@@ -999,7 +999,7 @@ export function teamRuntime(deps: TeamRuntimeDeps) {
         message_agent: z.strictObject({ to: z.string().min(1).max(64), text: z.string().min(1).max(20000), kind: z.enum(["agent", "room"]).default("agent") }),
         remember_for_me: z.strictObject({ text: z.string().max(12000) }),
         // (Which models a task is held to is yours to say: an agent in sensitive mode gives work held to its own, team-store.ts.)
-        delegate_task: TeamTaskInput.omit({ room: true, models: true }),
+        delegate_task: TeamTaskInput.omit({ room: true, models: true, app: true }),
         // (What a model is shown of a name is its length; the broker holds it to one plain word, in any script.)
         recruit_agent: TeamRecruitInput.extend({ name: z.string().trim().min(1).max(24) }),
         workspace_exec: z.strictObject({ command: z.string().min(1).max(12000), timeout: z.number().int().min(1).max(120).default(60) }),

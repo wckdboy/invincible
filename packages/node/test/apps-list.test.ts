@@ -49,7 +49,7 @@ test("every app is listed, an A2A grant beside an MCP one, each saying which res
 
 test("an app's task runs only where it has a VM of its own: on a node that makes one, beside an agent's VM there", () => {
   expect(appTaskUnrun({ makes: true, agent: "Ada", elsewhere: null })).toBeNull();
-  expect(appTaskUnrun({ makes: false, agent: "Ada", elsewhere: null })).toContain("this node makes no VM of a task's own");
+  expect(appTaskUnrun({ makes: false, agent: "Ada", elsewhere: null })).toStartWith("an app's task needs a Linux node with Docker, to run in a VM of its own, and this node isn't one");
   expect(appTaskUnrun({ makes: true, agent: "Ada", elsewhere: "beta" })).toStartWith("Ada's VM is on beta, and an app's task runs only where its agent's VM is on the node the app is connected to");
 });
 
