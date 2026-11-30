@@ -13,6 +13,15 @@ struct UnderwayTests {
         #expect(UnderwayWords.when(Date(timeIntervalSince1970: 1_795_593_600), now: now, zone: copenhagen) == "Wed 25 Nov, 09:00")
     }
 
+    /// A chat shows a task it gave once (the web's lib/underway.test.ts, 5f4c4179): one a card shows isn't in the strip too.
+    @Test func theStripLeavesOutWhatACardShows() {
+        let tasks = ["rio-1", "ada-2", "lin-3"].map { UnderwayView.Task(id: $0, title: "T", assignee: "a", name: "A", status: "running", progress: "", room: "r") }
+        // Rio's and Ada's under the answers that gave them; Lin's given before the chat's loaded answers, so in no card.
+        #expect(UnderwayWords.strip(tasks, carded: ["rio-1", "ada-2"]).map(\.id) == ["lin-3"])
+        #expect(UnderwayWords.strip(tasks, carded: []).map(\.id) == ["rio-1", "ada-2", "lin-3"])
+        #expect(UnderwayWords.strip([], carded: ["rio-1"]).isEmpty)
+    }
+
     @Test func aTaskSaysHowItStands() {
         let task = UnderwayView.Task(id: "task-1", title: "The importer's tests", assignee: "coder", name: "Coder", status: "running", progress: "", room: "r")
         #expect(UnderwayWords.state(of: task) == "at work")

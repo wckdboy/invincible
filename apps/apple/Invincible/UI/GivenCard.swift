@@ -4,7 +4,8 @@ import SwiftUI
  * The tasks your agent gave from a chat, as one compact card under the answer that gave them (DESIGN.md "The tasks it
  * gave, as one card", Core/TasksGiven.swift; the owner's mockups as inspiration, 29 November 2026: "delegation reads as
  * one compact card"): its head an eyebrow ("Gave 2 tasks · all done"), each task a row of the same height (its agent's
- * still face, its name, what it did in a line, how long it took or how it stands), a row that opens its thread; a task the
+ * still face, its name, what it did in a line, how long it took or how it stands), a row that opens its thread, with a ⋯
+ * beside it to stop a task in hand (the strip at the chat's foot doesn't repeat what a card shows: UnderwayBar); a task the
  * team doesn't hold yet a row in waiting of that height, so nothing moves as they come. Under them, folded, the run's
  * timeline (RunTimelineView), drawn once opened. Nothing in it moves at rest.
  */
@@ -13,6 +14,9 @@ struct GivenCard: View {
     let ids: [String]
     /// The run's timeline, open: kept open as the card is drawn again.
     @State private var timelineOpen = false
+    /// A task being stopped from its row, and why one wasn't.
+    @State private var stopping: String?
+    @State private var trouble: String?
     @Environment(\.openPlace) private var openPlace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -33,7 +37,14 @@ struct GivenCard: View {
                 .accessibilityIdentifier("given.head")
             ForEach(ids.indices, id: \.self) { index in
                 if index > 0 { Divider().padding(.leading, 24 + Space.s3) }
-                if let row = rows[index] { line(row) } else { waiting }
+                if let row = rows[index] {
+                    HStack(spacing: 0) {
+                        line(row)
+                        if canStop(row.id, in: team) { more(row) }
+                    }
+                } else {
+                    waiting
+                }
             }
             Divider()
             fold(team: team, faces: faces)
@@ -44,6 +55,11 @@ struct GivenCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(head)
         .accessibilityIdentifier("chat.given")
+        .alert("That didn't go through", isPresented: .init(get: { trouble != nil }, set: { if !$0 { trouble = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(trouble ?? "")
+        }
     }
 
     /// A task it gave: its row, which opens its thread.
@@ -57,6 +73,37 @@ struct GivenCard: View {
             .accessibilityHint("Opens its thread")
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("given.\(row.id)")
+    }
+
+    /// A task in hand (queued or at work), where this device may stop it, as its thread offers it.
+    private func canStop(_ id: String, in team: TeamSnapshot?) -> Bool {
+        session.can("fleet:admin") && team?.tasks.first { $0.id == id }.map { TaskCard.actions($0).contains(.stop) } == true
+    }
+
+    /// A row's ⋯: Stop, which the strip at the chat's foot offered before the card showed the task (the web's givenMore).
+    private func more(_ row: TasksGiven.Row) -> some View {
+        Menu {
+            Button { stop(row.id) } label: { Label(TaskAnswers.title(.stop), systemImage: TaskAnswers.symbol(.stop)) }
+                .accessibilityIdentifier("given.stop.\(row.id)")
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: Metrics.touch, height: Metrics.touch)
+                .contentShape(.rect)
+        }
+        .disabled(stopping == row.id)
+        .padding(.trailing, -Space.s3)
+        .accessibilityLabel("More for \(row.name)'s task")
+        .accessibilityIdentifier("given.more.\(row.id)")
+    }
+
+    private func stop(_ id: String) {
+        stopping = id
+        Task {
+            defer { stopping = nil }
+            do { try await session.control(task: id, "stop") } catch { trouble = error.localizedDescription }
+        }
     }
 
     /// A task the team doesn't hold yet (or before the team is read): a row in waiting, as tall as any other.

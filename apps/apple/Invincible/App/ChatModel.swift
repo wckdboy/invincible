@@ -79,6 +79,9 @@ struct ChatRequest: Encodable, Sendable {
         return Dictionary(TasksGiven.toTurns(turns, given: given).map { ($0.turn, $0.tasks) }) { first, _ in first }
     }
 
+    /// The tasks the chat's cards show, which the strip at its foot doesn't repeat (UnderwayWords.strip).
+    var carded: Set<String> { Set(givenByTurn.values.joined()) }
+
     /// What the under-way answer said this chat gave, for the chat it asked about (a node before it says nothing).
     func took(given list: [GivenTask]?, for id: String) {
         guard let list, conversation == id, list != given else { return }

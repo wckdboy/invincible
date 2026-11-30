@@ -168,6 +168,11 @@ struct DevNode {
         var shipped: String? = nil
     }
 
+    /// A task your agent gave from a chat, held at its first command until it is stopped.
+    struct Gave: Decodable { let chat: String; let task: String }
+
+    func give() throws -> Gave { try JSONDecoder().decode(Gave.self, from: fetch("give", method: "POST", timeout: 60)) }
+
     /// --heavy's Designer, whose task the chat gave, with a repository or without: with one, what that task changed is read.
     func repository(_ on: Bool) throws { _ = try fetch("repository?on=\(on ? 1 : 0)", method: "POST") }
 

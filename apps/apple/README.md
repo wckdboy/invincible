@@ -14,7 +14,8 @@ Its bar: Settings (the gear), the app's name, and + for a new chat or a new agen
 and your chats by their words. A tap pushes that one's chat over the list, and the screen's left edge goes back: your
 agent's (its bar its face and name, its menu a new chat, your past chats and its computer; under an answer that gave
 the agents work, one compact card of it, `UI/GivenCard.swift`: a row for each task with its agent's face, what it did in a
-line and how long it took, and its run's timeline folded under it), an agent's (its tasks
+line and how long it took, a ⋯ to stop one in hand, and its run's timeline folded under it; the strip at the chat's foot
+leaves out what a card shows), an agent's (its tasks
 compact: their title and state, one muted line of who and how you stepped in, one line of the latest step, and their
 answers, Approve, Ship it, Give again, each a tap), a room's. What waits on you sits at the foot of the chat it waits in
 (`UI/NeedsCard.swift`), its first decision answered in place and "N more" a tap from Needs you: an agent's approvals in

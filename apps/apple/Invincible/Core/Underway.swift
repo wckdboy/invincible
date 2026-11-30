@@ -52,6 +52,13 @@ enum UnderwayWords {
         return f
     }
 
+    /// The tasks the strip at a chat's foot shows: those under way that no card of the tasks the chat gave shows (the web's
+    /// lib/underway.ts stripTasks, 5f4c4179): the card's row says how each stands, and its ⋯ stops it. A task given before
+    /// the chat's answers on screen is in no card, and stays.
+    static func strip(_ tasks: [UnderwayView.Task], carded: Set<String>) -> [UnderwayView.Task] {
+        tasks.filter { !carded.contains($0.id) }
+    }
+
     /// A task's line: its agent, how it stands (its first line of progress, or at work; waiting its turn while queued).
     static func state(of task: UnderwayView.Task) -> String {
         if task.status == "queued" { return "waiting its turn" }

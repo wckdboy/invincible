@@ -47,6 +47,8 @@ import { spawned } from "../../../bench/spawned.ts";
  *                                  --heavy's; shipped: the one its chat gave, proven and shipped as a pull request)
  *   POST /__dev/repository?on=1|0  --heavy's Designer, whose task the chat gave, with a repository or without, so what
  *                                  that task changed is read (its files, their diff): { on }
+ *   POST /__dev/give               a task your agent gives from a chat of its own, held at its first command until it is
+ *                                  stopped: { chat, task }
  *   GET  /__dev/approvals          the approvals held for you (the release bot's outward posts), oldest first: { ids }
  *   GET  /__dev/model              when a stand-in model last sent the last word of an answer: { lastWordAt } (ms)
  *   GET  /__dev/chats              --heavy's kept chats with the primary: { long: [ids], shown, given } (long: its three
@@ -359,7 +361,11 @@ const model = Bun.serve({
     }
     if (asked.includes("A look you set yourself")) return stream("I looked again, as I said I would: the importer check is still at its first command. Nothing needs you yet.", 30);
     const plan: [string, unknown][] = [];
-    if (/\b(hand|give)\b/i.test(asked) && offered.has("team_give")) plan.push(["team_give", { title: "Check the importer's dates", goal: "TASK_HOLD: check that the importer reads ISO 8601 dates, with a test.", gates: ["bun test importer # gate-hold"] }]);
+    if (/\b(hand|give)\b/i.test(asked) && offered.has("team_give")) {
+      // (Its part, where /__dev/give asks for one: work you stopped isn't given again that day.)
+      const part = /\(part (\d+)\)/.exec(asked)?.[0] ?? "";
+      plan.push(["team_give", { title: `Check the importer's dates ${part}`.trim(), goal: `TASK_HOLD: check that the importer reads ISO 8601 dates, with a test. ${part}`.trim(), gates: ["bun test importer # gate-hold"] }]);
+    }
     if (/\blook again\b/i.test(asked) && offered.has("look_later")) plan.push(["look_later", { note: "Is the importer check still going?", in: "1m" }]);
     if (plan.length) {
       const since = turns.slice(turns.findLastIndex((message) => message.role === "user") + 1);
@@ -600,6 +606,8 @@ const longChats: string[] = [];
 let shownChat: string | null = null;
 /** --heavy's chat where your agent gave two tasks (GET /__dev/chats): one proven and shipped, the other reviewed. */
 let givenChat: string | null = null;
+/** How many tasks /__dev/give has had given. */
+let gaveParts = 0;
 /** The task that chat gave which was shipped as its pull request (GET /__dev/tasks). */
 let shippedFixture: string | null = null;
 /** How many words /__dev/say has written. */
@@ -823,6 +831,16 @@ const front = Bun.serve({
         if (!blackhole) for (const go of unblocked.splice(0)) go();
         say(`the link is ${blackhole ? "dead (a black hole)" : "back"}`);
         return Response.json({ blackhole, at: Date.now() });
+      }
+      // A task given from a chat and held at its first command, for the card's ⋯ (stopped there: its agent is free again).
+      // Each a part of its own: work you stopped isn't given again that day.
+      if (control === "give" && req.method === "POST") {
+        const title = `Check the importer's dates (part ${++gaveParts})`;
+        await admin("setUsageBudget", { usd: 1000, per: "day" });
+        const chat = await chatOnce({ save: true, messages: [{ role: "user", content: `Hand the importer's dates to an agent (part ${gaveParts}).` }] });
+        await admin("setUsageBudget", { usd: 1, per: "day" });
+        const task = ((await admin("team")).tasks as { id: string; title: string }[]).find((one) => one.title === title);
+        return task ? Response.json({ chat, task: task.id }) : new Response(`your agent gave no "${title}"`, { status: 500 });
       }
       // The designer's work in a repository or not: only while a picture needs what it changed read (a repository's task
       // wants the GitHub connector, so none given meanwhile would end well).

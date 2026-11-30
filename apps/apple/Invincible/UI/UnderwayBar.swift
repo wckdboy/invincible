@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Above a chat's message box, what is under way there (your word, 24 November 2026, after OpenMausBot's hand-off rows):
-/// each task it gave an agent from this chat that hasn't ended, its agent's face and how it stands, opened with a tap
-/// and stopped with its own Stop; and each look it set itself here, when it comes and what at, called off with Cancel.
+/// each task it gave an agent from this chat that hasn't ended and that no card of the tasks the chat gave shows (that
+/// card's row says how it stands, and its ⋯ stops it: UnderwayWords.strip, the web's 5f4c4179), its agent's face and how it
+/// stands, opened with a tap and stopped with its own Stop; and each look it set itself here, when it comes and what at, called off with Cancel.
 /// Asked of the node every few seconds while a task is under way or it is answering, just after a look of its comes due
 /// (so it goes from here as it takes it), else every half minute.
 struct UnderwayBar: View {
@@ -16,19 +17,21 @@ struct UnderwayBar: View {
     private struct Asking: Equatable { let conversation: String?; let answering: Bool; let asked: Int }
 
     var body: some View {
+        let tasks = UnderwayWords.strip(shown.tasks, carded: chat.carded)
+        let empty = tasks.isEmpty && shown.looks.isEmpty
         VStack(spacing: 0) {
-            ForEach(shown.tasks) { task in
-                if task.id != shown.tasks.first?.id { Divider() }
+            ForEach(tasks) { task in
+                if task.id != tasks.first?.id { Divider() }
                 taskRow(task)
             }
             ForEach(shown.looks) { look in
-                if !shown.tasks.isEmpty || look.id != shown.looks.first?.id { Divider() }
+                if !tasks.isEmpty || look.id != shown.looks.first?.id { Divider() }
                 lookRow(look)
             }
         }
         // Compact rows at the chat's foot, in its flow: nothing around them.
-        .opacity(shown.isEmpty ? 0 : 1)
-        .frame(height: shown.isEmpty ? 0 : nil)
+        .opacity(empty ? 0 : 1)
+        .frame(height: empty ? 0 : nil)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Under way in this chat")
         .task(id: Asking(conversation: chat.conversation, answering: chat.answering, asked: asked)) { await keepAsking() }
@@ -59,6 +62,7 @@ struct UnderwayBar: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .accessibilityLabel("Stop \(task.name)'s work on this")
+                    .accessibilityIdentifier("underway.stop.\(task.id)")
             }
         }
         .padding(.horizontal, Space.s3)
