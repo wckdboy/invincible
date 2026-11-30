@@ -190,6 +190,9 @@ const spawn = (argv: string[], env: Record<string, string>): ServerProcess => {
   return { stdin: proc.stdin, stdout: proc.stdout, stderr: proc.stderr, exited: proc.exited, kill: (signal) => proc.kill(signal) };
 };
 
+/** Whether one ended: stopped, its input is closed and it is killed, and either may come first (a server that ends as its input does says 0). */
+const over = (server: { exited: Promise<number> }) => Promise.race([server.exited.then(() => "ended"), Bun.sleep(5_000).then(() => "runs on")]);
+
 async function as<T = any>(token: string, name: RouteName, input?: unknown): Promise<{ status: number; body: T }> {
   const route = routes[name];
   const response = await fetch(`http://127.0.0.1:${port}${route.path}`, { method: route.method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: route.method === "POST" ? JSON.stringify(input ?? {}) : undefined });
@@ -420,7 +423,7 @@ describe("an MCP server shipped as a package", () => {
     // Not yet idle for its 10 minutes: it runs on.
     expect(await daemon.packages.sweep(Date.now() + 9 * 60_000)).toEqual([]);
     expect(await daemon.packages.sweep(Date.now() + 11 * 60_000)).toEqual(["notes"]);
-    expect(await server.exited).not.toBe(0);
+    expect(await over(server)).toBe("ended");
     const stopped = (await connector("notes"))!.package!.sandbox;
     expect(stopped).toMatchObject({ state: "stopped", why: "idle for 10 minutes" });
     expect((await arm("callConnector", { connector: "notes", tool: "echo", args: { text: "b" } })).body.result.body).toBe("echo: b");
@@ -533,7 +536,7 @@ describe("an MCP server shipped as a package", () => {
     // (As another node's event arrives: no call of this node's own.)
     daemon.store.emit(daemon.identity, "connector.removed", { id: "notes" });
     expect(await daemon.packages.sweep()).toEqual(["notes"]);
-    expect(await server.exited).not.toBe(0);
+    expect(await over(server)).toBe("ended");
     daemon.store.emit(daemon.identity, "connector.set", { id: "notes", manifest: manifest as unknown as Record<string, unknown> });
   });
 
@@ -956,7 +959,7 @@ describe("a start, and what is held to what you approved", () => {
       await stop();
       const refused = await calling;
       expect([why, refused.status, refused.body.error]).toEqual([why, 424, expect.stringContaining("was stopped as it started")]);
-      expect([why, await up.exited]).not.toEqual([why, 0]);
+      expect([why, await over(up)]).toEqual([why, "ended"]);
       expect([why, Date.now() - began < 20_000 ? "at once" : "in its own time"]).toEqual([why, "at once"]);
       daemon.store.emit(daemon.identity, "connector.set", { id: "silent", manifest: manifest as unknown as Record<string, unknown> });
     }
@@ -972,7 +975,7 @@ describe("a start, and what is held to what you approved", () => {
       if (look) await daemon.packages.sweep();
       const refused = await calling;
       expect([look, refused.status, refused.body.error]).toEqual([look, 424, expect.stringMatching(look ? /was stopped as it started: you approved another version/ : /changed as it started|was stopped as it started: you approved another version/)]);
-      expect([look, await spawned[before]!.exited]).not.toEqual([look, 0]);
+      expect([look, await over(spawned[before]!)]).toEqual([look, "ended"]);
       expect([look, (await connector("silent"))!.package!.sandbox.state]).not.toEqual([look, "running"]);
       daemon.store.emit(daemon.identity, "connector.set", { id: "silent", manifest: manifest as unknown as Record<string, unknown> });
     }
@@ -1022,7 +1025,7 @@ describe("a start, and what is held to what you approved", () => {
     const held = await arm("callConnector", { connector: "elsewhere", tool: "echo", args: { text: "b" } });
     expect([held.status, held.body.error]).toEqual([409, expect.stringContaining("isn't what you reviewed")]);
     expect(spawned.at(-1)).not.toBe(was);
-    expect(await was.exited).not.toBe(0);
+    expect(await over(was)).toBe("ended");
     await remove("elsewhere");
   });
 
@@ -1044,7 +1047,7 @@ describe("a start, and what is held to what you approved", () => {
     for (let i = 0; i < 50 && refused.status === 200; i++) refused = await arm("callConnector", { connector: "sour", tool: "echo", args: { text: "b" } });
     expect([refused.status, refused.body.error]).toEqual([424, expect.stringContaining("couldn't be listed again")]);
     for (const text of [refused.body.error, await ledgerText(), JSON.stringify(await connector("sour"))]) expect(text).not.toContain("SERVER-SAYS");
-    expect(await server.exited).not.toBe(0);
+    expect(await over(server)).toBe("ended");
     fixtureMode = "";
     expect((await arm("callConnector", { connector: "sour", tool: "echo", args: { text: "c" } })).body.result.body).toBe("echo: c");
     await remove("sour");
@@ -1111,7 +1114,7 @@ describe("a start, and what is held to what you approved", () => {
     const up = spawned.at(-1)!;
     expect((await admin("dismissPackageReview", { id: "leaving" })).status).toBe(200);
     expect((await second).status).toBe(409);
-    expect(await up.exited).not.toBe(0);
+    expect(await over(up)).toBe("ended");
     expect(Date.now() - began < 20_000 ? "at once" : "in its own time").toBe("at once");
     expect((await admin<{ reviews: unknown[] }>("packageReviews")).body.reviews).toEqual([]);
     await until("its volume to go", () => !volumesOf("leaving", "package").length);
@@ -1314,7 +1317,7 @@ describe("the node stopping", () => {
     go();
     removing = Promise.resolve();
     expect(await closing).toBe("stopped");
-    expect(await up.exited).not.toBe(0);
+    expect(await over(up)).toBe("ended");
     local.close();
     await remove("stopping");
   });
