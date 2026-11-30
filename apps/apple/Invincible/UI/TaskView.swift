@@ -467,6 +467,10 @@ private struct TaskThreadView: View {
             if thread.read, task.status == "done" || task.status == "failed" {
                 Divider()
                 ProofSection(session: session, task: task, thread: thread, agent: agent, name: name, canAct: canAct, answers: answers, beside: summaryBeside, open: openProof)
+                // Shipped: its receipt (Receipts), what was done, whose work, its proof, its cost and where it went.
+                if let receipt = Receipts.ship(task, agent: name, prices: session.prices) {
+                    ReceiptCard(receipt: receipt).padding(.bottom, Space.s4)
+                }
             }
             // What you or your agent said that its run never took: it ended first.
             if let never = SteerWords.neverReached(status: task.status, steers: task.steers) {

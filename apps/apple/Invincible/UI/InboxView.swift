@@ -35,12 +35,26 @@ struct InboxView: View {
                     PageNote("What your rules and the heartbeat told you, and what \(Primary.name) noticed about you. News: counted nowhere, and one you dismiss stays quiet until it changes.").padding(.top, Space.s1)
                 }
             }
+            // The approvals sent or failed lately, each its receipt (Receipts): what it did and to what, who asked, who
+            // approved it, what came back. Counted nowhere.
+            let recent = Self.recent(session)
+            if !recent.isEmpty {
+                Section {
+                    ForEach(recent, id: \.action.id) { item in
+                        ReceiptCard(receipt: item.receipt, whole: item.action.receipt)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: Space.s1, leading: Metrics.margin, bottom: Space.s1, trailing: Metrics.margin))
+                    }
+                } header: {
+                    SectionHead("Recent decisions")
+                }
+            }
         }
         .hairlinePage()
         .overlay {
             if !session.inboxLoaded {
                 ProgressView()
-            } else if session.inboxCount == 0 {
+            } else if session.inboxCount == 0, Self.recent(session).isEmpty {
                 ContentUnavailableView("Nothing needs you", systemImage: "checkmark.circle", description: Text("Approvals, keys \(Primary.name) asks for, devices asking to join, its asks to use a Mac, loops it drafted and connectors asked for wait here, each with its answer in place."))
             }
         }
@@ -57,6 +71,18 @@ struct InboxView: View {
             guard let action = session.waiting.first(where: { $0.id == id }) else { return }
             open = action
         }
+    }
+}
+
+extension InboxView {
+    /// The approvals sent or failed, in the order the node lists them, ten at most, each with its receipt.
+    static func recent(_ session: Session) -> [(action: ActionView, receipt: Receipts.Receipt)] {
+        let names = Dictionary((session.team?.agents ?? []).map { ($0.id, $0.name) }) { first, _ in first }
+        return session.actions.lazy.compactMap { action in
+            Receipts.action(action, device: { $0 == session.whoami?.device ? "this \(ThisDevice.kind)" : nil }, agent: { names[$0] }).map { (action, $0) }
+        }
+        .prefix(10)
+        .map(\.self)
     }
 }
 
