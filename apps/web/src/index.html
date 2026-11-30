@@ -2198,9 +2198,12 @@
       .given-row[data-tone="work"] .given-end { color: var(--text); }
       /* A task an outside agent was given (A2A, views/outside.ts): the same row, a button that opens it, its name with its
          host in full after it, so it never passes for one of your agents'. */
-      .given-outside { width: 100%; border: 0; border-radius: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
+      .given-outside { width: 100%; border: 0; border-radius: 0; background: none; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
       .given-outside .given-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .given-host { color: var(--text-3); font-size: var(--fs-12); font-weight: 400; }
+      /* Its host leads its line, whole: what it did is shortened first where the row is narrow. */
+      .given-outside-line { display: flex; min-width: 0; }
+      .given-host { flex: none; max-width: 100%; overflow: hidden; color: var(--text-3); text-overflow: ellipsis; }
+      .given-rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       /* Outside agents: one face for all of them (a globe in a ring, never an agent's glass), their words quoted. Still. */
       .outside-face { display: inline-grid; flex: none; place-items: center; width: var(--outside-size, 24px); height: var(--outside-size, 24px); border-radius: 50%; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text-2); }
       .outside-words { margin: 0; max-height: 40vh; overflow: auto; padding: 10px 12px; border-left: 2px solid var(--border-strong); border-radius: 0 var(--r-md) var(--r-md) 0; background: var(--bg-sunken); color: var(--text); font-size: var(--fs-14); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -2209,6 +2212,7 @@
       .outside-head-text h3 { margin: 0; font-size: var(--fs-18); }
       .outside-head .tech, .outside-page .item-sub .tech { overflow-wrap: anywhere; }
       .outside-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+      .outside-ask { padding: var(--card-pad); }
       .outside-sub { overflow-wrap: anywhere; }
       /* A receipt (ui/receipt.ts, lib/receipt.ts; DESIGN.md, the receipt): after a ship or an approval, what was done, by
          whom, its proof and its cost, in one card filled one step off the page; red only where it failed. Still. */

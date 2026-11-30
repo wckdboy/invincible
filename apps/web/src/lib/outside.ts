@@ -16,9 +16,10 @@ export function signatureWords(signature: OutsideSignature): { word: string; ton
   return { word: "Signed, not checked", tone: "warn", detail: `Its card carries a signature that couldn't be checked: ${signature.why}.` };
 }
 
-/** Its line under its name, wherever it is listed: outside, where, and whether sending to it asks you. */
+/** Its line under its name (beside its Outside badge), wherever it is listed: where, its card, and whether sending to it
+ * asks you. */
 export function outsideLine(agent: Pick<OutsideAgentView, "host" | "signature" | "allowed" | "inHand">): string {
-  return [`Outside · ${agent.host}`, signatureWords(agent.signature).word, agent.allowed ? "sent tasks without asking" : "asks before each task", agent.inHand ? `${agent.inHand} in hand` : null].filter(Boolean).join(" · ");
+  return [agent.host, signatureWords(agent.signature).word, agent.allowed ? "sent tasks without asking" : "asks before each task", agent.inHand ? `${agent.inHand} in hand` : null].filter(Boolean).join(" · ");
 }
 
 /** What a finished task's row says it did: the first sentence of its result, else of what it said, else its title. */
@@ -27,6 +28,16 @@ function didLine(task: OutsideTaskView): string {
   const said = result ?? task.said;
   return said ? firstSentence(said) : task.title;
 }
+
+/** How a task in hand stands, in the card's few words (a phone's row has room for its host and these). */
+const IN_HAND: Partial<Record<OutsideTaskView["state"], string>> = {
+  asks: "Asks you",
+  "input-required": "Asks you",
+  "auth-required": "Sign in",
+  sending: "Sending",
+  submitted: "Sent",
+  working: "Working",
+};
 
 const VERDICT: Partial<Record<OutsideTaskView["state"], string>> = {
   failed: "Failed",
@@ -49,7 +60,7 @@ export function outsideGivenRow(task: OutsideTaskView): GivenRow {
   }
   const verdict = VERDICT[task.state];
   if (verdict) return { ...base, line: task.error ?? task.said ?? task.title, end: "", tone: task.state === "declined" ? "waiting" : "failed", verdict };
-  return { ...base, line: task.title, end: outsideStateWords(task.state), tone: task.state === "working" || task.state === "sending" || task.state === "submitted" ? "work" : "waiting", verdict: null };
+  return { ...base, line: task.title, end: IN_HAND[task.state] ?? outsideStateWords(task.state), tone: task.state === "working" || task.state === "sending" || task.state === "submitted" ? "work" : "waiting", verdict: null };
 }
 
 /** What waits on you of the tasks given to outside agents, the oldest first. */

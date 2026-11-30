@@ -930,9 +930,9 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
                 row?.outside
                   ? h(
                       "button",
-                      { type: "button", class: "given-row given-outside", "data-tone": row.tone, title: `${row.name}'s task, at ${row.outside}`, onclick: () => openOutsideTask(ctx, row.id) },
+                      { type: "button", class: "given-row given-outside", "data-tone": row.tone, title: `${row.name}'s task, at ${row.outside}`, "aria-label": `${row.name}, an outside agent at ${row.outside}: ${row.verdict ? `${row.verdict}, ` : ""}${row.line}${row.end ? `, ${row.end}` : ""}`, onclick: () => openOutsideTask(ctx, row.id) },
                       outsideFace(24),
-                      h("span", { class: "given-text" }, h("strong", { class: "given-name" }, row.name, h("span", { class: "given-host tech" }, ` · outside, ${row.outside}`)), h("span", { class: "given-line" }, row.verdict ? h("span", { class: "given-verdict" }, `${row.verdict} · `) : null, row.line)),
+                      h("span", { class: "given-text" }, h("strong", { class: "given-name" }, row.name), h("span", { class: "given-line given-outside-line" }, h("span", { class: "given-host tech" }, row.outside), h("span", { class: "given-rest" }, "\u00a0· ", row.verdict ? h("span", { class: "given-verdict" }, `${row.verdict} · `) : null, row.line))),
                       row.end ? h("span", { class: "tnum given-end" }, row.end) : null,
                     )
                   : row

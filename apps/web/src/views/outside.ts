@@ -46,6 +46,7 @@ export function outsideSection(ctx: Ctx): HTMLElement | null {
           title: h("span", { class: "agent-row-title" }, h("span", { class: "ellipsis" }, agent.name), badge("Outside", "neutral", "globe")),
           sub: h("span", { class: "outside-sub" }, outsideLine(agent)),
           key: `outside:${agent.id}`,
+          label: `Outside agent ${agent.name}`,
           chevron: true,
           onClick: () => openOutsideAgent(ctx, agent.id),
         }),

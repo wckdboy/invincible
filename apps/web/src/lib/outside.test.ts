@@ -30,7 +30,7 @@ describe("outside agents in the app", () => {
     expect(signatureWords({ state: "verified", alg: "ES256", kid: "k", thumbprint: "t", keyAt: "https://agent.example.test/jwks.json" })).toMatchObject({ word: "Signed", tone: "ok" });
     expect(signatureWords({ state: "unsigned" })).toMatchObject({ word: "Unsigned", tone: "warn" });
     expect(signatureWords({ state: "unverifiable", why: "its key is published elsewhere" })).toMatchObject({ word: "Signed, not checked", tone: "warn", detail: expect.stringContaining("published elsewhere") });
-    expect(outsideLine({ host: "agent.example.test:8443", signature: { state: "unsigned" }, allowed: false, inHand: 2 })).toBe("Outside · agent.example.test:8443 · Unsigned · asks before each task · 2 in hand");
+    expect(outsideLine({ host: "agent.example.test:8443", signature: { state: "unsigned" }, allowed: false, inHand: 2 })).toBe("agent.example.test:8443 · Unsigned · asks before each task · 2 in hand");
   });
 
   test("its tasks are rows of a chat's card, marked outside with its host, done in its own word", () => {
@@ -40,7 +40,7 @@ describe("outside agents in the app", () => {
     const rows = givenRows([done.id, asked.id, failed.id, "task-unknown00000"], { tasks: [], agents: [], outside: [done, asked, failed] });
     expect(rows.map((r) => [r.name, r.outside, r.tone, r.verdict, r.end, r.line])).toEqual([
       ["Trip Planner", "agent.example.test", "passed", null, "Its word", "Day 1: Alfama."],
-      ["Trip Planner", "agent.example.test", "waiting", null, "Asks you to send it", "Three days in Lisbon"],
+      ["Trip Planner", "agent.example.test", "waiting", null, "Asks you", "Three days in Lisbon"],
       ["Trip Planner", "agent.example.test", "failed", "Failed", "", "No trains run there."],
     ]);
     expect(givenHead(rows)).toBe("Gave 3 tasks · 1 done · 1 in hand · 1 didn't pass");

@@ -202,7 +202,7 @@ function decisions(ctx: Ctx, work: Attended): Need[] {
   // An outside agent's (A2A): a task waiting for your yes to go, its question, or a sign-in it needs; each with its host.
   for (const t of outsideAsks(l.outside.value?.tasks ?? [])) {
     const words = outsideAskWords(t);
-    out.push(sheetNeed(`outside:${t.id}`, "outside", leadIcon("globe"), `${t.agentName} · outside, ${t.host}`, t.state === "asks" ? `Send “${t.title}”?` : t.state === "input-required" ? (t.question ?? t.title) : (t.signIn?.what ?? t.title), admin ? (t.state === "asks" ? "Review…" : "Answer…") : null, words.title, () => outsideAskBody(ctx, t) ?? h("p", {}, "It no longer waits on you.")));
+    out.push(sheetNeed(`outside:${t.id}`, "outside", leadIcon("globe"), `${t.agentName} · outside, ${t.host}`, t.state === "asks" ? `Send “${t.title}”?` : `“${(t.state === "input-required" ? t.question : t.signIn?.what) ?? t.title}”`, admin ? (t.state === "asks" ? "Review…" : "Answer…") : null, words.title, () => outsideAskBody(ctx, t) ?? h("p", {}, "It no longer waits on you.")));
   }
   return out;
 }
