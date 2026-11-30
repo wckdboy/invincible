@@ -54,8 +54,17 @@ describe("the installer, as the page tells it", () => {
 });
 
 describe("the apps' feeds", () => {
-  test("as committed: the Mac's an empty channel until its first release; Android's record is a release's, signed with the release key", () => {
-    expect(readAppcast(file("apps/site/public/mac/appcast.xml"), REPO)).toBeNull();
+  test("as committed: each feed is a release's, the Mac's signed for Sparkle, Android's with the release key", () => {
+    // (The Mac's first release was mac-202611301019, 30 November 2026: until then its channel was empty.)
+    const appcast = file("apps/site/public/mac/appcast.xml");
+    const mac = readAppcast(appcast, REPO);
+    expect(mac).not.toBeNull();
+    expect(mac!.build).toMatch(/^20\d{10}$/);
+    expect(mac!.url).toBe(`https://github.com/${REPO}/releases/download/mac-${mac!.build}/Invincible-for-Mac-${mac!.build}.zip`);
+    expect(mac!.bytes).toBeGreaterThan(0);
+    // Sparkle takes an update only with its EdDSA signature (mac-release.sh signs it with the owner's key): a feed without
+    // one fails the build here, never reaching a Mac.
+    expect(appcast).toMatch(/sparkle:edSignature="[A-Za-z0-9+/]{86}==/);
     // (Android's first release was android-202611272240, 27 November 2026: since then the record names a release.)
     const android = readAndroid(file("apps/site/public/android/latest.json"), REPO);
     expect(android).not.toBeNull();
