@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { canonical } from "./canonical.ts";
+import { canonical, type Json } from "./canonical.ts";
 import { type ConnectorManifest, heldClass, isMcpTool } from "./connectors.ts";
 import { sha256B64u } from "./crypto.ts";
+import type { ConnectorPackage } from "./mcp-packages.ts";
 
 /*
  * Standing orders: answers you give in advance. One order names one connector
@@ -91,14 +92,17 @@ export function globMatch(pattern: string, value: string): boolean {
 }
 
 /**
- * What an order is pinned to: the origin, base path and the tool's full definition.
+ * What an order is pinned to: the origin, base path and the tool's full definition (a package's: its pin and reach too).
  * Computed from the manifest as stored, so every replica gets the same answer.
  */
-export function toolDigest(manifest: Pick<ConnectorManifest, "origin" | "basePath" | "mcp" | "tools">, tool: string): string | null {
+export function toolDigest(manifest: Pick<ConnectorManifest, "origin" | "basePath" | "mcp" | "tools" | "package">, tool: string): string | null {
   const definition = Object.hasOwn(manifest.tools, tool) ? manifest.tools[tool] : undefined;
   if (!definition) return null;
   const mcp = manifest.mcp ? { mcp: manifest.mcp.path } : {};
-  return sha256B64u(canonical({ origin: manifest.origin, basePath: manifest.basePath ?? null, ...mcp, tool: definition }));
+  // (A package's: the code it is, how it is started and where it may reach. An update is another thing than you signed.)
+  const { reviewed: _, source: __, limits: ___, ...pin } = manifest.package ?? ({} as Partial<ConnectorPackage>);
+  const pkg = manifest.package ? { package: pin as unknown as Json } : {};
+  return sha256B64u(canonical({ origin: manifest.origin, basePath: manifest.basePath ?? null, ...mcp, ...pkg, tool: definition }));
 }
 
 const pathParams = (path: string) => [...path.matchAll(/\{([^}]*)\}/g)].map((m) => m[1]!);

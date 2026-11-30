@@ -660,4 +660,22 @@ describe("a start, and what is held to what you approved", () => {
     expect([refused.status, refused.body.error]).toEqual([409, expect.stringContaining("changed since")]);
     await remove("moved");
   });
+
+  test("a standing order and a waiting action are for the package they were given for: an update is neither's", async () => {
+    await approved("ordered", { ref: "npm:@example/notes-mcp@1.0.0" });
+    const order = await admin("setOrder", { connector: "ordered", tool: "echo", args: { text: "a" }, days: 1, label: "Echo a" });
+    expect(order.status).toBe(200);
+    expect((await arm("callConnector", { connector: "ordered", tool: "echo", args: { text: "a" } })).body).toMatchObject({ status: "done", result: { body: "echo: a" } });
+    const waiting = await arm<{ action: string }>("callConnector", { connector: "ordered", tool: "echo", args: { text: "b" } });
+    expect(waiting.body).toMatchObject({ status: "asked" });
+    const review = (await admin<{ review: PackageReviewView }>("updatePackage", { id: "ordered", version: "1.1.0" })).body.review;
+    expect((await admin("approvePackage", { id: "ordered", review: review.review })).status).toBe(200);
+    // The same tool, word for word, of other code.
+    expect((await arm("callConnector", { connector: "ordered", tool: "echo", args: { text: "a" } })).body).toMatchObject({ status: "asked" });
+    const count = spawned.length;
+    const sent = await admin("decideAction", { id: waiting.body.action, approve: true });
+    expect(JSON.stringify(sent.body)).toContain("updated since");
+    expect(spawned.length).toBe(count);
+    await remove("ordered");
+  });
 });

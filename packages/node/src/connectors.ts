@@ -1118,6 +1118,8 @@ export class ConnectorService {
       const manifest = this.manifest(action.connector);
       const request = buildCall(manifest, action.tool, ConnectorArgs.parse(action.args));
       if (request.target !== action.target) throw new ConnectorCallError(409, "the connector changed since you approved this; not sent");
+      // A package's: asked of the code it was then. Reviewed again since (another version, another reach), it is asked anew.
+      if (manifest.package && this.o.store.lww(`connector:${manifest.id}`)!.hlc > action.requestedAt) throw new ConnectorCallError(409, `${manifest.label} was updated since this was asked: it is asked again of what it is now`);
       sending = true;
       // A native is told whether the approval was its own, and what it stood on when that was just now.
       result = await this.send(manifest, request, context ?? { own: action.self });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { canonical, ConnectorManifest, ConnectorPackage, packageOrigin, parsePackageRef, pinnedDefinition, reviewDigest, sha256B64u } from "../src/index.ts";
+import { canonical, ConnectorManifest, ConnectorPackage, packageOrigin, parsePackageRef, pinnedDefinition, reviewDigest, sha256B64u, toolDigest } from "../src/index.ts";
 
 /*
  * A connector that is an MCP server shipped as a package (mcp-packages.ts): pinned by an exact version and its digest,
@@ -173,6 +173,16 @@ describe("a review", () => {
 });
 
 describe("what a tool of a package's is held to", () => {
+  const manifest = (over: Partial<ConnectorPackage> = {}) => ConnectorManifest.parse({ id: "everything", label: "Everything", origin: packageOrigin("everything", npm), mcp: { path: "/" }, package: { ...npm, ...over }, tools: { echo: { remote: "echo", description: "Echo.", class: "outward", schema: "s".repeat(43) } } });
+
+  test("an order over it is for its code, how it is started and where it may reach: any of them changed is another", () => {
+    const digest = toolDigest(manifest(), "echo");
+    const changes: Partial<ConnectorPackage>[] = [{ version: "9.9.9" }, { digest: `sha512-${"B".repeat(86)}==` }, { lock: { digest: "Z".repeat(43), packages: 1 } }, { args: ["other"] }, { env: { OTHER: { secret: "everything.OTHER" } } }, { reach: ["https://api.example.com"] }];
+    for (const change of changes) expect([change, toolDigest(manifest(change), "echo") === digest]).toEqual([change, false]);
+    // (Reviewed again as it was, or given other caps, it is what you signed for.)
+    expect(toolDigest(manifest({ reviewed: { at: 99, by: "another" }, limits: { cpus: 2 } }), "echo")).toBe(digest);
+  });
+
   test("its definition as a review shows it is what its pin is of", () => {
     const tool = { name: "echo", title: "Echo", description: "Say it.", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } };
     const { definition, pin } = pinnedDefinition(tool);
