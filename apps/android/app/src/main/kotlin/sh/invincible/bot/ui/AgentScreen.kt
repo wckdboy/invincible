@@ -57,6 +57,7 @@ import sh.invincible.bot.core.ChatList
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.AgentState
 import sh.invincible.bot.core.NodeError
+import sh.invincible.bot.core.Once
 import sh.invincible.bot.core.ResultWords
 import sh.invincible.bot.core.Roster
 import sh.invincible.bot.core.Speaker
@@ -292,21 +293,28 @@ private fun Timeline(
             placeholder = placeholder,
             asTask = if (assignee != null) "Give it as a task" else null,
             taskPlaceholder = taskPlaceholder,
-            sending = false,
-            onSend = { text, task ->
-                val r = room ?: return@Composer
-                scope.launch {
+            edited = { room?.let { Once.at("message $it").edited() } },
+            onSend = { text, task, done ->
+                val r = room ?: return@Composer done(false)
+                val c = app.client ?: return@Composer done(false)
+                val one = Once.at("message $r")
+                // (Sent whether or not the page is left meanwhile: called off on its way it may have gone all the same.)
+                app.launch {
                     try {
-                        if (task && assignee != null) {
+                        val again = one.lostWith(text)
+                        if (again != null) c.once(one, again.path, again.body)
+                        else if (task && assignee != null) {
                             val title = text.lineSequence().first().take(200)
-                            app.client?.post("/api/team/tasks", Json.obj("room" to r, "assignee" to assignee, "title" to title, "goal" to text))
+                            c.once(one, "/api/team/tasks", Json.obj("room" to r, "assignee" to assignee, "title" to title, "goal" to text))
                         } else {
-                            app.client?.post("/api/team/messages", Json.obj("room" to r, "text" to text))
+                            c.once(one, "/api/team/messages", Json.obj("room" to r, "text" to text))
                         }
+                        done(true)
                         read()
                         app.refresh()
                     } catch (e: NodeError) {
                         problem = e.message
+                        done(false)
                     }
                 }
             },
@@ -526,22 +534,28 @@ internal fun ShipDialog(app: AppModel, t: Json, done: () -> Unit) {
  * send): chosen, the + shows it (the task's mark in the ink) and [taskPlaceholder] is in the box.
  */
 @Composable
-fun Composer(placeholder: String, asTask: String?, sending: Boolean, stop: (() -> Unit)? = null, taskPlaceholder: String? = null, onSend: (String, Boolean) -> Unit) {
+fun Composer(placeholder: String, asTask: String?, stop: (() -> Unit)? = null, taskPlaceholder: String? = null, edited: () -> Unit = {}, onSend: (String, Boolean, done: (Boolean) -> Unit) -> Unit) {
     var text by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
     var task by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     fun send() {
-        if (text.isBlank() || sending) return
-        onSend(text.trim(), task)
-        text = ""
+        val words = text.trim()
+        if (words.isEmpty() || sending) return
+        sending = true
+        // (The box empties once they went: words that didn't go are still yours to send.)
+        onSend(words, task) { went ->
+            sending = false
+            if (went && text.trim() == words) text = ""
+        }
     }
     // The pill, as the chat's: the same words as a task (a toggle) on the left, the words, and Send (or Stop) on the right.
     val brand = LocalBrand.current
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = Space.s3, vertical = Space.s2)) {
         ComposerBox(
             focus = focus,
-            field = { ComposerField(text, { text = it }, if (task && taskPlaceholder != null) taskPlaceholder else placeholder, focus, enter = ::send) },
+            field = { ComposerField(text, { if (it != text) edited(); text = it }, if (task && taskPlaceholder != null) taskPlaceholder else placeholder, focus, enter = ::send) },
             leading = {
                 if (asTask != null) {
                     Box {

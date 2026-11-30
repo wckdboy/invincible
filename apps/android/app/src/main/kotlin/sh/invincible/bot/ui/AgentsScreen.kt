@@ -51,6 +51,7 @@ import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.AgentState
 import sh.invincible.bot.core.NodeError
+import sh.invincible.bot.core.Once
 import sh.invincible.bot.core.Roster
 import sh.invincible.bot.core.RosterRow
 import sh.invincible.bot.core.Primary
@@ -256,6 +257,7 @@ private fun RoomSeat(row: RosterRow, onClick: () -> Unit) {
 @Composable
 internal fun GiveDialog(app: AppModel, done: () -> Unit) {
     var goal by remember { mutableStateOf("") }
+    val giving = remember { Once() }
     var said by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -269,7 +271,7 @@ internal fun GiveDialog(app: AppModel, done: () -> Unit) {
                 val lines = linesThatFit(3, maxHeight)
                 Column(Modifier.roomForLabels().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
                     Text("The agent best suited to it takes it. You'll see who in its row.", style = MaterialTheme.typography.bodyMedium)
-                    OutlinedTextField(value = goal, onValueChange = { goal = it }, label = { Text("What's to be done") }, minLines = lines, modifier = Modifier.fillMaxWidth().keptInViewWithKeyboard())
+                    OutlinedTextField(value = goal, onValueChange = { if (it != goal) giving.edited(); goal = it }, label = { Text("What's to be done") }, minLines = lines, modifier = Modifier.fillMaxWidth().keptInViewWithKeyboard())
                     said?.let { Text(it, color = LocalBrand.current.needs) }
                 }
             }
@@ -279,7 +281,7 @@ internal fun GiveDialog(app: AppModel, done: () -> Unit) {
                 sending = true
                 scope.launch {
                     try {
-                        val given = app.client?.post("/api/team/give", Json.obj("goal" to goal.trim()))
+                        val given = app.client?.once(giving, "/api/team/give", Json.obj("goal" to goal.trim()))
                         app.refresh()
                         said = null
                         given?.let { done() }

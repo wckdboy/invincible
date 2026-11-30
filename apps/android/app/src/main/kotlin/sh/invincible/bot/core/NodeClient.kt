@@ -37,6 +37,11 @@ class NodeError(
     val unproven: Boolean = false,
     /** Refused (401) though the node knows this phone, its whoami holding: how this build signs requests is older than the node takes (NodeSession.refusal). */
     val outdated: Boolean = false,
+    /** A change that may have gone through: it was sent, and nobody knows what came of it (its answer was lost). */
+    val unknown: Boolean = false,
+    /** And it is the node itself that says so: what it passed on to another node was lost there, and a repeat of it would be
+     * answered so too. */
+    val unknownByNode: Boolean = false,
 ) : Exception(message) {
     companion object {
         /** Asked before the session's proof held (NodeSession): not sent, and it is asked again once the node has proved itself. */
@@ -51,11 +56,16 @@ class NodeError(
 
         fun from(status: Int, contentType: String?, date: String?, body: ByteArray): NodeError {
             val serverTime = date?.let { runCatching { httpDate().parse(it)?.time }.getOrNull() }
-            if (status in listOf(502, 503, 504) && contentType?.contains("application/json") != true) {
-                return NodeError(status, "Invincible's node isn't answering ($status). It may be restarting.", serverTime, unreachable = true)
+            // The node always answers in JSON, so anything else is what stands between: the proxy in front of a node that's
+            // away, an edge whose own time ran out (524) or that failed on its own account (520). Nothing is known of what it
+            // was asked for. Not a request too large to be taken (413): whoever says it, it was refused before it was read.
+            if (status != 413 && contentType?.contains("application/json", ignoreCase = true) != true) {
+                val said = if (status in 502..504) "Invincible's node isn't answering ($status). It may be restarting." else "Something in front of the node answered $status."
+                return NodeError(status, said, serverTime, unreachable = true, unknown = true)
             }
-            val said = runCatching { Json.parse(String(body, Charsets.UTF_8))["error"].string }.getOrNull()
-            return NodeError(status, said ?: "The node answered $status.", serverTime)
+            val json = runCatching { Json.parse(String(body, Charsets.UTF_8)) }.getOrNull()
+            val unknown = json["unknown"].bool == true
+            return NodeError(status, json["error"].string ?: "The node answered $status.", serverTime, unknown = unknown, unknownByNode = unknown)
         }
 
         /** A long-running answer has already sent 200 when its work fails: the failure arrives as exactly `{error, status}`. */
@@ -92,6 +102,9 @@ class NodePin(node: String? = null, proofFirst: Boolean = false) {
     val refused: NodeError? get() = refusal.get()
     fun pin(node: String) = pinned.set(node)
     fun refuse(why: NodeError) = refusal.set(why)
+
+    /** Whether it takes a change's key, as its whoami said when its proof held (ChangeKey): one from before refuses it. */
+    @Volatile var takesKeys = false
     /** Its refusal lifted: only by a proof that holds (NodeSession's Try again), never before whoami has answered. */
     fun clear() = refusal.set(null)
 }
@@ -102,7 +115,7 @@ class NodePin(node: String? = null, proofFirst: Boolean = false) {
  * app do. Nothing is cached, and a redirect is never followed: a signed request goes only where it was meant to go.
  * Nothing is retried either: a nonce is spent once, so a request is only ever signed afresh.
  */
-class NodeClient(val origin: String, private val signer: Signer, val pin: NodePin = NodePin()) {
+class NodeClient(val origin: String, private val signer: Signer, val pin: NodePin = NodePin(), private val repeated: (String) -> Unit = {}) {
     private val host: String = runCatching { URL(origin).host }.getOrNull() ?: "the node"
 
     /**
@@ -132,15 +145,24 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
             c.doOutput = true
             c.setRequestProperty("content-type", "application/json")
             c.setFixedLengthStreamingMode(body.size)
+            // (Connected first: what couldn't be was never sent, and isn't said to have maybe gone through.)
+            try {
+                c.connect()
+            } catch (e: IOException) {
+                throw NotSent(e)
+            }
             c.outputStream.use { it.write(body) }
         }
         return c
     }
 
+    /** Nothing answered before any of it was sent. */
+    private class NotSent(override val cause: IOException) : IOException(cause)
+
     /** The node couldn't be reached, in words: never the network library's own text, which names its classes and objects. */
     private fun unreachable(e: IOException): NodeError = NodeError(
         0,
-        when (e) {
+        when ((e as? NotSent)?.cause ?: e) {
             is SocketTimeoutException -> "No answer from $host in time."
             is java.net.ConnectException -> "Nothing answers at $host. Is the node running?"
             is java.net.UnknownHostException -> "$host can't be found from this phone. Is it on your tailnet?"
@@ -148,6 +170,7 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
             else -> "Lost the connection to $host."
         },
         unreachable = true,
+        unknown = e !is NotSent,
     )
 
     /** The connection went under what was read from it: the network's doing, unless whoever read it has gone, which ends it
@@ -172,7 +195,7 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
             val json = if (data.isEmpty()) Json.Obj(emptyMap()) else try {
                 Json.parse(String(data, Charsets.UTF_8))
             } catch (e: JsonError) {
-                throw NodeError(200, "The node's answer wasn't what this app reads (${e.message}).")
+                throw NodeError(200, "The node's answer wasn't what this app reads (${e.message}).", unknown = true)
             }
             if (method == "POST") NodeError.late(json)?.let { throw it }
             json
@@ -191,6 +214,34 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
     suspend fun post(path: String, body: Json): Json = send("POST", path, body)
 
     /**
+     * A change that isn't safe to repeat, sent with a key so that it happens once however often it is sent ([Once], its
+     * place's), to a node that takes one; to one from before, without, as ever. One whose answer was lost is held, and
+     * fails as one that may have gone through. A repeat that was answered with what the first had done says when
+     * ([repeated]), wherever it was sent from.
+     */
+    suspend fun once(one: Once, path: String, body: Json.Obj): Json {
+        val sent = one.begin(path, body)
+        val keyed = pin.takesKeys
+        // (Called off on its way, it may have gone through too.)
+        var lost = true
+        try {
+            val said = send("POST", path, if (keyed) sent.keyed else sent.body)
+            lost = false
+            ChangeKey.alreadyDone(said)?.let(repeated)
+            return said
+        } catch (e: NodeError) {
+            lost = e.unknown && !e.unknownByNode
+            throw changeFailed(e, keyed)
+        } finally {
+            one.end(sent, lost)
+        }
+    }
+
+    /** A change that failed, as its place is told it: one nobody knows the outcome of, that it may have gone through. */
+    private fun changeFailed(e: NodeError, keyed: Boolean): NodeError =
+        if (e.unknown) NodeError(e.status, Unknown.said(e.message ?: "", keyed, e.unknownByNode), e.serverTime, e.unreachable, unknown = true, unknownByNode = e.unknownByNode) else e
+
+    /**
      * A GET answered with server-sent events that stays open (the live stream, GET /api/live): `alive` on every line it
      * sends, its beats included, and `event` for each payload. Returns when it ends, and throws as [get] does. Its beats
      * are watched by whoever opened it (LiveLink), which closes it with what `opened` is handed, at once, from any thread
@@ -206,6 +257,34 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
      * collection ends the watching and nothing else: a turn the node owns runs on to its end, and can be attached to again.
      */
     fun events(path: String, body: Json, alive: () -> Unit = {}): Flow<Json> = sse("POST", path, body.text().toByteArray(Charsets.UTF_8), 120_000, alive)
+
+    /**
+     * A message to your agent, with its key ([once]'s): its turn's events, from its start; sent again after its answer was
+     * lost, the same turn's. Its first event says that it was taken; ended before one, it may have gone through, and is held.
+     */
+    fun chat(one: Once, body: Json.Obj, alive: () -> Unit = {}): Flow<Json> = flow {
+        val sent = one.begin(CHAT, body)
+        val keyed = pin.takesKeys
+        var told = false
+        fun tell(lost: Boolean) {
+            if (!told) one.end(sent, lost)
+            told = true
+        }
+        try {
+            events(CHAT, if (keyed) sent.keyed else sent.body, alive).collect { event ->
+                tell(lost = false)
+                emit(event)
+            }
+            if (!told) throw NodeError(0, "$host stopped answering.", unreachable = true, unknown = true)
+        } catch (e: NodeError) {
+            if (told) throw e
+            tell(lost = e.unknown && !e.unknownByNode)
+            throw changeFailed(e, keyed)
+        } finally {
+            // (Left before a word of it came: it may have gone through, and stays the same message.)
+            tell(lost = true)
+        }
+    }
 
     /**
      * An agent's desktop as you watch it (POST /api/team/desktop/stream): its frames, each whole as its last byte comes
@@ -298,6 +377,8 @@ class NodeClient(val origin: String, private val signer: Signer, val pin: NodePi
         }
     }.flowOn(Dispatchers.IO)
 }
+
+private const val CHAT = "/api/chat"
 
 /**
  * Calls `close` as soon as the coroutine it is called in is cancelled, or at once if it already is. A read blocked on a

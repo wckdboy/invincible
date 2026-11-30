@@ -73,6 +73,7 @@ import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
+import sh.invincible.bot.core.Once
 import sh.invincible.bot.core.Receipts
 import sh.invincible.bot.core.ResultWords
 import sh.invincible.bot.core.Roster
@@ -255,36 +256,39 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
             // While it runs: Steer this task (it's told at its next safe point, and its proof is judged against your steer
             // too), or Queue for after it (a task given to the same agent once this one ends). Otherwise a word to its room.
             val running = task.status == "running"
-            MessageDock(
-                placeholder = if (running) "Steer this task…" else "Tell $name…",
-                key = "task:${task.id}",
-                hint = when (task.status) { "running" -> "Steered, $name is told at its next safe point"; "queued" -> "$name answers before starting on it"; else -> null },
-                also = if (running) "Queue for after it" to { words: String ->
-                    scope.launch {
-                        try {
-                            app.client?.post("/api/team/tasks", Json.obj("room" to task.room, "assignee" to task.assignee, "title" to words.lineSequence().first().take(200), "goal" to words, "dependsOn" to listOf(task.id)))
-                            problem = null
-                            app.refresh()
-                        } catch (e: NodeError) {
-                            problem = e.message
-                        }
-                    }
-                    true
-                } else null,
-            ) { words ->
-                scope.launch {
+            val one = Once.at("task ${task.id}")
+            // (Sent whether or not the page is left meanwhile. One whose answer was lost, with these very words, goes where it
+            // went first: a steer that landed, sent as a message once its task had ended, was said twice.)
+            fun deliver(words: String, path: String, body: Json.Obj, done: (Boolean) -> Unit) {
+                val c = app.client ?: return done(false)
+                app.launch {
                     try {
-                        if (running) app.client?.post("/api/team/steer", Json.obj("task" to task.id, "text" to words))
-                        else app.client?.post("/api/team/messages", Json.obj("room" to task.room, "text" to words))
+                        val again = one.lostWith(words)
+                        val went = again?.path ?: path
+                        c.once(one, went, again?.body ?: body)
                         problem = null
-                        room = app.client?.post("/api/team/room", Json.obj("id" to task.room)) ?: room
+                        done(true)
+                        if (went == "/api/team/tasks") return@launch app.refresh()
+                        room = c.post("/api/team/room", Json.obj("id" to task.room))
                         list.toEnd()
                     } catch (e: NodeError) {
                         // (Its own words: it has ended, or has been steered as many times as one task takes.)
                         problem = e.message
+                        done(false)
                     }
                 }
-                true
+            }
+            MessageDock(
+                placeholder = if (running) "Steer this task…" else "Tell $name…",
+                key = "task:${task.id}",
+                hint = when (task.status) { "running" -> "Steered, $name is told at its next safe point"; "queued" -> "$name answers before starting on it"; else -> null },
+                also = if (running) "Queue for after it" to { words: String, done: (Boolean) -> Unit ->
+                    deliver(words, "/api/team/tasks", Json.obj("room" to task.room, "assignee" to task.assignee, "title" to words.lineSequence().first().take(200), "goal" to words, "dependsOn" to listOf(task.id)), done)
+                } else null,
+                edited = one::edited,
+            ) { words, done ->
+                if (running) deliver(words, "/api/team/steer", Json.obj("task" to task.id, "text" to words), done)
+                else deliver(words, "/api/team/messages", Json.obj("room" to task.room, "text" to words), done)
             }
         }
         if (sideBySide) {
@@ -817,6 +821,7 @@ internal fun GiveAgainDialog(app: AppModel, task: TeamTask, opened: (String) -> 
     val scope = rememberCoroutineScope()
     var said by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
+    val giving = remember(task) { Once() }
     val body = remember(task) { TaskWords.giveAgain(task) }
     AlertDialog(
         onDismissRequest = done,
@@ -833,7 +838,7 @@ internal fun GiveAgainDialog(app: AppModel, task: TeamTask, opened: (String) -> 
                 sending = true
                 scope.launch {
                     try {
-                        val made = app.client?.post("/api/team/tasks", body as Json.Obj)
+                        val made = app.client?.once(giving, "/api/team/tasks", body as Json.Obj)
                         app.refresh()
                         made?.get("task")?.get("id")?.string?.let(opened) ?: done()
                     } catch (e: NodeError) {

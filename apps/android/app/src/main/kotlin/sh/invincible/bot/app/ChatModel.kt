@@ -11,6 +11,8 @@ import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.Live
 import sh.invincible.bot.core.LookNote
 import sh.invincible.bot.core.NodeError
+import sh.invincible.bot.core.Once
+import sh.invincible.bot.core.Unknown
 import sh.invincible.bot.core.long
 import sh.invincible.bot.core.bool
 import sh.invincible.bot.core.get
@@ -34,6 +36,8 @@ data class Bubble(
     /** When the message began (ms) and ended (ms, on an answer): where a chat places the tasks an answer gave (Given.toTurns). */
     val startedAt: Long? = null,
     val endedAt: Long? = null,
+    /** An answer lost before a word of it came: your message may have gone through, and Retry sends it as it went. */
+    val lost: Boolean = false,
 ) {
     val mine: Boolean get() = role == "user" && look == null
     val streaming: Boolean get() = status == "streaming"
@@ -67,6 +71,9 @@ internal fun bubblesOf(messages: List<Json>): List<Bubble> = messages.map { m ->
         endedAt = m["endedAt"].long,
     )
 }
+
+private const val QUEUE = "/api/conversations/queue"
+private const val STEER = "/api/turns/steer"
 
 class ChatModel(private val app: AppModel) {
     private val _conversation = MutableStateFlow<String?>(null)
@@ -289,7 +296,31 @@ class ChatModel(private val app: AppModel) {
             "conversation" to id,
             "messages" to listOf(mapOf("role" to "user", "content" to words, "attachments" to attachments.ifEmpty { null })),
         )
-        stream { alive -> c.events("/api/chat", body, alive) }
+        ask(c, Asked(Once(), body))
+    }
+
+    /** A message as it was sent, for as long as it may have to go again as it was (its answer was lost; the web's sentFor). */
+    private class Asked(val one: Once, val body: Json.Obj)
+    private var asked: Asked? = null
+
+    private fun ask(c: sh.invincible.bot.core.NodeClient, message: Asked) {
+        asked = message
+        stream(message.takeIf { c.pin.takesKeys }) { alive -> c.chat(message.one, message.body, alive) }
+    }
+
+    /**
+     * Retry, on an answer lost before a word of it came: your message goes as it went, as the same message, whose turn is
+     * watched where it began one. Past the five minutes it is held it is another, asked again in the first one's place.
+     */
+    fun retry() {
+        val c = app.client ?: return
+        val was = asked ?: return
+        val shown = _bubbles.value
+        if (_live.value || shown.lastOrNull()?.lost != true) return
+        _bubbles.value = shown.dropLast(1) + Bubble("assistant", "", "streaming", startedAt = System.currentTimeMillis())
+        if (was.one.lostWhere { true } != null) return ask(c, was)
+        val kept = was.body["conversation"].string != null
+        ask(c, Asked(Once(), if (kept) Json.Obj(was.body.fields + ("retry" to Json.Bool(true))) else was.body))
     }
 
     private fun attachTo(turnId: String) {
@@ -310,8 +341,9 @@ class ChatModel(private val app: AppModel) {
      * Watches a turn's stream. It beats as the node's live stream does: silent for three of the node's beats (`beat`), or
      * when the live stream is lost or the network changes under it, it is gone (a half-open link, a node gone from the
      * network), and the turn is attached to again, which replays it from its start; with no turn to attach to yet, it says so.
+     * [mine]: your message, sent with its key, whose answer this is.
      */
-    private fun stream(events: (alive: () -> Unit) -> kotlinx.coroutines.flow.Flow<Json>) {
+    private fun stream(mine: Asked? = null, events: (alive: () -> Unit) -> kotlinx.coroutines.flow.Flow<Json>) {
         leave()
         _live.value = true
         _problem.value = null
@@ -322,7 +354,7 @@ class ChatModel(private val app: AppModel) {
                 events { heard.set(android.os.SystemClock.elapsedRealtime()) }.collect { e -> take(e) }
                 finish("done")
             } catch (e: NodeError) {
-                finish("failed", e.message)
+                finish("failed", e.message, lost = mine?.one?.lostWhere { true } != null)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -347,7 +379,7 @@ class ChatModel(private val app: AppModel) {
                 if (again != null) attachTo(again) else {
                     watch = null
                     _live.value = false
-                    finish("failed", "Its answer stopped coming: the link to the node went quiet. Open the chat again to read it.")
+                    finish("failed", "Its answer stopped coming: the link to the node went quiet. Open the chat again to read it.", lost = mine != null)
                 }
             }
         }
@@ -370,9 +402,9 @@ class ChatModel(private val app: AppModel) {
         _bubbles.value = shown.dropLast(1) + change(last)
     }
 
-    private fun finish(status: String, error: String? = null) {
+    private fun finish(status: String, error: String? = null, lost: Boolean = false) {
         val now = System.currentTimeMillis()
-        answer { if (it.streaming) it.copy(status = status, error = error ?: it.error, endedAt = it.endedAt ?: now) else it }
+        answer { if (it.streaming) it.copy(status = status, error = error ?: it.error, endedAt = it.endedAt ?: now, lost = lost) else it }
         if (error != null) _problem.value = error
     }
 
@@ -427,6 +459,17 @@ class ChatModel(private val app: AppModel) {
         if (!_live.value && running != null && running != Json.Null && running["watchable"].bool != false) running["id"].string?.let { attachTo(it) }
     }
 
+    /** What goes from this chat's box while it works and may have to go again: the chat's, or the one not kept yet's. */
+    private val place: Once get() = Once.at("chat ${_conversation.value ?: "unkept"}")
+
+    /** The box's words were edited, or put there by the page: what is sent next is another message. */
+    fun edited() = place.edited()
+
+    /** One sent while it worked whose answer was lost, with these very words: it goes where it went first, as the same
+     * change, whatever it would be now (a steer that landed, sent as a message once its turn had ended, was a second turn). */
+    fun wentAs(text: String): Composer.Action? =
+        place.lostWith(text.trim())?.let { if (it.path == QUEUE) Composer.Action.QUEUE else Composer.Action.STEER }
+
     /**
      * What's in the box while it works: steered into the turn under way (it's told at its next safe point), or queued on
      * the node behind the chat (sent when it's done). A queue asked of a chat the node doesn't keep steers. True: it went
@@ -436,31 +479,35 @@ class ChatModel(private val app: AppModel) {
         val words = text.trim()
         val c = app.client ?: return false
         if (words.isEmpty()) return false
-        val action = if (how == Composer.Action.QUEUE && !canQueue) Composer.Action.STEER else how
+        val one = place
+        val again = one.lostWith(words)
+        val action = wentAs(words) ?: if (how == Composer.Action.QUEUE && !canQueue) Composer.Action.STEER else how
         _notice.value = null
         app.launch {
             try {
                 if (action == Composer.Action.QUEUE) {
-                    val view = c.post("/api/conversations/queue", Json.obj("conversation" to _conversation.value, "text" to words, "role" to "planner"))
+                    val view = c.once(one, QUEUE, again?.body ?: Json.obj("conversation" to _conversation.value, "text" to words, "role" to "planner"))
                     readQueue(view)
-                    // It'd finished meanwhile, so its turn came at once: watched from here.
-                    if (view["started"].let { it != null && it != Json.Null } && !_live.value) rereadQueue()
+                    // It'd finished meanwhile, so its turn came at once (or has had its turn since it was first sent): watched from here.
+                    if ((view["started"].let { it != null && it != Json.Null } || view["repeated"] != null) && !_live.value) rereadQueue()
                 } else {
-                    val t = turn
+                    val t = again?.body?.get("turn").string ?: turn
                     if (t == null) {
                         _returned.value = words
                         _notice.value = "Not sent yet" to Composer.JUST_STARTING
                         return@launch
                     }
-                    c.post("/api/turns/steer", Json.obj("turn" to t, "text" to words))
-                    _steering.value = _steering.value + words
+                    val said = c.once(one, STEER, again?.body ?: Json.obj("turn" to t, "text" to words))
+                    if (said["repeated"] == null && turn == t) _steering.value = _steering.value + words
+                    // (Taken already, by a turn that may have ended since: the chat says how.)
+                    else if (!_live.value) _conversation.value?.let { read(it, attach = true) }
                 }
             } catch (e: NodeError) {
                 // It finished while you typed: it's simply your next message.
-                if (e.status == 409 && action == Composer.Action.STEER && !_live.value) send(words)
+                if (e.status == 409 && action == Composer.Action.STEER && !_live.value && !e.unknown) send(words)
                 else {
                     _returned.value = words
-                    _notice.value = "Not sent" to (e.message ?: "")
+                    _notice.value = Unknown.titled("Not sent", e)
                 }
             }
         }

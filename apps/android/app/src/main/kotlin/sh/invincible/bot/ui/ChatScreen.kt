@@ -266,7 +266,7 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
                     val i = item.index
                     val b = bubbles[i]
                     if (i in marks) b.at?.let { TimeMark(times.mark(it, minute * 60_000)) }
-                    Message(b, if (i == bubbles.lastIndex && !live) { choice -> chat.send(choice) } else null)
+                    Message(b, if (i == bubbles.lastIndex && !live) { choice -> chat.send(choice) } else null, retry = if (b.lost && i == bubbles.lastIndex && !live) chat::retry else null)
                     placed[i]?.takeIf { it.isNotEmpty() }?.let { ids ->
                         GivenCard(
                             ids = ids,
@@ -451,14 +451,23 @@ internal fun ChatComposer(app: AppModel, live: Boolean, offered: Pair<Int, Strin
     LaunchedEffect(shared) {
         val s = shared ?: return@LaunchedEffect
         app.shared.value = null
-        s.words?.let { text = if (text.isBlank()) it else "$text\n\n$it" }
+        s.words?.let {
+            text = if (text.isBlank()) it else "$text\n\n$it"
+            app.chat.edited()
+        }
         for (picture in s.pictures) {
             addPhoto(picture).join()
         }
     }
     val textFile = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri -> uri?.let { u -> add { Attachments.text(context, u) } } }
-    LaunchedEffect(offered) { offered?.let { text = it.second } }
-    // Words that didn't reach it, or weren't sent while it worked: back in the box.
+    LaunchedEffect(offered) {
+        offered?.let {
+            text = it.second
+            app.chat.edited()
+        }
+    }
+    // Words that didn't reach it, or weren't sent while it worked: back in the box (as they went: sent again, they are the
+    // same message where their answer was lost).
     val returned by app.chat.returned.collectAsState()
     LaunchedEffect(returned) {
         val back = returned ?: return@LaunchedEffect
@@ -502,6 +511,10 @@ internal fun ChatComposer(app: AppModel, live: Boolean, offered: Pair<Int, Strin
         fun send() {
             val client = app.client ?: return
             if ((text.isBlank() && files.isEmpty()) || sending) return
+            if (files.isEmpty()) app.chat.wentAs(text)?.let { how ->
+                if (app.chat.deliver(how, text)) text = ""
+                return
+            }
             sending = true
             scope.launch {
                 try {
@@ -527,7 +540,10 @@ internal fun ChatComposer(app: AppModel, live: Boolean, offered: Pair<Int, Strin
             field = {
                 ComposerField(
                     value = text,
-                    onValueChange = { text = it },
+                    onValueChange = {
+                        if (it != text) app.chat.edited()
+                        text = it
+                    },
                     placeholder = "Ask ${Primary.name}",
                     focus = focus,
                     enter = { if (live) steerOrQueue(sh.invincible.bot.core.Composer.Action.STEER) else send() },
@@ -666,7 +682,7 @@ internal fun TimeMark(words: String) {
 }
 
 @Composable
-private fun Message(b: Bubble, choose: ((String) -> Unit)?) {
+private fun Message(b: Bubble, choose: ((String) -> Unit)?, retry: (() -> Unit)? = null) {
     val brand = LocalBrand.current
     // A look of its come back: its own note, never shown as yours.
     b.look?.let { look ->
@@ -690,6 +706,7 @@ private fun Message(b: Bubble, choose: ((String) -> Unit)?) {
                 Text(b.steps.lastOrNull() ?: if (b.text.isEmpty()) "Thinking" else "Writing", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             b.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = brand.failed) }
+            retry?.let { AnswerPill("Retry", it) }
             if (b.status == "stopped" && b.error == null) Text("Stopped", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         },
         content = if (b.text.isEmpty()) null else ({ Markdown(b.text, choose = choose) }),

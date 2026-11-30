@@ -32,7 +32,8 @@ import sh.invincible.bot.app.AppModel
 
 /**
  * The banner over the page while the node can't be reached (its live stream down: a dead link is told within seconds),
- * with Retry, and "Reconnected" for a moment once it is again. The web's words (lib/alerts.ts CONNECTION).
+ * with Retry, and "Reconnected" for a moment once it is again. The web's words (lib/alerts.ts CONNECTION). While it has
+ * nothing to say, what passes is said there for a moment ([AppModel.passing]).
  */
 @Composable
 fun ReachBanner(app: AppModel, modifier: Modifier = Modifier) {
@@ -56,8 +57,14 @@ fun ReachBanner(app: AppModel, modifier: Modifier = Modifier) {
             null -> said = null
         }
     }
+    val passing by app.passing.collectAsState()
+    LaunchedEffect(passing) {
+        if (passing == null) return@LaunchedEffect
+        delay(4_000)
+        app.passing.value = null
+    }
     val brand = LocalBrand.current
-    AnimatedVisibility(said != null, modifier, enter = fadeIn(), exit = fadeOut()) {
+    AnimatedVisibility(said != null || passing != null, modifier, enter = fadeIn(), exit = fadeOut()) {
         Row(
             Modifier
                 .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -69,9 +76,9 @@ fun ReachBanner(app: AppModel, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(if (said == RECONNECTED) CheckIcon else AlertIcon, null, Modifier.size(16.dp), tint = brand.ink)
+            Icon(if (said == UNREACHABLE) AlertIcon else CheckIcon, null, Modifier.size(16.dp), tint = brand.ink)
             Text(
-                if (said == RECONNECTED) "Reconnected" else "Can't reach your agent right now. What you see may be out of date.",
+                if (said == RECONNECTED) "Reconnected" else if (said == null) passing ?: "" else "Can't reach your agent right now. What you see may be out of date.",
                 Modifier.weight(1f, fill = false).padding(vertical = 10.dp),
                 color = brand.ink,
                 style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,

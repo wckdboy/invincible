@@ -34,6 +34,7 @@ import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeClient
 import sh.invincible.bot.core.NodePin
 import sh.invincible.bot.core.NodeSession
+import sh.invincible.bot.core.Once
 import sh.invincible.bot.core.NodeProof
 import sh.invincible.bot.core.NodeError
 import sh.invincible.bot.core.Reach
@@ -443,11 +444,15 @@ class AppModel(context: Context) {
 
     private fun connect() {
         val node = _paired.value
+        Once.forget()
         // (Every request it signs names the node it proved to be, where it proved one: the slice 8 note's item 11.)
         // (Nothing but whoami is sent until its proof holds: NodeSession opens the pin's gate.)
-        client = if (node != null) (key ?: runCatching { DeviceKey.load() }.getOrNull())?.let { NodeClient(node.origin, it, NodePin(node.nodeId, proofFirst = true)) } else null
+        client = if (node != null) (key ?: runCatching { DeviceKey.load() }.getOrNull())?.let { NodeClient(node.origin, it, NodePin(node.nodeId, proofFirst = true), repeated = { said -> passing.value = said }) } else null
         session = client?.let { sessionFor(it, node!!) }
     }
+
+    /** Said over the page for a moment, whatever is on it: a change sent again had been done already (NodeClient.once). */
+    val passing = MutableStateFlow<String?>(null)
 
     /** This session's proof of which node it speaks to (NodeSession), with the client it was made for. */
     @Volatile private var session: NodeSession? = null

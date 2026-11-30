@@ -605,10 +605,10 @@ The models layer, carried (§10):
     (change-keys.ts; the names of what was made, never its words, and nothing of a private connector's answer): a repeat
     waits for it or is answered with it, marked as one (`repeated`, when the first ended), and a change under way as the node stopped is said to
     have maybe gone through, never done again. A key used for another change is refused (409). Work asked for with a key
-    goes on when its caller goes away. The web app sends one with each, holds it for five minutes while nobody knows what
-    came of the change (or until its words are edited), sends it again where it went first (a steer stays that steer), says
-    "Already done at 14:02" of a repeat, and of any change whose answer was lost that it may have gone through, once what is
-    shown has been read again. What isn't JSON isn't the node's word (an edge's 520 or 524, a proxy's 502), and of what was
+    goes on when its caller goes away. The web and Android apps send one with each, hold it for five minutes while nobody knows what
+    came of the change (or until its words are edited), send it again where it went first (a steer stays that steer), and say
+    "Already done at 14:02" of a repeat; of a change whose answer was lost they say that it may have gone through (the web of
+    any change, once what is shown has been read again; Android of these). What isn't JSON isn't the node's word (an edge's 520 or 524, a proxy's 502), and of what was
     passed on to another node and lost there the node says that nobody knows (`unknown`). The apps' vectors hold the rules (`changeKeys`); a forwarded request carries no key on to the next node.
   - The Mac app tells you what the node tells your other devices while it runs, its window or the agents in the menu
     bar: it collects them from the node as the Android app does, when the live stream says `notify` changed, and shows

@@ -42,7 +42,8 @@ import androidx.compose.ui.unit.dp
 /**
  * A message box docked at a page's foot (the web's composer): what leads it ([lead], "+" on Home), a field that grows to
  * six lines, and a round send; a [hint] under it where there is one ("Ada answers once this work ends"). On a keyboard,
- * Enter sends and Shift+Enter starts a new line. [send] is handed the words, trimmed; true: they went, and the box empties.
+ * Enter sends and Shift+Enter starts a new line. [send] is handed the words, trimmed, and says when it is done: true, they
+ * went, and the box empties; false, they are still yours to send. [edited]: the words were changed.
  * [key] keeps what you wrote while you are away from the page (each conversation its own).
  */
 @Composable
@@ -55,14 +56,21 @@ fun MessageDock(
     before: (@Composable () -> Unit)? = null,
     after: (@Composable () -> Unit)? = null,
     /** A second way to send what's written, by its words, beside the send (shown once something is written). */
-    also: Pair<String, (String) -> Boolean>? = null,
-    send: (String) -> Boolean,
+    also: Pair<String, (String, done: (Boolean) -> Unit) -> Unit>? = null,
+    edited: () -> Unit = {},
+    send: (String, done: (Boolean) -> Unit) -> Unit,
 ) {
     val brand = LocalBrand.current
     var text by rememberSaveable(key) { mutableStateOf("") }
-    fun deliver() {
+    var sending by androidx.compose.runtime.remember(key) { mutableStateOf(false) }
+    fun deliver(how: (String, (Boolean) -> Unit) -> Unit) {
         val words = text.trim()
-        if (words.isNotEmpty() && enabled && send(words)) text = ""
+        if (words.isEmpty() || !enabled || sending) return
+        sending = true
+        how(words) { went ->
+            sending = false
+            if (went && text.trim() == words) text = ""
+        }
     }
     // One big box (the owner's word, 27 November 2026): the words across all of it, and under them what leads on the left and
     // what sends on the right, the second way to send ([also]) beside Send.
@@ -73,11 +81,11 @@ fun MessageDock(
             ComposerBox(
                 focus = focus,
                 modifier = Modifier.weight(1f),
-                field = { ComposerField(text, { text = it }, placeholder, focus, enabled = enabled, enter = ::deliver) },
+                field = { ComposerField(text, { if (it != text) edited(); text = it }, placeholder, focus, enabled = enabled, enter = { deliver(send) }) },
                 leading = { lead?.invoke() },
                 trailing = {
-                    also?.let { (label, go) -> ComposerChoice(label, filled = false, ready = enabled && text.isNotBlank()) { if (go(text.trim())) text = "" } }
-                    ComposerDisc(SendIcon, "Send", ready = enabled && text.isNotBlank(), onClick = ::deliver)
+                    also?.let { (label, go) -> ComposerChoice(label, filled = false, ready = enabled && !sending && text.isNotBlank()) { deliver(go) } }
+                    ComposerDisc(SendIcon, "Send", ready = enabled && !sending && text.isNotBlank(), onClick = { deliver(send) })
                 },
             )
             after?.invoke()
