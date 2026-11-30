@@ -5429,7 +5429,11 @@ export function createApp(ctx: AppContext) {
     // MCP servers shipped as packages (mcp-packages.ts): the registry searched, a review prepared, your yes to it as it
     // was shown, an update reviewed, and its sandbox stopped.
     connectorRegistry: (input) => packageErrors((packages) => packages.search(input.query, input.cursor)),
-    reviewPackage: (input) => packageErrors(async (packages) => ({ review: await packages.prepare(input) })),
+    reviewPackage: (input) => {
+      // What you name it and say of it replicates in plaintext once approved: no key in either, nor in what is fetched.
+      guardAgainstSecrets(input.label ?? "", input.description ?? "", input.ref ?? "");
+      return packageErrors(async (packages) => ({ review: await packages.prepare(input) }));
+    },
     packageReviews: () => ({ reviews: ctx.packages?.reviews() ?? [] }),
     approvePackage: (input, p) =>
       packageErrors((packages) => {

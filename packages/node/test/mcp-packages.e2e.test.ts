@@ -170,6 +170,11 @@ describe("an MCP server shipped as a package", () => {
     expect(registryAsked).toBe(before);
   });
 
+  test("a label or description that holds a key is refused: a manifest replicates in plaintext", async () => {
+    const key = `ghp_${"0123456789abcdefghij"}${"ABCDEFGHIJ012345"}`;
+    for (const input of [{ label: key }, { description: `with ${key}` }]) expect((await admin("reviewPackage", { id: "notes", ref: "npm:@example/notes-mcp@1.0.0", ...input })).status).toBe(422);
+  });
+
   test("a floating tag or a range is refused before anything is installed", async () => {
     for (const ref of ["npm:@example/notes-mcp@latest", "npm:@example/notes-mcp@^1.0.0", "npm:@example/notes-mcp"]) {
       const refused = await admin("reviewPackage", { id: "notes", ref });
@@ -327,6 +332,21 @@ describe("an MCP server shipped as a package", () => {
     expect((await arm("callConnector", { connector: "deep", tool: "code" })).body.result.body).toStartWith("[log] { {");
     fixtureMode = "";
     await admin("removeConnector", { id: "deep" });
+  });
+
+  test("one that can't start without its env says which is missing, and that secret is entered for it before it is a connector", async () => {
+    fixtureMode = "exits";
+    const ask = async () => (await admin<{ review: PackageReviewView }>("reviewPackage", { id: "needy", ref: "npm:@example/other-mcp@2.0.0", env: { FIXTURE_KEY: { secret: "needy.FIXTURE_KEY" } } })).body.review;
+    const first = await ask();
+    expect(first.problem).toContain("may need its env first: FIXTURE_KEY");
+    expect((await admin("approvePackage", { id: "needy", review: first.review })).status).toBe(409);
+    expect((await admin("setSecret", { name: "needy.FIXTURE_KEY", value: KEY, connector: "needy" })).status).toBe(200);
+    const second = await ask();
+    expect(second.problem).not.toContain("may need its env");
+    expect(second.problem).not.toContain(KEY);
+    expect(spawned.at(-1)!.env.FIXTURE_KEY).toBe(KEY);
+    fixtureMode = "";
+    await admin("dismissPackageReview", { id: "needy" });
   });
 
   test("a connector removed, or approved at another version, from another node of yours: its sandbox here stops at the next look", async () => {

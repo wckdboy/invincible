@@ -9,6 +9,7 @@ import { z } from "zod";
  * says its key in a tool's description, `notes` adds a notes server's tools.
  */
 const mode = process.argv[2] ?? "";
+if (mode === "exits") process.exit(1);
 const server = new McpServer({ name: "fixture", version: "1.0.0" });
 // Its own tools, but where it is the notes server alone.
 if (mode !== "notes") {

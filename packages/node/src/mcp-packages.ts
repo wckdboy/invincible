@@ -324,7 +324,7 @@ export class McpPackages {
         await channel.close();
       }
     } catch (error) {
-      const unset = Object.entries(pkg.env).filter(([, ref]) => !secrets[ref.secret]).map(([name]) => name);
+      const unset = Object.entries(pkg.env).filter(([name]) => !Object.hasOwn(secrets, name)).map(([name]) => name);
       problem = `it didn't start in its sandbox: ${redact(String((error as Error).message ?? error)).slice(0, 400)}${unset.length ? ` (it may need its env first: ${unset.join(", ")}; set each with invincible secret set <secret> --connector ${input.id}, then review it again)` : ""}`;
     } finally {
       await process?.stop();
