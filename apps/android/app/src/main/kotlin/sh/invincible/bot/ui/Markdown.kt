@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -185,6 +186,8 @@ fun Markdown(text: String, modifier: Modifier = Modifier, choose: ((String) -> U
 private fun TableBlock(rows: List<List<String>>, code: SpanStyle) {
     val brand = LocalBrand.current
     val columns = rows.maxOf { it.size }
+    // (As wide as its words grow: at large text a fixed width broke a word in two. It scrolls sideways already.)
+    val across = 120.dp * maxOf(1f, LocalDensity.current.fontScale)
     Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(brand.raised).horizontalScroll(rememberScrollState())) {
         Column(Modifier.padding(vertical = Space.s1)) {
             rows.forEachIndexed { r, row ->
@@ -195,7 +198,7 @@ private fun TableBlock(rows: List<List<String>>, code: SpanStyle) {
                             remember(cell, code, brand.working) { inline(cell, code, brand.working) },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (r == 0) FontWeight.SemiBold else FontWeight.Normal,
-                            modifier = Modifier.width(120.dp).padding(horizontal = Space.s3, vertical = Space.s1),
+                            modifier = Modifier.width(across).padding(horizontal = Space.s3, vertical = Space.s1),
                         )
                     }
                 }

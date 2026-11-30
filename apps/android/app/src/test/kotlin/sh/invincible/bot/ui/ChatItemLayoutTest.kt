@@ -27,6 +27,7 @@ class ChatItemLayoutTest {
             GivenCard(ids = listOf("task-a", "task-b"), tasks = emptyList(), agents = emptyList(), removed = emptyList(), openTask = {}, stop = { null })
         }
         assertEquals("at $width, text $fontScale", emptyList<String>(), probe.overlaps)
+        assertEquals("at $width, text $fontScale: broken", emptyList<String>(), probe.broken)
         // (All of it is there, in order.)
         fun top(words: String) = (probe.words.firstOrNull { words in it.words!! } ?: error("\"$words\" isn't there: ${probe.words}")).at.top
         val order = listOf("Today 12:00", "Two things", "the report", "bun run check", "main", "GAVE 2 TASKS", "Run timeline").map(::top)
@@ -45,6 +46,7 @@ class ChatItemLayoutTest {
         for (b in messages) {
             val probe = item(width, fontScale, b, time = "Yesterday 23:59")
             assertEquals("${b.role} ${b.status} at $width, text $fontScale", emptyList<String>(), probe.overlaps)
+            assertEquals("${b.role} ${b.status} at $width, text $fontScale: broken", emptyList<String>(), probe.broken)
             assertTrue("${probe.words}", probe.words.size >= 2 && probe.words.minBy { it.at.top }.words == "Yesterday 23:59")
         }
         val lost = item(width, fontScale, Bubble(role = "assistant", text = "", error = "It didn't answer.", lost = true), time = "09:00", retry = {})
