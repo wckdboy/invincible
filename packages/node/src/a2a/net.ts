@@ -109,17 +109,24 @@ export function atAddress(url: URL, address: string, init: RequestInit): { url: 
 /** The variables that name a proxy for plain http, by the convention every client goes by. */
 const HTTP_PROXIES = ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"] as const;
 
+/** What an entry of NO_PROXY is written in (hosts, addresses, ranges, ports, `*`), and the blanks that may be at its ends. */
+const NAMES = /^[ \t]*[A-Za-z0-9._:*/[\]-]*[ \t]*$/;
+
 /**
  * Whether a proxy would take a plain http call, as this process's environment says, whatever its fetch does with it: any
  * variable that names one, unless NO_PROXY names the address exactly as it is called (or is `*`). In doubt one would: where
- * both spellings of NO_PROXY are set, each must name it, and a range or a name is no address. (Bun 1.4.2 reads no
- * ALL_PROXY, and no range in NO_PROXY; 1.4.4 reads both, on macOS and Linux alike; either goes by `no_proxy` where both are
- * set. Measured 30 November 2026.)
+ * both spellings of NO_PROXY are set, each must name it, a range or a name is no address, and one with anything in it that
+ * isn't hosts, ports, commas and blanks names nothing (what else is trimmed isn't the same for every reader). (Bun 1.4.2
+ * reads no ALL_PROXY, and no range in NO_PROXY; 1.4.4 reads both, on macOS and Linux alike; either goes by `no_proxy` where
+ * both are set. Measured 30 November 2026.)
  */
 function proxied(at: URL): boolean {
   if (!HTTP_PROXIES.some((name) => process.env[name])) return false;
   const lists = [process.env.NO_PROXY, process.env.no_proxy].filter((list): list is string => list !== undefined);
-  const named = (list: string) => list.split(",").map((one) => one.trim()).some((one) => one === "*" || one === at.hostname || one === at.host);
+  const named = (list: string) => {
+    const each = list.split(",");
+    return each.every((one) => NAMES.test(one)) && each.map((one) => one.replace(/[ \t]/g, "")).some((one) => one === "*" || one === at.hostname || one === at.host);
+  };
   return !lists.length || !lists.every(named);
 }
 

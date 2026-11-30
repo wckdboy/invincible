@@ -543,7 +543,10 @@ taken out one at a time on 30 November, and each one's test went red.
   in clear, a bearer key with it, so it is refused while `HTTP_PROXY` or `ALL_PROXY` is set, **by the environment alone and
   not by what this Bun does with it**, unless `NO_PROXY` names the address as it is called (`127.0.0.1`, `[::1]`, with its
   port or not, or `*`), in each spelling that is set: `localhost` isn't enough, for the call is made to the address, nor a
-  range (tested over 50 environments; F6). What Bun's fetch did, measured 30 November 2026 (the same on macOS and Linux):
+  range (tested over 50 environments; F6). A list with anything in it but hosts, ports, commas and blanks names nothing
+  (L1 of the fourth review: a no-break space beside an entry was trimmed here and not by Bun, so the call went to the proxy
+  with the key; of 3,492 environments made so on macOS, 306 went so with Bun 1.4.2, and none of them now with it or with
+  1.4.4). What Bun's fetch did, measured 30 November 2026 (the same on macOS and Linux):
 
   | Set (with NO_PROXY) | Bun 1.4.2 | Bun 1.4.4 | Plain http here |
   |---|---|---|---|
@@ -555,6 +558,7 @@ taken out one at a time on 30 November, and each one's test went red.
   | the same, `NO_PROXY=127.0.0.0/8` | as without it | straight | refused |
   | the same, `NO_PROXY=127.0.0.1`, with its port, or `*` | straight | straight | goes straight |
   | the same, `NO_PROXY=127.0.0.1` and another `no_proxy` | by `no_proxy` | by `no_proxy` | refused |
+  | the same, `NO_PROXY` with a no-break space beside `127.0.0.1` | to the proxy | to the proxy | refused |
 
 - **Card spoofing.** A signed card is checked with the key published at its own origin (ES256, EdDSA, RS256 of 2048
   bits or more; `crit` refused), and that key is pinned: a card signed by another key, or no longer signed, is refused
