@@ -128,7 +128,7 @@ private fun SettingsList(app: AppModel, open: (String) -> Unit, openKeys: () -> 
     val scopes by app.scopes.collectAsState()
     val reads = scopes?.contains("mind:read") ?: true
     SettingsPage("Settings", back) {
-        newer?.let { n -> Group(listOf({ SettingRow("A newer ${Primary.name} is out", trail = { AnswerPill("Download", onClick = { visit(n.url) }) }) })) }
+        newer?.let { n -> Group(listOf({ SettingRow("A newer Invincible is out", trail = { AnswerPill("Download", onClick = { visit(n.url) }) }) })) }
         Group(
             buildList<@Composable () -> Unit> {
                 if (reads) add { LinkRow(PlugIcon, "Connectors", onClick = openConnectors) }

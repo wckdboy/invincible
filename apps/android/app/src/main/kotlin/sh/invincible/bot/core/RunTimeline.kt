@@ -97,7 +97,7 @@ object RunTimeline {
             events += Event(task.createdAt, "", who, "Given “${task.title}”", EventTone.NEUTRAL)
             task.record?.let { events += Event(it.startedAt, "", who, "Began", EventTone.NEUTRAL) }
             for (steer in task.steers) {
-                val by = if (steer.by == "owner") "You" else "Your agent"
+                val by = if (steer.by == "owner") "You" else Primary.name
                 events += Event(steer.at, "", who, "$by: ${steer.text.split("\n")[0].take(160)}", EventTone.NEUTRAL)
             }
             val record = task.record

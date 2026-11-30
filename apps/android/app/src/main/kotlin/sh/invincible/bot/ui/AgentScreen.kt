@@ -59,6 +59,7 @@ import sh.invincible.bot.core.AgentState
 import sh.invincible.bot.core.NodeError
 import sh.invincible.bot.core.ResultWords
 import sh.invincible.bot.core.Roster
+import sh.invincible.bot.core.Speaker
 import sh.invincible.bot.core.Steps
 import sh.invincible.bot.core.TeamTask
 import sh.invincible.bot.core.TaskWords
@@ -68,7 +69,6 @@ import sh.invincible.bot.core.int
 import sh.invincible.bot.core.list
 import sh.invincible.bot.core.long
 import sh.invincible.bot.core.string
-import sh.invincible.bot.core.Primary
 import sh.invincible.bot.core.AgentMark
 
 /** A line of an agent's timeline: something said, or a task as it stands. */
@@ -227,7 +227,6 @@ private fun Timeline(
     var problem by remember(key) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
-    val names = table.snapshot?.agents?.associate { it.id to it.name } ?: emptyMap()
 
     suspend fun read(): Boolean {
         val c = app.client ?: return false
@@ -236,7 +235,7 @@ private fun Timeline(
             val view = c.post("/api/team/room", Json.obj("id" to r))
             val said = view["messages"].list.map { m ->
                 val speaker = m["speaker"].string ?: ""
-                val who = when (speaker) { "owner" -> null; "primary" -> Primary.name; "system" -> "The agents"; else -> m["speakerName"].string ?: names[speaker] ?: speaker }
+                val who = if (speaker == "owner") null else Speaker.of(m, table.snapshot?.agents ?: emptyList())
                 Entry(m["createdAt"].long ?: 0, "m:${m["id"].string ?: m["createdAt"].long}", who, speaker == "owner", m["text"].string ?: "", null, speaker)
             }
             val tasks = view["tasks"].list.filter { assignee == null || it["assignee"].string == assignee }.map { t -> Entry(t["createdAt"].long ?: t["updatedAt"].long ?: 0, "t:${t["id"].string}", null, false, "", t) }

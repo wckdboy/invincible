@@ -76,6 +76,7 @@ import sh.invincible.bot.core.NodeError
 import sh.invincible.bot.core.Receipts
 import sh.invincible.bot.core.ResultWords
 import sh.invincible.bot.core.Roster
+import sh.invincible.bot.core.Speaker
 import sh.invincible.bot.core.Steps
 import sh.invincible.bot.core.TaskWords
 import sh.invincible.bot.core.TeamTask
@@ -674,12 +675,7 @@ private fun conversation(room: Json?, task: TeamTask): List<Json> {
 @Composable
 private fun Message(m: Json, agents: List<sh.invincible.bot.core.Agent>) {
     val owner = m["speaker"].string == "owner"
-    val speaker = when (val s = m["speaker"].string ?: "") {
-        "owner" -> "You"
-        // (As the iPhone's timeline names it, the PWA's teamSpeaker: the vectors hold that one to the web's words.)
-        "primary" -> "Your agent"
-        else -> m["speakerName"].string ?: agents.firstOrNull { it.id == s }?.name ?: s
-    }
+    val speaker = Speaker.of(m, agents)
     val ago = threadAgo(m["createdAt"].long ?: 0)
     Column(
         Modifier.fillMaxWidth().then(if (owner) Modifier.clip(MaterialTheme.shapes.large).background(LocalBrand.current.raised).padding(Space.s3) else Modifier),

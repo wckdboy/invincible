@@ -19,8 +19,9 @@ object Primary {
     /** What it is called: the node's name for it, else "Invincible". */
     val name: String get() = given ?: UNNAMED
 
-    /** The node's word for it, as `whoami` gave it: a name, or none (null, or nothing but spaces: unnamed). */
+    /** The node's word for it, as `whoami` gave it: a name of at most forty characters (code points, as the web counts
+     * them, so a cut never leaves half an emoji), or none (null, or nothing but spaces: unnamed). */
     fun named(name: String?) {
-        given = name?.trim()?.takeIf { it.isNotEmpty() }?.take(40)
+        given = name?.trim()?.takeIf { it.isNotEmpty() }?.let { it.substring(0, it.offsetByCodePoints(0, minOf(40, it.codePointCount(0, it.length)))) }
     }
 }
