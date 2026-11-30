@@ -22,6 +22,7 @@ import {
   type A2ATaskState,
   a2aRestError,
   a2aRpcError,
+  holdsSecret,
   INVINCIBLE_RECEIPT_EXTENSION,
   inQuotes,
   type InvincibleReceipt,
@@ -221,6 +222,8 @@ export class A2AServer {
   private published: { jwk: ReturnType<typeof nodeJwk>; kid: string } | null = null;
   private found: { origin: string; at: number } | null = null;
   private finding: Promise<string | null> | null = null;
+  /** The tasks whose words were withheld, each said in the log once. */
+  private readonly withheld = new Set<string>();
   private readonly fence: string;
 
   constructor(private readonly deps: ServeDeps) {
@@ -672,15 +675,15 @@ export class A2AServer {
     if (!A2A_TERMINAL.has(state)) return { ...base, status: status(state, STATUS[task.status]) };
     const proof = proofOf(task);
     const receipt: InvincibleReceipt = { verified: proof.verified, line: proof.line, costUsd: team?.costUsd(task) ?? null };
-    // (What its agent said, only of what was proven: of a run that ended otherwise what is kept can be the node's own words
-    // of why, with a command and what it printed.)
-    const words = state === "TASK_STATE_COMPLETED" ? said_(task) : null;
+    // What its agent said goes only while it is one you may offer (what one that came to hold a key of yours, or to work on
+    // your private data, says goes to nobody), and only of what was proven: of a run that ended otherwise what is kept can be
+    // the node's own words of why, with a command and what it printed.
+    const given = artifacts && this.offers(row.agent);
+    const words = given && state === "TASK_STATE_COMPLETED" ? this.spoken(row, task) : null;
     return {
       ...base,
       status: status(state, task.status === "done" && !task.verified ? "Ended, not proven." : STATUS[task.status]),
-      // (And that only while its agent is one you may offer: what one that came to hold a key of yours, or to work on your
-      // private data, says goes to nobody.)
-      ...(artifacts && this.offers(row.agent)
+      ...(given
         ? {
             artifacts: [
               ...(words ? [{ artifactId: "result", name: "What it said", parts: [{ text: words }] }] : []),
@@ -692,15 +695,30 @@ export class A2AServer {
     };
   }
 
+  /** What its agent said, as it goes to whoever asked, cut at 20,000 characters: not what looks like it holds a key, whole or
+   * at the cut. */
+  private spoken(row: ServedRow, task: TeamTask): string | null {
+    const words = said_(task);
+    if (words === null) return null;
+    if (!holdsSecret(words)) return words.length > A2A_LIMITS.artifactText ? `${words.slice(0, A2A_LIMITS.artifactText - 1)}…` : words;
+    if (!this.withheld.has(row.id)) {
+      this.withheld.add(row.id);
+      this.deps.log(`a2a serve: what ${row.agent} said of ${task.id} (asked for as ${row.id}) looks like it holds a key: withheld from the app that asked`);
+    }
+    return WITHHELD;
+  }
+
   private list(input: z.infer<typeof A2AListTasksRequest>, grant: A2AGrant): { tasks: A2ATask[]; nextPageToken: string; pageSize: number; totalSize: number } {
     const size = input.pageSize ?? 50;
     const offset = input.pageToken && /^\d{1,4}$/.test(input.pageToken) ? Number(input.pageToken) : 0;
     const rows = this.db.query<ServedRow, [string, number]>("SELECT * FROM served WHERE grant = ? ORDER BY created_at DESC, id LIMIT ?").all(grant.id, SERVE_LIMITS.listed).filter((r) => !input.contextId || r.context === input.contextId);
     const tasks = rows
-      .map((r) => this.view(r, input.includeArtifacts === true))
-      .filter((t) => (!input.status || t.status.state === input.status) && (!input.statusTimestampAfter || t.status.timestamp! >= input.statusTimestampAfter))
-      .sort((a, b) => (a.status.timestamp! < b.status.timestamp! ? 1 : a.status.timestamp! > b.status.timestamp! ? -1 : 0));
-    return { tasks: tasks.slice(offset, offset + size), nextPageToken: offset + size < tasks.length ? String(offset + size) : "", pageSize: size, totalSize: tasks.length };
+      .map((row) => ({ row, task: this.view(row, false) }))
+      .filter(({ task: t }) => (!input.status || t.status.state === input.status) && (!input.statusTimestampAfter || t.status.timestamp! >= input.statusTimestampAfter))
+      .sort(({ task: a }, { task: b }) => (a.status.timestamp! < b.status.timestamp! ? 1 : a.status.timestamp! > b.status.timestamp! ? -1 : 0));
+    // (Their artifacts, of the page's alone: each is read through as it is given.)
+    const page = tasks.slice(offset, offset + size).map(({ row, task }) => (input.includeArtifacts ? this.view(row) : task));
+    return { tasks: page, nextPageToken: offset + size < tasks.length ? String(offset + size) : "", pageSize: size, totalSize: tasks.length };
   }
 
   private cancel(id: string, grant: A2AGrant): A2ATask {
@@ -940,6 +958,8 @@ const why = (error: unknown): string => plainLine(String((error as Error | null)
 
 /** What a caller is told of an ask that wasn't taken: these words and no others. */
 const REJECTED = { limits: "It is past what this node's owner allows this app now.", failed: "It can't be taken now." } as const;
+/** What a caller is told in place of what its agent said, where that looks like it holds a key. */
+const WITHHELD = "What it said is kept for this node's owner.";
 const EVENTS = "text/event-stream";
 
 const SECURITY = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } as const;
@@ -988,11 +1008,10 @@ const STATUS: Record<TeamTask["status"], string> = {
   stopped: "Stopped.",
 };
 
-/** What its agent said once it ended (its output, its review's line taken off), cut at 20,000 characters. */
+/** What its agent said once it ended (its output, its review's line taken off). */
 function said_(task: TeamTask): string | null {
   const summary = plainText(task.output.split("\n\nReview:")[0]!).trim();
-  if (!summary || summary.startsWith("Review:")) return null;
-  return summary.length > A2A_LIMITS.artifactText ? `${summary.slice(0, A2A_LIMITS.artifactText - 1)}…` : summary;
+  return !summary || summary.startsWith("Review:") ? null : summary;
 }
 
 /** Whether it was proven: how many of its gates passed, and its reviewer's verdict (never the gates' commands). */

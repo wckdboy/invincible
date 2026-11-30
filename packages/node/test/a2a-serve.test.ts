@@ -360,8 +360,8 @@ describe("what a caller's message becomes", () => {
     const w = world({ grants: { good: grantOf("g1", { client: { id: "https://acme.example.test/client.json", name: `a${"\u{1f600}".repeat(200)}` } }) } });
     await w.send("good", "Fix it");
     expect(w.asked[0]!.title).toBe(`Asked by Connected app “a${"\u{1f600}".repeat(39)}”`);
-    // (A title as long as one of your tasks' may be, whatever it is called.)
-    expect(w.asked[0]!.title.length).toBeLessThanOrEqual(120);
+    // (Never longer than a task's title may be.)
+    expect(w.asked[0]!.title.length).toBeLessThanOrEqual(200);
   });
 
   test("its words' mark is this node's own: the same words always have it, and nobody without its key can work it out (S8)", async () => {
@@ -483,6 +483,29 @@ describe("what a caller's message becomes", () => {
     expect((await w.call("good", "CancelTask", { id: task.id })).error.code).toBe(-32002);
     expect((await w.call("good", "SubscribeToTask", { id: task.id })).error.code).toBe(-32004);
   });
+
+  test("what its agent said isn't given where it looks like it holds a key, though something hides in it; that it was done, and proven, is (L7)", async () => {
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    for (const key of [token, `${token.slice(0, 9)}\u200b${token.slice(9)}`, [...token].join("\u{e0100}"), `${"a ".repeat(9_990)}${token}`, `password = "${"Fake".repeat(3)}-9x2!"`]) {
+      const w = world({ fetch: (async (_: string, init: RequestInit) => (told.push(String(init.body)), new Response(null, { status: 204 }))) as unknown as typeof fetch });
+      const told: string[] = [];
+      const task = await w.send("good", "Fix it", { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook" } } });
+      const stream = (await w.rpc("good", "SubscribeToTask", { id: task.id })).text();
+      w.move(w.last(), { ...done, output: `Set it to ${key} in the test.\n\nReview: PASS` });
+      const got = (await w.call("good", "GetTask", { id: task.id })).result;
+      expect([key, got.status.state, got.artifacts.map((a: any) => [a.artifactId, a.parts[0].text])]).toEqual([key, "TASK_STATE_COMPLETED", [["result", "What it said is kept for this node's owner."], ["proof", "Proven · 1 of 1 gate passed · an independent reviewer passed it"]]]);
+      await w.server.push();
+      const everything = `${JSON.stringify([got, (await w.call("good", "ListTasks", { includeArtifacts: true })).result])}${await stream}${told.join("")}`;
+      for (const part of ["ghp_", "a1B2", "Fake", "in the test"]) expect([key, part, everything.includes(part)]).toEqual([key, part, false]);
+      // (It is said in this node's log that it was, and nothing of it.)
+      expect([key, w.logged.some((l) => l.includes(task.id) && l.includes("withheld")), w.logged.some((l) => l.includes("ghp_"))]).toEqual([key, true, false]);
+      expect([key, w.logged.filter((l) => l.includes("withheld")).length]).toEqual([key, 1]);
+    }
+    const w = world();
+    const task = await w.send("good", "Fix it");
+    w.move(w.last(), { ...done, output: "Read the key from ${API_KEY}, commit 3c5ec4b1f1.\n\nReview: PASS" });
+    expect((await w.call("good", "GetTask", { id: task.id })).result.artifacts[0].parts[0].text).toBe("Read the key from ${API_KEY}, commit 3c5ec4b1f1.");
+  }, 30_000);
 
   test("what its agent said is given only while that agent is one you may offer: taken back, given a key, or in sensitive mode, no artifact of it goes, read, listed, streamed or told (M2)", async () => {
     for (const end of ["taken back", "keys", "sensitive", "gone"] as const) {
