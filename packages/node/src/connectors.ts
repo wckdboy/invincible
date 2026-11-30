@@ -159,6 +159,18 @@ export interface LostOutcome {
   said?: string;
 }
 
+/** What `work` comes to, or nothing once it is stopped, however it ends after that. */
+const unlessStopped = <T>(work: Promise<T>, stop?: AbortSignal): Promise<T | undefined> => {
+  if (!stop) return work;
+  work.catch(() => {});
+  return new Promise((resolve, reject) => {
+    const stopped = () => resolve(undefined);
+    if (stop.aborted) return stopped();
+    stop.addEventListener("abort", stopped, { once: true });
+    work.then(resolve, reject).finally(() => stop.removeEventListener("abort", stopped));
+  });
+};
+
 /** Where a connector's MCP server is (null: it isn't one, or isn't installed). */
 const serverOf = (manifest: ConnectorManifest | null): string | null => (manifest?.mcp ? `${new URL(manifest.origin).origin}${manifest.mcp.path}` : null);
 
@@ -948,14 +960,18 @@ export class ConnectorService {
       const ask = this.o.ask;
       if (request.kind === "mcp") {
         // A call of a turn's own (tool-calls.ts): how it's going goes into that turn, and you may stop it there.
+        const stop = here?.stop();
         here?.progress({ done: null, total: null, message: null });
         // A package's server is reached over its sandbox's stdio (started on demand, held to the pin of the tool called).
-        const over = manifest.package ? await this.packages(manifest, (packages) => packages.transport(manifest, request.remote)) : undefined;
+        // (Stopped by you as it starts, which may take minutes: nothing is sent, and it goes on starting for the next call.)
+        const up = manifest.package ? this.packages(manifest, (packages) => packages.transport(manifest, request.remote)) : undefined;
+        const over = up && (await unlessStopped(up, stop));
+        if (stop?.aborted && up) return { ok: false, status: 200, contentType: "text/plain", body: `Stopped by you before ${manifest.label} answered.`, truncated: false, durationMs: 0, mcp: true };
         // In a connected app's call a question never reaches you: nothing there shows whose call asks, so it is declined at
         // once, and the app is told that it was.
         let declined = false;
         const elicit: Parameters<typeof callMcpTool>[0]["elicit"] = by !== undefined && appOfCaller(by) !== null ? async () => ((declined = true), { action: "decline" }) : ask ? (params, signal) => ask({ id: manifest.id, label: manifest.label, origin: manifest.origin }, params, signal) : undefined;
-        const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(elicit ? { elicit } : {}), ...(here ? { signal: here.stop(), progress: here.progress } : {}) }, manifest, request);
+        const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(elicit ? { elicit } : {}), ...(here && stop ? { signal: stop, progress: here.progress } : {}) }, manifest, request);
         // (A package's text answer that is JSON nested past the bound, whole or over its parts, is withheld: whatever shows it would
         // indent it. What came of the call is what its server said, its words withheld or not.)
         const result = answered(manifest.package && deepJson(said.body) ? { ...said, body: `(its answer is JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels: withheld)` } : said, request.target);
