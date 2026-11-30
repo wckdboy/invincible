@@ -9,7 +9,7 @@ import {
   startAuthorization,
   validateAuthorizationResponseIssuer,
 } from "@modelcontextprotocol/client";
-import { isLoopbackHost } from "@invincible/core";
+import { isLoopbackHost, sameHost } from "@invincible/core";
 import { boundedFetch } from "./bounded.ts";
 import { allowedScopes } from "./mcp-scopes.ts";
 import { OAuthError, type OAuthKeep } from "./oauth.ts";
@@ -156,7 +156,7 @@ export async function startMcpSignIn(opts: {
     secure(metadata.registration_endpoint, "registration address", opts.server);
     client = await registerClient(authServer, { metadata, clientMetadata: clientMetadata(opts.redirect, clientAuthMethod(metadata.token_endpoint_auth_methods_supported)), fetchFn });
     // (Never by an address of yours: that is the node's own document, which another server may know it by.)
-    if (URL.canParse(client.client_id) && /^https?:$/.test(new URL(client.client_id).protocol) && new URL(client.client_id).origin === new URL(opts.redirect).origin) throw new OAuthError("it registered Invincible by an address of your own, which is another sign-in's: nothing was asked of you");
+    if (URL.canParse(client.client_id) && /^https?:$/.test(new URL(client.client_id).protocol) && sameHost(new URL(client.client_id), new URL(opts.redirect))) throw new OAuthError("it registered Invincible by an address of your own, which is another sign-in's: nothing was asked of you");
     how = "registered";
   }
   // What it asks for: each scope once, in the order first asked (what you allowed before, then what it wants now).

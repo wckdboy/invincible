@@ -365,7 +365,7 @@ describe("14. a page a server asks you to open is never one of this node's own, 
   };
 
   test("refused, and never shown", async () => {
-    for (const url of ["https://localhost/x", "http://127.0.0.1:7400/#pair=abc", "https://127.9.9.9/", "https://[::1]/", "https://0.0.0.0/", "https://app.localhost/", "https://node.example.test/#sso=x", "https://node.example.test/?text=hi", "https://NODE.example.test:443/"]) {
+    for (const url of ["https://localhost/x", "http://127.0.0.1:7400/#pair=abc", "https://127.9.9.9/", "https://[::1]/", "https://0.0.0.0/", "https://app.localhost/", "https://node.example.test/#sso=x", "https://node.example.test/?text=hi", "https://NODE.example.test:443/", "https://node.example.test./#sso=x", "https://node.example.test.:443/", "https://node.example.test%2e/", "https://node。example。test。/"]) {
       expect([url, await page(url, "https://mcp.example.test")]).toEqual([url, [false, "decline"]]);
     }
     // A server on this machine may name one here, but never the node's own.

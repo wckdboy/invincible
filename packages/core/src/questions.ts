@@ -115,6 +115,9 @@ export const isLoopbackHost = (host: string): boolean => {
   return name === "localhost" || name.endsWith(".localhost") || name === "::" || name === "::1" || name === "0.0.0.0" || /^127\./.test(name) || /^::ffff:(127\.|7f)/.test(name);
 };
 
+/** Whether two addresses are of one host and port: a name written with its last dot is the same name. */
+export const sameHost = (a: URL, b: URL): boolean => a.hostname.replace(/\.$/, "") === b.hostname.replace(/\.$/, "") && (a.port || (a.protocol === "http:" ? "80" : "443")) === (b.port || (b.protocol === "http:" ? "80" : "443"));
+
 /**
  * The page a URL-mode question names, or why it's no page Invincible shows you: https alone (plain http on this machine
  * only), no credentials in it and nothing that looks like a key (a server must never send one in a page's address), at
@@ -130,7 +133,7 @@ export function questionPage(address: unknown, at: { of?: string; own?: readonly
     return { ok: false, why: "its page's address isn't one" };
   }
   const local = isLoopbackHost(url.hostname);
-  if (at.own?.some((origin) => URL.canParse(origin) && new URL(origin).host === url.host)) return { ok: false, why: "its page is one of your node's own" };
+  if (at.own?.some((origin) => URL.canParse(origin) && sameHost(new URL(origin), url))) return { ok: false, why: "its page is one of your node's own" };
   if (local && at.of !== undefined && !(URL.canParse(at.of) && isLoopbackHost(new URL(at.of).hostname))) return { ok: false, why: "its page is on the machine you'd open it on, and it isn't" };
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return { ok: false, why: `its page isn't on https (${url.protocol.replace(":", "")})` };
   if (url.username || url.password) return { ok: false, why: "its page's address carries credentials" };
