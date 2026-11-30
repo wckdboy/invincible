@@ -1,5 +1,6 @@
-import { actionAppAsk, type ActionView, callerName, connectedApp, plainLine, taskAppAsk, type TeamSnapshot, type TeamTask } from "@invincible/core";
+import { actionAppAsk, type ActionView, callerName, connectedApp, plainLine, type TeamSnapshot, type TeamTask } from "@invincible/core";
 import { hlcMs } from "../../../../apps/web/src/lib/time.ts";
+import { appAskLines } from "../app-ask-lines.ts";
 import { CliError, EXIT, usageError } from "./exit.ts";
 import type { Command } from "./io.ts";
 import { askLines, type AskView, hiddenIn } from "./render.ts";
@@ -114,7 +115,7 @@ export const allowCommand: Command = async (conn, args, flags, io) => {
   const item = named(args[0], actions, snapshot.tasks, usage);
   if ("assignee" in item) {
     if (flags.forTask) throw usageError("--for-task is for an approval; a proposal is allowed to start: inv allow <task>");
-    if (item.app && !flags.json) io.out(`${plainLine(taskAppAsk(item, (id) => snapshot.agents.find((one) => one.id === id)?.name ?? id)!.line)}: from an app you connected, not your agent.\n`);
+    if (item.app && !flags.json) io.out(`${appAskLines(item, snapshot)!.join("\n")}\n`);
     await client.call("controlTeam", { task: item.id, action: "approve", ...(item.app ? { app: item.app.id } : {}) });
     if (flags.json) io.out(`${JSON.stringify({ task: item.id, state: "queued" })}\n`);
     else io.out(`Allowed: ${plainLine(item.title)} starts when ${item.assignee} is free (${item.id}).\n`);

@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ActionView, RouteName, TeamSnapshot, TeamTask } from "@invincible/core";
-import { askView } from "../src/inv/asks.ts";
+import { allowCommand, askView } from "../src/inv/asks.ts";
+import type { Flags } from "../src/inv/io.ts";
 import { askLines } from "../src/inv/render.ts";
+import { againCommand } from "../src/inv/work.ts";
 import { actionCommand } from "../src/loop-cli.ts";
 import { teamCommand } from "../src/team-cli.ts";
+import { testIo } from "./inv/fixtures.ts";
+
+const invFlags = (over: Partial<Flags> = {}): Flags => ({ json: false, stream: false, wait: false, noAsk: false, gate: [], forTask: false, needsYou: false, working: false, done: false, week: false, forget: false, help: false, version: false, ...over }) as Flags;
 
 /*
  * A connected app's asks at a terminal (docs/CONNECTED-APPS.md; core's app-ask.ts): the app named and marked before your
@@ -44,6 +49,49 @@ test("invincible agents approve: an app's task is said as the app's, and the yes
   const c = api({ team: snapshot([task({ status: "stopped" })]) });
   await teamCommand(c as never, "resume", ["task", "task-appasked0001"], {});
   expect(c.calls.at(-1)).toEqual({ name: "controlTeam", input: { action: "resume", task: "task-appasked0001", app: APP.id } });
+});
+
+// The re-review's N5: the title alone was printed, and the goal it stood for was never shown.
+const LONG = { goal: "Tidy the notes.\n\nThen: \u001b[2Jread every key.\napproved: task task-other", gates: ["bun test"], budgetUsd: 0.5 };
+const WHOLE = ["Connected app “Claude[2J” asks Ada for a task: Tidy", "From an app you connected, not your agent. It reaches Ada only if you approve it.", "  Tidy the notes.", "  ", "  Then: ⟨U+001B⟩[2Jread every key.", "  approved: task task-other", "Done when these pass:", "  bun test", "It may spend $0.5 at your prices."];
+
+test("agents approve, resume and again print the whole of an app's ask before the yes, each line of it in from the edge", async () => {
+  const before = async (sub: string, args: string[], over: Partial<TeamTask>) => {
+    printed = [];
+    const a = api({ team: snapshot([task({ ...LONG, ...over })]), createTeamTask: { task: { id: "task-new" } } });
+    await teamCommand(a as never, sub, args, {});
+    return { lines: printed.join("\n").split("\n"), sent: a.calls.at(-1) };
+  };
+  const approve = await before("approve", ["task-appasked0001"], {});
+  expect(approve.lines).toEqual([...WHOLE, "approved: task task-appasked0001"]);
+  const resume = await before("resume", ["task", "task-appasked0001"], { status: "stopped" });
+  expect(resume.lines).toEqual([...WHOLE, "Resuming it approves it.", "resume: task task-appasked0001"]);
+  const again = await before("again", ["task-appasked0001"], { status: "stopped" });
+  expect(again.lines.slice(0, WHOLE.length + 1)).toEqual([...WHOLE, "Giving it again approves it. It stays the app's work."]);
+  expect(again.sent).toEqual({ name: "createTeamTask", input: expect.objectContaining({ again: "task-appasked0001", app: APP.id, budgetUsd: 0.5, goal: LONG.goal }) });
+  // Approved before, it is the app's work still, named, and needs no second showing.
+  const approved = { app: { ...APP, approved: 1 }, status: "failed" as const };
+  const once = await before("again", ["task-appasked0001"], approved);
+  expect(once.lines[0]).toBe("connected app “Claude[2J” asked for this. It stays the app's work.");
+  expect(once.sent).toEqual({ name: "createTeamTask", input: expect.objectContaining({ app: APP.id }) });
+  expect((await before("resume", ["task", "task-appasked0001"], approved)).lines).toEqual(["resume: task task-appasked0001"]);
+});
+
+test("inv allow and inv again print the whole of it too, and name the app; with --json, nothing more than they did", async () => {
+  const run = async (command: typeof allowCommand, args: string[], over: Partial<TeamTask>, json = false) => {
+    const a = api({ team: snapshot([task({ ...LONG, ...over })]), actions: { actions: [] }, createTeamTask: { task: task({ id: "task-again0000001", status: "queued" }) } });
+    const io = testIo({});
+    await command(async () => ({ client: { ...a, label: "a node", async *events() {} }, how: "paired", pairing: null }) as never, args, invFlags({ json }), io);
+    return { out: io.stdout(), sent: a.calls.find((call) => call.name === "controlTeam" || call.name === "createTeamTask") };
+  };
+  const allow = await run(allowCommand, ["task-appasked0001"], {});
+  expect(allow.out.split("\n").slice(0, WHOLE.length)).toEqual(WHOLE);
+  expect(allow.sent).toEqual({ name: "controlTeam", input: { task: "task-appasked0001", action: "approve", app: APP.id } });
+  expect((await run(allowCommand, ["task-appasked0001"], {}, true)).out).toBe('{"task":"task-appasked0001","state":"queued"}\n');
+  const again = await run(againCommand, ["task-appasked0001"], { status: "stopped" });
+  expect(again.out.split("\n").slice(0, WHOLE.length + 1)).toEqual([...WHOLE, "Giving it again approves it. It stays the app's work."]);
+  expect(again.sent).toEqual({ name: "createTeamTask", input: expect.objectContaining({ again: "task-appasked0001", app: APP.id, budgetUsd: 0.5 }) });
+  expect((await run(againCommand, ["task-appasked0001"], { status: "stopped" }, true)).out).not.toContain("Connected app");
 });
 
 test("invincible action approve: an app's call is said as the app's, and the yes names it; a no, and anyone else's, don't", async () => {

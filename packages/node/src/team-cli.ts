@@ -1,4 +1,5 @@
-import { connectedApp, AT_MOST_NOTE, beginsByKind, KIND_WORDS, moneyLabel, moneyPrices, routingReport, spendLabel, spendLineLabel, type RoutingReport, type RoutingTally, capLabel, TEAM_LIMITS, interventionWords, agentFromFile, agentToFile, plainLine, plainText, type Prices, taskAppAsk, type TeamChangesView, type TeamFilesView, type TeamFileView, type RouteName, taskRecordFacts, type TeamModelChoice, type TeamSnapshot, type TeamTrailEntry, type TeamRoomView, type TeamRoom, type TeamTask, type Agent, type TeamCheckpoint, mergeRepository } from "@invincible/core";
+import { connectedApp, AT_MOST_NOTE, beginsByKind, KIND_WORDS, moneyLabel, moneyPrices, routingReport, spendLabel, spendLineLabel, type RoutingReport, type RoutingTally, capLabel, TEAM_LIMITS, interventionWords, agentFromFile, agentToFile, plainLine, plainText, type Prices, type TeamChangesView, type TeamFilesView, type TeamFileView, type RouteName, taskRecordFacts, type TeamModelChoice, type TeamSnapshot, type TeamTrailEntry, type TeamRoomView, type TeamRoom, type TeamTask, type Agent, type TeamCheckpoint, mergeRepository } from "@invincible/core";
+import { appAskLines, appYesLines } from "./app-ask-lines.ts";
 import { MARK_PALETTE } from "@invincible/core/agent-mark";
 import { GLASS_RAMPS, GLASS_SHAPES, glassOf, readGlassProfile } from "@invincible/core/glass";
 import { a2aCommand } from "./a2a-cli.ts";
@@ -484,12 +485,14 @@ export async function teamCommand(api: Api, sub: string | undefined, args: strin
     // step of it (--from), its workspace as it stood then. Your words, when you give them, are its goal.
     const id = args[0];
     if (!id) throw new Error('usage: invincible agents again <task-id> [--from <step>] ["<goal>"]');
-    const old = (await api.call<TeamSnapshot>("team")).tasks.find((t) => t.id === id);
+    const snapshot = await api.call<TeamSnapshot>("team");
+    const old = snapshot.tasks.find((t) => t.id === id);
     if (!old) throw new Error(`no task ${id}`);
     const step = string("from") === undefined ? undefined : Number(string("from"));
     if (step !== undefined && (!Number.isInteger(step) || step < 1)) throw new Error("--from names a step by its number: invincible agents steps " + id);
     const goal = args.slice(1).join(" ").trim() || old.goal;
-    const { task } = await api.call<{ task: { id: string } }>("createTeamTask", { room: old.room, assignee: old.assignee, title: old.title, goal, gates: old.gates, ...(old.dependsOn.length ? { dependsOn: old.dependsOn } : {}), ...(old.budgetUsd !== undefined ? { budgetUsd: old.budgetUsd } : {}), ...(old.models?.length ? { models: old.models } : {}), again: old.id, ...(step !== undefined ? { from: { task: old.id, step } } : {}) });
+    for (const line of appYesLines(old, snapshot, "again")) print(line);
+    const { task } = await api.call<{ task: { id: string } }>("createTeamTask", { room: old.room, assignee: old.assignee, title: old.title, goal, gates: old.gates, ...(old.dependsOn.length ? { dependsOn: old.dependsOn } : {}), ...(old.budgetUsd !== undefined ? { budgetUsd: old.budgetUsd } : {}), ...(old.models?.length ? { models: old.models } : {}), again: old.id, ...(old.app ? { app: old.app.id } : {}), ...(step !== undefined ? { from: { task: old.id, step } } : {}) });
     print(`${task.id} queued: ${old.id} given again${step !== undefined ? `, from its step ${step}` : ""}; completion requires its gates and independent review.`);
     return;
   }
@@ -593,15 +596,13 @@ export async function teamCommand(api: Api, sub: string | undefined, args: strin
     // (A connected app's is said as the app's before your yes names it.)
     const snapshot = sub === "approve" ? await api.call<TeamSnapshot>("team") : null;
     const task = snapshot?.tasks.find((one) => one.id === args[0]);
-    if (task?.app) {
-      const ask = taskAppAsk(task, (id) => snapshot!.agents.find((one) => one.id === id)?.name ?? id)!;
-      print(`${plainLine(ask.line)}: ${plainLine(task.title)}\n${plainLine(ask.note)}`);
-    }
+    if (task?.app) for (const line of appAskLines(task, snapshot!)!) print(line);
     await api.call("controlTeam", { action: sub === "approve" ? "approve" : "stop", task: args[0], ...(task?.app ? { app: task.app.id } : {}) }); print(`${sub === "approve" ? "approved" : "declined"}: task ${args[0]}`); return;
   }
   if (["pause", "resume", "stop"].includes(sub) && ["room", "agent", "task"].includes(args[0] ?? "")) {
-    const resumed = sub === "resume" && args[0] === "task" ? (await api.call<TeamSnapshot>("team")).tasks.find((one) => one.id === args[1]) : undefined;
-    if (resumed?.app && !resumed.app.approved) print(`${plainLine(connectedApp(resumed.app.name))} asked for this: resuming it approves it.`);
+    const snapshot = sub === "resume" && args[0] === "task" ? await api.call<TeamSnapshot>("team") : null;
+    const resumed = snapshot?.tasks.find((one) => one.id === args[1]);
+    if (resumed) for (const line of appYesLines(resumed, snapshot!, "resume")) print(line);
     await api.call("controlTeam", { action: sub, [args[0]!]: args[1], ...(resumed?.app ? { app: resumed.app.id } : {}) }); print(`${sub}: ${args[0]} ${args[1]}`); return;
   }
   if (sub === "remove") {

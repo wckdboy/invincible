@@ -1,6 +1,7 @@
 import { type ActionView, type FleetView, moneyPrices, plainLine, plainText, type Prices, type ProjectView, repositoryOf, type TeamRoom, type TeamSnapshot, type TeamTask, type TeamTrailEntry, type UsageView, moneyLabel } from "@invincible/core";
 import { liveStep, stepGroups } from "../../../../apps/web/src/lib/steps.ts";
 import { attended, projectsOfAgents, type WorkRow } from "../../../../apps/web/src/lib/work.ts";
+import { appYesLines } from "../app-ask-lines.ts";
 import type { NodeClient } from "./client.ts";
 import { Tracker, type InvEvent } from "./events.ts";
 import { CliError, EXIT, usageError } from "./exit.ts";
@@ -252,6 +253,7 @@ export const againCommand: Command = async (conn, args, flags, io) => {
   const snapshot = await client.call<TeamSnapshot>("team");
   const old = resolveTask(snapshot, args[0], usage);
   const goal = args.slice(1).join(" ").trim() || old.goal;
+  if (!flags.json && !flags.stream) for (const line of appYesLines(old, snapshot, "again")) io.out(`${line}\n`);
   const { task } = await client.call<{ task: TeamTask }>("createTeamTask", {
     room: old.room,
     assignee: old.assignee,
@@ -262,6 +264,7 @@ export const againCommand: Command = async (conn, args, flags, io) => {
     ...(old.budgetUsd !== undefined ? { budgetUsd: old.budgetUsd } : {}),
     ...(old.models?.length ? { models: old.models } : {}),
     again: old.id,
+    ...(old.app ? { app: old.app.id } : {}),
     ...(step !== undefined ? { from: { task: old.id, step } } : {}),
   });
   return handOver(client, { task: task.id, agent: task.assignee, room: task.room, why: `${old.id} given again${step !== undefined ? `, from its step ${step}` : ""}`, budgetUsd: task.budgetUsd ?? null }, flags, io, "Gave it again to");
