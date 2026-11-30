@@ -64,11 +64,11 @@ describe("a node that is away", () => {
 describe("a link that answers nothing", () => {
   const encode = (text: string) => new TextEncoder().encode(text);
   /** An answer begun at once, with a space now and then until it says this, well past the deadline to begin. */
-  const spaced = (says: string): Response =>
+  const spaced = (says: string, spaces = 10): Response =>
     new Response(
       new ReadableStream<Uint8Array>({
         async start(controller) {
-          for (let n = 0; n < 10; n++) {
+          for (let n = 0; n < spaces; n++) {
             controller.enqueue(encode(" "));
             await Bun.sleep(150);
           }
@@ -184,16 +184,16 @@ describe("a link that answers nothing", () => {
       fetch: (request) => {
         const url = new URL(request.url);
         paths.push(`${url.pathname}${url.search}`);
-        return spaced('{"error":"the room is closed","status":409}');
+        // (The first asked ends last.)
+        return spaced('{"error":"the room is closed","status":409}', url.pathname === "/api/fails/fleet" ? 12 : 10);
       },
     });
     try {
       at(fails.port!);
       const api = apiFor(identity, short);
-      for (const ask of [api.get("/api/fails/fleet"), api.get("/api/fails/place?for=x"), api.post("/api/fails/team/messages", {})]) {
-        const error = (await within(ask)) as ApiError;
-        expect([error.status, error.message, mayHaveDone(error)]).toEqual([409, "the room is closed", false]);
-      }
+      // (Each watched from the first: the three end together, in any order.)
+      const ends = [api.get("/api/fails/fleet"), api.get("/api/fails/place?for=x"), api.post("/api/fails/team/messages", {})].map((one) => within(one));
+      for (const error of (await Promise.all(ends)) as ApiError[]) expect([error.status, error.message, mayHaveDone(error)]).toEqual([409, "the room is closed", false]);
       expect(paths.filter((path) => path.startsWith("/api/fails")).sort()).toEqual(["/api/fails/fleet?late=1", "/api/fails/place?for=x&late=1", "/api/fails/team/messages?late=1"]);
     } finally {
       fails.stop(true);
