@@ -275,6 +275,18 @@ describe("an MCP server shipped as a package", () => {
     expect((await admin<{ notices: { key: string }[] }>("notices")).body.notices.map((n) => n.key)).toContain("mcp-tools:notes");
     // The tools it still has as reviewed are called as ever.
     expect((await arm("callConnector", { connector: "notes", tool: "whoami" })).status).toBe(200);
+    // Reviewed again while it runs: its install, the same pin's, is the one checked before (its volume in use is left be),
+    // and the review shows what changed.
+    const installs = asked.filter((a) => a[0] === "run" && a.includes("/bin/bash")).length;
+    const again = await admin<{ review: PackageReviewView }>("updatePackage", { id: "notes", version: "1.1.0" });
+    expect(again.status).toBe(200);
+    expect(again.body.review.package.lock).toEqual({ digest: "M".repeat(43), packages: 12 });
+    expect(again.body.review.tools.find((t) => t.name === "echo")?.change).toBe("changed");
+    expect(asked.filter((a) => a[0] === "run" && a.includes("/bin/bash")).length).toBe(installs);
+    // One review of it at a time.
+    const [one, two] = await Promise.all([admin("updatePackage", { id: "notes", version: "1.1.0" }), admin("updatePackage", { id: "notes", version: "1.1.0" })]);
+    expect([one.status, two.status].sort()).toEqual([200, 409]);
+    await admin("dismissPackageReview", { id: "notes" });
     fixtureMode = "";
     await admin("stopPackage", { id: "notes" });
   });

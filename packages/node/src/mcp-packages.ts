@@ -117,12 +117,14 @@ export class McpPackages {
   /** How each one's sandbox last ended, or why it couldn't start. */
   private readonly last = new Map<string, { at: number; why: string; failed: boolean; reached: Record<string, number>; refused: number }>();
   private readonly pending = new Map<string, Review>();
+  /** The ids a review is being prepared for now: one at a time each (two would install into the same volume). */
+  private readonly preparing = new Set<string>();
   private readonly searches = new Map<string, { at: number; view: Omit<RegistrySearchView, "stale" | "pending">; asking: Promise<void> | null }>();
 
   constructor(private readonly o: McpPackagesOptions) {
     this.now = o.now ?? Date.now;
     this.fetch = o.fetch ?? fetch;
-    o.local.exec("CREATE TABLE IF NOT EXISTS mcp_installs (volume TEXT PRIMARY KEY, connector TEXT NOT NULL, lock TEXT NOT NULL, command TEXT NOT NULL, at INTEGER NOT NULL)");
+    o.local.exec("CREATE TABLE IF NOT EXISTS mcp_installs (volume TEXT PRIMARY KEY, connector TEXT NOT NULL, lock TEXT NOT NULL, packages INTEGER NOT NULL, command TEXT NOT NULL, at INTEGER NOT NULL)");
   }
 
   // ---- the registry -------------------------------------------------------------------------------------------------
@@ -194,6 +196,16 @@ export class McpPackages {
    * `kind`: an update of the connector installed, whose classes it keeps for the tools it still has.
    */
   async prepare(input: PackageReviewInput, kind: "new" | "update" = "new"): Promise<PackageReviewView> {
+    if (this.preparing.has(input.id)) throw new PackageError(409, `a review of ${input.id} is being prepared already`);
+    this.preparing.add(input.id);
+    try {
+      return await this.prepareNow(input, kind);
+    } finally {
+      this.preparing.delete(input.id);
+    }
+  }
+
+  private async prepareNow(input: PackageReviewInput, kind: "new" | "update"): Promise<PackageReviewView> {
     const host = this.o.host;
     if (!host) throw new PackageError(424, "this node runs no package's server (it has no Docker for its sandboxes): review it on a node that has");
     const previous = installedConnector(this.o.store, input.id);
@@ -272,9 +284,16 @@ export class McpPackages {
         await host.pull(draft);
         pkg = { ...shaped.data };
       } else {
-        const installed = await host.install(input.id, draft, draft.command);
-        this.recordInstall(input.id, installed.volume, installed.lock.digest, installed.command);
-        pkg = { ...shaped.data, lock: installed.lock, command: installed.command };
+        // The same pin installed and checked here before (its server may be running from it): that install, as it was.
+        const volume = mcpPackageVolume(input.id, draft);
+        const row = this.o.local.query<{ lock: string; packages: number; command: string }, [string]>("SELECT lock, packages, command FROM mcp_installs WHERE volume = ?").get(volume);
+        if (row && (!draft.command || draft.command === row.command) && (await host.hasVolume(volume))) {
+          pkg = { ...shaped.data, lock: { digest: row.lock, packages: row.packages }, command: row.command };
+        } else {
+          const installed = await host.install(input.id, draft, draft.command);
+          this.recordInstall(input.id, installed.volume, installed.lock, installed.command);
+          pkg = { ...shaped.data, lock: installed.lock, command: installed.command };
+        }
       }
     } catch (error) {
       const why = redact(String((error as Error).message ?? error)).slice(0, 600);
@@ -433,8 +452,8 @@ export class McpPackages {
 
   // ---- running ------------------------------------------------------------------------------------------------------
 
-  private recordInstall(id: string, volume: string, lock: string, command: string): void {
-    this.o.local.query("INSERT OR REPLACE INTO mcp_installs (volume, connector, lock, command, at) VALUES (?, ?, ?, ?, ?)").run(volume, id, lock, command, this.now());
+  private recordInstall(id: string, volume: string, lock: { digest: string; packages: number }, command: string): void {
+    this.o.local.query("INSERT OR REPLACE INTO mcp_installs (volume, connector, lock, packages, command, at) VALUES (?, ?, ?, ?, ?, ?)").run(volume, id, lock.digest, lock.packages, command, this.now());
   }
 
   /**
@@ -486,7 +505,7 @@ export class McpPackages {
       this.notice(`mcp-lock:${manifest.id}`, `${manifest.label} resolved to other code than you reviewed`, `Installed on ${this.o.node}, ${pkg.name} ${pkg.version} resolved to dependencies other than the ones you reviewed (lock ${pkg.lock?.digest.slice(0, 12)}…, now ${installed.lock.digest.slice(0, 12)}…). It isn't run until you review it again: invincible connector update ${manifest.id} --version ${pkg.version}`);
       throw new ConnectorError(`${manifest.label}'s dependencies resolved to other code than you reviewed: it isn't run until you review it again (invincible connector update ${manifest.id} --version ${pkg.version})`);
     }
-    this.recordInstall(manifest.id, installed.volume, installed.lock.digest, installed.command);
+    this.recordInstall(manifest.id, installed.volume, installed.lock, installed.command);
   }
 
   private notice(key: string, title: string, body: string): void {
