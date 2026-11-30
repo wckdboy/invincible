@@ -12,25 +12,54 @@ const PIECE = 2048;
 const OVERLAP = 512;
 
 /**
- * The event loop's turn, once what reads strangers' text here has had its own for `TURN_MS`: all of it together, however
- * many servers it is, so that a dozen that flood at once hold this thread no longer than one.
+ * Each reader of a stranger's text (a server's output, an answer's check) has a share of this thread at a time, and the
+ * event loop has its turn after each share: so however many read at once, no one of them holds the loop longer than its
+ * share, and none waits for more than one share of each of the others. (A single frame is read whole, at most 512 KB of it.)
  */
-const TURN_MS = 8;
-let began = 0;
-let next: Promise<void> | null = null;
-export function turn(): Promise<void> | null {
-  if (performance.now() - began < TURN_MS) return null;
-  return (next ??= new Promise<void>((resolve) =>
-    setImmediate(() => {
-      next = null;
-      began = performance.now();
-      resolve();
-    }),
-  ));
+const SHARE_MS = 4;
+const waiting: (() => void)[] = [];
+let giving = false;
+function give(): void {
+  const next = waiting.shift();
+  giving = next !== undefined;
+  if (!next) return;
+  next();
+  setImmediate(give);
+}
+export class Share {
+  private until = 0;
+  /** Null while its share lasts; else once the others have had theirs, and the loop its turn. */
+  turn(): Promise<void> | null {
+    if (performance.now() < this.until) return null;
+    return new Promise<void>((resolve) => {
+      waiting.push(() => {
+        this.until = performance.now() + SHARE_MS;
+        resolve();
+      });
+      if (giving) return;
+      giving = true;
+      setImmediate(give);
+    });
+  }
+}
+
+/** `known` replaced, all of them, before anything else is done to a text: what is cut after holds none of one. */
+function unknown(text: string, known: readonly string[]): string {
+  let out = text;
+  for (const value of known) if (value.length >= 6) out = out.split(value).join("[redacted]");
+  return out;
+}
+
+/** Where to cut a text at most at `at`: where the word there begins, so nothing is passed on of what a cut would leave a part of. */
+function cutAt(text: string, at: number): number {
+  if (at >= text.length) return text.length;
+  let start = Math.max(at, 0);
+  while (start > 0 && at - start < 8192 && /[^\s"'`,;(){}[\]<>]/.test(text[start - 1]!)) start--;
+  return start;
 }
 
 /** Where a text's keys are, scanned a piece at a time. */
-async function spans(text: string): Promise<{ index: number; end: number; kind: string }[]> {
+async function spans(text: string, share: Share): Promise<{ index: number; end: number; kind: string }[]> {
   const out: { index: number; end: number; kind: string }[] = [];
   for (let at = 0; ; ) {
     const last = at + PIECE >= text.length;
@@ -39,10 +68,15 @@ async function spans(text: string): Promise<{ index: number; end: number; kind: 
     const inside = at > 0 && !/\s/.test(text[at - 1]!);
     for (const found of findSecrets(scannable(piece))) {
       if (inside && found.index === 0) continue;
-      let end = at + found.index + found.length;
-      // (One that reaches its piece's end may go on: to the end of its word.)
-      if (!last && found.index + found.length >= piece.length) while (end < text.length && !/\s/.test(text[end]!)) end++;
-      out.push({ index: at + found.index, end, kind: found.kind });
+      const index = at + found.index;
+      let end = index + found.length;
+      // (One that reaches its piece's end is read again from its own beginning, for where it ends; past that, to its word's end.)
+      if (!last && found.index + found.length >= piece.length) {
+        const again = findSecrets(scannable(text.slice(index, index + PIECE))).find((f) => f.index === 0);
+        end = Math.max(end, index + (again?.length ?? 0));
+        if (end >= index + PIECE) while (end < text.length && !/\s/.test(text[end]!)) end++;
+      }
+      out.push({ index, end, kind: found.kind });
     }
     if (last) return out;
     // The next begins at a word's beginning where there is one to begin at.
@@ -53,15 +87,13 @@ async function spans(text: string): Promise<{ index: number; end: number; kind: 
       break;
     }
     at = next;
-    await turn();
+    await share.turn();
   }
 }
 
-/** A text with `known` and anything that looks like a key replaced, as core's redact does it. */
-export async function redactInTurns(text: string, known: readonly string[]): Promise<string> {
-  let out = text;
-  for (const value of known) if (value.length >= 6) out = out.split(value).join("[redacted]");
-  const found = (await spans(out)).sort((a, b) => a.index - b.index || b.end - a.end);
+/** A text (with none of `known` in it any more) with anything that looks like a key replaced, as core's redact does it. */
+async function redacted(text: string, share: Share): Promise<string> {
+  const found = (await spans(text, share)).sort((a, b) => a.index - b.index || b.end - a.end);
   const pieces: string[] = [];
   let at = 0;
   for (let i = 0; i < found.length; ) {
@@ -69,16 +101,16 @@ export async function redactInTurns(text: string, known: readonly string[]): Pro
     let end = found[i]!.end;
     for (i++; i < found.length && found[i]!.index < end; i++) end = Math.max(end, found[i]!.end);
     if (index < at) continue;
-    pieces.push(out.slice(at, index), `[redacted ${kind}]`);
+    pieces.push(text.slice(at, index), `[redacted ${kind}]`);
     at = end;
   }
-  return pieces.length ? pieces.join("") + out.slice(at) : out;
+  return pieces.length ? pieces.join("") + text.slice(at) : text;
 }
 
-/** The same of a short text, at once: at most a piece of it, cut there. */
+/** A short text redacted at once: at most a piece of it, cut where a word of it begins. */
 export function redactShort(text: string, known: readonly string[] = []): string {
-  let out = text.slice(0, PIECE);
-  for (const value of known) if (value.length >= 6) out = out.split(value).join("[redacted]");
+  const whole = unknown(text, known);
+  const out = whole.slice(0, cutAt(whole, PIECE));
   let at = 0;
   let clean = "";
   for (const found of findSecrets(scannable(out))) {
@@ -92,7 +124,7 @@ export function redactShort(text: string, known: readonly string[] = []): string
   return clean + out.slice(at);
 }
 
-/** As much of one answer's text as is checked and passed on, in characters, and of any one string of it. */
+/** As much of one answer's text as is checked and passed on, in characters. */
 export const ANSWER_TEXT = 256 * 1024;
 export const CALL_TEXT = 64 * 1024;
 /** And of an error's: it is said in other words' place, and read again on its way. */
@@ -105,20 +137,19 @@ export class TooLong extends Error {}
  * Every string in a value, its keys' too, redacted. `most`: how much text of it is checked; past it, `cut`: the strings are
  * cut there and left out after, each saying so; else it is refused whole (TooLong). Says how much was checked.
  */
-export async function redactValue<T>(value: T, known: readonly string[], o: { most: number; cut: boolean }): Promise<{ value: T; checked: number }> {
+export async function redactValue<T>(value: T, known: readonly string[], o: { most: number; cut: boolean; share?: Share }): Promise<{ value: T; checked: number }> {
+  const share = o.share ?? new Share();
   let checked = 0;
-  const one = async (text: string): Promise<string> => {
+  const one = async (given: string): Promise<string> => {
+    await share.turn();
+    const text = unknown(given, known);
     // (What an answer is made of, its parts' kinds and names, is checked and never cut: there is only so much of it in a line.)
-    if (o.cut && text.length <= 64) {
-      await turn();
-      return redactShort(text, known);
-    }
+    if (o.cut && text.length <= 64) return redactShort(text);
     const left = o.most - checked;
     if (text.length > left && !o.cut) throw new TooLong(`it came to over ${Math.round(o.most / 1024)} KB of text, too long to check for keys`);
     checked += Math.min(text.length, left);
-    await turn();
-    if (text.length <= left) return await redactInTurns(text, known);
-    return left <= 0 ? "(left out: the answer is too long)" : `${await redactInTurns(text.slice(0, left), known)}… (cut: the answer is too long)`;
+    if (text.length <= left) return await redacted(text, share);
+    return left <= 0 ? "(left out: the answer is too long)" : `${await redacted(text.slice(0, cutAt(text, left)), share)}… (cut: the answer is too long)`;
   };
   const each = async (item: unknown): Promise<unknown> => {
     if (typeof item === "string") return await one(item);

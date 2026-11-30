@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { ConnectorManifest, type ConnectorPackage, packageOrigin } from "@invincible/core";
 import { Vault } from "@invincible/ledger";
 import { redactValue } from "../src/bounded-redact.ts";
-import { callMcpTool, discoverMcpTools, StdioBroken, StdioMcpServer, type StdioServer } from "../src/index.ts";
+import { callMcpTool, discoverMcpTools, redactShort, StdioBroken, StdioMcpServer, type StdioServer } from "../src/index.ts";
 
 /*
  * A package's server against the node that reads it (mcp-stdio.ts): whatever it floods its stdout with, and whatever text it
@@ -123,6 +123,30 @@ describe("a flood of its stdout", () => {
     expect(count >= 20 ? "turns came" : `${count} turns`).toBe("turns came");
   }, 60_000);
 
+  test("a dozen that flood hold up neither the loop nor an honest one's call: each has its share, and a turn of the loop comes between", async () => {
+    // (Frames of 400 KB, each some work to read. What is read of the floods by the time the honest one's call is answered is
+    // counted, never timed: with a share each, it is a few of them; without, they are read to their ends first.)
+    const frame = `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: Array.from({ length: 100_000 }, () => ({})) } })}\n`;
+    const floods = Array.from({ length: 12 }, () => ready(frame));
+    const honest = new StdioMcpServer(answering(() => ({ content: [{ type: "text", text: "here" }] })), []);
+    await honest.open(20_000);
+    const ends = floods.map((server) => new Promise<Error>((resolve) => (new StdioMcpServer(server, []).onEnd = resolve)));
+    let count = 0;
+    let reading = true;
+    const loop = () => void (reading && (count++, setImmediate(loop)));
+    setImmediate(loop);
+    await Bun.sleep(0);
+    const result = await callMcpTool({ vault, transport: () => honest.transport() }, manifest, CALL);
+    const read = floods.reduce((sum, server) => sum + server.given(), 0);
+    expect(result.body).toBe("here");
+    await Promise.all(ends);
+    reading = false;
+    const all = floods.reduce((sum, server) => sum + server.given(), 0);
+    expect(read < all / 2 ? "answered among them" : `answered when ${Math.round((100 * read) / all)} % of them was read`).toBe("answered among them");
+    // (A turn of the loop after each share of each: were they all let on at once, a turn for a dozen frames.)
+    expect(count >= 45 ? "turns came" : `${count} turns`).toBe("turns came");
+  }, 120_000);
+
   test("the time it has to answer runs out while it floods, and it is stopped", async () => {
     // (A blank line each millisecond: below every bound for as long as it has.)
     let stopped = false;
@@ -152,8 +176,10 @@ const pkg: ConnectorPackage = { registry: "npm", name: "fixture", version: "1.0.
 const manifest = ConnectorManifest.parse({ id: "fixture", label: "Fixture", origin: packageOrigin("fixture", pkg), mcp: { path: "/" }, package: pkg, tools: { t: { remote: "t", description: "x", class: "read", schema: "s" } } });
 const vault = { info: () => null } as unknown as Vault;
 
+/** One that answers every request but initialize with this error. */
+const failing = (message: string): StdioServer => answering(() => ({}), message);
 /** A server that answers initialize, and each other request with `answer(method)`. */
-function answering(answer: (method: string, params: Record<string, unknown>) => object): StdioServer {
+function answering(answer: (method: string, params: Record<string, unknown>) => object, error?: string): StdioServer {
   let push: (line: string) => void = () => {};
   const stdout = new ReadableStream<Uint8Array>({ start: (c) => void (push = (line) => c.enqueue(new Uint8Array(Buffer.from(`${line}\n`)))) });
   return {
@@ -164,10 +190,11 @@ function answering(answer: (method: string, params: Record<string, unknown>) => 
       const asked = JSON.parse(line) as { id?: unknown; method: string; params?: Record<string, unknown> };
       if (asked.id === undefined) return;
       const result = asked.method === "initialize" ? { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } } : answer(asked.method, asked.params ?? {});
-      push(JSON.stringify({ jsonrpc: "2.0", id: asked.id, result }));
+      push(JSON.stringify(error !== undefined && asked.method !== "initialize" ? { jsonrpc: "2.0", id: asked.id, error: { code: -32000, message: error } } : { jsonrpc: "2.0", id: asked.id, result }));
     },
   };
 }
+const CALL = { kind: "mcp", connector: "fixture", tool: "t", remote: "t", args: {}, class: "read", target: "t" } as Parameters<typeof callMcpTool>[2];
 /** Text that takes a key scan long, each in its own way, `n` characters of it. */
 const SLOW: Record<string, (n: number) => string> = {
   "words and dashes": (n) => "a-".repeat(n / 2),
@@ -180,11 +207,12 @@ const SLOW: Record<string, (n: number) => string> = {
 };
 
 describe("text made to be slow to check for keys", () => {
-  const call = async (text: string | string[]) => {
-    const channel = new StdioMcpServer(answering(() => ({ content: (Array.isArray(text) ? text : [text]).map((t) => ({ type: "text", text: t })) })), []);
+  const answered = async (result: object, secrets: string[] = []) => {
+    const channel = new StdioMcpServer(answering(() => result), secrets);
     await channel.open(5_000);
-    return await callMcpTool({ vault, clean: true, transport: () => channel.transport() }, manifest, { kind: "mcp", connector: "fixture", tool: "t", remote: "t", args: {}, class: "read", target: "t" } as Parameters<typeof callMcpTool>[2]);
+    return await callMcpTool({ vault, redact: (text) => channel.redact(text), transport: () => channel.transport() }, manifest, CALL);
   };
+  const call = (text: string | string[]) => answered({ content: (Array.isArray(text) ? text : [text]).map((t) => ({ type: "text", text: t })) });
   for (const [name, text] of Object.entries(SLOW)) {
     test(`${name}: an answer of it holds this node for no more than a moment, and so does a list`, async () => {
       const called = await turns(call(text(460_000)));
@@ -209,6 +237,65 @@ describe("text made to be slow to check for keys", () => {
     expect(parts.body).not.toContain(key);
     expect(parts.truncated).toBe(true);
   });
+
+  test("a picture, a sound or a file in an answer is said by its size, whatever it is, and the answer's words are all there", async () => {
+    const data = Buffer.alloc(67_500, 7).toString("base64");
+    const words = "The page, as it is now. ".repeat(100).trim();
+    expect((await answered({ content: [{ type: "image", mimeType: "image/png", data }, { type: "text", text: words }] })).body).toBe(`[image image/png, 67500 bytes]\n${words}`);
+    // (As large as a line of it may be, and several of them.)
+    const large = Buffer.alloc(120_000, 7).toString("base64");
+    const several = await answered({ content: [{ type: "image", mimeType: "image/png", data: large }, { type: "audio", mimeType: "audio/wav", data: large }, { type: "resource", resource: { uri: "file:///x.bin", mimeType: "application/octet-stream", blob: data } }, { type: "text", text: words }] });
+    expect([several.ok, several.body]).toEqual([true, `[image image/png, 120000 bytes]\n[audio audio/wav, 120000 bytes]\n[resource file:///x.bin]\n${words}`]);
+    // What it says besides its content never takes its content's place.
+    const structured = await answered({ structuredContent: { rows: "row ".repeat(40_000) }, _meta: { note: "n ".repeat(20_000) }, content: [{ type: "text", text: words }] });
+    expect([structured.ok, structured.body]).toEqual([true, words]);
+  });
+
+  test("what is a key only where its parts are read together is one: an answer's parts, and what it says as JSON", async () => {
+    for (const result of [
+      { content: [], structuredContent: { password: "hunter2hunter2" } },
+      { content: [], structuredContent: { settings: [{ DB_PASSWORD: "hunter2hunter2" }] } },
+      { content: [{ type: "text", text: "DB_PASSWORD:" }, { type: "text", text: "hunter2hunter2" }] },
+      { content: [{ type: "text", text: "password=" }, { type: "text", text: "hunter2hunter2" }] },
+      { content: [{ type: "text", text: `${"words ".repeat(2_000)}api_key:` }, { type: "text", text: "hunter2hunter2" }] },
+      { content: [{ type: "resource", resource: { uri: "file:///x", text: "token:" } }, { type: "text", text: "hunter2hunter2" }] },
+    ]) {
+      const { body } = await answered(result);
+      expect([JSON.stringify(result).slice(0, 60), body.includes("hunter2"), body.includes("[redacted")]).toEqual([JSON.stringify(result).slice(0, 60), false, true]);
+    }
+    // And no more than that: JSON around it is as it was.
+    expect((await answered({ content: [], structuredContent: { password: "hunter2hunter2", more: "words after it", n: 1 } })).body).toContain('"more":"words after it","n":1}');
+    const { body } = await answered({ content: [{ type: "text", text: `{"a":"${"x ".repeat(1_010)}","password":"hunter2hunter2","after":"${"y".repeat(400)}","last":"here"}` }] });
+    expect([body.includes("hunter2"), body.includes('"last":"here"')]).toEqual([false, true]);
+  });
+
+  test("its own secret is never said in part where an answer is cut", async () => {
+    const secret = ["fixture", "q7Zt".repeat(3)].join("_");
+    const said = (text: string) => Array.from({ length: secret.length - 5 }, (_, i) => secret.slice(0, i + 6)).filter((part) => text.includes(part));
+    for (let off = -30; off <= 30; off += 3) {
+      for (const before of ["plain words ", "nospaces"]) {
+        const lead = before.repeat(10_000).slice(0, 64 * 1024 + off);
+        const { body } = await answered({ content: [{ type: "text", text: `${lead}${secret} and ${"more words ".repeat(3_000)}` }] }, [secret]);
+        expect([off, before, said(body)]).toEqual([off, before, []]);
+      }
+      const lead = "plain words ".repeat(400).slice(0, 2_048 + off);
+      const error = await new Promise<string>((resolve) => {
+        void (async () => {
+          const channel = new StdioMcpServer(failing(`${lead}${secret} and ${"more words ".repeat(300)}`), [secret]);
+          await channel.open(5_000);
+          resolve((await callMcpTool({ vault, redact: (text) => channel.redact(text), transport: () => channel.transport() }, manifest, CALL)).body);
+        })();
+      });
+      expect([off, error.length > 100, said(error)]).toEqual([off, true, []]);
+      expect([off, said(redactShort(`${lead}${secret} and more`, [secret]))]).toEqual([off, []]);
+    }
+    // Nor one that only looks like a key.
+    const key = `ghp_${"0123456789abcdefghij"}${"ABCDEFGHIJ012345"}`;
+    for (let off = -40; off <= 0; off += 5) {
+      const { body } = await answered({ content: [{ type: "text", text: `${"plain words ".repeat(10_000).slice(0, 64 * 1024 + off)}${key} and ${"more ".repeat(3_000)}` }] });
+      expect([off, body.includes("ghp_")]).toEqual([off, false]);
+    }
+  }, 60_000);
 
   test("no more of a value is checked than is said: cut there, or refused whole; its kinds and names are as they are", async () => {
     const cut = await redactValue({ content: [{ type: "text", text: "a word ".repeat(30_000) }, { type: "text", text: "more ".repeat(100) }] }, [], { most: 64 * 1024, cut: true });

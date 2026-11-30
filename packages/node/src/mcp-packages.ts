@@ -925,12 +925,12 @@ export class McpPackages {
   }
 
   /** A job's transport to a package's server (ConnectorService's calls and descriptions): its server held to `remote`'s pin when it names one. */
-  async transport(manifest: ConnectorManifest, remote?: string): Promise<() => Transport> {
+  async transport(manifest: ConnectorManifest, remote?: string): Promise<{ transport: () => Transport; redact: (text: string) => Promise<string> }> {
     if (!manifest.package) throw new ConnectorError(`${manifest.id} isn't a package's server`);
     const run = await this.ensure(manifest);
     if (remote && run.changed.has(remote)) throw this.changed(manifest, run.changed.get(remote)!);
     run.lastUsed = this.now();
-    return () => run.channel.transport();
+    return { transport: () => run.channel.transport(), redact: (text) => run.channel.redact(text) };
   }
 
   /** Its sandbox stopped, on its way up too (it starts again at its next call). */

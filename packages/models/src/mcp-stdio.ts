@@ -1,7 +1,7 @@
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isJSONRPCErrorResponse, isJSONRPCNotification, isJSONRPCRequest, isJSONRPCResultResponse, type JSONRPCMessage, JSONRPCMessageSchema, LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 import { nestsWithin, OUTSIDE_JSON_DEPTH } from "@invincible/core";
-import { ANSWER_TEXT, CALL_TEXT, ERROR_TEXT, redactValue, TooLong, turn } from "./bounded-redact.ts";
+import { ANSWER_TEXT, CALL_TEXT, ERROR_TEXT, redactValue, Share, TooLong } from "./bounded-redact.ts";
 import { MAX_RESPONSE_BYTES } from "./connectors.ts";
 
 /*
@@ -50,6 +50,25 @@ export function deepJson(text: string): boolean {
   return /^[[{]/.test(body) && /[\]}]$/.test(body) && !nestsWithin(body, OUTSIDE_JSON_DEPTH);
 }
 
+/**
+ * A call's answer with only its words in it: a picture, a sound or a file is said by its kind and size, as the client says
+ * one (mcp-connectors.ts), and its bytes go no further; and its content comes first, so what else it says never takes the
+ * place of it where it is cut.
+ */
+function worded(said: Record<string, unknown>): Record<string, unknown> {
+  const result = said.result as { content?: unknown } | undefined;
+  if (!result || typeof result !== "object" || !Array.isArray(result.content)) return said;
+  const { content, ...more } = result as { content: unknown[] };
+  const parts = content.map((part) => {
+    if (!part || typeof part !== "object") return part;
+    const { type, mimeType, data, resource } = part as { type?: unknown; mimeType?: unknown; data?: unknown; resource?: { blob?: unknown } };
+    if (typeof data === "string") return { type: "text", text: `[${String(type).slice(0, 40)}${typeof mimeType === "string" && mimeType ? ` ${mimeType.slice(0, 100)}` : ""}${data ? `, ${Math.round((data.length * 3) / 4)} bytes` : ""}]` };
+    if (resource && typeof resource === "object" && typeof resource.blob === "string") return { ...part, resource: { ...resource, blob: "" } };
+    return part;
+  });
+  return { ...said, result: { content: parts, ...more } };
+}
+
 /** As much text as is checked of all one job's answers (a list is many: its pages). */
 export const JOB_TEXT = 1024 * 1024;
 
@@ -64,6 +83,8 @@ export class StdioMcpServer {
   private initialized: Record<string, unknown> | null = null;
   private broken: Error | null = null;
   private readonly known: string[];
+  /** Its share of this thread, as its output is read and checked. */
+  private readonly share = new Share();
   /** What it wrote since its last answer that answered nothing (UNASKED_MAX). */
   private unasked = 0;
   private unaskedBytes = 0;
@@ -115,10 +136,10 @@ export class StdioMcpServer {
     let size = 0;
     try {
       for (;;) {
-        // (What is there to be read already is read without a turn of the event loop: it is given one here.)
-        await turn();
         const { value, done } = await reader.read();
         if (done) break;
+        // (What is there to be read already is read without a turn of the event loop: it is given one here.)
+        await this.share.turn();
         let at = 0;
         while (at < value.length) {
           const end = value.indexOf(10, at);
@@ -132,7 +153,7 @@ export class StdioMcpServer {
           size = 0;
           at = end + 1;
           if (this.broken) return;
-          await turn();
+          await this.share.turn();
         }
       }
       this.end(new StdioBroken("it closed its output"));
@@ -202,6 +223,11 @@ export class StdioMcpServer {
     }
   }
 
+  /** A text of its, put together from what it answered, checked again as one: a key in two parts of an answer is one there. */
+  async redact(text: string): Promise<string> {
+    return (await redactValue({ text }, this.known, { most: CALL_TEXT, cut: true })).value.text;
+  }
+
   /** An answer, every string of it redacted, as much as is checked of one; past it, a call's is cut and any other is an error. */
   private async checked(said: JSONRPCMessage): Promise<JSONRPCMessage> {
     const id = (said as { id: string | number }).id;
@@ -211,7 +237,7 @@ export class StdioMcpServer {
     const left = error ? ERROR_TEXT : call || !route ? CALL_TEXT : Math.min(ANSWER_TEXT, JOB_TEXT - route.job.checked);
     try {
       const { id: _, jsonrpc: __, ...rest } = said as { id: unknown; jsonrpc: unknown } & Record<string, unknown>;
-      const { value, checked } = await redactValue(rest, this.known, { most: Math.max(left, 0), cut: error || call || !route });
+      const { value, checked } = await redactValue(call ? worded(rest) : rest, this.known, { share: this.share, most: Math.max(left, 0), cut: error || call || !route });
       if (route && !call) route.job.checked += checked;
       return { jsonrpc: "2.0", id, ...value } as JSONRPCMessage;
     } catch (error) {

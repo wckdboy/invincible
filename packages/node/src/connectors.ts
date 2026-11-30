@@ -199,7 +199,7 @@ export interface ConnectorServiceOptions {
    * on demand and held to the pin of the tool it names. Absent: a package's connector can't be called here.
    */
   packages?: {
-    transport(manifest: ConnectorManifest, remote?: string): Promise<() => Transport>;
+    transport(manifest: ConnectorManifest, remote?: string): Promise<{ transport: () => Transport; redact: (text: string) => Promise<string> }>;
     /** One of its tools as it defines it now, only as you reviewed it. */
     describe(manifest: ConnectorManifest, tool: string): Promise<{ description: string; inputSchema: unknown }>;
   };
@@ -868,9 +868,9 @@ export class ConnectorService {
       // An MCP server may ask you a question mid-call: it waits in your Inbox (questions.ts), answered by you alone.
       const ask = this.o.ask;
       // A package's server is reached over its sandbox's stdio (started on demand, held to the pin of the tool called).
-      const transport = request.kind === "mcp" && manifest.package ? await this.packages(manifest, (packages) => packages.transport(manifest, request.remote)) : undefined;
+      const over = request.kind === "mcp" && manifest.package ? await this.packages(manifest, (packages) => packages.transport(manifest, request.remote)) : undefined;
       if (request.kind === "mcp") {
-        const said = await callMcpTool({ ...ctx, ...(transport ? { transport, clean: true } : {}), ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request);
+        const said = await callMcpTool({ ...ctx, ...(over ?? {}), ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request);
         // (A package's text answer that is JSON nested past the bound, whole or over its parts, is withheld: whatever shows it would indent it.)
         return answered(manifest.package && deepJson(said.body) ? { ...said, ok: false, body: `(its answer is JSON nested deeper than ${OUTSIDE_JSON_DEPTH} levels: withheld)` } : said, request.target);
       }
