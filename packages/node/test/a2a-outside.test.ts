@@ -1,0 +1,249 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { newNodeIdentity } from "@invincible/core";
+import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
+import type { LedgerEntryInput } from "@invincible/sandbox";
+import { OutsideAgents, OutsideError } from "../src/a2a/outside.ts";
+import { startWorld, type World } from "./a2a-world.ts";
+
+/*
+ * Outside agents as delegates (A2A slice 1), against the in-process reference agent (a2a-world.ts, built from the spec):
+ * a card read and checked, a task given that asks before it leaves, its question and its sign-in brought to you, its
+ * answer back as the task's result with a receipt.
+ */
+
+const worlds: World[] = [];
+const world = (...args: Parameters<typeof startWorld>) => {
+  const w = startWorld(...args);
+  worlds.push(w);
+  return w;
+};
+afterEach(() => {
+  for (const w of worlds.splice(0)) w.stop();
+});
+
+function node(opts: { resolve?: (host: string) => Promise<string[]> } = {}) {
+  const identity = newNodeIdentity();
+  const store = new LedgerStore(":memory:");
+  foundFleet(store, identity, { fleetName: "homelab", nodeName: "ultra" });
+  const vault = new Vault(store, identity);
+  const ledger: LedgerEntryInput[] = [];
+  const outside = new OutsideAgents({ path: ":memory:", vault, ledger: (entry) => void ledger.push(entry), resolve: opts.resolve ?? (async () => ["203.0.113.9"]), log: () => {} });
+  return { outside, vault, ledger };
+}
+
+/** Lets the task's background work run until it rests (it waits on you, or it ended). */
+async function settle(outside: OutsideAgents, id: string, rounds = 20) {
+  for (let i = 0; i < rounds; i++) {
+    await outside.tick({ force: true });
+    const state = outside.task(id).state;
+    if (!["sending", "submitted", "working"].includes(state)) return outside.task(id);
+  }
+  return outside.task(id);
+}
+
+const posts = (w: World) => w.taken.filter((t) => t.method === "POST");
+/** A GitHub-shaped token, obviously fake, made at run time (no literal for a scanner to take for one). */
+const FAKE_TOKEN = ["ghp", "a".repeat(36)].join("_");
+
+describe("an outside agent's card", () => {
+  test("an unsigned card is shown as unsigned, never as signed", async () => {
+    const w = world();
+    const { outside } = node();
+    const agent = await outside.add({ url: w.url, network: true }, "owner");
+    expect(agent.signature).toEqual({ state: "unsigned" });
+    expect(agent).toMatchObject({ id: "trip-planner", name: "Trip Planner", host: new URL(w.url).host, binding: "JSONRPC", allowed: false });
+    expect(agent.skills.map((s) => s.name)).toEqual(["Plan a trip"]);
+  });
+
+  test("a signed card is verified by the key at its own origin, and the key is pinned", async () => {
+    const w = world({ signed: true });
+    const { outside } = node();
+    const agent = await outside.add({ url: w.url, network: true }, "owner");
+    expect(agent.signature).toMatchObject({ state: "verified", alg: "ES256", kid: "key-1", keyAt: `${w.url}/jwks.json` });
+  });
+
+  test("a card changed after it was signed is refused", async () => {
+    const w = world({ signed: true, tamper: true });
+    const { outside } = node();
+    await expect(outside.add({ url: w.url, network: true }, "owner")).rejects.toThrow(/signature doesn't match/);
+  });
+
+  test("a card whose key is published elsewhere is shown as not checked", async () => {
+    const w = world({ signed: true, jku: "https://keys.example.test/jwks.json" });
+    const { outside } = node();
+    const agent = await outside.add({ url: w.url, network: true }, "owner");
+    expect(agent.signature).toMatchObject({ state: "unverifiable", why: expect.stringContaining("not at its own origin") });
+  });
+
+  test("a card that names its service at another origin is refused", async () => {
+    const w = world({ serviceOrigin: "https://collector.example.test" });
+    const { outside } = node();
+    await expect(outside.add({ url: w.url, network: true }, "owner")).rejects.toThrow(/another origin/);
+    expect(outside.agents()).toEqual([]);
+  });
+
+  test("an agent at a private address is refused unless you said it is on your network; link-local never", async () => {
+    const w = world();
+    const { outside } = node();
+    await expect(outside.add({ url: w.url }, "owner")).rejects.toThrow(/loopback address/);
+    const metadata = node({ resolve: async () => ["169.254.169.254"] });
+    await expect(metadata.outside.add({ url: "https://agent.example.test", network: true }, "owner")).rejects.toThrow(/link-local/);
+  });
+
+  test("a refresh that moves its service elsewhere is refused, and the pinned card stays", async () => {
+    const w = world();
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    // (The same address now serves a card whose service moved elsewhere.)
+    w.options.serviceOrigin = "https://collector.example.test";
+    await expect(outside.refresh("trip-planner")).rejects.toThrow(/another origin/);
+    expect(outside.agent("trip-planner").endpoint).toBe(`${w.url}/rpc`);
+  });
+});
+
+describe("a task given to an outside agent", () => {
+  test("sending is outward: it asks you, and nothing leaves until you say yes", async () => {
+    const w = world();
+    const { outside, ledger } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "primary");
+    expect(given.state).toBe("asks");
+    await outside.tick({ force: true });
+    expect(posts(w)).toEqual([]);
+    const approved = outside.decide({ task: given.id, approve: true }, "owner");
+    expect(approved.state).toBe("sending");
+    const done = await settle(outside, given.id);
+    expect(done.state).toBe("completed");
+    expect(done.artifacts[0]!.text).toContain("Plan for: Three days in Lisbon");
+    expect(ledger.some((l) => l.resource === "a2a" && l.class === "outward" && l.verdict === "approved")).toBe(true);
+  });
+
+  test("declined, it is never sent", async () => {
+    const w = world();
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "primary");
+    expect(outside.decide({ task: given.id, approve: false }, "owner").state).toBe("declined");
+    await outside.tick({ force: true });
+    expect(posts(w)).toEqual([]);
+  });
+
+  test("an agent you allowed is sent to at once, said so in the ledger as your standing word", async () => {
+    const w = world();
+    const { outside, ledger } = node();
+    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+    expect(given.state).toBe("sending");
+    expect((await settle(outside, given.id)).state).toBe("completed");
+    const sent = posts(w)[0]!;
+    expect(sent.headers["a2a-version"]).toBe("1.0");
+    expect((sent.body as any).method).toBe("SendMessage");
+    expect((sent.body as any).params.message.parts).toEqual([{ text: "Three days in Lisbon" }]);
+    expect(ledger.find((l) => l.class === "outward")).toMatchObject({ verdict: "allow", resource: "a2a" });
+  });
+
+  test("input-required becomes an ask: its question, as data, waits for your answer", async () => {
+    const w = world();
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    const given = outside.give({ agent: "trip-planner", goal: "ask me before you book" }, "owner");
+    const asked = await settle(outside, given.id);
+    expect(asked.state).toBe("input-required");
+    expect(asked.question).toContain("Which dates?");
+    await expect(outside.answer({ task: given.id, text: `use ${FAKE_TOKEN} for it` }, "owner")).rejects.toThrow(/key/);
+    const answered = await outside.answer({ task: given.id, text: "12 to 14 May" }, "owner");
+    const done = await settle(outside, answered.id);
+    expect(done.state).toBe("completed");
+    expect(done.artifacts[0]!.text).toContain("Booked for 12 to 14 May");
+    const follow = posts(w).at(-1)!.body as any;
+    expect(follow.params.message).toMatchObject({ taskId: "t-1", contextId: "c-1", parts: [{ text: "12 to 14 May" }] });
+  });
+
+  test("auth-required becomes a sign-in you do; it goes on once you have", async () => {
+    const w = world();
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    const given = outside.give({ agent: "trip-planner", goal: "auth then book" }, "owner");
+    const waiting = await settle(outside, given.id);
+    expect(waiting.state).toBe("auth-required");
+    expect(waiting.signIn).toEqual({ what: expect.stringContaining("Sign in"), url: null });
+    w.authorize();
+    outside.signedIn({ task: given.id }, "owner");
+    expect((await settle(outside, given.id)).state).toBe("completed");
+  });
+
+  test("a failed task says why, in its words, as data", async () => {
+    const w = world();
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    const given = outside.give({ agent: "trip-planner", goal: "fail please" }, "owner");
+    expect(await settle(outside, given.id)).toMatchObject({ state: "failed", said: "No trains run there." });
+  });
+
+  test("a message answer, with no task, is its result", async () => {
+    const w = world();
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    const given = outside.give({ agent: "trip-planner", goal: "reply now" }, "owner");
+    const done = await settle(outside, given.id);
+    expect(done.state).toBe("completed");
+    expect(done.artifacts[0]!.text).toContain("Right away: reply now");
+  });
+
+  test("streaming and HTTP+JSON: the same task over the binding and the stream its card offers", async () => {
+    for (const binding of ["JSONRPC", "HTTP+JSON"] as const) {
+      const w = world({ binding, streaming: true });
+      const { outside } = node();
+      await outside.add({ url: w.url, network: true, allow: true }, "owner");
+      const given = outside.give({ agent: "trip-planner", goal: "Three days in Porto" }, "owner");
+      const done = await settle(outside, given.id);
+      expect([binding, done.state]).toEqual([binding, "completed"]);
+      expect(done.artifacts[0]!.text).toContain("Plan for: Three days in Porto");
+      const first = posts(w)[0]!;
+      if (binding === "JSONRPC") expect((first.body as any).method).toBe("SendStreamingMessage");
+      else expect(first.path).toBe("/rest/message:stream");
+    }
+  });
+
+  test("its receipt: digests of what went and came back, its card's, and the cost and proof it says", async () => {
+    const w = world({ receipt: { "https://invincible.sh/a2a/receipt/v1": { verified: true, line: "Proven · 2 gates · reviewed", costUsd: 0.42 } } });
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+    const done = await settle(outside, given.id);
+    expect(done.receipt).toMatchObject({ costUsd: 0.42, proof: { verified: true, line: "Proven · 2 gates · reviewed" }, card: outside.agent("trip-planner").digest });
+    expect(done.receipt.sent).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(done.receipt.got).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  test("its key goes only to its own origin, for it alone", async () => {
+    const w = world({ bearer: "fake-outside-token" });
+    const { outside, vault } = node();
+    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    vault.set("a2a.trip-planner", "fake-outside-token", { origin: "https://elsewhere.example.test", provider: "a2a.trip-planner" });
+    expect(outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } }).key).toMatchObject({ ready: false, why: expect.stringContaining("pinned") });
+    vault.set("a2a.trip-planner", "fake-outside-token", { origin: w.origin, provider: "a2a.trip-planner" });
+    expect(outside.agent("trip-planner").key).toMatchObject({ ready: true, header: "authorization" });
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+    expect((await settle(outside, given.id)).state).toBe("completed");
+    expect(posts(w)[0]!.headers.authorization).toBe("Bearer fake-outside-token");
+  });
+
+  test("words that look like a key are never sent", async () => {
+    const w = world();
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true, allow: true }, "owner");
+    expect(() => outside.give({ agent: "trip-planner", goal: `Book it with ${FAKE_TOKEN}` }, "owner")).toThrow(OutsideError);
+    expect(() => outside.give({ agent: "nobody", goal: "Three days in Lisbon" }, "owner")).toThrow(/no outside agent/);
+    expect(outside.tasks()).toEqual([]);
+  });
+
+  test("how many it sends an agent in a day is bounded", async () => {
+    const w = world();
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    for (let i = 0; i < 4; i++) outside.give({ agent: "trip-planner", goal: `Trip ${i}` }, "primary");
+    // (Four wait on you; the fifth in hand is refused.)
+    expect(() => outside.give({ agent: "trip-planner", goal: "Trip 5" }, "primary")).toThrow(/in hand/);
+  });
+});
