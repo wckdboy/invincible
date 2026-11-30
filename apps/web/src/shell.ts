@@ -25,7 +25,7 @@ import { projectsView } from "./views/projects.ts";
 import { chatActivityPill, chatsForPalette, chatView, lookAtWork, startNewChat } from "./views/chat.ts";
 import { filterConversations } from "./lib/chats.ts";
 import { KEY_ROWS, type KeyAction, keyAction } from "./lib/keys.ts";
-import { goToOf, hashOf, homeOf, keyedOf, landingOf, placesFor, routeOf, taskOf } from "./lib/nav.ts";
+import { asksOverChat, goToOf, hashOf, homeOf, keyedOf, landingOf, placesFor, routeOf, taskOf } from "./lib/nav.ts";
 import { closesKeyboard, keyboardOpen } from "./lib/viewport.ts";
 import { fromEdge, type Point, swiped } from "./lib/swipe.ts";
 import { approvalFromHash, conversationFromHash } from "@invincible/core/notify-payload";
@@ -405,8 +405,8 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
     const opts = pending?.route === route ? pending.opts : route === "team" ? teamLocation(location.hash) : route === "task" ? { task: taskOf(location.hash) ?? undefined } : route === "inbox" ? { approval: approvalFromHash(location.hash) ?? undefined } : {};
     pending = null;
     // A phone and a tablet have no Needs you screen (the lead's defaults of 28 November 2026): its address opens your
-    // agent's chat with every ask over it, an approval it names its card at once.
-    if (route === "inbox" && listFirst.matches) {
+    // agent's chat with every ask over it, an approval it names its card at once; a device that may not chat has it.
+    if (route === "inbox" && asksOverChat(visible, listFirst.matches)) {
       history.replaceState(history.state, "", "#/chat");
       render();
       openWaiting(ctx, "approval" in opts && typeof opts.approval === "string" ? opts.approval : undefined);

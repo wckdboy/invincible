@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AnyScope } from "../types.ts";
 import { rank } from "./fuzzy.ts";
-import { ALIASES, goToOf, hashOf, homeOf, keyedOf, landingOf, moreIndex, PLACES, placesFor, placesIndex, primaryOf, routeOf, taskOf } from "./nav.ts";
+import { ALIASES, asksOverChat, goToOf, hashOf, homeOf, keyedOf, landingOf, moreIndex, PLACES, placesFor, placesIndex, primaryOf, routeOf, taskOf } from "./nav.ts";
 
 /* Every address the app had before it was a roster and More, with the scope each asked for (and Sandboxes'
  * second one): an address is a contract, and what a device may see follows its scopes as it did. */
@@ -34,6 +34,28 @@ describe("the app's places", () => {
     for (const scopes of sets) {
       const before = Object.entries(BEFORE).filter(([, [scope, alsoFor]]) => scope === null || scopes.includes(scope) || (alsoFor !== undefined && scopes.includes(alsoFor))).map(([id]) => id);
       expect([scopes, ids(device(...scopes)).filter((id) => !ADDED.includes(id)).sort()]).toEqual([scopes, before.sort()]);
+    }
+  });
+
+  test("every address comes to a page on every screen, whatever a device may see: one that may not chat has Needs you as its page", () => {
+    // (As the shell draws one: shell.ts render. A device with no chat had no page at #/chat, where a phone's and a tablet's
+    // Needs you went, and so went to Needs you again, for ever: the app opened on nothing, at any address.)
+    const page = (hash: string, visible: ReturnType<typeof device>, screen: { narrow: boolean; listFirst: boolean }): string => {
+      for (let turns = 0; turns < 5; turns++) {
+        const route = routeOf(hash, visible) ?? homeOf(visible, screen);
+        if ((route === "inbox" && asksOverChat(visible, screen.listFirst)) || (route === "list" && !screen.narrow)) hash = "#/chat";
+        else return route;
+      }
+      return "never";
+    };
+    const sets: AnyScope[][] = [OWNER, [], ["chat"], ["mind:read"], ["fleet:admin"], ["sandbox"], ["vault:read"], ["mind:read", "fleet:admin"]];
+    for (const scopes of sets) {
+      const visible = device(...scopes);
+      const chats = scopes.includes("chat");
+      for (const [narrow, listFirst] of [[true, true], [false, true], [false, false]] as const) {
+        for (const hash of ["", ...PLACES.map((place) => `#/${place.id}`), "#/nowhere"]) expect([scopes, narrow, listFirst, hash, page(hash, visible, { narrow, listFirst })]).not.toContain("never");
+        expect([scopes, narrow, listFirst, page("#/inbox", visible, { narrow, listFirst })]).toEqual([scopes, narrow, listFirst, chats && listFirst ? "chat" : "inbox"]);
+      }
     }
   });
 

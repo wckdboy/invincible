@@ -143,6 +143,13 @@ export function homeOf(visible: Place[], screen: { narrow: boolean }): Route {
   return visible.some((place) => place.id === "chat") ? "chat" : visible.some((place) => place.id === "home") ? "home" : (primaryOf(visible)[0]?.id ?? "inbox");
 }
 
+/**
+ * Whether Needs you's address opens your agent's chat with every ask over it: on a phone and a tablet, which have no Needs
+ * you screen (the lead's defaults of 28 November 2026). A device that may not chat has no chat to open under them: there
+ * its Needs you is its page, on any screen (it is where such a device opens: homeOf).
+ */
+export const asksOverChat = (visible: Place[], listFirst: boolean): boolean => listFirst && visible.some((place) => place.id === "chat");
+
 /** More's index: every other place this device may see, under its heading. */
 export function moreIndex(visible: Place[]): { heading: string; places: Place[] }[] {
   return Object.entries(HEADINGS)
