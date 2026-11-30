@@ -19,7 +19,13 @@ enum Primary {
 
     /// The node's word for it, as `whoami` gave it: a name, or none (nil, or nothing but spaces: unnamed).
     static func named(_ name: String?) {
-        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        given.withLock { $0 = name?.isEmpty == false ? String(name!.prefix(40)) : nil }
+        given.withLock { $0 = taken(name) }
+    }
+
+    /// A name as it is taken: its ends trimmed, at most forty code points, as the web and Android count them (a flag is two,
+    /// where Swift's characters count one); nil for none.
+    static func taken(_ name: String?) -> String? {
+        guard let said = name?.trimmingCharacters(in: .whitespacesAndNewlines), !said.isEmpty else { return nil }
+        return String(String.UnicodeScalarView(said.unicodeScalars.prefix(40)))
     }
 }
