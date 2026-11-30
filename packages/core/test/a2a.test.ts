@@ -180,4 +180,9 @@ describe("what an outside agent may make the node work out", () => {
     expect(signInAddress({ parts: Array.from({ length: 64 }, () => ({ text: "https://[ ".repeat(1600) })) })).toBeNull();
     expect(performance.now() - began).toBeLessThan(200);
   });
+
+  test("the protocol's errors are named as its table names them (§5.4)", () => {
+    const statuses = { taskNotFound: "NOT_FOUND", taskNotCancelable: "FAILED_PRECONDITION", pushNotSupported: "FAILED_PRECONDITION", unsupportedOperation: "FAILED_PRECONDITION", contentType: "INVALID_ARGUMENT", invalidAgentResponse: "INTERNAL", extendedCardNotConfigured: "FAILED_PRECONDITION", extensionRequired: "FAILED_PRECONDITION", versionNotSupported: "FAILED_PRECONDITION" } as const;
+    for (const [name, status] of Object.entries(statuses)) expect([name, a2aRestError(name as keyof typeof statuses).error.status]).toEqual([name, status]);
+  });
 });
