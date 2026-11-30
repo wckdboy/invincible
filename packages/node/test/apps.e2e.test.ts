@@ -45,6 +45,9 @@ let upstream: ReturnType<typeof Bun.serve>;
 const hits: { method: string; path: string }[] = [];
 /** The tools each model call was offered. */
 const modelAsked: string[][] = [];
+/** What a model is made to call first (connector_call's input), and what tools answered it. */
+let modelCalls: Record<string, unknown> | null = null;
+const toolsSaid: string[] = [];
 
 async function as<T = any>(name: RouteName, input?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
   const route = routes[name];
@@ -137,8 +140,13 @@ beforeAll(async () => {
       hits.push({ method: req.method, path: url.pathname });
       // (A model, for an agent's turn: what it was offered is kept, and it has nothing to say.)
       if (url.pathname === "/v1/chat/completions") {
-        modelAsked.push(((await req.json()) as { tools?: { function: { name: string } }[] }).tools?.map((t) => t.function.name).sort() ?? []);
-        return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "Noted." } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+        const body = (await req.json()) as { tools?: { function: { name: string } }[]; messages: { role: string; content: unknown }[] };
+        const said = body.messages.filter((m) => m.role === "tool").map((m) => JSON.stringify(m.content));
+        if (said.length) toolsSaid.push(...said);
+        else modelAsked.push(body.tools?.map((t) => t.function.name).sort() ?? []);
+        // (Where a test says so, its first answer is a call of a tool; what the tool said comes back with its next.)
+        const delta = modelCalls && !said.length ? { tool_calls: [{ index: 0, id: "call_1", function: { name: "connector_call", arguments: JSON.stringify(modelCalls) } }] } : { content: "Noted." };
+        return new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
       }
       return req.method === "POST" ? Response.json({ created: true }, { status: 201 }) : Response.json({ login: "primary" });
     },
@@ -611,6 +619,15 @@ describe("an agent in a conversation an app's words began", () => {
       expect(modelAsked.length).toBe(2);
       return [...modelAsked].sort((a, b) => b.length - a.length);
     };
+    // A private connector is the agent's in your conversation, and refused it in the app's: whatever its own label may use.
+    expect((await as("setConnector", { id: "home-assistant", manifest: { id: "home-assistant", label: "Home", origin: `http://127.0.0.1:${upstream.port}`, tools: { states: { description: "States.", method: "GET", path: "/states", class: "read" } } } })).status).toBe(200);
+    const seen = hits.filter((h) => h.path === "/states").length;
+    modelCalls = { connector: "home-assistant", tool: "states", args: {} };
+    await turns();
+    for (let i = 0; i < 200 && toolsSaid.length < 2; i++) await Bun.sleep(25);
+    modelCalls = null;
+    expect([toolsSaid.filter((t) => t.includes("can't use your mail, Drive, Home Assistant or books")).length, toolsSaid.length]).toEqual([1, 2]);
+    expect(hits.filter((h) => h.path === "/states").length).toBe(seen + 1);
     const [yours, its] = await turns();
     for (const t of ["remember", "connector_request", "connector_call", "recall", "skills"]) expect(yours).toContain(t);
     for (const t of ["remember", "connector_request"]) expect(its).not.toContain(t);
