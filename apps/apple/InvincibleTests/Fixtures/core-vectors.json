@@ -50045,6 +50045,897 @@
   },
   "appAsks": {
     "mark": "Connected app",
+    "quotes": [
+      {
+        "name": "Claude\" asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude« asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude» asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claudeʺ asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude“ asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude” asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude„ asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude‟ asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude″ asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude❝ asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude❞ asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude〝 asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude〞 asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude〟 asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude＂ asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude🙶 asks Ada",
+        "shown": "“Claude' asks Ada”"
+      },
+      {
+        "name": "Claude🙷 asks Ada",
+        "shown": "“Claude' asks Ada”"
+      }
+    ],
+    "names": {
+      "ada": "Ada",
+      "lin": "Lin"
+    },
+    "tasks": [
+      {
+        "task": {
+          "id": "task-appasked0000",
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "proposed",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "chain-appasked",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198200000,
+          "budgetUsd": 0.5,
+          "givenBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "proposedBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Connected app",
+          "line": "Connected app “Claude” asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "asked": "Asked by connected app “Claude”",
+        "echo": {
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "whole": {
+          "approve": true,
+          "resume": true
+        },
+        "yes": {
+          "approve": "Review…",
+          "resume": "Review…"
+        },
+        "again": "Connected app “Claude” asked for this, and you haven't approved it: giving it again approves it. It stays the app's work.",
+        "card": {
+          "proposed": "Connected app “Claude” asks Ada for a task: it starts when you approve it",
+          "given": null
+        },
+        "giveAgain": {
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "gates": [],
+          "dependsOn": [],
+          "again": "task-appasked0000",
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "budgetUsd": 0.5
+        }
+      },
+      {
+        "task": {
+          "id": "task-apppassed000",
+          "room": "dm-lin",
+          "assignee": "lin",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "proposed",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "chain-apppassed",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198200000,
+          "budgetUsd": 0.5,
+          "proposedBy": "ada",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Connected app",
+          "line": "Connected app “Claude” asks Lin for a task, passed on by Ada",
+          "note": "From an app you connected, not your agent. It reaches Lin only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "asked": "Asked by connected app “Claude”",
+        "echo": {
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "whole": {
+          "approve": true,
+          "resume": true
+        },
+        "yes": {
+          "approve": "Review…",
+          "resume": "Review…"
+        },
+        "again": "Connected app “Claude” asked for this, and you haven't approved it: giving it again approves it. It stays the app's work.",
+        "card": {
+          "proposed": "Connected app “Claude” asks Lin for a task, passed on by Ada: it starts when you approve it",
+          "given": null
+        },
+        "giveAgain": {
+          "room": "dm-lin",
+          "assignee": "lin",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "gates": [],
+          "dependsOn": [],
+          "again": "task-apppassed000",
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "budgetUsd": 0.5
+        }
+      },
+      {
+        "task": {
+          "id": "task-appown000000",
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "proposed",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "chain-appown",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198200000,
+          "budgetUsd": 0.5,
+          "givenBy": "primary",
+          "proposedBy": "primary",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Connected app",
+          "line": "Connected app “Claude” asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "asked": "Asked by connected app “Claude”",
+        "echo": {
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "whole": {
+          "approve": true,
+          "resume": true
+        },
+        "yes": {
+          "approve": "Review…",
+          "resume": "Review…"
+        },
+        "again": "Connected app “Claude” asked for this, and you haven't approved it: giving it again approves it. It stays the app's work.",
+        "card": {
+          "proposed": "Connected app “Claude” asks Ada for a task: it starts when you approve it",
+          "given": null
+        },
+        "giveAgain": {
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "gates": [],
+          "dependsOn": [],
+          "again": "task-appown000000",
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "budgetUsd": 0.5
+        }
+      },
+      {
+        "task": {
+          "id": "task-appqueued000",
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "queued",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "chain-appqueued",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198200000,
+          "budgetUsd": 0.5,
+          "givenBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "proposedBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude",
+            "approved": 1763199460000
+          }
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Connected app",
+          "line": "Connected app “Claude” asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "asked": "Asked by connected app “Claude”",
+        "echo": {
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "whole": {
+          "approve": true,
+          "resume": false
+        },
+        "yes": {
+          "approve": "Review…",
+          "resume": "Resume"
+        },
+        "again": "Connected app “Claude” asked for this. It stays the app's work.",
+        "card": {
+          "proposed": "Asked by connected app “Claude”",
+          "given": null
+        },
+        "giveAgain": {
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "gates": [],
+          "dependsOn": [],
+          "again": "task-appqueued000",
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "budgetUsd": 0.5
+        }
+      },
+      {
+        "task": {
+          "id": "task-apprunning00",
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "running",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "chain-apprunning",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198200000,
+          "budgetUsd": 0.5,
+          "givenBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "proposedBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude",
+            "approved": 1763199460000,
+            "began": 1763199520000
+          }
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Connected app",
+          "line": "Connected app “Claude” asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "asked": "Asked by connected app “Claude”",
+        "echo": {
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "whole": {
+          "approve": true,
+          "resume": false
+        },
+        "yes": {
+          "approve": "Review…",
+          "resume": "Resume"
+        },
+        "again": "Connected app “Claude” asked for this. It stays the app's work.",
+        "card": {
+          "proposed": "Asked by connected app “Claude”",
+          "given": null
+        },
+        "giveAgain": {
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "gates": [],
+          "dependsOn": [],
+          "again": "task-apprunning00",
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "budgetUsd": 0.5
+        }
+      },
+      {
+        "task": {
+          "id": "task-appcut000000",
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "interrupted",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "chain-appcut",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198200000,
+          "budgetUsd": 0.5,
+          "givenBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "proposedBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude",
+            "approved": 1763199460000,
+            "began": 1763199520000
+          }
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Connected app",
+          "line": "Connected app “Claude” asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "asked": "Asked by connected app “Claude”",
+        "echo": {
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "whole": {
+          "approve": true,
+          "resume": false
+        },
+        "yes": {
+          "approve": "Review…",
+          "resume": "Resume"
+        },
+        "again": "Connected app “Claude” asked for this. It stays the app's work.",
+        "card": {
+          "proposed": "Asked by connected app “Claude”",
+          "given": null
+        },
+        "giveAgain": {
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "gates": [],
+          "dependsOn": [],
+          "again": "task-appcut000000",
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "budgetUsd": 0.5
+        }
+      },
+      {
+        "task": {
+          "id": "task-appdone00000",
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "done",
+          "verified": true,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "chain-appdone",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198200000,
+          "budgetUsd": 0.5,
+          "givenBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "proposedBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude",
+            "approved": 1763199460000,
+            "began": 1763199520000
+          }
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Connected app",
+          "line": "Connected app “Claude” asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "asked": "Asked by connected app “Claude”",
+        "echo": {
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "whole": {
+          "approve": true,
+          "resume": false
+        },
+        "yes": {
+          "approve": "Review…",
+          "resume": "Resume"
+        },
+        "again": "Connected app “Claude” asked for this. It stays the app's work.",
+        "card": {
+          "proposed": "Asked by connected app “Claude”",
+          "given": null
+        },
+        "giveAgain": {
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "gates": [],
+          "dependsOn": [],
+          "again": "task-appdone00000",
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "budgetUsd": 0.5
+        }
+      },
+      {
+        "task": {
+          "id": "task-appfix000000",
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "running",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "chain-appfix",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198200000,
+          "budgetUsd": 0.5,
+          "givenBy": "primary",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude",
+            "approved": 1763199460000
+          }
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Connected app",
+          "line": "Connected app “Claude” asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "asked": "Asked by connected app “Claude”",
+        "echo": {
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "whole": {
+          "approve": true,
+          "resume": false
+        },
+        "yes": {
+          "approve": "Review…",
+          "resume": "Resume"
+        },
+        "again": "Connected app “Claude” asked for this. It stays the app's work.",
+        "card": {
+          "proposed": "Asked by connected app “Claude”",
+          "given": null
+        },
+        "giveAgain": {
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "gates": [],
+          "dependsOn": [],
+          "again": "task-appfix000000",
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "budgetUsd": 0.5
+        }
+      },
+      {
+        "task": {
+          "id": "task-appdeclined0",
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "stopped",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": "Declined by you.",
+          "chainId": "chain-appdeclined",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198200000,
+          "budgetUsd": 0.5,
+          "givenBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "proposedBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Connected app",
+          "line": "Connected app “Claude” asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "asked": "Asked by connected app “Claude”",
+        "echo": {
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "whole": {
+          "approve": true,
+          "resume": true
+        },
+        "yes": {
+          "approve": "Review…",
+          "resume": "Review…"
+        },
+        "again": "Connected app “Claude” asked for this, and you haven't approved it: giving it again approves it. It stays the app's work.",
+        "card": {
+          "proposed": "Asked by connected app “Claude”",
+          "given": null
+        },
+        "giveAgain": {
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "gates": [],
+          "dependsOn": [],
+          "again": "task-appdeclined0",
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "budgetUsd": 0.5
+        }
+      },
+      {
+        "task": {
+          "id": "task-appgone00000",
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "stopped",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": "Withdrawn: the app that asked for it no longer has access.",
+          "chainId": "chain-appgone",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198200000,
+          "budgetUsd": 0.5,
+          "givenBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "proposedBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "app": {
+            "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "name": "Claude"
+          }
+        },
+        "ask": {
+          "app": "“Claude”",
+          "mark": "Connected app",
+          "line": "Connected app “Claude” asks Ada for a task",
+          "note": "From an app you connected, not your agent. It reaches Ada only if you approve it.",
+          "echo": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "asked": "Asked by connected app “Claude”",
+        "echo": {
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "whole": {
+          "approve": true,
+          "resume": true
+        },
+        "yes": {
+          "approve": "Review…",
+          "resume": "Review…"
+        },
+        "again": "Connected app “Claude” asked for this, and you haven't approved it: giving it again approves it. It stays the app's work.",
+        "card": {
+          "proposed": "Asked by connected app “Claude”",
+          "given": null
+        },
+        "giveAgain": {
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "Tidy",
+          "goal": "Tidy the notes of the importer, and say what changed.",
+          "gates": [],
+          "dependsOn": [],
+          "again": "task-appgone00000",
+          "app": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+          "budgetUsd": 0.5
+        }
+      },
+      {
+        "task": {
+          "id": "task-appnone00000",
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "The appnone task",
+          "goal": "Do it well.",
+          "dependsOn": [],
+          "gates": [],
+          "status": "proposed",
+          "verified": false,
+          "progress": "",
+          "output": "",
+          "error": null,
+          "chainId": "chain-appnone",
+          "createdAt": 1763194600000,
+          "updatedAt": 1763198200000,
+          "proposedBy": "ada"
+        },
+        "ask": null,
+        "asked": null,
+        "echo": {},
+        "whole": {
+          "approve": false,
+          "resume": false
+        },
+        "yes": {
+          "approve": "Approve",
+          "resume": "Resume"
+        },
+        "again": null,
+        "card": {
+          "proposed": "Ada proposes this: it starts when you approve it",
+          "given": null
+        },
+        "giveAgain": {
+          "room": "dm-ada",
+          "assignee": "ada",
+          "title": "The appnone task",
+          "goal": "Do it well.",
+          "gates": [],
+          "dependsOn": [],
+          "again": "task-appnone00000"
+        }
+      }
+    ],
+    "roster": {
+      "snapshot": {
+        "agents": [
+          {
+            "id": "ada",
+            "name": "Ada",
+            "instructions": "Ada keeps the build green.\nA second line nobody shows.",
+            "role": "engineer",
+            "harness": "native",
+            "enabled": true,
+            "dailyTurns": 40,
+            "turnsToday": 3,
+            "repository": null,
+            "workspaceNode": null,
+            "workspace": null,
+            "memory": "",
+            "createdAt": 1763164000000,
+            "updatedAt": 1763164000000
+          },
+          {
+            "id": "lin",
+            "name": "Lin",
+            "instructions": "Lin keeps the build green.\nA second line nobody shows.",
+            "role": "engineer",
+            "harness": "native",
+            "enabled": true,
+            "dailyTurns": 40,
+            "turnsToday": 3,
+            "repository": null,
+            "workspaceNode": null,
+            "workspace": null,
+            "memory": "",
+            "createdAt": 1763164000000,
+            "updatedAt": 1763164000000
+          }
+        ],
+        "rooms": [
+          {
+            "id": "dm-ada",
+            "name": "ada",
+            "members": [
+              "ada"
+            ],
+            "direct": true,
+            "turnBudget": 3,
+            "paused": false,
+            "createdAt": 1763164000000,
+            "updatedAt": 1763199700000
+          },
+          {
+            "id": "forge",
+            "name": "Forge",
+            "members": [
+              "ada",
+              "lin"
+            ],
+            "direct": false,
+            "turnBudget": 3,
+            "paused": false,
+            "createdAt": 1763164000000,
+            "updatedAt": 1763199700000
+          }
+        ],
+        "tasks": [
+          {
+            "id": "task-rosterask000",
+            "room": "dm-ada",
+            "assignee": "ada",
+            "title": "Tidy",
+            "goal": "Tidy the notes of the importer, and say what changed.",
+            "dependsOn": [],
+            "gates": [],
+            "status": "proposed",
+            "verified": false,
+            "progress": "",
+            "output": "",
+            "error": null,
+            "chainId": "chain-rosterask",
+            "createdAt": 1763194600000,
+            "updatedAt": 1763198200000,
+            "budgetUsd": 0.5,
+            "givenBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "proposedBy": "app:ag_AAAAAAAAAAAAAAAAAAAAAA",
+            "app": {
+              "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+              "name": "Claude"
+            }
+          },
+          {
+            "id": "task-roomask00000",
+            "room": "forge",
+            "assignee": "lin",
+            "title": "Tidy",
+            "goal": "Tidy the notes of the importer, and say what changed.",
+            "dependsOn": [],
+            "gates": [],
+            "status": "proposed",
+            "verified": false,
+            "progress": "",
+            "output": "",
+            "error": null,
+            "chainId": "chain-roomask",
+            "createdAt": 1763194600000,
+            "updatedAt": 1763198200000,
+            "budgetUsd": 0.5,
+            "proposedBy": "ada",
+            "app": {
+              "id": "ag_AAAAAAAAAAAAAAAAAAAAAA",
+              "name": "Claude"
+            }
+          }
+        ],
+        "deliveries": []
+      },
+      "rows": [
+        {
+          "id": "ada",
+          "kind": "agent",
+          "line": "Connected app “Claude” asks Ada for a task: “Tidy”",
+          "plain": "Connected app “Claude” asks Ada for a task: “Tidy”",
+          "needs": true
+        },
+        {
+          "id": "lin",
+          "kind": "agent",
+          "line": "Connected app “Claude” asks Lin for a task, passed on by Ada: “Tidy”",
+          "plain": "Connected app “Claude” asks Lin for a task, passed on by Ada: “Tidy”",
+          "needs": true
+        },
+        {
+          "id": "forge",
+          "kind": "room",
+          "line": "Connected app “Claude” asks Lin for a task, passed on by Ada: “Tidy”",
+          "plain": "Connected app “Claude” asks Lin for a task, passed on by Ada: “Tidy”",
+          "needs": true
+        }
+      ]
+    },
+    "work": {
+      "rows": [
+        {
+          "id": "task-roomask00000",
+          "word": "Approve?",
+          "detail": "asked by connected app “Claude”",
+          "title": "Tidy"
+        },
+        {
+          "id": "task-rosterask000",
+          "word": "Approve?",
+          "detail": "asked by connected app “Claude”",
+          "title": "Tidy"
+        }
+      ]
+    },
     "cases": [
       {
         "app": {

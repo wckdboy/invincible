@@ -44,7 +44,8 @@ import { noticeFrom } from "../../web/src/lib/notices.ts";
 import { PRESETS, SIGN_INS } from "../../../packages/models/src/providers.ts";
 import { applePayload } from "../../../packages/node/src/apns-send.ts";
 import { CLONE_TIMEOUT, GIT_TIMEOUT } from "../../../packages/node/src/project-git.ts";
-import { againGoal, timeline, timelineTasks } from "../../web/src/lib/timeline.ts";
+import { againWords, askedByApp, taskEcho, wholeFirst, yesLabel } from "../../web/src/lib/app-asks.ts";
+import { againGoal, giveAgain, timeline, timelineTasks } from "../../web/src/lib/timeline.ts";
 import { shipOutcome, shipRefused, type ShipAnswer } from "../../web/src/lib/ship.ts";
 import { activityLine, activityOf, activityOthers, activityShort } from "../../web/src/lib/live-activity.ts";
 import { describeTask } from "../../web/src/lib/loops.ts";
@@ -2922,9 +2923,57 @@ const handoffs = {
 //   cases   [{ app: { id, name }, of, ask }]: app is a task's `app` or an action's `app`; of is what it asks, as the surface
 //           shows it: { kind: "task", agent, passedOn? } (the assignee's name; the agent that passed it on, by its name, where
 //           proposedBy is an agent's id) or { kind: "call", service } (the connector's label); ask is appAsk(app, of), and
-//           its `echo` goes back as `app` with a yes (POST /api/team/control approve or resume, POST /api/actions/decide).
+//           its `echo` goes back as `app` with a yes (POST /api/team/control approve or resume, POST /api/team/tasks with
+//           `again`, POST /api/actions/decide).
+//   quotes  what appName makes of a name that holds each double quote, in any script's form: none stands in what is quoted
+//   tasks   [{ task, ask, asked, echo, whole, yes, again, card, giveAgain }], over names (agent ids to names): ask is
+//           taskAppAsk (whose passedOn is proposedBy where that is an agent's id, never `app:…` nor `primary`); asked is who
+//           it came from once it isn't asking ("Asked by connected app …"); whole is whether a yes (approve, resume) opens
+//           the whole of it first, yes that button's words, again what is said as it is given again, card its card's
+//           proposed and given lines, giveAgain the body Give again sends
+//   roster  rosterRows over the snapshot beside it: an agent's row and a room's, whose waiting task is an app's
+//   work    attended over it: the row in Needs you
+const APP_VECTOR = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" };
+const askedOf = (key: string, agentId: string, status: core.TeamTask["status"], over: Partial<core.TeamTask> = {}): core.TeamTask =>
+  task(key, agentId, status, { title: "Tidy", goal: "Tidy the notes of the importer, and say what changed.", budgetUsd: 0.5, givenBy: `app:${APP_VECTOR.id}`, proposedBy: `app:${APP_VECTOR.id}`, app: APP_VECTOR, ...over });
+const appNames: Record<string, string> = { ada: "Ada", lin: "Lin" };
+const appTasks = [
+  askedOf("appasked", "ada", "proposed"),
+  askedOf("apppassed", "lin", "proposed", { proposedBy: "ada", givenBy: undefined }),
+  askedOf("appown", "ada", "proposed", { proposedBy: "primary", givenBy: "primary" }),
+  askedOf("appqueued", "ada", "queued", { app: { ...APP_VECTOR, approved: at(9) } }),
+  askedOf("apprunning", "ada", "running", { app: { ...APP_VECTOR, approved: at(9), began: at(8) } }),
+  askedOf("appcut", "ada", "interrupted", { app: { ...APP_VECTOR, approved: at(9), began: at(8) } }),
+  askedOf("appdone", "ada", "done", { verified: true, app: { ...APP_VECTOR, approved: at(9), began: at(8) } }),
+  askedOf("appfix", "ada", "running", { givenBy: "primary", proposedBy: undefined, app: { ...APP_VECTOR, approved: at(9) } }),
+  askedOf("appdeclined", "ada", "stopped", { error: "Declined by you." }),
+  askedOf("appgone", "ada", "stopped", { error: "Withdrawn: the app that asked for it no longer has access." }),
+  task("appnone", "ada", "proposed", { proposedBy: "ada" }),
+];
+const appNameOf = (id: string): string => appNames[id] ?? id;
+const appSnapshot = {
+  agents: [agent("ada", "Ada"), agent("lin", "Lin")],
+  rooms: [direct("ada"), { ...direct("ada"), id: "forge", name: "Forge", members: ["ada", "lin"], direct: false }],
+  tasks: [askedOf("rosterask", "ada", "proposed"), askedOf("roomask", "lin", "proposed", { room: "forge", proposedBy: "ada", givenBy: undefined })],
+  deliveries: [],
+} as unknown as core.TeamSnapshot;
 const appAsks = {
   mark: core.CONNECTED_APP,
+  quotes: ['"', "\u00ab", "\u00bb", "\u02ba", "\u201c", "\u201d", "\u201e", "\u201f", "\u2033", "\u275d", "\u275e", "\u301d", "\u301e", "\u301f", "\uff02", "\u{1f676}", "\u{1f677}"].map((quote) => ({ name: `Claude${quote} asks Ada`, shown: core.appName(`Claude${quote} asks Ada`) })),
+  names: appNames,
+  tasks: appTasks.map((t) => ({
+    task: t,
+    ask: core.taskAppAsk(t, appNameOf),
+    asked: askedByApp(t),
+    echo: taskEcho(t),
+    whole: { approve: wholeFirst(t, "approve"), resume: wholeFirst(t, "resume") },
+    yes: { approve: yesLabel(t, "approve"), resume: yesLabel(t, "resume") },
+    again: againWords(t),
+    card: { proposed: proposedLine(t, t.proposedBy ? appNameOf(t.proposedBy) : null, appNameOf), given: givenLine(t) },
+    giveAgain: giveAgain(t),
+  })),
+  roster: { snapshot: appSnapshot, rows: rosterRows({ snapshot: appSnapshot, asks: [], now: NOW }).map((row) => ({ id: row.id, kind: row.kind, line: row.line, plain: row.plain, needs: row.needs })) },
+  work: { rows: attended({ snapshot: appSnapshot, projects: [], asks: [], now: NOW }).needs.map((row) => ({ id: row.id, word: row.word, detail: row.detail, title: row.title })) },
   cases: (
     [
       [{ id: "ag_AAAAAAAAAAAAAAAAAAAAAA", name: "Claude" }, { kind: "task", agent: "Ada" }],
