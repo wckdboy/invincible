@@ -2189,8 +2189,12 @@ export interface ConnectorView {
   /** The primary's alone (and the agents you allowed, by label), when it isn't every agent's. */
   access: { only: "primary"; allowed: string[] } | null;
   /** One that signs in as you: whose sign-in, and whose account it's signed in to (null until then). */
-  /** A connector you sign in to: whose sign-in (an MCP server's own: `mcp`, no app of yours needed), and whose account, once said. */
-  oauth: { provider: "google" | "microsoft" | "mcp"; account: string | null } | null;
+  /**
+   * A connector you sign in to: whose sign-in (an MCP server's own: `mcp`, no app of yours needed), and whose account, once
+   * said. An MCP server's also says the authorization server it was made at (its issuer), and what the server asked for
+   * since that you haven't allowed yet (a step-up: sign in again to allow it); both absent from a node older than this.
+   */
+  oauth: { provider: "google" | "microsoft" | "mcp"; account: string | null; issuer?: string | null; wants?: string[] | null } | null;
   /** What it reads stays in the answer that read it: your mail, your Drive, your home, your books (the catalog's PRIVATE_CONNECTORS). */
   private: boolean;
   /** Tools the catalog has added since it was installed, which only you add (addConnectorTools); absent: not of the catalog. */
