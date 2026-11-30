@@ -329,6 +329,17 @@ describe("an MCP server shipped as a package", () => {
     await admin("removeConnector", { id: "deep" });
   });
 
+  test("a connector removed, or approved at another version, from another node of yours: its sandbox here stops at the next look", async () => {
+    expect((await arm("callConnector", { connector: "notes", tool: "echo", args: { text: "a" } })).status).toBe(200);
+    const server = spawned.at(-1)!;
+    const manifest = installedConnector(daemon.store, "notes")!;
+    // (As another node's event arrives: no call of this node's own.)
+    daemon.store.emit(daemon.identity, "connector.removed", { id: "notes" });
+    expect(await daemon.packages.sweep()).toEqual(["notes"]);
+    expect(await server.exited).not.toBe(0);
+    daemon.store.emit(daemon.identity, "connector.set", { id: "notes", manifest: manifest as unknown as Record<string, unknown> });
+  });
+
   test("removed, its sandbox stops and its volumes go", async () => {
     expect((await admin("removeConnector", { id: "notes" })).status).toBe(200);
     await until("its volumes to go", () => ![...volumes].some((v) => v.includes("-notes-")));

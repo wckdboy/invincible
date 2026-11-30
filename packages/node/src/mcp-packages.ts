@@ -90,6 +90,8 @@ export interface McpPackagesOptions {
   vault: Vault;
   store: LedgerStore;
   identity: NodeIdentity;
+  /** What a crash left of packages' servers here, cleared (host.reap): nothing is started before, so it never takes one just started. */
+  ready?: Promise<unknown>;
   /** This node's name, as views say where a server runs. */
   node: string;
   local: Database;
@@ -276,6 +278,7 @@ export class McpPackages {
     const shaped = ConnectorPackage.safeParse({ ...draft, ...(draft.registry !== "oci" ? { lock: { digest: "x".repeat(43), packages: 1 } } : {}), reviewed: { at: 0, by: "review" } });
     if (!shaped.success) throw new PackageError(400, shaped.error.issues.map((i) => `${i.path.join(".") || "package"}: ${i.message}`).join("; "));
 
+    await this.o.ready;
     const unavailable = await host.unavailable(draft);
     if (unavailable) throw new PackageError(424, unavailable);
     let pkg: ConnectorPackage;
@@ -529,6 +532,7 @@ export class McpPackages {
     const host = this.o.host;
     if (!host) throw new ConnectorError(`${manifest.label} runs from a package in a sandbox, and this node has no Docker for one`);
     const pkg = manifest.package!;
+    await this.o.ready;
     const unavailable = await host.unavailable(pkg);
     if (unavailable) throw new ConnectorError(`${manifest.label} can't run here: ${unavailable}`);
     // Read at this moment, given to its sandbox alone.
@@ -607,10 +611,16 @@ export class McpPackages {
     return true;
   }
 
-  /** Each one idle past its idle minutes (nothing in flight), or past its life once idle: stopped. `at`: the time it judges by (now). */
+  /** Each one removed or changed since it started, idle past its idle minutes (nothing in flight), or past its life once idle: stopped. `at`: the time it judges by (now). */
   async sweep(at = this.now()): Promise<string[]> {
     const stopped: string[] = [];
     for (const [id, run] of [...this.running]) {
+      // (Removed, or approved at another version, from another node of yours: its secrets leave with it now.)
+      const now = installedConnector(this.o.store, id)?.package;
+      if (!now || runKey(now) !== run.key) {
+        if (await this.stop(id, now ? "you approved another version" : "you removed it")) stopped.push(id);
+        continue;
+      }
       if (run.channel.inFlight > 0) continue;
       const idleMs = (run.manifest.package?.limits?.idleMinutes ?? PACKAGE_DEFAULTS.idleMinutes) * 60_000;
       const quiet = Math.max(run.lastUsed, run.channel.idleSince ?? run.lastUsed);

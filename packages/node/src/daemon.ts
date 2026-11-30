@@ -860,9 +860,9 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       : process.platform === "linux" || opts.docker
         ? new McpServerHost({ node: identity.id, root: join(home.dir, "mcp"), ...(opts.docker ? { runner: opts.docker } : {}), ...(opts.dockerBinary ? { bin: opts.dockerBinary } : {}), ...(opts.spawnMcp ? { spawn: opts.spawnMcp } : {}) })
         : null;
-  const packages = new McpPackages({ host: mcpHost, vault, store, identity, node: config.name, local, ledger, log, ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.mcpRegistry ? { registry: opts.mcpRegistry } : {}) });
-  // What a crash left of a package's server here goes; each idle one stops after its idle minutes.
-  void mcpHost?.reap().then((left) => left.length && log(`mcp: removed ${left.length} container(s) a package's server left`)).catch(() => {});
+  // What a crash left of a package's server here goes before any is started; each idle one stops after its idle minutes.
+  const reaped = mcpHost?.reap().then((left) => left.length && log(`mcp: removed ${left.length} container(s) a package's server left`)).catch(() => {});
+  const packages = new McpPackages({ host: mcpHost, ...(reaped ? { ready: reaped } : {}), vault, store, identity, node: config.name, local, ledger, log, ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.mcpRegistry ? { registry: opts.mcpRegistry } : {}) });
   const packageSweep = setInterval(() => void packages.sweep().catch((error: Error) => log(`mcp sweep: ${error.message}`)), 30_000);
   packageSweep.unref?.();
   const connectors = new ConnectorService({ store, vault, identity, local, ledger, log, fetch: opts.fetch, packages, ask: (connector, params, signal) => questions.ask(connector, params, signal), ...(opts.oauthEndpoints ? { oauthEndpoints: opts.oauthEndpoints } : {}), natives: { "github.ship": shipNative(artifacts), "github.ship.update": shipNative(artifacts, true), "github.merge": mergeNative(), ...gmailNatives, ...outlookNatives, ...cloudflareNatives }, repositories: () => team.store.agents().flatMap((k) => (k.repository ? [k.repository] : [])), shipment: shipmentFiles(artifacts),
