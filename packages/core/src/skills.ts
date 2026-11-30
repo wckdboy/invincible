@@ -555,14 +555,15 @@ export function readAgentSkill(markdown: string, where: string): { ok: true; doc
   const description = cleanSkillText(fields.description ?? "");
   if (!name) return { ok: false, why: "its SKILL.md names no skill (name:)" };
   if (!description) return { ok: false, why: "its SKILL.md says nothing of when to use it (description:)" };
-  let body = cleanSkillBody(text.slice(front[0].length));
+  const instructions = text.slice(front[0].length);
+  let body = cleanSkillBody(instructions);
   if (!body) return { ok: false, why: "its SKILL.md has no instructions after its name and description" };
   const heading = firstHeading(body);
   const title = cut(heading ?? name.replace(/[-_]+/g, " ").replace(/^./, (c) => c.toUpperCase()), SKILL_LIMITS.title);
   // A description longer than a skill's "when" goes whole at the top of its instructions.
   if (description.length > SKILL_LIMITS.when) body = `What it is for, in full: ${description}\n\n${body}`;
-  const shortened = body.length > SKILL_LIMITS.body;
-  if (shortened) body = `${body.slice(0, SKILL_LIMITS.body - 120).replace(/\n[^\n]*$/, "")}\n\n(Cut here: the rest is at ${cleanSkillText(where).slice(0, 100)}.)`;
+  const shortened = body.length > SKILL_LIMITS.body || instructions.length > SKILL_READ;
+  if (shortened) body = `${body.length > SKILL_LIMITS.body - 120 ? body.slice(0, SKILL_LIMITS.body - 120).replace(/\n[^\n]*$/, "") : body}\n\n(Cut here: the rest is at ${cleanSkillText(where).slice(0, 100)}.)`;
   return { ok: true, doc: { title, when: cut(description, SKILL_LIMITS.when), steps: [AGENT_SKILL_STEP], proof: [], pitfalls: [], body }, shortened };
 }
 

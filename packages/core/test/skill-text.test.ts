@@ -57,5 +57,10 @@ describe("a skill's instructions", () => {
     expect(cleanSkillBody(`${"a".repeat(SKILL_READ)}b`)).toBe("a".repeat(SKILL_READ));
     const read = readAgentSkill(`---\nname: n\ndescription: d\n---\n${"word ".repeat(SKILL_READ / 4)}`, "here");
     expect(read.ok && read.shortened && read.doc.body!.endsWith("(Cut here: the rest is at here.)")).toBe(true);
+    // Cut where little is left of what was read: said all the same.
+    const blank = readAgentSkill(`---\nname: n\ndescription: d\n---\nwords${"\n".repeat(SKILL_READ)}more`, "here");
+    expect(blank.ok && [blank.shortened, blank.doc.body]).toEqual([true, "words\n\n(Cut here: the rest is at here.)"]);
+    const whole = readAgentSkill(`---\nname: n\ndescription: d\n---\nwords${"\n".repeat(1000)}more`, "here");
+    expect(whole.ok && [whole.shortened, whole.doc.body]).toEqual([false, "words\n\nmore"]);
   });
 });

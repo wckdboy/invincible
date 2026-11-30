@@ -52,7 +52,13 @@ describe("HTML without its scripts and its tags", () => {
 
   test("past a megabyte isn't read", () => {
     expect(withoutScripts(`${"a".repeat(HTML_READ)}b`)).toBe("a".repeat(HTML_READ));
-    // (Its answers are cut at 60,000 characters long before; a script whose end isn't read stays as a page's other words do.)
-    expect(withoutScripts(`<script>${"a".repeat(HTML_READ)}</script>`).length).toBe(HTML_READ);
+    // What was begun before the cut and isn't ended there isn't read either: a script's code, a tag's insides, never words.
+    expect(withoutScripts(`words <script>${"a".repeat(HTML_READ)}</script>`)).toBe("words  ");
+    expect(withoutScripts(`<style>b</style>words <HEAD x>${"a".repeat(HTML_READ)}</head>`)).toBe(" words  ");
+    const link = `words <a href="${"a".repeat(HTML_READ)}">`;
+    expect(withoutTags(withoutScripts(link))).toBe("words ");
+    expect(withoutTags(withoutScripts(`${"a".repeat(HTML_READ - 3)}a>b<i`))).toBe(`${"a".repeat(HTML_READ - 3)}a>b`.slice(0, HTML_READ));
+    // (One that ends at the limit is read as ever: what isn't ended stays.)
+    expect(withoutScripts(`<script>${"a".repeat(HTML_READ - 8)}`).length).toBe(HTML_READ);
   });
 });

@@ -21,20 +21,27 @@ function ahead(text: string, ends: RegExp): (from: number) => { at: number; to: 
   };
 }
 
-/** `html` (as much of it as is read) with each script, style and head, up to its own end, as a space. One never closed stays. */
+/**
+ * `html` (as much of it as is read) with each script, style and head, up to its own end, as a space. One never closed stays;
+ * in a page that isn't read to its end, one whose end wasn't read goes, with all after it, and so does a tag cut there.
+ */
 export function withoutScripts(html: string): string {
   const text = html.slice(0, HTML_READ);
+  const whole = text.length === html.length;
   const closing = new Map(["script", "style", "head"].map((name) => [name, ahead(text, new RegExp(`</${name}>`))]));
   const opening = /<(script|style|head)\b/gi;
   let out = "";
   let at = 0;
   for (let match = opening.exec(text); match; match = opening.exec(text)) {
     const close = closing.get(match[1]!.toLowerCase())!(opening.lastIndex);
-    if (!close) continue;
+    if (!close && whole) continue;
     out += `${text.slice(at, match.index)} `;
+    if (!close) return out;
     at = opening.lastIndex = close.to;
   }
-  return out + text.slice(at);
+  out += text.slice(at);
+  const tag = out.lastIndexOf("<");
+  return whole || tag <= out.lastIndexOf(">") ? out : out.slice(0, tag);
 }
 
 /** `html` with each tag, from its `<` to the next `>`, as a space. A `<` with none after it stays. */
