@@ -56,8 +56,8 @@ import kotlinx.coroutines.Dispatchers
  * policy and modifier) is not Compose's promise: a Compose that moves one stops every test of this, and none of the app.
  */
 internal class LayoutProbe(width: Int, private val fontScale: Float = 1f, content: @Composable () -> Unit) {
-    /** A part as placed, in pixels a dp wide: its words, if it is words; the part it stands in. */
-    class Part(val at: IntRect, val words: String?, val within: Part?) {
+    /** A part as placed, in pixels a dp wide: its words, if it is words; the part it stands in; whether its words are cut. */
+    class Part(val at: IntRect, val words: String?, val within: Part?, val cut: Boolean = false) {
         override fun toString() = "${words?.let { "\"$it\"" } ?: "a part"} at ${at.left},${at.top} ${at.width}x${at.height}"
     }
 
@@ -84,6 +84,9 @@ internal class LayoutProbe(width: Int, private val fontScale: Float = 1f, conten
     /** Words broken inside one of them, for want of width (a path or a command breaks at its slashes and dashes, as Android's). */
     val broken: List<String>
         get() = words.filter { w -> w.at.height > ceil(20 * fontScale) && w.words!!.split(' ', '\n', '\u00a0', '/', '-').maxOf { it.length } * 8 * fontScale > w.at.width }.map { "$it" }
+
+    /** Words it has no room for, past the most lines they may take: a row's own one line, meant to be cut, among them. */
+    val cut: List<String> get() = words.filter { it.cut }.map { "$it" }
 
     private fun List<Part>.pairs() = flatMapIndexed { i, a -> drop(i + 1).map { a to it } }
 
@@ -145,8 +148,11 @@ internal class LayoutProbe(width: Int, private val fontScale: Float = 1f, conten
         /** What it is kept as, once placed: its words, or a part ("") of its own; null, a modifier's step to it. */
         open val shown: String? get() = null
 
+        /** Whether it was measured short of its words. */
+        var cut = false
+
         override fun measure(constraints: Constraints): Placeable = try {
-            Laid(Scope(density).result(constraints), constraints, shown, parentData)
+            Laid(Scope(density).result(constraints), constraints, shown, parentData, cut)
         } catch (e: RuntimeException) {
             throw if (e is Unmeasured) e else Unmeasured("the layout probe can't measure $name", e)
         }
@@ -177,13 +183,15 @@ internal class LayoutProbe(width: Int, private val fontScale: Float = 1f, conten
             val one = 8 * fontScale
             val line = 20 * fontScale
             val across = if (c.hasBoundedWidth) maxOf(1, (c.maxWidth / one).toInt()) else Int.MAX_VALUE
-            val lines = shown.split("\n").sumOf { maxOf(1, ceil(it.length / across.toDouble()).toInt()) }.coerceIn(least, maxOf(least, most))
+            val needed = shown.split("\n").sumOf { maxOf(1, ceil(it.length / across.toDouble()).toInt()) }
+            val lines = needed.coerceIn(least, maxOf(least, most))
+            cut = needed > lines
             val w = ceil(minOf(shown.split("\n").maxOf { it.length }, across) * one).toInt()
             return layout(c.constrainWidth(w), c.constrainHeight(ceil(lines * line).toInt()), mapOf(FirstBaseline to (line * 0.75f).toInt(), LastBaseline to ((lines - 1) * line + line * 0.75f).toInt())) {}
         }
     }
 
-    private inner class Laid(val result: MeasureResult, constraints: Constraints, val shown: String?, override val parentData: Any?) : Placeable() {
+    private inner class Laid(val result: MeasureResult, constraints: Constraints, val shown: String?, override val parentData: Any?, val cut: Boolean) : Placeable() {
         private var at = IntOffset.Zero
 
         init {
@@ -197,7 +205,7 @@ internal class LayoutProbe(width: Int, private val fontScale: Float = 1f, conten
             val from = origin
             val outer = within
             origin += position
-            if (shown != null) within = Part(IntRect(origin, IntSize(measuredWidth, measuredHeight)), shown.ifEmpty { null }, outer).also { placed += it }
+            if (shown != null) within = Part(IntRect(origin, IntSize(measuredWidth, measuredHeight)), shown.ifEmpty { null }, outer, cut).also { placed += it }
             result.placeChildren()
             within = outer
             origin = from

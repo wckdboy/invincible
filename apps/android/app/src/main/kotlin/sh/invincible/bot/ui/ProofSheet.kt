@@ -549,6 +549,7 @@ private fun ProofCheckRow(check: ProofSummary.Check) {
     }
     // (At large text its result word is under it: beside it, in a tablet's details, the two broke each other's words.)
     val stacked = LocalDensity.current.fontScale >= 1.3f
+    val lines = if (stacked) Int.MAX_VALUE else 3
     @Composable
     fun word(modifier: Modifier = Modifier) = Text(check.word.uppercase(Locale.ROOT), modifier, style = Type.eyebrow, color = wordColor)
     Row(
@@ -562,7 +563,7 @@ private fun ProofCheckRow(check: ProofSummary.Check) {
                 check.title,
                 style = if (check.kind == ProofSummary.Kind.GATE) Type.mono else Type.rowTitle,
                 color = brand.ink,
-                maxLines = 3,
+                maxLines = lines,
                 overflow = TextOverflow.Ellipsis,
             )
             if (check.facts.isNotEmpty()) {
@@ -570,7 +571,7 @@ private fun ProofCheckRow(check: ProofSummary.Check) {
                     check.facts,
                     style = if (check.kind == ProofSummary.Kind.GATE) Type.small else Type.meta,
                     color = brand.quiet,
-                    maxLines = 3,
+                    maxLines = lines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

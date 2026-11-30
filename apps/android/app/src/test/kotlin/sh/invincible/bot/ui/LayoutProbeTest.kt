@@ -62,6 +62,11 @@ class LayoutProbeTest {
         assertEquals(emptyList<String>(), LayoutProbe(40) { Text("a desktop", maxLines = 1) }.broken)
     }
 
+    @Test fun itSeesWordsCutForWantOfLines() {
+        assertEquals(1, LayoutProbe(80) { Text("as many as twenty-five ..", maxLines = 2) }.cut.size)
+        assertEquals(emptyList<String>(), LayoutProbe(80) { Text("as many as twenty-five ..", maxLines = 3) }.cut)
+    }
+
     @Test fun aWidthIsCappedOnlyByACapBeforeTheFill() {
         fun across(m: Modifier) = LayoutProbe(1000) { Box { Spacer(m) } }.parts.last().at.width
         assertEquals(760, across(Modifier.widthIn(max = 760.dp).fillMaxWidth()))

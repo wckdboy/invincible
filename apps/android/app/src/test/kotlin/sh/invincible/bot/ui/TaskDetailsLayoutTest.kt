@@ -50,6 +50,9 @@ class TaskDetailsLayoutTest {
             val probe = beside(c, fontScale)
             assertEquals("${c.name}, text $fontScale", emptyList<String>(), probe.overlaps)
             assertEquals("${c.name}, text $fontScale: broken", emptyList<String>(), probe.broken)
+            // (The checks' own words are whole: each is why the work is proven or not.)
+            val checks = ProofSummary.of(c.task, c.proof).checks.flatMap { listOf(it.title, it.facts) }.toSet()
+            assertEquals("${c.name}, text $fontScale: cut", emptyList<String>(), probe.words.filter { it.cut && it.words in checks }.map { "$it" })
             for (w in probe.words) assertTrue("${c.name}, text $fontScale: $w is past the edge", w.at.left >= 0 && w.at.right <= 320)
         }
     }
