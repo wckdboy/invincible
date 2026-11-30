@@ -113,12 +113,35 @@ function guardedFetch(manifest: ConnectorManifest, base: typeof fetch, once: boo
   };
 }
 
+/** How long connecting may take, in all; and how long a server's goodbye is waited on. */
+const CONNECT_MS = 30_000;
+const GOODBYE_MS = 2_000;
+
+/** `work`, or what ended it first: no answer of a server's is waited on past `signal`. */
+async function endedBy<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+  work.catch(() => {}); // (Ended first, what becomes of it is nobody's.)
+  if (signal.aborted) throw signal.reason;
+  let over!: () => void;
+  const ended = new Promise<never>((_resolve, reject) => {
+    over = () => reject(signal.reason);
+    signal.addEventListener("abort", over, { once: true });
+  });
+  try {
+    return await Promise.race([work, ended]);
+  } finally {
+    signal.removeEventListener("abort", over);
+  }
+}
+
 /** One job: connected, its work done, closed again. `once`: it changes something (SENT_ONCE). */
 async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number) => Promise<T>, once = false): Promise<{ value: T; key: string | null }> {
   if (!manifest.mcp) throw new ConnectorError(`${manifest.id} is not an MCP server`);
   const { headers, key } = manifest.auth?.scheme === "oauth" ? await signedIn(ctx, manifest) : authFor(ctx.vault, manifest);
+  // Everything asked of the server in this job ends with it: its caller's Stop, connecting's time over, the job done.
+  const end = new AbortController();
+  const job = ctx.signal ? AbortSignal.any([ctx.signal, end.signal]) : end.signal;
   const transport = new StreamableHTTPClientTransport(new URL(`${manifest.origin}${manifest.mcp.path}`), {
-    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, once, ctx.signal),
+    fetch: guardedFetch(manifest, ctx.fetch ?? fetch, once, job),
     requestInit: { headers: { "user-agent": "invincible/0.1 (+https://invincible.sh)", ...(manifest.headers ?? {}), ...headers } },
     reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
   });
@@ -126,10 +149,14 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
   const client = new Client({ name: "invincible", version: "0.1.0" }, { capabilities: elicit ? { elicitation: {} } : {} });
   // A question mid-call, in a form (its URL mode, which would send you to a page of the server's, is declined).
   if (elicit) client.setRequestHandler(ElicitRequestSchema, async (request, extra) => (request.params.mode === "url" ? { action: "decline" as const } : await elicit(request.params, extra.signal)));
-  // MCP tools are often model-backed and slow: two minutes for the call (connecting gets 30 s).
+  // MCP tools are often model-backed and slow: two minutes for the call (connecting gets 30 s, all of it: what is said
+  // first and the notice after it, which the SDK itself would wait on for ever).
   const timeout = ctx.timeoutMs ?? 120_000;
+  const connecting = Math.min(timeout, CONNECT_MS);
+  const late = setTimeout(() => end.abort(new McpError(ErrorCode.RequestTimeout, "Request timed out")), connecting);
   try {
-    await client.connect(transport, { timeout: Math.min(timeout, 30_000), ...(ctx.signal ? { signal: ctx.signal } : {}) });
+    await endedBy(job, client.connect(transport, { timeout: connecting, ...(ctx.signal ? { signal: ctx.signal } : {}) }));
+    clearTimeout(late);
     return { value: await work(client, timeout), key };
   } catch (error) {
     if (error instanceof ConnectorError) throw error;
@@ -138,8 +165,13 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
     if (status === 403) throw new ConnectorError(`${manifest.label} refused: the key isn't allowed to do that (403)`);
     throw error;
   } finally {
-    await transport.terminateSession().catch(() => {});
+    clearTimeout(late);
+    // (Its goodbye is a courtesy: what it answered isn't held back for one that is never taken.)
+    const gone = setTimeout(() => end.abort(new Error("its goodbye wasn't taken in time")), GOODBYE_MS);
+    await endedBy(job, transport.terminateSession()).catch(() => {});
+    clearTimeout(gone);
     await client.close().catch(() => {});
+    end.abort(new Error("the job is over"));
   }
 }
 
