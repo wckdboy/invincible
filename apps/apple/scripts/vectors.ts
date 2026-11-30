@@ -41,6 +41,7 @@ import { HELD_MS, Once } from "../../web/src/lib/once.ts";
 import { namePrimary } from "../../web/src/lib/primary.ts";
 import { connectorState } from "../../web/src/lib/connector-state.ts";
 import { noticeFrom } from "../../web/src/lib/notices.ts";
+import { readShare, SHARE_PARAMS } from "../../web/src/lib/share.ts";
 import { PRESETS, SIGN_INS } from "../../../packages/models/src/providers.ts";
 import { applePayload } from "../../../packages/node/src/apns-send.ts";
 import { CLONE_TIMEOUT, GIT_TIMEOUT } from "../../../packages/node/src/project-git.ts";
@@ -1522,6 +1523,33 @@ const notifyPayload = {
       ["   ", 60],
     ] as [string, number][]
   ).map(([text, max]) => ({ text, max, clean: core.notifyClean(text, max) })),
+};
+
+// ---- what text hides (core's hidden.ts), one truth for every surface ---------------------------------------------------
+// The characters that are never drawn, reorder or control, as runs of code points, first and last of each; the emoji's own
+// selector apart, which is kept where it makes an emoji one (after a pictograph, or between a digit and a keycap's box) and
+// hidden anywhere else. And texts, each as it is said: as lines (plainText), on one line (plainLine), on one line with what
+// hides a space (spacedLine: what a notification is cleaned with before it is cut), as it is shared into a chat (readShare),
+// and exactly, each character that can't be seen as its code point (visibleText).
+// (Each run by its first and its last, and by what is beside it, which is kept.)
+const hiddenChars = [...new Set(core.HIDDEN_RANGES.flatMap(([first, last]) => [first - 1, first, last, last + 1]))].filter((point) => point >= 0).map((point) => String.fromCodePoint(point));
+const hidden = {
+  ranges: core.HIDDEN_RANGES.map(([first, last]) => ({ first, last })),
+  emojiSelector: core.EMOJI_SELECTOR,
+  samples: [
+    ...new Set([
+      ...hiddenChars.map((char) => `a${char}b`),
+      "a\u{e0100}b\u{e0073}\u{e006b}c\u{e007f}",
+      "\u2764\ufe0f 1\ufe0f\u20e3 a\ufe0fb #\ufe0f *\ufe0f\u20e3",
+      "\u{1f468}\u200d\u{1f469}\u200d\u{1f467} \u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+      "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 Donau\u00addampf",
+      "one\r\ntwo\rthree\u0085four\u2028five\u2029six\tseven",
+      "  a\u00a0b\u3000c\u2009d  ",
+      "\u0600\u06dd drawn, though they only format",
+      "\u001b[31mred\u001b[0m\u0007",
+      "sk\u200b-\u2060ant-\ufeffFAKE",
+    ]),
+  ].map((text) => ({ text, lines: core.plainText(text), line: core.plainLine(text), spaced: core.spacedLine(text), shared: readShare(`?${new URLSearchParams({ [SHARE_PARAMS.text]: text })}`), exact: core.visibleText(text).text })),
 };
 
 // ---- code, coloured by what each part is (the PWA's lib/highlight.ts) -------------------------------------------------
@@ -3057,6 +3085,7 @@ const vectors = {
   notifyReach,
   notifyQuiet,
   notifyPayload,
+  hidden,
   work,
   steps,
   mark,

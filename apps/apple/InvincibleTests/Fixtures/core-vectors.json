@@ -35622,6 +35622,905 @@
       }
     ]
   },
+  "hidden": {
+    "ranges": [
+      {
+        "first": 0,
+        "last": 8
+      },
+      {
+        "first": 11,
+        "last": 12
+      },
+      {
+        "first": 13,
+        "last": 13
+      },
+      {
+        "first": 14,
+        "last": 31
+      },
+      {
+        "first": 127,
+        "last": 132
+      },
+      {
+        "first": 133,
+        "last": 133
+      },
+      {
+        "first": 134,
+        "last": 159
+      },
+      {
+        "first": 173,
+        "last": 173
+      },
+      {
+        "first": 847,
+        "last": 847
+      },
+      {
+        "first": 1564,
+        "last": 1564
+      },
+      {
+        "first": 4447,
+        "last": 4448
+      },
+      {
+        "first": 6068,
+        "last": 6069
+      },
+      {
+        "first": 6155,
+        "last": 6159
+      },
+      {
+        "first": 8203,
+        "last": 8207
+      },
+      {
+        "first": 8234,
+        "last": 8238
+      },
+      {
+        "first": 8288,
+        "last": 8303
+      },
+      {
+        "first": 10240,
+        "last": 10240
+      },
+      {
+        "first": 12644,
+        "last": 12644
+      },
+      {
+        "first": 65024,
+        "last": 65038
+      },
+      {
+        "first": 65279,
+        "last": 65279
+      },
+      {
+        "first": 65440,
+        "last": 65440
+      },
+      {
+        "first": 65520,
+        "last": 65531
+      },
+      {
+        "first": 78896,
+        "last": 78911
+      },
+      {
+        "first": 113824,
+        "last": 113827
+      },
+      {
+        "first": 119129,
+        "last": 119129
+      },
+      {
+        "first": 119155,
+        "last": 119162
+      },
+      {
+        "first": 917504,
+        "last": 921599
+      }
+    ],
+    "emojiSelector": 65039,
+    "samples": [
+      {
+        "text": "a\u0000b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+0000⟩b"
+      },
+      {
+        "text": "a\bb",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+0008⟩b"
+      },
+      {
+        "text": "a\tb",
+        "lines": "a\tb",
+        "line": "a b",
+        "spaced": "a b",
+        "shared": "a\tb",
+        "exact": "a⟨U+0009⟩b"
+      },
+      {
+        "text": "a\nb",
+        "lines": "a\nb",
+        "line": "a b",
+        "spaced": "a b",
+        "shared": "a\nb",
+        "exact": "a\nb"
+      },
+      {
+        "text": "a\u000bb",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+000B⟩b"
+      },
+      {
+        "text": "a\fb",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+000C⟩b"
+      },
+      {
+        "text": "a\rb",
+        "lines": "a\nb",
+        "line": "a b",
+        "spaced": "a b",
+        "shared": "a\nb",
+        "exact": "a⟨U+000D⟩b"
+      },
+      {
+        "text": "a\u000eb",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+000E⟩b"
+      },
+      {
+        "text": "a\u001fb",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+001F⟩b"
+      },
+      {
+        "text": "a b",
+        "lines": "a b",
+        "line": "a b",
+        "spaced": "a b",
+        "shared": "a b",
+        "exact": "a b"
+      },
+      {
+        "text": "a~b",
+        "lines": "a~b",
+        "line": "a~b",
+        "spaced": "a~b",
+        "shared": "a~b",
+        "exact": "a~b"
+      },
+      {
+        "text": "ab",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+007F⟩b"
+      },
+      {
+        "text": "ab",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+0084⟩b"
+      },
+      {
+        "text": "ab",
+        "lines": "a\nb",
+        "line": "a b",
+        "spaced": "a b",
+        "shared": "a\nb",
+        "exact": "a⟨U+0085⟩b"
+      },
+      {
+        "text": "ab",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+0086⟩b"
+      },
+      {
+        "text": "ab",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+009F⟩b"
+      },
+      {
+        "text": "a b",
+        "lines": "a b",
+        "line": "a b",
+        "spaced": "a b",
+        "shared": "a b",
+        "exact": "a⟨U+00A0⟩b"
+      },
+      {
+        "text": "a¬b",
+        "lines": "a¬b",
+        "line": "a¬b",
+        "spaced": "a¬b",
+        "shared": "a¬b",
+        "exact": "a¬b"
+      },
+      {
+        "text": "a­b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+00AD⟩b"
+      },
+      {
+        "text": "a®b",
+        "lines": "a®b",
+        "line": "a®b",
+        "spaced": "a®b",
+        "shared": "a®b",
+        "exact": "a®b"
+      },
+      {
+        "text": "a͎b",
+        "lines": "a͎b",
+        "line": "a͎b",
+        "spaced": "a͎b",
+        "shared": "a͎b",
+        "exact": "a͎b"
+      },
+      {
+        "text": "a͏b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+034F⟩b"
+      },
+      {
+        "text": "a͐b",
+        "lines": "a͐b",
+        "line": "a͐b",
+        "spaced": "a͐b",
+        "shared": "a͐b",
+        "exact": "a͐b"
+      },
+      {
+        "text": "a؛b",
+        "lines": "a؛b",
+        "line": "a؛b",
+        "spaced": "a؛b",
+        "shared": "a؛b",
+        "exact": "a؛b"
+      },
+      {
+        "text": "a؜b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+061C⟩b"
+      },
+      {
+        "text": "a؝b",
+        "lines": "a؝b",
+        "line": "a؝b",
+        "spaced": "a؝b",
+        "shared": "a؝b",
+        "exact": "a؝b"
+      },
+      {
+        "text": "aᅞb",
+        "lines": "aᅞb",
+        "line": "aᅞb",
+        "spaced": "aᅞb",
+        "shared": "aᅞb",
+        "exact": "aᅞb"
+      },
+      {
+        "text": "aᅟb",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+115F⟩b"
+      },
+      {
+        "text": "aᅠb",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+1160⟩b"
+      },
+      {
+        "text": "aᅡb",
+        "lines": "aᅡb",
+        "line": "aᅡb",
+        "spaced": "aᅡb",
+        "shared": "aᅡb",
+        "exact": "aᅡb"
+      },
+      {
+        "text": "aឳb",
+        "lines": "aឳb",
+        "line": "aឳb",
+        "spaced": "aឳb",
+        "shared": "aឳb",
+        "exact": "aឳb"
+      },
+      {
+        "text": "a឴b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+17B4⟩b"
+      },
+      {
+        "text": "a឵b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+17B5⟩b"
+      },
+      {
+        "text": "aាb",
+        "lines": "aាb",
+        "line": "aាb",
+        "spaced": "aាb",
+        "shared": "aាb",
+        "exact": "aាb"
+      },
+      {
+        "text": "a᠊b",
+        "lines": "a᠊b",
+        "line": "a᠊b",
+        "spaced": "a᠊b",
+        "shared": "a᠊b",
+        "exact": "a᠊b"
+      },
+      {
+        "text": "a᠋b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+180B⟩b"
+      },
+      {
+        "text": "a᠏b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+180F⟩b"
+      },
+      {
+        "text": "a᠐b",
+        "lines": "a᠐b",
+        "line": "a᠐b",
+        "spaced": "a᠐b",
+        "shared": "a᠐b",
+        "exact": "a᠐b"
+      },
+      {
+        "text": "a b",
+        "lines": "a b",
+        "line": "a b",
+        "spaced": "a b",
+        "shared": "a b",
+        "exact": "a⟨U+200A⟩b"
+      },
+      {
+        "text": "a​b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+200B⟩b"
+      },
+      {
+        "text": "a‏b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+200F⟩b"
+      },
+      {
+        "text": "a‐b",
+        "lines": "a‐b",
+        "line": "a‐b",
+        "spaced": "a‐b",
+        "shared": "a‐b",
+        "exact": "a‐b"
+      },
+      {
+        "text": "a b",
+        "lines": "a\nb",
+        "line": "a b",
+        "spaced": "a b",
+        "shared": "a\nb",
+        "exact": "a⟨U+2029⟩b"
+      },
+      {
+        "text": "a‪b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+202A⟩b"
+      },
+      {
+        "text": "a‮b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+202E⟩b"
+      },
+      {
+        "text": "a b",
+        "lines": "a b",
+        "line": "a b",
+        "spaced": "a b",
+        "shared": "a b",
+        "exact": "a⟨U+202F⟩b"
+      },
+      {
+        "text": "a b",
+        "lines": "a b",
+        "line": "a b",
+        "spaced": "a b",
+        "shared": "a b",
+        "exact": "a⟨U+205F⟩b"
+      },
+      {
+        "text": "a⁠b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+2060⟩b"
+      },
+      {
+        "text": "a⁯b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+206F⟩b"
+      },
+      {
+        "text": "a⁰b",
+        "lines": "a⁰b",
+        "line": "a⁰b",
+        "spaced": "a⁰b",
+        "shared": "a⁰b",
+        "exact": "a⁰b"
+      },
+      {
+        "text": "a⟿b",
+        "lines": "a⟿b",
+        "line": "a⟿b",
+        "spaced": "a⟿b",
+        "shared": "a⟿b",
+        "exact": "a⟿b"
+      },
+      {
+        "text": "a⠀b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+2800⟩b"
+      },
+      {
+        "text": "a⠁b",
+        "lines": "a⠁b",
+        "line": "a⠁b",
+        "spaced": "a⠁b",
+        "shared": "a⠁b",
+        "exact": "a⠁b"
+      },
+      {
+        "text": "aㅣb",
+        "lines": "aㅣb",
+        "line": "aㅣb",
+        "spaced": "aㅣb",
+        "shared": "aㅣb",
+        "exact": "aㅣb"
+      },
+      {
+        "text": "aㅤb",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+3164⟩b"
+      },
+      {
+        "text": "aㅥb",
+        "lines": "aㅥb",
+        "line": "aㅥb",
+        "spaced": "aㅥb",
+        "shared": "aㅥb",
+        "exact": "aㅥb"
+      },
+      {
+        "text": "a﷿b",
+        "lines": "a﷿b",
+        "line": "a﷿b",
+        "spaced": "a﷿b",
+        "shared": "a﷿b",
+        "exact": "a﷿b"
+      },
+      {
+        "text": "a︀b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+FE00⟩b"
+      },
+      {
+        "text": "a︎b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+FE0E⟩b"
+      },
+      {
+        "text": "a️b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+FE0F⟩b"
+      },
+      {
+        "text": "a﻾b",
+        "lines": "a﻾b",
+        "line": "a﻾b",
+        "spaced": "a﻾b",
+        "shared": "a﻾b",
+        "exact": "a﻾b"
+      },
+      {
+        "text": "a﻿b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+FEFF⟩b"
+      },
+      {
+        "text": "a＀b",
+        "lines": "a＀b",
+        "line": "a＀b",
+        "spaced": "a＀b",
+        "shared": "a＀b",
+        "exact": "a＀b"
+      },
+      {
+        "text": "aﾟb",
+        "lines": "aﾟb",
+        "line": "aﾟb",
+        "spaced": "aﾟb",
+        "shared": "aﾟb",
+        "exact": "aﾟb"
+      },
+      {
+        "text": "aﾠb",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+FFA0⟩b"
+      },
+      {
+        "text": "aﾡb",
+        "lines": "aﾡb",
+        "line": "aﾡb",
+        "spaced": "aﾡb",
+        "shared": "aﾡb",
+        "exact": "aﾡb"
+      },
+      {
+        "text": "a￯b",
+        "lines": "a￯b",
+        "line": "a￯b",
+        "spaced": "a￯b",
+        "shared": "a￯b",
+        "exact": "a￯b"
+      },
+      {
+        "text": "a￰b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+FFF0⟩b"
+      },
+      {
+        "text": "a￻b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+FFFB⟩b"
+      },
+      {
+        "text": "a￼b",
+        "lines": "a￼b",
+        "line": "a￼b",
+        "spaced": "a￼b",
+        "shared": "a￼b",
+        "exact": "a￼b"
+      },
+      {
+        "text": "a𓐯b",
+        "lines": "a𓐯b",
+        "line": "a𓐯b",
+        "spaced": "a𓐯b",
+        "shared": "a𓐯b",
+        "exact": "a𓐯b"
+      },
+      {
+        "text": "a𓐰b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+13430⟩b"
+      },
+      {
+        "text": "a𓐿b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+1343F⟩b"
+      },
+      {
+        "text": "a𓑀b",
+        "lines": "a𓑀b",
+        "line": "a𓑀b",
+        "spaced": "a𓑀b",
+        "shared": "a𓑀b",
+        "exact": "a𓑀b"
+      },
+      {
+        "text": "a𛲟b",
+        "lines": "a𛲟b",
+        "line": "a𛲟b",
+        "spaced": "a𛲟b",
+        "shared": "a𛲟b",
+        "exact": "a𛲟b"
+      },
+      {
+        "text": "a𛲠b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+1BCA0⟩b"
+      },
+      {
+        "text": "a𛲣b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+1BCA3⟩b"
+      },
+      {
+        "text": "a𛲤b",
+        "lines": "a𛲤b",
+        "line": "a𛲤b",
+        "spaced": "a𛲤b",
+        "shared": "a𛲤b",
+        "exact": "a𛲤b"
+      },
+      {
+        "text": "a𝅘b",
+        "lines": "a𝅘b",
+        "line": "a𝅘b",
+        "spaced": "a𝅘b",
+        "shared": "a𝅘b",
+        "exact": "a𝅘b"
+      },
+      {
+        "text": "a𝅙b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+1D159⟩b"
+      },
+      {
+        "text": "a𝅚b",
+        "lines": "a𝅚b",
+        "line": "a𝅚b",
+        "spaced": "a𝅚b",
+        "shared": "a𝅚b",
+        "exact": "a𝅚b"
+      },
+      {
+        "text": "a𝅲b",
+        "lines": "a𝅲b",
+        "line": "a𝅲b",
+        "spaced": "a𝅲b",
+        "shared": "a𝅲b",
+        "exact": "a𝅲b"
+      },
+      {
+        "text": "a𝅳b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+1D173⟩b"
+      },
+      {
+        "text": "a𝅺b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+1D17A⟩b"
+      },
+      {
+        "text": "a𝅻b",
+        "lines": "a𝅻b",
+        "line": "a𝅻b",
+        "spaced": "a𝅻b",
+        "shared": "a𝅻b",
+        "exact": "a𝅻b"
+      },
+      {
+        "text": "a󟿿b",
+        "lines": "a󟿿b",
+        "line": "a󟿿b",
+        "spaced": "a󟿿b",
+        "shared": "a󟿿b",
+        "exact": "a󟿿b"
+      },
+      {
+        "text": "a󠀀b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+E0000⟩b"
+      },
+      {
+        "text": "a󠿿b",
+        "lines": "ab",
+        "line": "ab",
+        "spaced": "a b",
+        "shared": "ab",
+        "exact": "a⟨U+E0FFF⟩b"
+      },
+      {
+        "text": "a󡀀b",
+        "lines": "a󡀀b",
+        "line": "a󡀀b",
+        "spaced": "a󡀀b",
+        "shared": "a󡀀b",
+        "exact": "a󡀀b"
+      },
+      {
+        "text": "a󠄀b󠁳󠁫c󠁿",
+        "lines": "abc",
+        "line": "abc",
+        "spaced": "a b c",
+        "shared": "abc",
+        "exact": "a⟨U+E0100⟩b⟨U+E0073⟩⟨U+E006B⟩c⟨U+E007F⟩"
+      },
+      {
+        "text": "❤️ 1️⃣ a️b #️ *️⃣",
+        "lines": "❤️ 1️⃣ ab # *️⃣",
+        "line": "❤️ 1️⃣ ab # *️⃣",
+        "spaced": "❤️ 1️⃣ a b # *️⃣",
+        "shared": "❤️ 1️⃣ ab # *️⃣",
+        "exact": "❤️ 1️⃣ a⟨U+FE0F⟩b #⟨U+FE0F⟩ *️⃣"
+      },
+      {
+        "text": "👨‍👩‍👧 🏴󠁧󠁢󠁥󠁮󠁧󠁿",
+        "lines": "👨👩👧 🏴",
+        "line": "👨👩👧 🏴",
+        "spaced": "👨 👩 👧 🏴",
+        "shared": "👨👩👧 🏴",
+        "exact": "👨⟨U+200D⟩👩⟨U+200D⟩👧 🏴⟨U+E0067⟩⟨U+E0062⟩⟨U+E0065⟩⟨U+E006E⟩⟨U+E0067⟩⟨U+E007F⟩"
+      },
+      {
+        "text": "می‌خواهم Donau­dampf",
+        "lines": "میخواهم Donaudampf",
+        "line": "میخواهم Donaudampf",
+        "spaced": "می خواهم Donau dampf",
+        "shared": "میخواهم Donaudampf",
+        "exact": "می⟨U+200C⟩خواهم Donau⟨U+00AD⟩dampf"
+      },
+      {
+        "text": "one\r\ntwo\rthreefour five six\tseven",
+        "lines": "one\ntwo\nthree\nfour\nfive\nsix\tseven",
+        "line": "one two three four five six seven",
+        "spaced": "one two three four five six seven",
+        "shared": "one\ntwo\nthree\nfour\nfive\nsix\tseven",
+        "exact": "one⟨U+000D⟩\ntwo⟨U+000D⟩three⟨U+0085⟩four⟨U+2028⟩five⟨U+2029⟩six⟨U+0009⟩seven"
+      },
+      {
+        "text": "  a b　c d  ",
+        "lines": "  a b　c d  ",
+        "line": "a b c d",
+        "spaced": "a b c d",
+        "shared": "a b　c d",
+        "exact": "  a⟨U+00A0⟩b⟨U+3000⟩c⟨U+2009⟩d  "
+      },
+      {
+        "text": "؀۝ drawn, though they only format",
+        "lines": "؀۝ drawn, though they only format",
+        "line": "؀۝ drawn, though they only format",
+        "spaced": "؀۝ drawn, though they only format",
+        "shared": "؀۝ drawn, though they only format",
+        "exact": "؀۝ drawn, though they only format"
+      },
+      {
+        "text": "\u001b[31mred\u001b[0m\u0007",
+        "lines": "[31mred[0m",
+        "line": "[31mred[0m",
+        "spaced": "[31mred [0m",
+        "shared": "[31mred[0m",
+        "exact": "⟨U+001B⟩[31mred⟨U+001B⟩[0m⟨U+0007⟩"
+      },
+      {
+        "text": "sk​-⁠ant-﻿FAKE",
+        "lines": "sk-ant-FAKE",
+        "line": "sk-ant-FAKE",
+        "spaced": "sk - ant- FAKE",
+        "shared": "sk-ant-FAKE",
+        "exact": "sk⟨U+200B⟩-⟨U+2060⟩ant-⟨U+FEFF⟩FAKE"
+      }
+    ]
+  },
   "work": {
     "now": 1763200000000,
     "newForMs": 43200000,
