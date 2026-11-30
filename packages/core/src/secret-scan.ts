@@ -1,3 +1,5 @@
+import { holdsHidden, withoutHidden } from "./plain.ts";
+
 /*
  * Secrets never travel through chat or memory. Chat goes to model providers and
  * memory replicates in plaintext to every device, so anything that looks like a
@@ -54,7 +56,8 @@ export const SCAN_LIMIT = 4 * 1024 * 1024;
 
 /**
  * How far references are read past (literalAfter), in all, for each character of the text, and besides: past it a
- * reference isn't taken at its word any more: it is found, with the EXPRESSION that could hold a literal beside it.
+ * reference isn't taken at its word any more: it is found, with the EXPRESSION that could hold a literal beside it. (A
+ * text read twice, findSecrets, has this once.)
  */
 const LOOKS = { each: 4, besides: 64 * 1024 };
 
@@ -253,13 +256,15 @@ function literalAfter(text: string, from: number, looked: (chars: number) => voi
 }
 
 /** How much of a text is scanned (SCAN_LIMIT): all of it, or whole lines, the last of them ended by its newline alone. */
-function scannedTo(text: string): number {
-  if (text.length <= SCAN_LIMIT) return text.length;
+const scannedTo = (text: string): number => (text.length <= SCAN_LIMIT ? text.length : lineCut(text, text.lastIndexOf("\n", SCAN_LIMIT - 1) + 1));
+
+/** The last place from a line's start back where a text may be cut: no assignment goes past it. */
+function lineCut(text: string, from: number): number {
   const before = (at: number): number => {
     while (at > 0 && /\s/.test(text[at - 1]!)) at--;
     return at;
   };
-  for (let cut = text.lastIndexOf("\n", SCAN_LIMIT - 1) + 1; ; ) {
+  for (let cut = from; ; ) {
     if (text[cut - 2] === "\\") {
       cut = text.lastIndexOf("\n", cut - 2) + 1;
       continue;
@@ -272,11 +277,10 @@ function scannedTo(text: string): number {
   }
 }
 
-/** The assignments in a text that hold a credential, and (`unread`) the references past LOOKS, found without being read past. */
-function assignments(text: string): { out: SecretFinding[]; unread: SecretFinding[] } {
+/** The assignments in a text that hold a credential, and (`unread`) the references past `looks` (LOOKS), found without being read past. */
+function assignments(text: string, looks: { left: number }): { out: SecretFinding[]; unread: SecretFinding[] } {
   const out: SecretFinding[] = [];
   const unread: SecretFinding[] = [];
-  let looks = LOOKS.each * text.length + LOOKS.besides;
   for (const { index, end: ends, raw } of assigned(text)) {
     const quoted = /^(["'`]).*\1$/s.test(raw);
     // Unquoted, it ends where the sentence or the Markdown does: `export API_KEY=<key>`; …
@@ -286,13 +290,13 @@ function assignments(text: string): { out: SecretFinding[]; unread: SecretFindin
       out.push({ kind: "password assignment", index, length: ends - index });
     } else if (verdict === "reference" && !quoted) {
       const from = ends - raw.length;
-      if (looks <= 0) {
+      if (looks.left <= 0) {
         // (As far as a literal beside it could go: over its line's end too, as one does after a backslash.)
         unread.push({ kind: "password assignment", index, length: Math.max(ends, Math.min(text.length, from + EXPRESSION)) - index });
         continue;
       }
       // The unquoted value was cut at a space: what follows it in the same expression counts too.
-      const end = literalAfter(text, from, (chars) => (looks -= chars));
+      const end = literalAfter(text, from, (chars) => (looks.left -= chars));
       if (end > 0) out.push({ kind: "password assignment", index, length: end - index });
     }
   }
@@ -337,14 +341,13 @@ function highEntropyTokens(text: string, opts: ScanOptions): SecretFinding[] {
   return out;
 }
 
-export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFinding[] {
-  const cut = scannedTo(whole);
-  const text = whole.slice(0, cut);
+/** What one reading of a text finds, in order of where it is. */
+function read(text: string, opts: ScanOptions, looks: { left: number }): SecretFinding[] {
   const findings: SecretFinding[] = [];
   for (const [kind, pattern] of PATTERNS) {
     for (const match of text.matchAll(pattern)) findings.push({ kind, index: match.index!, length: match[0].length });
   }
-  const { out, unread } = assignments(text);
+  const { out, unread } = assignments(text, looks);
   for (const finding of out) findings.push(finding);
   findings.sort((a, b) => a.index - b.index);
   // A token inside what was found already is no finding of its own: both in order of where they are, read side by side.
@@ -358,9 +361,42 @@ export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFindin
   for (const token of tokens) findings.push(token);
   // (Beside the tokens, never in their place: one that lies partly in what wasn't read is found whole, as ever.)
   for (const finding of unread) findings.push(finding);
-  findings.sort((a, b) => a.index - b.index);
-  if (cut < whole.length) findings.push({ kind: "text too long to scan", index: cut, length: whole.length - cut });
-  return findings;
+  return findings.sort((a, b) => a.index - b.index);
+}
+
+/** Of some findings, those that lie within none of the others of their kind (each list in order of where they are). */
+function outside(some: readonly SecretFinding[], others: readonly SecretFinding[]): SecretFinding[] {
+  const ends = new Map<string, number>();
+  let next = 0;
+  return some.filter((f) => {
+    for (let o = others[next]; o && o.index <= f.index; o = others[++next]) ends.set(o.kind, Math.max(ends.get(o.kind) ?? 0, o.index + o.length));
+    return (ends.get(f.kind) ?? 0) < f.index + f.length;
+  });
+}
+
+/**
+ * What in a text looks like a secret, in order of where it is. A text that holds what is never drawn (core's plain.ts) is
+ * read twice, as it is written and as it is shown: a key with a zero-width space, a tag or a variation selector between its
+ * characters is the key it is shown as, found with what hides in it. What is found as it is written is found still: this
+ * finds more, never less. (Of one found both ways, the longer.)
+ */
+export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFinding[] {
+  const cut = scannedTo(whole);
+  const text = whole.slice(0, cut);
+  const looks = { left: LOOKS.each * text.length + LOOKS.besides };
+  let findings = read(text, opts, looks);
+  let rest = cut;
+  if (holdsHidden(text)) {
+    const shown = withoutHidden(text);
+    // (Where the text was cut, so is this: an assignment that goes past the cut as it is shown isn't left half read.)
+    const end = cut < whole.length ? lineCut(shown.text, shown.text.length) : shown.text.length;
+    if (end < shown.text.length) rest = shown.from[end]!;
+    const more = read(shown.text.slice(0, end), opts, looks).map(({ kind, index, length }) => ({ kind, index: shown.from[index]!, length: shown.from[index + length - 1]! + 1 - shown.from[index]! }));
+    const others = outside(more, findings);
+    findings = [...outside(findings, others), ...others].sort((a, b) => a.index - b.index || b.length - a.length);
+  }
+  if (rest < whole.length) findings.push({ kind: "text too long to scan", index: rest, length: whole.length - rest });
+  return rest < cut ? findings.sort((a, b) => a.index - b.index) : findings;
 }
 
 /**
@@ -386,8 +422,24 @@ export function marked(text: string, findings: readonly SecretFinding[]): { text
 /** Replace known secret values and anything secret-shaped with a marker (what `opts` says is public aside). */
 export function redact(text: string, knownValues: (string | null | undefined)[] = [], opts: ScanOptions = {}): string {
   let out = text;
-  for (const value of knownValues) if (value && value.length >= 6) out = out.split(value).join("[redacted]");
+  for (const value of knownValues) if (value && value.length >= 6) out = without(out, value);
   return marked(out, findSecrets(out, opts)).text;
+}
+
+/** A text with a known value taken out, as it is written and as it is shown. */
+function without(text: string, value: string): string {
+  const left = text.split(value).join("[redacted]");
+  if (!holdsHidden(left)) return left;
+  const shown = withoutHidden(left);
+  const said = withoutHidden(value).text;
+  if (said.length < 6) return left;
+  const parts: string[] = [];
+  let at = 0;
+  for (let found = shown.text.indexOf(said); found >= 0; found = shown.text.indexOf(said, found + said.length)) {
+    parts.push(left.slice(at, shown.from[found]!), "[redacted]");
+    at = shown.from[found + said.length - 1]! + 1;
+  }
+  return parts.join("") + left.slice(at);
 }
 
 export const SECRET_REDIRECT =

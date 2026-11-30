@@ -1,0 +1,128 @@
+import { describe, expect, test } from "bun:test";
+import { ConnectorManifest, credentialsIn, findSecrets, redact, type SecretFinding, type SkillDoc, skillSecret } from "../src/index.ts";
+import { holdsSecret } from "../src/a2a-words.ts";
+import { marked } from "../src/secret-scan.ts";
+
+/*
+ * A key with characters between its own that are never drawn is the key it is shown as, at every door (the review of 30
+ * November 2026, H1): found, and taken out whole, what hides in it with it. The routes' own doors are the node's
+ * (packages/node/test/hidden-keys.e2e.test.ts).
+ */
+
+/** (Fakes, made here: the repository holds no token-shaped text.) */
+const KEYS: readonly (readonly [kind: string, key: string])[] = [
+  ["Anthropic API key", ["sk", "ant", "api03", "FAKE".repeat(8)].join("-")],
+  ["OpenRouter API key", ["sk", "or", "v1", "FAKE".repeat(8)].join("-")],
+  ["API key (sk-…)", ["sk", "proj", "FAKE".repeat(8)].join("-")],
+  ["Zhipu / Z.ai API key", `${"0f".repeat(16)}.${"FAKE".repeat(4)}`],
+  ["Xiaomi MiMo Token Plan key", ["tp", "FAKE".repeat(7)].join("-")],
+  ["GitHub token", ["ghp", "FAKE".repeat(9)].join("_")],
+  ["AWS access key", ["AKIA", "FAKE".repeat(4)].join("")],
+  ["Google API key", ["AIza", "FAKE".repeat(8), "FAK"].join("")],
+  ["Google OAuth access token", ["ya29", "FAKE".repeat(8)].join(".")],
+  ["Google OAuth refresh token", ["1", "", `0${"FAKE".repeat(8)}`].join("/")],
+  ["Slack token", ["xoxb", "FAKE".repeat(8)].join("-")],
+  ["Hugging Face token", ["hf", "FAKE".repeat(8)].join("_")],
+  ["private key", ["-----BEGIN RSA PRIVATE", "KEY-----"].join(" ")],
+  ["Invincible invite", ["gi1", "FAKE".repeat(11)].join(".")],
+  ["password assignment", ["password", " hunter2hunter2"].join(":")],
+  ["password assignment", ["DB_PASSWORD", ' "two words of it"'].join('":')],
+  ["high-entropy token", ["Xq7vB2mK", "9pL4wR8t", "Z3nC6yH1", "sD5fG0jQ"].join("")],
+];
+/** One of each kind of what is never drawn (and a run of several). */
+const UNDRAWN: readonly (readonly [name: string, hidden: string])[] = [
+  ["a zero-width space", "\u200b"], ["a joiner", "\u200d"], ["a word joiner", "\u2060"], ["a byte-order mark", "\ufeff"], ["a soft hyphen", "\u00ad"], ["a filler", "\u3164"],
+  ["a variation selector", "\ufe00"], ["the emoji's", "\ufe0f"], ["a supplementary one", "\u{e0100}"], ["a tag", "\u{e0041}"], ["an override", "\u202e"], ["a control", "\u0007"], ["a NUL", "\u0000"], ["the braille blank", "\u2800"],
+  ["several", "\u200b\u{e0020}\ufe0f\u{e01ef}"],
+];
+const apart = (key: string, hidden: string): string => [...key].join(hidden);
+
+const covers = (text: string, inner: string, found: readonly SecretFinding[]): boolean => {
+  const at = text.indexOf(inner);
+  return found.some((f) => f.index <= at && at + inner.length <= f.index + f.length);
+};
+
+describe("a key with what is never drawn between its characters", () => {
+  test.each(UNDRAWN)("%s: each kind of key is found as what it is, and taken out whole", (_, hidden) => {
+    for (const [kind, key] of KEYS) {
+      // Between every two characters, and at each one place.
+      for (const spelled of [apart(key, hidden), ...Array.from({ length: key.length - 1 }, (_one, i) => key.slice(0, i + 1) + hidden + key.slice(i + 1))]) {
+        const text = `say ${spelled} now`;
+        const found = findSecrets(text);
+        expect([spelled, found.map((f) => f.kind)]).toEqual([spelled, expect.arrayContaining([kind])]);
+        expect([spelled, covers(text, spelled, found)]).toEqual([spelled, true]);
+        const left = redact(text);
+        expect([spelled, /^say \[redacted [^\[\]]+\] now$/.test(left) ? "taken out" : left]).toEqual([spelled, "taken out"]);
+      }
+    }
+  });
+
+  test("the first finding is all of it, also where a part of it is a key of its own", () => {
+    const [, key] = KEYS[0]!;
+    const text = `say ${key.slice(0, 34)}\u200b${key.slice(34)} now`;
+    expect(text.slice(findSecrets(text)[0]!.index, findSecrets(text)[0]!.index + findSecrets(text)[0]!.length)).toBe(`${key.slice(0, 34)}\u200b${key.slice(34)}`);
+    expect(findSecrets(text).filter((f) => f.kind === "Anthropic API key")).toHaveLength(1);
+  });
+
+  test("a known value is taken out however it is spelled, what hides in it with it", () => {
+    for (const [, hidden] of UNDRAWN) {
+      expect(redact(`say ${apart("known-value", hidden)} now`, ["known-value"])).toBe("say [redacted] now");
+      expect(redact(`say known-value, then ${apart("known-value", hidden)}${apart("known-value", hidden)}`, ["known-value"])).toBe("say [redacted], then [redacted][redacted]");
+    }
+    // One kept with what hides in it, or on lines that end another way, is the same value.
+    expect(redact("say known-value now\u200b", ["known\u200b-value\ufeff"])).toBe("say [redacted] now\u200b");
+    expect(redact("one line\nand an\u200bother\n", ["line\r\nand another"])).toBe("one [redacted]\n");
+    // (Not one too short to be told from words, however much hides in it.)
+    expect(redact("words\u200b", ["w\u200b\u200b\u200b\u200b\u200bo"])).toBe("words\u200b");
+  });
+
+  test("what is found without it is found where it stands: what comes before and after is left as it was", () => {
+    const [, key] = KEYS[0]!;
+    const text = `\ufeffa\u200bb\r\n❤\ufe0f 1\ufe0f⃣ ${apart(key, "\u{e0100}")}\r\nc\u200bd\u{e0041}`;
+    expect(redact(text)).toBe("\ufeffa\u200bb\r\n❤\ufe0f 1\ufe0f⃣ [redacted Anthropic API key]\r\nc\u200bd\u{e0041}");
+    expect(marked(text, findSecrets(text)).kinds).toEqual(["Anthropic API key"]);
+  });
+
+  test("words apart on lines of their own aren't one: no line's end is taken out, whichever kind it is", () => {
+    const [, key] = KEYS[0]!;
+    for (const end of ["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029"]) expect([end, findSecrets(`${key.slice(0, 20)}\u200b${end}${key.slice(20, 30)}`)]).toEqual([end, []]);
+    // (A value on the line after its name is its value, whichever kind of line's end is between: NEL, which no pattern takes for one.)
+    for (const end of ["\n", "\r\n", "\r", "\u0085", "\u2028"]) expect([end, redact(`password${end}:${end}hunter2hunter2${end}words`)]).toEqual([end, `[redacted password assignment]${end}words`]);
+    // A key on a line that another kind of line end ends is found, and the next line is left.
+    for (const end of ["\r\n", "\r", "\u0085", "\u2028"]) expect([end, redact(`${apart(key, "\u200b")}${end}words`)]).toEqual([end, `[redacted Anthropic API key]${end}words`]);
+  });
+
+  test("what is public is public without it; ordinary words with it are nothing", () => {
+    const token = KEYS.at(-1)![1];
+    expect(findSecrets(apart(token, "\u200b"), { isPublic: (it) => it === token })).toEqual([]);
+    for (const words of ["\u{1f468}\u200d\u{1f469}\u200d\u{1f467} three days in Lisbon", "Donau\u00addampf\u00adschiff", "می\u200cخواهم", "\u001b[31mred\u001b[0m \u001b[1mbold\u001b[0m", "\ufeffname,price\r\npassword reset,3\r\n", "token:\u200b"]) expect([words, findSecrets(words), redact(words)]).toEqual([words, [], words]);
+  });
+
+  test("a text that holds none of it is read once (each token is asked about once), one that does, twice", () => {
+    const token = KEYS.at(-1)![1];
+    const asked = (text: string): number => {
+      let n = 0;
+      findSecrets(text, { isPublic: () => (n++, true) });
+      return n;
+    };
+    expect([asked(`a ${token} b`), asked(`a\r\n${token}\tb\r\n`), asked(`a ${token} é 日本 \u{1f468}`), asked(`a\u200b ${token}`)]).toEqual([1, 1, 1, 2]);
+  });
+});
+
+describe("at core's doors", () => {
+  const key = KEYS[0]![1];
+  test.each(UNDRAWN)("with %s in a key: a skill, an address, an outside agent's words", (_, hidden) => {
+    const spelled = apart(key, hidden);
+    const doc: SkillDoc = { title: "Tidy", when: "often", steps: ["read"], proof: [], pitfalls: [] };
+    for (const with_ of [{ title: spelled }, { steps: [`say ${spelled}`] }, { body: spelled }, { proof: [{ command: spelled, expect: "ok" }] }]) expect(skillSecret({ ...doc, ...with_ })).toBe("Anthropic API key");
+    expect(holdsSecret(spelled)).toBe(true);
+    expect(credentialsIn(`https://host.example.test/${spelled}/x`)).toBe(true);
+  });
+
+  test("a manifest with one in a header is refused", () => {
+    const manifest = { id: "forge", label: "Forge", origin: "https://forge.example.test", tools: { me: { description: "Who am I.", method: "GET", path: "/user", class: "read" } } };
+    expect(ConnectorManifest.safeParse({ ...manifest, headers: { "x-app": "words" } }).success).toBe(true);
+    const said = ConnectorManifest.safeParse({ ...manifest, headers: { "x-app": apart(key, "\u00ad") } });
+    expect(said.success ? [] : said.error.issues.map((issue) => issue.message)).toContain("keys go in the vault, never in a manifest");
+  });
+});

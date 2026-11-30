@@ -44,6 +44,11 @@ export const WORST: Record<string, string> = {
   "random words, again and again": Array.from({ length: Math.ceil(SIZE / 41) }, (_, i) => random(40 + (i % 2))).join(" "),
   "random words beside assignments": Array.from({ length: Math.ceil(SIZE / 80) }, (_, i) => `token=${random(30)}x ${random(40 + (i % 2))}`).join("\n"),
   "one random word": random(SIZE),
+  // What is never drawn, read as it is written and as it is shown: between every two characters, in runs, at lines' ends.
+  ...Object.fromEntries(["\u200b", "\u{e0100}", "\u0000", "\ufe0f"].flatMap((hidden) => [[`words, ${JSON.stringify(hidden)} between every two`, run(`a${hidden}`)], [`keys, ${JSON.stringify(hidden)} between every two`, run([...`sk-ant-${"FAKE".repeat(8)} `].join(hidden))], [`references, ${JSON.stringify(hidden)} between every two`, run([..."token=process.env.A ? "].join(hidden))], [`one of ${JSON.stringify(hidden)} after references and quotes`, run("token=process.env.A ? 'x' + ", "", hidden)]])),
+  "lines that end in what is never drawn": run("token=\u200b\r\n"),
+  "carriage returns and what is never drawn": run("\r\u200b"),
+  "findings of both readings, one within another": run(`sk-ant-${"FAKE".repeat(8)}\u200bFAKE `),
   // Runs of one character, and of two, that a rule might try again from each.
   ...Object.fromEntries([" ", "\t", "\n", "\r", "=", "/", "_", "-", ".", "'", '"', "`", "(", ")", "[", "$", "a", "0", "A", "é", "​"].map((ch) => [`a run of ${JSON.stringify(ch)}`, run(ch, "x", "x")])),
   ...Object.fromEntries(["token", "token ", "token=", "token:", "token = ", "token\n", "tokeN-", "token_", "api_", "access-", "-----BEGIN ", "-----BEGIN A ", "sk-", "eyJ", "${", "{{ ", "()", "(()", "a?.", "${A}", "token=${A}\n", "token=$A ", "a1B2", "0f", "Aa0+", "password='"].map((unit) => [`${JSON.stringify(unit)}, again and again`, run(unit)])),
@@ -56,6 +61,10 @@ export const LONGEST: Record<string, string> = {
   "4 Mi: references and brackets": whole("token=a.getB({ "),
   "4 Mi: references and quotes": whole("token=process.env.A ? 'x' + "),
   "4 Mi: assignments": whole("token=hunter2hunter2 "),
+  "4 Mi: assignments, something never drawn between every two characters": whole([..."token=hunter2hunter2 "].join("\u200b")),
+  "4 Mi: references and brackets, and something never drawn": `${whole("token=a.getB({ ").slice(0, -2)}\u200b`,
+  "4 Mi: something never drawn between every two characters, and references after": `${whole("a\u200b").slice(0, SCAN_LIMIT / 2)}${whole("token=process.env.A ? 'x' + ").slice(0, SCAN_LIMIT / 2)}`,
+  "past it: names without their values, as they are shown": whole("to\u200bken:\u200b\n", 9),
   "past it: names without their values": whole("token:\n", 9),
   "past it: lines that a backslash carries on": whole("a \\\n", 9),
   "past it: one name, and spaces": `${"a\n".repeat(9)}token${whole(" ", 9)}`,
