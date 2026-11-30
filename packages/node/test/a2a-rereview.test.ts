@@ -423,6 +423,142 @@ describe("N7: an agent that answers your answer with a message, no task", () => 
   });
 });
 
+describe("N8: your answer while a look at the task is under way", () => {
+  const asking = (opts: { look: (id: unknown) => Response | Promise<Response> }) => {
+    const answers: string[] = [];
+    const seen: string[] = [];
+    const url = agent(({ id, method, params }) => {
+      seen.push(method);
+      if (method === "GetTask" || method === "SubscribeToTask") return opts.look(id);
+      if (params.message.taskId) return answers.push(params.message.parts[0].text), Response.json(rpc(id, { task: task("WORKING", "On it.") }));
+      return Response.json(rpc(id, { task: task(params.message.parts[0].text.startsWith("auth") ? "AUTH_REQUIRED" : "INPUT_REQUIRED", "Which dates?") }));
+    });
+    return { url, answers, seen };
+  };
+
+  test("goes at once, and isn't lost: what that look brings is nothing to it", async () => {
+    let release: () => void = () => {};
+    const hung = asking({ look: async (id) => (await new Promise<void>((resolve) => (release = resolve)), Response.json(rpc(id, task("INPUT_REQUIRED", "Which dates?")))) });
+    const { outside } = node();
+    await added(outside, hung.url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick();
+    void outside.tick({ force: true });
+    expect(await until(() => hung.seen.includes("GetTask"))).toBe(true);
+    await outside.answer({ task: given.id, text: "12 to 14 May" }, "owner");
+    expect(await until(() => outside.task(given.id).state === "working", 3000)).toBe(true);
+    release();
+    await Bun.sleep(50);
+    // (And the look let go of isn't a look that failed.)
+    expect([hung.answers, outside.task(given.id).state, outside.task(given.id).error]).toEqual([["12 to 14 May"], "working", null]);
+  }, 20_000);
+
+  test("nor where the look can't be let go of and answers after it: it isn't put back to its question", async () => {
+    // (A call that doesn't end when it is told to, as one waiting on a name's address.)
+    let release: () => void = () => {};
+    let looking = false;
+    const hung = asking({ look: (id) => Response.json(rpc(id, task("INPUT_REQUIRED", "Which dates?"))) });
+    const deaf = (async (input: string, init: RequestInit) => {
+      if (typeof init.body === "string" && init.body.includes('"GetTask"')) {
+        const response = await fetch(input, { ...init, signal: undefined });
+        looking = true;
+        await new Promise<void>((resolve) => (release = resolve));
+        return response;
+      }
+      return fetch(input, init);
+    }) as unknown as typeof fetch;
+    const { outside } = node({ fetch: deaf });
+    await added(outside, hung.url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick();
+    void outside.tick({ force: true });
+    expect(await until(() => looking)).toBe(true);
+    await outside.answer({ task: given.id, text: "12 to 14 May" }, "owner");
+    release();
+    expect(await until(() => outside.task(given.id).state === "working", 3000)).toBe(true);
+    expect(hung.answers).toEqual(["12 to 14 May"]);
+  }, 20_000);
+
+  test("unless that look brings its end: then your answer isn't sent, and it is called no more", async () => {
+    let release: () => void = () => {};
+    let looking = false;
+    const ended = asking({ look: (id) => Response.json(rpc(id, task("COMPLETED", "Booked without you."))) });
+    const deaf = (async (input: string, init: RequestInit) => {
+      if (!(typeof init.body === "string" && init.body.includes('"GetTask"'))) return fetch(input, init);
+      const response = await fetch(input, { ...init, signal: undefined });
+      looking = true;
+      await new Promise<void>((resolve) => (release = resolve));
+      return response;
+    }) as unknown as typeof fetch;
+    const { outside } = node({ fetch: deaf });
+    await added(outside, ended.url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick();
+    void outside.tick({ force: true });
+    expect(await until(() => looking)).toBe(true);
+    looking = false;
+    await outside.answer({ task: given.id, text: "12 to 14 May" }, "owner");
+    release();
+    expect(await until(() => outside.task(given.id).state === "completed", 3000)).toBe(true);
+    await Bun.sleep(100);
+    expect([ended.answers, looking]).toEqual([[], false]);
+    release();
+  }, 20_000);
+
+  test("a sign-in you did is looked at now, not when a look left open ends", async () => {
+    let hang = true;
+    const hung = asking({ look: (id) => (hang ? new Promise<Response>(() => {}) : Response.json(rpc(id, task("COMPLETED", "Booked.")))) });
+    const { outside } = node();
+    await added(outside, hung.url);
+    const given = outside.give({ agent: "trip-planner", goal: "auth go" }, "owner");
+    await outside.tick();
+    void outside.tick({ force: true });
+    expect(await until(() => hung.seen.includes("GetTask"))).toBe(true);
+    hang = false;
+    outside.signedIn({ task: given.id }, "owner");
+    expect(await until(() => outside.task(given.id).state === "completed", 3000)).toBe(true);
+  }, 20_000);
+
+  test("a task you cancel, or whose agent you remove, holds no call open", async () => {
+    for (const how of ["cancel", "remove"] as const) {
+      let closed = 0;
+      const url = agent(({ id, method }) => {
+        if (method === "CancelTask") return Response.json(rpc(id, task("CANCELED")));
+        return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(line(id, { task: task("WORKING") }))), cancel: () => void closed++ }), { headers: { "content-type": "text/event-stream" } });
+      }, streaming);
+      const { outside } = node();
+      await added(outside, url);
+      const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+      expect(await until(() => outside.task(given.id).remote !== null)).toBe(true);
+      if (how === "cancel") await outside.cancel({ task: given.id }, "owner");
+      else outside.remove("trip-planner");
+      expect([how, await until(() => closed === 1, 3000)]).toEqual([how, true]);
+      expect(outside.task(given.id).state).toBe(how === "cancel" ? "canceled" : "unreachable");
+    }
+  }, 20_000);
+});
+
+describe("a task you cancel", () => {
+  test("keeps what its stream brought while its agent was asked", async () => {
+    let say: (event: unknown) => void = () => {};
+    const url = agent(({ id, method }) => {
+      if (method === "CancelTask") {
+        say({ artifactUpdate: { taskId: "t", contextId: "c", artifact: { artifactId: "late", parts: [{ text: "half of it" }] } } });
+        say({ statusUpdate: { taskId: "t", contextId: "c", status: { state: "TASK_STATE_WORKING", message: said("stopping") } } });
+        return Bun.sleep(1500).then(() => Response.json(rpc(id, task("CANCELED"))));
+      }
+      return new Response(new ReadableStream({ start: (c) => ((say = (event) => c.enqueue(new TextEncoder().encode(line(id, event)))), say({ task: task("WORKING") })) }), { headers: { "content-type": "text/event-stream" } });
+    }, streaming);
+    const { outside } = node();
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    expect(await until(() => outside.task(given.id).remote !== null)).toBe(true);
+    await Bun.sleep(1100);
+    await outside.cancel({ task: given.id }, "owner");
+    expect(outside.task(given.id)).toMatchObject({ state: "canceled", artifacts: [{ id: "late", text: "half of it" }] });
+  }, 20_000);
+});
+
 describe("N9: what came back raw", () => {
   test("isn't kept past a task's end, however it ended", async () => {
     const big = [{ artifactId: "a", parts: [{ text: "x".repeat(200_000) }] }];
