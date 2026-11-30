@@ -1,3 +1,4 @@
+import type { OutsideAgentView, OutsideTaskView } from "@invincible/core/a2a-words";
 import type { ActionView, ConnectorRequestView, FleetView, LoopDraftView, MemoryView, NoticeView, PairingView, QuestionView, ScreenSessionView, SecretRequestView } from "@invincible/core";
 import type { LiveTopic } from "@invincible/core/live";
 import type { TeamSnapshot } from "@invincible/core/team";
@@ -31,6 +32,12 @@ export interface NavigateOptions {
 }
 
 /** Live data shared by the shell and the views, read again as the node says it changed, while the app is visible. */
+/** Outside agents and their tasks, as the node last gave them. */
+export interface OutsideState {
+  agents: OutsideAgentView[];
+  tasks: OutsideTaskView[];
+}
+
 export interface Live {
   fleet: Signal<FleetView | null>;
   pairings: Signal<PairingView[]>;
@@ -60,6 +67,9 @@ export interface Live {
   team: Signal<TeamSnapshot | null>;
   /** Why the last asking for the team failed (null: it didn't). */
   teamProblem: Signal<unknown>;
+  /** Outside agents (someone else's, over A2A) and the tasks given them, read with the team (null: not yet, or not this
+   * device's to read; empty where the node has none). */
+  outside: Signal<OutsideState | null>;
   refreshTeam(): Promise<void>;
   /** How often the team is asked for while the app is visible (null: not at all). The shell says, from what is on screen. */
   watchTeam(everyMs: number | null): void;

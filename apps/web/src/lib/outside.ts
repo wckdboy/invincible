@@ -1,0 +1,64 @@
+import { type OutsideAgentView, outsideNeedsYou, type OutsideSignature, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
+import type { GivenRow } from "./given.ts";
+import { firstSentence } from "./result.ts";
+
+/*
+ * Outside agents as the app says them (pure, no DOM): someone else's agents, over A2A, each marked as outside with its
+ * host in full wherever it is shown, never a glass of your agents'; its card's signature in a word; its tasks as rows of
+ * the card a chat draws of the tasks it gave (lib/given.ts); and what waits on you of them in Needs you, in words.
+ * Everything an outside agent wrote reaches the page as text (the DOM's), never as markup.
+ */
+
+/** Its card's signature, in a word and a sentence: green only where it was checked against a key at its own origin. */
+export function signatureWords(signature: OutsideSignature): { word: string; tone: "ok" | "warn"; detail: string } {
+  if (signature.state === "verified") return { word: "Signed", tone: "ok", detail: `Its card is signed (${signature.alg}) by a key published at its own address, checked when it was read, and pinned: a card signed by another key is refused.` };
+  if (signature.state === "unsigned") return { word: "Unsigned", tone: "warn", detail: "Its card isn't signed: it is what its address served, and nothing else vouches for it." };
+  return { word: "Signed, not checked", tone: "warn", detail: `Its card carries a signature that couldn't be checked: ${signature.why}.` };
+}
+
+/** Its line under its name, wherever it is listed: outside, where, and whether sending to it asks you. */
+export function outsideLine(agent: Pick<OutsideAgentView, "host" | "signature" | "allowed" | "inHand">): string {
+  return [`Outside · ${agent.host}`, signatureWords(agent.signature).word, agent.allowed ? "sent tasks without asking" : "asks before each task", agent.inHand ? `${agent.inHand} in hand` : null].filter(Boolean).join(" · ");
+}
+
+/** What a finished task's row says it did: the first sentence of its result, else of what it said, else its title. */
+function didLine(task: OutsideTaskView): string {
+  const result = task.artifacts.map((a) => a.text).find((text) => text.trim());
+  const said = result ?? task.said;
+  return said ? firstSentence(said) : task.title;
+}
+
+const VERDICT: Partial<Record<OutsideTaskView["state"], string>> = {
+  failed: "Failed",
+  rejected: "Turned down",
+  canceled: "Canceled",
+  unreachable: "Couldn't reach it",
+  declined: "Not sent",
+};
+
+/**
+ * A task given to an outside agent as a row of a chat's card of what it gave: its agent's name, its host (outside),
+ * what it did or how it stands. Done is its own word (or, from an Invincible node, its proof as it says): nothing of
+ * yours checked it, and the row says whose word it is.
+ */
+export function outsideGivenRow(task: OutsideTaskView): GivenRow {
+  const base = { id: task.id, assignee: task.agent, name: task.agentName, avatar: undefined, shipped: null, outside: task.host };
+  if (task.state === "completed") {
+    const proof = task.receipt.proof;
+    return { ...base, line: didLine(task), end: proof ? (proof.verified ? "Proven, it says" : "Not proven, it says") : "Its word", tone: "passed", verdict: null };
+  }
+  const verdict = VERDICT[task.state];
+  if (verdict) return { ...base, line: task.error ?? task.said ?? task.title, end: "", tone: task.state === "declined" ? "waiting" : "failed", verdict };
+  return { ...base, line: task.title, end: outsideStateWords(task.state), tone: task.state === "working" || task.state === "sending" || task.state === "submitted" ? "work" : "waiting", verdict: null };
+}
+
+/** What waits on you of the tasks given to outside agents, the oldest first. */
+export const outsideAsks = (tasks: readonly OutsideTaskView[]): OutsideTaskView[] => tasks.filter((task) => outsideNeedsYou(task.state)).sort((a, b) => a.updatedAt - b.updatedAt);
+
+/** An ask in Needs you, in words: what it asks of you, of which agent, where. */
+export function outsideAskWords(task: OutsideTaskView): { title: string; lede: string } {
+  const who = `${task.agentName} at ${task.host}`;
+  if (task.state === "asks") return { title: `Send to ${task.agentName}?`, lede: `${task.givenBy === "primary" ? "Your agent" : "You"} gave ${who}, an outside agent, a task. Exactly these words go to it, and nothing else of yours:` };
+  if (task.state === "input-required") return { title: `${task.agentName} asks you`, lede: `${who} asks this of “${task.title}”. Its words, not Invincible's: your answer goes to it.` };
+  return { title: `Sign in for ${task.agentName}`, lede: `${who} needs you to sign in before it goes on with “${task.title}”. Its words, not Invincible's:` };
+}

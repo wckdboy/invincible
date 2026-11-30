@@ -1,0 +1,56 @@
+import { describe, expect, test } from "bun:test";
+import type { OutsideTaskView } from "@invincible/core/a2a-words";
+import { givenHead, givenRows } from "./given.ts";
+import { outsideAsks, outsideAskWords, outsideGivenRow, outsideLine, signatureWords } from "./outside.ts";
+
+const task = (over: Partial<OutsideTaskView> = {}): OutsideTaskView => ({
+  id: "ot_abcdefghijkl",
+  agent: "trip-planner",
+  agentName: "Trip Planner",
+  host: "agent.example.test",
+  title: "Three days in Lisbon",
+  goal: "Three days in Lisbon",
+  state: "working",
+  givenBy: "primary",
+  conversation: "cv_1",
+  remote: { taskId: "t-1", contextId: "c-1" },
+  said: null,
+  question: null,
+  signIn: null,
+  artifacts: [],
+  receipt: { sent: "s", got: null, card: "c", costUsd: null, proof: null, endedAt: null },
+  error: null,
+  createdAt: 0,
+  updatedAt: 0,
+  ...over,
+});
+
+describe("outside agents in the app", () => {
+  test("a card's signature is green only where it was checked; unsigned says so", () => {
+    expect(signatureWords({ state: "verified", alg: "ES256", kid: "k", thumbprint: "t", keyAt: "https://agent.example.test/jwks.json" })).toMatchObject({ word: "Signed", tone: "ok" });
+    expect(signatureWords({ state: "unsigned" })).toMatchObject({ word: "Unsigned", tone: "warn" });
+    expect(signatureWords({ state: "unverifiable", why: "its key is published elsewhere" })).toMatchObject({ word: "Signed, not checked", tone: "warn", detail: expect.stringContaining("published elsewhere") });
+    expect(outsideLine({ host: "agent.example.test:8443", signature: { state: "unsigned" }, allowed: false, inHand: 2 })).toBe("Outside · agent.example.test:8443 · Unsigned · asks before each task · 2 in hand");
+  });
+
+  test("its tasks are rows of a chat's card, marked outside with its host, done in its own word", () => {
+    const done = task({ id: "ot_done00000000", state: "completed", artifacts: [{ id: "a", name: null, text: "Day 1: Alfama. Day 2: Belém.", cut: false, files: [] }] });
+    const asked = task({ id: "ot_asks00000000", state: "asks" });
+    const failed = task({ id: "ot_fail00000000", state: "failed", said: "No trains run there." });
+    const rows = givenRows([done.id, asked.id, failed.id, "task-unknown00000"], { tasks: [], agents: [], outside: [done, asked, failed] });
+    expect(rows.map((r) => [r.name, r.outside, r.tone, r.verdict, r.end, r.line])).toEqual([
+      ["Trip Planner", "agent.example.test", "passed", null, "Its word", "Day 1: Alfama."],
+      ["Trip Planner", "agent.example.test", "waiting", null, "Asks you to send it", "Three days in Lisbon"],
+      ["Trip Planner", "agent.example.test", "failed", "Failed", "", "No trains run there."],
+    ]);
+    expect(givenHead(rows)).toBe("Gave 3 tasks · 1 done · 1 in hand · 1 didn't pass");
+    expect(outsideGivenRow(task({ state: "completed", receipt: { sent: "s", got: "g", card: "c", costUsd: 0.4, proof: { verified: true, line: "Proven" }, endedAt: 1 } })).end).toBe("Proven, it says");
+  });
+
+  test("what waits on you, in words that say whose words follow", () => {
+    const asks = outsideAsks([task({ state: "completed" }), task({ id: "ot_b", state: "input-required", question: "Which dates?", updatedAt: 2 }), task({ id: "ot_a", state: "asks", updatedAt: 1 })]);
+    expect(asks.map((t) => t.id)).toEqual(["ot_a", "ot_b"]);
+    expect(outsideAskWords(asks[0]!)).toEqual({ title: "Send to Trip Planner?", lede: "Your agent gave Trip Planner at agent.example.test, an outside agent, a task. Exactly these words go to it, and nothing else of yours:" });
+    expect(outsideAskWords(asks[1]!).lede).toContain("Its words, not Invincible's");
+  });
+});

@@ -171,6 +171,7 @@ export const READS_UNDER_OTHER_SCOPES = ["/api/doctor", "/api/turns/attach", "/a
 export const READING_POSTS: ReadonlySet<string> = new Set([
   ...READS_UNDER_OTHER_SCOPES,
   "/api/team/overview",
+  "/api/a2a/task",
   "/api/memories/search",
   "/api/providers/models",
   "/api/place",

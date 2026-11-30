@@ -147,7 +147,7 @@ describe("what the shell shows, kept by the node's live stream", () => {
     live.stop();
   });
 
-  test("the team is read when it changes only while something shows it, and at most every two seconds when it is busy", async () => {
+  test("the team (and the outside agents' tasks with it) is read when it changes only while something shows it, and at most every two seconds when it is busy", async () => {
     const { c, asked, live, stream } = app();
     stream.up();
     await c.advance(1_000);
@@ -158,13 +158,13 @@ describe("what the shell shows, kept by the node's live stream", () => {
     // The agents comes on screen: read at once, then as it changes.
     live.watchTeam(2_000);
     await c.flush();
-    expect(asked).toEqual(["/api/team"]);
+    expect(asked).toEqual(["/api/team", "/api/a2a/tasks"]);
     for (let i = 0; i < 5; i++) {
       stream.changed("team");
       await c.advance(100);
     }
     await c.advance(2_000);
-    expect(asked).toEqual(["/api/team", "/api/team"]);
+    expect(asked).toEqual(["/api/team", "/api/a2a/tasks", "/api/team", "/api/a2a/tasks"]);
     asked.length = 0;
     await c.advance(60_000);
     expect(asked).toEqual([]);

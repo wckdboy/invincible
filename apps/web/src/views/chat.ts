@@ -12,6 +12,7 @@ import { plural } from "../lib/text.ts";
 import { duration, relativeTime } from "../lib/time.ts";
 import { lookedWords } from "../lib/underway.ts";
 import { givenHead, givenRows, givenToTurns } from "../lib/given.ts";
+import { openOutsideTask, outsideFace } from "./outside.ts";
 import { runTimeline } from "../lib/run-timeline.ts";
 import { runTimelineView } from "./run-timeline.ts";
 import { hashOf } from "../lib/nav.ts";
@@ -904,8 +905,8 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   function fillGiven(host: HTMLElement, ids: readonly string[]): void {
     const snapshot = ctx.live.team.value;
     // A row for each task it gave, each the same height: a task the team doesn't hold yet (or before the team is read) is
-    // a row in waiting, so nothing moves as they come (no layout shift).
-    const known = snapshot ? givenRows(ids, snapshot) : [];
+    // a row in waiting, so nothing moves as they come (no layout shift). (A task an outside agent was given is one too.)
+    const known = snapshot ? givenRows(ids, { ...snapshot, outside: ctx.live.outside.value?.tasks ?? [] }) : [];
     const rows = ids.map((id) => known.find((row) => row.id === id) ?? null);
     // Its run's timeline, a tap away, kept open as the card is drawn again (and drawn again as its work moves on).
     const open = host.dataset.timeline === "open";
@@ -926,7 +927,15 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
               h(
                 "div",
                 { class: "given-item" },
-                row
+                row?.outside
+                  ? h(
+                      "button",
+                      { type: "button", class: "given-row given-outside", "data-tone": row.tone, title: `${row.name}'s task, at ${row.outside}`, onclick: () => openOutsideTask(ctx, row.id) },
+                      outsideFace(24),
+                      h("span", { class: "given-text" }, h("strong", { class: "given-name" }, row.name, h("span", { class: "given-host tech" }, ` · outside, ${row.outside}`)), h("span", { class: "given-line" }, row.verdict ? h("span", { class: "given-verdict" }, `${row.verdict} · `) : null, row.line)),
+                      row.end ? h("span", { class: "tnum given-end" }, row.end) : null,
+                    )
+                  : row
                   ? h(
                       "a",
                       { class: "given-row", href: hashOf("task", { task: row.id }), "data-tone": row.tone, title: `${row.name}'s task` },
@@ -1227,6 +1236,7 @@ export const chatView: View = (root, ctx, { scope, opts }) => {
   );
   redrawStrip = () => going.redraw();
   scope.add(ctx.live.team.subscribe(() => drawGiven()));
+  scope.add(ctx.live.outside.subscribe(() => drawGiven()));
   scope.add(() => going.stop());
   let wasAnswering = false;
   function syncUnderway(): void {

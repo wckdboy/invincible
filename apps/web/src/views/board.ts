@@ -13,6 +13,7 @@ import { cx, h, keepPlace, replace, type Scope } from "../ui/dom.ts";
 import { icon } from "../ui/icons.ts";
 import { openSeat, type Seat, seatFace, type Table, tableOf, tableSources } from "./roster.ts";
 import { editAgent, editRoom, giveToAgents } from "./team-forms.ts";
+import { outsideSection } from "./outside.ts";
 
 /*
  * The agents' own page (#/team with no conversation open): everyone at the table, the primary first, as a board of cards (each agent's portrait in its seat, its name and job, its state in a word, what it is doing
@@ -115,7 +116,7 @@ export function agentsHome(ctx: Ctx, root: HTMLElement, scope: Scope): void {
     // How the team's finished work was routed (lib/routing.ts, core's report): a quiet line each kind, at a desk's width.
     // A phone has none.
     const routing = narrow.matches ? [] : teamRoutingLines(now.snapshot.tasks);
-    const version = JSON.stringify([now.seats, now.rooms, view, Boolean(prices), routing]);
+    const version = JSON.stringify([now.seats, now.rooms, view, Boolean(prices), routing, ctx.live.outside.value?.agents]);
     if (version === shown && page.isConnected) return;
     shown = version;
     if (!page.isConnected) replace(root, page);
@@ -135,6 +136,8 @@ export function agentsHome(ctx: Ctx, root: HTMLElement, scope: Scope): void {
             ? h("div", { class: "board" }, ...now.seats.map((seated) => card(seated, now)), seatNew ? h("button", { type: "button", class: "card agent-card agent-card-add", onclick: () => void editAgent(ctx) }, h("span", { class: "agent-card-plus" }, icon("plus", { size: 18 })), "Seat an agent") : null)
             : list([...now.seats.map((seated) => row(seated, now)), seatNew ? listRow({ lead: "plus", title: "Seat an agent", sub: "A name, a lasting job and a workspace of its own", onClick: () => void editAgent(ctx) }) : null]),
         ),
+        // (Someone else's agents beside yours: outside, each with its host in full, views/outside.ts.)
+        outsideSection(ctx),
         section(
               "Rooms",
               { count: now.rooms.length ? `${now.rooms.length}` : undefined, actions: canEdit && agents ? button("New room", { variant: "ghost", size: "sm", icon: "hash", onClick: () => editRoom(ctx) }) : null },
@@ -155,6 +158,7 @@ export function agentsHome(ctx: Ctx, root: HTMLElement, scope: Scope): void {
   }
 
   for (const source of tableSources(ctx)) scope.add(source.subscribe(render));
+  scope.add(ctx.live.outside.subscribe(render));
   const media = () => render();
   narrow.addEventListener("change", media);
   scope.add(() => narrow.removeEventListener("change", media));

@@ -1,8 +1,10 @@
 import type { GivenTask } from "@invincible/core";
+import type { OutsideTaskView } from "@invincible/core/a2a-words";
 import type { Agent, TeamSnapshot, TeamTask } from "@invincible/core/team";
 import { factsOfRecord, verdictOf, workedFor } from "./steps.ts";
 import { firstSentence } from "./result.ts";
 import { shippedLine, taskEnd } from "./task-card.ts";
+import { outsideGivenRow } from "./outside.ts";
 
 /*
  * The tasks your agent gave the agents from a chat, as one compact card under the answer that gave them (the owner's
@@ -15,6 +17,8 @@ export interface GivenTeam {
   tasks: readonly TeamTask[];
   agents: readonly Pick<Agent, "id" | "name" | "avatar">[];
   removed?: TeamSnapshot["removed"];
+  /** The tasks given to outside agents (A2A, lib/outside.ts): a task given from a chat may be one of theirs. */
+  outside?: readonly OutsideTaskView[];
 }
 
 export interface GivenRow {
@@ -33,6 +37,8 @@ export interface GivenRow {
   /** Where its work went, once shipped, in the ship mark's own words (lib/task-card.ts shippedLine: "Pull request #128",
    * "Sent: its branch"); its receipt is in its thread. Null: not shipped. */
   shipped: string | null;
+  /** An outside agent's (someone else's, over A2A): its host, in full. Absent: one of your agents'. */
+  outside?: string;
 }
 
 /** How far a device's clock may be from its node's: an answer begun this much after a task was given still gave it. */
@@ -65,7 +71,10 @@ const IN_HAND: Partial<Record<TeamTask["status"], { end: string; tone: GivenRow[
 export function givenRows(ids: readonly string[], team: GivenTeam): GivenRow[] {
   return ids.flatMap((id): GivenRow[] => {
     const task = team.tasks.find((one) => one.id === id);
-    if (!task) return [];
+    if (!task) {
+      const outside = team.outside?.find((one) => one.id === id);
+      return outside ? [outsideGivenRow(outside)] : [];
+    }
     const agent = team.agents.find((one) => one.id === task.assignee);
     const name = agent?.name ?? team.removed?.find((one) => one.id === task.assignee)?.name ?? task.assignee;
     const base = { id, assignee: task.assignee, name, avatar: agent?.avatar, shipped: shippedLine(task)?.text ?? null };

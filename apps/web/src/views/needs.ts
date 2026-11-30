@@ -27,6 +27,8 @@ import { findingRow } from "./loops.ts";
 import { reachNote } from "./notifications.ts";
 import { controlTeam } from "./team-forms.ts";
 import { secretRequestCard } from "./vault.ts";
+import { outsideAsks, outsideAskWords } from "../lib/outside.ts";
+import { outsideAskBody } from "./outside.ts";
 import { rowsVersion, workNow, workSources } from "./work-rows.ts";
 
 /*
@@ -197,6 +199,11 @@ function decisions(ctx: Ctx, work: Attended): Need[] {
   }
   for (const d of l.loopDrafts.value) out.push(sheetNeed(`draft:${d.id}`, "draft", leadIcon("repeat"), "Your agent drafted a loop", d.label ?? d.name, "Review…", `A loop: ${d.label ?? d.name}`, () => loopDraftCard(ctx, d)));
   for (const c of l.connectorRequests.value) out.push(sheetNeed(`connector:${c.id}`, "connector", leadIcon("plug"), `${c.by} asks for a connector`, c.label ?? c.connector, "Review…", `A connector: ${c.label ?? c.connector}`, () => connectorRequestCard(ctx, c)));
+  // An outside agent's (A2A): a task waiting for your yes to go, its question, or a sign-in it needs; each with its host.
+  for (const t of outsideAsks(l.outside.value?.tasks ?? [])) {
+    const words = outsideAskWords(t);
+    out.push(sheetNeed(`outside:${t.id}`, "outside", leadIcon("globe"), `${t.agentName} · outside, ${t.host}`, t.state === "asks" ? `Send “${t.title}”?` : t.state === "input-required" ? (t.question ?? t.title) : (t.signIn?.what ?? t.title), admin ? (t.state === "asks" ? "Review…" : "Answer…") : null, words.title, () => outsideAskBody(ctx, t) ?? h("p", {}, "It no longer waits on you.")));
+  }
   return out;
 }
 
@@ -265,6 +272,7 @@ export function needsVersion(ctx: Ctx): string {
     l.loopDrafts.value.map((d) => d.id),
     l.connectorRequests.value.map((c) => c.id),
     l.aboutYou.value.map((m) => m.id),
+    (l.outside.value?.tasks ?? []).map((t) => [t.id, t.state]),
     // (An ask's words change as its connector's own name is read.)
     [...knownLabels.value],
   ]);
@@ -286,7 +294,8 @@ export function needsCount(ctx: Ctx, work: Attended): number {
     l.questions.value.filter((q) => q.expires > now).length +
     l.screenSessions.value.filter((x) => x.state === "waiting" || x.state === "allowed").length +
     l.loopDrafts.value.length +
-    l.connectorRequests.value.length
+    l.connectorRequests.value.length +
+    outsideAsks(l.outside.value?.tasks ?? []).length
   );
 }
 

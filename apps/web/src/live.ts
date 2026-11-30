@@ -1,8 +1,9 @@
 import type { ActionView, ConnectorRequestView, FleetView, LoopDraftView, MemoryView, NoticeView, PairingView, QuestionView, ScreenSessionView, SecretRequestView } from "@invincible/core";
 import { type LiveEvent, livePath, type LiveTopic } from "@invincible/core/live";
 import type { TeamSnapshot } from "@invincible/core/team";
+import { type OutsideAgentView, outsideNeedsYou, type OutsideTaskView } from "@invincible/core/a2a-words";
 import { type Api, ApiError } from "./api.ts";
-import type { Live } from "./context.ts";
+import type { Live, OutsideState } from "./context.ts";
 import { type After, Followers, GAP_MS, type LiveLink, liveLink } from "./lib/live-link.ts";
 import type { AnyScope } from "./types.ts";
 import { signal } from "./ui/signal.ts";
@@ -85,6 +86,7 @@ export function startLive(api: Api, can: (scope: AnyScope) => boolean, events: L
   const inboxCount = signal(0);
   const team = signal<TeamSnapshot | null>(null);
   const teamProblem = signal<unknown>(null);
+  const outside = signal<OutsideState | null>(null);
   const seen = new Set<string>();
   const seenActions = new Set<string>();
   let lastFleet = "";
@@ -103,7 +105,8 @@ export function startLive(api: Api, can: (scope: AnyScope) => boolean, events: L
         screenSessions.value.filter((s) => s.state === "waiting" || s.state === "allowed").length +
         questions.value.filter((q) => q.expires > Date.now()).length +
         loopDrafts.value.length +
-        connectorRequests.value.length,
+        connectorRequests.value.length +
+        (outside.value?.tasks.filter((task) => outsideNeedsYou(task.state)).length ?? 0),
     );
   // A read that failed after the stream said its topic changed is asked again a little later (while the stream is
   // up; while it's down the slow poll has it): a hiccup on the way never leaves a place showing what was. One the node
@@ -125,6 +128,7 @@ export function startLive(api: Api, can: (scope: AnyScope) => boolean, events: L
   actions.subscribe(recount);
   screenSessions.subscribe(recount);
   questions.subscribe(recount);
+  outside.subscribe(recount);
 
   async function refreshFleet(): Promise<void> {
     if (!can("mind:read")) return;
@@ -276,9 +280,20 @@ export function startLive(api: Api, can: (scope: AnyScope) => boolean, events: L
   // One asking at a time: whoever asks meanwhile is given the same answer. Each answer is set anew, so what
   // moves with the clock (a face that was pleased for half a minute) is worked out again by whoever shows it.
   let teamAsking: Promise<void> | null = null;
+  /** The outside agents and their tasks, with the team (they share its topic): none where the node has none, or is older. */
+  const refreshOutside = (): Promise<void> =>
+    can("mind:read")
+      ? api.get<{ agents: OutsideAgentView[]; tasks: OutsideTaskView[] }>("/api/a2a/tasks").then(
+          ({ agents, tasks }) => outside.set({ agents, tasks }),
+          (error: unknown) => {
+            if (error instanceof ApiError && error.status >= 400 && error.status < 500) outside.set({ agents: [], tasks: [] });
+          },
+        )
+      : Promise.resolve();
   function refreshTeam(): Promise<void> {
     if (!can("chat")) return Promise.resolve();
-    teamAsking ??= api
+    if (teamAsking) return teamAsking;
+    teamAsking = api
       .get<TeamSnapshot>("/api/team")
       .then(
         (next) => {
@@ -291,6 +306,7 @@ export function startLive(api: Api, can: (scope: AnyScope) => boolean, events: L
         },
       )
       .finally(() => (teamAsking = null));
+    void refreshOutside();
     return teamAsking;
   }
   // One asking of the whole Inbox at a time: whoever asks meanwhile is given the same answer.
@@ -377,5 +393,5 @@ export function startLive(api: Api, can: (scope: AnyScope) => boolean, events: L
     unfollowTeam?.();
     listeners.abort();
   };
-  return { fleet, pairings, secretRequests, actions, screenSessions, refreshScreenSessions, questions, refreshQuestions, notices, loopDrafts, connectorRequests, aboutYou, refreshAboutYou, online, inboxLoaded, inboxCount, team, teamProblem, refreshTeam, watchTeam, refreshFleet, refreshActions, refreshNotices, refreshLoopDrafts, refreshConnectorRequests, refreshInbox, streaming, follow, stop: dispose };
+  return { fleet, pairings, secretRequests, actions, screenSessions, refreshScreenSessions, questions, refreshQuestions, notices, loopDrafts, connectorRequests, aboutYou, refreshAboutYou, online, inboxLoaded, inboxCount, team, teamProblem, outside, refreshTeam, watchTeam, refreshFleet, refreshActions, refreshNotices, refreshLoopDrafts, refreshConnectorRequests, refreshInbox, streaming, follow, stop: dispose };
 }
