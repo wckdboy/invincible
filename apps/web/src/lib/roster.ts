@@ -4,6 +4,7 @@ import type { AgentState } from "./agent-state.ts";
 import { lineParts, type NowInput } from "./now.ts";
 import { factsOfRecord, verdictOf } from "./steps.ts";
 import { taskBadge } from "./task-card.ts";
+import { handedFrom, handedRow } from "@invincible/core/handoff-words";
 import { taskDependencies, agentMaker, teamSpeaker } from "./team.ts";
 
 /*
@@ -24,6 +25,8 @@ export interface RosterInput {
   /** By conversation. The app reads a conversation's words only when it is opened, so most have none. */
   said?: ReadonlyMap<string, Said>;
   asks?: readonly Ask[];
+  /** Your fleet's devices' names, by their ids: the node that handed a task over is named by them. */
+  nodes?: ReadonlyMap<string, string>;
   now: number;
 }
 
@@ -106,18 +109,24 @@ const named = (snapshot: TeamSnapshot, id: string): string => (id === "primary" 
 const proposals = (jobs: Job[]): (TeamTask & { task: true })[] =>
   (jobs.filter((job) => job.task && job.status === "proposed") as (TeamTask & { task: true })[]).sort((a, b) => b.updatedAt - a.updatedAt);
 
+/** A task another node handed over, as its row says it while it waits for you (core's handedRow); null: none did. */
+const handing = (task: TeamTask, nodes: RosterInput["nodes"]): string | null => {
+  const from = handedFrom(task.proposedBy);
+  return from === null ? null : handedRow(titled(task), nodes?.get(from) ?? null);
+};
+
 /** What waits for your approval, in a line: who proposes it (`by` names them, null: the row's own agent), and what. */
-function proposing(proposed: TeamTask[], by: (id: string) => string | null): string {
+function proposing(proposed: TeamTask[], by: (id: string) => string | null, nodes: RosterInput["nodes"]): string {
   const latest = proposed[0]!;
   const who = latest.proposedBy ? by(latest.proposedBy) : null;
-  return `${who ? `${who} proposes` : "Proposes"} ${titled(latest)}${proposed.length > 1 ? `, and ${proposed.length - 1} more` : ""}`;
+  return `${handing(latest, nodes) ?? `${who ? `${who} proposes` : "Proposes"} ${titled(latest)}`}${proposed.length > 1 ? `, and ${proposed.length - 1} more` : ""}`;
 }
 
 /** The same as it would ask it (RosterRow.plain): its own, a question; another's, who suggests it. */
-function proposingPlain(proposed: TeamTask[], by: (id: string) => string | null): string {
+function proposingPlain(proposed: TeamTask[], by: (id: string) => string | null, nodes: RosterInput["nodes"]): string {
   const latest = proposed[0]!;
   const who = latest.proposedBy ? by(latest.proposedBy) : null;
-  return who ? `${who} suggests ${titled(latest)}` : `Shall I start ${titled(latest)}?`;
+  return handing(latest, nodes) ?? (who ? `${who} suggests ${titled(latest)}` : `Shall I start ${titled(latest)}?`);
 }
 
 /** How a task ended, when that is the latest thing to say: its verdict as its proof allows (verdictOf, from its record),
@@ -164,7 +173,7 @@ function agentRow(person: Agent, input: RosterInput): RosterRow {
   // What only you can answer comes first: it is what the row is marked for.
   if (asked[0]) return say(`Asks for approval: ${asked[0].connector}.${asked[0].tool}${asked.length > 1 ? `, and ${asked.length - 1} more` : ""}`, true, "needs", `Asks to use ${asked[0].connector}.${asked[0].tool}`);
   const proposer = (id: string): string | null => (id === person.id ? null : named(snapshot, id));
-  if (proposed[0]) return say(proposing(proposed, proposer), true, "needs", proposingPlain(proposed, proposer));
+  if (proposed[0]) return say(proposing(proposed, proposer, input.nodes), true, "needs", proposingPlain(proposed, proposer, input.nodes));
   const running = jobs.find((job) => job.status === "running" && job.task);
   if (running?.task) return say(firstLine(running.progress) ? `${running.title} · ${firstLine(running.progress)}` : `Working on ${titled(running)}`, false, "working", `Working on ${titled(running)}`);
   if (jobs.some((job) => job.status === "running")) return say("Writing a reply", false, "working");
@@ -201,7 +210,7 @@ function roomRow(room: TeamRoom, input: RosterInput): RosterRow {
   const say = (line: string, needs = false, plain = line): RosterRow => ({ key: `room:${room.id}`, kind: "room", id: room.id, name: room.name, room: room.id, line, plain, needs, unread: fresh !== undefined });
 
   const proposed = proposals(jobs);
-  if (proposed[0]) return say(proposing(proposed, nameOf), true, proposingPlain(proposed, nameOf));
+  if (proposed[0]) return say(proposing(proposed, nameOf, input.nodes), true, proposingPlain(proposed, nameOf, input.nodes));
 
   const working = jobs.filter((job) => job.status === "running" && job.task) as (TeamTask & { task: true })[];
   if (working[0]) return say(`${working.length > 1 ? `${working.length} at work` : nameOf(working[0].assignee)} · ${working[0].title}`, false, `${working.length > 1 ? `${working.length} are` : `${nameOf(working[0].assignee)} is`} working on ${titled(working[0])}`);

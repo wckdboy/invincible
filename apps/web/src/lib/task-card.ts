@@ -1,3 +1,4 @@
+import { handedAsk, handedDispatch, handedFrom, handedLine, handedProposal, type HandedTask, handedState } from "@invincible/core/handoff-words";
 import { interventionWords } from "@invincible/core/interventions";
 import type { TeamTask } from "@invincible/core/team";
 import { factsOfRecord, verdictOf } from "./steps.ts";
@@ -127,23 +128,49 @@ export const gatesLine = (gates: readonly string[]): string | null => (gates.len
 /** A running task's latest line on its card: the first of its progress, as the node last said it ("" before any). */
 export const latestLine = (task: Pick<TeamTask, "progress">): string => (task.progress ?? "").trim().split("\n")[0]?.trim() ?? "";
 
-/** The node a task was handed over from (`node:<id>`, the fabric's hand-offs), by its id; null: it wasn't. */
-export const handedFrom = (by: string | undefined): string | null => (by?.startsWith("node:") ? by.slice("node:".length) : null);
-
-/** Who gave a task to the agents rather than to an agent by name (null: it was given by name). `node`: a node's name, by its id. */
-export const givenLine = (task: Pick<TeamTask, "givenBy">, node?: (id: string) => string): string | null => {
-  const from = handedFrom(task.givenBy);
-  if (from) return `Handed over by ${node?.(from) ?? "another node of yours"}`;
-  return task.givenBy === "owner" ? "Given to the agents by you" : task.givenBy === "primary" ? "Given to the agents by your agent" : null;
-};
+/** Who gave a task to the agents rather than to an agent by name (null: it was given by name, or another node handed it over). */
+export const givenLine = (task: Pick<TeamTask, "givenBy">): string | null =>
+  task.givenBy === "owner" ? "Given to the agents by you" : task.givenBy === "primary" ? "Given to the agents by your agent" : null;
 
 /** Who wrote a task, when an agent did (null: you or the primary gave it): `proposer` is that agent's name. */
 export const proposedLine = (task: Pick<TeamTask, "proposedBy" | "status">, proposer: string | null): string | null => {
   if (!task.proposedBy) return null;
-  // Another node's hand-off beyond your grant: yours to approve, as any proposal.
-  if (handedFrom(task.proposedBy)) return task.status === "proposed" ? `${proposer ?? "Another node of yours"} handed this over beyond your grant: it starts when you approve it` : `Handed over by ${proposer ?? "another node of yours"}, beyond your grant`;
   return task.status === "proposed" ? `${proposer ?? task.proposedBy} proposes this: it starts when you approve it` : `Proposed by ${proposer ?? task.proposedBy}`;
 };
+
+/** Who a task came by: the node that handed it over, by its name (null: your fleet names none), and the agent that wrote it, by its. */
+interface Came {
+  node: string | null;
+  proposer: string | null;
+}
+
+/** The name of the node that handed a task over, as your fleet names it; null: it isn't in it, or no node handed it over. */
+export function handedNode(task: Pick<TeamTask, "givenBy">, devices: readonly { id: string; name: string }[] | undefined): string | null {
+  const from = handedFrom(task.givenBy);
+  return from === null ? null : (devices?.find((device) => device.id === from)?.name ?? null);
+}
+
+/** Who gave it or wrote it, in a line on its card: another node's in core's words (handoff-words.ts), once. */
+export const whoLine = (task: HandedTask, by: Came): string | null =>
+  handedLine(task, by.node) ?? ([proposedLine(task, by.proposer), givenLine(task)].filter(Boolean).join(" · ") || null);
+
+/** Who gave it, and how, in a line at its thread's head (the dispatch): another node, the primary or you to the agents, an
+ * agent's proposal, or by name. No full stop: its time follows it after a dot ("Given to Ada by name · just now"). */
+export function dispatchWords(task: HandedTask, agent: string, by: Came): string {
+  const handed = handedDispatch(task, agent, by.node);
+  if (handed) return handed;
+  if (task.proposedBy) return task.status === "proposed" ? `${by.proposer ?? task.proposedBy} proposes it: it starts when you approve it` : `${by.proposer ?? task.proposedBy} proposed it, and it was approved`;
+  if (task.givenBy === "primary") return `Your agent gave it to the agents, and ${agent} took it as best suited`;
+  if (task.givenBy === "owner") return `You gave it to the agents, and ${agent} took it as best suited`;
+  return `Given to ${agent} by name`;
+}
+
+/** Over a proposal's Approve and Decline in its thread. */
+export const askWords = (task: HandedTask, agent: string, by: Came): string =>
+  handedState(task) ? handedAsk(by.node) : `${by.proposer ?? agent} proposes this. Nothing runs until you approve it.`;
+
+/** Who asks for a proposal's approval, over its title, where what waits for you is listed. */
+export const askerWords = (task: HandedTask, agent: string, node: string | null): string => (handedState(task) ? handedProposal(agent, node) : `${agent} proposes`);
 
 /** How you stepped in on a task, the north star's count (#28; null: you never did). */
 export const steppedLine = (task: Pick<TeamTask, "interventions">): string | null => {

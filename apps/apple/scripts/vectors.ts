@@ -2853,6 +2853,18 @@ const HANDED_STATES: { name: string; task: core.HandedTask }[] = [
   { name: "your agent's", task: { givenBy: "primary", status: "running", error: null } },
   { name: "an agent's, proposed", task: { proposedBy: "ada", status: "proposed", error: null } },
 ];
+const handedTask = (id: string, room: string, extra: Partial<core.TeamTask> = {}) => task(id, "ada", "proposed", { room, title: "Sync the wiki", givenBy: HANDED, proposedBy: HANDED, ...extra });
+const handedRows = ([
+  { name: "an agent's row", tasks: [handedTask("handed", "dm-ada")] },
+  { name: "with another that waits, proposed before it", tasks: [handedTask("handed", "dm-ada"), task("own", "ada", "proposed", { proposedBy: "ada", updatedAt: at(40) })] },
+  { name: "with another that waits, proposed since: the latest is said", tasks: [handedTask("handed", "dm-ada"), task("own", "ada", "proposed", { proposedBy: "ada", updatedAt: at(20) })] },
+  { name: "a room's row too", tasks: [handedTask("handed", "forge")] },
+] satisfies { name: string; tasks: core.TeamTask[] }[]).flatMap(({ name, tasks }) =>
+  [{ [core.handedFrom(HANDED)!]: "laptop" }, {}].map((nodes) => {
+    const handed: core.TeamSnapshot = { ...snapshot, agents: snapshot.agents.filter((a) => a.id === "ada" || a.id === "bea"), rooms: [...snapshot.rooms.filter((r) => r.id === "dm-ada"), { ...snapshot.rooms[0]!, id: "forge", name: "Forge", direct: false, members: ["ada", "bea"] }], tasks, deliveries: [], removed: [] };
+    return { name, nodes, snapshot: handed, rows: rosterRows({ snapshot: handed, asks: [], nodes: new Map(Object.entries(nodes)), now: NOW }).filter((row) => row.needs).map((row) => ({ id: row.id, kind: row.kind, line: row.line, plain: row.plain })) };
+  }),
+);
 const handoffs = {
   from: [HANDED, "node:", "owner", "primary", "ada", "node", ""].map((by) => ({ by, from: core.handedFrom(by) })),
   cases: HANDED_STATES.flatMap(({ name, task }) =>
@@ -2860,6 +2872,7 @@ const handoffs = {
   ),
   // (While it waits for you: over its answers in its thread, who asks where what waits is listed, and its row in the list.)
   waits: ["laptop", null].map((node) => ({ node, agent: "Ada", titled: "“Sync the wiki”", ask: core.handedAsk(node), who: core.handedProposal("Ada", node), row: core.handedRow("“Sync the wiki”", node) })),
+  rows: handedRows,
 };
 
 const vectors = {

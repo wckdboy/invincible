@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TeamTask } from "@invincible/core/team";
-import { gatesLine, givenLine, handedFrom, keptChanges, latestLine, proposedLine, sensitiveLine, steppedLine, taskActions, taskAnswers, taskBadge, taskEnd, taskStanding, taskWord } from "./task-card.ts";
+import { askerWords, askWords, dispatchWords, gatesLine, givenLine, handedNode, keptChanges, latestLine, proposedLine, sensitiveLine, steppedLine, taskActions, taskAnswers, taskBadge, taskEnd, taskStanding, taskWord, whoLine } from "./task-card.ts";
 
 const task = (status: TeamTask["status"], more: Partial<TeamTask> = {}): TeamTask => ({ id: "task-abcdefghijkl", room: "dm-ada", assignee: "ada", title: "Fix the importer", goal: "Fix it", dependsOn: [], gates: ["bun test"], status, verified: status === "done", progress: "", output: "", error: null, chainId: "c", createdAt: 1, updatedAt: 2, ...more });
 /** A task's output as the runner writes it: the agent's summary, then the review and where it worked. */
@@ -169,14 +169,54 @@ describe("a task where it was given, as the iPhone's TaskCardView says it (I10)"
 });
 
 describe("a task another node handed over (the fabric)", () => {
+  const devices = [{ id: "n_alpha", name: "alpha" }, { id: "n_beta", name: "beta" }];
+  const handed = (status: TeamTask["status"], more: Partial<TeamTask> = {}) => task(status, { givenBy: "node:n_beta", ...more });
+  const beyond = (status: TeamTask["status"], more: Partial<TeamTask> = {}) => handed(status, { proposedBy: "node:n_beta", ...more });
+
   test("it says which node, never you: under your grant as given by it, beyond your grant as its proposal", () => {
-    const node = (id: string) => (id === "n_beta" ? "beta" : "?");
-    expect(handedFrom("node:n_beta")).toBe("n_beta");
-    expect(handedFrom("owner")).toBeNull();
-    expect(givenLine(task("queued", { givenBy: "node:n_beta" }), node)).toBe("Handed over by beta");
-    expect(givenLine(task("queued", { givenBy: "node:n_beta" }))).toBe("Handed over by another node of yours");
-    expect(proposedLine(task("proposed", { givenBy: "node:n_beta", proposedBy: "node:n_beta" }), "beta")).toBe("beta handed this over beyond your grant: it starts when you approve it");
-    expect(proposedLine(task("running", { givenBy: "node:n_beta", proposedBy: "node:n_beta" }), null)).toBe("Handed over by another node of yours, beyond your grant");
+    const line = (t: TeamTask, of = devices) => whoLine(t, { node: handedNode(t, of), proposer: null });
+    expect(line(handed("queued"))).toBe("Handed over by beta");
+    expect(line(handed("queued"), [])).toBe("Handed over by another node of yours");
+    expect(line(beyond("proposed"))).toBe("beta handed this over beyond your grant: it starts when you approve it");
+    expect(line(beyond("running"), [])).toBe("Handed over by another node of yours, beyond your grant");
+    // (Once, though it is both who gave it and who proposed it; and your own as they were.)
+    expect(whoLine(task("queued", { givenBy: "primary" }), { node: null, proposer: null })).toBe("Given to the agents by your agent");
+    expect(whoLine(task("running", { proposedBy: "noa" }), { node: null, proposer: "Noa" })).toBe("Proposed by Noa");
+    expect(whoLine(task("queued"), { node: null, proposer: null })).toBeNull();
+  });
+
+  test("its node is named as your fleet names it, and is nobody where it isn't in it or wasn't handed over", () => {
+    expect(handedNode(handed("queued"), devices)).toBe("beta");
+    expect(handedNode(handed("queued", { givenBy: "node:n_gone" }), devices)).toBeNull();
+    expect(handedNode(handed("queued"), undefined)).toBeNull();
+    for (const by of ["owner", "primary", undefined]) expect(handedNode(task("queued", { givenBy: by }), [{ id: "owner", name: "x" }])).toBeNull();
+  });
+
+  test("its thread's head says how it came and what you said to it, never that you approved what you declined", () => {
+    const said = (t: TeamTask, node: string | null = "beta") => dispatchWords(t, "Ada", { node, proposer: null });
+    expect(said(handed("running"))).toBe("beta handed it over under your grant, and Ada took it");
+    expect(said(beyond("proposed"))).toBe("beta handed it over beyond your grant: it starts when you approve it");
+    expect(said(beyond("running"))).toBe("beta handed it over beyond your grant, and you approved it");
+    expect(said(beyond("stopped", { error: "Declined by you." }))).toBe("beta handed it over beyond your grant, and you declined it");
+    expect(said(beyond("stopped", { error: "The node that handed it over was revoked." }), null)).toBe("Another node of yours handed it over beyond your grant");
+    // (Every other's, as it was.)
+    const others: [Partial<TeamTask>, TeamTask["status"], string][] = [
+      [{ proposedBy: "noa" }, "proposed", "Noa proposes it: it starts when you approve it"],
+      [{ proposedBy: "noa" }, "running", "Noa proposed it, and it was approved"],
+      [{ givenBy: "primary" }, "running", "Your agent gave it to the agents, and Ada took it as best suited"],
+      [{ givenBy: "owner" }, "running", "You gave it to the agents, and Ada took it as best suited"],
+      [{}, "running", "Given to Ada by name"],
+    ];
+    for (const [more, status, words] of others) expect(dispatchWords(task(status, more), "Ada", { node: null, proposer: more.proposedBy ? "Noa" : null })).toBe(words);
+  });
+
+  test("over its answers, and where what waits is listed, it is asked by its node, never as its agent's own", () => {
+    expect(askWords(beyond("proposed"), "Ada", { node: "beta", proposer: "x" })).toBe("beta handed this over beyond your grant. Nothing runs until you approve it.");
+    expect(askWords(beyond("proposed"), "Ada", { node: null, proposer: null })).toBe("Another node of yours handed this over beyond your grant. Nothing runs until you approve it.");
+    expect(askWords(task("proposed", { proposedBy: "noa" }), "Ada", { node: null, proposer: "Noa" })).toBe("Noa proposes this. Nothing runs until you approve it.");
+    expect(askWords(task("proposed"), "Ada", { node: null, proposer: null })).toBe("Ada proposes this. Nothing runs until you approve it.");
+    expect(askerWords(beyond("proposed"), "Ada", "beta")).toBe("beta hands over to Ada");
+    expect(askerWords(task("proposed", { proposedBy: "noa" }), "Ada", null)).toBe("Ada proposes");
   });
 });
 

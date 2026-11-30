@@ -175,6 +175,17 @@ describe("a room's row", () => {
   const forge = (input: Partial<RosterInput["snapshot"]>, more: Partial<Omit<RosterInput, "snapshot">> = {}) =>
     rows({ agents: [person("ada"), person("lin")], rooms: [room("forge", ["ada", "lin"], { name: "Forge", ...(input.rooms?.[0] ?? {}) })], tasks: input.tasks ?? [], deliveries: input.deliveries ?? [] }, more).find((row) => row.kind === "room")!;
 
+  test("a task another node handed over is named by its node, as your fleet names it, and never by its id", () => {
+    const by = "node:n_beta";
+    const handed = task("ada", "proposed", { givenBy: by, proposedBy: by, title: "Sync the wiki" });
+    const nodes = new Map([["n_beta", "beta"]]);
+    expect(ada({ tasks: [handed] }, { nodes })).toMatchObject({ line: "beta hands over “Sync the wiki”", plain: "beta hands over “Sync the wiki”", needs: true, state: "needs" });
+    expect(ada({ tasks: [handed, task("ada", "proposed", { id: "task-adaproposed2", proposedBy: "ada", title: "Older", updatedAt: 5 })] }, { nodes }).line).toBe("beta hands over “Sync the wiki”, and 1 more");
+    for (const none of [{}, { nodes: new Map() }]) expect(ada({ tasks: [handed] }, none).line).toBe("Another node of yours hands over “Sync the wiki”");
+    const forge = rows({ rooms: [room("forge", ["ada", "lin"], { name: "Forge" })], agents: [person("ada"), person("lin")], tasks: [{ ...handed, room: "forge" }] }, { nodes }).find((row) => row.id === "forge")!;
+    expect([forge.line, forge.plain]).toEqual(["beta hands over “Sync the wiki”", "beta hands over “Sync the wiki”"]);
+  });
+
   test("says who is in it, who is at work in it, and what was last said there", () => {
     expect(forge({})).toMatchObject({ line: "Ada, Lin", needs: false });
     expect(forge({ tasks: [task("ada", "running", { room: "forge" })] }).line).toBe("Ada · Fix the importer");

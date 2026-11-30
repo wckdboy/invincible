@@ -60,14 +60,17 @@ export function homeTimes(ctx: Ctx): Map<string, number> {
   if (!snapshot) return new Map();
   const now = Date.now();
   const asks = ctx.live.actions.value.filter((action) => isWaiting(action, now));
-  return new Map(homeRows({ snapshot, said, asks, now }).map((row) => [row.key, row.at]));
+  return new Map(homeRows({ snapshot, said, asks, nodes: nodesOf(ctx), now }).map((row) => [row.key, row.at]));
 }
+
+/** Your fleet's devices' names, by their ids. */
+const nodesOf = (ctx: Ctx): ReadonlyMap<string, string> => new Map((ctx.live.fleet.value?.devices ?? []).map((device) => [device.id, device.name]));
 
 export function tableOf(ctx: Ctx): Table {
   const snapshot = ctx.live.team.value;
   const now = Date.now();
   const asks = ctx.live.actions.value.filter((action) => isWaiting(action, now));
-  const rows = snapshot ? rosterRows({ snapshot, said, asks, now }) : [];
+  const rows = snapshot ? rosterRows({ snapshot, said, asks, nodes: nodesOf(ctx), now }) : [];
   const agents = rows.filter((row) => row.kind === "agent");
   const primary = primaryNow({ ...primaryWork(), needs: ctx.live.inboxLoaded.value ? primaryNeeds(ctx.live.inboxCount.value, asks, snapshot?.agents.map((person) => person.id) ?? []) : null });
   const seats = seating(agents.map((row) => row.id)).map((id): Seat => {

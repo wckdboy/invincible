@@ -18,7 +18,7 @@ import { resultOf } from "../lib/result.ts";
 import { shipReceipt } from "../lib/receipt.ts";
 import { receiptCard } from "../ui/receipt.ts";
 import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWaiting } from "../lib/steer.ts";
-import { handedFrom, sensitiveLine, shippedLine, steppedLine, taskActions, taskEnd } from "../lib/task-card.ts";
+import { askWords, dispatchWords, handedNode, sensitiveLine, shippedLine, steppedLine, taskActions, taskEnd } from "../lib/task-card.ts";
 import { shipOffered } from "../lib/ship.ts";
 import { teamSpeaker } from "../lib/team.ts";
 import { changesLine, hunksOf, PANEL_TABS, type PanelTab, panelTab as parsePanelTab, proofLineShown, type ThreadChips, threadChips } from "../lib/threads.ts";
@@ -76,21 +76,6 @@ function conversationOf(room: TeamRoomView | null, task: TeamTask): TeamMessage[
   if (!room) return [];
   const next = room.tasks.filter((other) => other.id !== task.id && other.createdAt > task.createdAt).reduce((soonest, other) => Math.min(soonest, other.createdAt), Infinity);
   return room.messages.filter((message) => message.createdAt >= task.createdAt && message.createdAt < next && message.speaker !== "system");
-}
-
-/** Who gave it, and how, in a line (the dispatch): the primary or you to the agents, an agent's proposal, or by name. No
- * full stop: its time follows it after a dot ("Given to Ada by name · just now"), never as a sentence of its own. */
-function dispatchWords(task: TeamTask, agent: string, proposer: string | null): string {
-  // Another node's hand-off: under your grant (taken at once), or beyond it (a proposal, yours to approve).
-  if (handedFrom(task.givenBy)) {
-    const node = proposer ?? "Another node of yours";
-    if (!task.proposedBy) return `${node} handed it over under your grant, and ${agent} took it`;
-    return task.status === "proposed" ? `${node} handed it over beyond your grant: it starts when you approve it` : `${node} handed it over beyond your grant, and you approved it`;
-  }
-  if (task.proposedBy) return task.status === "proposed" ? `${proposer ?? task.proposedBy} proposes it: it starts when you approve it` : `${proposer ?? task.proposedBy} proposed it, and it was approved`;
-  if (task.givenBy === "primary") return `Your agent gave it to the agents, and ${agent} took it as best suited`;
-  if (task.givenBy === "owner") return `You gave it to the agents, and ${agent} took it as best suited`;
-  return `Given to ${agent} by name`;
 }
 
 const GATE_ICON: Record<GateRow["state"], IconName> = { passed: "check", failed: "x", running: "play", waiting: "clock" };
@@ -779,8 +764,8 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     const version = JSON.stringify([task, entries.length, entries.at(-1)?.n, asks.map((a) => a.id), talk.map((m) => m.id), Boolean(prices), changes?.files.length, summaryShown(), n.name, n.project.name, dependents.map((d) => [d.id, d.status]), Math.floor(Date.now() / 60_000)]);
     if (version === threadVersion && !force) return;
     threadVersion = version;
-    const from = handedFrom(task.givenBy);
-    const proposer = from ? (ctx.live.fleet.value?.devices.find((device) => device.id === from)?.name ?? null) : task.proposedBy ? (n.snapshot.agents.find((person) => person.id === task.proposedBy)?.name ?? (task.proposedBy === "primary" ? primaryName() : task.proposedBy)) : null;
+    const node = handedNode(task, ctx.live.fleet.value?.devices);
+    const proposer = task.proposedBy ? (n.snapshot.agents.find((person) => person.id === task.proposedBy)?.name ?? (task.proposedBy === "primary" ? primaryName() : task.proposedBy)) : null;
     const nearEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
     const startedAgo = shortSpan(Date.now() - task.createdAt);
     const facts = [sensitiveLine(task), steppedLine(task), task.outcome ? "A step of an outcome your agent owns" : null, task.fix ? `It fixes pull request ${task.fix.pr ? `#${task.fix.pr}` : task.fix.branch}` : null, task.from ? `Started where step ${task.from.step} of another task left its files` : null].filter(Boolean);
@@ -803,7 +788,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
       replace(
         thread,
         // Who gave it, and how; then the brief itself.
-        h("p", { class: "thread-dispatch" }, task.givenBy === "primary" || task.proposedBy === "primary" ? orb({ size: 18 }) : icon(task.proposedBy ? "lightbulb" : "layers", { size: 15 }), h("span", {}, dispatchWords(task, n.name, proposer), h("span", { class: "subtle" }, " · "), h("time", { class: "subtle", datetime: new Date(task.createdAt).toISOString(), title: new Date(task.createdAt).toLocaleString() }, relativeTime(task.createdAt)))),
+        h("p", { class: "thread-dispatch" }, task.givenBy === "primary" || task.proposedBy === "primary" ? orb({ size: 18 }) : icon(task.proposedBy ? "lightbulb" : "layers", { size: 15 }), h("span", {}, dispatchWords(task, n.name, { node, proposer }), h("span", { class: "subtle" }, " · "), h("time", { class: "subtle", datetime: new Date(task.createdAt).toISOString(), title: new Date(task.createdAt).toLocaleString() }, relativeTime(task.createdAt)))),
         h("section", { class: "thread-brief", "aria-label": "The brief" }, h("p", { class: "pre-wrap" }, task.goal)),
         facts.length ? h("p", { class: "thread-facts subtle" }, facts.join(" · ")) : null,
         dependents.length ? h("p", { class: "thread-facts subtle" }, `${dependents.map((other) => `“${other.title}”`).join(", ")} ${dependents.length === 1 ? "waits" : "wait"} on it.`) : null,
@@ -811,7 +796,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
         // An outward step asks here, in place: Allow once, or Deny.
         ...asks.map((action) => h("div", { class: "thread-ask" }, askItem(ctx, action, null))),
         task.status === "proposed" && canAct
-          ? h("div", { class: "thread-ask" }, callout("accent", `${proposer ?? n.name} proposes this. Nothing runs until you approve it.`, { actions: [button("Approve", { variant: "primary", size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "approve" }) }), button("Decline", { size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "stop" }) })] }))
+          ? h("div", { class: "thread-ask" }, callout("accent", askWords(task, n.name, { node, proposer }), { actions: [button("Approve", { variant: "primary", size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "approve" }) }), button("Decline", { size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "stop" }) })] }))
           : null,
         task.status === "interrupted" && canAct
           ? h("div", { class: "thread-ask" }, callout("warn", "The node was cut off while this ran. Look at what it did, then resume it, or give it again.", { actions: [button("Resume", { variant: "primary", size: "sm", onClick: () => void controlTeam(ctx, { task: task.id, action: "resume" }) })] }))

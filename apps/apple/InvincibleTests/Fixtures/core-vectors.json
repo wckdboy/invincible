@@ -48811,6 +48811,884 @@
         "who": "Another node of yours hands over to Ada",
         "row": "Another node of yours hands over “Sync the wiki”"
       }
+    ],
+    "rows": [
+      {
+        "name": "an agent's row",
+        "nodes": {
+          "n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "laptop"
+        },
+        "snapshot": {
+          "agents": [
+            {
+              "id": "ada",
+              "name": "Ada",
+              "instructions": "Ada keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            },
+            {
+              "id": "bea",
+              "name": "Bea",
+              "instructions": "Bea keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            }
+          ],
+          "rooms": [
+            {
+              "id": "dm-ada",
+              "name": "ada",
+              "members": [
+                "ada"
+              ],
+              "direct": true,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            },
+            {
+              "id": "forge",
+              "name": "Forge",
+              "members": [
+                "ada",
+                "bea"
+              ],
+              "direct": false,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            }
+          ],
+          "tasks": [
+            {
+              "id": "task-handed000000",
+              "room": "dm-ada",
+              "assignee": "ada",
+              "title": "Sync the wiki",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-handed",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763198200000,
+              "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ],
+          "deliveries": [],
+          "removed": []
+        },
+        "rows": [
+          {
+            "id": "ada",
+            "kind": "agent",
+            "line": "laptop hands over “Sync the wiki”",
+            "plain": "laptop hands over “Sync the wiki”"
+          }
+        ]
+      },
+      {
+        "name": "an agent's row",
+        "nodes": {},
+        "snapshot": {
+          "agents": [
+            {
+              "id": "ada",
+              "name": "Ada",
+              "instructions": "Ada keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            },
+            {
+              "id": "bea",
+              "name": "Bea",
+              "instructions": "Bea keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            }
+          ],
+          "rooms": [
+            {
+              "id": "dm-ada",
+              "name": "ada",
+              "members": [
+                "ada"
+              ],
+              "direct": true,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            },
+            {
+              "id": "forge",
+              "name": "Forge",
+              "members": [
+                "ada",
+                "bea"
+              ],
+              "direct": false,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            }
+          ],
+          "tasks": [
+            {
+              "id": "task-handed000000",
+              "room": "dm-ada",
+              "assignee": "ada",
+              "title": "Sync the wiki",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-handed",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763198200000,
+              "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ],
+          "deliveries": [],
+          "removed": []
+        },
+        "rows": [
+          {
+            "id": "ada",
+            "kind": "agent",
+            "line": "Another node of yours hands over “Sync the wiki”",
+            "plain": "Another node of yours hands over “Sync the wiki”"
+          }
+        ]
+      },
+      {
+        "name": "with another that waits, proposed before it",
+        "nodes": {
+          "n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "laptop"
+        },
+        "snapshot": {
+          "agents": [
+            {
+              "id": "ada",
+              "name": "Ada",
+              "instructions": "Ada keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            },
+            {
+              "id": "bea",
+              "name": "Bea",
+              "instructions": "Bea keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            }
+          ],
+          "rooms": [
+            {
+              "id": "dm-ada",
+              "name": "ada",
+              "members": [
+                "ada"
+              ],
+              "direct": true,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            },
+            {
+              "id": "forge",
+              "name": "Forge",
+              "members": [
+                "ada",
+                "bea"
+              ],
+              "direct": false,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            }
+          ],
+          "tasks": [
+            {
+              "id": "task-handed000000",
+              "room": "dm-ada",
+              "assignee": "ada",
+              "title": "Sync the wiki",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-handed",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763198200000,
+              "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            {
+              "id": "task-own000000000",
+              "room": "dm-ada",
+              "assignee": "ada",
+              "title": "The own task",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-own",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763197600000,
+              "proposedBy": "ada"
+            }
+          ],
+          "deliveries": [],
+          "removed": []
+        },
+        "rows": [
+          {
+            "id": "ada",
+            "kind": "agent",
+            "line": "laptop hands over “Sync the wiki”, and 1 more",
+            "plain": "laptop hands over “Sync the wiki”"
+          }
+        ]
+      },
+      {
+        "name": "with another that waits, proposed before it",
+        "nodes": {},
+        "snapshot": {
+          "agents": [
+            {
+              "id": "ada",
+              "name": "Ada",
+              "instructions": "Ada keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            },
+            {
+              "id": "bea",
+              "name": "Bea",
+              "instructions": "Bea keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            }
+          ],
+          "rooms": [
+            {
+              "id": "dm-ada",
+              "name": "ada",
+              "members": [
+                "ada"
+              ],
+              "direct": true,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            },
+            {
+              "id": "forge",
+              "name": "Forge",
+              "members": [
+                "ada",
+                "bea"
+              ],
+              "direct": false,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            }
+          ],
+          "tasks": [
+            {
+              "id": "task-handed000000",
+              "room": "dm-ada",
+              "assignee": "ada",
+              "title": "Sync the wiki",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-handed",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763198200000,
+              "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            {
+              "id": "task-own000000000",
+              "room": "dm-ada",
+              "assignee": "ada",
+              "title": "The own task",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-own",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763197600000,
+              "proposedBy": "ada"
+            }
+          ],
+          "deliveries": [],
+          "removed": []
+        },
+        "rows": [
+          {
+            "id": "ada",
+            "kind": "agent",
+            "line": "Another node of yours hands over “Sync the wiki”, and 1 more",
+            "plain": "Another node of yours hands over “Sync the wiki”"
+          }
+        ]
+      },
+      {
+        "name": "with another that waits, proposed since: the latest is said",
+        "nodes": {
+          "n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "laptop"
+        },
+        "snapshot": {
+          "agents": [
+            {
+              "id": "ada",
+              "name": "Ada",
+              "instructions": "Ada keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            },
+            {
+              "id": "bea",
+              "name": "Bea",
+              "instructions": "Bea keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            }
+          ],
+          "rooms": [
+            {
+              "id": "dm-ada",
+              "name": "ada",
+              "members": [
+                "ada"
+              ],
+              "direct": true,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            },
+            {
+              "id": "forge",
+              "name": "Forge",
+              "members": [
+                "ada",
+                "bea"
+              ],
+              "direct": false,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            }
+          ],
+          "tasks": [
+            {
+              "id": "task-handed000000",
+              "room": "dm-ada",
+              "assignee": "ada",
+              "title": "Sync the wiki",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-handed",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763198200000,
+              "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            {
+              "id": "task-own000000000",
+              "room": "dm-ada",
+              "assignee": "ada",
+              "title": "The own task",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-own",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763198800000,
+              "proposedBy": "ada"
+            }
+          ],
+          "deliveries": [],
+          "removed": []
+        },
+        "rows": [
+          {
+            "id": "ada",
+            "kind": "agent",
+            "line": "Proposes “The own task”, and 1 more",
+            "plain": "Shall I start “The own task”?"
+          }
+        ]
+      },
+      {
+        "name": "with another that waits, proposed since: the latest is said",
+        "nodes": {},
+        "snapshot": {
+          "agents": [
+            {
+              "id": "ada",
+              "name": "Ada",
+              "instructions": "Ada keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            },
+            {
+              "id": "bea",
+              "name": "Bea",
+              "instructions": "Bea keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            }
+          ],
+          "rooms": [
+            {
+              "id": "dm-ada",
+              "name": "ada",
+              "members": [
+                "ada"
+              ],
+              "direct": true,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            },
+            {
+              "id": "forge",
+              "name": "Forge",
+              "members": [
+                "ada",
+                "bea"
+              ],
+              "direct": false,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            }
+          ],
+          "tasks": [
+            {
+              "id": "task-handed000000",
+              "room": "dm-ada",
+              "assignee": "ada",
+              "title": "Sync the wiki",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-handed",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763198200000,
+              "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            {
+              "id": "task-own000000000",
+              "room": "dm-ada",
+              "assignee": "ada",
+              "title": "The own task",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-own",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763198800000,
+              "proposedBy": "ada"
+            }
+          ],
+          "deliveries": [],
+          "removed": []
+        },
+        "rows": [
+          {
+            "id": "ada",
+            "kind": "agent",
+            "line": "Proposes “The own task”, and 1 more",
+            "plain": "Shall I start “The own task”?"
+          }
+        ]
+      },
+      {
+        "name": "a room's row too",
+        "nodes": {
+          "n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "laptop"
+        },
+        "snapshot": {
+          "agents": [
+            {
+              "id": "ada",
+              "name": "Ada",
+              "instructions": "Ada keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            },
+            {
+              "id": "bea",
+              "name": "Bea",
+              "instructions": "Bea keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            }
+          ],
+          "rooms": [
+            {
+              "id": "dm-ada",
+              "name": "ada",
+              "members": [
+                "ada"
+              ],
+              "direct": true,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            },
+            {
+              "id": "forge",
+              "name": "Forge",
+              "members": [
+                "ada",
+                "bea"
+              ],
+              "direct": false,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            }
+          ],
+          "tasks": [
+            {
+              "id": "task-handed000000",
+              "room": "forge",
+              "assignee": "ada",
+              "title": "Sync the wiki",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-handed",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763198200000,
+              "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ],
+          "deliveries": [],
+          "removed": []
+        },
+        "rows": [
+          {
+            "id": "ada",
+            "kind": "agent",
+            "line": "laptop hands over “Sync the wiki”",
+            "plain": "laptop hands over “Sync the wiki”"
+          },
+          {
+            "id": "forge",
+            "kind": "room",
+            "line": "laptop hands over “Sync the wiki”",
+            "plain": "laptop hands over “Sync the wiki”"
+          }
+        ]
+      },
+      {
+        "name": "a room's row too",
+        "nodes": {},
+        "snapshot": {
+          "agents": [
+            {
+              "id": "ada",
+              "name": "Ada",
+              "instructions": "Ada keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            },
+            {
+              "id": "bea",
+              "name": "Bea",
+              "instructions": "Bea keeps the build green.\nA second line nobody shows.",
+              "role": "engineer",
+              "harness": "native",
+              "enabled": true,
+              "dailyTurns": 40,
+              "turnsToday": 3,
+              "repository": null,
+              "workspaceNode": null,
+              "workspace": null,
+              "memory": "",
+              "createdAt": 1763164000000,
+              "updatedAt": 1763164000000
+            }
+          ],
+          "rooms": [
+            {
+              "id": "dm-ada",
+              "name": "ada",
+              "members": [
+                "ada"
+              ],
+              "direct": true,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            },
+            {
+              "id": "forge",
+              "name": "Forge",
+              "members": [
+                "ada",
+                "bea"
+              ],
+              "direct": false,
+              "turnBudget": 3,
+              "paused": false,
+              "createdAt": 1763164000000,
+              "updatedAt": 1763199700000
+            }
+          ],
+          "tasks": [
+            {
+              "id": "task-handed000000",
+              "room": "forge",
+              "assignee": "ada",
+              "title": "Sync the wiki",
+              "goal": "Do it well.",
+              "dependsOn": [],
+              "gates": [],
+              "status": "proposed",
+              "verified": false,
+              "progress": "",
+              "output": "",
+              "error": null,
+              "chainId": "chain-handed",
+              "createdAt": 1763194600000,
+              "updatedAt": 1763198200000,
+              "givenBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "proposedBy": "node:n_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ],
+          "deliveries": [],
+          "removed": []
+        },
+        "rows": [
+          {
+            "id": "ada",
+            "kind": "agent",
+            "line": "Another node of yours hands over “Sync the wiki”",
+            "plain": "Another node of yours hands over “Sync the wiki”"
+          },
+          {
+            "id": "forge",
+            "kind": "room",
+            "line": "Another node of yours hands over “Sync the wiki”",
+            "plain": "Another node of yours hands over “Sync the wiki”"
+          }
+        ]
+      }
     ]
   }
 }
