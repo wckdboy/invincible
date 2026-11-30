@@ -35,15 +35,23 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 
+/** Why what is in a box didn't go, over it, where you are looking: as the chat's box says its own. */
+@Composable
+internal fun Unsent(why: String) {
+    Text(why, Modifier.fillMaxWidth().padding(horizontal = Space.s4, vertical = Space.s1).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = LocalBrand.current.failed)
+}
+
 /**
  * A message box docked at a page's foot (the web's composer): what leads it ([lead], "+" on Home), a field that grows to
  * six lines, and a round send; a [hint] under it where there is one ("Ada answers once this work ends"). On a keyboard,
- * Enter sends and Shift+Enter starts a new line. [send] is handed the words, trimmed, and says when it is done: true, they
- * went, and the box empties; false, they are still yours to send. [edited]: the words were changed.
+ * Enter sends and Shift+Enter starts a new line. [send] is handed the words, trimmed, and says when it is done: they went
+ * (null), and the box empties; or why they didn't, said over the box, and they are still yours to send. [edited]: the words
+ * were changed.
  * [key] keeps what you wrote while you are away from the page (each conversation its own).
  */
 @Composable
@@ -56,36 +64,40 @@ fun MessageDock(
     before: (@Composable () -> Unit)? = null,
     after: (@Composable () -> Unit)? = null,
     /** A second way to send what's written, by its words, beside the send (shown once something is written). */
-    also: Pair<String, (String, done: (Boolean) -> Unit) -> Unit>? = null,
+    also: Pair<String, (String, done: (why: String?) -> Unit) -> Unit>? = null,
     edited: () -> Unit = {},
-    send: (String, done: (Boolean) -> Unit) -> Unit,
+    send: (String, done: (why: String?) -> Unit) -> Unit,
 ) {
     val brand = LocalBrand.current
     var text by rememberSaveable(key) { mutableStateOf("") }
     var sending by androidx.compose.runtime.remember(key) { mutableStateOf(false) }
-    fun deliver(how: (String, (Boolean) -> Unit) -> Unit) {
+    var said by androidx.compose.runtime.remember(key) { mutableStateOf<String?>(null) }
+    fun deliver(how: (String, (String?) -> Unit) -> Unit) {
         val words = text.trim()
         if (words.isEmpty() || !enabled || sending) return
         sending = true
-        how(words) { went ->
+        said = null
+        how(words) { why ->
             sending = false
-            if (went && text.trim() == words) text = ""
+            said = why
+            if (why == null && text.trim() == words) text = ""
         }
     }
     // One big box (the owner's word, 27 November 2026): the words across all of it, and under them what leads on the left and
     // what sends on the right, the second way to send ([also]) beside Send.
     val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = Space.s3, vertical = Space.s2)) {
+        said?.let { Unsent(it) }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
             before?.invoke()
             ComposerBox(
                 focus = focus,
                 modifier = Modifier.weight(1f),
-                field = { ComposerField(text, { if (it != text) edited(); text = it }, placeholder, focus, enabled = enabled, enter = { deliver(send) }) },
+                field = { ComposerField(text, { if (it != text) { edited(); said = null }; text = it }, placeholder, focus, enabled = enabled, enter = { deliver(send) }) },
                 leading = { lead?.invoke() },
                 trailing = {
                     also?.let { (label, go) -> ComposerChoice(label, filled = false, ready = enabled && !sending && text.isNotBlank()) { deliver(go) } }
-                    ComposerDisc(SendIcon, "Send", ready = enabled && !sending && text.isNotBlank(), onClick = { deliver(send) })
+                    ComposerDisc(SendIcon, if (sending) "Sending" else "Send", ready = enabled && !sending && text.isNotBlank(), onClick = { deliver(send) })
                 },
             )
             after?.invoke()

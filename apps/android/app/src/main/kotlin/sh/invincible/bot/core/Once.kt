@@ -98,6 +98,9 @@ class Once(private val now: () -> Long = System::currentTimeMillis) {
 object Unknown {
     const val MAY_HAVE = "so it may have gone through"
 
+    /** Why a message's answer was lost, where its stream went quiet before a word of it. */
+    const val QUIET = "The link to your node went quiet"
+
     /** [why] its answer was lost, that it may have gone through, and what to do: [keyed], it is held to be sent as it was;
      * [byNode], the node says itself that it doesn't know (it was passed on, and lost there), and its key is done with. */
     fun said(why: String, keyed: Boolean, byNode: Boolean): String {

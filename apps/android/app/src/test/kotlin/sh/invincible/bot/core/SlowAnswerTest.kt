@@ -73,6 +73,22 @@ class SlowAnswerTest {
         }
     }
 
+    // A change sent with a key goes only to a node that begins every answer within a second and says a space every ten: one
+    // that says nothing for half a minute (three missed) isn't there, and whoever pressed Send isn't left a minute.
+    @Test fun aChangeSentWithAKeyIsWaitedForHalfAsLong() {
+        val still: (OutputStream) -> Unit = { Thread.sleep(20_000) }
+        TestNode(still).use { node ->
+            val c = NodeClient(node.origin, signer, NodePin().also { it.takesKeys = true }, waitMs = 60_000, keyedWaitMs = 300)
+            val began = System.nanoTime()
+            assertTrue(failed { c.once(Once(), "/api/loops/run", Json.obj("name" to "nightly")) }.unknown)
+            assertTrue("within its own wait, not any other's", System.nanoTime() - began < 15_000_000_000L)
+        }
+        // (A node from before it begins what it answers as its work ends: waited for as ever.)
+        TestNode({ out -> Thread.sleep(1_500); TestNode.answer("200 OK", "{}")(out) }).use { node ->
+            runBlocking { NodeClient(node.origin, signer, NodePin(), keyedWaitMs = 300).once(Once(), "/api/loops/run", Json.obj("name" to "nightly")) }
+        }
+    }
+
     // A GET's answer begins early only for one that says it reads a failure that comes late: one that doesn't is answered
     // when its work is done, and a read of more than a minute was "No answer" (measured on a real node, 75 s of work).
     @Test fun whatIsAskedSaysItReadsAFailureThatComesLateAndSignsIt() = runBlocking<Unit> {

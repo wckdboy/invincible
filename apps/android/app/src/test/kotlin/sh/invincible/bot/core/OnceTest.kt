@@ -368,6 +368,11 @@ class OnceTest {
         assertEquals(listOf("NodeClient.kt"), without.map { it.substringBefore(":") })
     }
 
+    @Test fun aMessageWhoseStreamWentQuietSaysWhatIsKnownOfIt() {
+        assertEquals("The link to your node went quiet, so it may have gone through. Sending the same again in the next five minutes won't do it twice.", Unknown.said(Unknown.QUIET, keyed = true, byNode = false))
+        assertEquals("The link to your node went quiet, so it may have gone through. Look before you do it again.", Unknown.said(Unknown.QUIET, keyed = false, byNode = false))
+    }
+
     @Test fun aFailureNobodyKnowsTheOutcomeOfSaysItInItsTitle() {
         val lost = NodeError(0, "Lost the connection to homelab, so it may have gone through. Look before you do it again.", unreachable = true, unknown = true)
         assertEquals("It may have gone through" to "Lost the connection to homelab. Look before you do it again.", Unknown.titled("Not sent", lost))

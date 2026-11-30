@@ -265,22 +265,20 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
             val one = Once.at("task ${task.id}")
             // (Sent whether or not the page is left meanwhile. One whose answer was lost, with these very words, goes where it
             // went first: a steer that landed, sent as a message once its task had ended, was said twice.)
-            fun deliver(words: String, path: String, body: Json.Obj, done: (Boolean) -> Unit) {
-                val c = app.client ?: return done(false)
+            fun deliver(words: String, path: String, body: Json.Obj, done: (String?) -> Unit) {
+                val c = app.client ?: return done("This phone isn't paired.")
                 app.launch {
                     try {
                         val again = one.lostWith(words)
                         val went = again?.path ?: path
                         c.once(one, went, again?.body ?: body)
-                        problem = null
-                        done(true)
+                        done(null)
                         if (went == "/api/team/tasks") return@launch app.refresh()
                         room = c.post("/api/team/room", Json.obj("id" to task.room))
                         list.toEnd()
                     } catch (e: NodeError) {
                         // (Its own words: it has ended, or has been steered as many times as one task takes.)
-                        problem = e.message
-                        done(false)
+                        done(e.message ?: "It wasn't sent.")
                     }
                 }
             }
@@ -288,7 +286,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
                 placeholder = if (running) "Steer this task…" else "Tell $name…",
                 key = "task:${task.id}",
                 hint = when (task.status) { "running" -> "Steered, $name is told at its next safe point"; "queued" -> "$name answers before starting on it"; else -> null },
-                also = if (running) "Queue for after it" to { words: String, done: (Boolean) -> Unit ->
+                also = if (running) "Queue for after it" to { words: String, done: (String?) -> Unit ->
                     deliver(words, "/api/team/tasks", Json.obj("room" to task.room, "assignee" to task.assignee, "title" to words.lineSequence().first().take(200), "goal" to words, "dependsOn" to listOf(task.id)), done)
                 } else null,
                 edited = one::edited,

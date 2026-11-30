@@ -128,6 +128,9 @@ class NodeClient(
     /** How long the next of an answer is waited for, whatever the whole takes: the node begins one within a second, and says
      * a space every ten until it is done. */
     private val waitMs: Int = 60_000,
+    /** The same for a change sent with a key, so to a node that begins every answer within a second: three of its spaces
+     * missed, as the web waits. */
+    private val keyedWaitMs: Int = 30_000,
 ) {
     private val host: String = runCatching { URL(origin).host }.getOrNull() ?: "the node"
 
@@ -193,11 +196,11 @@ class NodeClient(
         return unreachable(e)
     }
 
-    private suspend fun send(method: String, path: String, body: Json?, named: Boolean = true, whoami: Boolean = false): Json = withContext(Dispatchers.IO) {
+    private suspend fun send(method: String, path: String, body: Json?, named: Boolean = true, whoami: Boolean = false, wait: Int = waitMs): Json = withContext(Dispatchers.IO) {
         val bytes = body?.text()?.toByteArray(Charsets.UTF_8)
         val c = try {
             // (Whoami's proof is asked as it always was, of any node however old.)
-            open(method, if (whoami) path else RequestAuth.readsLate(path), bytes, waitMs, named, whoami)
+            open(method, if (whoami) path else RequestAuth.readsLate(path), bytes, wait, named, whoami)
         } catch (e: IOException) {
             throw unreachable(e)
         }
@@ -239,7 +242,7 @@ class NodeClient(
         // (Called off on its way, it may have gone through too.)
         var lost = true
         try {
-            val said = send("POST", path, if (keyed) sent.keyed else sent.body)
+            val said = send("POST", path, if (keyed) sent.keyed else sent.body, wait = if (keyed) minOf(keyedWaitMs, waitMs) else waitMs)
             lost = false
             ChangeKey.alreadyDone(said)?.let(repeated)
             return said

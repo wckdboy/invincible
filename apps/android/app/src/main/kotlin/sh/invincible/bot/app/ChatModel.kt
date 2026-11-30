@@ -305,7 +305,7 @@ class ChatModel(private val app: AppModel) {
 
     private fun ask(c: sh.invincible.bot.core.NodeClient, message: Asked) {
         asked = message
-        stream(message.takeIf { c.pin.takesKeys }) { alive -> c.chat(message.one, message.body, alive) }
+        stream(message, keyed = c.pin.takesKeys) { alive -> c.chat(message.one, message.body, alive) }
     }
 
     /**
@@ -341,9 +341,9 @@ class ChatModel(private val app: AppModel) {
      * Watches a turn's stream. It beats as the node's live stream does: silent for three of the node's beats (`beat`), or
      * when the live stream is lost or the network changes under it, it is gone (a half-open link, a node gone from the
      * network), and the turn is attached to again, which replays it from its start; with no turn to attach to yet, it says so.
-     * [mine]: your message, sent with its key, whose answer this is.
+     * [mine]: your message, whose answer this is; [keyed], sent with its key.
      */
-    private fun stream(mine: Asked? = null, events: (alive: () -> Unit) -> kotlinx.coroutines.flow.Flow<Json>) {
+    private fun stream(mine: Asked? = null, keyed: Boolean = false, events: (alive: () -> Unit) -> kotlinx.coroutines.flow.Flow<Json>) {
         leave()
         _live.value = true
         _problem.value = null
@@ -354,7 +354,7 @@ class ChatModel(private val app: AppModel) {
                 events { heard.set(android.os.SystemClock.elapsedRealtime()) }.collect { e -> take(e) }
                 finish("done")
             } catch (e: NodeError) {
-                finish("failed", e.message, lost = mine?.one?.lostWhere { true } != null)
+                finish("failed", e.message, lost = keyed && mine?.one?.lostWhere { true } != null)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -379,7 +379,9 @@ class ChatModel(private val app: AppModel) {
                 if (again != null) attachTo(again) else {
                     watch = null
                     _live.value = false
-                    finish("failed", "Its answer stopped coming: the link to the node went quiet. Open the chat again to read it.", lost = mine != null)
+                    // (Nobody knows whether a message of yours was taken; an answer attached to goes on at its node.)
+                    if (mine != null) finish("failed", Unknown.said(Unknown.QUIET, keyed, byNode = false), lost = keyed)
+                    else finish("failed", "Its answer stopped coming: the link to the node went quiet. Open the chat again to read it.")
                 }
             }
         }
@@ -404,8 +406,10 @@ class ChatModel(private val app: AppModel) {
 
     private fun finish(status: String, error: String? = null, lost: Boolean = false) {
         val now = System.currentTimeMillis()
+        // (Said under the answer it ended, once; where there is none to say it under, at the chat's foot.)
+        val under = _bubbles.value.lastOrNull()?.let { !it.mine && it.streaming } == true
         answer { if (it.streaming) it.copy(status = status, error = error ?: it.error, endedAt = it.endedAt ?: now, lost = lost) else it }
-        if (error != null) _problem.value = error
+        if (error != null && !under) _problem.value = error
     }
 
     /** One event of its answer (core's ChatStreamEvent); one this app doesn't read passes by. */

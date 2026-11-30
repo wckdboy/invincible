@@ -294,10 +294,11 @@ private fun Timeline(
             placeholder = placeholder,
             asTask = if (assignee != null) "Give it as a task" else null,
             taskPlaceholder = taskPlaceholder,
+            place = key,
             edited = { room?.let { Once.at("message $it").edited() } },
             onSend = { text, task, done ->
-                val r = room ?: return@Composer done(false)
-                val c = app.client ?: return@Composer done(false)
+                val r = room ?: return@Composer done("This conversation hasn't been read yet.")
+                val c = app.client ?: return@Composer done("This phone isn't paired.")
                 val one = Once.at("message $r")
                 // (Sent whether or not the page is left meanwhile: called off on its way it may have gone all the same.)
                 app.launch {
@@ -310,12 +311,11 @@ private fun Timeline(
                         } else {
                             c.once(one, "/api/team/messages", Json.obj("room" to r, "text" to text))
                         }
-                        done(true)
+                        done(null)
                         read()
                         app.refresh()
                     } catch (e: NodeError) {
-                        problem = e.message
-                        done(false)
+                        done(e.message ?: "It wasn't sent.")
                     }
                 }
             },
@@ -549,28 +549,33 @@ internal fun ShipDialog(app: AppModel, t: Json, done: () -> Unit) {
  * send): chosen, the + shows it (the task's mark in the ink) and [taskPlaceholder] is in the box.
  */
 @Composable
-fun Composer(placeholder: String, asTask: String?, stop: (() -> Unit)? = null, taskPlaceholder: String? = null, edited: () -> Unit = {}, onSend: (String, Boolean, done: (Boolean) -> Unit) -> Unit) {
-    var text by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var task by remember { mutableStateOf(false) }
+fun Composer(placeholder: String, asTask: String?, place: String, stop: (() -> Unit)? = null, taskPlaceholder: String? = null, edited: () -> Unit = {}, onSend: (String, Boolean, done: (why: String?) -> Unit) -> Unit) {
+    // (What you wrote is kept as the screen is drawn anew, turned or in another theme.)
+    var text by rememberSaveable(place) { mutableStateOf("") }
+    var sending by remember(place) { mutableStateOf(false) }
+    var said by remember(place) { mutableStateOf<String?>(null) }
+    var task by rememberSaveable(place) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     fun send() {
         val words = text.trim()
         if (words.isEmpty() || sending) return
         sending = true
-        // (The box empties once they went: words that didn't go are still yours to send.)
-        onSend(words, task) { went ->
+        said = null
+        // (The box empties once they went: words that didn't go are still yours to send, and why is said over it.)
+        onSend(words, task) { why ->
             sending = false
-            if (went && text.trim() == words) text = ""
+            said = why
+            if (why == null && text.trim() == words) text = ""
         }
     }
     // The pill, as the chat's: the same words as a task (a toggle) on the left, the words, and Send (or Stop) on the right.
     val brand = LocalBrand.current
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = Space.s3, vertical = Space.s2)) {
+        said?.let { Unsent(it) }
         ComposerBox(
             focus = focus,
-            field = { ComposerField(text, { if (it != text) edited(); text = it }, if (task && taskPlaceholder != null) taskPlaceholder else placeholder, focus, enter = ::send) },
+            field = { ComposerField(text, { if (it != text) { edited(); said = null }; text = it }, if (task && taskPlaceholder != null) taskPlaceholder else placeholder, focus, enter = ::send) },
             leading = {
                 if (asTask != null) {
                     Box {
@@ -592,7 +597,7 @@ fun Composer(placeholder: String, asTask: String?, stop: (() -> Unit)? = null, t
             },
             trailing = {
                 if (stop != null) ComposerDisc(StopIcon, "Stop", ready = true, onClick = stop)
-                else ComposerDisc(SendIcon, if (task) "Give it as a task" else "Send", ready = text.isNotBlank() && !sending, onClick = ::send)
+                else ComposerDisc(SendIcon, if (sending) "Sending" else if (task) "Give it as a task" else "Send", ready = text.isNotBlank() && !sending, onClick = ::send)
             },
         )
     }
