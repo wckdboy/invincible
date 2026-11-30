@@ -417,3 +417,12 @@ describe("a desk's sidebar's titles", () => {
     expect(value('.desk-row[data-depth="1"]', "padding-left")).toBe("22px");
   });
 });
+
+// (Seen on 30 November 2026: "Gave up" 2 px under the time beside it, on every row of Work.)
+test("a row's word stands on the line its age does: by its letters, never by the dot before them", () => {
+  const rule = (selector: string) => all.filter((r) => r.media.length === 0 && r.selectors.includes(selector)).map((r) => r.body).join(";");
+  expect(rule(".work-l2-stands")).toMatch(/align-items:\s*baseline/);
+  expect(rule(".work-word")).toMatch(/align-items:\s*baseline/);
+  // (The dot, or the tick, keeps to the middle of them, out of their line.)
+  for (const mark of [".work-word > .dot", ".work-word > svg"]) expect([mark, rule(mark)]).toEqual([mark, expect.stringMatching(/align-self:\s*center/)]);
+});
