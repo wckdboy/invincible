@@ -27,7 +27,9 @@ export const OAUTH_LIMITS = {
   /** Clients registered dynamically: past this, the oldest never used makes room. */
   registeredMax: 500,
   redirectUrisMax: 10,
-  /** A registration, an authorization, a token request, a revocation: each source's per minute. */
+  /** How often a grant's tokens are renewed in a day: far more than its fifteen minutes need, and a bound on what is kept of them. */
+  refreshesPerDay: 500,
+  /** A registration, an authorization, a token request or a revocation that fails: each source's per minute. */
   perMinute: { register: 10, authorize: 30, token: 60, revoke: 60 },
   /** And over all sources: what strangers from many places may ask, and the metadata documents fetched for them (so many at once). */
   inAllPerMinute: { register: 40, authorize: 120, metadata: 40 },
@@ -107,4 +109,4 @@ export function canonicalResource(raw: string): string | null {
 export type AuthorizeError = "invalid_request" | "unauthorized_client" | "access_denied" | "unsupported_response_type" | "invalid_scope" | "server_error" | "temporarily_unavailable" | "invalid_target";
 
 /** An error of the token endpoint (RFC 6749 §5.2; RFC 8707's invalid_target). */
-export type TokenError = "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "invalid_target";
+export type TokenError = "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "invalid_target" | "temporarily_unavailable";

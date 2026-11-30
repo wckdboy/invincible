@@ -130,7 +130,8 @@ export class Apps {
       this.limitReached(grant, "spend", `reached its spend limit ($${grant.dailyUsd.toFixed(2)} a day; $${event.left.toFixed(2)} left). Raise its limit in Settings → Permissions → Connected apps if you want it to do more.`);
       return;
     }
-    if (event.kind === "unfinished") return this.clear(grant.id);
+    if (event.kind === "ended") return this.clear(grant.id);
+    if (event.kind === "undone") return;
     if (event.kind === "reused") {
       this.opts.ledger({ class: "modify", target: grant.id, verdict: "deny", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} ${event.what} used twice: its grant ended` });
       this.opts.notice(appReusedNotice(grant.id), "alert", `"${grant.client.name}" had its sign-in used twice`, `A ${event.what} of the app "${grant.client.name}" was used twice, so someone else may hold one: its grant has ended, with every token it had, and it must be allowed again to connect.`);
@@ -235,7 +236,7 @@ export class Apps {
       const lacking = deciding.filter((s) => !p.scopes.includes(s as Scope));
       if (lacking.length) throw new AppError(403, `this device doesn't hold ${lacking.join(", ")}, so it can't approve it for an app`);
     }
-    const after = this.opts.auth.decide(grant.id, deciding, input.approve);
+    const after = this.opts.auth.decide(grant.id, deciding, input.approve, p.device);
     this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} ${input.approve ? "approved" : "declined"}=${deciding.join(",")} by=${p.device}` });
     if (after.waiting.length) this.waitingNotice(after);
     else this.opts.clearNotice(appWaitingNotice(grant.id));
@@ -245,7 +246,7 @@ export class Apps {
   limit(p: Asker, input: AppLimitInput): AppGrantView {
     this.yours(p);
     const grant = this.live(input.id);
-    const after = this.opts.auth.setDaily(grant.id, input.dailyUsd);
+    const after = this.opts.auth.setDaily(grant.id, input.dailyUsd, p.device);
     this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} usd/day=${input.dailyUsd} by=${p.device}` });
     this.opts.clearNotice(appLimitNotice(grant.id));
     this.told.delete(`${grant.id}:spend`);

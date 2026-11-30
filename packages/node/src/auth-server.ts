@@ -120,8 +120,10 @@ export interface PendingAuthorization {
 export type AuthEvent =
   | { kind: "reused"; grant: Grant; what: "code" | "refresh token" }
   | { kind: "ended-by-app"; grant: Grant }
-  /** You allowed it, and the app never came back for its tokens: its grant ended with its code. */
-  | { kind: "unfinished"; grant: Grant }
+  /** A grant ended, whatever ended it (you, the app, a token used twice, its days, its device removed, never finished). */
+  | { kind: "ended"; grant: Grant; why: string }
+  /** A device that had approved scopes of it, or raised its day, is yours no more: what that took with it. */
+  | { kind: "undone"; grant: Grant; scopes: string[] }
   /** Something it asked would have spent past its day (refused), or what it spent took it there. */
   | { kind: "limit"; grant: Grant; usd: number; left: number };
 
@@ -146,7 +148,7 @@ export interface AuthServerOptions {
   fetch?: typeof fetch;
   /** How a metadata document's host is resolved, to refuse a private one (tests: a stand-in). */
   lookup?: (host: string) => Promise<string[]>;
-  /** Whether the device that allowed a grant is still yours: revoked, what it allowed ends with it. Absent: it is. */
+  /** Whether a device that allowed a grant, or approved something of one, is still yours: revoked, what it gave ends with it. Absent: it is. */
   stands?: (device: string) => boolean;
   now?: () => number;
   onEvent?: (event: AuthEvent) => void;
@@ -160,6 +162,10 @@ const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'
 
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...HEADERS, ...CORS, ...extra } });
 const tokenError = (error: TokenError, description: string, status = 400): Response => json({ error, error_description: description }, status);
+/** Told to come back: what fails too often, or a grant renewed past its day's share. */
+const waitFor = (seconds: number, description: string): Response => json({ error: "temporarily_unavailable" satisfies TokenError, error_description: description }, 429, { "retry-after": String(Math.max(1, Math.ceil(seconds))) });
+/** Until the next window of a fixed minute (Limits). */
+const nextMinute = (now: number): number => (60_000 - (now % 60_000)) / 1000;
 
 const escape = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** A page of the node's own: what the authorization endpoint says when it can't send you back to the app. */
@@ -223,6 +229,8 @@ interface GrantRow {
   terms: string;
   agents: string;
   daily_usd: number;
+  /** Who gave what, beyond the consent: each scope approved and by which device, and each limit set, in order (Given). */
+  given: string;
   by: string;
   created_at: number;
   expires_at: number;
@@ -231,14 +239,25 @@ interface GrantRow {
   used_at: number | null;
 }
 
-const grantOf = (row: GrantRow): Grant => ({
+/** What was given beyond the consent: a device's approval of a scope, and the limits set since, in order. */
+interface Given {
+  scopes: Record<string, string>;
+  daily: { by: string; usd: number }[];
+}
+const givenOf = (row: GrantRow): Given => ({ scopes: {}, daily: [], ...(JSON.parse(row.given) as Partial<Given>) });
+
+/**
+ * A grant as it stands: the consent's, with what devices still yours gave it since. A scope whose approver is yours no
+ * more waits again; a limit such a device set counts only where it is the lower, so no removal raises what an app may commit.
+ */
+const grantOf = (row: GrantRow, stands: (device: string) => boolean): Grant => ({
   id: row.id,
   resource: row.resource,
   client: { id: row.client, kind: row.kind as AuthClient["kind"], name: row.name, redirect: row.redirect },
-  scopes: JSON.parse(row.scopes) as string[],
-  waiting: JSON.parse(row.waiting) as string[],
+  scopes: [...(JSON.parse(row.scopes) as string[]), ...Object.entries(givenOf(row).scopes).filter(([, by]) => stands(by)).map(([scope]) => scope)],
+  waiting: [...(JSON.parse(row.waiting) as string[]), ...Object.entries(givenOf(row).scopes).filter(([, by]) => !stands(by)).map(([scope]) => scope)],
   agents: JSON.parse(row.agents) as string[],
-  dailyUsd: row.daily_usd,
+  dailyUsd: givenOf(row).daily.reduce((usd, set) => (stands(set.by) ? set.usd : Math.min(usd, set.usd)), row.daily_usd),
   principal: appArm(row.id),
   terms: JSON.parse(row.terms) as Record<string, unknown>,
   by: row.by,
@@ -299,6 +318,7 @@ export class AuthServer {
     const columns = new Set(this.db.query<{ name: string }, []>("PRAGMA table_info(oauth_grants)").all().map((c) => c.name));
     if (!columns.has("agents")) this.db.exec("ALTER TABLE oauth_grants ADD COLUMN agents TEXT NOT NULL DEFAULT '[]'");
     if (!columns.has("daily_usd")) this.db.exec("ALTER TABLE oauth_grants ADD COLUMN daily_usd REAL NOT NULL DEFAULT 0");
+    if (!columns.has("given")) this.db.exec("ALTER TABLE oauth_grants ADD COLUMN given TEXT NOT NULL DEFAULT '{}'");
     // What each grant committed, whichever resource it acts at: one day's money, counted once (`charge`, `spent`).
     this.db.exec(`CREATE TABLE IF NOT EXISTS oauth_spend (id INTEGER PRIMARY KEY, grant_id TEXT NOT NULL, usd REAL NOT NULL, what TEXT NOT NULL, key TEXT, at INTEGER NOT NULL)`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS oauth_spend_grant ON oauth_spend (grant_id, at)`);
@@ -544,7 +564,11 @@ export class AuthServer {
     if (cannot) return page("This app can't connect", `Where it asked to return can't be opened: ${cannot}.`, 400);
     if (!redirectRegistered(client.redirectUris, redirect)) return page("This app can't connect", "Where it asked to return isn't one of the addresses its own metadata names.", 400);
     const state = one("state");
+    // Back to the app only where you allowed it already, at that very redirect: for anyone else's it would be an open
+    // redirector (RFC 9700 §4.11.2), so a failure before you are asked is a page of the node's.
+    const known = this.grants().some((g) => g.client.id === client.id && g.client.redirect === redirect && this.alive(g));
     const back = (error: AuthorizeError, description: string): Response => {
+      if (!known) return page("This app can't connect", `It asked wrongly (${error}): ${description}.`, 400);
       const to = new URL(redirect);
       to.searchParams.set("error", error);
       to.searchParams.set("error_description", description);
@@ -667,9 +691,20 @@ export class AuthServer {
 
   // ---- Tokens ---------------------------------------------------------------
 
+  /**
+   * The token endpoint. What succeeds is never counted, so nothing that fails from the same place locks out a good code or
+   * token; what fails is, by its source, and past its share says only to come back (a token used twice ends its grant all
+   * the same).
+   */
   private async token(req: Request, origin: string, source: string): Promise<Response> {
+    const answer = await this.exchange(req, origin);
     const now = this.now();
-    if (!this.limits.allow(`token:${source}`, OAUTH_LIMITS.perMinute.token, now)) return tokenError("invalid_request", "too many token requests from here: try again in a minute", 429);
+    if (answer.status === 200 || answer.status === 429 || this.limits.allow(`token:${source}`, OAUTH_LIMITS.perMinute.token, now)) return answer;
+    return waitFor(nextMinute(now), "too many token requests that failed from here: try again in a minute");
+  }
+
+  private async exchange(req: Request, origin: string): Promise<Response> {
+    const now = this.now();
     const form = await this.form(req);
     if (!form) return tokenError("invalid_request", "a token request is a form (application/x-www-form-urlencoded), each parameter once");
     const type = form.get("grant_type");
@@ -722,6 +757,8 @@ export class AuthServer {
       if (canonical && canonical !== this.resourceUrl(origin, grant.resource)) return tokenError("invalid_target", "that refresh token is for another resource");
       const narrowed = form.get("scope");
       if (narrowed && narrowed.split(" ").some((s) => s && !grant.scopes.includes(s))) return tokenError("invalid_scope", "a refresh asks only for scopes the grant holds");
+      const { n } = this.db.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM oauth_tokens WHERE grant_id = ? AND kind = 'refresh' AND used_at > ?").get(grant.id, now - 86_400_000)!;
+      if (n >= OAUTH_LIMITS.refreshesPerDay) return waitFor(3600, "this app renewed its tokens too often today: try again later");
       this.db.query("UPDATE oauth_tokens SET used_at = ? WHERE hash = ?").run(now, sha256B64u(refresh));
       return this.issue(grant, now);
     }
@@ -749,8 +786,9 @@ export class AuthServer {
     const insert = this.db.query("INSERT INTO oauth_tokens (hash, kind, grant_id, expires_at, used_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)");
     insert.run(sha256B64u(access), "access", grant.id, accessEnds, now);
     insert.run(sha256B64u(refresh), "refresh", grant.id, grant.expiresAt, now);
-    // Spent tokens of its own go as new ones come, so a grant's rows stay few.
-    this.db.query("DELETE FROM oauth_tokens WHERE grant_id = ? AND ((kind = 'access' AND expires_at <= ?) OR (kind = 'refresh' AND used_at IS NOT NULL AND used_at < ?))").run(grant.id, now, now - 24 * 60 * 60_000);
+    // Its spent access tokens go as new ones come. Its used refresh tokens stay as long as its grant does: one used again,
+    // however late, is known for what it is (refreshesPerDay bounds how many there are).
+    this.db.query("DELETE FROM oauth_tokens WHERE grant_id = ? AND kind = 'access' AND expires_at <= ?").run(grant.id, now);
     return json({ access_token: access, token_type: "Bearer", expires_in: Math.max(1, Math.floor((accessEnds - now) / 1000)), refresh_token: refresh, scope: grant.scopes.join(" ") });
   }
 
@@ -793,12 +831,35 @@ export class AuthServer {
 
   grant(id: string): Grant | null {
     const row = this.db.query<GrantRow, [string]>("SELECT * FROM oauth_grants WHERE id = ?").get(id);
-    return row ? grantOf(row) : null;
+    return row ? grantOf(row, this.stands) : null;
   }
 
   /** Whether a grant is in force: not ended, not past its end, and given by a device that is still yours. */
   alive(grant: Grant): boolean {
-    return grant.revokedAt === null && grant.expiresAt > this.now() && (this.opts.stands?.(grant.by) ?? true);
+    return grant.revokedAt === null && grant.expiresAt > this.now() && this.stands(grant.by);
+  }
+
+  private readonly stands = (device: string): boolean => this.opts.stands?.(device) ?? true;
+
+  /**
+   * What time and a removed device did, said and kept: a grant past its days or whose device is gone ends, and what a
+   * device that is gone approved or raised is undone, each told once. (Neither waits for this: `alive` and every reading of
+   * a grant hold to it already.)
+   */
+  sweep(): void {
+    for (const row of this.db.query<GrantRow, []>("SELECT * FROM oauth_grants WHERE revoked_at IS NULL").all()) {
+      const grant = grantOf(row, this.stands);
+      if (grant.expiresAt <= this.now()) this.end(row.id, "its days were over");
+      else if (!this.stands(row.by)) this.end(row.id, "its device was removed");
+      else {
+        const given = givenOf(row);
+        const gone = Object.entries(given.scopes).filter(([, by]) => !this.stands(by)).map(([scope]) => scope);
+        if (!gone.length && given.daily.every((set) => this.stands(set.by))) continue;
+        for (const scope of gone) delete given.scopes[scope];
+        this.db.query("UPDATE oauth_grants SET waiting = ?, given = ?, daily_usd = ? WHERE id = ?").run(JSON.stringify(grant.waiting), JSON.stringify({ ...given, daily: [] } satisfies Given), grant.dailyUsd, row.id);
+        this.opts.onEvent?.({ kind: "undone", grant: this.grant(row.id)!, scopes: gone });
+      }
+    }
   }
 
   /** Every grant, the latest first; one whose app never came back for its tokens ends here, with its code. */
@@ -806,17 +867,19 @@ export class AuthServer {
     const unfinished = this.db
       .query<{ id: string }, [number]>("SELECT id FROM oauth_grants WHERE revoked_at IS NULL AND created_at <= ? AND NOT EXISTS (SELECT 1 FROM oauth_tokens WHERE grant_id = oauth_grants.id AND kind = 'refresh')")
       .all(this.now() - OAUTH_LIMITS.codeTtlMs);
-    for (const { id } of unfinished) if (this.end(id, "never finished")) this.opts.onEvent?.({ kind: "unfinished", grant: this.grant(id)! });
+    for (const { id } of unfinished) this.end(id, "never finished");
     const rows = resource
       ? this.db.query<GrantRow, [string]>("SELECT * FROM oauth_grants WHERE resource = ? ORDER BY created_at DESC").all(resource)
       : this.db.query<GrantRow, []>("SELECT * FROM oauth_grants ORDER BY created_at DESC").all();
-    return rows.map(grantOf);
+    return rows.map((row) => grantOf(row, this.stands));
   }
 
-  /** A grant ends: its tokens are gone at once, and it is kept as ended (by whom or why). False if it had ended. */
+  /** A grant ends: its tokens are gone at once, and it is kept as ended (by whom or why), and told. False if it had ended. */
   end(id: string, why: string): boolean {
     this.endTokens(id);
-    return this.db.query("UPDATE oauth_grants SET revoked_at = ?, ended = ? WHERE id = ? AND revoked_at IS NULL").run(this.now(), why, id).changes > 0;
+    const ended = this.db.query("UPDATE oauth_grants SET revoked_at = ?, ended = ? WHERE id = ? AND revoked_at IS NULL").run(this.now(), why, id).changes > 0;
+    if (ended) this.opts.onEvent?.({ kind: "ended", grant: this.grant(id)!, why });
+    return ended;
   }
 
   private endTokens(grant: string): void {
@@ -824,15 +887,24 @@ export class AuthServer {
     for (const [hash, c] of this.codes) if (c.grant === grant) this.codes.delete(hash);
   }
 
-  /** What it waits for, decided: approved scopes move to what it holds; declined ones are dropped. */
-  decide(id: string, scopes: readonly string[], approve: boolean): Grant {
-    const grant = this.grant(id);
-    if (!grant) throw new Error("no such grant");
-    const deciding = grant.waiting.filter((s) => scopes.includes(s));
-    const held = approve ? [...new Set([...grant.scopes, ...deciding])] : grant.scopes;
-    const waiting = grant.waiting.filter((s) => !deciding.includes(s));
-    this.db.query("UPDATE oauth_grants SET scopes = ?, waiting = ? WHERE id = ?").run(JSON.stringify(held), JSON.stringify(waiting), id);
+  /** What it waits for, decided: approved scopes are its, by whom (while that device is yours); declined ones are dropped. */
+  decide(id: string, scopes: readonly string[], approve: boolean, by: string): Grant {
+    const row = this.row(id);
+    const deciding = grantOf(row, this.stands).waiting.filter((s) => scopes.includes(s));
+    const given = givenOf(row);
+    for (const scope of deciding) {
+      delete given.scopes[scope];
+      if (approve) given.scopes[scope] = by;
+    }
+    const waiting = (JSON.parse(row.waiting) as string[]).filter((s) => !deciding.includes(s));
+    this.db.query("UPDATE oauth_grants SET waiting = ?, given = ? WHERE id = ?").run(JSON.stringify(waiting), JSON.stringify(given), id);
     return this.grant(id)!;
+  }
+
+  private row(id: string): GrantRow {
+    const row = this.db.query<GrantRow, [string]>("SELECT * FROM oauth_grants WHERE id = ?").get(id);
+    if (!row) throw new Error("no such grant");
+    return row;
   }
 
   setTerms(id: string, terms: Record<string, unknown>): Grant {
@@ -840,9 +912,14 @@ export class AuthServer {
     return this.grant(id)!;
   }
 
-  /** What a grant may commit a day, in US dollars, from now on (0: nothing that spends). */
-  setDaily(id: string, usd: number): Grant {
-    this.db.query("UPDATE oauth_grants SET daily_usd = ? WHERE id = ?").run(Number.isFinite(usd) && usd > 0 ? usd : 0, id);
+  /** What a grant may commit a day, in US dollars, from now on (0: nothing that spends), as a device of yours set it. */
+  setDaily(id: string, usd: number, by: string): Grant {
+    const row = this.row(id);
+    const given = givenOf(row);
+    // (The oldest of many goes, folded into what it was set from: what stands is the same.)
+    const daily = [...given.daily, { by, usd: Number.isFinite(usd) && usd > 0 ? usd : 0 }];
+    const first = daily.length > 32 ? daily.shift()! : null;
+    this.db.query("UPDATE oauth_grants SET given = ?, daily_usd = ? WHERE id = ?").run(JSON.stringify({ ...given, daily }), first ? (this.stands(first.by) ? first.usd : Math.min(row.daily_usd, first.usd)) : row.daily_usd, id);
     return this.grant(id)!;
   }
 

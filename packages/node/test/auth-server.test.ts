@@ -144,8 +144,9 @@ describe("where it serves", () => {
 });
 
 describe("authorization", () => {
-  test("no PKCE is refused, back at the app, with iss and state", async () => {
+  test("no PKCE is refused, back at an app you allowed already, with iss and state", async () => {
     const w = world();
+    await connected(w);
     const response = (await get(w, authorizeUrl({ code_challenge: null, code_challenge_method: null })))!;
     expect(response.status).toBe(303);
     const back = errorOf(response);
@@ -157,12 +158,14 @@ describe("authorization", () => {
 
   test("plain PKCE is refused, and so is a challenge with no method (plain, by default)", async () => {
     const w = world();
+    await connected(w);
     expect(errorOf((await get(w, authorizeUrl({ code_challenge_method: "plain", code_challenge: VERIFIER })))!).get("error")).toBe("invalid_request");
     expect(errorOf((await get(w, authorizeUrl({ code_challenge_method: null })))!).get("error")).toBe("invalid_request");
   });
 
   test("a resource that isn't this node's is refused (RFC 8707), and none named is too", async () => {
     const w = world();
+    await connected(w);
     expect(errorOf((await get(w, authorizeUrl({ resource: "https://other.example.test/mcp" })))!).get("error")).toBe("invalid_target");
     expect(errorOf((await get(w, authorizeUrl({ resource: null })))!).get("error")).toBe("invalid_target");
     // Its canonical form: a final slash is the same resource.
@@ -270,7 +273,7 @@ describe("tokens", () => {
     expect(w.auth.verify(first.access_token, "/mcp").ok).toBe(true);
     expect((await (await post(w, "/oauth/token", form))!.json()).error).toBe("invalid_grant");
     expect(w.auth.verify(first.access_token, "/mcp").ok).toBe(false);
-    expect(w.events.map((e) => e.kind)).toEqual(["reused"]);
+    expect(w.events.map((e) => e.kind)).toEqual(["ended", "reused"]);
   });
 
   test("a code past five minutes is refused", async () => {
@@ -348,7 +351,7 @@ describe("tokens", () => {
     expect((await reuse.json()).error).toBe("invalid_grant");
     expect(w.auth.verify(rotated.access_token, "/mcp").ok).toBe(false);
     expect((await (await post(w, "/oauth/token", { grant_type: "refresh_token", refresh_token: rotated.refresh_token, client_id: CIMD }))!.json()).error).toBe("invalid_grant");
-    expect(w.events.map((e) => [e.kind, e.kind === "reused" ? e.what : ""])).toEqual([["reused", "refresh token"]]);
+    expect(w.events.map((e) => [e.kind, e.kind === "reused" ? e.what : e.kind === "ended" ? e.why : ""])).toEqual([["ended", "reused"], ["reused", "refresh token"]]);
   });
 
   test("a refresh token is its app's alone", async () => {
@@ -371,8 +374,8 @@ describe("tokens", () => {
     const id = await asked(w);
     const { grant } = w.auth.consent(id, { allow: true, scopes: ["mind:read"], waiting: ["sandbox", "connect", "vault:write"], agents: [], dailyUsd: 0, terms: {}, expiresAt: w.clock.now + 86_400_000, by: "c_owner" }, ORIGIN);
     expect(grant!.waiting).toEqual(["sandbox", "connect"]);
-    expect(w.auth.decide(grant!.id, ["sandbox"], true)).toMatchObject({ scopes: ["mind:read", "sandbox"], waiting: ["connect"] });
-    expect(w.auth.decide(grant!.id, ["connect"], false)).toMatchObject({ scopes: ["mind:read", "sandbox"], waiting: [] });
+    expect(w.auth.decide(grant!.id, ["sandbox"], true, "c_owner")).toMatchObject({ scopes: ["mind:read", "sandbox"], waiting: ["connect"] });
+    expect(w.auth.decide(grant!.id, ["connect"], false, "c_owner")).toMatchObject({ scopes: ["mind:read", "sandbox"], waiting: [] });
   });
 });
 
@@ -447,6 +450,6 @@ describe("a grant's day: one count, whichever resource it acts at", () => {
     expect(w.auth.charge(paid, 1, "a task", () => "kept-1").ok).toBe(true);
     expect(w.auth.committed(paid.id)).toBe(1);
     // A limit raised from now on.
-    expect(w.auth.left(w.auth.setDaily(paid.id, 3))).toBe(2);
+    expect(w.auth.left(w.auth.setDaily(paid.id, 3, "c_owner"))).toBe(2);
   });
 });
