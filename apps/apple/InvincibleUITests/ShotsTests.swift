@@ -147,6 +147,8 @@ final class ShotsTests: XCTestCase {
         let node = try DevNode.named()
         let chats = try node.seeded()
         let tasks = try node.tasks()
+        if tasks.shipped != nil { try node.repository(true) }
+        defer { if tasks.shipped != nil { try? node.repository(false) } }
         let app = XCUIApplication()
         defer { if !appearanceGiven { XCUIDevice.shared.appearance = .light } }
         for look in pictured {
@@ -179,6 +181,12 @@ final class ShotsTests: XCTestCase {
                         if summary.exists { summary.swipeUp() }
                         settle(1.5)
                         shot("25-proof-summary-foot", look)
+                        // Its files, and their diff, a tap away over it.
+                        if tapIfThere(middled(app.descendants(matching: .any)["proof.diff"], app), app) {
+                            settle(3)
+                            shot("25-proof-diff", look)
+                            dismissSheet(app)
+                        }
                         if UIDevice.current.userInterfaceIdiom != .pad { dismissSheet(app) }
                     }
                 }

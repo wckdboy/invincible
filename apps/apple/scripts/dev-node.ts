@@ -45,6 +45,8 @@ import { spawned } from "../../../bench/spawned.ts";
  *                                  twenty): { count, rooms } (rooms: those of more than one agent, each a row of the list)
  *   GET  /__dev/tasks              the fixture's tasks by what they show: { working, failed, proven, shipped } (proven:
  *                                  --heavy's; shipped: the one its chat gave, proven and shipped as a pull request)
+ *   POST /__dev/repository?on=1|0  --heavy's Designer, whose task the chat gave, with a repository or without, so what
+ *                                  that task changed is read (its files, their diff): { on }
  *   GET  /__dev/approvals          the approvals held for you (the release bot's outward posts), oldest first: { ids }
  *   GET  /__dev/model              when a stand-in model last sent the last word of an answer: { lastWordAt } (ms)
  *   GET  /__dev/chats              --heavy's kept chats with the primary: { long: [ids], shown, given } (long: its three
@@ -352,7 +354,7 @@ const model = Bun.serve({
     if (asked.includes(GIVE_TWO) && offered.has("team_give")) {
       if (turns.at(-1)?.role === "tool") return stream("Two of the agents have it: one restores the workspace, the other checks the missing-file case. I'll say when each is proven.", 0);
       const give = (index: number, title: string, goal: string, gate: string) => ({ index, id: `call_give_${index}`, type: "function", function: { name: "team_give", arguments: JSON.stringify({ title, goal, gates: [gate] }) } });
-      const calls = [give(0, "Restore the last workspace", "TASK_PROVE_given1 TASK_GIVEN_RESTORE: reopen the last workspace at startup, with a regression test.", "bun test workspace # gate-prove-given1"), give(1, "Check the missing-file case", "TASK_KEEP TASK_GIVEN_CHECK: replay the missing-file case and check its fallback.", "test -f result.txt # gate-given")];
+      const calls = [give(0, "Check the missing-file case", "TASK_KEEP TASK_GIVEN_CHECK: replay the missing-file case and check its fallback.", "test -f result.txt # gate-given"), give(1, "Restore the last workspace", "TASK_PROVE_given1 TASK_GIVEN_RESTORE: reopen the last workspace at startup, with a regression test.", "bun test workspace # gate-prove-given1")];
       return new Response([{ choices: [{ delta: { tool_calls: calls } }] }, { choices: [{ delta: {}, finish_reason: "tool_calls" }] }].map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
     }
     if (asked.includes("A look you set yourself")) return stream("I looked again, as I said I would: the importer check is still at its first command. Nothing needs you yet.", 30);
@@ -647,18 +649,26 @@ if (heavy) {
   const gaveTwo = ((await admin("team")).tasks as { id: string; title: string }[]).filter((task) => task.title === "Restore the last workspace" || task.title === "Check the missing-file case");
   await until("the tasks the chat gave to end", async () => (await Promise.all(gaveTwo.map((task) => ended(task.id)()))).every(Boolean), 120_000).catch((error) => say((error as Error).message));
   await admin("setUsageBudget", { usd: 1, per: "day" });
+  // Write-first on again once the node has let both ends be (it looks at them on its own tick), as every other test has it.
+  if (routes.teamFirst) {
+    const { Database } = await import("bun:sqlite");
+    const chats = new Database(join(home.dir, "chats.db"), { readonly: true });
+    await until("the ends of what the chat gave to be let be", () => gaveTwo.length > 0 && chats.query<{ n: number }, [string]>("SELECT count(*) AS n FROM handoffs WHERE conversation = ? AND told IS NOT NULL").get(givenChat ?? "")?.n === gaveTwo.length, 90_000).catch((error) => say((error as Error).message));
+    chats.close();
+    await admin("teamFirst", { on: true });
+  }
   const restore = gaveTwo.find((task) => task.title === "Restore the last workspace");
   const check = gaveTwo.find((task) => task.title === "Check the missing-file case");
   {
     const { Database } = await import("bun:sqlite");
     const db = new Database(join(home.dir, "team.db"));
-    // Their runs as long as a real one's, in the moments before they ended (a stand-in's take a second): the restore given,
-    // begun a second later and done in 42 s; the check given a second after it, begun at 3 s and done at 1 min 30 s.
+    // Their runs as long as a real one's, in the moments before they ended (a stand-in's take a second): the check given,
+    // begun a second later and done in 42 s; the restore given a second after it, begun at 3 s and done at 1 min 30 s.
     const records = ((await admin("team")).tasks as { id: string; record?: { endedAt: number } }[]).filter((task) => task.id === restore?.id || task.id === check?.id);
     const given = Math.max(Date.now() - 120_000, ...records.map((task) => task.record?.endedAt ?? 0)) - 93_000;
     const timed = db.query("UPDATE team_jobs SET created_at = ?, data = json_set(json_set(data, '$.record.startedAt', ?), '$.record.endedAt', ?) WHERE id = ? AND json_extract(data, '$.record') IS NOT NULL");
-    if (restore) timed.run(given, given + 1_000, given + 43_000, restore.id);
-    if (check) timed.run(given + 1_000, given + 3_000, given + 93_000, check.id);
+    if (check) timed.run(given, given + 1_000, given + 43_000, check.id);
+    if (restore) timed.run(given + 1_000, given + 3_000, given + 93_000, restore.id);
     if (restore) {
       db.query("UPDATE team_jobs SET data = json_set(data, '$.shipped', json(?)) WHERE id = ?").run(JSON.stringify({ url: "https://github.com/example/workspace/pull/128", pr: 128 }), restore.id);
       shippedFixture = restore.id;
@@ -813,6 +823,13 @@ const front = Bun.serve({
         if (!blackhole) for (const go of unblocked.splice(0)) go();
         say(`the link is ${blackhole ? "dead (a black hole)" : "back"}`);
         return Response.json({ blackhole, at: Date.now() });
+      }
+      // The designer's work in a repository or not: only while a picture needs what it changed read (a repository's task
+      // wants the GitHub connector, so none given meanwhile would end well).
+      if (control === "repository" && req.method === "POST") {
+        const on = url.searchParams.get("on") === "1";
+        await admin("saveAgent", { id: "designer", name: "Designer", role: "planner", instructions: "Keeps the apps' screens consistent, and measures them.", ...(on ? { repository: "https://github.com/example/workspace" } : {}) });
+        return Response.json({ on });
       }
       if (control === "tasks") return Response.json({ working: syncing.id, failed: failing.id, proven: provenFixture, shipped: shippedFixture });
       if (control === "approvals") return Response.json({ ids: heldApprovals });

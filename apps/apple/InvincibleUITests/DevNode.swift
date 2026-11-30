@@ -168,6 +168,9 @@ struct DevNode {
         var shipped: String? = nil
     }
 
+    /// --heavy's Designer, whose task the chat gave, with a repository or without: with one, what that task changed is read.
+    func repository(_ on: Bool) throws { _ = try fetch("repository?on=\(on ? 1 : 0)", method: "POST") }
+
     func tasks() throws -> Tasks { try JSONDecoder().decode(Tasks.self, from: fetch("tasks")) }
 
     /// The approvals held for you (the release bot's outward posts, no agent's), oldest first.
