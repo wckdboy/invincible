@@ -5529,7 +5529,7 @@ export function createApp(ctx: AppContext) {
     },
     outsideTasks: (_input, p) => {
       ownerOrPrimary(p);
-      return { tasks: outsideOf().tasks() };
+      return { agents: outsideOf().agents(), tasks: outsideOf().tasks() };
     },
     outsideTask: (input, p) => {
       ownerOrPrimary(p);

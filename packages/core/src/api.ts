@@ -1595,7 +1595,7 @@ export const routes = {
   setOutsideAgent: { method: "POST", path: "/api/a2a/agents/set", scope: "fleet:admin", input: OutsideSetInput },
   /** Remove it: its tasks stay as they ended; one under way is let go of. Yours alone. */
   removeOutsideAgent: { method: "POST", path: "/api/a2a/agents/remove", scope: "brain:write", input: OutsideIdInput },
-  /** The tasks given to outside agents, newest first: each one's state, what it said, its result and its receipt. You or your agent. */
+  /** The tasks given to outside agents, newest first (each one's state, what it said, its result and its receipt), and the agents as outsideAgents says them: one read for a page that shows both. You or your agent. */
   outsideTasks: { method: "GET", path: "/api/a2a/tasks", scope: "mind:read", input: null },
   /** One of them. You or your agent. */
   outsideTask: { method: "POST", path: "/api/a2a/task", scope: "mind:read", input: OutsideTaskIdInput },
