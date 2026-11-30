@@ -1,4 +1,5 @@
 import { type AccountFacts, type AccountSignInView, randomId } from "@invincible/core";
+import { plainly } from "@invincible/models";
 import { bytesWithin } from "./bounded.ts";
 import { ForgeError, GITHUB_WEB } from "./forge-accounts.ts";
 
@@ -29,14 +30,15 @@ const TOKEN_SHAPE = /^[\x21-\x7e]{8,1000}$/;
 async function posted(fetchFn: typeof fetch, url: string, fields: Record<string, string>): Promise<Record<string, unknown>> {
   let response: Response;
   try {
-    response = await fetchFn(url, {
+    response = await plainly(fetchFn, (why) => new ForgeError(502, `GitHub's sign-in: ${why}`))(url, {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded", "user-agent": "Invincible" },
       body: new URLSearchParams(fields).toString(),
       redirect: "error",
       signal: AbortSignal.timeout(20_000),
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof ForgeError) throw error;
     throw new ForgeError(502, "GitHub's sign-in couldn't be reached");
   }
   // (Read as it comes, cut the byte it passes 64 KiB: never read whole first. Its timeout holds over the read too.)

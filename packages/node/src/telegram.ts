@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { ATTACHMENT_LIMITS, type AttachmentRef, b64u, type ChatStreamEvent, clientIdentity, type ClientIdentity, type DeviceId, fromB64u, newClientSecret, type Scope, signRequest } from "@invincible/core";
-import { sseData } from "@invincible/models";
+import { plainly, sseData } from "@invincible/models";
 import type { Vault } from "@invincible/ledger";
 import { cappedBytes, keepFile } from "./chat-files.ts";
 import { telegramAnswer } from "./chat-format.ts";
@@ -275,7 +275,7 @@ export class TelegramGateway {
       const found = await this.call<{ file_path?: string }>("getFile", { file_id: file.id });
       // (Where Telegram keeps it, as it said: a path of its own, never one that climbs.)
       if (!found.file_path || !/^[\w./-]{1,300}$/.test(found.file_path) || found.file_path.includes("..")) return { refused: "Telegram didn't hand it over" };
-      const response = await this.fetch(`${this.base}/file/bot${this.o.vault.reveal(TELEGRAM_TOKEN_SECRET)}/${found.file_path}`, { redirect: "manual" });
+      const response = await plainly(this.fetch)(`${this.base}/file/bot${this.o.vault.reveal(TELEGRAM_TOKEN_SECRET)}/${found.file_path}`, { redirect: "manual" });
       if (!response.ok) return { refused: `Telegram answered ${response.status}` };
       const bytes = await cappedBytes(response, ATTACHMENT_LIMITS.imageBytes);
       if (!bytes) return { refused: "it's over 5 MB" };

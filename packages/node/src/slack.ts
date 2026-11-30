@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { ATTACHMENT_LIMITS, type AttachmentRef, b64u, type ChatStreamEvent, clientIdentity, type ClientIdentity, type DeviceId, fromB64u, newClientSecret, type Scope, signRequest } from "@invincible/core";
-import { sseData } from "@invincible/models";
+import { plainly, sseData } from "@invincible/models";
 import type { Vault } from "@invincible/ledger";
 import { cappedBytes, keepFile } from "./chat-files.ts";
 import { slackAnswer } from "./chat-format.ts";
@@ -421,7 +421,7 @@ export class SlackGateway {
     const host = this.o.slackBase ? new URL(this.o.slackBase).origin : null;
     if (!(from.protocol === "https:" && from.hostname === "files.slack.com") && from.origin !== host) return { refused: "it isn't on Slack's own file host" };
     try {
-      const response = await this.fetch(from, { headers: { authorization: `Bearer ${this.o.vault.reveal(SLACK_BOT_SECRET)}` }, redirect: "manual" });
+      const response = await plainly(this.fetch)(from, { headers: { authorization: `Bearer ${this.o.vault.reveal(SLACK_BOT_SECRET)}` }, redirect: "manual" });
       if (!response.ok) return { refused: response.status === 403 ? "the app can't read files (give it files:read, then install it again)" : `Slack answered ${response.status}` };
       const bytes = await cappedBytes(response, ATTACHMENT_LIMITS.imageBytes);
       if (!bytes) return { refused: "it's over 5 MB" };

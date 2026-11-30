@@ -1,4 +1,5 @@
 import { type ForgeKind, ForgeLogin, type ForgeRepositoryView, ForgeScope, parseRemote } from "@invincible/core";
+import { plainly } from "@invincible/models";
 import { bytesWithin } from "./bounded.ts";
 
 /*
@@ -40,13 +41,14 @@ const PAGE = 50;
 async function asked(fetchFn: typeof fetch, kind: ForgeKind, url: string, token: string | null): Promise<{ status: number; headers: Headers; body: unknown }> {
   let response: Response;
   try {
-    response = await fetchFn(url, {
+    response = await plainly(fetchFn, (why) => new ForgeError(502, `${FORGE_NAMES[kind]}: ${why}`))(url, {
       headers: { ...(token === null ? {} : { authorization: kind === "github" ? `Bearer ${token}` : `token ${token}` }), accept: kind === "github" ? "application/vnd.github+json" : "application/json", "user-agent": "Invincible" },
       // (Never on to another address: a token goes to its forge's API alone.)
       redirect: "error",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (error) {
+    if (error instanceof ForgeError) throw error;
     throw new ForgeError(502, `${FORGE_NAMES[kind]} couldn't be reached (${(error as Error)?.name === "TimeoutError" ? "it didn't answer in time" : "no answer"})`);
   }
   // (Read as it comes, cut the byte it passes the bound: never read whole first. Its timeout holds over the read too.)

@@ -19,4 +19,4 @@ export * from "./agentic/index.ts";
 export * from "./decisions.ts";
 export * from "./embeddings.ts";
 export * from "./mcp-oauth.ts";
-export { plainly } from "./plain-answers.ts";
+export { PackedAnswer, plainly } from "./plain-answers.ts";

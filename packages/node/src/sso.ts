@@ -60,7 +60,7 @@ import {
   type Vault,
   writeSsoVaultRecord,
 } from "@invincible/ledger";
-import { PRIMARY_NAME } from "@invincible/models";
+import { PackedAnswer, plainly, PRIMARY_NAME } from "@invincible/models";
 import { JwksCache, JwtVerifyError, readBoundedText } from "./jwks.ts";
 
 /*
@@ -482,7 +482,8 @@ export class SsoService {
   constructor(private readonly opts: SsoServiceOptions) {
     this.local = opts.local ?? new SsoLocalStore(new Database(":memory:"));
     this.trusted = new Set(opts.trustedProxies ?? []);
-    this.doFetch = opts.fetch ?? fetch;
+    // (A provider's answers are taken plain: what comes compressed is refused before a byte of it is read.)
+    this.doFetch = plainly(opts.fetch);
     this.now = opts.now ?? Date.now;
     this.endpoints = { ...DEFAULT_ENDPOINTS, ...opts.endpoints };
     this.startNonces = new NonceCache(this.now() - MAX_REQUEST_SKEW_MS);
@@ -771,8 +772,8 @@ export class SsoService {
         redirect: "error",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
-    } catch {
-      throw new SsoError(502, "could not reach GitHub API to look up username");
+    } catch (error) {
+      throw new SsoError(502, error instanceof PackedAnswer ? `GitHub API: ${error.message}` : "could not reach GitHub API to look up username");
     }
     if (response.status === 404) throw new SsoError(404, `GitHub user "${username}" not found`);
     if (!response.ok) throw new SsoError(502, `GitHub API returned ${response.status}`);

@@ -97,6 +97,9 @@ interface MockIdpState {
   githubLookupUsers: Record<string, Record<string, unknown>>;
   lastTokenRequestBody?: string;
   lastNonceSeen?: string;
+  /** The addresses whose answers come packed, and what each request said it takes (`decompress` too). */
+  packed: Set<string>;
+  taken: { url: string; encoding: string | null; decompress: unknown }[];
 }
 
 function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
@@ -132,6 +135,8 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
     cfJwksFetches: 0,
     githubAccessToken: "FAKE-gh-access-token-secret-9999",
     githubUser: { id: 583231, login: "owner", type: "User", name: "Owner" },
+    packed: new Set(),
+    taken: [],
     githubLookupUsers: {
       owner: { id: 583231, login: "owner", type: "User", name: "Owner", created_at: "2020-01-01T00:00:00Z" },
       "acme-org": { id: 999001, login: "acme-org", type: "Organization", name: "Acme" },
@@ -140,6 +145,12 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
 
   const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    mock.taken.push({ url, encoding: new Headers(init?.headers).get("accept-encoding"), decompress: (init as { decompress?: unknown } | undefined)?.decompress });
+    const answer = await answered(url, init);
+    return mock.packed.has(url) ? new Response(answer.body, { status: answer.status, headers: { ...Object.fromEntries(answer.headers), "content-encoding": "br" } }) : answer;
+  }) as typeof fetch;
+
+  const answered = async (url: string, init?: RequestInit): Promise<Response> => {
 
     if (url === "https://mock-google.example.test/certs") {
       mock.googleJwksFetches++;
@@ -194,7 +205,7 @@ function createHarness(startTime = Date.UTC(2026, 10, 29, 12, 0)) {
       return new Response(JSON.stringify(found), { status: 200, headers: { "content-type": "application/json" } });
     }
     throw new Error(`unexpected outbound fetch to ${url}`);
-  }) as typeof fetch;
+  };
 
   const endpoints: Partial<SsoEndpoints> = {
     googleAuthorize: "https://mock-google.example.test/auth",
@@ -864,6 +875,39 @@ describe("Easy Connect: Cloudflare Access (web zero-reload + native handoff + se
       headers: { "sec-fetch-site": "same-origin", "cf-access-authenticated-user-email": "owner@example.test" },
     });
     expect(spoofRes.status).toBe(401);
+  });
+});
+
+describe("Easy Connect: a provider's answer that comes compressed", () => {
+  test("is asked not to, never unpacked, and refused unread: at Google's and GitHub's token addresses, and GitHub's account and lookup", async () => {
+    const h = createHarness();
+    await h.sso.setProvider(SsoSetInput.parse({ provider: "github", clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_SECRET, allowed: [{ id: 583231 }] }), CLIENT_DEFAULT_SCOPES, { trust: "owner" });
+    await h.sso.setProvider(
+      SsoSetInput.parse({ provider: "google", clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_SECRET, allowed: [{ email: "owner@example.test" }] }),
+      CLIENT_DEFAULT_SCOPES,
+      { trust: "owner" },
+    );
+    const signIn = async (provider: "google" | "github"): Promise<string> => {
+      const started = await (await h.startFlow(h.makeClient(), provider, { returnTo: "native" })).res.json();
+      const url = new URL(started.authorizeUrl);
+      h.mock.lastNonceSeen = url.searchParams.get("nonce") ?? "";
+      const back = await h.callback(`/connect/sso/callback/${provider}?code=c&state=${encodeURIComponent(url.searchParams.get("state")!)}`);
+      return back.headers.get("location") ?? "";
+    };
+    const token = { google: "https://mock-google.example.test/token", github: "https://mock-github.example.test/token" };
+    const account = "https://mock-github-api.example.test/user";
+    const lookup = "https://mock-github-api.example.test/users/owner";
+    // As they come today: each is taken.
+    for (const provider of ["google", "github"] as const) expect(await signIn(provider)).toContain("ticket=");
+    expect((await h.sso.resolveGithubUser("owner")).id).toBe(583231);
+    for (const url of [token.google, token.github, account, lookup]) expect(h.mock.taken.find((t) => t.url === url)).toEqual({ url, encoding: "identity", decompress: false });
+    // Compressed all the same: refused.
+    for (const [provider, url] of [["google", token.google], ["github", token.github], ["github", account]] as const) {
+      h.mock.packed = new Set([url]);
+      expect([url, await signIn(provider)]).toEqual([url, expect.stringContaining("error=provider_error")]);
+    }
+    h.mock.packed = new Set([lookup]);
+    await expect(h.sso.resolveGithubUser("owner")).rejects.toThrow("GitHub API: the answer came compressed, which it was asked not to: refused before it was read");
   });
 });
 
