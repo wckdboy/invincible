@@ -9,6 +9,7 @@ import {
   A2ASendResponse,
   A2AStreamResponse,
   A2ATask,
+  nestsWithin,
   type A2AMethod,
   type A2ASendRequest,
   type A2ATask as Task,
@@ -55,6 +56,22 @@ export class A2ACallError extends Error {
   }
 }
 
+/** An answer that nests deeper than any of the protocol's needs to: never read further, and the task is let go of. */
+export class A2ADepthError extends A2ACallError {}
+
+/** JSON as an outside agent wrote it, read only where it nests no deeper than A2A_LIMITS.depth (and a little for its
+ * envelope): a part 20,000 deep is 40 KB on the wire and costs nothing to refuse here. */
+function readJson(text: string, what: string): unknown {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new A2ACallError(`${what} isn't JSON`);
+  }
+  if (!nestsWithin(value, A2A_LIMITS.depth + 8)) throw new A2ADepthError(`${what} nests deeper than ${A2A_LIMITS.depth} levels: not read`);
+  return value;
+}
+
 const CALL_MS = 60_000;
 /** A send may wait while the agent works where it ignores returnImmediately; a stream holds while the work goes on. */
 const SEND_MS = 10 * 60_000;
@@ -74,12 +91,7 @@ export interface ReadCard {
 export async function readCard(url: string, origin: string, network: boolean, wire: Wire): Promise<ReadCard> {
   const answer = await call(url, { method: "GET", headers: { accept: "application/json" } }, { ...wire, yours: network, timeoutMs: 15_000, cap: A2A_LIMITS.cardBytes });
   if (answer.status !== 200) throw new A2ACallError(`its card's address answered ${answer.status}`, answer.status);
-  let raw: unknown;
-  try {
-    raw = JSON.parse(answer.text);
-  } catch {
-    throw new A2ACallError("its card isn't JSON");
-  }
+  const raw = readJson(answer.text, "its card");
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new A2ACallError("its card isn't a JSON object");
   const parsed = A2AAgentCard.safeParse(raw);
   if (!parsed.success) {
@@ -89,7 +101,7 @@ export async function readCard(url: string, origin: string, network: boolean, wi
   const signature = await verifyCard(raw as Record<string, unknown>, origin, async (jku) => {
     const keys = await call(jku, { method: "GET", headers: { accept: "application/json" } }, { ...wire, yours: network, timeoutMs: 15_000, cap: A2A_LIMITS.cardBytes });
     if (keys.status !== 200) throw new A2ANetError(`its keys' address answered ${keys.status}`);
-    return JSON.parse(keys.text);
+    return readJson(keys.text, "its keys");
   });
   const digest = b64u(createHash("sha256").update(canonical(raw)).digest());
   return { raw: raw as Record<string, unknown>, card: parsed.data, signature, digest };
@@ -147,13 +159,7 @@ export class A2AClient {
       { ...this.wire, yours: this.target.network, timeoutMs, cap: A2A_LIMITS.answerBytes },
     );
     if (answer.status !== 200) throw refusal(answer.status, answer.text);
-    let body: unknown;
-    try {
-      body = JSON.parse(answer.text);
-    } catch {
-      throw new A2ACallError("its answer isn't JSON");
-    }
-    const rpc = checked(A2ARpcAnswer, body, "answer");
+    const rpc = checked(A2ARpcAnswer, readJson(answer.text, "its answer"), "answer");
     if (rpc.error) {
       const reason = Array.isArray(rpc.error.data) ? (rpc.error.data as { reason?: unknown }[]).find((d) => typeof d?.reason === "string")?.reason : undefined;
       throw new A2ACallError(`it answered with an error (${rpc.error.code}): ${rpc.error.message.replace(/\s+/g, " ").slice(0, 300)}`, null, typeof reason === "string" ? reason : null);
@@ -169,11 +175,7 @@ export class A2AClient {
       { ...this.wire, yours: this.target.network, timeoutMs, cap: A2A_LIMITS.answerBytes },
     );
     if (answer.status < 200 || answer.status > 299) throw refusal(answer.status, answer.text);
-    try {
-      return JSON.parse(answer.text);
-    } catch {
-      throw new A2ACallError("its answer isn't JSON");
-    }
+    return readJson(answer.text, "its answer");
   }
 
   private query(params: Record<string, string | number | undefined>): string {
@@ -236,12 +238,7 @@ export class A2AClient {
       throw refusal(response.status, text.slice(0, 64 * 1024));
     }
     for await (const data of events(response, { eventCap: A2A_LIMITS.answerBytes, totalCap: STREAM_TOTAL, idleMs: STREAM_IDLE_MS })) {
-      let body: unknown;
-      try {
-        body = JSON.parse(data);
-      } catch {
-        throw new A2ACallError("an event of its stream isn't JSON");
-      }
+      let body = readJson(data, "an event of its stream");
       if (rpc) {
         const answer = checked(A2ARpcAnswer, body, "event");
         if (answer.error) throw new A2ACallError(`its stream ended with an error (${answer.error.code}): ${answer.error.message.slice(0, 300)}`);

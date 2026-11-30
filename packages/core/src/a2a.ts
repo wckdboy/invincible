@@ -50,6 +50,21 @@ export const A2A_INTERRUPTED: ReadonlySet<A2ATaskState> = new Set(["TASK_STATE_I
 
 export const A2ARole = z.enum(["ROLE_UNSPECIFIED", "ROLE_USER", "ROLE_AGENT"]);
 
+/**
+ * Whether a value nests no deeper than `max` (objects and lists inside each other), walked without recursion, so a
+ * value 20,000 deep is judged in a moment and never overflows a stack: a data part, metadata, a whole answer.
+ */
+export function nestsWithin(value: unknown, max: number = A2A_LIMITS.depth): boolean {
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length) {
+    const [item, depth] = stack.pop()!;
+    if (item === null || typeof item !== "object") continue;
+    if (depth >= max) return false;
+    for (const inner of Array.isArray(item) ? item : Object.values(item)) if (inner !== null && typeof inner === "object") stack.push([inner, depth + 1]);
+  }
+  return true;
+}
+
 /** A Part: exactly one of text, raw (base64), url or data, and what any part may carry beside it. */
 export const A2APart = z
   .object({
@@ -61,7 +76,8 @@ export const A2APart = z
     filename: Str(512).optional(),
     metadata: Meta.optional(),
   })
-  .refine((p) => [p.text, p.raw, p.url, p.data].filter((v) => v !== undefined).length === 1, "a part is exactly one of text, raw, url or data");
+  .refine((p) => [p.text, p.raw, p.url, p.data].filter((v) => v !== undefined).length === 1, "a part is exactly one of text, raw, url or data")
+  .refine((p) => nestsWithin(p.data) && nestsWithin(p.metadata), `a part nests ${A2A_LIMITS.depth} levels deep at most`);
 export type A2APart = z.infer<typeof A2APart>;
 
 export const A2AMessage = z.object({
@@ -581,15 +597,21 @@ export function signInAddress(message: Pick<A2AMessage, "parts"> | undefined): s
   return null;
 }
 
-/** An artifact as Invincible keeps it: its words (cut), and its files named (never their bytes). */
+/**
+ * An artifact as Invincible keeps it: its words (cut), and its files named (never their bytes). A data part is written
+ * as it came, without indentation (indenting multiplies a deep one's size), and no more is read once the cut is reached.
+ */
 export function artifactView(artifact: A2AArtifact): OutsideArtifactView {
   const words: string[] = [];
   const files: OutsideFile[] = [];
+  let size = 0;
   for (const part of artifact.parts) {
+    if (size > A2A_LIMITS.artifactText) break;
     if (typeof part.text === "string") words.push(part.text);
-    else if (part.data !== undefined) words.push(JSON.stringify(part.data, null, 2) ?? "");
+    else if (part.data !== undefined) words.push(nestsWithin(part.data) ? (JSON.stringify(part.data) ?? "") : "(data nested too deep to show)");
     else if (part.url !== undefined) files.push({ name: part.filename ?? null, mediaType: part.mediaType ?? null, url: part.url, bytes: null });
     else if (part.raw !== undefined) files.push({ name: part.filename ?? null, mediaType: part.mediaType ?? null, url: null, bytes: Math.floor((part.raw.replace(/=+$/, "").length * 3) / 4) });
+    size += words.at(-1)?.length ?? 0;
   }
   const text = plainText(words.join("\n\n"));
   const cut = text.length > A2A_LIMITS.artifactText;

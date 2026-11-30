@@ -37,7 +37,7 @@ import {
 import { b64u, canonical, findSecrets, plainLine } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import type { LedgerEntryInput } from "@invincible/sandbox";
-import { A2ACallError, A2AClient, readCard, type Target, type Wire } from "./client.ts";
+import { A2ACallError, A2AClient, A2ADepthError, readCard, type Target, type Wire } from "./client.ts";
 import { CardSignatureError } from "./jws.ts";
 import { A2ANetError, type Resolve, systemResolve } from "./net.ts";
 
@@ -78,6 +78,7 @@ export interface OutsideDeps {
   resolve?: Resolve;
   now?: () => number;
   log: (line: string) => void;
+  render?: (artifact: A2AArtifact) => OutsideArtifactView;
 }
 
 /** How long an ask waits for your answer before it lapses (unsent), and how long a task sent is followed. */
@@ -180,6 +181,11 @@ export class OutsideAgents {
       CREATE INDEX IF NOT EXISTS tasks_by_agent ON tasks (agent, created_at);`);
     this.now = deps.now ?? Date.now;
     this.wire = { fetch: deps.fetch ?? fetch, resolve: deps.resolve ?? systemResolve, signal: this.stopping.signal };
+  }
+
+  /** An artifact as it is kept (core's artifactView; a test counts it). Each is rendered once, as it comes or changes. */
+  private render(artifact: A2AArtifact): OutsideArtifactView {
+    return (this.deps.render ?? artifactView)(artifact);
   }
 
   /** Told after every write (the live stream). */
@@ -577,6 +583,8 @@ export class OutsideAgents {
       if (now.remote_task && !first) {
         // (An answer of yours that didn't go: it waits again, saying why, for you to try again.)
         this.update(row.id, { state: now.question ? "input-required" : now.sign_in ? "auth-required" : now.state === "sending" ? "working" : now.state, pending: null, error: `your answer couldn't be sent: ${line(why, 300)}`, next_look: this.now() + LOOK_MIN_MS });
+      } else if (error instanceof A2ADepthError) {
+        this.update(row.id, { state: "unreachable", pending: null, error: line(why, 500), ended_at: this.now(), next_look: null });
       } else if (now.remote_task) {
         // (A stream that broke after the task began: it is followed from here.)
         this.update(row.id, { error: null, next_look: this.now() + LOOK_MIN_MS });
@@ -598,6 +606,10 @@ export class OutsideAgents {
       else this.apply(row.id, { task: await client.get(row.remote_task!) });
       this.update(row.id, { looks: row.looks + 1, error: null });
     } catch (error) {
+      if (error instanceof A2ADepthError) {
+        this.update(row.id, { state: "unreachable", error: line(error.message, 300), ended_at: this.now(), next_look: null });
+        return;
+      }
       if (error instanceof A2ACallError && error.reason === "TASK_NOT_FOUND") {
         this.update(row.id, { state: "unreachable", error: "it no longer knows this task", ended_at: this.now(), next_look: null });
         return;
@@ -636,7 +648,11 @@ export class OutsideAgents {
       if (row.remote_task && task.id !== row.remote_task) return;
       const fields: Partial<TaskRow> = { remote_task: task.id, remote_context: task.contextId ?? row.remote_context };
       this.update(id, fields);
-      if (task.artifacts) this.update(id, { raw_artifacts: JSON.stringify(task.artifacts), artifacts: JSON.stringify(task.artifacts.map(artifactView)) });
+      // (Rendered only where they changed: the same artifacts brought back by each look are taken as they were.)
+      if (task.artifacts) {
+        const raw = JSON.stringify(task.artifacts);
+        if (raw !== this.taskRow(id).raw_artifacts) this.update(id, { raw_artifacts: raw, artifacts: JSON.stringify(task.artifacts.map((a) => this.render(a))) });
+      }
       this.status(id, task.status.state, task.status.message, task.metadata);
       return;
     }
@@ -650,15 +666,19 @@ export class OutsideAgents {
       const update = event.artifactUpdate;
       if (row.remote_task && update.taskId !== row.remote_task) return;
       const raw = JSON.parse(row.raw_artifacts) as A2AArtifact[];
-      const at = raw.findIndex((a) => a.artifactId === update.artifact.artifactId);
+      const views = JSON.parse(row.artifacts) as OutsideArtifactView[];
+      let at = raw.findIndex((a) => a.artifactId === update.artifact.artifactId);
       if (at < 0) {
         if (raw.length >= A2A_LIMITS.artifacts) return;
         raw.push(update.artifact);
+        at = raw.length - 1;
       } else if (update.append) raw[at] = { ...raw[at]!, parts: [...raw[at]!.parts, ...update.artifact.parts].slice(0, A2A_LIMITS.parts) };
       else raw[at] = update.artifact;
       const kept = JSON.stringify(raw);
       if (kept.length > A2A_LIMITS.answerBytes) return;
-      this.update(id, { raw_artifacts: kept, artifacts: JSON.stringify(raw.map(artifactView)) });
+      // (Only the one it changed is rendered again.)
+      views[at] = this.render(raw[at]!);
+      this.update(id, { raw_artifacts: kept, artifacts: JSON.stringify(views) });
     }
   }
 
@@ -689,7 +709,7 @@ export class OutsideAgents {
       sign_in: null,
       ended_at: this.now(),
       next_look: null,
-      ...(how.artifacts ? { raw_artifacts: JSON.stringify(how.artifacts), artifacts: JSON.stringify(how.artifacts.map(artifactView)) } : {}),
+      ...(how.artifacts ? { raw_artifacts: JSON.stringify(how.artifacts), artifacts: JSON.stringify(how.artifacts.map((a) => this.render(a))) } : {}),
       ...(receipt.success ? { cost_usd: receipt.data.costUsd, proof: JSON.stringify({ verified: receipt.data.verified, line: line(receipt.data.line, 200) }) } : {}),
     };
     this.update(id, fields);

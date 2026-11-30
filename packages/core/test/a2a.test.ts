@@ -139,7 +139,7 @@ describe("what an outside agent sends back", () => {
   test("an artifact keeps its words and names its files, never their bytes", () => {
     const view = artifactView({ artifactId: "a1", name: "Plan", parts: [{ text: "Day 1: ‮Lisbon" }, { data: { days: 3 } }, { url: "https://cdn.example.test/plan.pdf", filename: "plan.pdf", mediaType: "application/pdf" }, { raw: "aGVsbG8=", filename: "h.txt" }] });
     expect(view.text).toContain("Day 1: Lisbon");
-    expect(view.text).toContain('"days": 3');
+    expect(view.text).toContain('{"days":3}');
     expect(view.files).toEqual([
       { name: "plan.pdf", mediaType: "application/pdf", url: "https://cdn.example.test/plan.pdf", bytes: null },
       { name: "h.txt", mediaType: null, url: null, bytes: 5 },

@@ -1,0 +1,86 @@
+import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { b64u, newNodeIdentity } from "@invincible/core";
+import { artifactView, OutsideAddInput, type OutsideAgentView, type OutsideArtifactView, type OutsideTaskView } from "@invincible/core/a2a";
+import { foundFleet, LedgerStore, Vault } from "@invincible/ledger";
+import type { LedgerEntryInput } from "@invincible/sandbox";
+import { a2aCommand } from "../src/a2a-cli.ts";
+import { OutsideAgents } from "../src/a2a/outside.ts";
+import { ungivable } from "../src/key-gateway.ts";
+import { chatTools, TOOLS, type ToolApi } from "../src/tools.ts";
+import { startWorld, type World } from "./a2a-world.ts";
+
+/*
+ * The independent review of slice 1 (30 November 2026, d098940f..e1c0ee9d), finding by finding: each test fails without
+ * its fix.
+ */
+
+const worlds: World[] = [];
+const dirs: string[] = [];
+const world = (...args: Parameters<typeof startWorld>) => {
+  const w = startWorld(...args);
+  worlds.push(w);
+  return w;
+};
+afterEach(() => {
+  for (const w of worlds.splice(0)) w.stop();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function node(opts: { path?: string; render?: (artifact: Parameters<typeof artifactView>[0]) => OutsideArtifactView } = {}) {
+  const identity = newNodeIdentity();
+  const store = new LedgerStore(":memory:");
+  foundFleet(store, identity, { fleetName: "homelab", nodeName: "ultra" });
+  const vault = new Vault(store, identity);
+  const ledger: LedgerEntryInput[] = [];
+  const outside = new OutsideAgents({ path: opts.path ?? ":memory:", vault, ledger: (entry) => void ledger.push(entry), resolve: async () => ["203.0.113.9"], log: () => {}, ...(opts.render ? { render: opts.render } : {}) });
+  return { outside, vault, ledger, store, identity };
+}
+
+async function settle(outside: OutsideAgents, id: string, rounds = 20) {
+  for (let i = 0; i < rounds; i++) {
+    await outside.tick({ force: true });
+    if (!["sending", "submitted", "working"].includes(outside.task(id).state)) break;
+  }
+  return outside.task(id);
+}
+
+describe("R1: a data part nested deep", () => {
+  test("is refused before it is read, in a moment, and the task ends saying so", async () => {
+    const depth = 20_000;
+    const w = world({ rawData: `${"[".repeat(depth)}${"]".repeat(depth)}` });
+    const { outside } = node();
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
+    const given = outside.give({ agent: "trip-planner", goal: "Three days in Lisbon" }, "owner");
+    const at = performance.now();
+    const ended = await settle(outside, given.id);
+    expect(performance.now() - at).toBeLessThan(3000);
+    expect(ended).toMatchObject({ state: "unreachable", error: expect.stringContaining("nests deeper") });
+    expect(ended.artifacts).toEqual([]);
+  });
+
+  test("a data part is written without indentation, and cut before it is kept", () => {
+    const view = artifactView({ artifactId: "a", parts: [{ data: { a: [1, 2] } }, { data: Array.from({ length: 50_000 }, (_, i) => i) }] });
+    expect(view.text.startsWith('{"a":[1,2]}')).toBe(true);
+    expect(view.text.length).toBe(20_000);
+    expect(view.cut).toBe(true);
+  });
+
+  test("an artifact is rendered once, not again at each look that brings it back the same", async () => {
+    const w = world();
+    let renders = 0;
+    const { outside } = node({ render: (a) => (renders++, artifactView(a)) });
+    await outside.add({ url: w.url, network: true }, "owner");
+    outside.set({ id: "trip-planner", allow: true });
+    // (At work, its draft the same at each of four looks, then done with it: rendered once.)
+    const given = outside.give({ agent: "trip-planner", goal: "slow plan, please" }, "owner");
+    const done = await settle(outside, given.id);
+    expect(done.state).toBe("completed");
+    expect(done.artifacts[0]!.text).toBe("Draft plan for: slow plan, please");
+    expect(renders).toBe(1);
+  });
+});

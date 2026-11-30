@@ -22,6 +22,8 @@ export const A2A_LIMITS = {
   /** Outside agents a node keeps, and tasks in hand with one at once. */
   agents: 64,
   inHand: 4,
+  /** How deep anything an outside agent sends may nest (a data part, metadata): past it, its answer isn't read. */
+  depth: 32,
   /** Tasks sent to one outside agent in 24 hours, and to all of them: what bounds its cost when it bills a key of yours. */
   perAgentDaily: 50,
   perNodeDaily: 200,
