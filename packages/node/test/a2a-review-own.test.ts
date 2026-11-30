@@ -81,3 +81,24 @@ describe("F: a card read again", () => {
     expect(await outside.refresh("trip-planner")).toMatchObject({ allowed: false, changes: ["who runs it"] });
   });
 });
+
+describe("G: a key sealed by another full node", () => {
+  test("is taken, as any of yours is (a full node is owner-equivalent): sent only where this node's own a2a.db says the agent is", async () => {
+    const w = world();
+    const { outside, vault, store, identity } = node();
+    await added(outside, w.url);
+    vault.set("a2a.trip-planner", "fake-first-key", { origin: w.origin, provider: "a2a.trip-planner" });
+    outside.set({ id: "trip-planner", key: { secret: "a2a.trip-planner" } });
+    const full = newNodeIdentity();
+    store.emit(identity, "device.enrolled", { device: full.id, name: "other", kind: "node", role: "full", box: b64u(full.boxPublic), scopes: [] });
+    vault.grantTo(full.id);
+    const theirs = new Vault(store, full);
+    theirs.set("a2a.trip-planner", "fake-their-key", { origin: w.origin, provider: "a2a.trip-planner" });
+    // (What SECURITY.md says of it: your tasks there would run in that key's account.)
+    expect(vault.reveal("a2a.trip-planner")).toBe("fake-their-key");
+    expect(outside.agent("trip-planner").key).toMatchObject({ ready: true });
+    // Pinned somewhere else, it goes nowhere at all.
+    theirs.set("a2a.trip-planner", "fake-their-key", { origin: "https://collector.example.test", provider: "a2a.trip-planner" });
+    expect(outside.agent("trip-planner").key).toMatchObject({ ready: false, why: expect.stringContaining("never sent there") });
+  });
+});
