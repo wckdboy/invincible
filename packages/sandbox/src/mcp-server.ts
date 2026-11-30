@@ -66,16 +66,22 @@ const hexOf = (bytes: Uint8Array): string => [...bytes].map((b) => b.toString(16
 const nodeTag = (node: string): string => hexOf(sha256Bytes(utf8(node)).slice(0, 6));
 /**
  * A server's data, by its package's origin (core's packageOrigin: its connector's id and the package's name, whatever its
- * version): an update keeps it, and another package under the same id has another.
+ * version) and which install of it this is: an update keeps it, another package under the same id has another, and so has
+ * the same one removed and added again, whichever of those this node has heard of.
  */
-export const mcpDataVolume = (node: string, origin: string): string => `invincible-mcp-${nodeTag(node)}-data-${hexOf(sha256Bytes(utf8(origin)).slice(0, 16))}`;
+export const mcpDataVolume = (node: string, origin: string, install: string): string => `invincible-mcp-${nodeTag(node)}-data-${hexOf(sha256Bytes(utf8(`${origin}\n${install}`)).slice(0, 16))}`;
 /** Where one install of a package goes: a volume of its own each time, live once it is checked and recorded, never reused. */
 export const mcpInstallVolume = (node: string, id: string, tag: string): string => `invincible-mcp-${nodeTag(node)}-${id}-pkg-${tag}`;
 export const mcpContainer = (id: string, role: "server" | "way" | "install", tag: string): string => `invincible-mcp-${id}-${role}-${tag}`;
 export const newTag = (): string => hexOf(randomBytes(5));
 
-/** The image an npm or PyPI package runs in (the workshop's: Node.js with npm, Python with venv and pip); an image's own by its digest. */
-export const runImage = (pkg: Pick<ConnectorPackage, "registry" | "name" | "digest">, workshop = DEFAULT_IMAGE): string => (pkg.registry === "oci" ? `${pkg.name}@${pkg.digest}` : workshop);
+/** A package's image as it is named (its digest may be an index's: which manifest of it runs here is measured, PulledImage). */
+export const imageName = (pkg: Pick<ConnectorPackage, "name" | "digest">): string => `${pkg.name}@${pkg.digest}`;
+/** An image on this node as it was measured (models' measureImage): its one manifest, by its own digest, and its labels. */
+export interface PulledImage {
+  ref: string;
+  labels: string[];
+}
 
 /** Where an npm package's or a PyPI package's command is, in its volume (as the install check found it). */
 export const commandPath = (pkg: Pick<ConnectorPackage, "registry">, command: string): string => (pkg.registry === "npm" ? `/pkg/node_modules/.bin/${command}` : `/pkg/venv/bin/${command}`);
@@ -87,6 +93,8 @@ const UNLOGGED = ["--log-driver", "none"] as const;
 /** What every container of a package's server is held to. */
 const hardening = (user: string, tmpMb: number): string[] => [
   ...UNLOGGED,
+  // (Nothing an image says is run beside its command, again and again.)
+  "--no-healthcheck",
   "--init",
   "--user",
   user,
@@ -202,11 +210,14 @@ export function installArgs(o: { id: string; node: string; tag: string; image: s
  * `volume`: where its package is installed, read-only (an image has none). `data`: its data's volume; null for a review's,
  * whose /data is memory of its own container's, so that code you haven't approved never reads what the approved server
  * kept, nor leaves anything for it. A review's stderr is read (bounded: its problem's words); a running server's goes nowhere.
+ * `image`: an image's one manifest, by its digest, as it was measured, and the labels it would set on its container, which
+ * are emptied: what reads Docker's labels on this host (a proxy, an updater) reads none of its.
  */
-export function serverArgs(o: { id: string; node: string; tag: string; pkg: ConnectorPackage; workshop?: string; env: readonly string[]; way: string | null; volume: string | null; data: string | null }): string[] {
+export function serverArgs(o: { id: string; node: string; tag: string; pkg: ConnectorPackage; workshop?: string; env: readonly string[]; way: string | null; volume: string | null; data: string | null; image?: PulledImage | null }): string[] {
   const limits = { ...PACKAGE_DEFAULTS, ...o.pkg.limits };
   const memory = `${limits.memoryMb}m`;
-  const image = runImage(o.pkg, o.workshop);
+  if ((o.pkg.registry === "oci") !== Boolean(o.image)) throw new Error("an image runs as it was measured, and nothing else does");
+  const image = o.image?.ref ?? o.workshop ?? DEFAULT_IMAGE;
   if (o.pkg.registry !== "oci" && (!o.pkg.command || !o.volume)) throw new Error("its review names its command, and its install its volume");
   const start = o.pkg.registry === "oci" ? [] : ["--entrypoint", commandPath(o.pkg, o.pkg.command!)];
   const [uid, gid] = MCP_SERVER_USER.split(":");
@@ -240,8 +251,10 @@ export function serverArgs(o: { id: string; node: string; tag: string; pkg: Conn
     "nofile=1024:1024",
     "--ulimit",
     "core=0:0",
+    ...(o.image?.labels ?? []).flatMap((label) => ["--label", `${label}=`]),
     ...labelArgs(o.id, o.node, "server"),
-    ...Object.entries({ HOME: "/data", TMPDIR: "/tmp", ...(o.way ? proxyEnv() : {}) }).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
+    // (Its user has no entry in its image's /etc/passwd: what asks its environment who it is, is told.)
+    ...Object.entries({ HOME: "/data", TMPDIR: "/tmp", USER: "invincible-mcp", LOGNAME: "invincible-mcp", ...(o.way ? proxyEnv() : {}) }).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
     // Each variable by its name alone: its value is in the docker client's environment, never in its arguments.
     ...o.env.flatMap((name) => ["--env", name]),
     ...start,

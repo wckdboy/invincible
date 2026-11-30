@@ -198,7 +198,11 @@ export interface ConnectorServiceOptions {
    * MCP servers run from packages in sandboxes of their own (mcp-packages.ts): a job's transport to one, its server started
    * on demand and held to the pin of the tool it names. Absent: a package's connector can't be called here.
    */
-  packages?: { transport(manifest: ConnectorManifest, remote?: string): Promise<() => Transport> };
+  packages?: {
+    transport(manifest: ConnectorManifest, remote?: string): Promise<() => Transport>;
+    /** One of its tools as it defines it now, only as you reviewed it. */
+    describe(manifest: ConnectorManifest, tool: string): Promise<{ description: string; inputSchema: unknown }>;
+  };
 }
 
 /** How long an action waits for you. No answer means no. */
@@ -709,10 +713,9 @@ export class ConnectorService {
     }
     let live: Awaited<ReturnType<typeof describeMcpTool>>;
     try {
-      // (A package's server: over its sandbox's stdio, started if it isn't running, and held to this tool's pin: a definition
-      // you haven't reviewed is read to nobody.)
-      const transport = manifest.package ? await this.packageTransport(manifest, tool.remote) : undefined;
-      live = await describeMcpTool({ vault: this.o.vault, ...(this.o.fetch ? { fetch: this.o.fetch } : {}), oauth: { save: this.keepRotated }, ...(transport ? { transport } : {}) }, manifest, tool.remote);
+      // (A package's: what its server defines now, held to all you reviewed: a definition you haven't is read to nobody.)
+      const held = manifest.package ? await this.packages(manifest, (packages) => packages.describe(manifest, input.tool)) : null;
+      live = held ? { ...held, schema: tool.schema } : await describeMcpTool({ vault: this.o.vault, ...(this.o.fetch ? { fetch: this.o.fetch } : {}), oauth: { save: this.keepRotated } }, manifest, tool.remote);
     } catch (error) {
       if (error instanceof ConnectorCallError) throw error;
       if (error instanceof ConnectorError) throw new ConnectorCallError(424, error.message);
@@ -806,11 +809,11 @@ export class ConnectorService {
     this.o.vault.set(name, value, { ...(info?.origin ? { origin: info.origin } : {}), ...(info?.provider ? { provider: info.provider } : {}), ...(info?.label ? { label: info.label } : {}) });
   };
 
-  /** A job's transport to a package's server (mcp-packages.ts), or why there is none. */
-  private async packageTransport(manifest: ConnectorManifest, remote?: string): Promise<() => Transport> {
+  /** What a package's server is asked through (mcp-packages.ts), or why there is nothing. */
+  private async packages<T>(manifest: ConnectorManifest, ask: (packages: NonNullable<ConnectorServiceOptions["packages"]>) => Promise<T>): Promise<T> {
     if (!this.o.packages) throw new ConnectorCallError(424, `${manifest.label} runs from a package in a sandbox of its own, and this node runs none`);
     try {
-      return await this.o.packages.transport(manifest, remote);
+      return await ask(this.o.packages);
     } catch (error) {
       const status = (error as { status?: unknown }).status;
       if (typeof status === "number") throw new ConnectorCallError(status, (error as Error).message);
@@ -862,7 +865,7 @@ export class ConnectorService {
       // An MCP server may ask you a question mid-call: it waits in your Inbox (questions.ts), answered by you alone.
       const ask = this.o.ask;
       // A package's server is reached over its sandbox's stdio (started on demand, held to the pin of the tool called).
-      const transport = request.kind === "mcp" && manifest.package ? await this.packageTransport(manifest, request.remote) : undefined;
+      const transport = request.kind === "mcp" && manifest.package ? await this.packages(manifest, (packages) => packages.transport(manifest, request.remote)) : undefined;
       if (request.kind === "mcp") {
         const said = await callMcpTool({ ...ctx, ...(transport ? { transport, clean: true } : {}), ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request);
         // (A package's text answer that is JSON nested past the bound, whole or over its parts, is withheld: whatever shows it would indent it.)

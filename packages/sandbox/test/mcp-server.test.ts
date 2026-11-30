@@ -35,6 +35,7 @@ const pkg: ConnectorPackage = {
   args: ["stdio"],
   env: { API_TOKEN: { secret: "everything.API_TOKEN" } },
   reach: [],
+  install: "install-0000000000000",
   reviewed: { at: 1, by: "n_owner" },
 };
 
@@ -113,11 +114,19 @@ describe("a package's server's container", () => {
   });
 
   test("an image runs by its digest, as its entrypoint says, with no package volume", () => {
-    const oci: ConnectorPackage = { registry: "oci", name: "docker.io/mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], reviewed: pkg.reviewed };
-    const args = serverArgs({ id: "fetch", node: "n1", tag: "t1", pkg: oci, env: [], way: null, volume: "vol", data: "datavol" });
-    expect(args).toContain(`docker.io/mcp/fetch@sha256:${"b".repeat(64)}`);
+    const oci: ConnectorPackage = { registry: "oci", name: "docker.io/mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], install: pkg.install, reviewed: pkg.reviewed };
+    // (The one manifest that was measured, by its own digest: the package's may be an index's.)
+    const image = { ref: `docker.io/mcp/fetch@sha256:${"c".repeat(64)}`, labels: ["traefik.enable", "org.opencontainers.image.title"] };
+    const args = serverArgs({ id: "fetch", node: "n1", tag: "t1", pkg: oci, env: [], way: null, volume: null, data: "datavol", image });
+    expect(args).toContain(image.ref);
+    expect(args.join(" ")).not.toContain("b".repeat(64));
     expect(args).not.toContain("--entrypoint");
     expect(mounts(args)).toEqual(["type=volume,src=datavol,dst=/data,volume-nocopy"]);
+    expect(() => serverArgs({ id: "fetch", node: "n1", tag: "t1", pkg: oci, env: [], way: null, volume: null, data: "datavol" })).toThrow(/as it was measured/);
+    expect(() => serverArgs({ id: "fetch", node: "n1", tag: "t1", pkg, env: [], way: null, volume: "vol", data: "datavol", image })).toThrow(/nothing else/);
+    // N6: what it would say of itself to whatever reads Docker's labels here is emptied, and the node's own come after.
+    const labels = args.flatMap((a, i) => (args[i - 1] === "--label" ? [a] : []));
+    expect(labels).toEqual(["traefik.enable=", "org.opencontainers.image.title=", "dev.invincible.mcp=fetch", "dev.invincible.mcp.node=n1", "dev.invincible.mcp.role=server"]);
   });
 
   test("its install names its package after --, so nothing it is named reads as an option", () => {
@@ -174,16 +183,22 @@ describe("the security review's containers", () => {
     expect(kinds.server.join(" ")).not.toContain("nproc");
     expect(kinds.server.join(" ")).toContain("--ulimit core=0:0");
   });
+  test("N4: no health check of an image's ever runs beside its command", () => {
+    for (const kind of ["server", "probe", "way", "install"] as const) expect([kind, kinds[kind].includes("--no-healthcheck")]).toEqual([kind, true]);
+  });
+  test("N6: its user, which its image doesn't know, is told to what asks its environment", () => {
+    for (const env of ["USER=invincible-mcp", "LOGNAME=invincible-mcp"]) expect(kinds.server).toContain(env);
+  });
   test("H1: a review's server has no volume but its package's: its /data is memory of its own, gone with it", () => {
     expect(mounts(kinds.probe)).toEqual(["type=volume,src=vol,dst=/pkg,readonly,volume-nocopy"]);
     expect(kinds.probe.join(" ")).toMatch(/--tmpfs \/data:rw,nosuid,nodev,size=256m,uid=\d+,gid=\d+,mode=0700/);
     expect(mounts(kinds.server)).toEqual(["type=volume,src=vol,dst=/pkg,readonly,volume-nocopy", "type=volume,src=datavol,dst=/data,volume-nocopy"]);
   });
-  test("H1: its data volume is named by its origin, so another package under the same id is never given it", () => {
+  test("H1: its data volume is named by its origin and its install, so another package under the same id is never given it, nor the same one added again", () => {
     const a = packageOrigin("notes", { registry: "npm", name: "real-notes" });
     const b = packageOrigin("notes", { registry: "npm", name: "reaI-notes" });
-    expect(mcpDataVolume("n1", a)).not.toBe(mcpDataVolume("n1", b));
-    expect(mcpDataVolume("n1", a)).not.toBe(mcpDataVolume("n2", a));
+    expect(mcpDataVolume("n1", a, "i1")).toBe(mcpDataVolume("n1", a, "i1"));
+    for (const other of [mcpDataVolume("n1", b, "i1"), mcpDataVolume("n2", a, "i1"), mcpDataVolume("n1", a, "i2")]) expect(mcpDataVolume("n1", a, "i1")).not.toBe(other);
     // (128 bits of the name's hash: a name that collides can't be found.)
     expect(a).toMatch(/^https:\/\/notes\.npm-[0-9a-f]{32}\.package\.invalid$/);
   });

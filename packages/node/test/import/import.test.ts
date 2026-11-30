@@ -474,7 +474,7 @@ describe("what can't come is said by name, and the rest comes", () => {
 
   test("an MCP server run from a package stays behind, whatever its row says of a review: it is added here through a review of its own", async () => {
     const old = oldHome(join(root, "galahad"));
-    const pkg = { registry: "npm" as const, name: "@example/notes-mcp", version: "1.0.0", digest: `sha512-${"A".repeat(86)}==`, lock: { digest: "L".repeat(43), packages: 1 }, command: "notes-mcp", args: [], env: {}, reach: ["https://api.example.com"], reviewed: { at: 1, by: "owner" } };
+    const pkg = { registry: "npm" as const, name: "@example/notes-mcp", version: "1.0.0", digest: `sha512-${"A".repeat(86)}==`, lock: { digest: "L".repeat(43), packages: 1 }, command: "notes-mcp", args: [], env: {}, reach: ["https://api.example.com"], install: "install-0000000000000", reviewed: { at: 1, by: "owner" } };
     const manifest = ConnectorManifest.parse({ id: "weather", label: "Notes", origin: packageOrigin("weather", pkg), mcp: { path: "/" }, package: pkg, tools: { read: { remote: "read", description: "Read.", class: "read", schema: "s".repeat(43) } } });
     damage(join(old, "mind.db"), `UPDATE v_lww SET v = '${JSON.stringify(manifest)}' WHERE k = 'connector:weather';`);
     const home = await newHome(join(root, "invincible"));

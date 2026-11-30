@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { buildMcpCall, ConnectorManifest, type ConnectorPackage, packageOrigin, pinnedDefinition } from "@invincible/core";
+import { buildMcpCall, ConnectorManifest, type ConnectorPackage, packageOrigin, toolPin } from "@invincible/core";
 import { Vault } from "@invincible/ledger";
 import { callMcpTool, describeMcpTool, discoverMcpTools, StdioBroken, StdioMcpServer, type StdioServer } from "../src/index.ts";
 
@@ -35,7 +35,7 @@ function spawn(mode = "", env: Record<string, string> = {}): StdioServer {
   return server;
 }
 
-const pkg: ConnectorPackage = { registry: "npm", name: "fixture", version: "1.0.0", digest: `sha512-${"A".repeat(86)}==`, lock: { digest: "x".repeat(43), packages: 1 }, command: "fixture", args: [], env: {}, reach: [], reviewed: { at: 1, by: "n" } };
+const pkg: ConnectorPackage = { registry: "npm", name: "fixture", version: "1.0.0", digest: `sha512-${"A".repeat(86)}==`, lock: { digest: "x".repeat(43), packages: 1 }, command: "fixture", args: [], env: {}, reach: [], install: "install-0000000000000", reviewed: { at: 1, by: "n" } };
 const manifest = ConnectorManifest.parse({ id: "fixture", label: "Fixture", origin: packageOrigin("fixture", pkg), mcp: { path: "/" }, package: pkg, tools: {} });
 const vault = { info: () => null } as unknown as Vault;
 
@@ -63,9 +63,12 @@ describe("an MCP server over its stdio", () => {
     await channel.open();
     const seen: { tools?: { name: string }[] }[] = [];
     const { tools } = await discoverMcpTools({ vault, transport: () => channel.transport((result) => seen.push(result as { tools?: { name: string }[] })) }, manifest);
-    const raw = new Map(seen.flatMap((result) => result.tools ?? []).map((tool) => [tool.name, pinnedDefinition(tool)]));
+    const raw = new Map(seen.flatMap((result) => result.tools ?? []).map((tool) => [tool.name, tool]));
     expect(raw.size).toBe(4);
-    for (const tool of tools) expect([tool.remote, raw.get(tool.remote)?.pin]).toEqual([tool.remote, tool.schema]);
+    expect(tools.map((t) => t.remote).sort()).toEqual([...raw.keys()].sort());
+    // (All its server says of a tool, its hints too, which the client's own pin isn't of.)
+    expect(raw.get("echo")).toMatchObject({ name: "echo", description: "Say it back.", annotations: { readOnlyHint: true }, inputSchema: { type: "object" } });
+    expect(toolPin(raw.get("echo"))).not.toBe(toolPin({ ...raw.get("echo")!, annotations: {} }));
     // (Its own secret is never in them; and another job's results are never this one's.)
     expect(JSON.stringify(seen)).not.toContain(KEY);
     const before = seen.length;

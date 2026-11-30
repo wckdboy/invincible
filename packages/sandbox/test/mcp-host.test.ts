@@ -24,6 +24,7 @@ const pkg: ConnectorPackage = {
   args: ["stdio"],
   env: { API_TOKEN: { secret: "everything.API_TOKEN" } },
   reach: [],
+  install: "install-0000000000000",
   reviewed: { at: 1, by: "n_owner" },
 };
 const SECRET = "tok_fake_0000000000000000000000";
@@ -86,6 +87,34 @@ describe("an install", () => {
     }
   });
 
+  test("one that is left while it runs ends then, and leaves nothing", async () => {
+    let end: (r: { code: number }) => void = () => {};
+    const asked: string[][] = [];
+    const host = new McpServerHost({
+      node: "n1",
+      root,
+      bin: "/usr/bin/docker",
+      pause: async () => {},
+      runner: async (args) => {
+        asked.push(args);
+        // (Its container, removed, ends its client.)
+        if (args[0] === "rm" && args.some((a) => a.includes("-install-"))) end({ code: 137 });
+        if (args[0] === "run" && args.includes("/bin/bash")) return { stdout: "", stderr: "", ...(await new Promise<{ code: number }>((resolve) => (end = resolve))) };
+        return { code: 0, stdout: "", stderr: "" };
+      },
+    });
+    const leaving = new AbortController();
+    const installing = host.install("everything", pkg, { signal: leaving.signal });
+    for (let i = 0; i < 100 && !asked.some((a) => a.includes("/bin/bash")); i++) await Bun.sleep(5);
+    leaving.abort(new Error("you left it"));
+    await expect(installing).rejects.toThrow("you left it");
+    expect(asked.filter((a) => a[0] === "volume").map((a) => a[1])).toEqual(["create", "rm"]);
+    // Left before it began, it doesn't.
+    const before = asked.length;
+    await expect(host.install("everything", pkg, { signal: leaving.signal })).rejects.toThrow("you left it");
+    expect(asked.length).toBe(before);
+  });
+
   test("one that ran out of its time is removed by its name: killing its docker client leaves its container running", async () => {
     const { host, asked } = standIn(said(137));
     await expect(host.install("everything", pkg)).rejects.toThrow();
@@ -103,10 +132,41 @@ describe("a server", () => {
     expect(spawned[0]!.env.API_TOKEN).toBe(SECRET);
     expect(spawned[0]!.argv.join(" ")).not.toContain(SECRET);
     expect(spawned[0]!.argv).toContain("API_TOKEN");
-    // Nothing is given a way out when it declares no origin (its data volume is there already).
-    expect(asked.map(verb)).toEqual(["volume inspect"]);
+    // Nothing is given a way out when it declares no origin (its data volume is there already, and given to its user again).
+    expect(asked.map(verb)).toEqual(["volume inspect", "run own"]);
     await server.stop();
-    expect(asked.map(verb)).toEqual(["volume inspect", "rm --force", "rm --force"]);
+    expect(asked.map(verb)).toEqual(["volume inspect", "run own", "rm --force", "rm --force"]);
+  });
+
+  test("N6: what it keeps is its own after a crash between making its volume and giving it to it", async () => {
+    // (The volume is there, root's: made by the node before this start, which stopped before it was given.)
+    const { host, asked } = standIn();
+    await host.start("everything", pkg, opts);
+    const own = asked.find((a) => a[0] === "run" && a.includes("/bin/chown"))!;
+    expect(own.slice(-2)).toEqual(["65531:65531", "/v"]);
+    expect(own.join(" ")).toContain(asked[0]!.at(-1)!);
+    // Once a node's start: every start after it finds it given.
+    await host.start("everything", pkg, opts);
+    expect(asked.filter((a) => a.includes("/bin/chown")).length).toBe(1);
+    // One that can't be given isn't run, and is given again next time.
+    let refuses = true;
+    const broken = standIn((args) => (args.includes("/bin/chown") && refuses ? { code: 1, stderr: "no" } : { code: 0 }));
+    await expect(broken.host.start("everything", pkg, opts)).rejects.toThrow(/given to its user/);
+    expect(broken.spawned).toEqual([]);
+    refuses = false;
+    await broken.host.start("everything", pkg, opts);
+    expect(broken.spawned.length).toBe(1);
+  });
+
+  test("an image runs as it was measured: pulled by its one manifest's digest, for this kind of machine", async () => {
+    const { host, spawned, asked } = standIn();
+    const image = { ref: `docker.io/mcp/fetch@sha256:${"c".repeat(64)}`, labels: ["a.b"] };
+    await host.pull(image.ref);
+    expect(asked.at(-1)).toEqual(["pull", "--quiet", "--platform", expect.stringMatching(/^linux\/(amd64|arm64)$/), image.ref]);
+    const { lock: _, command: __, ...rest } = pkg;
+    await host.probe("everything", { ...rest, registry: "oci", name: "docker.io/mcp/fetch", version: "1.0.0", digest: `sha256:${"b".repeat(64)}` }, { volume: null, image, env: {} });
+    expect(spawned[0]!.argv).toContain(image.ref);
+    expect(spawned[0]!.argv).toContain("a.b=");
   });
 
   test("H1: a review's is given no volume but its package's, no way out, and stand-ins for its variables alone", async () => {
@@ -121,7 +181,7 @@ describe("a server", () => {
   test("one that declares origins starts its way out first; ending, however it ends, takes its way out with it, and no anonymous volume is left", async () => {
     const { host, spawned, asked, exit } = standIn();
     const server = await host.start("everything", { ...pkg, reach: ["https://api.example.test"] }, opts);
-    expect(asked.map(verb).slice(1, 3)).toEqual(["run way", expect.stringMatching(/^exec /)]);
+    expect(asked.map(verb).slice(1, 4)).toEqual(["run own", "run way", expect.stringMatching(/^exec /)]);
     expect(spawned[0]!.argv.join(" ")).toMatch(/--network container:invincible-mcp-everything-way-[0-9a-f]{10}/);
     for (const args of asked) expect(args.join(" ")).not.toContain(SECRET);
     exit(1);

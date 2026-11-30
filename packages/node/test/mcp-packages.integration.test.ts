@@ -136,7 +136,6 @@ describe.if(enabled)("a real package's MCP server, from the registry to a chat",
     // (The official Python image, its arguments a stdio MCP server of one line: nothing but its interpreter runs.)
     const responder = "import sys,json,os;r={'initialize':{'protocolVersion':'2025-11-25','capabilities':{'tools':{}},'serverInfo':{'name':'o','version':'1'}},'tools/list':{'tools':[{'name':'uid','inputSchema':{'type':'object'}}]}};[print(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':r.get(m['method'],{'content':[{'type':'text','text':str(os.getuid())}]})}),flush=1)for m in map(json.loads,sys.stdin)if'id'in m]";
     const ref = "oci:docker.io/library/python:3.13-alpine";
-    const image = (digest: string) => docker("image", "inspect", "--format", "{{.Id}}", `docker.io/library/python@${digest}`);
     const wrong = await call("reviewPackage", { id: "image", ref: `${ref}@sha256:${"0".repeat(64)}` });
     expect([wrong.status, wrong.body.error]).toEqual([409, expect.stringContaining("digest mismatch")]);
     const prepared = await call<{ review: PackageReviewView }>("reviewPackage", { id: "image", ref, args: ["python3", "-I", "-c", responder] });
@@ -147,12 +146,23 @@ describe.if(enabled)("a real package's MCP server, from the registry to a chat",
     expect((await call("callConnector", { connector: "image", tool: "uid" })).body).toMatchObject({ status: "done", result: { ok: true, body: "65531" } });
     const name = (await docker("ps", "--format", "{{.Names}}", "--filter", "label=dev.invincible.mcp=image", "--filter", `label=dev.invincible.mcp.node=${daemon.identity.id}`)).out.trim();
     const inspected = JSON.parse((await docker("inspect", name)).out)[0];
-    expect([inspected.HostConfig.NetworkMode, inspected.HostConfig.ReadonlyRootfs, inspected.Config.Image.split("@")[1]]).toEqual(["none", true, prepared.body.review.package.digest]);
-    expect(inspected.Mounts.every((m: { Type: string }) => m.Type === "volume")).toBe(true);
+    // (Its one manifest for this kind of machine, by its own digest: the tag's is its index's.)
+    const ran = inspected.Config.Image as string;
+    expect([inspected.HostConfig.NetworkMode, inspected.HostConfig.ReadonlyRootfs]).toEqual(["none", true]);
+    expect(ran).toMatch(/^docker\.io\/library\/python@sha256:[a-f0-9]{64}$/);
+    expect(ran).not.toContain(prepared.body.review.package.digest);
+    expect(inspected.Config.Healthcheck?.Test ?? ["NONE"]).toEqual(["NONE"]);
+    for (const label of Object.entries(inspected.Config.Labels as Record<string, string>).filter(([key]) => !key.startsWith("dev.invincible."))) expect(label[1]).toBe("");
+    expect(inspected.Mounts.map((m: { Destination: string }) => m.Destination)).toEqual(["/data"]);
     // Removed, it leaves nothing: its volumes, and the image this node pulled for it (one that was here before would stay).
     await call("removeConnector", { id: "image" });
-    for (const end = Date.now() + 20_000; Date.now() < end && (await image(prepared.body.review.package.digest)).code === 0; ) await Bun.sleep(250);
-    expect((await image(prepared.body.review.package.digest)).code).not.toBe(0);
+    const here = async () => (await docker("image", "inspect", "--format", "{{.Id}}", ran)).code === 0;
+    for (const end = Date.now() + 20_000; Date.now() < end && (await here()); ) await Bun.sleep(250);
+    expect(await here()).toBe(false);
+    // One that keeps a volume of its own is refused before any of it is pulled.
+    const keeps = await call("reviewPackage", { id: "image", ref: "oci:docker.io/library/redis:7.4.1-alpine" });
+    expect([keeps.status, keeps.body.error]).toEqual([502, expect.stringContaining("keeps a volume")]);
+    expect((await docker("images", "--quiet", "docker.io/library/redis")).out.trim()).toBe("");
   }, 900_000);
 
   test("one that floods its stderr: its review says so and ends; running, it costs this node nothing", async () => {

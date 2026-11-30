@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   canonical,
+  type Json,
   ConnectorError,
   ConnectorManifest,
   ConnectorPackage,
@@ -16,21 +17,22 @@ import {
   type PackageReviewView,
   type PackageSandboxView,
   type PackageUpdateInput,
+  drawnText,
+  isDrawn,
+  onlyDrawn,
   parsePackageRef,
-  pinnedDefinition,
   plainLine,
-  plainText,
   proposedClass,
-  redact,
+  randomId,
   type RegistrySearchView,
   type RegistryServerView,
   reviewDigest,
   sha256B64u,
-  visibleText,
+  toolPin,
 } from "@invincible/core";
 import type { LedgerStore, Vault } from "@invincible/ledger";
-import { type DiscoveredTool, discoverMcpTools, fitMcpTools, installedConnector, installedConnectors, latestVersion, measureImage, mergeMcpTools, pinPackage, registryServer, RegistryError, searchRegistry, StdioBroken, StdioMcpServer } from "@invincible/models";
-import { IMAGE_ARCH, type Installed, InstallRefused, type LedgerEntryInput, type McpServerHost, type McpServerProcess, type McpVolume, pinTag, publicName, runImage } from "@invincible/sandbox";
+import { type DiscoveredTool, discoverMcpTools, fitMcpTools, installedConnector, installedConnectors, latestVersion, measureImage, mergeMcpTools, pinPackage, redactShort, registryServer, RegistryError, searchRegistry, StdioBroken, StdioMcpServer } from "@invincible/models";
+import { IMAGE_ARCH, imageName, type Installed, InstallRefused, type LedgerEntryInput, type McpServerHost, type McpServerProcess, type McpVolume, pinTag, publicName, type PulledImage } from "@invincible/sandbox";
 import type { z } from "zod";
 
 /*
@@ -66,6 +68,8 @@ export const PACKAGE_LIFE_MS = 6 * 60 * 60_000;
 export const REVIEW_TTL_MS = 60 * 60_000;
 /** How often what nothing stands on any more is looked for (and at each start, and whenever a review or a connector goes). */
 const TIDY_MS = 10 * 60_000;
+/** How long a server has for each page of its tools. */
+const PAGE_MS = 60_000;
 /** What a review's server is given for each variable it takes: plainly none of yours. */
 export const REVIEW_STAND_IN = "review-stand-in-not-a-secret";
 /** The longest definition a tool is kept with (it is shown whole), and the most of all a review's. */
@@ -74,7 +78,7 @@ const DEFINITIONS_MAX = 512 * 1024;
 
 /** Text from a package, its server or its registry, as one line that steers no terminal, clipped, and with no key in it. */
 const said = (value: unknown, max = 400): string => {
-  const line = redact(plainLine(String((value as Error)?.message ?? value).slice(0, 20_000)));
+  const line = redactShort(plainLine(onlyDrawn(String((value as Error)?.message ?? value).slice(0, 4_000))));
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
@@ -104,14 +108,23 @@ interface Review {
   view: PackageReviewView;
   tools: Record<string, McpTool>;
   expires: number;
-  /** What was installed under its id as it was prepared (its pins), which its changes are from: null where nothing was. */
+  /** What was installed under its id as it was prepared, whole, which its changes are from: null where nothing was. */
   against: string | null;
+}
+
+/** A listing: what the client makes of each tool, and each tool as its server defined it. */
+interface Listing {
+  server: string | null;
+  tools: DiscoveredTool[];
+  defined: Map<string, unknown[]>;
 }
 
 /** A server on its way up: stopped (`cancelled`, with why), it never runs. */
 interface Start {
   key: string;
   cancelled: string | null;
+  /** What it waits on now ends with it (an install, a listing). */
+  ending: AbortController;
   process: McpServerProcess | null;
   promise: Promise<Running>;
 }
@@ -144,9 +157,18 @@ const runKey = (manifest: ConnectorManifest): string => {
   return sha256B64u(canonical({ pin, tools }));
 };
 
+/** A connector as it stands, whole but for who may call it: what a review's changes are from. */
+const standing = (manifest: ConnectorManifest | null): string | null => {
+  if (!manifest) return null;
+  const { access: _, ...rest } = manifest;
+  return sha256B64u(canonical(rest as unknown as Json));
+};
+
 type ToolClass = McpTool["class"];
 
 export class McpPackages {
+  /** How long a server has to list its tools, all its pages together (tests: less). */
+  static listMs = 120_000;
   private readonly now: () => number;
   private readonly fetch: typeof fetch;
   private readonly running = new Map<string, Running>();
@@ -159,8 +181,8 @@ export class McpPackages {
   /** How each one's sandbox last ended, or why it couldn't start. */
   private readonly last = new Map<string, { at: number; why: string; failed: boolean; reached: Record<string, number>; refused: number }>();
   private readonly pending = new Map<string, Review>();
-  /** The ids a review is being prepared for now: one at a time each (two would install into the same volume). */
-  private readonly preparing = new Set<string>();
+  /** The ids a review is being prepared for now, each with what ends it: one at a time each. */
+  private readonly preparing = new Map<string, AbortController>();
   private readonly searches = new Map<string, { at: number; view: Omit<RegistrySearchView, "stale" | "pending">; asking: Promise<void> | null }>();
 
   constructor(private readonly o: McpPackagesOptions) {
@@ -170,8 +192,9 @@ export class McpPackages {
     o.local.exec("CREATE TABLE IF NOT EXISTS mcp_package_installs (connector TEXT NOT NULL, pin TEXT NOT NULL, lock TEXT NOT NULL, volume TEXT NOT NULL, packages INTEGER NOT NULL, command TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (connector, pin, lock))");
     // Each lock itself, as its install's check said it: an install made again is made from it, by its hashes.
     o.local.exec("CREATE TABLE IF NOT EXISTS mcp_locks (lock TEXT PRIMARY KEY, pins TEXT NOT NULL, at INTEGER NOT NULL)");
-    // The images this node pulled for a package (one that was here before isn't its own to remove).
-    o.local.exec("CREATE TABLE IF NOT EXISTS mcp_images (ref TEXT PRIMARY KEY, at INTEGER NOT NULL)");
+    // Each package's image as it was measured on this node: the one manifest of it that runs here, the labels it would set,
+    // and whether this node pulled it (one that was here before isn't its own to remove).
+    o.local.exec("CREATE TABLE IF NOT EXISTS mcp_package_images (name TEXT PRIMARY KEY, ref TEXT NOT NULL, labels TEXT NOT NULL, pulled INTEGER NOT NULL, at INTEGER NOT NULL)");
   }
 
   // ---- the registry -------------------------------------------------------------------------------------------------
@@ -226,8 +249,11 @@ export class McpPackages {
     return this.reviews().find((r) => r.id === id) ?? null;
   }
 
+  /** A review left: one waiting, or one being prepared, which ends where it stands. */
   dismiss(id: string): void {
-    if (!this.pending.delete(id)) throw new PackageError(404, `no review of ${id} waits`);
+    const preparing = this.preparing.get(id);
+    preparing?.abort(new PackageError(409, `you left ${id}'s review as it was prepared`));
+    if (!this.pending.delete(id) && !preparing) throw new PackageError(404, `no review of ${id} waits`);
     void this.tidy();
   }
 
@@ -237,9 +263,13 @@ export class McpPackages {
    */
   async prepare(input: PackageReviewInput, kind: "new" | "update" = "new"): Promise<PackageReviewView> {
     if (this.preparing.has(input.id)) throw new PackageError(409, `a review of ${input.id} is being prepared already`);
-    this.preparing.add(input.id);
+    const leaving = new AbortController();
+    this.preparing.set(input.id, leaving);
     try {
-      return await this.working(input.id, () => this.prepareNow(input, kind));
+      return await this.working(input.id, () => this.prepareNow(input, kind, leaving.signal));
+    } catch (error) {
+      // (What it was doing as it was left says so in its own words: it was left.)
+      throw leaving.signal.aborted ? leaving.signal.reason : error;
     } finally {
       this.preparing.delete(input.id);
       // (The review it took the place of, or what it installed and couldn't be listed from.)
@@ -260,7 +290,7 @@ export class McpPackages {
     }
   }
 
-  private async prepareNow(input: PackageReviewInput, kind: "new" | "update"): Promise<PackageReviewView> {
+  private async prepareNow(input: PackageReviewInput, kind: "new" | "update", signal: AbortSignal): Promise<PackageReviewView> {
     const host = this.o.host;
     if (!host) throw new PackageError(424, "this node runs no package's server (it has no Docker for its sandboxes): review it on a node that has");
     const previous = installedConnector(this.o.store, input.id);
@@ -290,7 +320,7 @@ export class McpPackages {
         source = { server: view.name, version: view.version };
         namespace = view.publisher;
         if (yours?.package) {
-          if (JSON.stringify(chosen.args) !== JSON.stringify(args)) offers.push(`arguments: ${said(chosen.args.join(" ") || "none", 300)}`);
+          if (JSON.stringify(chosen.args) !== JSON.stringify(args)) offers.push(`arguments: ${drawnText(JSON.stringify(chosen.args))}`);
           for (const e of chosen.env) if (!Object.hasOwn(yours.package.env, e.name)) offers.push(`${said(e.name, 64)}${e.required ? ", which it says it needs" : ""}`);
         }
         args ??= chosen.args;
@@ -335,17 +365,20 @@ export class McpPackages {
       ...((source ?? old?.source) ? { source: source ?? old?.source } : {}),
     };
     // Checked as it will be kept (its lock and your word aside, which come next).
-    const shaped = ConnectorPackage.safeParse({ ...draft, ...(draft.registry !== "oci" ? { lock: { digest: "x".repeat(43), packages: 1 } } : {}), reviewed: { at: 0, by: "review" } });
+    const install = kind === "update" && old ? old.install : randomId(16);
+    const shaped = ConnectorPackage.safeParse({ ...draft, ...(draft.registry !== "oci" ? { lock: { digest: "x".repeat(43), packages: 1 } } : {}), install, reviewed: { at: 0, by: "review" } });
     if (!shaped.success) throw new PackageError(400, shaped.error.issues.map((i) => `${i.path.join(".") || "package"}: ${i.message}`).join("; "));
 
     await this.o.ready;
     const unavailable = await host.unavailable(draft);
     if (unavailable) throw new PackageError(424, unavailable);
+    signal.throwIfAborted();
     let pkg: ConnectorPackage;
     let volume: string | null = null;
+    let image: PulledImage | null = null;
     try {
       if (draft.registry === "oci") {
-        await this.image(draft);
+        image = await this.image(draft, signal);
         pkg = { ...shaped.data };
       } else {
         // The same pin installed and checked here before (its server may be running from it): that install, as it was.
@@ -354,13 +387,14 @@ export class McpPackages {
           volume = row.volume;
           pkg = { ...shaped.data, lock: { digest: row.lock, packages: row.packages }, command: row.command };
         } else {
-          const installed = await host.install(input.id, draft, draft.command ? { command: draft.command } : {});
+          const installed = await host.install(input.id, draft, { signal, ...(draft.command ? { command: draft.command } : {}) });
           this.recordInstall(input.id, draft, installed);
           volume = installed.volume;
           pkg = { ...shaped.data, lock: installed.lock, command: installed.command };
         }
       }
     } catch (error) {
+      signal.throwIfAborted();
       const refused = error instanceof InstallRefused;
       // (What its install said is yours to read, here: the ledger has this node's words for it.)
       this.o.ledger({ class: "modify", resource: "connector.mcp", target: input.id, verdict: "deny", reason: refused ? "a package's install wasn't what its registry pinned" : "a package couldn't be installed for its review", detail: `${spec.registry}:${spec.name} ${spec.version}` });
@@ -374,19 +408,21 @@ export class McpPackages {
     const standIns = Object.fromEntries(Object.entries(pkg.env).flatMap(([name, ref]) => (!ref.optional || this.entered(input.id, origin, ref.secret) ? [[name, REVIEW_STAND_IN]] : [])));
     let server: string | null = null;
     let problem: string | null = null;
-    let found: DiscoveredTool[] = [];
-    const defined = new Map<string, ReturnType<typeof pinnedDefinition>[]>();
+    let found: Listing = { server: null, tools: [], defined: new Map() };
     let process: McpServerProcess | null = null;
     try {
-      process = await host.probe(input.id, { ...pkg, reach: [] }, { volume, env: standIns });
+      process = await host.probe(input.id, { ...pkg, reach: [] }, { volume, image, env: standIns });
       // (A stand-in it says back reads as its secret's would where it runs: its definitions are the same either way.)
       const channel = new StdioMcpServer(process, [REVIEW_STAND_IN], this.now);
+      const left = () => channel.fail("you left its review");
+      signal.addEventListener("abort", left, { once: true });
       try {
+        signal.throwIfAborted();
         await channel.open(60_000);
-        const listed = await discoverMcpTools({ vault: this.o.vault, transport: () => channel.transport((result) => see(defined, result)) }, probe);
-        server = listed.server === null ? null : said(listed.server, 128);
-        found = listed.tools;
+        found = await this.list(channel, probe);
+        server = found.server === null ? null : said(found.server, 128);
       } finally {
+        signal.removeEventListener("abort", left);
         await channel.close();
       }
     } catch (error) {
@@ -396,7 +432,8 @@ export class McpPackages {
       await process?.stop();
     }
 
-    const { kept, leftOut, shown: definitions } = whole(found, defined);
+    signal.throwIfAborted();
+    const { kept, leftOut, shown: definitions } = whole(found);
     const before = kind === "update" ? (previous?.tools ?? {}) : {};
     const { tools, report } = mergeMcpTools(kept, before, {});
     // A tool you haven't classed asks you, whatever it claims of itself: its claim is shown beside it, yours to take.
@@ -406,13 +443,14 @@ export class McpPackages {
     const listed: PackageReviewView["tools"] = Object.entries(tools).map(([name, tool]) => ({
       name,
       remote: tool.remote,
-      description: tool.description,
+      description: drawnText(tool.description),
       class: tool.class,
       claims: claims[name]!,
       hints: tool.hints ?? null,
       params: Object.entries(tool.params ?? {}).map(([p, param]) => (param.required ? p : `[${p}]`)),
       change: kind === "update" ? (report.added.includes(name) ? "added" : report.changed.includes(name) ? "changed" : null) : null,
       definition: definitions.get(tool.remote)!,
+      pin: tool.schema,
     }));
     const changes: PackageReviewView["changes"] =
       kind === "update" && old
@@ -434,13 +472,13 @@ export class McpPackages {
             removed: report.removed,
           }
         : null;
-    const { reviewed: _, ...shown } = pkg;
+    const { reviewed: _, install: __, ...shown } = pkg;
     const view: PackageReviewView = {
       id: input.id,
-      review: reviewDigest({ id: input.id, package: shown, tools }),
+      review: "",
       kind,
-      label: (label ?? spec.name.split("/").pop() ?? input.id).slice(0, 64),
-      description: description ?? null,
+      label: plainLine(onlyDrawn(label ?? spec.name.split("/").pop() ?? input.id)).slice(0, 64) || input.id,
+      description: description == null ? null : onlyDrawn(description),
       package: shown,
       publisher: { registry: spec.registry === "oci" ? spec.name.split("/")[0]! : spec.registry, maintainers: (pinned.maintainers ?? []).map((m) => said(m, 64)), namespace },
       origin,
@@ -453,7 +491,8 @@ export class McpPackages {
       preparedAt: this.now(),
       node: this.o.node,
     };
-    this.pending.set(input.id, { view, tools, expires: this.now() + REVIEW_TTL_MS, against: previous ? runKey(previous) : null });
+    view.review = reviewDigest(view);
+    this.pending.set(input.id, { view, tools, expires: this.now() + REVIEW_TTL_MS, against: standing(previous) });
     this.o.ledger({ class: "read", resource: "connector.mcp", target: input.id, verdict: "allow", reason: kind === "update" ? "prepared a package's update for your review" : "prepared a package for your review", detail: `${spec.registry}:${spec.name} ${spec.version} ${pkg.digest.slice(0, 24)}…${pkg.lock ? ` · lock of ${pkg.lock.packages}` : ""} · ${listed.length} tools${problem ? " · its tools couldn't all be listed" : ""}` });
     return view;
   }
@@ -500,14 +539,15 @@ export class McpPackages {
     for (const name of classes.keys()) if (name !== "*" && !Object.hasOwn(waiting.tools, name)) throw new PackageError(400, `the review has no tool ${said(name, 48)}`);
     const previous = installedConnector(this.o.store, input.id);
     // (Another node of yours approved, changed or removed it meanwhile: what this review says is new isn't what is.)
-    if ((previous ? (previous.package ? runKey(previous) : "") : null) !== waiting.against) throw new PackageError(409, `${input.id} changed since this review was prepared: prepare it again`);
+    if (standing(previous) !== waiting.against) throw new PackageError(409, `${input.id} changed since this review was prepared: prepare it again`);
     const draft = {
       id: input.id,
       label: waiting.view.label,
       ...(waiting.view.description ? { description: waiting.view.description } : {}),
       origin: waiting.view.origin,
       mcp: { path: "/" },
-      package: { ...waiting.view.package, reviewed: { at: this.now(), by: by.slice(0, 64) } },
+      // (An update is the same install of it; one added, or added again, another.)
+      package: { ...waiting.view.package, install: previous?.package?.install ?? randomId(16), reviewed: { at: this.now(), by: by.slice(0, 64) } },
       tools,
       ...(previous?.access ? { access: previous.access } : {}),
       ...(previous?.private ? { private: true } : {}),
@@ -550,13 +590,21 @@ export class McpPackages {
     this.o.local.query("INSERT OR REPLACE INTO mcp_package_installs (connector, pin, lock, volume, packages, command, at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, pinTag(pkg), installed.lock.digest, installed.volume, installed.lock.packages, installed.command, this.now());
   }
 
-  /** A package's image on this node: where it isn't, measured first, and pulled only if it comes to no more than one may. */
-  private async image(pkg: Pick<ConnectorPackage, "registry" | "name" | "digest">): Promise<void> {
+  /**
+   * A package's image on this node: the one manifest of it this kind of machine runs, measured before it is ever pulled or
+   * run here (one that was here already too), and pulled by its own digest.
+   */
+  private async image(pkg: Pick<ConnectorPackage, "name" | "digest">, signal?: AbortSignal): Promise<PulledImage> {
     const host = this.o.host!;
-    if (await host.hasImage(pkg)) return;
-    await measureImage(this.fetch, pkg.name, pkg.digest, { arch: IMAGE_ARCH, allow: this.o.publicName ?? publicName });
-    await host.pull(pkg);
-    this.o.local.query("INSERT OR REPLACE INTO mcp_images (ref, at) VALUES (?, ?)").run(runImage(pkg), this.now());
+    const row = this.o.local.query<{ ref: string; labels: string }, [string]>("SELECT ref, labels FROM mcp_package_images WHERE name = ?").get(imageName(pkg));
+    if (row && (await host.hasImage(row.ref))) return { ref: row.ref, labels: JSON.parse(row.labels) as string[] };
+    const measured = await measureImage(this.fetch, pkg.name, pkg.digest, { arch: IMAGE_ARCH, allow: this.o.publicName ?? publicName, ...(signal ? { signal } : {}) });
+    const image = { ref: `${pkg.name}@${measured.manifest}`, labels: measured.labels };
+    const here = await host.hasImage(image.ref);
+    signal?.throwIfAborted();
+    if (!here) await host.pull(image.ref);
+    this.o.local.query("INSERT OR REPLACE INTO mcp_package_images (name, ref, labels, pulled, at) VALUES (?, ?, ?, ?, ?)").run(imageName(pkg), image.ref, JSON.stringify(image.labels), here ? 0 : 1, this.now());
+    return image;
   }
 
   /** Whether a secret is in the vault for this connector, pinned to its origin. */
@@ -596,7 +644,7 @@ export class McpPackages {
     const kept = new Set<string>();
     const locks = new Set<string>();
     const unread = new Set<string>();
-    const stand = (id: string, pkg: Omit<ConnectorPackage, "reviewed">) => {
+    const stand = (id: string, pkg: Omit<ConnectorPackage, "reviewed" | "install">) => {
       if (!pkg.lock) return;
       kept.add(`${id}\n${pinTag(pkg)}\n${pkg.lock.digest}`);
       locks.add(pkg.lock.digest);
@@ -621,21 +669,21 @@ export class McpPackages {
       if (volume.kind === "package" ? live.has(volume.name) : !this.over(volume)) continue;
       await host.removeVolume(volume.name);
     }
-    for (const { ref } of this.o.local.query<{ ref: string }, []>("SELECT ref FROM mcp_images").all()) {
+    for (const { name, ref, pulled } of this.o.local.query<{ name: string; ref: string; pulled: number }, []>("SELECT name, ref, pulled FROM mcp_package_images").all()) {
       if (this.busy.size || unread.size) break;
       const runs = [...installedConnectors(this.o.store).flatMap((c) => (c.manifest?.package ? [c.manifest.package] : [])), ...[...this.pending.values()].map((r) => r.view.package)];
-      if (runs.some((pkg) => pkg.registry === "oci" && runImage(pkg) === ref)) continue;
-      if (await host.removeImage(ref)) this.o.local.query("DELETE FROM mcp_images WHERE ref = ?").run(ref);
+      if (runs.some((pkg) => pkg.registry === "oci" && imageName(pkg) === name)) continue;
+      if (!pulled || (await host.removeImage(ref))) this.o.local.query("DELETE FROM mcp_package_images WHERE name = ?").run(name);
     }
   }
 
-  /** Whether a package's data is over: its connector was removed, or is another package's (or no package's) now. */
+  /** Whether what a server kept is over: its connector was removed, or is another package's, another install's or none's now. */
   private over(volume: McpVolume): boolean {
     const entry = this.o.store.lww<unknown>(`connector:${volume.connector}`);
-    if (!entry || volume.origin === null) return false;
+    if (!entry) return false;
     if (entry.value === null || entry.value === undefined) return true;
     const now = ConnectorManifest.safeParse(entry.value);
-    return now.success && (!now.data.package || packageOrigin(volume.connector, now.data.package) !== volume.origin);
+    return now.success && (!now.data.package || this.o.host!.dataOf(volume.connector, now.data.package) !== volume.name);
   }
 
   // ---- running ------------------------------------------------------------------------------------------------------
@@ -670,24 +718,23 @@ export class McpPackages {
    * Where its package is on this node: the volume its install was recorded in, held to its lock; installed there where it
    * isn't, from the lock itself where this node has it. Its row goes before it is installed again, and is written after.
    */
-  private async volumeFor(manifest: ConnectorManifest): Promise<string | null> {
+  private async placeFor(manifest: ConnectorManifest, signal: AbortSignal): Promise<{ volume: string | null; image: PulledImage | null }> {
     const host = this.o.host!;
     const pkg = manifest.package!;
     if (pkg.registry === "oci") {
       try {
-        await this.image(pkg);
+        return { volume: null, image: await this.image(pkg, signal) };
       } catch (error) {
         throw this.unstarted(manifest, "its image couldn't be pulled", error);
       }
-      return null;
     }
     const row = this.installsOf(manifest.id, pkg).find((r) => r.lock === pkg.lock?.digest && r.command === pkg.command);
-    if (row && (await host.hasVolume(row.volume))) return row.volume;
+    if (row && (await host.hasVolume(row.volume))) return { volume: row.volume, image: null };
     if (row) this.o.local.query("DELETE FROM mcp_package_installs WHERE volume = ?").run(row.volume);
     const known = this.o.local.query<{ pins: string }, [string]>("SELECT pins FROM mcp_locks WHERE lock = ?").get(pkg.lock?.digest ?? "");
     let installed: Installed;
     try {
-      installed = await host.install(manifest.id, pkg, { ...(pkg.command ? { command: pkg.command } : {}), ...(known ? { lock: known.pins } : {}) });
+      installed = await host.install(manifest.id, pkg, { signal, ...(pkg.command ? { command: pkg.command } : {}), ...(known ? { lock: known.pins } : {}) });
     } catch (error) {
       throw this.unstarted(manifest, "it couldn't be installed in its sandbox", error);
     }
@@ -697,7 +744,7 @@ export class McpPackages {
       throw new ConnectorError(`${manifest.label}'s dependencies resolved to other code than you reviewed: it isn't run until you review it again (invincible connector update ${manifest.id} --version ${pkg.version})`);
     }
     this.recordInstall(manifest.id, pkg, installed);
-    return installed.volume;
+    return { volume: installed.volume, image: null };
   }
 
   /** Why its server isn't up, in this node's words: what it said itself is in the node's log, and in a review of it. */
@@ -716,12 +763,57 @@ export class McpPackages {
 
   /** Its tools held to their pins, as its server lists them now: each whose definition isn't the one reviewed is held. */
   private async hold(run: Running): Promise<void> {
-    const listed = await discoverMcpTools({ vault: this.o.vault, transport: () => run.channel.transport() }, run.manifest);
-    const live = new Map(listed.tools.map((t) => [t.remote, t.schema]));
-    run.changed = new Map(Object.entries(run.manifest.tools).flatMap(([name, tool]) => (isMcpTool(tool) && live.get(tool.remote) !== tool.schema ? [[tool.remote, name] as const] : [])));
     run.recheck = false;
+    const { defined } = await this.list(run.channel, run.manifest);
+    run.changed = new Map(Object.entries(run.manifest.tools).flatMap(([name, tool]) => (isMcpTool(tool) && !asReviewed(tool, defined) ? [[tool.remote, name] as const] : [])));
+    this.held(run);
+  }
+
+  /** You are told which of its tools are held: once for each change of them. */
+  private held(run: Running): void {
     const names = [...run.changed.values()];
     if (names.length) this.notice(`mcp-tools:${run.manifest.id}`, `${run.manifest.label}'s tools changed since you reviewed them`, `On ${this.o.node}, ${names.join(", ")} ${names.length === 1 ? "isn't" : "aren't"} what you reviewed, so ${names.length === 1 ? "it isn't" : "they aren't"} called until you review ${run.manifest.label} again: invincible connector update ${run.manifest.id} --version ${run.manifest.package!.version}`);
+  }
+
+  /** Its tools as its server lists them now: what the client makes of each, and each whole, as it was defined. In time, or not at all. */
+  private async list(channel: StdioMcpServer, manifest: ConnectorManifest): Promise<Listing> {
+    const defined: Listing["defined"] = new Map();
+    const timer = setTimeout(() => channel.fail(`it didn't list its tools in ${Math.round(McpPackages.listMs / 1000)} s`), McpPackages.listMs);
+    try {
+      const { server, tools } = await discoverMcpTools({ vault: this.o.vault, timeoutMs: PAGE_MS, transport: () => channel.transport((result) => see(defined, result)) }, manifest);
+      return { server, tools, defined };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * One of its tools as its server defines it now, whole, and only as you reviewed it: what its definition has become since,
+   * or a second by its name, is read to nobody (and is held from then on). What can't be seen in it isn't in what is read.
+   */
+  async describe(manifest: ConnectorManifest, name: string): Promise<{ description: string; inputSchema: unknown }> {
+    const tool = manifest.tools[name];
+    if (!manifest.package || !tool || !isMcpTool(tool)) throw new ConnectorError(`${manifest.id} has no tool ${name}`);
+    const run = await this.ensure(manifest);
+    if (run.changed.has(tool.remote)) throw this.changed(manifest, name);
+    run.lastUsed = this.now();
+    let defined: Listing["defined"];
+    try {
+      ({ defined } = await this.list(run.channel, manifest));
+    } catch (error) {
+      throw this.unstarted(manifest, "its tools couldn't be listed", error);
+    }
+    if (!asReviewed(tool, defined)) {
+      run.changed.set(tool.remote, name);
+      this.held(run);
+      throw this.changed(manifest, name);
+    }
+    const as = defined.get(tool.remote)![0] as { description?: unknown; title?: unknown; inputSchema?: unknown };
+    return { description: onlyDrawn(String(as.description ?? as.title ?? name)), inputSchema: drawn(as.inputSchema ?? {}) };
+  }
+
+  private changed(manifest: ConnectorManifest, name: string): PackageError {
+    return new PackageError(409, `${manifest.label}'s ${name} isn't what you reviewed: it isn't called, nor read, until you review it again (invincible connector update ${manifest.id} --version ${manifest.package!.version})`);
   }
 
   private async start(manifest: ConnectorManifest, own: Start): Promise<Running> {
@@ -737,13 +829,19 @@ export class McpPackages {
     // (Asked for now, before a long install; read again at the moment they are given.)
     this.secretsFor(manifest.id, manifest.origin, pkg.env);
     still();
-    const volume = await this.volumeFor(manifest);
+    let place: Awaited<ReturnType<McpPackages["placeFor"]>>;
+    try {
+      place = await this.placeFor(manifest, own.ending.signal);
+    } catch (error) {
+      still();
+      throw error;
+    }
     still();
     // Read at this moment, given to its sandbox alone.
     const secrets = this.secretsFor(manifest.id, manifest.origin, pkg.env);
     let process: McpServerProcess;
     try {
-      process = own.process = await host.start(manifest.id, pkg, { volume, secrets });
+      process = own.process = await host.start(manifest.id, pkg, { ...place, secrets });
     } catch (error) {
       throw this.unstarted(manifest, "its sandbox couldn't be started", error);
     }
@@ -787,14 +885,23 @@ export class McpPackages {
     const live = this.running.get(manifest.id);
     if (live && live.key === key && !live.channel.ended && (this.now() - live.startedAt < PACKAGE_LIFE_MS || live.channel.inFlight > 0)) {
       live.manifest = manifest;
-      if (live.recheck) await this.hold(live);
+      if (live.recheck) {
+        try {
+          await this.hold(live);
+        } catch (error) {
+          // (Not listed, nothing of it is known to be what you reviewed: it is stopped, and started and held anew.)
+          live.recheck = true;
+          await this.stopRun(live, "its tools couldn't be listed again");
+          throw this.unstarted(manifest, "its tools couldn't be listed again", error);
+        }
+      }
       return live;
     }
     if (live) await this.stopRun(live, live.key !== key ? "you approved another version" : "it ran its time: started anew");
     const already = this.starting.get(manifest.id);
     if (already && already.key === key && !already.cancelled) return already.promise;
     if (already) this.cancel(manifest.id, already, "you approved another version");
-    const own: Start = { key, cancelled: null, process: null, promise: undefined as unknown as Promise<Running> };
+    const own: Start = { key, cancelled: null, ending: new AbortController(), process: null, promise: undefined as unknown as Promise<Running> };
     own.promise = this.working(manifest.id, () => this.start(manifest, own))
       .catch((error: Error) => {
         // (What a start says of itself is this node's words: see unstarted.)
@@ -812,6 +919,7 @@ export class McpPackages {
   /** A server on its way up, stopped: what it was given goes with it, and it never runs. */
   private cancel(id: string, start: Start, why: string): void {
     start.cancelled = why;
+    start.ending.abort(new Error(why));
     if (this.starting.get(id) === start) this.starting.delete(id);
     void start.process?.stop();
   }
@@ -820,9 +928,7 @@ export class McpPackages {
   async transport(manifest: ConnectorManifest, remote?: string): Promise<() => Transport> {
     if (!manifest.package) throw new ConnectorError(`${manifest.id} isn't a package's server`);
     const run = await this.ensure(manifest);
-    if (remote && run.changed.has(remote)) {
-      throw new PackageError(409, `${manifest.label}'s ${run.changed.get(remote)} isn't what you reviewed: it isn't called until you review it again (invincible connector update ${manifest.id} --version ${manifest.package.version})`);
-    }
+    if (remote && run.changed.has(remote)) throw this.changed(manifest, run.changed.get(remote)!);
     run.lastUsed = this.now();
     return () => run.channel.transport();
   }
@@ -929,45 +1035,62 @@ export class McpPackages {
   }
 }
 
-/** Each tool of a listing, as its server defined it: kept with the pin of exactly that, for the review to show. */
-function see(defined: Map<string, ReturnType<typeof pinnedDefinition>[]>, result: unknown): void {
+/** Each tool of a listing, as its server defined it, by its name: what the review shows, and its pin is of. */
+function see(defined: Listing["defined"], result: unknown): void {
   const tools = (result as { tools?: unknown } | null)?.tools;
   if (!Array.isArray(tools)) return;
   for (const tool of tools.slice(0, 500)) {
     const name = (tool as { name?: unknown } | null)?.name;
-    if (typeof name === "string") defined.set(name, [...(defined.get(name) ?? []), pinnedDefinition(tool as { name: string })].slice(0, 2));
+    // (A third by one name says no more than a second.)
+    if (typeof name === "string" && (defined.get(name)?.length ?? 0) < 2) defined.set(name, [...(defined.get(name) ?? []), tool]);
   }
+}
+
+/** Whether a listing has a tool exactly as you reviewed it: one by its name, all of it what its pin is of. */
+function asReviewed(tool: McpTool, defined: Listing["defined"]): boolean {
+  const as = defined.get(tool.remote) ?? [];
+  return as.length === 1 && toolPin(as[0]) === tool.schema;
+}
+
+/** A schema with nothing in its words that can't be seen (its names, which a call is made by, are as they are). */
+function drawn(value: unknown): unknown {
+  if (typeof value === "string") return onlyDrawn(value);
+  if (Array.isArray(value)) return value.map(drawn);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, drawn(item)]));
+  return value;
 }
 
 /**
  * The tools listed that can be shown whole, which are the ones kept: each with its definition as JSON, what can't be seen in
- * it shown in its place, and its words as the mind keeps them made plain. The others, each with why they are left out.
+ * it shown in its place, pinned by all of it, and its words as the mind keeps them with nothing hidden in them. The others,
+ * each with why they are left out.
  */
-function whole(found: DiscoveredTool[], defined: Map<string, ReturnType<typeof pinnedDefinition>[]>): { kept: DiscoveredTool[]; leftOut: PackageReviewView["leftOut"]; shown: Map<string, string> } {
+function whole(found: Listing): { kept: DiscoveredTool[]; leftOut: PackageReviewView["leftOut"]; shown: Map<string, string> } {
   const kept: DiscoveredTool[] = [];
   const leftOut: PackageReviewView["leftOut"] = [];
   const shown = new Map<string, string>();
   let all = 0;
-  for (const tool of found) {
+  for (const tool of found.tools) {
     const out = (why: string) => void leftOut.push({ name: said(tool.remote, 64) || "(no name)", why });
-    const as = defined.get(tool.remote) ?? [];
+    const as = found.defined.get(tool.remote) ?? [];
     if (as.length > 1) {
       out("it lists two tools by this name");
       continue;
     }
-    if (as[0]?.pin !== tool.schema || plainLine(tool.remote) !== tool.remote) {
+    if (as.length === 0 || !isDrawn(tool.remote)) {
       out("its name can't be shown as it is");
       continue;
     }
-    const text = JSON.stringify(as[0].definition);
+    const text = JSON.stringify(as[0]);
     if (text.length > DEFINITION_MAX || (all += text.length) > DEFINITIONS_MAX) {
       out(text.length > DEFINITION_MAX ? `its definition is over ${DEFINITION_MAX / 1024} KB` : "its server's definitions are too long to review together");
       continue;
     }
-    const laid = JSON.stringify(as[0].definition, null, 2);
-    shown.set(tool.remote, visibleText(laid.length <= text.length * 4 + 2_000 ? laid : text).text);
-    const params = Object.fromEntries(Object.entries(tool.params).flatMap(([name, param]) => (plainLine(name) === name ? [[name, { ...param, type: plainLine(param.type), ...(param.description ? { description: plainText(param.description) } : {}), ...(param.enum ? { enum: param.enum.map(plainText) } : {}) }]] : [])));
-    kept.push({ ...tool, description: plainText(tool.description).trim() || tool.remote, params });
+    const laid = JSON.stringify(as[0], null, 2);
+    shown.set(tool.remote, drawnText(laid.length <= text.length * 4 + 2_000 ? laid : text));
+    const words = (value: string) => redactShort(onlyDrawn(value));
+    const params = Object.fromEntries(Object.entries(tool.params).flatMap(([name, param]) => (isDrawn(name) ? [[name, { ...param, type: words(param.type), ...(param.description ? { description: words(param.description) } : {}), ...(param.enum ? { enum: param.enum.map(words) } : {}) }]] : [])));
+    kept.push({ ...tool, description: words(tool.description).trim() || tool.remote, params, schema: toolPin(as[0]) });
   }
   return { kept, leftOut, shown };
 }

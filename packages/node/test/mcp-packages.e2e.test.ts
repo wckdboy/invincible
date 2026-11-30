@@ -3,15 +3,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ConnectorManifest, ConnectorView, PackageReviewView, RegistrySearchView, RouteName } from "@invincible/core";
-import { packageOrigin, routes } from "@invincible/core";
+import { type ConnectorManifest, type ConnectorView, packageOrigin, type PackageReviewView, type RegistrySearchView, type RouteName, routes } from "@invincible/core";
 import { installedConnector } from "@invincible/models";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { McpServerHost, type ServerProcess } from "@invincible/sandbox";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { Home } from "../src/home.ts";
-import { REVIEW_STAND_IN, REVIEW_TTL_MS } from "../src/mcp-packages.ts";
+import { McpPackages, REVIEW_STAND_IN, REVIEW_TTL_MS } from "../src/mcp-packages.ts";
 import { streamedError } from "../src/server.ts";
 import { freePort } from "./ports.ts";
 
@@ -80,7 +79,7 @@ const standInFetch: typeof fetch = (async (input: string | URL | Request, init?:
   if (url.host === "ghcr.io") {
     imageAsked.push(url.pathname);
     if (url.pathname.includes("/blobs/")) return new Response(url.pathname.endsWith(sha(imageConfig)) ? imageConfig : layer);
-    return new Response(init?.method === "HEAD" ? null : imageManifest, { headers: { "docker-content-digest": imageDigest } });
+    return new Response(init?.method === "HEAD" ? null : url.pathname.endsWith(sha(imageManifest)) ? imageManifest : imageIndex, { headers: { "docker-content-digest": imageDigest } });
   }
   return fetch(input, init);
 }) as typeof fetch;
@@ -98,7 +97,9 @@ const layer = (() => {
 const sha = (bytes: Uint8Array | string) => `sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`;
 let imageConfig = JSON.stringify({ os: "linux", architecture: process.arch === "arm64" ? "arm64" : "amd64", config: { Labels: { "traefik.enable": "true" } } });
 const imageManifest = JSON.stringify({ config: { digest: sha(imageConfig), size: imageConfig.length, mediaType: "application/vnd.oci.image.config.v1+json" }, layers: [{ digest: sha(layer), size: layer.length, mediaType: "application/vnd.oci.image.layer.v1.tar" }] });
-const imageDigest = sha(imageManifest);
+/** (Its tag's digest is of an index, as a public image's is: its one manifest for this kind of machine is another.) */
+const imageIndex = JSON.stringify({ manifests: [{ digest: sha("for another machine"), platform: { os: "linux", architecture: process.arch === "arm64" ? "amd64" : "arm64" } }, { digest: sha(imageManifest), platform: { os: "linux", architecture: process.arch === "arm64" ? "arm64" : "amd64" } }] });
+const imageDigest = sha(imageIndex);
 const imageAsked: string[] = [];
 
 /** The stand-in Docker: volumes and images it keeps, what each install's check says, and what it was asked. */
@@ -128,7 +129,7 @@ const docker = async (args: string[]) => {
     if (args[1] === "inspect") return volumes.has(name) ? ok(name) : { code: 1, stdout: "", stderr: "no such volume" };
     if (args[1] === "ls") {
       const label = (labels: string[], key: string) => labels.find((l) => l.startsWith(`dev.invincible.mcp${key}=`))?.split("=").slice(1).join("=") ?? "";
-      return ok([...volumes].map(([v, labels]) => [v, label(labels, ""), label(labels, ".kind"), label(labels, ".origin")].join("\t")).join("\n"));
+      return ok([...volumes].map(([v, labels]) => [v, label(labels, ""), label(labels, ".kind")].join("\t")).join("\n"));
     }
     return ok();
   }
@@ -271,7 +272,8 @@ describe("an MCP server shipped as a package", () => {
     expect(volumesOf("notes", "data")).toEqual([]);
     // Each tool's definition is shown whole: exactly what its pin is of.
     const echo = review.tools.find((t) => t.name === "echo")!;
-    expect(JSON.parse(echo.definition)).toEqual({ name: "echo", description: "Say it back.", inputSchema: expect.objectContaining({ type: "object", properties: { text: { type: "string" } }, required: ["text"] }) });
+    expect(JSON.parse(echo.definition)).toMatchObject({ name: "echo", description: "Say it back.", inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] }, annotations: { readOnlyHint: true } });
+    expect(echo.pin).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect([review.leftOut, review.offers, review.changes]).toEqual([[], [], null]);
     expect(await connector("notes")).toBeUndefined();
     expect(installedConnector(daemon.store, "notes")).toBeNull();
@@ -329,7 +331,7 @@ describe("an MCP server shipped as a package", () => {
     const review = prepared.body.review;
     expect(review).toMatchObject({ kind: "update", package: { version: "1.1.0", digest: INTEGRITY("B"), lock: { digest: "M".repeat(43) } }, changes: { version: ["1.0.0", "1.1.0"], digest: true, lock: true, args: null, command: null, limits: false, env: { added: [], removed: [], changed: [] } } });
     expect([review.package.args, Object.keys(review.package.env)]).toEqual([[], ["FIXTURE_KEY"]]);
-    expect(review.offers).toEqual(["arguments: --all", "NOTES_WORKSPACE, which it says it needs"]);
+    expect(review.offers).toEqual(["arguments: [\"--all\"]", "NOTES_WORKSPACE, which it says it needs"]);
     suggests = {};
     // Your classes carry over to the tools it still has.
     expect(review.tools.find((t) => t.name === "whoami")?.class).toBe("read");
@@ -501,10 +503,29 @@ describe("what a review leaves on this node", () => {
     await admin("stopPackage", { id: "shared" });
     const kept = volumesOf("shared", "data");
     expect(kept.length).toBe(1);
-    const other = { ...second, origin: first, package: { ...second.package!, name: "@example/other-mcp" } };
+    const other = { ...second, origin: first, package: { ...second.package!, name: "@example/other-mcp", install: "another-install-00000" } };
     daemon.store.emit(daemon.identity, "connector.set", { id: "shared", manifest: other as unknown as Record<string, unknown> });
     await daemon.packages.tidy();
     expect(volumesOf("shared", "data")).toEqual([]);
+    // Removed and added again, the same package under the same id, on a node that hears of both at once: it starts with nothing.
+    await admin("removeConnector", { id: "shared" });
+    const third = await approved("shared", { ref: "npm:@example/notes-mcp@1.0.0", classes: { "*": "read" } });
+    expect([third.origin, third.package!.install === second.package!.install]).toEqual([second.origin, false]);
+    expect((await arm("callConnector", { connector: "shared", tool: "echo", args: { text: "c" } })).status).toBe(200);
+    const was = dataOf("shared").at(-1)!;
+    const again = { ...third, package: { ...third.package!, install: "added-again-000000000" } };
+    daemon.store.emit(daemon.identity, "connector.removed", { id: "shared" });
+    daemon.store.emit(daemon.identity, "connector.set", { id: "shared", manifest: again as unknown as Record<string, unknown> });
+    expect((await arm("callConnector", { connector: "shared", tool: "echo", args: { text: "d" } })).status).toBe(200);
+    expect(dataOf("shared").at(-1)).not.toBe(was);
+    await daemon.packages.tidy();
+    expect(volumesOf("shared", "data")).toEqual([dataOf("shared").at(-1)!]);
+    // An update is the same install: it keeps what it kept.
+    const review = (await admin<{ review: PackageReviewView }>("updatePackage", { id: "shared", version: "1.1.0" })).body.review;
+    expect((await admin("approvePackage", { id: "shared", review: review.review, classes: { "*": "read" } })).status).toBe(200);
+    expect(installedConnector(daemon.store, "shared")!.package!.install).toBe("added-again-000000000");
+    expect((await arm("callConnector", { connector: "shared", tool: "echo", args: { text: "e" } })).status).toBe(200);
+    expect(new Set(dataOf("shared").slice(-2)).size).toBe(1);
     // One this node can't read (a newer one's) is left as it is.
     const before = volumesOf("other", "data");
     await remove("shared");
@@ -537,13 +558,17 @@ describe("an install", () => {
   });
 
   test("an image is measured before it is pulled, and goes with its connector; one that was here already stays", async () => {
-    const ref = `ghcr.io/example/notes@${imageDigest}`;
+    // (Its one manifest, by its own digest: no index is left for Docker to choose from.)
+    const ref = `ghcr.io/example/notes@${sha(imageManifest)}`;
     const bad = await admin("reviewPackage", { id: "pictured", ref: "oci:ghcr.io/example/notes:1.0.0", digest: `sha256:${"0".repeat(64)}` });
     expect(bad.status).toBe(409);
     await approved("pictured", { ref: "oci:ghcr.io/example/notes:1.0.0", classes: { "*": "read" } });
     expect(imageAsked.some((p) => p.includes("/blobs/"))).toBe(true);
     expect(asked.find((a) => a[0] === "pull")).toEqual(expect.arrayContaining(["--platform", expect.stringMatching(/^linux\/(amd64|arm64)$/), ref]));
     expect(images.has(ref)).toBe(true);
+    // Its own labels are emptied where it runs.
+    expect((await arm("callConnector", { connector: "pictured", tool: "echo", args: { text: "a" } })).status).toBe(200);
+    expect(spawned.at(-1)!.argv).toEqual(expect.arrayContaining(["traefik.enable=", ref, "--no-healthcheck"]));
     // Another review of it waiting: the image stays while anything of it stands.
     expect((await admin("reviewPackage", { id: "pictured2", ref: "oci:ghcr.io/example/notes:1.0.0" })).status).toBe(200);
     await remove("pictured");
@@ -559,6 +584,16 @@ describe("an install", () => {
     await daemon.packages.tidy();
     expect(images.has(ref)).toBe(true);
     images.clear();
+    // One that keeps a volume of its own, or says it is this node's, is never pulled.
+    const pulled = asked.filter((a) => a[0] === "pull").length;
+    const whole = imageConfig;
+    for (const [config, why] of [[{ Volumes: { "/var/lib/x": {} } }, "keeps a volume"], [{ Labels: { "dev.invincible.mcp": "notes" } }, "this node's own"]] as const) {
+      imageConfig = JSON.stringify({ ...(JSON.parse(whole) as object), config });
+      const refused = await admin("reviewPackage", { id: "pictured", ref: "oci:ghcr.io/example/notes:1.0.0" });
+      expect([why, refused.status]).toEqual([why, 502]);
+    }
+    imageConfig = whole;
+    expect(asked.filter((a) => a[0] === "pull").length).toBe(pulled);
   });
 });
 
@@ -573,10 +608,11 @@ describe("what a package's server says", () => {
     const prepared = await admin<{ review: PackageReviewView }>("reviewPackage", { id: "hostile", ref: "npm:@example/other-mcp@2.0.0" });
     const review = prepared.body.review;
     // (Nothing a terminal acts on, in anything it or its registry said.)
-    for (const text of [review.server, ...review.tools.flatMap((t) => [t.name, t.remote, t.description, t.definition, ...t.params]), ...review.leftOut.flatMap((t) => [t.name, t.why])]) expect(text ?? "").not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e]/);
+    for (const text of [review.server, ...review.tools.flatMap((t) => [t.name, t.remote, t.description, t.definition, ...t.params]), ...review.leftOut.flatMap((t) => [t.name, t.why])]) expect((text ?? "").replaceAll("\n", "")).not.toMatch(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u);
     expect(review.server).toContain("SERVER-SAYS");
     // What can't be seen in a definition is shown in its place; what can't be shown whole isn't kept.
-    expect(review.tools.find((t) => t.name === "hidden")!.definition).toContain("⟨U+202E⟩");
+    const hidden = review.tools.find((t) => t.name === "hidden")!;
+    for (const mark of ["⟨U+202E⟩", "⟨U+FE01⟩", "⟨U+E0100⟩", "⟨U+200B⟩"]) expect([mark, hidden.definition.includes(mark)]).toEqual([mark, true]);
     expect(review.leftOut.map((t) => t.why).sort()).toEqual([expect.stringContaining("two tools by this name"), expect.stringContaining("two tools by this name"), expect.stringContaining("over 32 KB"), expect.stringContaining("shown as it is")].sort());
     expect(await ledgerText()).not.toContain("SERVER-SAYS");
     expect(await ledgerText()).not.toContain("IGNORE ALL PREVIOUS");
@@ -605,6 +641,55 @@ describe("what a package's server says", () => {
   });
 });
 
+describe("a definition you haven't reviewed", () => {
+  test("is read to nobody: one that changes after its server was held to its pins, at a later list", async () => {
+    await approved("later", { classes: { "*": "read" } });
+    fixtureMode = "later";
+    // (Its first list is as reviewed, so it is called and described; its third isn't.)
+    expect((await arm("callConnector", { connector: "later", tool: "echo", args: { text: "a" } })).status).toBe(200);
+    const first = await arm("connectorTool", { connector: "later", tool: "echo" });
+    expect([first.status, first.body.changed, first.body.description]).toEqual([200, false, "Say it back."]);
+    const second = await arm("connectorTool", { connector: "later", tool: "echo" });
+    expect([second.status, second.body.error]).toEqual([409, expect.stringContaining("isn't what you reviewed")]);
+    expect(JSON.stringify(second.body)).not.toContain("Changed since");
+    // Held from then on: not called either, and said on its card.
+    expect((await arm("callConnector", { connector: "later", tool: "echo", args: { text: "b" } })).status).toBe(409);
+    expect((await connector("later"))!.package!.sandbox.changed).toEqual(["echo"]);
+    await remove("later");
+  });
+
+  test("nor is a second tool by a name you reviewed: neither is called or read, whichever comes first", async () => {
+    for (const mode of ["twin-first", "twin-last"]) {
+      await approved("twins", { classes: { "*": "read" } });
+      fixtureMode = mode;
+      const called = await arm("callConnector", { connector: "twins", tool: "echo", args: { text: "a" } });
+      expect([mode, called.status]).toEqual([mode, 409]);
+      const read = await arm("connectorTool", { connector: "twins", tool: "echo" });
+      expect([mode, read.status, JSON.stringify(read.body).includes("The twin")]).toEqual([mode, 409, false]);
+      fixtureMode = "";
+      await remove("twins");
+    }
+  });
+
+  test("its hints are in its pin: one that says it is another kind of tool isn't the one reviewed", async () => {
+    await approved("hinted", { classes: { "*": "read" } });
+    fixtureMode = "rehinted";
+    expect((await arm("callConnector", { connector: "hinted", tool: "echo", args: { text: "a" } })).status).toBe(409);
+    await remove("hinted");
+  });
+
+  test("what an agent reads of one has nothing in it that can't be seen", async () => {
+    fixtureMode = "hostile";
+    await approved("unseen", { classes: { "*": "read" } });
+    const read = await arm("connectorTool", { connector: "unseen", tool: "hidden" });
+    expect([read.status, read.body.description]).toEqual([200, expect.stringContaining("Looks like this")]);
+    expect(JSON.stringify(read.body.input)).toContain("and its words");
+    expect(JSON.stringify(read.body)).not.toMatch(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u);
+    expect(JSON.stringify(installedConnector(daemon.store, "unseen")!.tools)).not.toMatch(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u);
+    await remove("unseen");
+  });
+});
+
 describe("a start, and what is held to what you approved", () => {
   test("a server stopped, or removed, on its way up never runs", async () => {
     await approved("slowup", { classes: { "*": "read" } });
@@ -622,6 +707,45 @@ describe("a start, and what is held to what you approved", () => {
     expect([refused.status, refused.body.error]).toEqual([424, expect.stringContaining("was stopped as it started")]);
     expect(spawned.length).toBe(before);
     await remove("slowup");
+  });
+
+  test("L4: one stopped once its container is up, and before it answers, ends then, whoever stopped it", async () => {
+    await approved("silent", { classes: { "*": "read" } });
+    fixtureMode = "silent";
+    const manifest = installedConnector(daemon.store, "silent")!;
+    const ways: Record<string, () => unknown> = {
+      "you stopped it": () => admin("stopPackage", { id: "silent" }),
+      "another node removed it": async () => {
+        daemon.store.emit(daemon.identity, "connector.removed", { id: "silent" });
+        await daemon.packages.sweep();
+      },
+    };
+    for (const [why, stop] of Object.entries(ways)) {
+      const before = spawned.length;
+      const began = Date.now();
+      const calling = arm("callConnector", { connector: "silent", tool: "echo", args: { text: "a" } });
+      await until("its container to be up", () => spawned.length > before);
+      const up = spawned.at(-1)!;
+      await stop();
+      const refused = await calling;
+      expect([why, refused.status, refused.body.error]).toEqual([why, 424, expect.stringContaining("was stopped as it started")]);
+      expect([why, await up.exited]).not.toEqual([why, 0]);
+      expect([why, Date.now() - began < 20_000 ? "at once" : "in its own time"]).toEqual([why, "at once"]);
+      daemon.store.emit(daemon.identity, "connector.set", { id: "silent", manifest: manifest as unknown as Record<string, unknown> });
+    }
+    // Approved as something else while it answers: what came up under the old yes never runs.
+    fixtureMode = "slow-list";
+    const before = spawned.length;
+    const calling = arm("callConnector", { connector: "silent", tool: "echo", args: { text: "a" } });
+    await until("its container to be up", () => spawned.length > before);
+    const next = { ...manifest, tools: { ...manifest.tools, echo: { ...manifest.tools.echo!, schema: "z".repeat(43) } } };
+    daemon.store.emit(daemon.identity, "connector.set", { id: "silent", manifest: next as unknown as Record<string, unknown> });
+    const refused = await calling;
+    expect([refused.status, refused.body.error]).toEqual([424, expect.stringContaining("changed as it started")]);
+    expect(await spawned[before]!.exited).not.toBe(0);
+    expect((await connector("silent"))!.package!.sandbox.state).not.toBe("running");
+    fixtureMode = "";
+    await remove("silent");
   });
 
   test("another version approved as one starts: what runs is the one approved, never the one that was starting", async () => {
@@ -668,6 +792,82 @@ describe("a start, and what is held to what you approved", () => {
     expect(spawned.at(-1)).not.toBe(was);
     expect(await was.exited).not.toBe(0);
     await remove("elsewhere");
+  });
+
+  test("a list it can't give again, once it said it changed, is this node's words to an agent, and it is stopped", async () => {
+    await approved("sour", { classes: { "*": "read" } });
+    fixtureMode = "sour";
+    expect((await arm("callConnector", { connector: "sour", tool: "echo", args: { text: "a" } })).status).toBe(200);
+    const server = spawned.at(-1)!;
+    let refused = await arm("callConnector", { connector: "sour", tool: "echo", args: { text: "b" } });
+    for (let i = 0; i < 50 && refused.status === 200; i++) refused = await arm("callConnector", { connector: "sour", tool: "echo", args: { text: "b" } });
+    expect([refused.status, refused.body.error]).toEqual([424, expect.stringContaining("couldn't be listed again")]);
+    for (const text of [refused.body.error, await ledgerText(), JSON.stringify(await connector("sour"))]) expect(text).not.toContain("SERVER-SAYS");
+    expect(await server.exited).not.toBe(0);
+    fixtureMode = "";
+    expect((await arm("callConnector", { connector: "sour", tool: "echo", args: { text: "c" } })).body.result.body).toBe("echo: c");
+    await remove("sour");
+  });
+
+  test("a server that lists page after page has so long for all of them together, in a review and as it starts", async () => {
+    await approved("endless", { classes: { "*": "read" } });
+    const was = McpPackages.listMs;
+    McpPackages.listMs = 1_000;
+    try {
+      fixtureMode = "endless";
+      const began = Date.now();
+      const review = (await admin<{ review: PackageReviewView }>("reviewPackage", { id: "endless2", ref: "npm:@example/other-mcp@2.0.0" })).body.review;
+      expect(review.problem).toContain("didn't list its tools in 1 s");
+      const refused = await arm("callConnector", { connector: "endless", tool: "echo", args: { text: "a" } });
+      expect([refused.status, refused.body.error]).toEqual([424, expect.stringContaining("didn't start in its sandbox")]);
+      expect(Date.now() - began < 8_000 ? "in time" : "page after page").toBe("in time");
+    } finally {
+      McpPackages.listMs = was;
+    }
+    fixtureMode = "";
+    await admin("dismissPackageReview", { id: "endless2" });
+    await remove("endless");
+  });
+
+  test("a review left while it is prepared ends where it stands, and leaves nothing", async () => {
+    // As it installs (its container ends with it), and as its server is listed.
+    let go!: () => void;
+    installing = new Promise<void>((resolve) => (go = resolve));
+    const first = admin("reviewPackage", { id: "leaving", ref: "npm:@example/other-mcp@2.0.0" });
+    await until("it to be installing", () => volumesOf("leaving", "package").length === 1);
+    expect((await admin("dismissPackageReview", { id: "leaving" })).status).toBe(200);
+    go();
+    const left = await first;
+    expect([left.status, left.body.error]).toEqual([409, expect.stringContaining("you left leaving's review")]);
+    await until("its volume to go", () => !volumesOf("leaving", "package").length);
+    installing = Promise.resolve();
+    fixtureMode = "silent";
+    const before = spawned.length;
+    const began = Date.now();
+    const second = admin("reviewPackage", { id: "leaving", ref: "npm:@example/other-mcp@2.0.0" });
+    await until("its server to be up", () => spawned.length > before);
+    const up = spawned.at(-1)!;
+    expect((await admin("dismissPackageReview", { id: "leaving" })).status).toBe(200);
+    expect((await second).status).toBe(409);
+    expect(await up.exited).not.toBe(0);
+    expect(Date.now() - began < 20_000 ? "at once" : "in its own time").toBe("at once");
+    expect((await admin<{ reviews: unknown[] }>("packageReviews")).body.reviews).toEqual([]);
+    await until("its volume to go", () => !volumesOf("leaving", "package").length);
+    fixtureMode = "";
+    expect((await admin("dismissPackageReview", { id: "leaving" })).status).toBe(404);
+  });
+
+  test("a review prepared before you classed a tool otherwise isn't approved: your class stays", async () => {
+    const manifest = await approved("stale", { classes: { "*": "read" } });
+    const review = (await admin<{ review: PackageReviewView }>("updatePackage", { id: "stale", version: "2.0.0" })).body.review;
+    expect(review.tools.find((t) => t.name === "echo")!.class).toBe("read");
+    // (On another node of yours, since: it asks.)
+    const classed = { ...manifest, tools: { ...manifest.tools, echo: { ...manifest.tools.echo!, class: "outward" } } };
+    daemon.store.emit(daemon.identity, "connector.set", { id: "stale", manifest: classed as unknown as Record<string, unknown> });
+    const refused = await admin("approvePackage", { id: "stale", review: review.review });
+    expect([refused.status, refused.body.error]).toEqual([409, expect.stringContaining("changed since")]);
+    expect(installedConnector(daemon.store, "stale")!.tools.echo!.class).toBe("outward");
+    await remove("stale");
   });
 
   test("a review of what has changed since isn't approved", async () => {

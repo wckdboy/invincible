@@ -40,6 +40,7 @@ describe.if(enabled)("a package's MCP server on real Docker", () => {
     env: { API_TOKEN: { secret: "everything.API_TOKEN" } },
     reach: [],
     lock: { digest: "x".repeat(43), packages: 1 },
+    install: "install-0000000000000",
     reviewed: { at: 1, by: "it" },
   };
   const SECRET = `tok_fake_${randomId(20)}`;
@@ -175,7 +176,8 @@ describe.if(enabled)("a package's MCP server on real Docker", () => {
       env: {},
       reach: [],
       lock: { digest: "x".repeat(43), packages: 1 },
-      reviewed: { at: 1, by: "it" },
+      install: "install-0000000000000",
+    reviewed: { at: 1, by: "it" },
     };
     const installed = await host.install("fetch", fetch);
     expect(installed.command).toBe("mcp-server-fetch");

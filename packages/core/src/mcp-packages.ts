@@ -2,6 +2,7 @@ import { z } from "zod";
 import { b64u, utf8 } from "./bytes.ts";
 import { canonical, type Json } from "./canonical.ts";
 import { sha256Bytes } from "./crypto.ts";
+import { isDrawn } from "./plain.ts";
 import { findSecrets } from "./secret-scan.ts";
 
 /*
@@ -93,7 +94,7 @@ export const EnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/, "an env
  * What steers the server's runtime, its way out or the node, never a package's to be given: the sandbox sets them, or
  * nothing does.
  */
-const RESERVED_ENV = /^(path|home|user|shell|pwd|tmpdir|hostname|term|lang|lc_.*|ld_.*|dyld_.*|node_.*|npm_.*|python.*|pip_.*|uv_.*|virtual_env|.*_proxy|ssl_cert_.*|requests_ca_bundle|curl_ca_bundle|invincible_.*|docker_.*)$/i;
+const RESERVED_ENV = /^(path|home|user|logname|shell|pwd|tmpdir|hostname|term|lang|lc_.*|ld_.*|dyld_.*|node_.*|npm_.*|python.*|pip_.*|uv_.*|virtual_env|.*_proxy|ssl_cert_.*|requests_ca_bundle|curl_ca_bundle|invincible_.*|docker_.*)$/i;
 const SecretRef = z.strictObject({
   /** The vault secret holding its value: one entered for this connector, pinned to its origin (packageOrigin). */
   secret: z.string().min(1).max(128).regex(/^[A-Za-z0-9._:-]+$/),
@@ -148,7 +149,7 @@ export const ConnectorPackage = z
     /** npm's bin or PyPI's console script; an image's own entrypoint when absent. */
     command: CommandName.optional(),
     args: z
-      .array(z.string().min(1).max(400).regex(/^[^\u0000-\u001f\u007f]*$/, "one line of text"))
+      .array(z.string().min(1).max(400).refine(isDrawn, "one line of text, every character of it one that can be seen"))
       .max(32)
       .refine((args) => !args.some((arg) => findSecrets(scannable(arg)).length), "keys go in the vault (env), never in its arguments"),
     env: z
@@ -157,6 +158,11 @@ export const ConnectorPackage = z
       .refine((env) => !Object.keys(env).some((name) => RESERVED_ENV.test(name)), "that variable steers its runtime or its way out: the sandbox sets it"),
     reach: z.array(ReachOrigin).max(16),
     limits: PackageLimits.optional(),
+    /**
+     * Which install of it this is, made up at your first yes and kept by its updates: what a server keeps is this install's
+     * alone, so one removed and added again (by any node, in any order) starts with nothing.
+     */
+    install: z.string().regex(/^[A-Za-z0-9_-]{16,32}$/),
     /** Where you found it: the MCP Registry's entry (its server's name, and that entry's version). */
     source: z.strictObject({ server: z.string().min(3).max(200), version: z.string().min(1).max(255) }).optional(),
     /** Whose word installed this pin, and when: the manifest holds a package only as you reviewed it. */
@@ -232,34 +238,16 @@ export function parsePackageRef(text: string): { registry: PackageRegistry; name
   return { registry: kind, name, version, ...(digest ? { digest } : {}) };
 }
 
-/**
- * What a tool is pinned by, as its server says it: its name, its description and its input schema (models'
- * mcp-connectors.ts digests the same). A review shows exactly this, whole.
- */
-export function pinnedDefinition(tool: { name?: unknown; description?: unknown; inputSchema?: unknown }): { definition: Json; pin: string } {
-  const definition = { name: tool.name as Json, description: (tool.description ?? null) as Json, inputSchema: (tool.inputSchema ?? null) as Json };
-  return { definition, pin: b64u(sha256Bytes(utf8(canonical(definition)))) };
-}
-
-/** The tools a review shows, as the manifest keeps them (connectors.ts McpTool). */
-interface ReviewedTool {
-  remote: string;
-  description: string;
-  class: string;
-  schema: string;
-  params?: unknown;
-  hints?: unknown;
-}
+/** What a package's tool is pinned by: all its server says of it (its schemas, its title, its hints), which is what its review shows. */
+export const toolPin = (tool: unknown): string => b64u(sha256Bytes(utf8(canonical(tool as Json))));
 
 /**
- * A review's own digest: of the package's pin, its command, arguments, env, reach and caps, and of each tool with its
- * definition's digest and the class shown. What you approve names it, so you approve exactly what you saw: anything
- * prepared since is another review.
+ * A review's own digest: of all it shows. What you approve names it, so you approve exactly what you saw: anything prepared
+ * since is another review.
  */
-export function reviewDigest(review: { id: string; package: Omit<ConnectorPackage, "reviewed"> & { reviewed?: unknown }; tools: Record<string, ReviewedTool> }): string {
-  const { reviewed: _, ...pin } = review.package;
-  const tools = Object.fromEntries(Object.entries(review.tools).map(([name, tool]) => [name, { remote: tool.remote, class: tool.class, schema: tool.schema }]));
-  return b64u(sha256Bytes(utf8(canonical({ id: review.id, package: pin as unknown as Json, tools }))));
+export function reviewDigest(review: Omit<PackageReviewView, "review" | "preparedAt" | "node">): string {
+  const { review: _, preparedAt: __, node: ___, ...shown } = review as PackageReviewView;
+  return b64u(sha256Bytes(utf8(canonical(shown as unknown as Json))));
 }
 
 // ---- what the node shows, and what it is asked ------------------------------------------------------------------------
@@ -356,15 +344,15 @@ export interface PackageReviewView {
   kind: "new" | "update";
   label: string;
   description: string | null;
-  package: Omit<ConnectorPackage, "reviewed">;
+  package: Omit<ConnectorPackage, "reviewed" | "install">;
   publisher: { registry: string; maintainers: string[]; namespace: RegistryServerView["publisher"] | null };
   origin: string;
   /**
    * The tools it listed in its sandbox, with no secret and no way out. `class`: yours, where you gave it one before; else
    * one that asks you, whatever it claims of itself (`claims`: the class its hints propose). `definition`: what its pin is
-   * of, whole (its name, description and input schema, as JSON), with what can't be seen in it shown as ⟨U+XXXX⟩.
+   * of, whole (all its server says of it, as JSON), with what can't be seen in it shown as ⟨U+XXXX⟩; `pin`: its digest.
    */
-  tools: { name: string; remote: string; description: string; class: PackageToolClass; claims: PackageToolClass; hints: { readOnly?: boolean; destructive?: boolean } | null; params: string[]; change: "added" | "changed" | null; definition: string }[];
+  tools: { name: string; remote: string; description: string; class: PackageToolClass; claims: PackageToolClass; hints: { readOnly?: boolean; destructive?: boolean } | null; params: string[]; change: "added" | "changed" | null; definition: string; pin: string }[];
   /** Tools it listed that aren't kept, whatever you approve, each with why. */
   leftOut: { name: string; why: string }[];
   /** An update's: everything that is another thing than what you reviewed before. Its tools are by their names here. */

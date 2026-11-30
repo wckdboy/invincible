@@ -148,7 +148,7 @@ describe("a flood of its stdout", () => {
 
 // ---- text made to be slow to check for keys -----------------------------------------------------------------------------
 
-const pkg: ConnectorPackage = { registry: "npm", name: "fixture", version: "1.0.0", digest: `sha512-${"A".repeat(86)}==`, lock: { digest: "x".repeat(43), packages: 1 }, command: "fixture", args: [], env: {}, reach: [], reviewed: { at: 1, by: "n" } };
+const pkg: ConnectorPackage = { registry: "npm", name: "fixture", version: "1.0.0", digest: `sha512-${"A".repeat(86)}==`, lock: { digest: "x".repeat(43), packages: 1 }, command: "fixture", args: [], env: {}, reach: [], install: "install-0000000000000", reviewed: { at: 1, by: "n" } };
 const manifest = ConnectorManifest.parse({ id: "fixture", label: "Fixture", origin: packageOrigin("fixture", pkg), mcp: { path: "/" }, package: pkg, tools: { t: { remote: "t", description: "x", class: "read", schema: "s" } } });
 const vault = { info: () => null } as unknown as Vault;
 

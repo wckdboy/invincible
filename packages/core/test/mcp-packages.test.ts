@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { canonical, ConnectorManifest, ConnectorPackage, packageOrigin, parsePackageRef, pinnedDefinition, reviewDigest, sha256B64u, toolDigest } from "../src/index.ts";
+import { canonical, ConnectorManifest, ConnectorPackage, packageOrigin, parsePackageRef, type PackageReviewView, reviewDigest, sha256B64u, toolDigest, toolPin } from "../src/index.ts";
 
 /*
  * A connector that is an MCP server shipped as a package (mcp-packages.ts): pinned by an exact version and its digest,
@@ -15,6 +15,7 @@ const npm = {
   args: ["stdio"],
   env: {},
   reach: [],
+  install: "install-0000000000000",
   reviewed: { at: 1_764_000_000_000, by: "n_owner" },
 };
 
@@ -33,7 +34,7 @@ describe("a package's pin", () => {
     expect(ConnectorPackage.safeParse(npm).success).toBe(true);
     const pypi = { ...npm, registry: "pypi", name: "mcp-server-fetch", version: "2026.11.27", digest: `sha256:${"a".repeat(64)}`, file: "mcp_server_fetch-2026.11.27-py3-none-any.whl" };
     expect(ConnectorPackage.safeParse(pypi).success).toBe(true);
-    const oci = { registry: "oci", name: "docker.io/mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], reviewed: npm.reviewed };
+    const oci = { registry: "oci", name: "docker.io/mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], install: "install-0000000000000", reviewed: npm.reviewed };
     expect(ConnectorPackage.safeParse(oci).success).toBe(true);
   });
 
@@ -46,7 +47,7 @@ describe("a package's pin", () => {
       expect([version, ConnectorPackage.safeParse(pypi).success]).toEqual([version, false]);
     }
     for (const version of ["latest", "main", "stable", "edge", "nightly"]) {
-      const oci = { registry: "oci", name: "docker.io/mcp/fetch", version, digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], reviewed: npm.reviewed };
+      const oci = { registry: "oci", name: "docker.io/mcp/fetch", version, digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], install: "install-0000000000000", reviewed: npm.reviewed };
       expect([version, ConnectorPackage.safeParse(oci).success]).toEqual([version, false]);
     }
   });
@@ -61,7 +62,7 @@ describe("a package's pin", () => {
     expect(ConnectorPackage.safeParse({ ...pypi, file: "mcp-server-fetch-1.0.tar.gz" }).success).toBe(false);
     expect(ConnectorPackage.safeParse({ ...pypi, file: "../mcp_server_fetch-1.0-py3-none-any.whl" }).success).toBe(false);
     // An image's name says its registry, and its lock is its digest: no dependencies are resolved for it.
-    const oci = { registry: "oci", name: "mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], reviewed: npm.reviewed };
+    const oci = { registry: "oci", name: "mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], install: "install-0000000000000", reviewed: npm.reviewed };
     expect(ConnectorPackage.safeParse(oci).success).toBe(false);
     expect(ConnectorPackage.safeParse({ ...oci, name: "localhost:5000/mcp/fetch" }).success).toBe(false);
     // An npm or PyPI package's dependencies are pinned by its lock, which its review sets.
@@ -104,7 +105,7 @@ describe("a package's pin", () => {
   });
 
   test("L1: an image is a known public registry's, by its name: never an address, a port, or a host of yours", () => {
-    const oci = { registry: "oci", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], reviewed: npm.reviewed };
+    const oci = { registry: "oci", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], install: "install-0000000000000", reviewed: npm.reviewed };
     for (const name of ["docker.io/mcp/fetch", "ghcr.io/example/notes", "quay.io/example/notes", "registry.gitlab.com/example/notes", "public.ecr.aws/example/notes", "mcr.microsoft.com/example/notes", "europe-docker.pkg.dev/example/notes/server"]) {
       expect([name, ConnectorPackage.safeParse({ ...oci, name }).success]).toEqual([name, true]);
     }
@@ -161,14 +162,45 @@ describe("a package as you name it", () => {
 });
 
 describe("a review", () => {
-  test("is known by what it shows: another tool, class, digest or reach is another review", () => {
-    const shown = { id: "everything", package: npm, tools: { echo: { remote: "echo", description: "Echo.", class: "read" as const, schema: "s1" } } };
-    const digest = reviewDigest(shown);
-    expect(reviewDigest({ ...shown })).toBe(digest);
-    expect(reviewDigest({ ...shown, package: { ...npm, digest: `sha512-${"B".repeat(86)}==` } })).not.toBe(digest);
-    expect(reviewDigest({ ...shown, package: { ...npm, reach: ["https://api.example.test"] } })).not.toBe(digest);
-    expect(reviewDigest({ ...shown, tools: { echo: { ...shown.tools.echo, schema: "s2" } } })).not.toBe(digest);
-    expect(reviewDigest({ ...shown, tools: { ...shown.tools, add: { remote: "add", description: "Add.", class: "read" as const, schema: "s3" } } })).not.toBe(digest);
+  const { reviewed: _, install: __, ...shown } = npm;
+  const view: PackageReviewView = {
+    id: "everything",
+    review: "x",
+    kind: "new",
+    label: "Everything",
+    description: null,
+    package: shown,
+    publisher: { registry: "npm", maintainers: ["someone"], namespace: null },
+    origin: packageOrigin("everything", npm),
+    tools: [{ name: "echo", remote: "echo", description: "Echo.", class: "outward", claims: "read", hints: { readOnly: true }, params: ["text"], change: null, definition: "{}", pin: "s1" }],
+    leftOut: [],
+    changes: null,
+    offers: [],
+    server: "everything 2",
+    problem: null,
+    preparedAt: 1,
+    node: "box",
+  };
+  test("is known by all it shows: anything in it another thing is another review", () => {
+    const digest = reviewDigest(view);
+    // (When it was prepared, and where, is said beside it.)
+    expect(reviewDigest({ ...view, review: "y", preparedAt: 2, node: "another" } as PackageReviewView)).toBe(digest);
+    const tool = view.tools[0]!;
+    const others: Partial<PackageReviewView>[] = [
+      { package: { ...shown, digest: `sha512-${"B".repeat(86)}==` } },
+      { package: { ...shown, reach: ["https://api.example.test"] } },
+      { package: { ...shown, args: ["stdio", "more"] } },
+      { label: "Other" },
+      { description: "Words." },
+      { publisher: { ...view.publisher, maintainers: [] } },
+      { server: "everything 3" },
+      { problem: "one" },
+      { offers: ["arguments: --all"] },
+      { leftOut: [{ name: "x", why: "y" }] },
+      { tools: [] },
+      ...([{ class: "read" }, { claims: "modify" }, { pin: "s2" }, { definition: "{} " }, { description: "Echo?" }, { hints: null }, { params: [] }, { change: "added" }] as Partial<typeof tool>[]).map((change) => ({ tools: [{ ...tool, ...change }] })),
+    ];
+    for (const other of others) expect([other, reviewDigest({ ...view, ...other }) === digest]).toEqual([other, false]);
   });
 });
 
@@ -183,11 +215,18 @@ describe("what a tool of a package's is held to", () => {
     expect(toolDigest(manifest({ reviewed: { at: 99, by: "another" }, limits: { cpus: 2 } }), "echo")).toBe(digest);
   });
 
-  test("its definition as a review shows it is what its pin is of", () => {
+  test("its pin is of all its server says of it: its schemas, its title, its hints", () => {
     const tool = { name: "echo", title: "Echo", description: "Say it.", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } };
-    const { definition, pin } = pinnedDefinition(tool);
-    expect(definition).toEqual({ name: "echo", description: "Say it.", inputSchema: { type: "object" } });
-    expect(pin).toBe(sha256B64u(canonical({ name: "echo", description: "Say it.", inputSchema: { type: "object" } })));
-    expect(pinnedDefinition({ name: "echo" }).definition).toEqual({ name: "echo", description: null, inputSchema: null });
+    expect(toolPin(tool)).toBe(sha256B64u(canonical(tool)));
+    for (const change of [{ title: "Echo?" }, { annotations: { readOnlyHint: false } }, { outputSchema: { type: "object" } }, { description: "Say it. " }]) expect([change, toolPin({ ...tool, ...change }) === toolPin(tool)]).toEqual([change, false]);
+  });
+
+  test("an install added again is another one: an order over the first isn't over it", () => {
+    expect(toolDigest(manifest({ install: "another-install-00000" }), "echo")).not.toBe(toolDigest(manifest(), "echo"));
+  });
+
+  test("an argument with a character that can't be seen is none", () => {
+    for (const arg of ["a\u200bb", "a\ufe0f", "a\u{e0041}", "a\u202eb", "a\u00a0b", "a\tb"]) expect([JSON.stringify(arg), ConnectorPackage.safeParse({ ...npm, args: [arg] }).success]).toEqual([JSON.stringify(arg), false]);
+    expect(ConnectorPackage.safeParse({ ...npm, args: ["--words=plain ones, für jeden"] }).success).toBe(true);
   });
 });

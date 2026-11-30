@@ -149,8 +149,8 @@ const review: PackageReviewView = {
   publisher: { registry: "npm", maintainers: ["example-maintainer"], namespace: { namespace: "io.github.example-org", verified: "github", who: "example-org" } },
   origin: "https://notes.npm-000000000000.package.invalid",
   tools: [
-    { name: "search", remote: "search", description: "Find notes.", class: "outward", claims: "read", hints: { readOnly: true }, params: ["query"], change: null, definition: JSON.stringify({ name: "search", description: "Find notes.", inputSchema: { type: "object" } }, null, 2) },
-    { name: "delete_note", remote: "delete_note", description: "Delete a note.", class: "delete", claims: "delete", hints: { destructive: true }, params: ["id"], change: null, definition: "{}" },
+    { name: "search", remote: "search", description: "Find notes.", class: "outward", claims: "read", hints: { readOnly: true }, params: ["query"], change: null, definition: JSON.stringify({ name: "search", description: "Find notes.", inputSchema: { type: "object" } }, null, 2), pin: "p".repeat(43) },
+    { name: "delete_note", remote: "delete_note", description: "Delete a note.", class: "delete", claims: "delete", hints: { destructive: true }, params: ["id"], change: null, definition: "{}", pin: "q".repeat(43) },
   ],
   leftOut: [],
   changes: null,
