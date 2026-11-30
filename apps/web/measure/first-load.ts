@@ -1522,6 +1522,8 @@ try {
       // Files with a message: a kept one that carried a picture and a text, and the message box with two waiting to go.
       ...(attachedChat ? [{ name: "primary-attached", hash: `#/chat?c=${attachedChat}`, wait: ".attached-picture img[src]" }] : []),
       { name: "primary-given", hash: `#/chat?c=${givenChat}`, wait: ".turn.assistant .given-row" },
+      // Its card's row of a task at work, its ⋯ opened: Stop, which the strip above the message box no longer repeats.
+      { name: "primary-given-stop", hash: `#/chat?c=${givenChat}`, steps: [`(async () => { for (let i = 0; i < 100 && !document.querySelector(".given-item .task-more"); i++) await new Promise((done) => setTimeout(done, 100)); document.querySelector(".given-item .task-more")?.click(); })()`], wait: "dialog.selector-pop[open], dialog.selector-sheet[open]" },
       ...(shippedTask ? [{ name: "task-shipped", hash: `#/task/${shippedTask}`, wait: ".thread-page .proof" }] : []),
       { name: "primary-given-timeline", hash: `#/chat?c=${givenChat}`, steps: [RUN_TIMELINE], wait: ".given-more[open] .rt" },
       { name: "chat-attaching", hash: "#/chat", steps: [ATTACHING], wait: ".composer-file.up ~ .composer-file.up" },
