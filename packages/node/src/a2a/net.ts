@@ -95,7 +95,7 @@ export function atAddress(url: URL, address: string, init: RequestInit): { url: 
   const at = new URL(url);
   at.hostname = addressKind(address) !== "invalid" && address.includes(":") ? `[${address.replace(/^\[|\]$/g, "")}]` : address;
   if (addressKind(at.hostname) !== addressKind(address)) throw new A2ANetError(`${url.hostname} resolves to an address that can't be called as it is`, 400);
-  if (at.protocol === "http:" && proxied(at)) throw new A2ANetError(`${url.host} is called over plain http, which would go through a proxy (HTTP_PROXY is set): refused, unless NO_PROXY names ${at.hostname}`, 400);
+  if (at.protocol === "http:" && proxied(at)) throw new A2ANetError(`${url.host} is called over plain http, which would go through a proxy (HTTP_PROXY or ALL_PROXY is set): refused, unless NO_PROXY names ${at.hostname}`, 400);
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const named: RequestInit & { tls?: { serverName: string } } = {
     ...init,
@@ -106,13 +106,18 @@ export function atAddress(url: URL, address: string, init: RequestInit): { url: 
   return { url: at.href, init: named };
 }
 
+/** The variables that name a proxy for plain http, by the convention every client goes by. */
+const HTTP_PROXIES = ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"] as const;
+
 /**
- * Whether Bun's fetch would send a plain http call to a proxy, as this process's environment says: HTTP_PROXY, unless
- * NO_PROXY names the address exactly as it is called (or is `*`). In doubt it would: where both spellings of NO_PROXY are
- * set, each must name it.
+ * Whether a proxy would take a plain http call, as this process's environment says, whatever its fetch does with it: any
+ * variable that names one, unless NO_PROXY names the address exactly as it is called (or is `*`). In doubt one would: where
+ * both spellings of NO_PROXY are set, each must name it, and a range or a name is no address. (Bun 1.4.2 reads no
+ * ALL_PROXY, and no range in NO_PROXY; 1.4.4 reads both, on macOS and Linux alike; either goes by `no_proxy` where both are
+ * set. Measured 30 November 2026.)
  */
 function proxied(at: URL): boolean {
-  if (!process.env.HTTP_PROXY && !process.env.http_proxy) return false;
+  if (!HTTP_PROXIES.some((name) => process.env[name])) return false;
   const lists = [process.env.NO_PROXY, process.env.no_proxy].filter((list): list is string => list !== undefined);
   const named = (list: string) => list.split(",").map((one) => one.trim()).some((one) => one === "*" || one === at.hostname || one === at.host);
   return !lists.length || !lists.every(named);

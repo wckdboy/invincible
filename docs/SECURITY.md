@@ -525,12 +525,25 @@ taken out one at a time on 30 November, and each one's test went red.
   its host's lookup within it (F4). Files it names are never fetched. (Tested: the origin, the private, loopback and
   link-local addresses, the redirect, codings of a card, its keys, a call, a stream and an error, the caps on a stream,
   the deadline on a lookup; a call's and a stream's own deadlines aren't.)
-- **Through a proxy** (a node started with `HTTP_PROXY` or `HTTPS_PROXY`; `ALL_PROXY` isn't read). An https call asks the
-  proxy for the very address that was checked (`CONNECT 203.0.113.9:443`) and says the rest inside TLS, so the proxy sees
-  neither the host's path nor the key. Plain http, which is this machine's alone, would hand a proxy the call in clear, a
-  bearer key with it, so it is refused while `HTTP_PROXY` is set, unless `NO_PROXY` names the address as it is called
-  (`127.0.0.1`, `[::1]`, with its port or not, or `*`): `localhost` there isn't enough, for the call is made to the
-  address (tested; F6).
+- **Through a proxy** (a node started with `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, in either case). An https call that
+  a proxy takes asks it for the very address that was checked (`CONNECT 203.0.113.9:443`) and says the rest inside TLS, so
+  the proxy sees neither the host's path nor the key. Plain http, which is this machine's alone, would hand a proxy the call
+  in clear, a bearer key with it, so it is refused while `HTTP_PROXY` or `ALL_PROXY` is set, **by the environment alone and
+  not by what this Bun does with it**, unless `NO_PROXY` names the address as it is called (`127.0.0.1`, `[::1]`, with its
+  port or not, or `*`), in each spelling that is set: `localhost` isn't enough, for the call is made to the address, nor a
+  range (tested over 50 environments; F6). What Bun's fetch did, measured 30 November 2026 (the same on macOS and Linux):
+
+  | Set (with NO_PROXY) | Bun 1.4.2 | Bun 1.4.4 | Plain http here |
+  |---|---|---|---|
+  | `HTTP_PROXY` or `http_proxy` | http to the proxy | http to the proxy | refused |
+  | `ALL_PROXY` or `all_proxy` | neither read | http and https to the proxy | refused |
+  | `HTTPS_PROXY` or `https_proxy` | https to the proxy | https to the proxy | goes straight |
+  | `HTTP_PROXY=""` beside `ALL_PROXY` | straight | http and https to the proxy | refused |
+  | either of the first two, `NO_PROXY=localhost` | `127.0.0.1` as without it | `127.0.0.1` to the proxy | refused |
+  | the same, `NO_PROXY=127.0.0.0/8` | as without it | straight | refused |
+  | the same, `NO_PROXY=127.0.0.1`, with its port, or `*` | straight | straight | goes straight |
+  | the same, `NO_PROXY=127.0.0.1` and another `no_proxy` | by `no_proxy` | by `no_proxy` | refused |
+
 - **Card spoofing.** A signed card is checked with the key published at its own origin (ES256, EdDSA, RS256 of 2048
   bits or more; `crit` refused), and that key is pinned: a card signed by another key, or no longer signed, is refused
   until you add it again. A signature that doesn't match refuses the card (tested). An unsigned card is shown as

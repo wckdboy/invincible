@@ -137,8 +137,8 @@ describe("a call", () => {
     const at = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
     const script = `import { open } from ${JSON.stringify(join(import.meta.dir, "../src/a2a/net.ts"))};
       const go = (url, resolve) => open(url, { headers: { authorization: "Bearer fake-proxied-key" } }, { fetch, resolve: async () => resolve, yours: true, timeoutMs: 3000 }).then((r) => r.text(), (e) => e.message);
-      // (The https one only where a proxy takes it: nothing here is called but this machine.)
-      console.log(JSON.stringify([await go("http://localhost:${target.port}/", ["127.0.0.1"]), process.env.HTTPS_PROXY ? await go("https://agent.example.test:8443/", ["203.0.113.9"]) : null]));
+      // (Nothing here is called but this machine: the https one's address is a port of it nothing listens on.)
+      console.log(JSON.stringify([await go("http://localhost:${target.port}/", ["127.0.0.1"]), process.env.HTTPS ? await go("https://agent.example.test:9/", ["127.0.0.1"]) : null]));
       process.exit(0);`;
     const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/proxy/i.test(k)));
     const run = async (env: Record<string, string>): Promise<string[]> => {
@@ -146,20 +146,37 @@ describe("a call", () => {
       return JSON.parse(child.stdout.toString()) as string[];
     };
     try {
-      const refused: Record<string, string>[] = [{ HTTP_PROXY: at }, { http_proxy: at }, { HTTP_PROXY: at, NO_PROXY: "localhost" }, { HTTP_PROXY: at, NO_PROXY: "example.test,127.0.0.2" }, { HTTP_PROXY: at, NO_PROXY: "127.0.0.1", no_proxy: "localhost" }];
-      for (const env of refused) {
-        const [plain] = await run({ ...env, HTTPS_PROXY: "" });
-        expect([env, plain]).toEqual([env, expect.stringContaining("through a proxy")]);
-      }
+      // (By the environment alone, whatever this Bun does with each: 1.4.2 reads no ALL_PROXY and takes no range in
+      // NO_PROXY, 1.4.4 reads both, and either goes by `no_proxy` where the two lists differ.)
+      const port = `127.0.0.1:${target.port}`;
+      const refused: Record<string, string>[] = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"].flatMap((name) => [
+        { [name]: at },
+        { [name]: at, NO_PROXY: "localhost" },
+        { [name]: at, no_proxy: "localhost,example.test" },
+        { [name]: at, NO_PROXY: "127.0.0.0/8" },
+        { [name]: at, NO_PROXY: "127.0.0.2,127.0.0.1:1" },
+        { [name]: at, NO_PROXY: "127.0.0.1", no_proxy: "localhost" },
+        { [name]: at, NO_PROXY: "localhost", no_proxy: "127.0.0.1" },
+      ]);
+      refused.push({ ALL_PROXY: at, HTTP_PROXY: "" }, { HTTP_PROXY: at, ALL_PROXY: "" }, { ALL_PROXY: "socks5://127.0.0.1:1" });
+      const each = async (envs: Record<string, string>[]) => {
+        const said: [Record<string, string>, string | null][] = [];
+        for (let i = 0; i < envs.length; i += 6) said.push(...(await Promise.all(envs.slice(i, i + 6).map(async (env): Promise<[Record<string, string>, string | null]> => [env, (await run(env))[0]!]))));
+        return said;
+      };
+      expect(await each(refused)).toEqual(refused.map((env) => [env, expect.stringContaining("through a proxy")]));
       expect(lines.join("")).not.toContain("fake-proxied-key");
       expect(lines).toEqual([]);
       // (Named in NO_PROXY as it is called, it goes straight there; so it does with none set.)
-      const straight: Record<string, string>[] = [{}, { HTTP_PROXY: at, NO_PROXY: "127.0.0.1" }, { HTTP_PROXY: at, NO_PROXY: `x, 127.0.0.1:${target.port}` }, { HTTP_PROXY: at, no_proxy: "*" }, { ALL_PROXY: at }];
-      for (const env of straight) expect([env, (await run(env))[0]]).toEqual([env, "direct"]);
-      lines.length = 0;
-      await run({ HTTPS_PROXY: at });
+      const straight: Record<string, string>[] = [{}, { HTTP_PROXY: "", ALL_PROXY: "" }, { HTTPS_PROXY: "", https_proxy: "" }, ...["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"].flatMap((name) => [{ [name]: at, NO_PROXY: "127.0.0.1" }, { [name]: at, no_proxy: `x, ${port}` }, { [name]: at, NO_PROXY: "*" }, { [name]: at, NO_PROXY: "127.0.0.1", no_proxy: "*" }])];
+      expect(await each(straight)).toEqual(straight.map((env) => [env, "direct"]));
+      expect(lines).toEqual([]);
+      await run({ HTTPS: "1", HTTPS_PROXY: at });
       // (What the proxy sees of an https call: the address, and nothing it carries.)
-      expect(lines.map((l) => l.split("\r\n")[0])).toEqual(["CONNECT 203.0.113.9:8443 HTTP/1.1"]);
+      expect(lines.map((l) => l.split("\r\n")[0])).toEqual(["CONNECT 127.0.0.1:9 HTTP/1.1"]);
+      // (By ALL_PROXY too, where this Bun reads it: the address or nothing, never the name.)
+      await run({ HTTPS: "1", ALL_PROXY: at });
+      expect(new Set(lines.map((l) => l.split("\r\n")[0]))).toEqual(new Set(["CONNECT 127.0.0.1:9 HTTP/1.1"]));
       expect(lines.join("")).not.toContain("fake-proxied-key");
     } finally {
       proxy.close();
