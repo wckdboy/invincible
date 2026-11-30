@@ -25,6 +25,13 @@ export const SSO_TICKET_TTL_MS = 90_000; // 90 s completion window after IdP cal
 export const SSO_JWT_SKEW_SEC = 60; // +/- 60 s JWT exp/nbf/iat tolerance
 /** A Cloudflare Access token is taken only within five minutes of its `iat` (and once): set the Access application's session short. */
 export const CLOUDFLARE_MAX_IAT_AGE_SEC = 300;
+/**
+ * What a Cloudflare sign-in refused for its token's age says, in words its owner can act on. An Access application keeps
+ * one token for its whole session (24 hours by default), its `iat` at the first visit; an application whose Session
+ * Duration is "No duration, expires immediately" has the edge mint a fresh one on every request (docs/SECURITY.md).
+ */
+export const CLOUDFLARE_REUSED_TOKEN =
+  "Cloudflare Access reused a token from an earlier sign-in: set this path's Access application to 'No duration, expires immediately'";
 export const SSO_MAX_PENDING = 64; // max simultaneous in-memory pending flows (past it the oldest makes room)
 export const SSO_MAX_PENDING_PER_SOURCE = 4; // one source's pending flows (past it its own oldest makes room)
 export const SSO_START_DOMAIN = "invincible-sso-start/v1";

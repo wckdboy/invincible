@@ -581,12 +581,21 @@ yours alone). It is an enrolment, never a session: the device makes its own P-25
   own verify call), never by a page shown, so a link someone sent you and you declined leaves your token yours; its
   SHA-256 is kept in local.db to the end of the last second the verifier would still take it. A node takes Cloudflare sign-in only once you turn it on there (`--this-node <AUD>`, or the web form), and
   only a token for that node's own Access application: a policy that reaches another node from the fleet turns
-  nothing on there. Give each node its own Access application (its hostname, the path `/connect/sso/cloudflare/*`)
-  with the shortest session duration; never a wildcard one, whose token is good on every host it covers. An AUD tag
-  can't show which kind it is, so this is said, in the CLI and the form, and not checked. An Access application token
-  may keep the `iat` of your sign-in to Access for the whole session: with a session longer than five minutes, a
-  Cloudflare sign-in later than that is refused as too old (signing out of Access, `/cdn-cgi/access/logout`, and in
-  again gives a fresh one). Not yet checked against a real Access application.
+  nothing on there. Give each node its own Access application for its connect path (its hostname, the path
+  `/connect/sso/cloudflare/*`), with Session Duration "No duration, expires immediately"; never a wildcard one, whose
+  token is good on every host it covers. An AUD tag can't show which kind it is, so this is said, in the CLI and the
+  form, and not checked. Access issues an application's token when you reach the application and keeps it for the
+  application's session (24 hours by default), its `iat` at that first visit
+  ([Session management](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/),
+  [Authorization cookie](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/)),
+  so with a session longer than five minutes every sign-in after its first minutes is refused as too old. With no
+  duration (that page's "immediate timeout") the edge mints a fresh application token on every request from your
+  still-valid global session, with no new sign-in at your identity provider. Access matches the most specific path, so
+  the node's other paths keep the applications and sessions they have. A sign-in refused for its token's age says so,
+  in words you can act on: "Cloudflare Access reused a token from an earlier sign-in: set this path's Access
+  application to 'No duration, expires immediately'" (core's `CLOUDFLARE_REUSED_TOKEN`), on the node's page, as the
+  reason of its refusal and in its log, and in the web app's error (tested in `packages/node/test/sso.test.ts`). The
+  five-minute rule itself is unchanged.
 - **Nothing is issued until you confirm, on the node's own page.** Anyone can start a sign-in for their own device and
   send you its link (login CSRF). After the provider, the node's page names the device, when the sign-in started and
   from which address, and this browser's address (loudly, when they differ), and issues the ticket only on that

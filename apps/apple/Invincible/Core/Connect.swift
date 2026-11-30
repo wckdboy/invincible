@@ -35,7 +35,7 @@ enum SsoCallbackError: String, Sendable, Equatable {
     var words: String {
         switch self {
         case .accessDenied: "That account isn't on this node's Easy Connect list, or the sign-in was declined."
-        case .expired: "That sign-in expired before it finished, or Cloudflare Access signed you in more than five minutes ago. Try again."
+        case .expired: "That sign-in expired before it finished, or Cloudflare Access reused a token from an earlier sign-in: set this path's Access application to 'No duration, expires immediately'. Try again."
         case .notConfigured: "That sign-in method isn't on for this node."
         case .invalidState: "That sign-in was already used, or didn't match this device. Start again."
         case .providerError: "The sign-in service answered with an error. Try again, or use an invite."

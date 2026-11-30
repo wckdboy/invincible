@@ -289,7 +289,7 @@ function openProviderSheet(
         copyField(cf.bypassPaths.join(", "), "Copy Bypass paths"),
         callout(
           "warn",
-          "Give each node its own Access application (this node's hostname, the path above) with the shortest session duration: a token is taken only within five minutes of being issued, and once. Never a wildcard application: its token is good on every host it covers, so a sign-in anywhere under it would count here.",
+          "Give each node its own Access application (this node's hostname, the path above) with Session Duration \"No duration, expires immediately\": a token is taken only within five minutes of being issued, and once, and Access otherwise keeps one for its whole session. Never a wildcard application: its token is good on every host it covers, so a sign-in anywhere under it would count here.",
           { title: "One Access application per node" },
         ),
         callout(

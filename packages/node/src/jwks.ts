@@ -34,6 +34,7 @@ export class JwtVerifyError extends Error {
       | "expired"
       | "not_yet_valid"
       | "bad_iat"
+      | "too_old"
       | "jwks_unavailable",
     message: string,
   ) {
@@ -344,7 +345,7 @@ export class JwksCache {
         throw new JwtVerifyError("bad_iat", "JWT issued in the future");
       }
       if (opts.maxIatAgeSec !== undefined && nowSec - claims.iat > opts.maxIatAgeSec + skew) {
-        throw new JwtVerifyError("bad_iat", "JWT is too old");
+        throw new JwtVerifyError("too_old", "JWT is too old");
       }
     } else if (opts.requireIat || opts.maxIatAgeSec !== undefined) {
       throw new JwtVerifyError("bad_iat", "JWT missing iat claim");

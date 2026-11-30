@@ -263,8 +263,9 @@ Secrets are read via hidden prompt or --secret-stdin — never as a CLI argument
         else {
           io.log(`Configured ${io.bold("Cloudflare Access")} SSO (${result.enabled ? "enabled" : "disabled"}); ${thisNode ? "this node takes it, for its own application" : "this node doesn't take it"}.`);
           io.log(`  Protect ${CLOUDFLARE_ACCESS_PATH} with Cloudflare Access (Human Allow), and Bypass ${CLOUDFLARE_BYPASS_PATHS.join(", ")}.`);
-          io.log(`  ${io.bold("One Access application per node")}, never a wildcard one (its token is good on every host it covers), with the`);
-          io.log("  shortest session duration: a token is taken only within five minutes of being issued, and once.");
+          io.log(`  ${io.bold("One Access application per node")}, never a wildcard one (its token is good on every host it covers), for`);
+          io.log(`  ${CLOUDFLARE_ACCESS_PATH} on this node's hostname, with Session Duration "No duration, expires immediately": a token is`);
+          io.log("  taken only within five minutes of being issued, and once, and Access otherwise keeps one for its whole session.");
         }
         return;
       }

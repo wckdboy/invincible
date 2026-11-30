@@ -254,6 +254,8 @@ describe("invincible connect (node admin CLI)", () => {
     );
     expect(lines.join("\n")).toContain("Configured Cloudflare Access SSO (enabled); this node takes it, for its own application.");
     expect(lines.join("\n")).toContain("never a wildcard one");
+    // Its path's application expires its token at once, so each sign-in brings a fresh one (N6).
+    expect(lines.join("\n")).toContain(`Session Duration "No duration, expires immediately"`);
     // Several AUD tags: which one is this node's must be said.
     await expect(
       connectCliCommand(admin, ["sso", "set", "cloudflare"], { team: "acme-team", aud: [CF_AUD, "f".repeat(64)], allow: ["owner@example.test"] }, io),

@@ -52,6 +52,10 @@ uses an invite; an invite or a `#pair=` link given to it is passed to `inv pair`
   `vault:write`, `brain:write`) waits for your approval on a device that already holds `fleet:admin`, as a pairing
   does: `inv connect` prints a code of six digits, and the request waits in Needs you and in `invincible pairings`
   beside the same code (`invincible approve <invite> <device>`).
+- `--cloudflare` needs the node's connect path (`/connect/sso/cloudflare/*`, on its hostname) to have its own Access
+  application, with Session Duration "No duration, expires immediately": otherwise Access keeps one token for its whole
+  session, and a sign-in after its first five minutes is refused as too old (`invincible connect sso set cloudflare`
+  says so, as docs/SECURITY.md does).
 - A node behind Cloudflare Access's strict edge needs a service token on every request:
   `INVINCIBLE_CF_ACCESS_CLIENT_ID`, `INVINCIBLE_CF_ACCESS_CLIENT_SECRET` and `INVINCIBLE_CF_ACCESS_ORIGIN`, the one
   origin it is for. It is sent there alone: a link or a QR code naming another origin never gets it, and without the

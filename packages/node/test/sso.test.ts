@@ -967,6 +967,33 @@ describe("Easy Connect: a Cloudflare Access token is fresh, used once, from Clou
     expect(await attempt({ "cf-access-jwt-assertion": old })).toMatchObject({ enrolled: false });
   });
 
+  // N6 (29 November 2026): an Access application keeps one token for its whole session (24 hours by default), its iat at
+  // your first visit, so past five minutes every sign-in was refused as "expired", with nothing to say what to change.
+  test("a token Access reused from an earlier sign-in is refused in words you can act on: on the page, in the refusals, in the log", async () => {
+    const { h, token } = await cfHarness();
+    const words = "Cloudflare Access reused a token from an earlier sign-in: set this path's Access application to 'No duration, expires immediately'";
+    const reused = token({ iat: Math.floor(h.getNow() / 1000) - 20 * 60 });
+    // A sign-in that shows its code on the node's page (inv connect --manual): the page says what to change.
+    const manual = await (await h.startFlow(h.makeClient(), "cloudflare", { returnTo: "code" })).res.json();
+    const page = await h.req("GET", `/connect/sso/cloudflare/complete?tx=${manual.tx}`, { headers: { "cf-access-jwt-assertion": reused } });
+    expect(page.status).toBe(403);
+    const html = await page.text();
+    expect(html).toContain("Cloudflare Access reused a token from an earlier sign-in");
+    expect(html).toContain("No duration, expires immediately");
+    // The refusal counted on this node says so, whole, and the log once.
+    const reasons = (h.localDb.query("SELECT reason FROM sso_refusals WHERE provider = 'cloudflare'").all() as { reason: string }[]).map((r) => r.reason);
+    expect(reasons).toEqual([words]);
+    expect(h.logs.filter((l) => l.includes(words))).toHaveLength(1);
+    // An app's sign-in still comes back "expired", which the apps and the web say in their words.
+    const app = await (await h.startFlow(h.makeClient(), "cloudflare", { returnTo: "native" })).res.json();
+    const back = await h.req("GET", `/connect/sso/cloudflare/complete?tx=${app.tx}`, { headers: { "cf-access-jwt-assertion": reused } });
+    expect(new URL(back.headers.get("location") ?? "invincible://sso-callback").searchParams.get("error")).toBe("expired");
+    // A token issued in the future isn't one Access reused: it isn't said so.
+    const ahead = await (await h.startFlow(h.makeClient(), "cloudflare", { returnTo: "code" })).res.json();
+    const later = await h.req("GET", `/connect/sso/cloudflare/complete?tx=${ahead.tx}`, { headers: { "cf-access-jwt-assertion": token({ iat: Math.floor(h.getNow() / 1000) + 600 }) } });
+    expect(await later.text()).not.toContain("No duration");
+  });
+
   test("a token in the CF_Authorization cookie alone (no edge header) enrolls nothing", async () => {
     const { token, attempt } = await cfHarness();
     expect(await attempt({ cookie: `CF_Authorization=${token()}` })).toMatchObject({ enrolled: false });

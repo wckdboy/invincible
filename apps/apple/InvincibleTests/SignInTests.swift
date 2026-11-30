@@ -232,6 +232,8 @@ struct SignInTests {
         #expect(said(429, "too many requests", "start").errorDescription?.contains("Wait a minute") == true)
         // Anything else as the node words it.
         #expect(said(403, "SSO provider was disabled or updated; try signing in again", "finish") == .refused("SSO provider was disabled or updated; try signing in again"))
+        // Where Cloudflare Access reused a token, what to change, in core's words (CLOUDFLARE_REUSED_TOKEN), as the web says it.
+        #expect(SsoCallbackError.expired.words.contains("Cloudflare Access reused a token from an earlier sign-in: set this path's Access application to 'No duration, expires immediately'"))
         // Every reason a provider's answer can carry has words of its own.
         for code in ["access_denied", "expired", "provider_error", "not_configured", "invalid_state"] {
             #expect(SsoCallbackError(rawValue: code)?.words.isEmpty == false, "\(code)")

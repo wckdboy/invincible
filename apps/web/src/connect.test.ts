@@ -45,6 +45,8 @@ describe("Easy Connect Web helpers", () => {
   test("ssoErrorMessage maps callback error codes to calm messages", () => {
     expect(ssoErrorMessage("access_denied")).toMatch(/allowlist|declined/i);
     expect(ssoErrorMessage("expired")).toMatch(/expired/i);
+    // What to change where Cloudflare Access reused a token from an earlier sign-in (N6).
+    expect(ssoErrorMessage("expired")).toContain("Cloudflare Access reused a token from an earlier sign-in: set this path's Access application to 'No duration, expires immediately'");
     expect(ssoErrorMessage("not_configured")).toMatch(/enabled/i);
     expect(ssoErrorMessage("invalid_state")).toMatch(/already used|match/i);
     expect(ssoErrorMessage("provider_error")).toMatch(/identity provider/i);

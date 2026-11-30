@@ -6,6 +6,7 @@ import {
   CLOUDFLARE_ACCESS_PATH,
   CLOUDFLARE_BYPASS_PATHS,
   CLOUDFLARE_MAX_IAT_AGE_SEC,
+  CLOUDFLARE_REUSED_TOKEN,
   CloudflareVerifyInput,
   type ConnectInfoResponse,
   type ConnectMethodsResponse,
@@ -173,7 +174,7 @@ export class SsoLocalStore {
       .query<{ count: number }, [string, string, number, number]>(
         "INSERT INTO sso_refusals (provider, reason, hour, count, last_at) VALUES (?, ?, ?, 1, ?4) ON CONFLICT (provider, reason, hour) DO UPDATE SET count = count + 1, last_at = ?4 RETURNING count",
       )
-      .get(provider, reason.slice(0, 120), hour, now);
+      .get(provider, reason.slice(0, 200), hour, now);
     return row?.count ?? 1;
   }
 
@@ -1040,7 +1041,7 @@ export class SsoService {
    * host's own Access edge), so a relay a link named, which the app or inv asked instead, can't rewrite it; and they take
    * the answer only where it names the address they asked (docs/SECURITY.md, "a relay"). The web's lands on this origin.
    */
-  private async callbackOutcome(tx: SsoTx, result: { ok: true; ticket: string } | { ok: false; error: SsoCallbackErrorCode }, status: 302 | 303 = 302): Promise<Response> {
+  private async callbackOutcome(tx: SsoTx, result: { ok: true; ticket: string } | { ok: false; error: SsoCallbackErrorCode; words?: string }, status: 302 | 303 = 302): Promise<Response> {
     const { origin } = await this.opts.getOrigin();
     const at = origin ? `&origin=${encodeURIComponent(origin)}` : "";
     if (!result.ok) {
@@ -1054,7 +1055,8 @@ export class SsoService {
       if (tx.returnTo === "web" && origin) {
         return connectRedirect(`${origin}/#sso-error=${result.error}`, status);
       }
-      return connectHtml("Could not sign in", `<p>Sign-in did not complete (${escapeHtml(result.error)}). Return to Invincible and try again.</p>`, 403);
+      const words = result.words ? `<p class="warn">${escapeHtml(result.words)}.</p>` : "";
+      return connectHtml("Could not sign in", `<p>Sign-in did not complete (${escapeHtml(result.error)}). Return to Invincible and try again.</p>${words}`, 403);
     }
 
     if (tx.returnTo === "native") {
@@ -1397,7 +1399,7 @@ export class SsoService {
   }
 
   /** The edge's word on who signed in, checked; the caller decides what follows (a confirmation page, or the app's own). */
-  private async verifyCloudflareRequest(req: Request): Promise<{ ok: true; subjectHash: string; once: { hash: string; until: number } } | { ok: false; error: SsoCallbackErrorCode; status: number }> {
+  private async verifyCloudflareRequest(req: Request): Promise<{ ok: true; subjectHash: string; once: { hash: string; until: number } } | { ok: false; error: SsoCallbackErrorCode; status: number; words?: string }> {
     const jwt = extractCloudflareJwt(req);
     if (!jwt) {
       return { ok: false, error: "access_denied", status: 401 };
@@ -1430,7 +1432,13 @@ export class SsoService {
     } catch (error) {
       const codeName = error instanceof JwtVerifyError ? error.code : "verify_failed";
       this.opts.log(`connect.sso: cloudflare JWT rejected (${codeName})`);
-      if (codeName === "bad_iat") this.refuse("cloudflare", "Access token older than five minutes");
+      // Older than five minutes: Access kept a token from an earlier sign-in (its application's session), so say what to
+      // change, here and wherever this is shown (N6).
+      if (codeName === "too_old") {
+        this.refuse("cloudflare", CLOUDFLARE_REUSED_TOKEN);
+        return { ok: false, error: "expired", status: 401, words: CLOUDFLARE_REUSED_TOKEN };
+      }
+      if (codeName === "bad_iat") this.refuse("cloudflare", "Access token with no usable issue time");
       return { ok: false, error: codeName === "bad_iat" ? "expired" : "access_denied", status: 401 };
     }
 
@@ -1507,7 +1515,7 @@ export class SsoService {
     tx.state = "verifying";
 
     const verified = await this.verifyCloudflareRequest(req);
-    if (!verified.ok) return this.callbackOutcome(tx, { ok: false, error: verified.error });
+    if (!verified.ok) return this.callbackOutcome(tx, { ok: false, error: verified.error, ...(verified.words ? { words: verified.words } : {}) });
     tx.cfOnce = verified.once;
     return this.confirmPage(tx, verified.subjectHash, source);
   }
