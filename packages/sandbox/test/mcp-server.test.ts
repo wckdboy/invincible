@@ -306,6 +306,59 @@ describe("the egress proxy", () => {
     for (const ip of ["2001:0000:4136:e378::1", "2001:0db8::1", "0:0:0:0:0:ffff:7f00:1", "::ffff:a00:1", "fe80::1%en0", "2002:c0a8:101::1", "3fff::1", "64:ff9b:1::1", "::127.0.0.1"]) expect([ip, publicAddress(ip)]).toEqual([ip, false]);
   });
 
+  test("nothing is reached for one that went, or after it ended, while a name was looked up", async () => {
+    for (const how of ["its client went", "the proxy ended"]) {
+      const socket = join(scratch(), "l.sock");
+      const reached: string[] = [];
+      let answer!: (found: { address: string; family: number }[]) => void;
+      const asked = new Promise<void>((resolve) => {
+        void egressProxy(socket, [{ host: "api.example.test", port: 443 }], {
+          lookup: () => (resolve(), new Promise((found) => (answer = found))),
+          own: () => [],
+          connect: (address) => (reached.push(address), tcp({ host: "127.0.0.1", port: 9 })),
+        }).then((proxy) => (ended = () => void proxy.close()));
+      });
+      let ended: () => void = () => {};
+      const client = await new Promise<ReturnType<typeof tcp>>((resolve) => setTimeout(() => resolve(tcp({ path: socket })), 20));
+      client.on("error", () => {});
+      client.write("CONNECT api.example.test:443 HTTP/1.1\r\n\r\nwords of its own");
+      await asked;
+      const gone = new Promise((resolve) => client.once("close", resolve));
+      if (how === "the proxy ended") ended();
+      else client.destroy();
+      await gone;
+      await Bun.sleep(30);
+      answer([{ address: "1.1.1.1", family: 4 }]);
+      await Bun.sleep(30);
+      expect([how, reached]).toEqual([how, []]);
+      ended();
+    }
+  });
+
+  test("one refused is let go of, whether or not it lets go: however many there are, no more are held than may be open", async () => {
+    const socket = join(scratch(), "h.sock");
+    const proxy = await egressProxy(socket, [{ host: "api.example.test", port: 443 }], { lookup: async () => [] });
+    // (Each keeps its own side open, reads nothing more, and goes on writing.)
+    const held = await Promise.all(
+      Array.from({ length: 110 }, (_, i) => new Promise<{ gone: () => boolean; write: () => void }>((resolve) => {
+        let gone = false;
+        const one = { gone: () => gone, write: () => void client.write("x") };
+        const client = tcp({ path: socket, allowHalfOpen: true }, () => {
+          if (i < 50) client.write("CONNECT elsewhere.example.test:443 HTTP/1.1\r\n\r\n");
+          resolve(one);
+        });
+        client.on("data", () => {}).on("error", () => ((gone = true), resolve(one))).on("close", () => ((gone = true), resolve(one)));
+      })),
+    );
+    // (Those past the most are gone at once, told nothing: telling them would hold them.)
+    for (const until = Date.now() + 700; held.filter((one) => !one.gone()).length > 64 && Date.now() < until; ) await Bun.sleep(5);
+    expect(held.filter((one) => !one.gone()).length).toBeLessThanOrEqual(64);
+    for (const until = Date.now() + 5_000; held.slice(0, 50).some((one) => !one.gone()) && Date.now() < until; await Bun.sleep(20)) for (const one of held.slice(0, 50)) if (!one.gone()) one.write();
+    // (The fifty that asked for what it may not are gone; the rest are as many as may be open, which have asked for nothing.)
+    expect([held.slice(0, 50).filter((one) => !one.gone()).length, held.filter((one) => !one.gone()).length <= 64]).toEqual([0, true]);
+    proxy.close();
+  }, 20_000);
+
   test("M3: of a refused request it keeps the method, the host and the port, and nothing a request could carry", async () => {
     const socket = join(scratch(), "r.sock");
     const proxy = await egressProxy(socket, [{ host: "api.example.test", port: 443 }], { lookup: async () => [] });

@@ -550,6 +550,8 @@ else:
 const MOST_HEAD = 8192;
 const MOST_OPEN = 64;
 const IDLE_MS = 120_000;
+/** How long one refused has to be told so. */
+const REFUSED_MS = 1_000;
 
 /** An address's bytes (4 or 16), however it is written; null where it isn't one (a zone names an interface of this machine's). */
 function ipBytes(ip: string): Uint8Array | null {
@@ -674,14 +676,23 @@ export async function egressProxy(
     socket.setTimeout(opts.idleMs ?? IDLE_MS, () => socket.destroy());
     return socket;
   };
-  const refuse = (client: Socket, why: string) => {
+  const refused = (why: string) => {
     counts.refused++;
     if (counts.first.length < 5) counts.first.push(why);
+  };
+  const refuse = (client: Socket, why: string) => {
+    refused(why);
+    // (Let go of once it is told, whether or not it lets go: what it holds open past that is nothing here.)
     client.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    setTimeout(() => client.destroy(), REFUSED_MS).unref?.();
   };
   const server = createServer((client) => {
     kept(client).on("error", () => client.destroy());
-    if (open.size > MOST_OPEN) return refuse(client, "(a tunnel past the most open at once)");
+    // (Past the most, it isn't told: telling it takes holding it.)
+    if (open.size > MOST_OPEN) {
+      refused("(a tunnel past the most open at once)");
+      return void client.destroy();
+    }
     if (counts.past) return refuse(client, "(past the most it may fetch)");
     let head = Buffer.alloc(0);
     const read = (chunk: Buffer) => {
@@ -702,6 +713,8 @@ export async function egressProxy(
       if (!asked || !origin || !may.has(origin)) return refuse(client, refusedAs(line));
       void lookup(asked[1]!.toLowerCase())
         .then((addresses) => {
+          // (It went, or this ended and it with it, as its name was looked up: nothing is reached for it.)
+          if (client.destroyed) return;
           // Every address the name has must be public: a name that answers with any private one is refused whole.
           if (!addresses.length || addresses.some((a) => !publicAddress(a.address, (opts.own ?? ownAddresses)()))) return refuse(client, `${refusedAs(line)} (not at a public address)`);
           const far = kept((opts.connect ?? ((address, port) => tcp({ host: address, port })))(addresses[0]!.address, Number(asked[2])));
