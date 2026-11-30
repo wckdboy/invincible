@@ -929,7 +929,8 @@ The node as an A2A server is a door from the internet into your agents' work ([A
 `packages/node/test/a2a-serve.test.ts` (against stand-ins of the authorization server and of connected apps, to their
 contracts, and of your agents), `a2a-apps.e2e.test.ts` (a real node and its real connected apps) and
 `a2a-stream-timer.e2e.test.ts` (a real node's listener); and what the team asks of it in `team.test.ts`. A rule marked tested has a
-test; 131 of them were taken out one at a time on 30 November 2026 (three with the rule that stands behind them, L5's), and
+test; 182 of them (connected apps' own that hold A2A's asks among them) were taken out one at a time on 30 November 2026
+(three with the rule that stands behind them, L5's), and
 each one's test went red.
 
 - **Shut until you open it.** Off until you turn it on, no agent until you offer one, and nothing served without the
