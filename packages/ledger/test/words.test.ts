@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import {
   b64u,
   clientIdentity,
@@ -221,7 +221,9 @@ describe("convergence", () => {
 // The property tests' rule (any order gives the same digest, a rebuild the same state), with words: per seed, a fleet of
 // two nodes and three devices of yours writes words with their companions, words with none, companions that sign another
 // word or are signed by a device without the scope, words said twice with one nonce, and companions copied with no word
-// or with a word refused, each node on its own chain; then seven replicas take the log in seven orders.
+// or with a word refused, each node on its own chain; then seven replicas take the log in seven orders. Each order is a
+// test of its own over its seed's world, made once: a replica checks every event's signature as it takes it, and seven in
+// one test were 0.5 to 0.9 s of CPU, past 5 s of wall on a busy machine (30 November 2026).
 describe("convergence over random worlds of words", () => {
   const seeds = (() => {
     const [a, b] = (process.env.WORD_SEEDS ?? "1-24").split("-").map(Number);
@@ -236,91 +238,106 @@ describe("convergence over random worlds of words", () => {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   };
+  const ORDERS = ["in order, at once", "in reverse, at once", "in order, one at a time", "in reverse, one at a time", "shuffled, in batches", "shuffled again, in batches", "shuffled, at once"] as const;
+
+  /** A seed's world: the writer's replica, every event of its log, the bridge no word of which may apply, and the seven orders' batches. */
+  const worldOf = (seed: number) => {
+    const random = rng(seed);
+    const pick = <T>(xs: T[]): T => xs[Math.floor(random() * xs.length)]!;
+    const w = world();
+    const second = newNodeIdentity();
+    w.tick();
+    enrollDevice(w.store, w.founder, { device: second.id, name: "second", kind: "node", box: b64u(second.boxPublic) });
+    const tablet = clientIdentity(newClientSecret());
+    const bridge = clientIdentity(newClientSecret());
+    w.tick();
+    enrollDevice(w.store, w.founder, { device: tablet.id, name: "tablet", kind: "client" });
+    w.tick();
+    enrollDevice(w.store, w.founder, { device: bridge.id, name: "bridge", kind: "client", scopes: ["chat", "mind:read"] });
+    const devices = [w.phone, tablet, bridge];
+    const used: { device: ClientIdentity; nonce: string }[] = [];
+    const heads = new Map<string, string | null>();
+    const write = (node: NodeIdentity, kind: string, body: unknown, prov?: GEvent["prov"], ms = w.tick(1 + Math.floor(random() * 4_000))) => {
+      const event = signEvent({ v: 2, fleet: w.fleet, hlc: encodeHlc({ ms, counter: 0 }), device: node.id, prev: heads.get(node.id) ?? w.store.head(node.id), kind: kind as GEvent["kind"], body: body as never, ...(prov ? { prov } : {}) }, node);
+      heads.set(node.id, event.id);
+      w.store.ingest([event]);
+      return event;
+    };
+    for (let step = 0; step < 40; step++) {
+      const node = pick([w.founder, second]);
+      const name = pick(["quiet", "loud", "night"]);
+      const body = random() < 0.25 ? { name } : { name, rule: { n: Math.floor(random() * 5) } };
+      const kind = "rule" in body ? "rule.set" : "rule.removed";
+      const roll = random();
+      const device = pick(devices);
+      const again = used.length && random() < 0.15 ? pick(used) : null;
+      const nonce = again?.nonce ?? freshNonce();
+      const signer = again?.device ?? device;
+      const companion = signed(w, kind, body, { device: signer, nonce, ...(roll < 0.1 ? { kindSigned: kind === "rule.set" ? "rule.removed" : "rule.set" } : roll < 0.2 ? { bodySigned: { name: "other" } } : roll < 0.25 ? { at: w.at() - WORD_SKEW_MS - 60_000 } : {}) });
+      if (roll < 0.9) used.push({ device: signer, nonce });
+      if (roll >= 0.9 && roll < 0.95) {
+        // A word with no companion.
+        write(node, kind, body, { trust: "owner" });
+      } else if (roll >= 0.95) {
+        // A companion copied with no word after it.
+        write(node, "word.signed", companion);
+        write(node, "memory.added", { text: `step ${step}` });
+      } else {
+        write(node, "word.signed", companion);
+        write(node, kind, body, { trust: random() < 0.9 ? "owner" : "agent" });
+      }
+    }
+    const all = w.store.eventsSince({}, 100_000).events;
+    const shuffled = () => {
+      const xs = [...all];
+      for (let i = xs.length - 1; i > 0; i--) {
+        const j = Math.floor(random() * (i + 1));
+        [xs[i], xs[j]] = [xs[j]!, xs[i]!];
+      }
+      return xs;
+    };
+    const inBatches = (xs: GEvent[]) => {
+      const out: GEvent[][] = [];
+      for (let i = 0; i < xs.length; ) {
+        const n = 1 + Math.floor(random() * 9);
+        out.push(xs.slice(i, i + n));
+        i += n;
+      }
+      return out;
+    };
+    const orders: GEvent[][][] = [[all], [[...all].reverse()], all.map((e) => [e]), [...all].reverse().map((e) => [e]), inBatches(shuffled()), inBatches(shuffled()), [shuffled()]];
+    return { w, all, bridge, orders, digest: w.store.digest(), count: w.store.eventCount() };
+  };
+
   for (const seed of seeds) {
-    test(`seed ${seed}: one log, one digest, nothing parked, in any order; a rebuild keeps it`, () => {
-      const random = rng(seed);
-      const pick = <T>(xs: T[]): T => xs[Math.floor(random() * xs.length)]!;
-      const w = world();
-      const second = newNodeIdentity();
-      w.tick();
-      enrollDevice(w.store, w.founder, { device: second.id, name: "second", kind: "node", box: b64u(second.boxPublic) });
-      const tablet = clientIdentity(newClientSecret());
-      const bridge = clientIdentity(newClientSecret());
-      w.tick();
-      enrollDevice(w.store, w.founder, { device: tablet.id, name: "tablet", kind: "client" });
-      w.tick();
-      enrollDevice(w.store, w.founder, { device: bridge.id, name: "bridge", kind: "client", scopes: ["chat", "mind:read"] });
-      const devices = [w.phone, tablet, bridge];
-      const used: { device: ClientIdentity; nonce: string }[] = [];
-      const heads = new Map<string, string | null>();
-      const write = (node: NodeIdentity, kind: string, body: unknown, prov?: GEvent["prov"], ms = w.tick(1 + Math.floor(random() * 4_000))) => {
-        const event = signEvent({ v: 2, fleet: w.fleet, hlc: encodeHlc({ ms, counter: 0 }), device: node.id, prev: heads.get(node.id) ?? w.store.head(node.id), kind: kind as GEvent["kind"], body: body as never, ...(prov ? { prov } : {}) }, node);
-        heads.set(node.id, event.id);
-        w.store.ingest([event]);
-        return event;
-      };
-      for (let step = 0; step < 40; step++) {
-        const node = pick([w.founder, second]);
-        const name = pick(["quiet", "loud", "night"]);
-        const body = random() < 0.25 ? { name } : { name, rule: { n: Math.floor(random() * 5) } };
-        const kind = "rule" in body ? "rule.set" : "rule.removed";
-        const roll = random();
-        const device = pick(devices);
-        const again = used.length && random() < 0.15 ? pick(used) : null;
-        const nonce = again?.nonce ?? freshNonce();
-        const signer = again?.device ?? device;
-        const companion = signed(w, kind, body, { device: signer, nonce, ...(roll < 0.1 ? { kindSigned: kind === "rule.set" ? "rule.removed" : "rule.set" } : roll < 0.2 ? { bodySigned: { name: "other" } } : roll < 0.25 ? { at: w.at() - WORD_SKEW_MS - 60_000 } : {}) });
-        if (roll < 0.9) used.push({ device: signer, nonce });
-        if (roll >= 0.9 && roll < 0.95) {
-          // A word with no companion.
-          write(node, kind, body, { trust: "owner" });
-        } else if (roll >= 0.95) {
-          // A companion copied with no word after it.
-          write(node, "word.signed", companion);
-          write(node, "memory.added", { text: `step ${step}` });
-        } else {
-          write(node, "word.signed", companion);
-          write(node, kind, body, { trust: random() < 0.9 ? "owner" : "agent" });
-        }
+    describe(`seed ${seed}`, () => {
+      let made: ReturnType<typeof worldOf> | null = null;
+      const its = () => (made ??= worldOf(seed));
+      afterAll(() => void (made = null));
+      for (const [i, order] of ORDERS.entries()) {
+        test(`one log, one digest, nothing parked, taken ${order}${i === 4 ? "; a rebuild keeps it" : ""}`, () => {
+          const { w, orders, digest, count } = its();
+          const store = new LedgerStore(":memory:", new HlcClock(() => w.at()));
+          store.expectFleet(w.fleet);
+          for (const batch of orders[i]!) store.ingest(batch);
+          expect([store.eventCount(), store.pendingCount(), store.digest()]).toEqual([count, 0, digest]);
+          if (i !== 4) return;
+          store.rebuild();
+          expect(store.digest()).toBe(digest);
+        });
       }
-      const all = w.store.eventsSince({}, 100_000).events;
-      const shuffled = () => {
-        const xs = [...all];
-        for (let i = xs.length - 1; i > 0; i--) {
-          const j = Math.floor(random() * (i + 1));
-          [xs[i], xs[j]] = [xs[j]!, xs[i]!];
+      test("the writer's own replica is the same rebuilt, and no word applied that no device of yours with its scope signed", () => {
+        const { w, all, bridge, digest } = its();
+        w.store.rebuild();
+        expect(w.store.digest()).toBe(digest);
+        // The bridge's never did.
+        const applied = all.filter((e) => e.kind.startsWith("rule.") && !w.store.rejection(e.id));
+        for (const word of applied) {
+          const companion = w.store.event(word.prev!);
+          expect(companion?.kind).toBe("word.signed");
+          expect((companion!.body as { device: string }).device).not.toBe(bridge.id);
         }
-        return xs;
-      };
-      const replica = (batches: GEvent[][]) => {
-        const store = new LedgerStore(":memory:", new HlcClock(() => w.at()));
-        store.expectFleet(w.fleet);
-        for (const batch of batches) store.ingest(batch);
-        return store;
-      };
-      const inBatches = (xs: GEvent[]) => {
-        const out: GEvent[][] = [];
-        for (let i = 0; i < xs.length; ) {
-          const n = 1 + Math.floor(random() * 9);
-          out.push(xs.slice(i, i + n));
-          i += n;
-        }
-        return out;
-      };
-      const stores = [replica([all]), replica([[...all].reverse()]), replica(all.map((e) => [e])), replica([...all].reverse().map((e) => [e])), replica(inBatches(shuffled())), replica(inBatches(shuffled())), replica([shuffled()])];
-      const digest = w.store.digest();
-      for (const store of stores) expect([store.eventCount(), store.pendingCount(), store.digest()]).toEqual([w.store.eventCount(), 0, digest]);
-      for (const store of [w.store, stores[4]!]) {
-        store.rebuild();
-        expect(store.digest()).toBe(digest);
-      }
-      // No word applied that no device of yours with its scope signed: the bridge's never did.
-      const applied = all.filter((e) => e.kind.startsWith("rule.") && !w.store.rejection(e.id));
-      for (const word of applied) {
-        const companion = w.store.event(word.prev!);
-        expect(companion?.kind).toBe("word.signed");
-        expect((companion!.body as { device: string }).device).not.toBe(bridge.id);
-      }
+      });
     });
   }
 });
