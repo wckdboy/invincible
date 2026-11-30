@@ -125,6 +125,21 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
             .collect { if (it != null && bubbles.isNotEmpty() && following.value) list.toEnd() }
     }
     LaunchedEffect(bubbles.lastOrNull()?.text?.length) { if (bubbles.isNotEmpty() && following.value) list.toEnd() }
+    // (For the performance runner, perf.ts' answer part: the frame its answer's first words are drawn in, and the frame its
+    // last are, once its turn has ended.)
+    val answering = live && bubbles.lastOrNull()?.let { !it.mine && it.text.isNotEmpty() } == true
+    LaunchedEffect(answering) {
+        if (answering) {
+            androidx.compose.runtime.withFrameNanos { }
+            sh.invincible.bot.app.PerfProbe.mark("answer first")
+        }
+    }
+    LaunchedEffect(live) {
+        if (!live && bubbles.lastOrNull()?.let { !it.mine && it.text.isNotEmpty() } == true) {
+            androidx.compose.runtime.withFrameNanos { }
+            sh.invincible.bot.app.PerfProbe.mark("answer done")
+        }
+    }
     // (A block is drawn only once its fence closes, after the last words came: the end moves once more as it finishes.)
     LaunchedEffect(live) { if (!live && bubbles.isNotEmpty() && following.value) list.toEnd() }
 

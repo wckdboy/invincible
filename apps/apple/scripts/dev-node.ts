@@ -45,6 +45,7 @@ import { spawned } from "../../../bench/spawned.ts";
  *                                  twenty): { count, rooms } (rooms: those of more than one agent, each a row of the list)
  *   GET  /__dev/tasks              the fixture's tasks by what they show: { working, failed, proven } (proven: --heavy's)
  *   GET  /__dev/approvals          the approvals held for you (the release bot's outward posts), oldest first: { ids }
+ *   GET  /__dev/model              when a stand-in model last sent the last word of an answer: { lastWordAt } (ms)
  *   GET  /__dev/chats              --heavy's kept chats with the primary: { long: [ids], shown } (long: its three of
  *                                  twenty-five exchanges; shown: the one that shows what an answer can hold), for a
  *                                  runner to open by its link
@@ -243,14 +244,18 @@ const SEEDED = [
 const bashCall = (command: string): Response =>
   new Response(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_stand_in", function: { name: "bash", arguments: JSON.stringify({ command }) } }] } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
 
+/** When a stand-in last sent the last word of an answer (GET /__dev/model): a performance runner times the words' way from
+ * the model to the screen by it. */
+let modelLastWordAt = 0;
 const stream = (text: string, delayMs: number): Response => {
   const encoder = new TextEncoder();
   const words = text.split(/(?<= )/);
   return new Response(
     new ReadableStream({
       async start(controller) {
-        for (const word of words) {
+        for (const [n, word] of words.entries()) {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: word } }] })}\n\n`));
+          if (n === words.length - 1) modelLastWordAt = Date.now();
           if (delayMs) await sleep(delayMs);
         }
         // What a provider says the call came to, as OpenAI's API ends a stream: so the usage meter has numbers.
@@ -652,6 +657,7 @@ const front = Bun.serve({
       }
       if (control === "tasks") return Response.json({ working: syncing.id, failed: failing.id, proven: provenFixture });
       if (control === "approvals") return Response.json({ ids: heldApprovals });
+      if (control === "model") return Response.json({ lastWordAt: modelLastWordAt });
       if (control === "chats") return Response.json({ long: longChats, shown: shownChat });
       if (control === "say" && req.method === "POST") {
         const room = own[url.searchParams.get("agent") ?? "builder"];

@@ -280,6 +280,8 @@ class ChatModel(private val app: AppModel) {
         val names = attachments.mapNotNull { it["name"].string }
         val now = System.currentTimeMillis()
         _bubbles.value = _bubbles.value + Bubble("user", words, files = names, at = now, startedAt = now) + Bubble("assistant", "", "streaming", startedAt = now)
+        // (For the performance runner: an answer asked for, from here.)
+        PerfProbe.mark("answer sent")
         val id = _conversation.value
         val body = Json.obj(
             "role" to "planner",
@@ -386,12 +388,20 @@ class ChatModel(private val app: AppModel) {
                 _title.value = e["title"].string ?: _title.value
             }
             "model" -> answer { it.copy(model = e["ref"].string) }
-            "text" -> answer { it.copy(text = it.text + (e["text"].string ?: "")) }
+            "text" -> {
+                // (For the performance runner: its first words heard from the node, before they are drawn.)
+                if (_bubbles.value.lastOrNull()?.let { !it.mine && it.text.isEmpty() } == true) PerfProbe.mark("answer heard")
+                answer { it.copy(text = it.text + (e["text"].string ?: "")) }
+            }
             "tool" -> answer { it.copy(steps = it.steps + (e["title"].string ?: e["name"].string ?: "a tool")) }
             "fallback" -> answer { it.copy(steps = it.steps + "${e["from"].string} couldn't answer: the next model did") }
             "stopped" -> finish("stopped", if (e["reason"].string == "you") null else "Stopped (${e["reason"].string})")
             "error" -> finish("failed", e["error"].string ?: "It couldn't answer.")
-            "done" -> finish("done")
+            "done" -> {
+                // (For the performance runner: its end heard from the node, before its last words are drawn.)
+                PerfProbe.mark("answer ended")
+                finish("done")
+            }
             // A steer of yours reached it: no longer on its way.
             "steer" -> e["text"].string?.let { t -> _steering.value = _steering.value.toMutableList().also { it.remove(t) } }
             // Messages of yours that hadn't reached it when its turn ended: queued first and held, or back in the box.

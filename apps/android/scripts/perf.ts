@@ -17,6 +17,9 @@
  *   - words shown: yours written in an agent's room on the node, as from another device (/__dev/say), until that agent's
  *     page in front shows them, by its own mark in the log (PerfProbe), three times: an event's time from the node to the
  *     screen, as a room carries it;
+ *   - an answer of your agent's: three asked in its chat as a person asks (typed, Send), each timed from Send to its first
+ *     words drawn, and from the stand-in model's last word (the dev node's /__dev/model, the Mac's clock, the emulator's set
+ *     against it) to its last drawn, by the app's own marks (PerfProbe); and the janky frames while one streams;
  *   - a change shown: a device asking to join (/__dev/poke) until the app's count of what needs you says it, by its own
  *     mark in the log (PerfProbe: debuggable builds only), three times;
  *   - a dead link: the front a black hole (/__dev/blackhole) until the app says it can't reach its node, then back, three
@@ -52,7 +55,7 @@
  *
  *   bun apps/android/scripts/perf.ts --front http://127.0.0.1:<port> [--serial emulator-5554] [--out results.json]
  *     [--bench sh.invincible.bot.benchmark]   the benchmark build's package
- *     [--only start,ready,rest,screens,said,change,deadlink,scroll,reach,newroom,keyboard,chatopen]   these parts alone (all of them without it)
+ *     [--only start,ready,rest,screens,said,answer,stream,change,deadlink,scroll,reach,newroom,keyboard,chatopen]   these parts alone (all of them without it)
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -65,7 +68,7 @@ const front = arg("front");
 if (!front) throw new Error("--front: the dev node's front, as the app reaches it (http://127.0.0.1:<port>)");
 const serial = arg("serial", "emulator-5554")!;
 const out = arg("out");
-const PARTS = ["start", "ready", "rest", "screens", "said", "change", "deadlink", "scroll", "reach", "newroom", "keyboard", "chatopen"] as const;
+const PARTS = ["start", "ready", "rest", "screens", "said", "answer", "stream", "change", "deadlink", "scroll", "reach", "newroom", "keyboard", "chatopen"] as const;
 const only = arg("only")?.split(",").map((part) => part.trim());
 for (const part of only ?? []) if (!(PARTS as readonly string[]).includes(part)) throw new Error(`--only: no part ${part} (${PARTS.join(", ")})`);
 const doing = (part: (typeof PARTS)[number]) => !only || only.includes(part);
@@ -84,6 +87,8 @@ const BUILD_OF: Record<(typeof PARTS)[number], Build> = {
   rest: "benchmark",
   screens: "benchmark",
   said: "debug",
+  answer: "debug",
+  stream: "benchmark",
   change: "debug",
   deadlink: "debug",
   scroll: "benchmark",
@@ -158,7 +163,7 @@ const software = /SwiftShader|llvmpipe|softpipe/i.test(gles);
 const renderer = software ? "a software renderer, not a phone" : `a GPU (${/Translator \(([^)]+)\)/.exec(gles)?.[1] ?? gles})`;
 results.renderer = { gles, software };
 /** What moves on screen, held only where a GPU draws it: on a software renderer the frames are the renderer's own. */
-const DRAWN = new Set(["scrollJankyPercent"]);
+const DRAWN = new Set(["scrollJankyPercent", "streamJankyPercent"]);
 /** What was measured so far, written as each part ends: a later part failing keeps the earlier numbers. */
 const save = () => {
   if (out) writeFileSync(out, JSON.stringify(results, null, 2));
@@ -325,6 +330,107 @@ if (doing("said")) {
   results.saidShownMs = { each: shown, worst: Math.max(...shown) };
   save();
   console.log(`words shown in ${shown.join(", ")} ms, on the debug build (said, not held)`);
+}
+
+// An answer of your agent's (the lead's word of 29 November 2026: what a person waits on most): its 25-exchange chat
+// opened by its link, three messages asked in it as a person asks (its box tapped, the words typed, Send), each timed by
+// the app's own marks (PerfProbe, the debug build): from "answer sent" to "answer first" (the frame its first words are drawn
+// in: answerFirstWordMs), and from the stand-in model's last word (GET /__dev/model, the Mac's clock, the emulator's own
+// set against it at the start: the gap between them read and taken off) to "answer done" (the frame its last words are
+// drawn in, its turn ended: answerTailMs). The worst of three is held.
+const typeAndSend = async (text: string) => {
+  const nodes = [...(await adb("exec-out", "uiautomator", "dump", "/dev/tty")).matchAll(/<node [^>]*>/g)].map((m) => m[0]);
+  const at = (said: RegExp) => {
+    const b = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(nodes.find((node) => said.test(node)) ?? "");
+    return b ? [String(Math.round((Number(b[1]) + Number(b[3])) / 2)), String(Math.round((Number(b[2]) + Number(b[4])) / 2))] : null;
+  };
+  const box = at(/class="android\.widget\.EditText"/);
+  if (!box) throw new Error("answer: the chat's message box isn't on the screen");
+  await adb("shell", "input", "tap", ...box);
+  await sleep(800);
+  await adb("shell", "input", "text", text.replaceAll(" ", "%s"));
+  await sleep(800);
+  const again = [...(await adb("exec-out", "uiautomator", "dump", "/dev/tty")).matchAll(/<node [^>]*>/g)].map((m) => m[0]);
+  const send = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(again.find((node) => /content-desc="Send"/.test(node)) ?? "");
+  if (!send) throw new Error("answer: no Send in the chat's box");
+  await adb("shell", "input", "tap", String(Math.round((Number(send[1]) + Number(send[3])) / 2)), String(Math.round((Number(send[2]) + Number(send[4])) / 2)));
+};
+const openLongChat = async (pkg: string, activity: string): Promise<string> => {
+  const chats = (await (await fetch(`${front}/__dev/chats`)).json()) as { long: string[] };
+  if (!chats.long[0]) throw new Error("answer: no kept chat on the node to open (start the dev node with --heavy)");
+  await adb("shell", "am", "force-stop", pkg);
+  await sleep(1500);
+  await adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", `invincible://chat/${chats.long[0]}`, "-n", activity);
+  await sleep(15_000);
+  return chats.long[0];
+};
+if (doing("answer")) {
+  const { pkg, activity } = await runOn("answer");
+  await openLongChat(pkg, activity);
+  // (The emulator's clock against the Mac's: the least of three readings, each taken between two of the Mac's.)
+  const gaps: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const before = Date.now();
+    const device = await deviceNow();
+    gaps.push(device - (before + Date.now()) / 2);
+  }
+  const gap = gaps.sort((a, b) => Math.abs(a) - Math.abs(b))[0]!;
+  const log = await marks();
+  const first: number[] = [];
+  const tail: number[] = [];
+  // (Each split where the phone heard it: Send to its first words heard from the node, and on to drawn; the model's last
+  // word to its end heard, and on to drawn.)
+  const split: { heard: number; drawn: number; ended: number; lastDrawn: number }[] = [];
+  for (let i = 0; i < 3; i++) {
+    log.skip();
+    await typeAndSend(`Where are we now, ${i + 1}?`);
+    const sent = await log.next(/answer sent/, 10_000);
+    const heard = await log.next(/answer heard/, 30_000);
+    const words = await log.next(/answer first/, 30_000);
+    const ended = await log.next(/answer ended/, 90_000);
+    const done = await log.next(/answer done/, 90_000);
+    const last = ((await (await fetch(`${front}/__dev/model`)).json()) as { lastWordAt: number }).lastWordAt;
+    first.push(sent && words ? Math.round(words.at - sent.at) : NaN);
+    tail.push(done && last ? Math.round(done.at - gap - last) : NaN);
+    split.push({
+      heard: sent && heard ? Math.round(heard.at - sent.at) : NaN,
+      drawn: heard && words ? Math.round(words.at - heard.at) : NaN,
+      ended: ended && last ? Math.round(ended.at - gap - last) : NaN,
+      lastDrawn: ended && done ? Math.round(done.at - ended.at) : NaN,
+    });
+    await sleep(3000);
+  }
+  log.stop();
+  const worst = (xs: number[]) => (xs.every(Number.isFinite) ? Math.max(...xs) : NaN);
+  results.answerFirstWordMs = { each: first, worst: worst(first) };
+  results.answerTailMs = { each: tail, worst: worst(tail), clockGapMs: Math.round(gap) };
+  results.answerSplit = split;
+  console.log(`answers: ${split.map((s, i) => `#${i + 1} first ${first[i]} (heard ${s.heard}, drawn +${s.drawn}), tail ${tail[i]} (end heard ${s.ended}, drawn +${s.lastDrawn})`).join("; ")}`);
+  save();
+  checks.push(["answerFirstWordMs", worst(first), budgets.answerFirstWordTargetMs as number, BUILD_OF.answer]);
+  checks.push(["answerTailMs", worst(tail), undefined, BUILD_OF.answer]);
+}
+
+// The frames while an answer streams (the benchmark build): gfxinfo reset at Send, read once its last words are drawn
+// (its Stop gone from the box). Held only where a GPU draws, as scrolling is.
+if (doing("stream")) {
+  const { pkg, activity } = await runOn("stream");
+  await openLongChat(pkg, activity);
+  await adb("shell", "dumpsys", "gfxinfo", pkg, "reset");
+  await typeAndSend("Where are we with the release?");
+  // (Its Stop shows while it answers; gone, the answer is done.)
+  await sleep(1500);
+  for (let tries = 0; tries < 60; tries++) {
+    const tree = await adb("exec-out", "uiautomator", "dump", "/dev/tty");
+    if (!/content-desc="Stop[^"]*"/.test(tree)) break;
+    await sleep(1000);
+  }
+  await sleep(1000);
+  const info = await adb("shell", "dumpsys", "gfxinfo", pkg);
+  const janky = Number(/Janky frames: \d+ \(([\d.]+)%\)/.exec(info)?.[1] ?? NaN);
+  results.streamJankyPercent = { janky, frames: Number(/Total frames rendered: (\d+)/.exec(info)?.[1] ?? NaN), p50: /50th percentile: (\d+)ms/.exec(info)?.[1], p90: /90th percentile: (\d+)ms/.exec(info)?.[1] };
+  save();
+  checks.push(["streamJankyPercent", janky, budgets.streamJankyTargetPercent as number, BUILD_OF.stream]);
 }
 
 // A change shown, and a dead link said and back.
