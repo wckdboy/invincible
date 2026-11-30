@@ -248,6 +248,12 @@ export function stepGroups(entries: readonly TeamTrailEntry[]): StepGroup[] {
   return groups;
 }
 
+/** What is done on a trail: while its task runs, without the command still running, which its live line says (liveStep):
+ * said here too, it read as run. */
+export function doneSoFar(entries: readonly TeamTrailEntry[], running: boolean): readonly TeamTrailEntry[] {
+  return running && liveStep(entries)?.command ? entries.slice(0, -1) : entries;
+}
+
 /** A steer on a task's trail: whose words, what they said, and the line it was taken at. */
 export interface TrailSteer {
   by: "owner" | "primary";

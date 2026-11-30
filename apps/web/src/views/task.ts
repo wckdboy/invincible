@@ -12,7 +12,7 @@ import { onceAt } from "../lib/once.ts";
 import { orbMoodOfState } from "../lib/orb-motion.ts";
 import { primaryName } from "../lib/primary.ts";
 import { agentOfCaller } from "../lib/roster.ts";
-import { costWords, factsOfProof, factsOfRecord, type GateRow, judgedWith, liveStep, type Proof, proofOf, saidBesideProof, type StepGroup, stepGroups, summaryWords, verdictOf, workedLine, workSummary } from "../lib/steps.ts";
+import { costWords, doneSoFar, factsOfProof, factsOfRecord, type GateRow, judgedWith, liveStep, type Proof, proofOf, saidBesideProof, type StepGroup, stepGroups, summaryWords, verdictOf, workedLine, workSummary } from "../lib/steps.ts";
 import { proofSummary } from "../lib/proof.ts";
 import { resultOf } from "../lib/result.ts";
 import { shipReceipt } from "../lib/receipt.ts";
@@ -751,7 +751,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     if (!trailRead) return;
     const task = n.task;
     const entries = trail.entries;
-    const groups = stepGroups(entries);
+    const groups = stepGroups(doneSoFar(entries, task.status === "running"));
     const summary = workSummary(entries, task.record);
     const proof = proofOf(task, entries);
     const running = task.status === "running";
@@ -770,18 +770,21 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
     const startedAgo = shortSpan(Date.now() - task.createdAt);
     const facts = [sensitiveLine(task), steppedLine(task), task.outcome ? "A step of an outcome your agent owns" : null, task.fix ? `It fixes pull request ${task.fix.pr ? `#${task.fix.pr}` : task.fix.branch}` : null, task.from ? `Started where step ${task.from.step} of another task left its files` : null].filter(Boolean);
     const work: Child[] = [];
-    if (groups.length) {
+    if (running && entries.length) {
+      // (Its first command still running: nothing done yet, and its live line says what it does.)
+      const list = groups.length ? h("ol", { class: "thread-steps" }, ...groups.map(groupEl)) : null;
+      work.push(h("div", { class: "thread-by" }, h("strong", {}, n.name), startedAgo === "now" ? " · just started" : ` · working for ${startedAgo}`));
+      if (list) work.push(list);
+    } else if (groups.length) {
       const list = h("ol", { class: "thread-steps" }, ...groups.map(groupEl));
-      if (running) work.push(h("div", { class: "thread-by" }, h("strong", {}, n.name), startedAgo === "now" ? " · just started" : ` · working for ${startedAgo}`), list);
-      else
-        work.push(
-          h(
-            "details",
-            { class: "thread-worked" },
-            h("summary", { "data-key": `worked:${task.id}` }, icon("chevron-right", { size: 14, class: "chev" }), h("span", {}, workedLine(n.name, summary.ms)), summaryWords(summary) ? h("span", { class: "subtle" }, ` · ${summaryWords(summary)}`) : null),
-            list,
-          ),
-        );
+      work.push(
+        h(
+          "details",
+          { class: "thread-worked" },
+          h("summary", { "data-key": `worked:${task.id}` }, icon("chevron-right", { size: 14, class: "chev" }), h("span", {}, workedLine(n.name, summary.ms)), summaryWords(summary) ? h("span", { class: "subtle" }, ` · ${summaryWords(summary)}`) : null),
+          list,
+        ),
+      );
     } else if (running) work.push(h("div", { class: "thread-by" }, h("strong", {}, n.name), " is starting on it"));
     else if (task.status === "queued") work.push(h("p", { class: "thread-by" }, waitsFor.length ? `Queued: it starts once ${waitsFor.map((other) => `“${other.title}”`).join(" and ")} ${waitsFor.length === 1 ? "is" : "are"} done and verified.` : `Queued: ${n.name} starts on it next.`));
     keepPlace(thread, () =>

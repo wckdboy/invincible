@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TeamTrailEntry } from "@invincible/core/team";
-import { because, commandKind, costWords, factsOfProof, factsOfRecord, gateRows, judgedWith, liveStep, proofLine, proofOf, proofSeal, readTrailLine, saidBesideProof, workedLine, reviewOf, sameModelReview, stepGroups, steersOf, summaryWords, verdictOf, workedFor, workSummary } from "./steps.ts";
+import { because, commandKind, costWords, doneSoFar, factsOfProof, factsOfRecord, gateRows, judgedWith, liveStep, proofLine, proofOf, proofSeal, readTrailLine, saidBesideProof, workedLine, reviewOf, sameModelReview, stepGroups, steersOf, summaryWords, verdictOf, workedFor, workSummary } from "./steps.ts";
 
 /* A task's trail as the node writes it (team-runtime.ts progress()), its lines in the order they happened. */
 const T0 = 1_764_000_000_000;
@@ -353,5 +353,26 @@ describe("a steer, as its trail says it", () => {
   test("the live line, when a steer was the last thing on its trail: it is taking up whose words", () => {
     expect(liveStep(trail("Running · ls", "Exit 0 · ok", "Steered · You: Use the new schema."))).toMatchObject({ text: "Taking up your words", command: false });
     expect(liveStep(trail("Steered · Your agent: Keep the old reader."))).toMatchObject({ text: "Taking up your agent's words", command: false });
+  });
+});
+
+// The desk with fresh eyes, 30 November 2026: a command still running stood among what was done ("Ran printf …") while the
+// live line under it said "Running printf … 1:01".
+describe("what a task at work has done so far", () => {
+  const said = (entries: TeamTrailEntry[], running = true) => stepGroups(doneSoFar(entries, running)).map((g) => g.text);
+
+  test("leaves out the command still running, which the live line says", () => {
+    const entries = trail("Plan · 1. Look", "Running · bun test", "Exit 0 · 4 pass", "Running · printf done > result.txt");
+    expect(said(entries)).toEqual(["Planned the work", "Ran bun test"]);
+    expect(liveStep(entries)).toMatchObject({ text: "printf done > result.txt", command: true });
+    // Once it has ended, it has run.
+    expect(said([...entries, { n: 5, at: T0, text: "Exit 0 · ok" }])).toEqual(["Planned the work", "Ran 2 commands"]);
+  });
+
+  test("leaves out nothing else: any other step is done as it is written, and an ended task's last command was run", () => {
+    expect(said(trail("Plan · 1. Look"))).toEqual(["Planned the work"]);
+    expect(said(trail("Running · bun test", "Gate 1/1 · exit 0 · ok"))).toEqual(["Ran bun test", "Gate 1 of 1 · passed"]);
+    expect(said(trail("Running · bun test"), false)).toEqual(["Ran bun test"]);
+    expect(said([])).toEqual([]);
   });
 });
