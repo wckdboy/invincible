@@ -1974,6 +1974,9 @@
       .chat-head > .btn, .chat-head > .selector-trigger { flex: none; }
       .chat-inbox { position: relative; }
       .chat-inbox .count { position: absolute; top: -4px; right: -4px; }
+      /* On a desk the sidebar beside the chat says Needs you with its count: the header doesn't say it again, so a screen
+         has one ink count. Folded away (or with no sidebar), its button is the way there again. */
+      @media (min-width: 1024px) { :root:not([data-sidebar="collapsed"]) .shell:not([data-sidebar-none]) .chat-head .chat-inbox { display: none; } }
       .chat-who { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; overflow: hidden; padding: 2px 8px 2px 2px; margin-left: -2px; border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
       .chat-who:hover { background: var(--surface-2); }
       .chat-who-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }

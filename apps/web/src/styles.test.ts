@@ -245,6 +245,18 @@ describe("the welcome under a new chat", () => {
   });
 });
 
+describe("a desk's chat header", () => {
+  test("has no Needs-you button of its own while the sidebar beside it shows Needs you with its count (one ink count a screen); folded, it has", () => {
+    const desk: Screen = { width: 1280, touch: false };
+    const hiding = all.filter((rule) => rule.selectors.some((s) => s.endsWith(".chat-head .chat-inbox")) && rule.media.every((query) => holds(query, desk)) && /display:\s*none/.test(rule.body));
+    const selectors = hiding.flatMap((rule) => rule.selectors.filter((s) => s.endsWith(".chat-inbox")));
+    // Hidden where the sidebar shows...
+    expect(selectors.length).toBeGreaterThan(0);
+    // ...and only there: a folded sidebar (or none) leaves the header's button as the way to what needs you.
+    for (const selector of selectors) expect([selector, selector.includes(':not([data-sidebar="collapsed"])') && selector.includes(":not([data-sidebar-none])")]).toEqual([selector, true]);
+  });
+});
+
 describe("Settings' list of groups", () => {
   test("names each group alone, its icon and its name, on a phone as on a desk (the iPhone's list; Grok-level simplicity)", () => {
     const hidden = (screen: Screen) =>
