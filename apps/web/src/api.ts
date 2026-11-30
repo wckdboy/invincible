@@ -399,6 +399,11 @@ export const READING_POSTS: ReadonlySet<string> = new Set([
   "/api/notify/collect",
   "/api/notify/unsubscribe",
   "/api/notify/test",
+  // Connected apps' routes under mind:read (any device of yours): reading a request to connect, and your answer to it
+  // and a revocation, after which the page leaves for the app or its section reads the list again itself.
+  "/api/apps/request",
+  "/api/apps/consent",
+  "/api/apps/revoke",
 ]);
 
 /** At most this many places' last answers are kept. */

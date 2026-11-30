@@ -10,6 +10,7 @@ import { h, replace, Scope } from "../ui/dom.ts";
 import { icon, type IconName } from "../ui/icons.ts";
 import { appMark } from "../ui/orb.ts";
 import { accountsGroup } from "./accounts.ts";
+import { appsSection } from "./apps.ts";
 import { easyConnectSection } from "./connect-settings.ts";
 import { openInvite, SCOPE_INFO } from "./fleet.ts";
 import { dropBrowserSubscription, notificationsSection } from "./notifications.ts";
@@ -144,6 +145,7 @@ const GROUPS: Record<SettingsGroup, (panel: HTMLElement, ctx: Ctx, scope: Scope)
           )
         : null,
       ctx.whoami.scopes.length ? null : callout("warn", "This device has no scopes. Pair it again with a new invite."),
+      appsSection(ctx, scope),
       easyConnectSection(ctx, scope),
     );
   },

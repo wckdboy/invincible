@@ -2508,6 +2508,15 @@
       .connect-sso-list { display: flex; flex-direction: column; gap: var(--sp-2); }
       .connect-sso-btn { min-height: 48px; padding-block: 10px; justify-content: center; gap: 10px; }
       .connect-sso-text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.25; }
+      /* Allowing an app (views/apps.ts): one column, its choices as rows you can tap whole, 44 px at least. */
+      .solo-card.consent { width: min(560px, 100%); gap: var(--page-gap); }
+      .consent-head { display: flex; flex-direction: column; gap: var(--sp-2); }
+      .consent-head h1 { font-size: var(--fs-24); font-weight: 650; letter-spacing: -0.022em; text-wrap: balance; }
+      .consent-head q, .item-title q { quotes: "“" "”"; }
+      .consent-scope { display: flex; gap: var(--sp-3); align-items: flex-start; min-height: 44px; padding: var(--sp-2) 0; cursor: pointer; }
+      .consent-scope input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
+      .consent-scope .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      .consent-scope:has(input:disabled) { cursor: default; opacity: 0.6; }
       .connect-sso-sub { font-size: var(--fs-11); font-weight: 400; opacity: 0.78; }
       .connect-or { display: flex; align-items: center; gap: var(--sp-3); color: var(--text-3); font-size: var(--fs-12); }
       .connect-or::before, .connect-or::after { content: ""; flex: 1; height: 1px; background: var(--border); }

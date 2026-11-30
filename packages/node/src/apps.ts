@@ -106,7 +106,7 @@ export class Apps {
     const grant = event.grant;
     if (event.kind === "reused") {
       this.opts.ledger({ class: "modify", target: grant.id, verdict: "deny", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} ${event.what} used twice: every token of the grant ended` });
-      this.opts.notice(appReusedNotice(grant.id), "alert", `"${grant.client.name}" had its sign-in used twice`, `A ${event.what} of the app "${grant.client.name}" was used twice, so someone else may hold one: every token of its grant has ended, and it must be allowed again to connect. If you didn't just reconnect it, revoke it in Settings → Connected apps.`);
+      this.opts.notice(appReusedNotice(grant.id), "alert", `"${grant.client.name}" had its sign-in used twice`, `A ${event.what} of the app "${grant.client.name}" was used twice, so someone else may hold one: every token of its grant has ended, and it must be allowed again to connect. If you didn't just reconnect it, revoke it in Settings → Permissions → Connected apps.`);
     } else {
       this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} signed out: its grant ended` });
       this.clear(grant.id);
@@ -184,7 +184,7 @@ export class Apps {
     if (!grant) return { redirect, grant: null };
     const name = grant.client.name;
     this.opts.ledger({ class: "create", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: name, detail: `app=${grant.id} client=${clientPlace(grant)} connected by=${p.device} scopes=${now.join(",") || "-"} waiting=${waiting.join(",") || "-"} reads=${terms.reads} agents=${terms.agents.join(",") || "-"} usd/day=${spendUsd} days=${days}` });
-    this.opts.notice(appConnectedNotice(grant.id), "alert", `"${name}" connected to your node`, `An app calling itself "${name}" (${clientPlace(grant)}) was allowed to reach this node as an MCP server, for ${days} days, with ${now.join(", ") || "nothing"} now${waiting.length ? ` and ${waiting.join(", ")} waiting for your approval` : ""}. If that wasn't you, revoke it in Settings → Connected apps.`);
+    this.opts.notice(appConnectedNotice(grant.id), "alert", `"${name}" connected to your node`, `An app calling itself "${name}" (${clientPlace(grant)}) was allowed to reach this node as an MCP server, for ${days} days, with ${now.join(", ") || "nothing"} now${waiting.length ? ` and ${waiting.join(", ")} waiting for your approval` : ""}. If that wasn't you, revoke it in Settings → Permissions → Connected apps.`);
     if (waiting.length) this.waitingNotice(grant);
     return { redirect, grant: this.view(grant) };
   }
@@ -229,7 +229,7 @@ export class Apps {
   }
 
   private waitingNotice(grant: Grant): void {
-    this.opts.notice(appWaitingNotice(grant.id), "warn", `"${grant.client.name}" waits for your approval`, `The app "${grant.client.name}" asks for more than it was given at once: ${grant.waiting.join(", ")}. Approve or decline it in Settings → Connected apps, from a device that holds fleet:admin. It works with what it holds meanwhile.`);
+    this.opts.notice(appWaitingNotice(grant.id), "warn", `"${grant.client.name}" waits for your approval`, `The app "${grant.client.name}" asks for more than it was given at once: ${grant.waiting.join(", ")}. Approve or decline it in Settings → Permissions → Connected apps, from a device that holds fleet:admin. It works with what it holds meanwhile.`);
   }
 
   private live(id: string): Grant {
@@ -299,7 +299,7 @@ export class Apps {
 
   /** It reached a limit: said once in its window (a notice keyed by the grant), and in the ledger. */
   limitReached(grant: Grant, what: string): void {
-    this.opts.notice(appLimitNotice(grant.id), "warn", `"${grant.client.name}" reached a limit`, `The app "${grant.client.name}" ${what}. ${what.includes("spend") ? "Raise its limit in Settings → Connected apps if you want it to do more." : "It is refused until the limit resets."}`);
+    this.opts.notice(appLimitNotice(grant.id), "warn", `"${grant.client.name}" reached a limit`, `The app "${grant.client.name}" ${what}. ${what.includes("spend") ? "Raise its limit in Settings → Permissions → Connected apps if you want it to do more." : "It is refused until the limit resets."}`);
   }
 
   /** The ledger line of one call: the app, the tool, the agent it asked and what it committed; never the arguments. */
@@ -326,7 +326,7 @@ export class Apps {
     const left = Math.round((terms.spendUsd - this.opts.committed(grant.id)) * 100) / 100;
     if (budgetUsd > left) {
       this.limitReached(grant, `reached its spend limit ($${terms.spendUsd.toFixed(2)} a day; $${Math.max(0, left).toFixed(2)} left)`);
-      return `that budget ($${budgetUsd.toFixed(2)}) is more than this app has left of its $${terms.spendUsd.toFixed(2)} a day ($${Math.max(0, left).toFixed(2)}): ask for less, or the owner raises its limit in Settings → Connected apps (\`invincible apps limit ${grant.id} <dollars>\`)`;
+      return `that budget ($${budgetUsd.toFixed(2)}) is more than this app has left of its $${terms.spendUsd.toFixed(2)} a day ($${Math.max(0, left).toFixed(2)}): ask for less, or the owner raises its limit in Settings → Permissions → Connected apps (\`invincible apps limit ${grant.id} <dollars>\`)`;
     }
     return null;
   }

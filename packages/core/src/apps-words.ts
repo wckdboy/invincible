@@ -1,0 +1,50 @@
+import type { Scope } from "./scopes.ts";
+
+/*
+ * Connected apps' words and limits (docs/CONNECTED-APPS.md), with no schema code, so the web app carries them without
+ * zod: what an app may hold, each scope in plain words, what it reads, how long a grant lasts, its limits, and what the
+ * consent page and a refusal say. apps.ts holds the schemas built from them.
+ */
+
+/** What an app may hold: never the vault, the fleet's running, how your agent thinks, or the gateway. */
+export const APP_SCOPES = ["mind:read", "chat", "mind:write", "connect", "sandbox"] as const satisfies readonly Scope[];
+export type AppScopeName = (typeof APP_SCOPES)[number];
+/** Granted by your consent at once. */
+export const APP_EVERYDAY_SCOPES: readonly AppScopeName[] = ["mind:read", "chat"];
+/** Never granted by a consent: each waits for your approval from a device that holds fleet:admin and that scope. */
+export const APP_APPROVAL_SCOPES: readonly AppScopeName[] = ["mind:write", "connect", "sandbox"];
+
+/** Each scope in plain words, as the consent page and Connected apps say it (`{app}`: the app's name). */
+export const APP_SCOPE_WORDS: Record<AppScopeName, string> = {
+  "mind:read":
+    "Read your agent's memory and its ledger, anything private already noted there included (a mail's first lines can reach the ledger). What it reads goes to the company behind {app}.",
+  chat: "Draft loops for you to add, and ask the agents you name for tasks, which wait for your approval.",
+  "mind:write": "Write into your agent's shared memory, which every agent of yours reads, and ask you for keys.",
+  connect: "Use your connected services (not mail, Drive, Home Assistant or books): reads run at once, anything outward asks you.",
+  sandbox: "Run code on your machines, in sandboxes with no network and no models.",
+};
+
+/** What it reads: your memory and the ledger, or the ledger alone (the ledger and what needs you). */
+export const APP_READS = ["memory", "ledger"] as const;
+
+/** How long a grant lasts, in days: you choose one. */
+export const APP_DAYS = [1, 7, 30, 90] as const;
+
+export const APP_LIMITS = {
+  /** What a day's spend limit may be at most, in US dollars. */
+  spendMaxUsd: 100,
+  /** Calls a grant may make: a minute's, and a day's. */
+  callsPerMinute: 120,
+  callsPerDay: 5_000,
+  /** Tasks it may ask for in a day, and have waiting for you at once. */
+  asksPerDay: 20,
+  asksWaiting: 5,
+  defaultDays: 30,
+} as const;
+
+/** The private connectors (packages/models' PRIVATE_CONNECTORS), as the page says them: refused to apps. */
+export const APP_NOT_PRIVATE = "Apps can't use your mail, Drive, Home Assistant or books.";
+
+/** What the consent page and a refusal say of a spend limit of $0, and how to raise it. */
+export const APP_SPEND_NONE =
+  "Its spend limit is $0 a day, so nothing it asks for that spends money runs: raise it in Settings → Permissions → Connected apps, or with `invincible apps limit <id> <dollars>`, from a device that holds fleet:admin.";

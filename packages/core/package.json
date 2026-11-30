@@ -17,6 +17,7 @@
     "./change-key": "./src/change-key.ts",
     "./connect": "./src/connect.ts",
     "./apps": "./src/apps.ts",
+    "./apps-words": "./src/apps-words.ts",
     "./oauth": "./src/oauth.ts",
     "./crypto": "./src/crypto.ts",
     "./desktop-frames": "./src/desktop-frames.ts",

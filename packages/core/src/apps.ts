@@ -1,6 +1,7 @@
 import { z } from "zod";
+export * from "./apps-words.ts";
 import { AuthRequestId } from "./oauth.ts";
-import type { Scope } from "./scopes.ts";
+import { APP_LIMITS, APP_READS, APP_SCOPES } from "./apps-words.ts";
 import { AgentId, TeamTaskId } from "./team.ts";
 
 /*
@@ -10,44 +11,11 @@ import { AgentId, TeamTaskId } from "./team.ts";
  * "client" is said only in the OAuth layer (oauth.ts).
  */
 
-/** What an app may hold: never the vault, the fleet's running, how your agent thinks, or the gateway. */
-export const APP_SCOPES = ["mind:read", "chat", "mind:write", "connect", "sandbox"] as const satisfies readonly Scope[];
 export const AppScope = z.enum(APP_SCOPES);
 export type AppScope = z.infer<typeof AppScope>;
-/** Granted by your consent at once. */
-export const APP_EVERYDAY_SCOPES: readonly AppScope[] = ["mind:read", "chat"];
-/** Never granted by a consent: each waits for your approval from a device that holds fleet:admin and that scope. */
-export const APP_APPROVAL_SCOPES: readonly AppScope[] = ["mind:write", "connect", "sandbox"];
-
-/** Each scope in plain words, as the consent page and Connected apps say it (`{app}`: the app's name). */
-export const APP_SCOPE_WORDS: Record<AppScope, string> = {
-  "mind:read":
-    "Read your agent's memory and its ledger, anything private already noted there included (a mail's first lines can reach the ledger). What it reads goes to {app}'s company.",
-  chat: "Draft loops for you to add, and ask the agents you name for tasks, which wait for your approval.",
-  "mind:write": "Write into your agent's shared memory, which every agent of yours reads, and ask you for keys.",
-  connect: "Use your connected services (not mail, Drive, Home Assistant or books): reads run at once, anything outward asks you.",
-  sandbox: "Run code on your machines, in sandboxes with no network and no models.",
-};
-
-/** What it reads: your memory and the ledger, or the ledger alone (the ledger and what needs you). */
-export const AppReads = z.enum(["memory", "ledger"]);
+export const AppReads = z.enum(APP_READS);
 export type AppReads = z.infer<typeof AppReads>;
-
-/** How long a grant lasts, in days: you choose one. */
-export const APP_DAYS = [1, 7, 30, 90] as const;
 export const AppDays = z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(90)]);
-
-export const APP_LIMITS = {
-  /** What a day's spend limit may be at most, in US dollars. */
-  spendMaxUsd: 100,
-  /** Calls a grant may make: a minute's, and a day's. */
-  callsPerMinute: 120,
-  callsPerDay: 5_000,
-  /** Tasks it may ask for in a day, and have waiting for you at once. */
-  asksPerDay: 20,
-  asksWaiting: 5,
-  defaultDays: 30,
-} as const;
 
 export const AppGrantId = z.string().regex(/^ag_[A-Za-z0-9_-]{22}$/);
 export type AppGrantId = z.infer<typeof AppGrantId>;
@@ -59,13 +27,6 @@ export const appArm = (grant: string): string => `${APP_ARM_PREFIX}${grant}`;
 export const grantOfArm = (label: string | undefined): string | null => (label?.startsWith(APP_ARM_PREFIX) && AppGrantId.safeParse(label.slice(APP_ARM_PREFIX.length)).success ? label.slice(APP_ARM_PREFIX.length) : null);
 /** A task an app asked for is given by `app:<grant>`: only you approve it. */
 export const appGiver = (grant: string): string => `app:${grant}`;
-
-/** The private connectors (packages/models' PRIVATE_CONNECTORS), as the page says them: refused to apps. */
-export const APP_NOT_PRIVATE = "Apps can't use your mail, Drive, Home Assistant or books.";
-
-/** What the consent page and a refusal say of a spend limit of $0, and how to raise it. */
-export const APP_SPEND_NONE =
-  "Its spend limit is $0 a day, so nothing it asks for that spends money runs: raise it in Settings → Connected apps, or with `invincible apps limit <id> <dollars>`, from a device that holds fleet:admin.";
 
 export const AppRequestInput = z.strictObject({ id: AuthRequestId });
 export const AppConsentInput = z.strictObject({

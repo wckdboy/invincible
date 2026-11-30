@@ -1,0 +1,379 @@
+import type { AppConsentView, AppGrantView, AppRequestView, AppsView } from "@invincible/core";
+import { APP_APPROVAL_SCOPES, APP_DAYS, APP_EVERYDAY_SCOPES, APP_LIMITS, APP_NOT_PRIVATE, APP_SCOPE_WORDS, type AppScopeName } from "@invincible/core/apps-words";
+import type { Api } from "../api.ts";
+import { type Ctx, errorMessage } from "../context.ts";
+import type { WhoAmI } from "../types.ts";
+import { badge, button, callout, copyField, field, formActions, kv, list, listRow, note, section, segmented, skeletonRows, switchControl } from "../ui/controls.ts";
+import { confirmAction, openSheet } from "../ui/dialog.ts";
+import { type Child, h, replace, type Scope } from "../ui/dom.ts";
+import { toast } from "../ui/toast.ts";
+
+/*
+ * Connected apps (docs/CONNECTED-APPS.md): an AI app (claude.ai, ChatGPT, Grok, Cursor, VS Code) you allow to reach your
+ * node as a remote MCP server. Two places: the consent page, where the app sent your browser (the node's own address,
+ * #/apps/allow/<request>), and Connected apps in Settings → Permissions, where each one's grant, use and money are, and
+ * you revoke it. What an app calls itself is its claim: quoted, as text. Nothing here decides for you: each step is a
+ * request this device signs.
+ */
+
+/** Where the consent page is: the address the node's authorization endpoint sends your browser to. */
+export const CONSENT_HASH = /^#\/apps\/allow\/(ar_[A-Za-z0-9_-]{32})$/;
+/** Kept across a sign-in (Easy Connect's return replaces the address): the request this browser was sent to consent to. */
+const CONSENT_KEPT = "invincible.app-consent";
+/** As long as the node keeps a request waiting (core's OAUTH_LIMITS.pendingTtlMs). */
+const CONSENT_KEPT_MS = 10 * 60_000;
+
+/** The request an address asks you to consent to, or null. */
+export const consentOf = (hash: string): string | null => CONSENT_HASH.exec(hash)?.[1] ?? null;
+
+/** Keep a request to consent to while you sign in (its id only: it lets nothing be done without this device's key). */
+export function keepConsent(request: string): void {
+  try {
+    localStorage.setItem(CONSENT_KEPT, JSON.stringify({ request, at: Date.now() }));
+  } catch {
+    /* no storage: it is asked of a browser already signed in, at its address */
+  }
+}
+
+/** The request kept, taken once, if it is still young enough to be waiting; else null. */
+export function takeConsent(now = Date.now()): string | null {
+  try {
+    const raw = localStorage.getItem(CONSENT_KEPT);
+    localStorage.removeItem(CONSENT_KEPT);
+    const kept = raw ? (JSON.parse(raw) as { request?: unknown; at?: unknown }) : null;
+    return kept && typeof kept.request === "string" && typeof kept.at === "number" && now - kept.at < CONSENT_KEPT_MS ? consentOf(`#/apps/allow/${kept.request}`) : null;
+  } catch {
+    return null;
+  }
+}
+
+const SHORT: Record<AppScopeName, string> = {
+  "mind:read": "Reads your memory and the ledger",
+  chat: "Asks your agents for work",
+  "mind:write": "Writes your memory",
+  connect: "Uses your services",
+  sandbox: "Runs code in sandboxes",
+};
+
+/** What a scope lets an app do, in plain words, with its name where the words say "{app}". */
+export const scopeWords = (scope: AppScopeName, app: string): string => APP_SCOPE_WORDS[scope].replace("{app}", `“${app}”`);
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+
+/** Where an app returns, in words: a site, this computer, or an app's own address; the two last said loudly. */
+export function returnsWords(client: AppRequestView["client"]): { line: string; warn: string | null } {
+  if (client.returns === "web") return { line: client.returnsTo, warn: null };
+  if (client.returns === "this-computer") return { line: `${client.returnsTo}, on this computer`, warn: `It returns to an address on this computer (${client.returnsTo}), not a website. Allow it only if you started this from an app on this computer just now.` };
+  return { line: `${client.returnsTo}, an app's own address`, warn: `It returns to an app on your device (${client.returnsTo}), not a website. Allow it only if you started this from that app just now.` };
+}
+
+// ---- The consent page ---------------------------------------------------------
+
+/**
+ * The consent page: who asks (in its own words, quoted), where it returns, what it may do, which agents it may ask, what
+ * it may commit a day, and for how long. Allowed, a device that holds fleet:admin and the wider scopes it asked for is
+ * offered their approval as a step of its own; then back to the app.
+ */
+export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoami: WhoAmI }, request: string): Promise<void> {
+  document.title = "Allow an app · Invincible";
+  const body = h("main", { class: "solo-card consent" }, h("div", { class: "consent-head" }, h("h1", {}, "Allow an app?"), h("p", { class: "muted" }, "Reading what it asks…")), list([skeletonRows(4)]));
+  replace(root, h("div", { class: "solo" }, body));
+  let asked: AppRequestView;
+  try {
+    asked = await deps.api.post<AppRequestView>("/api/apps/request", { id: request });
+  } catch (error) {
+    replace(body, h("div", { class: "consent-head" }, h("h1", {}, "This request has ended")), callout("quiet", `${errorMessage(error)}`), formActions(button("Open Invincible", { variant: "primary", onClick: () => leave("/#/settings/permissions") })));
+    return;
+  }
+  const name = asked.client.name;
+  const where = returnsWords(asked.client);
+  const chosen = new Set<AppScopeName>(asked.asked.filter((s) => APP_EVERYDAY_SCOPES.includes(s) && asked.holds.includes(s)));
+  const waits = new Set<AppScopeName>(asked.asked.filter((s) => APP_APPROVAL_SCOPES.includes(s)));
+  let reads: "memory" | "ledger" = "memory";
+  let spend = 0;
+  let days: number = APP_LIMITS.defaultDays;
+  const agents = new Set<string>();
+
+  const check = (label: Child, words: Child, on: boolean, change: (on: boolean) => void, disabled = false) => {
+    const input = h("input", { type: "checkbox", checked: on, disabled });
+    input.addEventListener("change", () => change(input.checked));
+    return h("label", { class: "consent-scope" }, input, h("span", { class: "grow" }, h("span", { class: "strong" }, label), h("span", { class: "small muted" }, words)));
+  };
+  const readsChoice = segmented<"memory" | "ledger">([{ value: "memory", label: "Memory and the ledger" }, { value: "ledger", label: "The ledger alone" }], reads, (value) => (reads = value), { label: "What it reads", block: true });
+  const agentsBox = h("div", { class: "stack tight" });
+  const drawAgents = () =>
+    replace(
+      agentsBox,
+      asked.agents.length
+        ? asked.agents.map((a) => check(a.name, `@${a.id}`, agents.has(a.id), (on) => (on ? agents.add(a.id) : agents.delete(a.id)), !chosen.has("chat")))
+        : h("p", { class: "small muted" }, "You have no agents yet."),
+    );
+  drawAgents();
+  const everyday = APP_EVERYDAY_SCOPES.map((scope) =>
+    check(
+      SHORT[scope],
+      asked.holds.includes(scope) ? scopeWords(scope, name) : `${scopeWords(scope, name)} This device doesn't hold ${scope}, so it can't give it.`,
+      chosen.has(scope),
+      (on) => {
+        if (on) chosen.add(scope);
+        else chosen.delete(scope);
+        readsChoice.disable("ledger", !chosen.has("mind:read"));
+        drawAgents();
+      },
+      !asked.holds.includes(scope),
+    ),
+  );
+  const wider = APP_APPROVAL_SCOPES.map((scope) => check(SHORT[scope], scopeWords(scope, name), waits.has(scope), (on) => (on ? waits.add(scope) : waits.delete(scope))));
+  const spendNote = h("p", { class: "small muted" });
+  const sayNoSpend = () => (spendNote.textContent = spend === 0 ? "$0: nothing it asks for that spends money runs. You can raise it later in Connected apps." : `What the tasks it asks for may commit in a day, each one's budget as it is asked.`);
+  sayNoSpend();
+  const spendChoice = asked.admin
+    ? segmented<string>([0, 1, 5, 20].map((n) => ({ value: String(n), label: n === 0 ? "$0" : `$${n}` })), "0", (value) => {
+        spend = Number(value);
+        sayNoSpend();
+      }, { label: "Spend a day", block: true }).el
+    : h("p", { class: "small" }, "$0 a day: a device that holds fleet:admin sets more.");
+  const daysChoice = segmented<string>(APP_DAYS.map((n) => ({ value: String(n), label: n === 1 ? "1 day" : `${n} days` })), String(days), (value) => (days = Number(value)), { label: "For how long", block: true }).el;
+  const problem = h("div", { class: "hint", "aria-live": "polite" });
+
+  const allow = button("Allow", {
+    variant: "primary",
+    onClick: async () => {
+      allow.disabled = true;
+      problem.textContent = "";
+      try {
+        const answer = await deps.api.post<AppConsentView>("/api/apps/consent", {
+          request,
+          allow: true,
+          scopes: [...chosen, ...waits],
+          reads: chosen.has("mind:read") ? reads : "memory",
+          agents: chosen.has("chat") ? [...agents] : [],
+          spendUsd: spend,
+          days,
+        });
+        afterConsent(body, deps, answer, name);
+      } catch (error) {
+        allow.disabled = false;
+        problem.textContent = errorMessage(error);
+      }
+    },
+  });
+  const deny = button("Deny", {
+    onClick: async () => {
+      try {
+        const answer = await deps.api.post<AppConsentView>("/api/apps/consent", { request, allow: false });
+        leave(answer.redirect);
+      } catch (error) {
+        problem.textContent = errorMessage(error);
+      }
+    },
+  });
+
+  replace(
+    body,
+    h("div", { class: "consent-head" }, h("h1", {}, "Allow ", h("q", {}, name), " to reach your agent?"), h("p", { class: "muted" }, "An app asks to use your node as a connector. Nothing is given until you choose here.")),
+    kv([
+      ["It calls itself", h("q", { class: "strong" }, name)],
+      ["Its address", asked.client.idHost ? h("span", { class: "mono" }, asked.client.idHost) : h("span", {}, "registered here, with no address of its own")],
+      ["It returns to", h("span", { class: "mono" }, where.line)],
+    ]),
+    where.warn ? callout("warn", where.warn) : null,
+    asked.unknown.length ? note(`It also asked for ${asked.unknown.join(", ")}, which no app can have.`) : null,
+    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "What it may do now"), ...everyday, chosen.size || asked.holds.includes("mind:read") ? field("What it reads", readsChoice.el, { hint: "The ledger alone: the ledger and what needs you, nothing of your memory, archive, skills or kept work." }) : null),
+    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "What waits for your approval"), note("Asked for here, each waits for your approval from a device that holds it: it isn't given by this page."), ...wider),
+    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Which agents it may ask for work"), agentsBox),
+    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Its money"), spendChoice, spendNote),
+    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "For how long"), daysChoice),
+    note(APP_NOT_PRIVATE, " Outward or destructive calls it makes, and every task it asks for, wait for you."),
+    problem,
+    formActions(deny, allow),
+  );
+  readsChoice.disable("ledger", !chosen.has("mind:read"));
+}
+
+/** Back to the app: where its redirect goes (its own return, with the code or the refusal). */
+function leave(to: string): void {
+  location.assign(to);
+}
+
+/**
+ * Allowed. What it waits for, a device that holds fleet:admin and those scopes may approve now, as a step of its own:
+ * each scope in plain words, none checked until you check it. Then back to the app.
+ */
+function afterConsent(body: HTMLElement, deps: { api: Api; whoami: WhoAmI }, answer: AppConsentView, name: string): void {
+  const grant = answer.grant;
+  const mayApprove = grant ? grant.waiting.filter((s) => deps.whoami.scopes.includes(s)) : [];
+  if (!grant || !mayApprove.length || !deps.whoami.scopes.includes("fleet:admin")) {
+    replace(body, h("div", { class: "consent-head" }, h("h1", {}, "Allowed"), h("p", { class: "muted" }, `Returning you to “${name}”…`)), grant?.waiting.length ? note(`It waits for your approval of ${grant.waiting.join(", ")}, in Needs you.`) : null);
+    leave(answer.redirect);
+    return;
+  }
+  const approving = new Set<AppScopeName>();
+  const rows = mayApprove.map((scope) => {
+    const input = h("input", { type: "checkbox", checked: false });
+    input.addEventListener("change", () => (input.checked ? approving.add(scope) : approving.delete(scope)));
+    return h("label", { class: "consent-scope" }, input, h("span", { class: "grow" }, h("span", { class: "strong" }, SHORT[scope]), h("span", { class: "small muted" }, scopeWords(scope, name))));
+  });
+  const problem = h("div", { class: "hint", "aria-live": "polite" });
+  const approve = button("Approve what's checked", {
+    variant: "primary",
+    onClick: async () => {
+      if (!approving.size) return leave(answer.redirect);
+      approve.disabled = true;
+      try {
+        await deps.api.post<AppGrantView>("/api/apps/approve", { id: grant.id, approve: true, scopes: [...approving] });
+        leave(answer.redirect);
+      } catch (error) {
+        approve.disabled = false;
+        problem.textContent = errorMessage(error);
+      }
+    },
+  });
+  replace(
+    body,
+    h("div", { class: "consent-head" }, h("h1", {}, h("q", {}, name), " is allowed"), h("p", { class: "muted" }, "It also asked for more. Approve it now from this device, which holds it, or later in Needs you.")),
+    h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Also approve"), ...rows),
+    problem,
+    formActions(button("Not now", { onClick: () => leave(answer.redirect) }), approve),
+  );
+}
+
+// ---- Connected apps, in Settings → Permissions ---------------------------------------
+
+function grantRow(ctx: Ctx, g: AppGrantView, redraw: () => void): HTMLElement {
+  const admin = ctx.can("fleet:admin");
+  const now = Date.now();
+  const used = g.lastUsedAt ? `used ${Math.max(1, Math.round((now - g.lastUsedAt) / 60_000))} min ago` : "never used";
+  const ends = `ends in ${Math.max(1, Math.round((g.expiresAt - now) / 86_400_000))} days`;
+  const holds = g.scopes.map((s) => (s === "mind:read" && g.reads === "ledger" ? "Reads the ledger" : SHORT[s])).join(" · ") || "Nothing";
+  const waiting = g.waiting.length
+    ? h(
+        "div",
+        { class: "stack tight" },
+        h("p", { class: "small" }, h("span", { class: "strong" }, "Waits for your approval: "), g.waiting.map((s) => SHORT[s]).join(", ")),
+        admin
+          ? h(
+              "div",
+              { class: "row wrap" },
+              button("Approve", { size: "sm", onClick: () => void decide(ctx, g, true, redraw) }),
+              button("Decline", { size: "sm", variant: "ghost", onClick: () => void decide(ctx, g, false, redraw) }),
+            )
+          : h("p", { class: "tiny subtle" }, "A device that holds fleet:admin approves it."),
+      )
+    : null;
+  return listRow({
+    lead: "plug",
+    title: h("q", {}, g.client.name),
+    sub: h("span", {}, g.client.idHost ? h("span", { class: "mono" }, g.client.idHost) : "registered here", " · returns to ", h("span", { class: "mono" }, g.client.returnsTo)),
+    meta: [holds],
+    body: h(
+      "div",
+      { class: "stack tight" },
+      waiting,
+      h(
+        "p",
+        { class: "small tnum" },
+        `${usd(g.committedUsd)} of ${usd(g.spendUsd)} a day`,
+        g.agents.length ? ` · may ask ${g.agents.map((a) => `@${a}`).join(", ")}` : " · may ask no agent",
+        ` · ${used}, ${g.callsToday} calls today · ${ends}`,
+      ),
+      admin ? h("div", { class: "row wrap" }, button("Change its limit", { size: "sm", variant: "ghost", onClick: () => openLimit(ctx, g, redraw) })) : null,
+    ),
+    trail: button("Revoke", { size: "sm", variant: "danger", onClick: () => void revoke(ctx, g, redraw) }),
+    top: true,
+    key: g.id,
+  });
+}
+
+async function decide(ctx: Ctx, g: AppGrantView, approve: boolean, redraw: () => void): Promise<void> {
+  try {
+    await ctx.api.post("/api/apps/approve", { id: g.id, approve });
+    toast(approve ? `“${g.client.name}” has it at its next call` : "Declined");
+    redraw();
+  } catch (error) {
+    toast(errorMessage(error), { tone: "error" });
+  }
+}
+
+async function revoke(ctx: Ctx, g: AppGrantView, redraw: () => void): Promise<void> {
+  const ok = await confirmAction({ title: `Revoke “${g.client.name}”?`, body: "Its tokens are gone at once and its next call is refused. To use it again, connect it again from the app.", confirmLabel: "Revoke" });
+  if (!ok) return;
+  try {
+    await ctx.api.post("/api/apps/revoke", { id: g.id });
+    toast("Revoked");
+    redraw();
+  } catch (error) {
+    toast(errorMessage(error), { tone: "error" });
+  }
+}
+
+function openLimit(ctx: Ctx, g: AppGrantView, redraw: () => void): void {
+  const input = h("input", { class: "input", type: "number", min: "0", max: String(APP_LIMITS.spendMaxUsd), step: "0.5", value: String(g.spendUsd), inputmode: "decimal" });
+  const problem = h("div", { class: "hint", "aria-live": "polite" });
+  const sheet = openSheet({
+    title: `What “${g.client.name}” may commit`,
+    description: "In dollars a day: the budgets of the tasks it asks for, counted as it asks. $0: nothing that spends runs.",
+    size: "small",
+    body: h("div", { class: "stack" }, field("Dollars a day", input, { hint: `0 to ${APP_LIMITS.spendMaxUsd}` }), problem),
+    footer: formActions(
+      button("Cancel", { onClick: () => sheet.close() }),
+      button("Save", {
+        variant: "primary",
+        onClick: async () => {
+          const value = Number(input.value);
+          if (!Number.isFinite(value) || value < 0 || value > APP_LIMITS.spendMaxUsd) return void (problem.textContent = `0 to ${APP_LIMITS.spendMaxUsd} dollars`);
+          try {
+            await ctx.api.post("/api/apps/limit", { id: g.id, spendUsd: Math.round(value * 100) / 100 });
+            sheet.close();
+            redraw();
+          } catch (error) {
+            problem.textContent = errorMessage(error);
+          }
+        },
+      }),
+    ),
+  });
+}
+
+/** Connected apps: whether apps may connect and where, then each one's grant, its use and money, and Revoke. */
+export function appsSection(ctx: Ctx, scope: Scope): HTMLElement | null {
+  if (!ctx.can("mind:read")) return null;
+  // (Its rows' place is held from the first frame: the switch, the address, two apps.)
+  const box = h("div", { class: "group-rows" }, list([skeletonRows(3, { avatar: true })]));
+  const load = async (): Promise<void> => {
+    let view: AppsView;
+    try {
+      view = await ctx.api.get<AppsView>("/api/apps", scope.signal);
+    } catch (error) {
+      if (scope.disposed || scope.signal.aborted) return;
+      replace(box, callout("danger", errorMessage(error), { title: "Couldn't load connected apps" }));
+      return;
+    }
+    if (scope.disposed) return;
+    const live = view.grants.filter((g) => g.state === "active");
+    const ended = view.grants.length - live.length;
+    const toggle = ctx.can("fleet:admin")
+      ? switchControl("Apps may connect", view.on, async (on) => {
+          try {
+            await ctx.api.post("/api/apps/switch", { on });
+            void load();
+          } catch (error) {
+            toast(errorMessage(error), { tone: "error" });
+          }
+        }, { hint: view.origin ? "At your node's public origin, each one allowed by you, on its own page" : "Set your node's public origin first (Easy Connect, below)" })
+      : badge(view.on ? "On" : "Off", "neutral");
+    replace(
+      box,
+      list([
+        listRow({ lead: "link", title: "Remote MCP", sub: view.on ? "Add the address below in claude.ai, ChatGPT, Grok, Cursor or VS Code." : "Off: no app can connect, and those you allowed are refused until it's on.", trail: toggle, wrap: true }),
+        view.on && view.endpoint ? listRow({ title: "Its address", sub: copyField(view.endpoint), wrap: true }) : null,
+        ...live.map((g) => grantRow(ctx, g, () => void load())),
+      ]),
+      live.length ? null : note("No app is connected."),
+      ended ? note(`${ended} more ended (revoked or expired).`) : null,
+      note(APP_NOT_PRIVATE),
+    );
+  };
+  void load();
+  return section("Connected apps", { note: "AI apps that reach your agent as a remote MCP server: each with what you gave it, its last use and what it committed. Revoking one ends it at once." }, box);
+}

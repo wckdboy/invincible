@@ -13,6 +13,7 @@ import { isShare, readShare } from "./lib/share.ts";
 import { namePrimary } from "./lib/primary.ts";
 import { syncPush, takeDownWithdrawn } from "./views/notifications.ts";
 import { preloadTerminal } from "./views/terminal.ts";
+import { consentOf, keepConsent, renderAppConsent, takeConsent } from "./views/apps.ts";
 
 /*
  * Boot: secure context → device key → (pairing | welcome | the app).
@@ -80,6 +81,10 @@ async function boot(): Promise<void> {
     }
     throw error;
   }
+  // An app sent your browser here to be allowed (#/apps/allow/<request>): kept for this tab, so a sign-in first (whose
+  // return replaces the address) comes back to it.
+  const consent = consentOf(location.hash);
+  if (consent) keepConsent(consent);
   const onInvite = (invite: string) => {
     history.replaceState(null, "", `${location.pathname}${location.search}#pair=${invite}`);
     void boot();
@@ -162,6 +167,14 @@ async function boot(): Promise<void> {
       const timedOut = error instanceof DOMException && error.name === "TimeoutError";
       renderUnreachable(root, timedOut ? `No answer from ${nodeHost()} within ${WHOAMI_TIMEOUT_MS / 1000} s.` : errorMessage(error), () => void boot(), unreachable++);
     }
+    return;
+  }
+  // Allowing an app: its own page, outside the app, once this device has proved its node (views/apps.ts).
+  const allowing = takeConsent() ?? consent;
+  if (allowing) {
+    link.stop();
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
+    void renderAppConsent(root, { api, whoami }, allowing);
     return;
   }
   if (shared) handShared(shared);
