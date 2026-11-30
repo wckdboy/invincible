@@ -989,3 +989,58 @@ describe("F3: a key an agent says back", () => {
     }
   });
 });
+
+describe("F5: what an agent names", () => {
+  const bad = "\u202egnp.exe\u0007\u200b";
+  /** Every string of it that holds a character that hides, reorders or steers. */
+  const hidden = (value: unknown, at = ""): string[] =>
+    typeof value === "string" ? (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/.test(value) ? [at] : []) : value && typeof value === "object" ? Object.entries(value).flatMap(([k, v]) => hidden(v, `${at}.${k}`)) : [];
+
+  test("its files, their types and addresses, its artifacts and tasks, its card's links and its key's name, is plain wherever it is shown", async () => {
+    const url = agent(({ id }) => Response.json(rpc(id, { task: { ...task("COMPLETED"), id: `t${bad}`, contextId: `c${bad}`, artifacts: [{ artifactId: `a${bad}`, name: `n${bad}`, parts: [{ url: `https://files.example.test/${bad}`, filename: `f${bad}`, mediaType: `image/${bad}` }, { raw: "aGk=", filename: bad }] }] } })), {
+      provider: { organization: `o${bad}`, url: `https://o.example.test/${bad}` },
+      documentationUrl: `javascript:alert(1)${bad}`,
+      skills: [{ id: `s${bad}`, name: `s${bad}`, description: `s${bad}`, tags: [bad], examples: [bad] }],
+    });
+    const { outside } = node();
+    await added(outside, url);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick({ force: true });
+    expect(outside.task(given.id).state).toBe("completed");
+    expect(hidden([outside.task(given.id), outside.tasks(), outside.agents()])).toEqual([]);
+    expect(outside.task(given.id).artifacts[0]!.files.map((f) => f.name)).toEqual(["fgnp.exe", "gnp.exe"]);
+    expect(outside.agent("trip-planner")).toMatchObject({ documentationUrl: null, provider: { url: "https://o.example.test/gnp.exe" } });
+    // (Its key's name, as its signature gives it.)
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const card = { name: "Signed", description: "d", supportedInterfaces: [{ url: "/rpc", protocolBinding: "JSONRPC", protocolVersion: "1.0" }], version: "1", capabilities: {}, defaultInputModes: ["a/b"], defaultOutputModes: ["a/b"], skills: [] };
+    const head = b64u(utf8(JSON.stringify({ alg: "ES256", kid: `k${bad}`, jku: "/jwks.json" })));
+    const signature = b64u(signWith("sha256", Buffer.from(`${head}.${b64u(utf8(cardSigningPayload(card)))}`), { key: privateKey, dsaEncoding: "ieee-p1363" }));
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => Response.json(new URL(req.url).pathname === "/jwks.json" ? { keys: [{ ...publicKey.export({ format: "jwk" }), kid: `k${bad}`, alg: "ES256" }] } : { ...card, signatures: [{ protected: head, signature }] }) });
+    ends.push(() => server.stop(true));
+    const signed = await outside.add({ url: `http://127.0.0.1:${server.port}`, network: true }, "owner");
+    expect(signed.signature).toMatchObject({ state: "verified", kid: "kgnp.exe" });
+  });
+
+  test("and a list of a hundred of its tasks is bounded in bytes, whatever it names them", async () => {
+    const wide = "\u9f8d";
+    const url = agent(({ id }) =>
+      Response.json(rpc(id, { task: { ...task("COMPLETED", wide.repeat(4000)), id: wide.repeat(250), contextId: wide.repeat(250), artifacts: Array.from({ length: 2 }, (_, a) => ({ artifactId: `${a}${wide.repeat(200)}`, name: wide.repeat(250), parts: [{ text: wide.repeat(3000) }, ...Array.from({ length: 8 }, (_, i) => ({ url: `https://files.example.test/${i}/${wide.repeat(1800)}`, filename: wide.repeat(500), mediaType: wide.repeat(250) }))] })) } })),
+    );
+    let at = Date.now();
+    const { outside } = node({ now: () => at });
+    await added(outside, url);
+    for (let i = 0; i < 100; i++) {
+      if (i % 40 === 0) at += 2 * DAY;
+      outside.give({ agent: "trip-planner", goal: wide.repeat(3000) }, "owner");
+      await outside.tick();
+    }
+    const list = outside.tasks();
+    expect(list).toHaveLength(100);
+    // (It was 7.5 MB.)
+    expect(Buffer.byteLength(JSON.stringify(list))).toBeLessThan(500_000);
+    // (What waits for your yes is said exactly, whole.)
+    outside.set({ id: "trip-planner", allow: false });
+    const asks = outside.give({ agent: "trip-planner", goal: wide.repeat(3000) }, "owner");
+    expect(outside.tasks().find((t) => t.id === asks.id)!.goal).toBe(wide.repeat(3000));
+  }, 30_000);
+});

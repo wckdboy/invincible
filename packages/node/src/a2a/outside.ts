@@ -285,13 +285,13 @@ export class OutsideAgents {
       endpoint: row.endpoint,
       binding: row.binding,
       version: line(card.version, 64),
-      provider: card.provider ? { organization: line(card.provider.organization, 120), url: card.provider.url } : null,
-      documentationUrl: card.documentationUrl ?? null,
+      provider: card.provider ? { organization: line(card.provider.organization, 120), url: webAddress(card.provider.url) ?? "" } : null,
+      documentationUrl: card.documentationUrl ? webAddress(card.documentationUrl) : null,
       skills: card.skills.map((s) => ({ id: line(s.id, 120), name: line(s.name, 120), description: line(s.description, 600), tags: s.tags.map((t) => line(t, 40)).slice(0, 12), examples: (s.examples ?? []).map((e) => line(e, 200)).slice(0, 6) })),
       streaming: card.capabilities.streaming === true,
       pushNotifications: card.capabilities.pushNotifications === true,
       security: Object.entries(card.securitySchemes ?? {}).map(([name, s]) => ({ name: line(name, 64), ...schemeWords(s) })),
-      signature: JSON.parse(row.signature) as OutsideSignature,
+      signature: plainSignature(JSON.parse(row.signature) as OutsideSignature),
       digest: row.digest,
       allowed: row.allowed === 1,
       changes: row.changes ? (JSON.parse(row.changes) as string[]) : null,
@@ -423,7 +423,7 @@ export class OutsideAgents {
       state: row.state,
       givenBy: row.given_by,
       conversation: row.conversation,
-      remote: row.remote_task ? { taskId: row.remote_task, contextId: row.remote_context } : null,
+      remote: row.remote_task ? { taskId: plainLine(row.remote_task), contextId: row.remote_context === null ? null : plainLine(row.remote_context) } : null,
       said: row.said,
       question: row.question,
       signIn: row.sign_in ? (JSON.parse(row.sign_in) as { what: string; url: string | null }) : null,
@@ -436,14 +436,33 @@ export class OutsideAgents {
     };
   }
 
-  /** The latest, and every one that hasn't ended, in short (task() says one in full): the first of its artifacts' words,
-   * and of its own but where it waits for your yes, which says exactly what would go. */
+  /** The latest, and every one that hasn't ended, in short (task() says one in full): so many bytes of what it says of
+   * itself and of its first artifacts' words, and no file; of one that waits for you, what it waits for is whole (exactly
+   * what would go, its question, its sign-in). */
   tasks(limit = 100): OutsideTaskView[] {
     const rows = this.db.query<TaskRow & { views: string | null }, [number]>("SELECT tasks.*, results.views FROM tasks LEFT JOIN results ON results.task = tasks.id WHERE ended_at IS NULL OR id IN (SELECT id FROM tasks ORDER BY created_at DESC, id LIMIT ?) ORDER BY created_at DESC, id").all(limit);
+    const short = (text: string) => bytesOf(text, A2A_LIMITS.listedLine);
+    const shortOr = (text: string | null) => (text === null ? null : short(text));
     return rows.map(({ views, ...row }) => {
       const view = this.taskView(row, views);
-      const goal = view.state !== "asks" && view.goal.length > A2A_LIMITS.listed ? `${view.goal.slice(0, A2A_LIMITS.listed - 1)}…` : view.goal;
-      return { ...view, goal, artifacts: withinText(view.artifacts.slice(0, 2), A2A_LIMITS.listed, 4) };
+      const waits = view.state === "asks" || view.state === "input-required" || view.state === "auth-required";
+      let left: number = A2A_LIMITS.listed;
+      return {
+        ...view,
+        agentName: short(view.agentName),
+        title: short(view.title),
+        goal: waits ? view.goal : short(view.goal),
+        remote: view.remote && { taskId: short(view.remote.taskId), contextId: shortOr(view.remote.contextId) },
+        said: shortOr(view.said),
+        question: waits ? view.question : null,
+        signIn: waits ? view.signIn : null,
+        error: shortOr(view.error),
+        artifacts: view.artifacts.slice(0, 2).map((a) => {
+          const text = bytesOf(a.text, left);
+          left = Math.max(0, left - Buffer.byteLength(text));
+          return { id: short(a.id), name: shortOr(a.name), text, cut: a.cut || text !== a.text || a.files.length > 0, files: [] };
+        }),
+      };
     });
   }
 
@@ -1071,6 +1090,25 @@ interface Held {
   nextResults: number;
   end: { state: OutsideTaskState; metadata: Record<string, unknown> | undefined } | null;
 }
+
+/** Text of at most so many bytes: cut where a character ends, saying so. */
+function bytesOf(text: string, max: number): string {
+  if (Buffer.byteLength(text) <= max) return text;
+  return `${Buffer.from(text).subarray(0, Math.max(0, max - 3)).toString().replace(/\ufffd$/, "")}…`;
+}
+
+/** A web address an agent's card gives, as a link may be: http or https, plain; null where it is none. */
+function webAddress(text: string): string | null {
+  try {
+    const url = new URL(plainLine(text));
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Its card's signature as it is shown: its key's name is the card's own. */
+const plainSignature = (s: OutsideSignature): OutsideSignature => (s.state === "verified" ? { ...s, kid: line(s.kid, 256) } : s);
 
 /** Its artifacts' words and files, all of them within A2A_LIMITS.taskText and A2A_LIMITS.files: the first that don't fit
  * cut, the rest without. */

@@ -15,9 +15,11 @@ export const A2A_LIMITS = {
   /** What is kept of an answer's words: each artifact's, and the status line. */
   artifactText: 20_000,
   said: 2000,
-  /** All of a task's artifacts' words together, and of a task as a list shows it. */
+  /** All of a task's artifacts' words together, and of a task as a list shows it: its words, and any one thing it says of
+   * itself (in bytes, so a list is bounded in bytes). */
   taskText: 100_000,
   listed: 1000,
+  listedLine: 300,
   /** Files a task's artifacts may name, all of them together, and the longest address it is shown (its sign-in's). */
   files: 64,
   address: 2048,

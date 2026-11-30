@@ -602,6 +602,9 @@ export function signInAddress(message: Pick<A2AMessage, "parts"> | undefined): s
 }
 const SIGN_IN_TRIED = 32;
 
+/** A file's name and type, plain: what an agent calls it hides nothing and reorders nothing (`…gnp.exe`). */
+const named = (part: A2APart): Pick<OutsideFile, "name" | "mediaType"> => ({ name: part.filename !== undefined ? plainLine(part.filename) : null, mediaType: part.mediaType !== undefined ? plainLine(part.mediaType) : null });
+
 /**
  * An artifact as Invincible keeps it: its words (cut), and its files named (never their bytes). A data part is written
  * as it came, without indentation (indenting multiplies a deep one's size), and no more is read once the cut is reached.
@@ -614,12 +617,12 @@ export function artifactView(artifact: A2AArtifact): OutsideArtifactView {
     if (size > A2A_LIMITS.artifactText) break;
     if (typeof part.text === "string") words.push(part.text);
     else if (part.data !== undefined) words.push(JSON.stringify(part.data) ?? "");
-    else if (part.url !== undefined) files.push({ name: part.filename ?? null, mediaType: part.mediaType ?? null, url: part.url, bytes: null });
-    else if (part.raw !== undefined) files.push({ name: part.filename ?? null, mediaType: part.mediaType ?? null, url: null, bytes: base64Bytes(part.raw) });
+    else if (part.url !== undefined) files.push({ ...named(part), url: plainLine(part.url), bytes: null });
+    else if (part.raw !== undefined) files.push({ ...named(part), url: null, bytes: base64Bytes(part.raw) });
     size += words.at(-1)?.length ?? 0;
   }
   const text = plainText(words.join("\n\n"));
   const cut = text.length > A2A_LIMITS.artifactText;
-  return { id: artifact.artifactId, name: artifact.name ? plainLine(artifact.name).slice(0, 256) : null, text: cut ? text.slice(0, A2A_LIMITS.artifactText) : text, cut, files };
+  return { id: plainLine(artifact.artifactId), name: artifact.name ? plainLine(artifact.name).slice(0, 256) : null, text: cut ? text.slice(0, A2A_LIMITS.artifactText) : text, cut, files };
 }
 
