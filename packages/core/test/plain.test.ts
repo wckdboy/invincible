@@ -32,6 +32,53 @@ describe("plain text", () => {
     expect(plainLine("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645")).toBe("\u0645\u06cc\u062e\u0648\u0627\u0647\u0645");
   });
 
+  test("what is hidden is decided by what Unicode says each character is, every one of them: not by a list of those met so far", () => {
+    // Never drawn (Default_Ignorable_Code_Point: zero-widths, fillers, tags, variation selectors), reordering (Bidi_Control),
+    // and what only formats or controls (Cf, Cc), but for what is drawn (Arabic's and the like's number signs, which are Cf),
+    // the tab and the newline. And two that are drawn as nothing: the braille blank and the null notehead.
+    const drawn = /[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2\u{110bd}\u{110cd}]/u;
+    const hidden = (char: string) => char !== "\t" && char !== "\n" && (/[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Cf}\p{Cc}]/u.test(char) ? !drawn.test(char) : char === "\u2800" || char === "\u{1d159}");
+    const wrong: string[] = [];
+    for (let point = 0; point <= 0x10ffff; point++) {
+      if (point >= 0xd800 && point <= 0xdfff) continue;
+      const char = String.fromCodePoint(point);
+      // (The breaks are lines' ends, in plain text.)
+      const want = char === "\r" || char === "\u0085" ? "x\ny" : hidden(char) ? "xy" : char === "\u2028" || char === "\u2029" ? "x\ny" : `x${char}y`;
+      if (plainText(`x${char}y`) !== want) wrong.push(point.toString(16));
+      const shown = visibleText(`x${char}y`).text;
+      // (And where it must be seen exactly, each is shown as its code point, with every space that isn't a plain one.)
+      if (hidden(char) || /[\t\p{Zl}\p{Zp}]/u.test(char) || (/\p{Zs}/u.test(char) && char !== " ") ? shown !== `x${codePointLabel(char)}y` : shown !== `x${char}y`) wrong.push(`seen ${point.toString(16)}`);
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
+
+  test("what a review carried past it is taken out: variation selectors of every kind, fillers, blanks, annotations (H1)", () => {
+    for (const point of [0x34f, 0x17b4, 0x17b5, 0x180b, 0x180f, 0x2800, 0xfe00, 0xfe0e, 0xfff0, 0xfff9, 0xfffb, 0x1bca0, 0x1d173, 0xe0100, 0xe01ef, 0xe0fff]) {
+      const mark = String.fromCodePoint(point);
+      expect([point.toString(16), plainText(`ab${mark}cd`), visibleText(`ab${mark}cd`).hidden]).toEqual([point.toString(16), "abcd", [mark]]);
+    }
+  });
+
+  test("the emoji variation selector is kept in an emoji, where it is what makes it one, and nowhere else", () => {
+    for (const emoji of ["\u2764\ufe0f", "\u{1f3f3}\ufe0f", "\u00a9\ufe0f", "1\ufe0f\u20e3", "#\ufe0f\u20e3", "\u{1f1f5}\u{1f1f9}", "\u{1f44d}\u{1f3fd}"]) {
+      expect([plainText(`a ${emoji} b`), visibleText(`a ${emoji} b`)]).toEqual([`a ${emoji} b`, { text: `a ${emoji} b`, hidden: [] }]);
+    }
+    for (const stray of ["a\ufe0f", "1\ufe0f", "\ufe0f", "\u2764\ufe0f\ufe0f", "\u2764\u200b\ufe0f", "\u{1f44d}\u{1f3fd}\ufe0f"]) {
+      const kept = stray.startsWith("\u2764\ufe0f") ? 1 : 0;
+      expect([stray, [...plainText(stray)].filter((c) => c === "\ufe0f").length, visibleText(stray).text.split("\ufe0f").length - 1]).toEqual([stray, kept, kept]);
+    }
+    expect(visibleText("a\ufe0f").text).toBe("a⟨U+FE0F⟩");
+    // (Taken out once, nothing more is.)
+    for (const words of ["\u2764\u200b\ufe0f", "1\u200b\ufe0f\u20e3", "\u2764\ufe0f\u200d\u{1f525}"]) expect(plainText(plainText(words))).toBe(plainText(words));
+  });
+
+  test("words that arrive in pieces come out as they would whole: an emoji and its selector apart", () => {
+    for (const pieces of [["\u2764", "\ufe0f b"], ["a \u{1f3f3}", "\ufe0f"], ["a", "\ufe0f b"], ["\u2764\r", "\ufe0f"], ["\u2764", "b", "\ufe0f"], ["\u2764", "", "\ufe0f"]]) {
+      const plain = plainStream();
+      expect([pieces, pieces.map(plain).join("")]).toEqual([pieces, plainText(pieces.join(""))]);
+    }
+  });
+
   test("words that arrive in pieces come out as they would whole: a line break split between two pieces is one line break", () => {
     const whole = "one\r\ntwo\rthree\r\n\r\nfour\u001b[2J";
     for (const pieces of [[whole], ["one\r", "\ntwo\r", "three\r\n\r", "\nfour\u001b", "[2J"], [...whole], ["one\r", "", "\ntwo\rthree\r\n\r\nfour\u001b[2J"]]) {
