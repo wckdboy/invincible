@@ -325,9 +325,9 @@ export function openRoster(ctx: Ctx): void {
   const sheet = openSheet({
     title: "Invincible",
     description: ctx.whoami.nodeName || ctx.whoami.fleetName || undefined,
-    lead: appMark(24),
-    // (Its head: the gear and the title alone; search and + are at the list's bottom.)
-    actions: placesHave(ctx, "settings") ? headGear(() => (sheet.close(), ctx.navigate("settings"))) : null,
+    // (Its head: the gear at its top left, as the iPhone's list has it, then the title; search and + are at the list's
+    // bottom right, and its first row is your agent's I-beam.)
+    start: placesHave(ctx, "settings") ? headGear(() => (sheet.close(), ctx.navigate("settings"))) : null,
     side: "left",
     body: roster.el,
     initialFocus: () => roster.el.querySelector<HTMLElement>("[aria-current='page']") ?? roster.el.querySelector<HTMLElement>(".roster-row"),
