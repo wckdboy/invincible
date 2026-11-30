@@ -239,6 +239,27 @@ describe("a native that makes several requests", () => {
     expect(await merged(w)).toMatchObject({ outcome: "unknown", receipt: expect.stringMatching(/^outcome unknown: it stopped after part of it was done/) });
   });
 
+  test("a step that leaves nothing anyone sees (an object no branch names) is no part of it, lost or done; the next that counts is", async () => {
+    const loose = step("POST", "/git/blobs", "create");
+    // Lost, and the native says so; lost, and it stops there; done, and it stops after: nothing was shipped.
+    does = lost;
+    const told = await merged(native(async (_m, _a, send) => (await send(loose, { unreferenced: true }).catch(() => null), result(false, "nothing more was shipped"))));
+    expect([told.outcome, told.receipt]).toEqual([undefined, "500 nothing more was shipped"]);
+    const stopped = await merged(native(async (_m, _a, send) => send(loose, { unreferenced: true })));
+    expect([stopped.outcome, stopped.receipt]).toEqual([undefined, "not sent: GitHub unreachable: the connection was lost before an answer came"]);
+    does = answer(says("500 Internal Server Error"));
+    const failed = await merged(native(async (_m, _a, send) => result(false, `couldn't upload it: ${(await send(loose, { unreferenced: true })).status}`)));
+    expect([failed.outcome, failed.receipt]).toEqual([undefined, "500 couldn't upload it: 500"]);
+    does = answer(says("201 Created"));
+    const after = await merged(native(async (_m, _a, send) => {
+      await send(loose, { unreferenced: true });
+      throw new Error("it broke");
+    }));
+    expect([after.outcome, after.receipt]).toEqual([undefined, "not sent: GitHub unreachable: it broke"]);
+    does = (socket, request) => (request.startsWith("POST /git/blobs") ? socket.end(says("201 Created")) : socket.destroy());
+    expect(await merged(native(async (_m, _a, send) => (await send(loose, { unreferenced: true }), await send(step("POST", "/git/refs", "create")).catch(() => null), result(false, "nothing more was shipped"))))).toMatchObject({ outcome: "unknown", receipt: expect.stringMatching(/\(POST \/git\/refs\)/) });
+  });
+
   test("one that ended before any step changed something, or that says how it ended, is what it says", async () => {
     does = (socket, request) => (request.startsWith("GET") ? socket.destroy() : socket.end(says("201 Created")));
     const before = await merged(native(async (_m, _a, send) => (await send(step("GET", "/pull", "read")), result(true, "never"))));

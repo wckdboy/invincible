@@ -20,15 +20,19 @@ export function shipNative(artifacts: ArtifactStore, update = false): NativeTool
         github: async (method, path, body) => {
           const url = new URL(path, origin);
           if (url.origin !== origin) throw new Error("refusing a request off the connector's origin");
-          const response = await send({
-            kind: "http",
-            method,
-            url: url.toString(),
-            headers: { ...(manifest.headers ?? {}) },
-            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-            class: method === "GET" ? "read" : method === "PATCH" ? "modify" : "create",
-            target: `${method} ${url.pathname}`,
-          });
+          const response = await send(
+            {
+              kind: "http",
+              method,
+              url: url.toString(),
+              headers: { ...(manifest.headers ?? {}) },
+              ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+              class: method === "GET" ? "read" : method === "PATCH" ? "modify" : "create",
+              target: `${method} ${url.pathname}`,
+            },
+            // (Git's objects: until a branch names the commit, nothing was shipped.)
+            method === "POST" && /\/git\/(blobs|trees|commits)$/.test(url.pathname) ? { unreferenced: true } : {},
+          );
           let json: any = null;
           try {
             json = JSON.parse(response.body);

@@ -343,6 +343,8 @@ describe("the gate, end to end", () => {
   const seen: { method: string; url: string; auth: string | null }[] = [];
   /** One GitHub request kept waiting, its path this, until its test lets it go: a send that is under way meanwhile. */
   let hold: { path: string; reached: () => void; released: Promise<void> } | null = null;
+  /** GitHub does what it is asked at this path, and its answer is lost. */
+  let lose: string | null = null;
   // Your default branch stands where the shipments began, and so does the pull request's branch a fix begins on.
   const ghOptions: NonNullable<Parameters<typeof fakeGitHub>[0]> = { heads: { main: BASE, "invincible/fixing": BASE } };
   const gh = fakeGitHub(ghOptions);
@@ -377,6 +379,7 @@ describe("the gate, end to end", () => {
         await hold.released;
       }
       const answer = await gh.github((init?.method ?? "GET") as "GET" | "POST" | "PATCH", url.pathname, init?.body ? JSON.parse(String(init.body)) : undefined);
+      if (init?.method === "POST" && lose !== null && url.pathname.endsWith(lose)) throw Object.assign(new TypeError("The socket connection was closed unexpectedly"), { code: "ECONNRESET" });
       return Response.json(answer.json, { status: answer.status });
     }) as typeof fetch;
     start = () => startDaemon(home, { capabilities: caps, proxyPort: freePort(), log: () => {}, fetch: fakeFetch });
@@ -573,6 +576,20 @@ describe("the gate, end to end", () => {
     expect(pulls()).toBe(before + 1);
     expect((await taskOf(work)).shipped).toMatchObject({ url: "https://github.com/amiriteorg/shipyard/pull/7", pr: 7, pull: true });
     expect((await send(home.adminToken(), "shipTeamTask", { task: work })).status).toBe(409);
+  });
+
+  test("a ship whose files never came to be on a branch isn't one that may have been shipped: its tap says so, and the next ships it", async () => {
+    const work = verified("Units half sent", await keep("half units", [{ path: "src/half.ts" }]));
+    for (const path of ["/git/blobs", "/git/trees", "/git/commits"]) {
+      lose = path;
+      try {
+        const tap = await send(home.adminToken(), "shipTeamTask", { task: work });
+        expect([path, tap.status, tap.body.error]).toEqual([path, 502, expect.stringMatching(/^not shipped: 500 nothing more was shipped: the connection was lost before an answer came/)]);
+      } finally {
+        lose = null;
+      }
+    }
+    expect((await send(home.adminToken(), "shipTeamTask", { task: work })).body.pr).toBe(7);
   });
 
   // The lead's word, 29 November 2026: from any path, a second ship of the same task gets the same 409 while one is in

@@ -130,9 +130,10 @@ export class ConnectorCallError extends Error {
 
 /**
  * A native tool (see NATIVE_TOOLS): carried out by the node, its requests sent through
- * `send`, which holds the connector's pinned origin and key.
+ * `send`, which holds the connector's pinned origin and key. A step that, done or not, leaves nothing anyone sees (an
+ * object no branch names yet) says so (`unreferenced`): lost, it is none of what may have gone through.
  */
-export type NativeTool = (manifest: ConnectorManifest, args: Record<string, ArgValue>, send: (request: BuiltRequest) => Promise<ConnectorResult>, context?: NativeContext) => Promise<ConnectorResult>;
+export type NativeTool = (manifest: ConnectorManifest, args: Record<string, ArgValue>, send: (request: BuiltRequest, how?: { unreferenced?: true }) => Promise<ConnectorResult>, context?: NativeContext) => Promise<ConnectorResult>;
 
 /**
  * What a native is sent on: whether the approval was your agent's own, and what GitHub said that it stood on, when it
@@ -772,15 +773,18 @@ export class ConnectorService {
         const result = await native(
           manifest,
           request.args,
-          async (step) => {
+          async (step, how) => {
             if (new URL(step.url).origin !== own) throw new ConnectorError(`refusing a request off ${manifest.label}'s origin`);
+            const counts = step.class !== "read" && !how?.unreferenced;
             try {
               const said = await sendConnectorRequest(ctx, manifest, step);
-              if (said.unknown) steps.lost = { why: said.unknown, at: step.target, status: said.status };
-              else if (step.class !== "read" && said.ok) steps.done = true;
+              if (counts && said.unknown) steps.lost = { why: said.unknown, at: step.target, status: said.status };
+              else if (counts && said.ok) steps.done = true;
               return said;
             } catch (error) {
-              if (error instanceof OutcomeUnknown) steps.lost = { why: error.message, at: step.target };
+              if (!(error instanceof OutcomeUnknown)) throw error;
+              if (!counts) throw new Error(error.message);
+              steps.lost = { why: error.message, at: step.target };
               throw error;
             }
           },
