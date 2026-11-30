@@ -312,6 +312,17 @@ struct TaskCardView: View {
             .disabled(openPlace == nil)
             .accessibilityIdentifier("card.\(task.id)")
             proof
+            // What it said of its work, as its result (ResultWords): its headline, and its line of detail at two lines at
+            // most; the rest is in its thread.
+            if let said = TaskCard.saidBesideProof(TaskCard.end(task)?.said) {
+                let result = ResultWords.of(said)
+                if let headline = result.headline {
+                    Text(headline).font(.footnote.weight(.medium)).foregroundStyle(.primary).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    if let detail = result.detail {
+                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    }
+                }
+            }
             // Who gave it or proposed it, and how you stepped in: one muted line.
             let who = [TaskCard.proposed(task, proposer: proposer), TaskCard.given(task), TaskCard.sensitive(task), TaskCard.stepped(task)].compactMap(\.self)
             if !who.isEmpty {

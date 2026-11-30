@@ -395,6 +395,9 @@ private struct TaskThreadView: View {
     /// Opens its proof's summary: a sheet on an iPhone, its details beside it on an iPad.
     var openProof: () -> Void = {}
     @State private var workedOpen = false
+    /// What it said beyond its headline and detail, opened.
+    @State private var moreOpen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     /// What Return does while it works, on this device (Settings → Chat, as a chat's box: steer unless you chose otherwise).
     @AppStorage("chat.enter") private var enter = ComposerWords.Enter.steer.rawValue
@@ -455,6 +458,12 @@ private struct TaskThreadView: View {
                 }
             }
             callout
+            // The agent's own words, labelled as its own and ending on a headline (ResultWords): its first sentence, a line
+            // of detail, the rest under More; never its bare claim of a verdict. Its one action is its proof's, right under.
+            if let said = TaskCard.saidBesideProof(TaskCard.end(task)?.said) {
+                Divider()
+                result(said)
+            }
             if thread.read, task.status == "done" || task.status == "failed" {
                 Divider()
                 ProofSection(session: session, task: task, thread: thread, agent: agent, name: name, canAct: canAct, answers: answers, beside: summaryBeside, open: openProof)
@@ -473,17 +482,6 @@ private struct TaskThreadView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("task.never")
             }
-            // The agent's own words, after the proof and labelled as its own: never its bare claim of a verdict.
-            if let said = TaskCard.saidBesideProof(TaskCard.end(task)?.said) {
-                Divider()
-                VStack(alignment: .leading, spacing: Space.s2) {
-                    SectionHead("\(name) said")
-                    MarkdownView(said).font(Typeset.body)
-                }
-                .padding(.vertical, Space.s4)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("task.said")
-            }
             let messages = thread.conversation(of: task)
             if !messages.isEmpty {
                 Divider()
@@ -495,6 +493,52 @@ private struct TaskThreadView: View {
                 .padding(.vertical, Space.s4)
             }
         }
+    }
+
+    /// What it said of its work, as its result: a headline (its first sentence), a line of detail, and the rest under
+    /// More; as it said it where it opens with no sentence to lead with (a list, a heading, a fence).
+    private func result(_ said: String) -> some View {
+        let result = ResultWords.of(said)
+        return VStack(alignment: .leading, spacing: Space.s2) {
+            HStack(spacing: Space.s2) {
+                AgentFace(id: task.assignee, profile: agent?.avatar, size: 16, dot: false)
+                Text("\(Text(name).fontWeight(.semibold).foregroundStyle(.primary)) said").font(.footnote).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            if let headline = result.headline {
+                Text(headline)
+                    .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("task.headline")
+                if let detail = result.detail {
+                    Text(detail).font(Typeset.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                if let rest = result.rest {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .snappy) { moreOpen.toggle() }
+                    } label: {
+                        HStack(spacing: Space.s1) {
+                            Text("More")
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).rotationEffect(.degrees(moreOpen ? 90 : 0))
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(minHeight: Metrics.touch)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(moreOpen ? "Shown" : "Folded")
+                    .accessibilityIdentifier("task.more.said")
+                    if moreOpen { MarkdownView(rest).font(Typeset.body) }
+                }
+            } else {
+                MarkdownView(said).font(Typeset.body)
+            }
+        }
+        .padding(.vertical, Space.s4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("task.said")
     }
 
     /// How it stands: a dot and its word while it is in hand, when it ended once it has (its verdict is its proof's,
