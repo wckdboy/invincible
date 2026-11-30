@@ -3,9 +3,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ConnectorManifest, type ConnectorView, packageOrigin, type PackageReviewView, type RegistrySearchView, type RouteName, routes } from "@invincible/core";
+import { b64u, type ConnectorManifest, type ConnectorView, decodeHlc, encodeHlc, newNodeIdentity, packageOrigin, type PackageReviewView, type RegistrySearchView, type RouteName, routes, signEvent } from "@invincible/core";
 import { installedConnector } from "@invincible/models";
-import { foundFleet, LedgerStore } from "@invincible/ledger";
+import { enrollDevice, foundFleet, LedgerStore } from "@invincible/ledger";
 import { McpServerHost, type ServerProcess } from "@invincible/sandbox";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -882,6 +882,8 @@ describe("a start, and what is held to what you approved", () => {
 
   test("a standing order and a waiting action are for the package they were given for: an update is neither's", async () => {
     await approved("ordered", { ref: "npm:@example/notes-mcp@1.0.0" });
+    const other = newNodeIdentity();
+    enrollDevice(daemon.store, daemon.identity, { device: other.id, name: "tower", kind: "node", box: b64u(other.boxPublic) });
     const order = await admin("setOrder", { connector: "ordered", tool: "echo", args: { text: "a" }, days: 1, label: "Echo a" });
     expect(order.status).toBe(200);
     expect((await arm("callConnector", { connector: "ordered", tool: "echo", args: { text: "a" } })).body).toMatchObject({ status: "done", result: { body: "echo: a" } });
@@ -895,6 +897,23 @@ describe("a start, and what is held to what you approved", () => {
     const sent = await admin("decideAction", { id: waiting.body.action, approve: true });
     expect(JSON.stringify(sent.body)).toContain("updated since");
     expect(spawned.length).toBe(count);
+    // One that waits is for what it was when it was asked, whatever came since that isn't that: who may call it changed, it is sent.
+    const again = await arm<{ action: string }>("callConnector", { connector: "ordered", tool: "echo", args: { text: "c" } });
+    expect((await admin("setConnectorAccess", { id: "ordered", agent: "*", allow: false })).status).toBe(200);
+    expect(JSON.stringify((await admin("decideAction", { id: again.body.action, approve: true })).body)).not.toContain("updated since");
+    await until("it to be sent", async () => JSON.stringify((await admin("actions")).body).includes("echo: c"));
+    // And an update another node approved before it was asked, heard of after, is one it wasn't asked of.
+    expect((await admin("setConnectorAccess", { id: "ordered", agent: "*", allow: true })).status).toBe(200);
+    const asked = await arm<{ action: string }>("callConnector", { connector: "ordered", tool: "echo", args: { text: "d" } });
+    expect(asked.body).toMatchObject({ status: "asked" });
+    const manifest = installedConnector(daemon.store, "ordered")!;
+    const set = daemon.store.lww("connector:ordered")!;
+    const earlier = encodeHlc({ ms: decodeHlc(set.hlc).ms, counter: decodeHlc(set.hlc).counter + 1 });
+    const body = { id: "ordered", manifest: { ...manifest, package: { ...manifest.package!, reach: ["https://api.example.com"] } } };
+    expect(daemon.store.ingest([signEvent({ v: 2, fleet: daemon.store.fleet!, hlc: earlier, device: other.id, prev: null, kind: "connector.set", body }, other)]).added).toBe(1);
+    expect(daemon.store.lww("connector:ordered")!.hlc < (daemon.store.lww(`action:${asked.body.action}`)!.hlc)).toBe(true);
+    expect(installedConnector(daemon.store, "ordered")!.package!.reach).toEqual(["https://api.example.com"]);
+    expect(JSON.stringify((await admin("decideAction", { id: asked.body.action, approve: true })).body)).toContain("updated since");
     await remove("ordered");
   });
 

@@ -258,6 +258,8 @@ export class ConnectorService {
   constructor(private readonly o: ConnectorServiceOptions) {
     this.now = o.now ?? Date.now;
     o.local.exec("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, state TEXT NOT NULL, at INTEGER NOT NULL)");
+    // What a package's tool was (its pin and its package's) as an action of it was filed here: it is sent as that, or not at all.
+    o.local.exec("CREATE TABLE IF NOT EXISTS action_packages (id TEXT PRIMARY KEY, digest TEXT NOT NULL)");
   }
 
   /** Whose each key is, as GitHub said it, by connector and key version: kept FACTS_MS, said or not. */
@@ -623,6 +625,7 @@ export class ConnectorService {
       const own = before ? null : judged;
       const order = before ? undefined : covering;
       const why = [before?.said ?? "", input.why ? redact(input.why) : ""].filter(Boolean).join(" ").slice(0, 500);
+      if (manifest.package) this.o.local.query("INSERT INTO action_packages (id, digest) VALUES (?, ?)").run(id, digest);
       this.o.store.emit(this.o.identity, "action.requested", {
         id,
         connector: manifest.id,
@@ -988,6 +991,7 @@ export class ConnectorService {
       if (typeof action.args[key] !== "string") throw new ConnectorCallError(400, `only text it already has can be edited, and ${key} isn't`);
     }
     const manifest = this.manifest(action.connector);
+    this.asFiled(manifest, action);
     const parsed = ConnectorArgs.safeParse({ ...action.args, ...edits });
     if (!parsed.success) throw new ConnectorCallError(400, parsed.error.issues[0]?.message ?? "those arguments can't be sent");
     const args = parsed.data;
@@ -1008,6 +1012,7 @@ export class ConnectorService {
     const said = ` (edited by you from ${action.id})`;
     const why = `${action.why ? action.why.slice(0, 500 - said.length) : ""}${said}`.trim();
     const yours = { trust: "owner" as const, ...(via ? { via } : {}) };
+    if (manifest.package) this.o.local.query("INSERT INTO action_packages (id, digest) VALUES (?, ?)").run(id, toolDigest(manifest, action.tool));
     this.o.store.emit(this.o.identity, "action.requested", { id, connector: action.connector, tool: action.tool, args, class: request.class, target: request.target, by: action.by, why, expires: this.now() + ACTION_TTL_MS });
     this.o.store.emit(this.o.identity, "action.decided", { id: action.id, verdict: "denied", note: `you edited it: sent as ${id}` }, yours);
     this.o.store.emit(this.o.identity, "action.decided", { id, verdict: "approved", ...(note ? { note: redact(note).slice(0, 500) } : {}) }, yours);
@@ -1063,6 +1068,13 @@ export class ConnectorService {
       }
       await this.sendApproved(action, "after your approval");
     }
+  }
+
+  /** A package's action is of the code its tool was as it was filed, here: another version of it since, whenever that was approved and wherever, is another's to be asked. */
+  private asFiled(manifest: ConnectorManifest, action: Pick<ActionView, "id" | "tool">): void {
+    if (!manifest.package) return;
+    const filed = this.o.local.query<{ digest: string }, [string]>("SELECT digest FROM action_packages WHERE id = ?").get(action.id);
+    if (filed?.digest !== toolDigest(manifest, action.tool)) throw new ConnectorCallError(409, `${manifest.label} was updated since this was asked: it is asked again of what it is now`);
   }
 
   /** An approval past its send deadline: never sent, and said so in the ledger, once. */
@@ -1122,8 +1134,7 @@ export class ConnectorService {
       const manifest = this.manifest(action.connector);
       const request = buildCall(manifest, action.tool, ConnectorArgs.parse(action.args));
       if (request.target !== action.target) throw new ConnectorCallError(409, "the connector changed since you approved this; not sent");
-      // A package's: asked of the code it was then. Reviewed again since (another version, another reach), it is asked anew.
-      if (manifest.package && this.o.store.lww(`connector:${manifest.id}`)!.hlc > action.requestedAt) throw new ConnectorCallError(409, `${manifest.label} was updated since this was asked: it is asked again of what it is now`);
+      this.asFiled(manifest, action);
       sending = true;
       // A native is told whether the approval was its own, and what it stood on when that was just now.
       result = await this.send(manifest, request, context ?? { own: action.self });
@@ -1141,6 +1152,7 @@ export class ConnectorService {
         : (secret && sending ? `not sent: failed (${status ?? "an error"})` : `not sent: ${(error as Error).message}`).slice(0, 2000);
     }
     this.o.local.query("UPDATE outbox SET state = 'sent' WHERE id = ?").run(action.id);
+    this.o.local.query("DELETE FROM action_packages WHERE id = ?").run(action.id);
     this.inFlight.delete(action.id);
     this.receipt(action.id, ok, result?.status ?? lost?.status, receipt);
     if (lost) this.mayHaveGone(action, lost.why);
