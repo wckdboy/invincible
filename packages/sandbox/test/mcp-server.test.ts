@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ConnectorPackage } from "@invincible/core";
 import { spawned } from "../../../bench/spawned.ts";
-import { egressProxy, INSTALL_CHECK_PY, installArgs, mcpDataVolume, mcpPackageVolume, publicAddress, serverArgs, wayArgs } from "../src/index.ts";
+import { egressProxy, INSTALL_CHECK_PY, INSTALL_SCRIPT, installArgs, mcpDataVolume, mcpPackageVolume, publicAddress, serverArgs, wayArgs } from "../src/index.ts";
 
 /*
  * A package's MCP server's sandbox (mcp-server.ts): what its containers are given, its one way out (the node's egress
@@ -92,6 +92,11 @@ describe("a package's server's container", () => {
     expect(args).toContain(`docker.io/mcp/fetch@sha256:${"b".repeat(64)}`);
     expect(args).not.toContain("--entrypoint");
     expect(mounts(args)).toEqual([`type=volume,src=${mcpDataVolume("n1", "fetch")},dst=/data,volume-nocopy`]);
+  });
+
+  test("its install names its package after --, so nothing it is named reads as an option", () => {
+    expect(INSTALL_SCRIPT).toContain('-- "$NAME@$VERSION"');
+    expect(INSTALL_SCRIPT).toContain('-- "$NAME==$VERSION"');
   });
 
   test("its install has no secret, its registry its only way out, its package's volume its one writable mount", () => {
@@ -277,6 +282,9 @@ describe("the install's check", () => {
     expect(JSON.parse(ok.out)).toEqual({ lock: { digest: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), packages: 2 }, command: "mcp-server-fetch" });
     const elsewhere = { ...dep, download_info: { url: "https://pypi.example.test/httpx.whl", archive_info: { hashes: { sha256: "c".repeat(64) } } } };
     expect((await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, elsewhere])])).code).toBe(1);
+    // An sdist by its address (a dependency may name one) would have built, which runs its code.
+    const built = { ...dep, download_info: { url: "https://files.pythonhosted.org/packages/x/httpx-0.28.1.tar.gz", archive_info: dep.download_info.archive_info } };
+    expect((await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, built])])).code).toBe(1);
     const unhashed = { ...dep, download_info: { url: dep.download_info.url, archive_info: {} } };
     expect((await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, unhashed])])).code).toBe(1);
   });

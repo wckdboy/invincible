@@ -33,8 +33,8 @@ export const PACKAGE_REGISTRIES = ["npm", "pypi", "oci"] as const;
 export const PackageRegistry = z.enum(PACKAGE_REGISTRIES);
 export type PackageRegistry = z.infer<typeof PackageRegistry>;
 
-/** npm's names (lowercase, a scope or none). */
-const NPM_NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/;
+/** npm's names (lowercase, a scope or none), each part beginning with a letter or a digit: never one that reads as an option. */
+const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
 /** PyPI's names (PEP 508's, which PyPI takes). */
 const PYPI_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
 /** An image's name with its registry's host first (docker.io/…, ghcr.io/…): never one Docker would fill in, nor this machine's. */

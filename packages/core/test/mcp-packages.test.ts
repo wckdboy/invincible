@@ -68,6 +68,11 @@ describe("a package's pin", () => {
     expect(ConnectorPackage.safeParse({ ...npm, lock: undefined }).success).toBe(false);
   });
 
+  test("a name that would read as an option to its package manager is refused", () => {
+    for (const name of ["-g", "--no-ignore-scripts", "~x", "@-scope/x", "@scope/-x"]) expect([name, ConnectorPackage.safeParse({ ...npm, name }).success]).toEqual([name, false]);
+    expect(() => parsePackageRef("npm:--no-ignore-scripts@1.0.0")).toThrow(/name for a package/);
+  });
+
   test("its env is named from the vault, never a value inline, and never what steers its runtime or its way out", () => {
     expect(ConnectorPackage.safeParse({ ...npm, env: { GITHUB_TOKEN: { secret: "github-mcp.GITHUB_TOKEN" } } }).success).toBe(true);
     expect(ConnectorPackage.safeParse({ ...npm, env: { GITHUB_TOKEN: "ghp_inline" } }).success).toBe(false);

@@ -261,12 +261,12 @@ cd /pkg || exit 1
 case "$REGISTRY" in
 npm)
   printf '{"name":"invincible-mcp-package","version":"0.0.0","private":true}\\n' > package.json || exit 1
-  npm install --ignore-scripts --no-audit --no-fund --no-update-notifier --save-exact --loglevel=error --cache /tmp/npm-cache --registry https://registry.npmjs.org/ "$NAME@$VERSION" > /tmp/out 2>&1 || { tail -n 20 /tmp/out >&2; exit 1; }
+  npm install --ignore-scripts --no-audit --no-fund --no-update-notifier --save-exact --loglevel=error --cache /tmp/npm-cache --registry https://registry.npmjs.org/ -- "$NAME@$VERSION" > /tmp/out 2>&1 || { tail -n 20 /tmp/out >&2; exit 1; }
   /usr/bin/python3 -I -c "$CHECK" npm /pkg "$NAME" "$VERSION" "$DIGEST" "$COMMAND"
   ;;
 pypi)
   /usr/bin/python3 -m venv /pkg/venv > /tmp/out 2>&1 || { tail -n 20 /tmp/out >&2; exit 1; }
-  /pkg/venv/bin/pip download --quiet --disable-pip-version-check --no-deps --only-binary=:all: --no-cache-dir --index-url https://pypi.org/simple --dest /tmp/dl "$NAME==$VERSION" > /tmp/out 2>&1 || { tail -n 20 /tmp/out >&2; exit 1; }
+  /pkg/venv/bin/pip download --quiet --disable-pip-version-check --no-deps --only-binary=:all: --no-cache-dir --index-url https://pypi.org/simple --dest /tmp/dl -- "$NAME==$VERSION" > /tmp/out 2>&1 || { tail -n 20 /tmp/out >&2; exit 1; }
   /usr/bin/python3 -I -c "$CHECK" wheel /tmp/dl "$NAME" "$VERSION" "$DIGEST" "$FILE" || exit $?
   /pkg/venv/bin/pip install --quiet --disable-pip-version-check --only-binary=:all: --no-cache-dir --index-url https://pypi.org/simple --report /tmp/report.json "/tmp/dl/$FILE" > /tmp/out 2>&1 || { tail -n 20 /tmp/out >&2; exit 1; }
   /usr/bin/python3 -I -c "$CHECK" pypi /pkg "$NAME" "$VERSION" "$DIGEST" "$COMMAND" "$FILE" /tmp/report.json
@@ -392,8 +392,8 @@ elif kind == "pypi":
                 fail("pip installed another " + name + " than " + version, 3)
             top = item
             sha = digest.split(":", 1)[1]
-        elif not url.startswith("https://files.pythonhosted.org/"):
-            fail(str(meta.get("name"))[:100] + " came from somewhere other than PyPI")
+        elif not url.startswith("https://files.pythonhosted.org/") or not url.endswith(".whl"):
+            fail(str(meta.get("name"))[:100] + " isn't a wheel of PyPI's")
         if not isinstance(sha, str) or re.fullmatch(r"[a-f0-9]{64}", sha) is None:
             fail(str(meta.get("name"))[:100] + " has no sha256 digest")
         entries.append([norm(meta.get("name")), str(meta.get("version")), sha])
