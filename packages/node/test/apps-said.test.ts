@@ -70,3 +70,35 @@ test("at $0, nothing it writes is indexed by a paid embedder: refused, saying ho
   w.paid.value = false;
   expect(w.apps.spendRefusal(none, "remember")).toBeNull();
 });
+
+// M4: a grant's end, whatever ended it.
+test("every end of a grant clears what it raised, withdraws what it has open, and is one line; what a removed device approved is a line and waits again", () => {
+  const db = new Database(":memory:");
+  const said: string[] = [];
+  const withdrawn: string[] = [];
+  const cleared: string[] = [];
+  const gone = new Set<string>();
+  const clock = { now: Date.UTC(2026, 10, 30, 12) };
+  let apps: Apps;
+  const auth = new AuthServer({ db, origin: () => "https://node.example.test", on: () => true, resources: [APP_RESOURCE], consentPath: (id) => id, now: () => clock.now, stands: (d) => !gone.has(d), onEvent: (e) => apps.event(e) });
+  apps = new Apps({ db, auth, origin: () => "https://node.example.test", agents: () => [], ownTools: [], indexed: () => false, now: () => clock.now, ledger: (l) => said.push(`${l.verdict} ${l.detail}`), notice: (key) => said.push(`notice ${key}`), clearNotice: (key) => cleared.push(key), withdraw: () => void withdrawn.push("asked") });
+  const give = (id: string, by: string, scopes = "{}") =>
+    db.query("INSERT INTO oauth_grants (id, resource, client, kind, name, redirect, scopes, waiting, terms, agents, daily_usd, given, by, created_at, expires_at) VALUES (?, '/mcp', 'https://app.example.test/c.json', 'metadata', 'App', 'https://app.example.test/cb', '[\"mind:read\"]', '[]', '{}', '[]', 0, ?, ?, ?, ?)").run(id, `{"scopes":${scopes}}`, by, clock.now, clock.now + 86_400_000);
+  const [a, b, c] = ["A", "B", "C"].map((l) => `ag_${l.repeat(22)}`) as [string, string, string];
+  give(a, "c_phone", '{"connect":"c_laptop"}');
+  give(b, "c_laptop");
+  give(c, "c_phone");
+  for (const id of [a, b, c]) db.query("INSERT INTO oauth_tokens (hash, kind, grant_id, expires_at, created_at) VALUES (?, 'refresh', ?, ?, ?)").run(`h-${id}`, id, clock.now + 86_400_000, clock.now);
+  gone.add("c_laptop");
+  auth.sweep();
+  expect(said).toEqual([`allow app=${a} undone=connect usd/day=0 (the device that gave it was removed)`, `notice app-waiting:${a}`, `allow app=${b} ended: its device was removed`]);
+  expect(withdrawn).toHaveLength(1);
+  for (const kind of ["connected", "waiting", "limit", "reused"]) expect(cleared).toContain(`app-${kind}:${b}`);
+  said.length = withdrawn.length = 0;
+  auth.end(c, "you");
+  clock.now += 86_400_001;
+  auth.sweep();
+  auth.sweep();
+  expect(said).toEqual([`allow app=${c} ended: you`, `allow app=${a} ended: its days were over`]);
+  expect(withdrawn).toHaveLength(2);
+});

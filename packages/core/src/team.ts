@@ -736,6 +736,8 @@ export interface TeamTaskApp {
   id: string;
   name: string;
   approved?: number;
+  /** When it was first started (absent: never): until then nothing of its budget was spent. */
+  began?: number;
 }
 
 export interface TeamTaskFix {

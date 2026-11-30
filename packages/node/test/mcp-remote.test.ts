@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { z } from "zod";
 import type { Apps } from "../src/apps.ts";
 import type { AuthServer, Grant } from "../src/auth-server.ts";
 import { serveMcp } from "../src/mcp-remote.ts";
@@ -89,4 +90,48 @@ test("a request nests 32 levels at most, its envelope among them", async () => {
   const nested = (n: number): unknown => (n === 0 ? 1 : [nested(n - 1)]);
   expect((await ask("tools/call", { name: "ledger", arguments: { x: nested(29) } }, { "mcp-name": "ledger" })).status).toBe(200);
   expect(await ask("tools/call", { name: "ledger", arguments: { x: nested(30) } }, { "mcp-name": "ledger" })).toMatchObject({ status: 400, code: -32700 });
+});
+
+// The security review of 30 November 2026, L7.
+test("a call of a tool there isn't, and one whose input isn't its, are lines in the ledger in either era: by no word of theirs", async () => {
+  const lines: unknown[] = [];
+  const grant = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", resource: "/mcp", scopes: ["mind:read"] } as unknown as Grant;
+  const deps = {
+    auth: { verify: () => ({ ok: true, grant }), resourceMetadataUrl: () => "https://node.example.test/x" } as unknown as AuthServer,
+    apps: { on: () => true, count: () => null, spendRefusal: () => null, record: (_g: unknown, tool: { name: string } | null, name: string, outcome: string, extra: unknown) => void lines.push([tool?.name ?? null, name, outcome, extra]) } as unknown as Apps,
+    origin: () => "https://node.example.test",
+    version: "0.1.0",
+    toolsOf: () => [{ name: "recall", title: "Recall", description: "d", input: { q: z.string() }, routes: [], run: async () => "said" }],
+    api: () => ({ call: async <T,>() => ({}) as T, bytes: async () => ({ bytes: new Uint8Array(), type: "" }) }),
+    policy: () => "",
+  };
+  const post = (body: Record<string, unknown>, headers: Record<string, string>) =>
+    serveMcp(new Request("https://node.example.test/mcp", { method: "POST", headers: { authorization: `Bearer apa_${"A".repeat(43)}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }) }), deps as never);
+  const modern = (name: string, args: unknown) => post({ method: "tools/call", params: { name, arguments: args, _meta: META } }, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name });
+  const legacy = (name: string, args: unknown) => post({ method: "tools/call", params: { name, arguments: args } }, { "mcp-protocol-version": "2025-11-25" });
+  for (const call of [modern, legacy]) {
+    lines.length = 0;
+    await call("words-the-app-chose", {});
+    await call("recall", { q: 7 });
+    await call("recall", { q: "fine" });
+    expect(lines).toEqual([[null, "unknown", "refused", { status: 404 }], ["recall", "recall", "refused", { status: 400 }], ["recall", "recall", "ok", {}]]);
+  }
+});
+
+test("a notification is counted as a request is, and past the limit refused as one", async () => {
+  let left = 2;
+  const grant = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", resource: "/mcp", scopes: [] } as unknown as Grant;
+  const deps = {
+    auth: { verify: () => ({ ok: true, grant }), resourceMetadataUrl: () => "https://node.example.test/x" } as unknown as AuthServer,
+    apps: { on: () => true, count: () => (left-- > 0 ? null : "this app reached its 2 calls a minute: try again later"), record: () => {} } as unknown as Apps,
+    origin: () => "https://node.example.test",
+    version: "0.1.0",
+    toolsOf: () => [],
+    api: () => ({ call: async <T,>() => ({}) as T, bytes: async () => ({ bytes: new Uint8Array(), type: "" }) }),
+    policy: () => "",
+  };
+  const notify = (headers: Record<string, string>, meta?: unknown) =>
+    serveMcp(new Request("https://node.example.test/mcp", { method: "POST", headers: { authorization: `Bearer apa_${"A".repeat(43)}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", ...(meta ? { params: { _meta: meta } } : {}) }) }), deps);
+  const statuses = [(await notify({ "mcp-protocol-version": "2025-11-25" })).status, (await notify({ "mcp-protocol-version": "2026-07-28", "mcp-method": "notifications/initialized" }, META)).status, (await notify({ "mcp-protocol-version": "2025-11-25" })).status];
+  expect(statuses).toEqual([202, 202, 429]);
 });

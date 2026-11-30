@@ -59,7 +59,52 @@ test("what an app committed: what it asked for in the day, those you declined as
   expect(store.asked(by, 0)).toMatchObject({ usd: 1.5, waiting: 2 });
   service.control({ task: first.id, action: "stop" });
   expect(store.asked(by, 0)).toMatchObject({ usd: 0.5, waiting: 1 });
-  expect(store.asked(by, Date.now() + 1000)).toMatchObject({ usd: 0, waiting: 0, tasks: [] });
+  expect(store.asked(by, Date.UTC(2027, 0, 1))).toMatchObject({ usd: 0, waiting: 0, tasks: [] });
+});
+
+// L3: what you stopped before it was ever started was never spent; what ran, or was cut off as it began, may have been.
+test("whether a task an app asked for ever began is kept, through a stop, a restart and a resume", async () => {
+  let stop: (() => void) | undefined;
+  const { store, service, ask, clock } = setup({ executeTask: async (_a, _t, context) => { await new Promise<void>((resolve) => { stop = resolve; context.signal.addEventListener("abort", () => resolve()); }); return { verified: false, output: "" }; } });
+  const [declined, queued, ran] = [ask("Declined"), ask("Queued"), ask("Ran")];
+  service.control({ task: declined.id, action: "stop" });
+  expect(store.neverBegan(declined.id)).toBe(true);
+  service.control({ task: queued.id, action: "approve", app: NAMED.id });
+  service.control({ task: queued.id, action: "stop" });
+  expect([store.task(queued.id)?.status, store.neverBegan(queued.id)]).toEqual(["stopped", true]);
+  service.control({ task: ran.id, action: "approve", app: NAMED.id });
+  service.start();
+  for (let i = 0; i < 100 && !stop; i++) await Bun.sleep(1);
+  service.control({ task: ran.id, action: "stop" });
+  await service.settled();
+  // (Stopped mid-run, with no record of its run kept.)
+  expect([store.task(ran.id)?.status, store.task(ran.id)?.record, store.neverBegan(ran.id)]).toEqual(["stopped", undefined, false]);
+  expect(store.neverBegan("task-unknown")).toBe(false);
+  // When it first began stays when, run again.
+  const began = store.task(ran.id)!.app!.began;
+  clock.now += 60_000;
+  service.control({ task: ran.id, action: "resume" });
+  stop = undefined;
+  for (let i = 0; i < 100 && !stop; i++) await Bun.sleep(1);
+  service.control({ task: ran.id, action: "stop" });
+  await service.settled();
+  expect([began !== undefined, store.task(ran.id)!.app!.began]).toEqual([true, began]);
+  // One declined and resumed is no longer given back while it waits, runs or ends.
+  service.control({ task: declined.id, action: "resume", app: NAMED.id });
+  expect(store.neverBegan(declined.id)).toBe(false);
+});
+
+// M4: what an app has open when its grant ends.
+test("an app's open proposals, its own and what follows from them, are known by its grant; another's and yours aren't", () => {
+  const { store, service, ask } = setup();
+  const [a, b] = [ask("A"), ask("B", "workshop")];
+  service.proposeTask({ room: "workshop", assignee: "ada", title: "Other", goal: "Another app's.", budgetUsd: 1 }, "app:ag_BBBBBBBBBBBBBBBBBBBBBB");
+  service.proposeTask({ room: "workshop", assignee: "ada", title: "Its own", goal: "Yours.", budgetUsd: 1 });
+  const passedOn = store.createTask({ room: "workshop", assignee: "lin", title: "Passed on", goal: "On.", budgetUsd: 0.5 }, { agent: "ada", chainId: b.chainId });
+  const approved = ask("Approved");
+  service.control({ task: approved.id, action: "approve", app: NAMED.id });
+  expect(store.appsOpen().map((t) => [t.id, t.app!.id]).filter(([, app]) => app === NAMED.id).map(([id]) => id).sort()).toEqual([a.id, b.id, passedOn.id].sort());
+  expect(store.appsOpen()).toHaveLength(4);
 });
 
 // The security review of 30 November 2026, H1: run to done by each of these, with no yes of yours.

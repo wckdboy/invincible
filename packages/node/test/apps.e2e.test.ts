@@ -523,6 +523,65 @@ describe("what an app may reach and write", () => {
   });
 });
 
+describe("an app's grant ends", () => {
+  /** A connected app with a task proposed and a call waiting for you, and what becomes of both. */
+  async function busy(title: string, by: (choice: Record<string, unknown>) => Promise<{ client: Client; grant: AppGrantView }>) {
+    expect((await as("saveAgent", { id: "ada", name: "Ada" })).status).toBe(200);
+    const { client, grant } = await by({ scopes: ["mind:read", "chat", "connect"], agents: ["ada"] });
+    expect((await as("approveApp", { id: grant.id, approve: true })).status).toBe(200);
+    expect((await as("limitApp", { id: grant.id, dailyUsd: 5 })).status).toBe(200);
+    expect((await as("setConnector", { id: "forge", manifest: { id: "forge", label: "Forge", origin: `http://127.0.0.1:${upstream.port}`, tools: { post: { description: "Post publicly.", method: "POST", path: "/posts", params: { text: { type: "string", required: true } }, class: "outward" } } } })).status).toBe(200);
+    expect((await client.callTool({ name: "team_ask", arguments: { agent: "ada", title, goal: "Its words.", budgetUsd: 0.1 } })).isError).toBeFalsy();
+    expect(text(await client.callTool({ name: "connector_call", arguments: { connector: "forge", tool: "post", args: { text: title } } })).toLowerCase()).toContain("approval");
+    const open = async () => ({
+      task: (await as<{ tasks: { title: string; status: string; error: string | null }[] }>("team")).body.tasks.find((t) => t.title === title)!,
+      action: (await as<{ actions: ActionView[] }>("actions")).body.actions.find((a) => a.args.text === title)!,
+    });
+    expect(await open()).toMatchObject({ task: { status: "proposed" }, action: { state: "waiting", by: `arm:app.${grant.id}` } });
+    return { client, grant, open };
+  }
+  const gone = { task: { status: "stopped", error: "Withdrawn: the app that asked for it no longer has access." }, action: { state: "denied" } };
+
+  test("by your revocation: its proposals and waiting calls are withdrawn, what it raised is cleared, and nothing is sent", async () => {
+    const before = hits.filter((h) => h.method === "POST" && h.path === "/posts").length;
+    const other = await busy("Another app's", (choice) => connected(new Provider(CIMD), choice));
+    const { client, grant, open } = await busy("By revocation", (choice) => connected(new Provider(CIMD), choice));
+    expect((await as("revokeApp", { id: grant.id })).status).toBe(200);
+    expect(await open()).toMatchObject(gone);
+    // Another app's stay as they were, until it ends.
+    expect(await other.open()).toMatchObject({ task: { status: "proposed" }, action: { state: "waiting" } });
+    expect((await as("revokeApp", { id: other.grant.id })).status).toBe(200);
+    expect(await other.open()).toMatchObject(gone);
+    await other.client.close();
+    expect([...(await notices()).keys()].filter((k) => k.endsWith(grant.id))).toEqual([]);
+    const { action } = await open();
+    expect((await as("decideAction", { id: action.id, approve: true })).status).toBe(409);
+    expect(hits.filter((h) => h.method === "POST" && h.path === "/posts").length).toBe(before);
+    await client.close();
+  });
+
+  test("by the removal of the device that consented: at once, with no one asking after it", async () => {
+    const held = await phone(["mind:read", "chat"]);
+    const { client, grant, open } = await busy("By its device", async (choice) => {
+      const provider = new Provider(CIMD);
+      const request = await asking(provider);
+      const answer = await held.ask("appConsent", { request, allow: true, ...choice }, { origin });
+      expect(answer.status).toBe(200);
+      const transport = new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: provider });
+      await transport.finishAuth(new URL(answer.body.redirect).searchParams.get("code")!);
+      const client = new Client({ name: "test-app", version: "1.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { authProvider: provider }));
+      return { client, grant: answer.body.grant as AppGrantView };
+    });
+    expect((await as("revokeDevice", { device: held.device })).status).toBe(200);
+    for (let i = 0; i < 100 && (await open()).task.status === "proposed"; i++) await Bun.sleep(10);
+    expect(await open()).toMatchObject(gone);
+    const lines = (await as<{ entries: { resource: string; detail?: string }[] }>("ledger")).body.entries;
+    expect(lines.some((l) => l.resource === "app" && l.detail === `app=${grant.id} ended: its device was removed`)).toBe(true);
+    await client.close();
+  });
+});
+
 describe("an agent in a conversation an app's words began", () => {
   test("reaches what that app does and no more: its tools, none of them once its grant has ended", async () => {
     const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "chat", "connect"], agents: ["ada"], dailyUsd: 5 });

@@ -100,6 +100,8 @@ export interface AppsOptions {
   ledger: (line: { class: "read" | "create" | "modify" | "outward" | "delete"; target: string; verdict: "allow" | "deny"; run?: string; reason?: string; detail?: string }) => void;
   notice: (key: string, severity: "info" | "warn" | "alert", title: string, body: string) => void;
   clearNotice: (key: string) => void;
+  /** What apps whose grant has ended have open is withdrawn (asked as each ends). */
+  withdraw?: () => void;
   now?: () => number;
 }
 
@@ -130,8 +132,17 @@ export class Apps {
       this.limitReached(grant, "spend", `reached its spend limit ($${grant.dailyUsd.toFixed(2)} a day; $${event.left.toFixed(2)} left). Raise its limit in Settings → Permissions → Connected apps if you want it to do more.`);
       return;
     }
-    if (event.kind === "ended") return this.clear(grant.id);
-    if (event.kind === "undone") return;
+    if (event.kind === "ended") {
+      this.opts.ledger({ class: "delete", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} ended: ${event.why}` });
+      this.clear(grant.id);
+      this.opts.withdraw?.();
+      return;
+    }
+    if (event.kind === "undone") {
+      this.opts.ledger({ class: "modify", target: grant.id, verdict: "allow", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} undone=${event.scopes.join(",") || "-"} usd/day=${grant.dailyUsd} (the device that gave it was removed)` });
+      if (grant.waiting.length) this.waitingNotice(grant);
+      return;
+    }
     if (event.kind === "reused") {
       this.opts.ledger({ class: "modify", target: grant.id, verdict: "deny", run: appArm(grant.id), reason: grant.client.name, detail: `app=${grant.id} ${event.what} used twice: its grant ended` });
       this.opts.notice(appReusedNotice(grant.id), "alert", `"${grant.client.name}" had its sign-in used twice`, `A ${event.what} of the app "${grant.client.name}" was used twice, so someone else may hold one: its grant has ended, with every token it had, and it must be allowed again to connect.`);

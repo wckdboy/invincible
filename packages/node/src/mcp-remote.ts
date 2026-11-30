@@ -216,15 +216,18 @@ async function answerMcp(req: Request, deps: RemoteMcpDeps): Promise<Response> {
   if (Array.isArray(body)) return rpcError(400, -32600, "one JSON-RPC message a request: batches aren't taken");
   if (!body || typeof body !== "object" || (body as RpcRequest).jsonrpc !== "2.0" || typeof (body as RpcRequest).method !== "string") return rpcError(400, -32600, "Invalid Request");
   const request = body as RpcRequest;
-  // Each request is counted against its grant's limits before anything runs (notifications ask nothing).
-  if (request.id !== undefined) {
-    const limited = deps.apps.count(grant);
-    if (limited) return rpcError(429, -32000, limited, request.id);
-  }
+  // Each message is counted against its grant's limits before anything runs, a notification too.
+  const limited = deps.apps.count(grant);
+  if (limited) return rpcError(429, -32000, limited, request.id ?? null);
   const tools = deps.toolsOf(grant, origin);
+  // A call of a tool it wasn't offered is a line in the ledger, by no word of its own.
+  const called = request.method === "tools/call" && request.id !== undefined ? tools.find((t) => t.name === request.params?.name) : undefined;
+  if (request.method === "tools/call" && request.id !== undefined && !called) deps.apps.record(grant, null, "unknown", "refused", { status: 404 });
   // How it opens selects its era: an `initialize`, or no version of its own in `_meta` (or an older one there), the older.
   const version = request.params?._meta?.[META_VERSION];
   const older = version === undefined ? req.headers.get("mcp-protocol-version") !== MODERN : (LEGACY as readonly unknown[]).includes(version);
   const era = request.method === "initialize" || older ? "legacy" : "modern";
+  // (The older era's transport refuses a tool's input before the tool sees it, so what callTool would say is said here.)
+  if (era === "legacy" && called && !z.object(called.input).safeParse(request.params?.arguments ?? {}).success) deps.apps.record(grant, called, called.name, "refused", { status: 400 });
   return era === "legacy" ? legacy(req, body, deps, grant, tools) : modern(req, request, deps, grant, tools);
 }

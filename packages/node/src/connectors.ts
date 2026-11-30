@@ -982,6 +982,14 @@ export class ConnectorService {
     return this.actions(10_000).find((a) => a.id === id)!;
   }
 
+  /** A request that waits, taken back by no word of yours (a connected app's, whose grant has ended): declined, as the node's. */
+  withdraw(id: string, note: string): void {
+    const action = this.actions(10_000).find((a) => a.id === id);
+    if (action?.state !== "waiting" || action.node !== this.o.identity.id) return;
+    this.o.store.emit(this.o.identity, "action.decided", { id, verdict: "denied", note: note.slice(0, 500) }, { trust: "agent" });
+    this.o.ledger({ class: action.class as LedgerEntryInput["class"], resource: `connector.${action.connector}`, target: this.said(action.connector, action.tool, action.target, action.by), verdict: "deny", reason: note, detail: `action ${id}` });
+  }
+
   /**
    * Your yes to your own version of a request: text it already has replaced by yours, checked as any call's arguments
    * are (the tool's own terms, no key in them, what the policy allows). Yours is filed anew under the same asker and

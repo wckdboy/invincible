@@ -256,7 +256,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync as fileExists, readFileSync as readFile } from "node:fs";
 import { dirname as dirOf, resolve as resolvePath } from "node:path";
 import { fileURLToPath as pathOfUrl } from "node:url";
-import { APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appGiver, fitLedger, grantOfArm, type TeamTask as AskedTask } from "@invincible/core";
+import { APP_LIMITS, APP_NOT_PRIVATE, type AppAskedView, appGiver, appOfCaller, fitLedger, grantOfArm, type TeamTask as AskedTask } from "@invincible/core";
 import { AuthServer } from "./auth-server.ts";
 import { APP_RESOURCE, AppError, Apps, servesApps } from "./apps.ts";
 import { appTools } from "./app-tools.ts";
@@ -1670,11 +1670,8 @@ export function createApp(ctx: AppContext) {
         ...(ctx.fetch ? { fetch: ctx.fetch } : {}),
         ...(ctx.appsLookup ? { lookup: ctx.appsLookup } : {}),
         onEvent: (event) => apps?.event(event),
-        // A charge kept under a task an app asked for is given back once you declined it, before it ran (no record of a run).
-        released: (key) => {
-          const task = ctx.team?.store.task(key);
-          return !!task && task.status === "stopped" && !task.record;
-        },
+        // A charge kept under a task an app asked for is given back once you stopped it before it ever began.
+        released: (key) => ctx.team?.store.neverBegan(key) ?? false,
         // What a device of yours allowed stands while it does: revoked (here, or on any node once its event arrives), it ends.
         stands: (device) => !!ctx.store.activeDevice(device),
         log: ctx.log,
@@ -1710,6 +1707,42 @@ export function createApp(ctx: AppContext) {
       clearNotice: (key) => {
         if (ctx.store.lww(`notice:${key}`)?.value) ctx.store.emit(ctx.identity, "notice.cleared", { key });
       },
+      withdraw: () => withdrawEndedApps(),
+    });
+  }
+  /**
+   * What apps whose grant has ended have open here goes, whatever ended it: the proposals that wait for you, theirs and what
+   * followed from them, and their calls waiting for your approval. Asked as each grant ends, and each minute, so a call under
+   * way as its grant ended leaves nothing either.
+   */
+  function withdrawEndedApps(): void {
+    if (!authServer || !authServer.grants().length) return;
+    const ended = (grant: string | null): grant is string => {
+      const g = grant === null ? null : authServer.grant(grant);
+      return grant !== null && (!g || !authServer.alive(g));
+    };
+    const said = "Withdrawn: the app that asked for it no longer has access.";
+    for (const task of ctx.team?.store.appsOpen() ?? []) if (ended(task.app!.id)) (ctx.team!.service ? ctx.team!.service.withdrawProposal(task.id, said) : ctx.team!.store.finish(task.id, "stopped", said));
+    for (const action of ctx.connectors.actions(10_000)) if (action.state === "waiting" && action.node === ctx.identity.id && ended(appOfCaller(action.by))) ctx.connectors.withdraw(action.id, said);
+  }
+  if (authServer) {
+    const look = () => {
+      try {
+        authServer.sweep();
+        withdrawEndedApps();
+      } catch (error) {
+        ctx.log(`apps: what ended wasn't looked at: ${(error as Error).message}`);
+      }
+    };
+    // A device removed here or on any node, as its event arrives; and time, each minute.
+    const stopLooking = ctx.store.onApplied((events) => {
+      if (events.some((e) => e.kind === "device.revoked")) queueMicrotask(look);
+    });
+    const each = setInterval(look, 60_000);
+    (each as { unref?: () => void }).unref?.();
+    ctx.shutdown?.addEventListener("abort", () => {
+      clearInterval(each);
+      stopLooking();
     });
   }
   const policyPath = resolvePath(dirOf(pathOfUrl(import.meta.url)), "../../../docs/POLICY.md");

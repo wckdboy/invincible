@@ -359,10 +359,21 @@ export class TeamStore {
       .map((row) => this.taskOf(row));
   }
   /** You approved a connected app's task (your approval, or your resume of it): said on it from then on. */
-  markAppApproved(key: string): void {
+  markAppApproved(key: string): void { this.markApp(key, "approved"); }
+  /** When a connected app's task was first approved, or first began: kept from the first time. */
+  private markApp(key: string, what: "approved" | "began"): void {
     const row = this.jobRow(key);
-    const data = row ? (JSON.parse(row.data) as { app?: TeamTaskApp }) : null;
-    if (data?.app) this.db.query("UPDATE team_jobs SET data=? WHERE id=?").run(JSON.stringify({ ...data, app: { ...data.app, approved: this.now() } }), key);
+    const data = row?.kind === "task" ? (JSON.parse(row.data) as { app?: TeamTaskApp }) : null;
+    if (data?.app && data.app[what] === undefined) this.db.query("UPDATE team_jobs SET data=? WHERE id=?").run(JSON.stringify({ ...data, app: { ...data.app, [what]: this.now() } }), key);
+  }
+  /** Whether a connected app's task was stopped before it ever began: nothing of it was spent, so what was charged for it is given back. */
+  neverBegan(key: string): boolean {
+    const task = this.task(key);
+    return task?.status === "stopped" && task.app !== undefined && task.app.began === undefined;
+  }
+  /** What connected apps have open: the proposals of theirs, and of what followed from them, that wait for you. */
+  appsOpen(): TeamTask[] {
+    return this.db.query<JobRow, []>("SELECT * FROM team_jobs WHERE kind='task' AND status='proposed' AND json_extract(data, '$.app') IS NOT NULL ORDER BY seq").all().map((row) => this.taskOf(row));
   }
   /** The tasks you stopped, paused or declined since `since` (YOURS_STOPPED), newest first: what its own giving keeps off (TeamService.giveOwn). */
   yoursEnded(since: number): TeamTask[] {
@@ -821,7 +832,7 @@ export class TeamStore {
   }
   /**
    * What a connected app asked for (its tasks' givenBy, `app:<grant>`) since `since`, the latest first (at most 50), and
-   * what it committed: their budgets, those you declined aside (stopped before they began, with no record of a run).
+   * what it committed: their budgets, those you stopped before they began aside.
    */
   asked(by: string, since: number): { usd: number; waiting: number; tasks: TeamTask[] } {
     const tasks = this.db
@@ -829,7 +840,7 @@ export class TeamStore {
       .all(by, since)
       .map((row) => this.task(row.id))
       .filter((task): task is TeamTask => task !== null);
-    const counted = tasks.filter((task) => !(task.status === "stopped" && !task.record));
+    const counted = tasks.filter((task) => !this.neverBegan(task.id));
     return { usd: counted.reduce((sum, task) => sum + (task.budgetUsd ?? 0), 0), waiting: tasks.filter((task) => task.status === "proposed").length, tasks };
   }
   /** The tasks other nodes handed here that haven't ended (waiting for you, queued, running, or cut off): each by id, who
@@ -1003,6 +1014,7 @@ export class TeamStore {
       this.db.query("INSERT INTO team_usage(agent,day,turns) VALUES(?,?,1) ON CONFLICT(agent,day) DO UPDATE SET turns=turns+1").run(agent.id, this.day());
       this.db.query("UPDATE team_chains SET spent=spent+1 WHERE id=?").run(row.chain_id);
       this.db.query("UPDATE team_jobs SET status='running',error=NULL,updated_at=? WHERE id=? AND status='queued'").run(this.now(), key);
+      this.markApp(key, "began");
       return true;
     })();
   }
