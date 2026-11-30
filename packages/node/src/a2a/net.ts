@@ -82,6 +82,7 @@ export function atAddress(url: URL, address: string, init: RequestInit): { url: 
   const at = new URL(url);
   at.hostname = addressKind(address) !== "invalid" && address.includes(":") ? `[${address.replace(/^\[|\]$/g, "")}]` : address;
   if (addressKind(at.hostname) !== addressKind(address)) throw new A2ANetError(`${url.hostname} resolves to an address that can't be called as it is`, 400);
+  if (at.protocol === "http:" && proxied(at)) throw new A2ANetError(`${url.host} is called over plain http, which would go through a proxy (HTTP_PROXY is set): refused, unless NO_PROXY names ${at.hostname}`, 400);
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const named: RequestInit & { tls?: { serverName: string } } = {
     ...init,
@@ -90,6 +91,18 @@ export function atAddress(url: URL, address: string, init: RequestInit): { url: 
     ...(url.protocol === "https:" && addressKind(host) === "invalid" ? { tls: { serverName: host } } : {}),
   };
   return { url: at.href, init: named };
+}
+
+/**
+ * Whether Bun's fetch would send a plain http call to a proxy, as this process's environment says: HTTP_PROXY, unless
+ * NO_PROXY names the address exactly as it is called (or is `*`). In doubt it would: where both spellings of NO_PROXY are
+ * set, each must name it.
+ */
+function proxied(at: URL): boolean {
+  if (!process.env.HTTP_PROXY && !process.env.http_proxy) return false;
+  const lists = [process.env.NO_PROXY, process.env.no_proxy].filter((list): list is string => list !== undefined);
+  const named = (list: string) => list.split(",").map((one) => one.trim()).some((one) => one === "*" || one === at.hostname || one === at.host);
+  return !lists.length || !lists.every(named);
 }
 
 export interface Answer {

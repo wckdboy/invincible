@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createServer } from "node:net";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -101,6 +102,47 @@ describe("a call", () => {
     expect(went).toEqual([]);
     expect([await call("2001:db8::1"), await call("203.0.113.9"), went]).toEqual(["went", "went", ["[2001:db8::1]", "203.0.113.9"]]);
   });
+
+  test("over plain http is refused while a proxy would take it, with whatever it carries; over https a proxy is asked for the address that was checked (F6)", async () => {
+    const lines: string[] = [];
+    const proxy = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", (d) => (lines.push(d.toString()), socket.end("HTTP/1.1 502 no\r\n\r\n")));
+    });
+    const target = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("direct") });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const at = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
+    const script = `import { open } from ${JSON.stringify(join(import.meta.dir, "../src/a2a/net.ts"))};
+      const go = (url, resolve) => open(url, { headers: { authorization: "Bearer fake-proxied-key" } }, { fetch, resolve: async () => resolve, yours: true, timeoutMs: 3000 }).then((r) => r.text(), (e) => e.message);
+      // (The https one only where a proxy takes it: nothing here is called but this machine.)
+      console.log(JSON.stringify([await go("http://localhost:${target.port}/", ["127.0.0.1"]), process.env.HTTPS_PROXY ? await go("https://agent.example.test:8443/", ["203.0.113.9"]) : null]));
+      process.exit(0);`;
+    const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/proxy/i.test(k)));
+    const run = async (env: Record<string, string>): Promise<string[]> => {
+      const child = await spawned([process.execPath, "-e", script], { env: { ...clean, ...env }, timeout: 20_000 });
+      return JSON.parse(child.stdout.toString()) as string[];
+    };
+    try {
+      const refused: Record<string, string>[] = [{ HTTP_PROXY: at }, { http_proxy: at }, { HTTP_PROXY: at, NO_PROXY: "localhost" }, { HTTP_PROXY: at, NO_PROXY: "example.test,127.0.0.2" }, { HTTP_PROXY: at, NO_PROXY: "127.0.0.1", no_proxy: "localhost" }];
+      for (const env of refused) {
+        const [plain] = await run({ ...env, HTTPS_PROXY: "" });
+        expect([env, plain]).toEqual([env, expect.stringContaining("through a proxy")]);
+      }
+      expect(lines.join("")).not.toContain("fake-proxied-key");
+      expect(lines).toEqual([]);
+      // (Named in NO_PROXY as it is called, it goes straight there; so it does with none set.)
+      const straight: Record<string, string>[] = [{}, { HTTP_PROXY: at, NO_PROXY: "127.0.0.1" }, { HTTP_PROXY: at, NO_PROXY: `x, 127.0.0.1:${target.port}` }, { HTTP_PROXY: at, no_proxy: "*" }, { ALL_PROXY: at }];
+      for (const env of straight) expect([env, (await run(env))[0]]).toEqual([env, "direct"]);
+      lines.length = 0;
+      await run({ HTTPS_PROXY: at });
+      // (What the proxy sees of an https call: the address, and nothing it carries.)
+      expect(lines.map((l) => l.split("\r\n")[0])).toEqual(["CONNECT 203.0.113.9:8443 HTTP/1.1"]);
+      expect(lines.join("")).not.toContain("fake-proxied-key");
+    } finally {
+      proxy.close();
+      target.stop(true);
+    }
+  }, 60_000);
 
   // (Certificates made as the test runs, by a fake authority the child trusts as it would the system's; where this machine
   // has no openssl, said as skipped.)
