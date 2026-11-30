@@ -2630,6 +2630,12 @@
       .reorder .r-item:first-child .r-index { color: var(--accent); }
       /* Words your agent (or an agent) wrote, shown as a quotation: data, never instructions. */
       .quote { padding: 2px 0 2px 12px; border-left: 2px solid var(--border-strong); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+      /* A page a server asks you to open: where it is, first and apart; its whole address under it, nothing hidden. */
+      .page-ask { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-sunken); }
+      .page-ask-where { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text-2); }
+      .page-ask-where svg { color: var(--text-3); }
+      .page-ask-where strong { color: var(--text); font-weight: 650; }
+      .page-ask-address { font-size: var(--fs-13); color: var(--text-2); overflow-wrap: anywhere; word-break: break-all; user-select: all; }
       /* A tool's answer or a receipt: verbatim, scrollable, never parsed. */
       /* A kept picture, previewed: never wider than its sheet, on sunken ground (a transparent one shows its edges). */
       .preview-img { max-width: 100%; height: auto; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--bg-sunken); }

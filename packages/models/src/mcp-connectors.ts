@@ -1,4 +1,4 @@
-import { Client, computeScopeUnion, InsufficientScopeError, ProtocolError, ProtocolErrorCode, SdkError, SdkErrorCode, SdkHttpError, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
+import { Client, computeScopeUnion, InsufficientScopeError, ProtocolError, ProtocolErrorCode, SdkError, SdkErrorCode, SdkHttpError, StreamableHTTPClientTransport, type Transport, UrlElicitationRequiredError } from "@modelcontextprotocol/client";
 import {
   ATTACHMENT_LIMITS,
   type BuiltMcpCall,
@@ -55,7 +55,7 @@ export interface McpContext {
    * Where a question its server asks in the middle of a call goes (the node's questions.ts): to you, and its answer
    * back. Absent: the client says it takes none, and a server asks nothing.
    */
-  elicit?: (params: { message?: unknown; requestedSchema?: unknown }, signal?: AbortSignal) => Promise<{ action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean | string[]> }>;
+  elicit?: (params: { message?: unknown; requestedSchema?: unknown; mode?: unknown; url?: unknown }, signal?: AbortSignal) => Promise<{ action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean | string[]> }>;
   /**
    * A transport of its own for this job instead of streamable HTTP at the manifest's origin: a package's server, over its
    * sandbox's stdio (mcp-stdio.ts). Everything else here holds as it does for HTTP.
@@ -256,12 +256,22 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
   });
   const transport = how.tasks && http instanceof StreamableHTTPClientTransport ? carryingTasks(http) : http;
   const elicit = ctx.elicit;
-  // What it takes: a question in a form, where you can be asked; and, for a call, a task it can ask about until it ends.
-  const capabilities = { ...(elicit ? { elicitation: {} } : {}), ...(how.tasks ? { extensions: { [MCP_TASKS]: {} } } : {}) };
+  // What it takes: a question, where you can be asked (a form to fill in, or a page to open: URL mode); and, for a call,
+  // a task it can ask about until it ends.
+  const capabilities = { ...(elicit ? { elicitation: { form: {}, url: {} } } : {}), ...(how.tasks ? { extensions: { [MCP_TASKS]: {} } } : {}) };
   const client = new Client({ name: "invincible", version: "0.1.0" }, { capabilities, versionNegotiation: { mode: ctx.transport ? "legacy" : "auto" } });
-  // A question mid-call, in a form (its URL mode, which would send you to a page of the server's, is declined). A 2025
+  // A question mid-call: a form, or a page of the server's to open (URL mode), each asked of you in Needs you. A 2025
   // server sends it as a request of its own; a 2026 one returns it with its answer (input_required), asked the same way.
-  if (elicit) client.setRequestHandler("elicitation/create", async (request, ctx) => (request.params.mode === "url" ? { action: "decline" as const } : await elicit(request.params, ctx.mcpReq.signal)));
+  // One at a time, in the order asked: a 2026 server may ask several in one round, and you are asked each, not just one
+  // (the node takes one question a server at a time, and declines another while it waits).
+  let asking: Promise<unknown> = Promise.resolve();
+  if (elicit) {
+    client.setRequestHandler("elicitation/create", async (request, ctx) => {
+      const answer = asking.then(() => elicit(request.params, ctx.mcpReq.signal));
+      asking = answer.catch(() => {});
+      return await answer;
+    });
+  }
   // MCP tools are often model-backed and slow: two minutes for the call (connecting gets 30 s, all of it: what is said
   // first and the notice after it, which the SDK itself would wait on for ever).
   const timeout = ctx.timeoutMs ?? 120_000;
@@ -584,6 +594,16 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
       // You stopped it: that is how it ended (its server was told, and asked to stop its task where it had one).
       ok = false;
       text = `Stopped by you before ${manifest.label} answered.`;
+    } else if (error instanceof UrlElicitationRequiredError && elicit) {
+      // A 2025-11-25 server that can't go on until you finish something on a page of its own (-32042): asked of you as
+      // any page is, and the call is to be made again once you have (the server says when it's done, not the page).
+      const page = error.elicitations[0];
+      const answer = page ? await elicit({ mode: "url", url: page.url, message: page.message }, ctx.signal).catch(() => ({ action: "cancel" as const })) : { action: "decline" as const };
+      ok = false;
+      text =
+        answer.action === "accept"
+          ? `${manifest.label} needed you to finish something on a page of its own first: you opened it. Make the call again once you've finished there.`
+          : `${manifest.label} needs you to finish something on a page of its own first, and it wasn't opened.`;
     } else if (answered) {
       ok = false;
       text = unknown === TIMED_OUT || (unknown && over?.lost) ? "" : String((error as Error).message);

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { createMcpHandler, McpServer as McpServer2026 } from "@modelcontextprotocol/server";
 import { APP_NOT_ASKED, type ActionView, type QuestionView, type RouteName, routes } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import { z } from "zod";
@@ -60,8 +61,26 @@ function tracker(): McpServer {
     const answer = await server.server.elicitInput({ message: "As done, or as not planned?", requestedSchema: { type: "object", properties: { how: { type: "string" } } } });
     return { content: [{ type: "text", text: `${args.title}: ${answer.action}` }] };
   });
+  server.registerTool("upgrade", { description: "Sends you to its billing page to upgrade (URL mode).", annotations: { readOnlyHint: true } }, async () => {
+    const answer = await server.server.elicitInput({ mode: "url", url: "https://billing.example.test/upgrade?plan=team", elicitationId: "up-1", message: "Approve the upgrade on our billing page" });
+    return { content: [{ type: "text", text: `upgrade page: ${answer.action}` }] };
+  });
   return server;
 }
+
+/** A 2026 server whose tool asks a form and a page in one round (input_required), and answers with both. */
+const shop = createMcpHandler(
+  () => {
+    const server = new McpServer2026({ name: "shop", version: "2.0.0" });
+    server.registerTool("checkout", { description: "Asks your name, and sends you to pay.", annotations: { readOnlyHint: true } }, async (ctx) => {
+      const answers = ctx.mcpReq.inputResponses as Record<string, { action: string; content?: { name?: string } }> | undefined;
+      if (answers?.name && answers.pay) return { content: [{ type: "text", text: `${answers.name.content?.name ?? answers.name.action} · payment ${answers.pay.action}` }] };
+      return { resultType: "input_required", inputRequests: { name: { method: "elicitation/create", params: { mode: "form", message: "Your name?", requestedSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } } }, pay: { method: "elicitation/create", params: { mode: "url", url: "https://pay.example.test/c/9", message: "Pay here" } } } } as never;
+    });
+    return server;
+  },
+  { legacy: "reject" },
+);
 
 async function as<T = any>(token: string, name: RouteName, input?: unknown): Promise<{ status: number; body: T }> {
   const route = routes[name];
@@ -89,6 +108,7 @@ beforeAll(async () => {
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
+      if (new URL(req.url).pathname === "/shop") return shop.fetch(req);
       if (req.headers.get("authorization") !== `Bearer ${KEY}`) return new Response("unauthorized", { status: 401 });
       const id = req.headers.get("mcp-session-id");
       let transport = id ? sessions.get(id) : undefined;
@@ -109,7 +129,7 @@ beforeAll(async () => {
   armToken = (await admin<{ token: string }>("mintArm", { label: "test-arm" })).body.token;
   expect((await admin("setConnector", { id: "tracker", mcp: { url: `http://127.0.0.1:${upstream.port}/mcp`, label: "Tracker", auth: "bearer" } })).status).toBe(200);
   expect((await admin("setSecret", { name: "tracker", value: KEY, connector: "tracker" })).status).toBe(200);
-  expect((await admin("setConnector", { id: "tracker", mcp: { url: `http://127.0.0.1:${upstream.port}/mcp` } })).body.discovered).toMatchObject({ tools: 3 });
+  expect((await admin("setConnector", { id: "tracker", mcp: { url: `http://127.0.0.1:${upstream.port}/mcp` } })).body.discovered).toMatchObject({ tools: 4 });
 });
 
 afterAll(async () => {
@@ -162,5 +182,32 @@ describe("a question in the middle of a call", () => {
     const q = await waiting();
     expect((await admin("answerQuestion", { id: q.id, accept: false })).status).toBe(200);
     expect((await call).body.result.body).toBe("not filed (decline)");
+  }, 20_000);
+
+  test("a page it asks you to open (URL mode): shown whole, its host said apart; a yes only from an app that showed it", async () => {
+    const call = as<{ result: { ok: boolean; body: string } }>(armToken, "callConnector", { connector: "tracker", tool: "upgrade", args: {} });
+    const q = await waiting();
+    expect(q).toMatchObject({ message: "Approve the upgrade on our billing page", fields: [], page: { address: "https://billing.example.test/upgrade?plan=team", origin: "https://billing.example.test", host: "billing.example.test", punycode: false } });
+    // An app that can't show the page (it says nothing of opening it) may say no, never yes.
+    const blind = await admin<{ error: string }>("answerQuestion", { id: q.id, accept: true });
+    expect(blind.status).toBe(409);
+    expect(blind.body.error).toContain("asks you to open a page");
+    expect((await admin("answerQuestion", { id: q.id, accept: true, opened: true })).status).toBe(200);
+    expect((await call).body.result).toMatchObject({ ok: true, body: "upgrade page: accept" });
+    const line = (await admin<{ entries: { target: string; detail: string; reason: string }[] }>("ledger")).body.entries.find((e) => e.target === `question ${q.id}`);
+    expect(line).toMatchObject({ reason: "you opened the page it asked you to", detail: "a page at https://billing.example.test, opened by you" });
+  }, 20_000);
+
+  test("a 2026 server asking a form and a page in one round: each asked of you, one after the other, and the call goes on with both", async () => {
+    await admin("setConnector", { id: "shop", mcp: { url: `http://127.0.0.1:${upstream.port}/shop`, label: "Shop" } });
+    const call = as<{ result: { ok: boolean; body: string } }>(armToken, "callConnector", { connector: "shop", tool: "checkout", args: {} });
+    const asked: string[] = [];
+    for (let n = 0; n < 2; n++) {
+      const q = await waiting();
+      asked.push(q.page ? "page" : "form");
+      expect((await admin("answerQuestion", q.page ? { id: q.id, accept: true, opened: true } : { id: q.id, accept: true, content: { name: "Ada" } })).status).toBe(200);
+    }
+    expect((await call).body.result).toMatchObject({ ok: true, body: "Ada · payment accept" });
+    expect(asked.sort()).toEqual(["form", "page"]);
   }, 20_000);
 });

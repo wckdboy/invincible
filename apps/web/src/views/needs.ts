@@ -28,6 +28,7 @@ import { CLASS_INFO } from "./activity.ts";
 import { connectorRequestCard } from "./connectors.ts";
 import { openInvite, pairingCard } from "./fleet.ts";
 import { actionCard, answerAction, approveAction, decidedRow, loopDraftCard, questionCard, screenSessionCard } from "./inbox.ts";
+import { pageAsk } from "../lib/page-ask.ts";
 import { findingRow } from "./loops.ts";
 import { reachNote } from "./notifications.ts";
 import { answerTask, controlTeam } from "./team-forms.ts";
@@ -216,7 +217,11 @@ function decisions(ctx: Ctx, work: Attended): Need[] {
     out.push(sheetNeed(`pairing:${p.device}`, "pairing", leadIcon(p.kind === "node" ? "server" : "phone"), signIn?.line ?? (p.kind === "node" ? "A machine asks to join" : "A device asks to join"), signIn?.asks ?? p.name, admin ? "Compare…" : null, signIn?.title ?? `${p.name} asks to join`, () => pairingCard(ctx, p)));
   }
   for (const r of l.secretRequests.value) out.push(sheetNeed(`key:${r.name}`, "key", leadIcon("key"), `${primaryName()} asks for a key`, [h("span", { class: "mono" }, r.name), ` · ${r.purpose}`], ctx.can("vault:write") ? "Add…" : null, `A key for ${r.name}`, () => secretRequestCard(ctx, r)));
-  for (const q of l.questions.value.filter((one) => one.expires > now)) out.push(sheetNeed(`question:${q.id}`, "question", leadIcon("plug"), `${q.label} asks`, q.message, "Answer…", `${q.label} asks`, () => questionCard(ctx, q)));
+  for (const q of l.questions.value.filter((one) => one.expires > now)) {
+    // A page it asks you to open: said so, and where, on its row (its card opens it, never the row).
+    if (q.page) out.push(sheetNeed(`question:${q.id}`, "question", leadIcon("external"), pageAsk(q, q.page).title, q.page.host, "Review…", pageAsk(q, q.page).title, () => questionCard(ctx, q)));
+    else out.push(sheetNeed(`question:${q.id}`, "question", leadIcon("plug"), `${q.label} asks`, q.message, "Answer…", `${q.label} asks`, () => questionCard(ctx, q)));
+  }
   for (const s of l.screenSessions.value.filter((one) => one.state === "waiting" || one.state === "allowed")) {
     const using = s.state === "allowed";
     out.push(sheetNeed(`screen:${s.id}`, "screen", leadIcon("monitor"), using ? `${primaryName()} is using ${s.nodeName}` : `${primaryName()} asks to use ${s.nodeName}`, s.why, using ? "See it…" : "Answer…", s.nodeName, () => screenSessionCard(ctx, s)));

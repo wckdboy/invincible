@@ -5163,9 +5163,10 @@ export function createApp(ctx: AppContext) {
       const questions = ctx.questions;
       if (!questions) throw new HttpError(404, "no such question waits");
       try {
-        const asked = questions.answer(input.id, input.accept, input.content ?? {});
-        // What you answered, and to whom, for the record; never what you filled in.
-        ctx.ledger?.({ class: "outward", resource: `connector.${asked.connector}`, target: `question ${asked.id}`, verdict: input.accept ? "allow" : "deny", reason: input.accept ? "you answered its question" : "you said no to its question", detail: `${asked.fields.length} field${asked.fields.length === 1 ? "" : "s"}` });
+        const asked = questions.answer(input.id, input.accept, input.content ?? {}, input.opened === true);
+        // What you answered, and to whom, for the record; never what you filled in (a page: only where it was).
+        const said = asked.page ? `a page at ${asked.page.origin}${input.accept ? ", opened by you" : ""}` : `${asked.fields.length} field${asked.fields.length === 1 ? "" : "s"}`;
+        ctx.ledger?.({ class: "outward", resource: `connector.${asked.connector}`, target: `question ${asked.id}`, verdict: input.accept ? "allow" : "deny", reason: input.accept ? (asked.page ? "you opened the page it asked you to" : "you answered its question") : "you said no to its question", detail: said });
         return { ok: true };
       } catch (error) {
         throw error instanceof QuestionError ? new HttpError(error.status, error.message) : error;

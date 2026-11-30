@@ -1,4 +1,4 @@
-import { checkAnswer, findSecrets, plainLine, QUESTION_LIMITS, type QuestionAnswer, questionFields, type QuestionField, type QuestionView, randomId } from "@invincible/core";
+import { checkAnswer, findSecrets, plainLine, QUESTION_LIMITS, type QuestionAnswer, questionFields, type QuestionField, questionPage, type QuestionView, randomId } from "@invincible/core";
 
 /*
  * MCP servers' questions to you, mid-call (PLAN #49; core's questions.ts): the call waits while its question waits in
@@ -12,7 +12,8 @@ export const QUESTION_WAIT_MS = 5 * 60_000;
 /** At most this many wait at once, and one a server: a server can't fill your Inbox with them. */
 export const MAX_QUESTIONS = 5;
 
-export type QuestionResult = { action: "accept"; content: QuestionAnswer } | { action: "decline" | "cancel" };
+/** Your answer, as it goes back: a form's with what you filled in; a page's (URL mode) with nothing but your yes. */
+export type QuestionResult = { action: "accept"; content?: QuestionAnswer } | { action: "decline" | "cancel" };
 
 export class QuestionError extends Error {
   constructor(
@@ -67,17 +68,30 @@ export class Questions {
    * answer, say no, or its time runs out. One that can't be shown (a form too big, a field of another kind) is declined
    * at once; so is one asked while that server's last waits, or while too many do.
    */
-  ask(connector: { id: string; label: string }, params: { message?: unknown; requestedSchema?: unknown }, signal?: AbortSignal): Promise<QuestionResult> {
-    const read = questionFields(params.requestedSchema);
+  ask(connector: { id: string; label: string }, params: { message?: unknown; requestedSchema?: unknown; mode?: unknown; url?: unknown }, signal?: AbortSignal): Promise<QuestionResult> {
+    // A form to fill in, or (URL mode) a page to open: one or the other, read as core says each may be.
+    const asPage = params.mode === "url";
+    const read = asPage ? null : questionFields(params.requestedSchema);
+    const page = asPage ? questionPage(params.url) : null;
     const message = typeof params.message === "string" ? plainLine(params.message).slice(0, QUESTION_LIMITS.message) : "";
-    if (!read.ok || !message) {
-      this.o.log?.(`questions: ${connector.id}'s declined: ${read.ok ? "it asked nothing in words" : read.why}`);
+    const refused = !message ? "it asked nothing in words" : read && !read.ok ? read.why : page && !page.ok ? page.why : null;
+    if (refused) {
+      this.o.log?.(`questions: ${connector.id}'s declined: ${refused}`);
       return Promise.resolve({ action: "decline" });
     }
     if (this.list().some((q) => q.connector === connector.id) || this.waiting.size >= MAX_QUESTIONS) return Promise.resolve({ action: "decline" });
     const id = `qn_${randomId(12)}`;
     const askedAt = this.now();
-    const view: QuestionView = { id, connector: connector.id, label: plainLine(connector.label).slice(0, 80) || connector.id, message, fields: read.fields, askedAt, expires: askedAt + (this.o.waitMs ?? QUESTION_WAIT_MS) };
+    const view: QuestionView = {
+      id,
+      connector: connector.id,
+      label: plainLine(connector.label).slice(0, 80) || connector.id,
+      message,
+      fields: read?.ok ? read.fields : [],
+      ...(page?.ok ? { page: page.page } : {}),
+      askedAt,
+      expires: askedAt + (this.o.waitMs ?? QUESTION_WAIT_MS),
+    };
     return new Promise<QuestionResult>((resolve) => {
       const finish = (result: QuestionResult) => {
         const was = this.waiting.get(id);
@@ -97,12 +111,20 @@ export class Questions {
     });
   }
 
-  /** Your answer: checked against what was asked, then sent back to the call that waits. */
-  answer(id: string, accept: boolean, content: Record<string, unknown> = {}): QuestionView {
+  /**
+   * Your answer: checked against what was asked, then sent back to the call that waits. A page's yes is taken only from
+   * an app that showed you the page and that you opened it from (`opened`); one that can't show it may only say no.
+   */
+  answer(id: string, accept: boolean, content: Record<string, unknown> = {}, opened = false): QuestionView {
     const waiting = this.waiting.get(id);
     if (!waiting) throw new QuestionError(404, "no such question waits (it was answered, its time ran out, or its call ended)");
     if (!accept) {
       waiting.done({ action: "decline" });
+      return waiting.view;
+    }
+    if (waiting.view.page) {
+      if (!opened) throw new QuestionError(409, `${waiting.view.label} asks you to open a page: answer it where Invincible shows you the page (the web app), or say no`);
+      waiting.done({ action: "accept" });
       return waiting.view;
     }
     const checked = checkAnswer(waiting.view.fields, content);

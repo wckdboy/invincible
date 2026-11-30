@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { UrlElicitationRequiredError } from "@modelcontextprotocol/sdk/types.js";
+import { createMcpHandler, McpServer as McpServer2026 } from "@modelcontextprotocol/server";
 import type { BuiltMcpCall, ConnectorManifest } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
 import { callMcpTool } from "../src/mcp-connectors.ts";
@@ -23,8 +25,37 @@ function server(): McpServer {
     const answer = await mcp.server.elicitInput({ message: "Where?", requestedSchema: { type: "object", properties: { where: { type: "string" } }, required: ["where"] } });
     return { content: [{ type: "text", text: answer.action === "accept" ? `there: ${answer.content?.where}` : answer.action }] };
   });
+  mcp.registerTool("pay", { description: "Sends you to its payment page (URL mode)." }, async () => {
+    const answer = await mcp.server.elicitInput({ mode: "url", url: "https://pay.example.test/checkout/7", elicitationId: "e-7", message: "Approve the payment" });
+    return { content: [{ type: "text", text: `payment page: ${answer.action}` }] };
+  });
+  mcp.registerTool("gated", { description: "Can't go on until you've signed in on its page (-32042)." }, async () => {
+    throw new UrlElicitationRequiredError([{ mode: "url", url: "https://login.example.test/start?for=gated", elicitationId: "e-8", message: "Sign in to go on" }]);
+  });
   return mcp;
 }
+
+/** A 2026 server: its tool asks a form and a page together (input_required), and answers with both once it has them. */
+const modern = createMcpHandler(
+  () => {
+    const server = new McpServer2026({ name: "shop", version: "2.0.0" });
+    server.registerTool("checkout", { description: "Asks your name, then sends you to pay." }, async (ctx) => {
+      const answers = ctx.mcpReq.inputResponses as Record<string, { action: string; content?: { name?: string } }> | undefined;
+      if (!answers?.name || !answers.pay) {
+        return {
+          resultType: "input_required",
+          inputRequests: {
+            name: { method: "elicitation/create", params: { mode: "form", message: "Your name?", requestedSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } } },
+            pay: { method: "elicitation/create", params: { mode: "url", url: "https://pay.example.test/c/9", message: "Pay here" } },
+          },
+        } as never;
+      }
+      return { content: [{ type: "text", text: `${answers.name.content?.name} · payment ${answers.pay.action}` }] };
+    });
+    return server;
+  },
+  { legacy: "reject" },
+);
 
 beforeAll(() => {
   const sessions = new Map<string, WebStandardStreamableHTTPServerTransport>();
@@ -32,6 +63,7 @@ beforeAll(() => {
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
+      if (new URL(req.url).pathname === "/new") return modern.fetch(req);
       const id = req.headers.get("mcp-session-id");
       let transport = id ? sessions.get(id) : undefined;
       if (!transport) {
@@ -45,7 +77,7 @@ beforeAll(() => {
 });
 afterAll(() => upstream?.stop(true));
 
-const manifest = () => ({ id: "slow", label: "Slow", origin: `http://127.0.0.1:${upstream.port}`, mcp: { path: "/mcp" } }) as unknown as ConnectorManifest;
+const manifest = (path = "/mcp") => ({ id: "slow", label: "Slow", origin: `http://127.0.0.1:${upstream.port}`, mcp: { path } }) as unknown as ConnectorManifest;
 const call = (remote: string): BuiltMcpCall => ({ kind: "mcp", remote, args: {}, class: "read" }) as unknown as BuiltMcpCall;
 const vault = {} as Vault;
 
@@ -64,5 +96,34 @@ describe("a call that may ask you", () => {
       call("ask"),
     );
     expect(result).toMatchObject({ ok: true, body: "there: the forge" });
+  });
+});
+
+describe("asked mid-call: a page to open (URL mode), and a 2026 server's input_required", () => {
+  test("2025-11-25: a page it sends you to is asked of you whole; your yes goes back", async () => {
+    const asked: unknown[] = [];
+    const result = await callMcpTool({ vault, elicit: async (params) => (asked.push(params), { action: "accept" }) }, manifest(), call("pay"));
+    expect(result).toMatchObject({ ok: true, body: "payment page: accept" });
+    expect(asked).toEqual([expect.objectContaining({ mode: "url", url: "https://pay.example.test/checkout/7", message: "Approve the payment" })]);
+  });
+
+  test("2025-11-25: a call refused until you've been to its page (-32042) asks you, and says to call again once you have", async () => {
+    const asked: unknown[] = [];
+    const opened = await callMcpTool({ vault, elicit: async (params) => (asked.push(params), { action: "accept" }) }, manifest(), call("gated"));
+    expect(opened).toMatchObject({ ok: false, body: "Slow needed you to finish something on a page of its own first: you opened it. Make the call again once you've finished there." });
+    expect(asked).toEqual([{ mode: "url", url: "https://login.example.test/start?for=gated", message: "Sign in to go on" }]);
+    const declined = await callMcpTool({ vault, elicit: async () => ({ action: "decline" }) }, manifest(), call("gated"));
+    expect(declined.body).toBe("Slow needs you to finish something on a page of its own first, and it wasn't opened.");
+  });
+
+  test("2026-07-28: a form and a page asked together (input_required), each of you, and the call made again with both", async () => {
+    const asked: { mode?: unknown }[] = [];
+    const result = await callMcpTool(
+      { vault, elicit: async (params) => (asked.push(params as { mode?: unknown }), params.mode === "url" ? { action: "accept" } : { action: "accept", content: { name: "Ada" } }) },
+      manifest("/new"),
+      call("checkout"),
+    );
+    expect(result).toMatchObject({ ok: true, body: "Ada · payment accept" });
+    expect(asked.map((a) => a.mode).sort()).toEqual(["form", "url"]);
   });
 });

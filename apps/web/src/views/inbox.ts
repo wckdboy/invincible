@@ -1,7 +1,7 @@
 import { appName, connectedApp } from "@invincible/core/app-ask";
 import { beforeLine, whyShown } from "@invincible/core/before-words";
 import { actionAppAsk, actionEcho } from "../lib/app-asks.ts";
-import type { ActionView, LoopDraftView, LoopView, QuestionField, QuestionView, ScreenSessionView } from "@invincible/core";
+import type { ActionView, LoopDraftView, LoopView, QuestionField, QuestionPage, QuestionView, ScreenSessionView } from "@invincible/core";
 import { type Ctx, errorMessage } from "../context.ts";
 import { callerName, defaultLabel, deleteName, rowsFromCall } from "../lib/orders.ts";
 import { primaryName } from "../lib/primary.ts";
@@ -17,6 +17,7 @@ import { describeWakes } from "../lib/wakes.ts";
 import { actionReceipt } from "../lib/receipt.ts";
 import { receiptCard } from "../ui/receipt.ts";
 import { describeTask } from "../lib/loops.ts";
+import { pageAsk } from "../lib/page-ask.ts";
 import { loopsChanged, showHookSecret } from "./loops.ts";
 import { openOrderFromAction } from "./orders.ts";
 
@@ -371,7 +372,46 @@ function questionInput(f: QuestionField): { el: HTMLElement; value: () => unknow
 }
 
 /** An MCP server's question, mid-call: its words quoted (never as yours), its form, and Send or No. Its call waits. */
+/**
+ * A page a server asks you to open (its URL mode): where it is, first and apart; its whole address; and one button that
+ * opens it, in a page of its own that nothing of this app goes with, and says yes. Nothing opens it but your press.
+ */
+function pageQuestionCard(ctx: Ctx, q: QuestionView, page: QuestionPage): HTMLElement {
+  const said = pageAsk(q, page);
+  const outcome = h("div");
+  const open = button(said.open, { variant: "primary", icon: "external" });
+  const no = button("No", { icon: "x" });
+  async function answer(accept: boolean, trigger: HTMLButtonElement): Promise<void> {
+    await busy(trigger, async () => {
+      try {
+        await ctx.api.post("/api/questions/answer", { id: q.id, accept, ...(accept ? { opened: true } : {}) });
+        toast(accept ? `Opened for ${q.label}` : `Said no to ${q.label}`, { description: accept ? "Finish there what it asks: its call goes on." : "Its call goes on without it." });
+        await ctx.live.refreshQuestions();
+      } catch (error) {
+        replace(outcome, callout("danger", errorMessage(error), { title: "Not sent" }));
+      }
+    });
+  }
+  open.addEventListener("click", () => {
+    // Your press alone opens it, in a page of its own: no opener, no referrer, and nothing read back from it.
+    window.open(page.address, "_blank", "noopener,noreferrer");
+    void answer(true, open);
+  });
+  no.addEventListener("click", () => void answer(false, no));
+  return card(
+    { tone: "accent", label: said.title },
+    listRow({ lead: "external", top: true, title: said.title, sub: "Its call waits. Nothing opens unless you open it.", meta: [h("span", { class: "expires", "data-expires": String(q.expires) }, `Expires ${relativeTime(q.expires)}`)] }),
+    h("div", { class: "quote small" }, q.message),
+    h("div", { class: "page-ask" }, h("div", { class: "page-ask-where" }, icon("globe", { size: 16 }), h("span", {}, said.where.replace(page.host, "")), h("strong", { class: "mono" }, page.host)), h("div", { class: "page-ask-address mono" }, page.address)),
+    said.warning ? callout("warn", said.warning) : null,
+    note("Never type a password there for anything but that site. Keys belong in the vault."),
+    ctx.can("fleet:admin") ? formActions(no, open) : callout("quiet", "This device can't answer (no fleet:admin scope)."),
+    outcome,
+  );
+}
+
 export function questionCard(ctx: Ctx, q: QuestionView): HTMLElement {
+  if (q.page) return pageQuestionCard(ctx, q, q.page);
   const outcome = h("div");
   const inputs = q.fields.map((f) => ({ f, ...questionInput(f) }));
   async function answer(accept: boolean, trigger: HTMLButtonElement): Promise<void> {

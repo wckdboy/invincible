@@ -66,6 +66,8 @@ const PRIMARIES: Record<string, Does> = {
   "views/fleet.ts: \"Create invite\"": "permits",
   "views/fleet.ts: \"Pair a device\"": "goes",
   "views/inbox.ts: draft.replaces ? \"Add, replacing yours\" : \"Add loop\"": "approves",
+  // (A page an MCP server asks you to open: it opens it, and says yes to the server.)
+  "views/inbox.ts: said.open": "approves",
   "views/inbox.ts: \"Approve and send as edited\"": "approves",
   "views/inbox.ts: destructive ? \"Approve delete…\" : \"Approve…\"": "approves",
   "views/inbox.ts: \"Let it…\"": "approves",
