@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { AuthServer, type AuthEvent, privateAddress } from "../src/auth-server.ts";
+import { onTailnetOrLoopback } from "@invincible/core";
+import { AuthServer, type AuthEvent, privateAddress, SHARED_RANGE } from "../src/auth-server.ts";
 
 /*
  * The node's OAuth 2.1 authorization server, rule by rule (docs/CONNECTED-APPS.md): each test names the rule it holds,
@@ -193,9 +194,17 @@ describe("authorization", () => {
     w.documents.set(CIMD, { body: {}, status: 302, headers: { location: "https://elsewhere.example.test/x.json" } });
     expect((await get(w, authorizeUrl()))!.status).toBe(400);
     expect(w.fetched).toEqual([CIMD]);
-    // (The shared range, 100.64/10, Tailscale's: built from its parts, as no address of it is written in this repository.)
-    for (const address of ["127.0.0.1", "169.254.169.254", [100, 100, 100, 100].join("."), "192.168.1.1", "172.20.0.1", "::1", "fd7a:115c:a1e0::1", "fe80::1", "::ffff:10.0.0.1"]) expect(privateAddress(address)).toBe(true);
+    for (const address of ["127.0.0.1", "169.254.169.254", "192.168.1.1", "172.20.0.1", "::1", "fd7a:115c:a1e0::1", "fe80::1", "::ffff:10.0.0.1"]) expect(privateAddress(address)).toBe(true);
     for (const address of ["203.0.113.7", "8.8.8.8", "2606:4700::1"]) expect(privateAddress(address)).toBe(false);
+  });
+
+  test("RFC 6598's shared range, Tailscale's, is private from its first address to its last, and no further", () => {
+    // (Its ends, and what is just outside them, from the range the code itself holds; core's own reading of the tailnet's
+    // range, which shares no code with it, says the same of each.)
+    const { a, from, to } = SHARED_RANGE;
+    for (const [address, within] of [[`${a}.${from}.0.0`, true], [`${a}.${to}.255.255`, true], [`${a}.${from - 1}.255.255`, false], [`${a}.${to + 1}.0.0`, false]] as const) {
+      expect([address, privateAddress(address), onTailnetOrLoopback(address)]).toEqual([address, within, within]);
+    }
   });
 
   test("a metadata document nested 20,000 deep is refused on the node's page", async () => {

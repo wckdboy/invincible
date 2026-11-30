@@ -166,6 +166,9 @@ function page(title: string, words: string, status: number): Response {
   return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_CSP, ...HEADERS } });
 }
 
+/** RFC 6598's shared range (100.64/10), which Tailscale gives its machines: its first number, and where its second runs. */
+export const SHARED_RANGE = { a: 100, from: 64, to: 127 } as const;
+
 /**
  * Whether an address is one a metadata document's host may never be: anything but a public unicast one, however it is
  * written. IPv4: loopback, private, link-local, shared (100.64/10), the IETF's own, benchmarking, multicast and reserved
@@ -176,7 +179,7 @@ function page(title: string, words: string, status: number): Response {
 export function privateAddress(address: string): boolean {
   if (isIP(address) === 4) {
     const [a, b, c] = address.split(".").map(Number) as [number, number, number];
-    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && (b === 168 || (b === 0 && c === 0) || (b === 88 && c === 99))) || (a === 198 && (b === 18 || b === 19));
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === SHARED_RANGE.a && b >= SHARED_RANGE.from && b <= SHARED_RANGE.to) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && (b === 168 || (b === 0 && c === 0) || (b === 88 && c === 99))) || (a === 198 && (b === 18 || b === 19));
   }
   if (isIP(address) !== 6 || address.includes("%")) return true;
   const head = address.split("::")[0]!.split(":");
