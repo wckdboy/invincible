@@ -37,8 +37,32 @@ export const SKILL_BRIEF = 1_200;
 
 /** A skill's text as it's kept: one line, nothing hidden in it (plain.ts). */
 export const cleanSkillText = plainLine;
+/**
+ * The most characters of a skill's instructions read, far past what is kept of them (SKILL_LIMITS.body): what comes after
+ * isn't. A skill taken in from elsewhere is whoever wrote it's words, read on the node's own thread, so they are read in
+ * time in step with their length, whatever they say (a pattern that tried each space of a long run as the line's end took
+ * seconds on a file of them).
+ */
+export const SKILL_READ = 1024 * 1024;
 /** A skill's instructions in full as they're kept: their lines, nothing hidden in them, no blank lines past one. */
-export const cleanSkillBody = (text: string): string => plainText(text).replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+export const cleanSkillBody = (text: string): string => {
+  const plain = plainText(text.slice(0, SKILL_READ));
+  return plain
+    .replace(/[ \t]+/g, (run, at: number) => (at + run.length === plain.length || plain[at + run.length] === "\n" ? "" : run))
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+};
+/** The first heading of a skill's instructions (a line that opens with one `#`), without the `#`s it may end in too. */
+function firstHeading(body: string): string | undefined {
+  for (const line of body.split("\n")) {
+    const said = /^#[ \t]+(?=[^ \t])/.exec(line);
+    if (!said) continue;
+    let end = line.length;
+    while (end > said[0].length + 1 && " \t#".includes(line[end - 1]!)) end--;
+    return line.slice(said[0].length, end);
+  }
+  return undefined;
+}
 
 /** What proves it worked: a command, and what to expect of it. */
 export interface SkillProof {
@@ -533,7 +557,7 @@ export function readAgentSkill(markdown: string, where: string): { ok: true; doc
   if (!description) return { ok: false, why: "its SKILL.md says nothing of when to use it (description:)" };
   let body = cleanSkillBody(text.slice(front[0].length));
   if (!body) return { ok: false, why: "its SKILL.md has no instructions after its name and description" };
-  const heading = /^#[ \t]+(.+?)[ \t#]*$/m.exec(body)?.[1];
+  const heading = firstHeading(body);
   const title = cut(heading ?? name.replace(/[-_]+/g, " ").replace(/^./, (c) => c.toUpperCase()), SKILL_LIMITS.title);
   // A description longer than a skill's "when" goes whole at the top of its instructions.
   if (description.length > SKILL_LIMITS.when) body = `What it is for, in full: ${description}\n\n${body}`;
