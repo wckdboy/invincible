@@ -6,11 +6,13 @@ import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotoc
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { type AppConsentView, type AppGrantView, type AppsView, type RouteName, routes } from "@invincible/core";
+import { type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, REFERENCE_SINGLE, type RouteName, routes, type SandboxView } from "@invincible/core";
 import { foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
+import type { Measure } from "../src/compute/service.ts";
 import { Home } from "../src/home.ts";
+import { fakeDocker } from "./fake-docker.ts";
 import { freePort } from "./ports.ts";
 
 /*
@@ -21,7 +23,12 @@ import { freePort } from "./ports.ts";
  * at the public origin sends. Every key and address here is a stand-in.
  */
 
-const caps: Capabilities = { os: "linux", arch: "x64", hostname: "apps-test", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: false, vm: { kvm: false, tools: [] }, tools: [], localModels: [], tailscale: null };
+const caps: Capabilities = { os: "linux", arch: "x64", hostname: "apps-test", cores: 4, cpu: "test", memoryGb: 8, hasBattery: false, gpu: [], docker: true, vm: { kvm: false, tools: [] }, tools: ["docker"], localModels: [], tailscale: null, sandbox: { image: true, networks: true } };
+const docker = fakeDocker();
+const measure: Measure = async (reason, body, limit): Promise<Calibration> => {
+  const threads = ceilingThreads(body, limit);
+  return { at: Date.now(), tookMs: 1, reason, body: bodyFingerprint(body, limit), cpu: { single: REFERENCE_SINGLE, multi: REFERENCE_SINGLE * threads, threads }, memoryGbps: 9.5 };
+};
 const root = mkdtempSync(join(tmpdir(), "invincible-apps-"));
 const home = new Home(join(root, "node"));
 const port = freePort();
@@ -106,6 +113,9 @@ async function connected(provider: Provider, choice: Record<string, unknown> = {
   return { client, grant: answer.grant! };
 }
 
+/** The notices that stand now, by key. */
+const notices = async () => new Map((await as<{ notices: { key: string; severity: string; title: string; dismissed: boolean }[] }>("notices")).body.notices.map((n) => [n.key, n]));
+
 const names = async (client: Client) => (await client.listTools()).tools.map((t) => t.name).sort();
 const text = (result: Awaited<ReturnType<Client["callTool"]>>) => ((result.content as { type: string; text: string }[])[0]?.text ?? "");
 
@@ -142,6 +152,8 @@ beforeAll(async () => {
     // The app's metadata document, at its https address (a stand-in for its host), and that host's public address.
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => (String(input) === CIMD ? Response.json(metadata, { headers: { "cache-control": "max-age=60" } }) : fetch(input, init))) as typeof fetch,
     appsLookup: async (host) => (host === "app.example.test" ? ["203.0.113.10"] : []),
+    docker: docker.runner,
+    measure,
     log: () => {},
   });
   expect((await as("setPublicOrigin", { origin })).status).toBe(200);
@@ -226,8 +238,10 @@ describe("an app connects", () => {
     expect(grant.scopes).toEqual(["mind:read", "chat"]);
     expect(grant.waiting).toEqual(["connect"]);
     expect(await names(client)).not.toContain("connector_call");
+    expect((await notices()).get(`app-waiting:${grant.id}`)).toMatchObject({ severity: "warn" });
     const approved = await as<AppGrantView>("approveApp", { id: grant.id, approve: true });
     expect(approved.body).toMatchObject({ scopes: ["mind:read", "chat", "connect"], waiting: [] });
+    expect((await notices()).has(`app-waiting:${grant.id}`)).toBe(false);
     expect(await names(client)).toContain("connector_call");
 
     // An outward call it starts asks you: filed for your approval, never sent by the app's word.
@@ -246,6 +260,19 @@ describe("an app connects", () => {
     await client.close();
   });
 
+  test("a refresh token used twice ends every token of the grant, and you're told", async () => {
+    const provider = new Provider(CIMD);
+    const { client, grant } = await connected(provider, { scopes: ["mind:read"] });
+    await client.close();
+    const refresh = provider.saved!.refresh_token!;
+    const form = (token: string) => fetch(`${origin}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token, client_id: CIMD }) });
+    const rotated = (await (await form(refresh)).json()) as { access_token: string };
+    expect((await rpc(rotated.access_token, { jsonrpc: "2.0", id: 1, method: "tools/list" }, { "mcp-protocol-version": "2025-11-25" })).status).toBe(200);
+    expect(((await (await form(refresh)).json()) as { error: string }).error).toBe("invalid_grant");
+    expect((await rpc(rotated.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-protocol-version": "2025-11-25" })).status).toBe(401);
+    expect((await notices()).get(`app-reused:${grant.id}`)).toMatchObject({ severity: "alert" });
+  });
+
   test("a revoked app's next call is refused", async () => {
     const provider = new Provider(CIMD);
     const { client, grant } = await connected(provider, { scopes: ["mind:read"] });
@@ -255,6 +282,7 @@ describe("an app connects", () => {
     expect(refused.status).toBe(401);
     const listed = (await as<AppsView>("apps")).body.grants.find((g) => g.id === grant.id)!;
     expect(listed.state).toBe("revoked");
+    expect((await notices()).has(`app-connected:${grant.id}`)).toBe(false);
   });
 
   test("a consent from a page that isn't at the public origin is refused", async () => {
@@ -289,6 +317,8 @@ describe("its asks for work, and its money", () => {
     expect(text(ok)).toContain("$0.50 left");
     const past = await client.callTool({ name: "team_ask", arguments: { agent: "ada", title: "More", goal: "And more.", budgetUsd: 1 } });
     expect(text(past)).toContain("more than this app has left");
+    // Reaching its limit is a notice to you.
+    expect((await notices()).get(`app-limit:${grant.id}`)?.title).toBe('"Test App" reached a limit');
     // Only the agents you named.
     expect(text(await client.callTool({ name: "team_ask", arguments: { agent: "lin", title: "x", goal: "y", budgetUsd: 0.1 } }))).toContain("may ask only ada");
 
@@ -309,6 +339,21 @@ describe("its asks for work, and its money", () => {
     expect(JSON.stringify(lines)).not.toContain("Tidy the README");
     // A refused one is a refusal, saying why in the node's words.
     expect(lines.find((l) => l.resource === "app" && l.target === "team_ask" && l.detail?.includes("agent=lin"))).toMatchObject({ verdict: "deny", detail: `app=${grant.id} client=app.example.test tool=team_ask agent=lin usd=0.10 refused: this app may ask only ada for work` });
+    await client.close();
+  });
+});
+
+describe("its sandboxes", () => {
+  test("an app's sandbox has no network and no models, whatever it asks, and is never kept", async () => {
+    const provider = new Provider(CIMD);
+    const { client, grant } = await connected(provider, { scopes: ["mind:read", "sandbox"] });
+    expect(await names(client)).not.toContain("sandbox_create");
+    expect((await as("approveApp", { id: grant.id, approve: true })).status).toBe(200);
+    const made = await client.callTool({ name: "sandbox_create", arguments: { network: "online", persistent: true } });
+    expect(made.isError).toBeFalsy();
+    const mine = (await as<{ sandboxes: SandboxView[] }>("sandboxes", {})).body.sandboxes.filter((s) => s.run === `arm.app.${grant.id}`);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ network: "isolated", providers: [], ephemeral: true });
     await client.close();
   });
 });
