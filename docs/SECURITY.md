@@ -1908,9 +1908,10 @@ internet, so it is off until you open it, and small.
     policy lets your agents do: an app is never among the primary's callers whose approvals are its own, a standing order
     of yours answers it only where it names that very app (held again by every replica), and it decides nothing;
   - **an ask of its is never shown as your agent's**, and your yes names it back. What each surface says is core's
-    (`app-ask.ts`, held by the vectors' `appAsks`): the app first, by the name you consented to, marked as outside, then
-    whom or what it would reach. A yes carries the app's grant (`app`), checked by the node: without it, as every app and
-    CLI from before this would send it, a 400 says to update. So at a task's approval and its resume, a call's approval
+    (`app-ask.ts`, held by the vectors' `appAsks`): marked as a connected app's, then the name you consented to, then
+    whom or what it would reach. A yes to what you haven't approved opens the whole of it first (its title, its goal, its
+    gates and budget; a call's arguments) on the web, and the CLIs print it, each line in from the edge. A yes carries the app's grant (`app`), checked by the node: without it, as every app and
+    CLI from before this would send it, a 400 says to update. So at a task's approval and its resume, giving its work again, a call's approval
     and its edit, and an order signed over one or naming an app. An app's call is approved on the node it is connected to
     (another node's record of a yes sends nothing: an older one's names no app; the refusal names that node), never from a
     notification. **In a fleet where a node is older than this**, that node's web app or CLI can still record a yes to an
@@ -1918,13 +1919,23 @@ internet, so it is off until you open it, and small.
     nothing, and the order, shown as active, covers none of that app's calls, since one covers an app's only on the node it
     was signed on (`connectors.e2e.test.ts`). Apps are turned
     on only from what shows this (`asks`);
-  - **the primary gets no task of its run**: it neither approves nor declines one, nor takes up, gives again or re-words
-    one you haven't approved, nor ships or merges what came of one on its own word. The app follows its work
-    (`TeamTask.app`): what an agent proposes while it works for an app, and what is started from or after its task, is the
-    app's too. (The primary never declines, takes up or gives again another node's task either, nor re-words one that
-    hasn't run.)
-  - **a task of its is no way to what you keep private**: its lease has its agent's repository and none of the keys you
-    gave that agent; in a conversation its words began, an agent's tools are the app's, as the app's own principal; its
+  - **the primary gets no task of its run**: it neither approves nor declines one, nor takes up or gives again one you
+    haven't approved, nor ships or merges what came of one on its own word. Nor does it start its words from anywhere else:
+    for as long as they wait, and for a day after they ended without your yes (declined, or withdrawn as the app's access
+    ended), giving, approving and taking up work whose goal or title is the goal or title asked, or holds the whole of one,
+    is yours (`whyTheirs`: an agent's proposal, the primary's own, an outcome's step; another node's words the same way).
+    What the primary reads of a room marks an app's work;
+  - **the app follows its work** (`TeamTask.app`): what an agent proposes while it works for an app or in a conversation
+    its words began (kept with the conversation, through a resume and a restart), what is started from or after its task,
+    what gives it again, and a fix of what it had shipped (its checks, a review, a conflict). One door makes a task
+    (`TeamStore.createTask`), which takes none without saying whose words it is made of (`TaskWords`), and a test lists
+    every caller with what it says (`task-makers.test.ts`). A proposal never inherits your approval of the work before it.
+    Once the app's access has ended, nothing of its you hadn't approved is approved, resumed or given again;
+  - **a task of its is no way to what you keep private**: it runs in a VM of its own beside its agent's, as another node's
+    task does, and nothing of it in the agent's own, whose profile, hooks and processes outlive a task into the next one,
+    which holds your keys. That VM has none of them, nor the repository's token, nor a model beyond the agent's eyes; it
+    goes as the task ends. In a conversation its words began, an agent's tools are the app's, as the app's own principal,
+    and it runs no command in its VM, keeps no note of its own and makes no agent. Its
     goal, and the name the app calls itself by, reach its planner, engineer and reviewer fenced as the app's words; and it
     teaches no skill. It reads the kept
     work of its own tasks, what followed from them and its own sandboxes, and of the archive your ideas and the teachings
@@ -1977,8 +1988,10 @@ internet, so it is off until you open it, and small.
     token used twice, the notices, an app's sandbox isolated, a stranger's deep JSON.
   - `mcp-remote.test.ts`: 2026-07-28's headers, methods and codes, and a RangeError. `apps-said.test.ts`: the ledger
     lines, the notices told once, and $0. `apps-list.test.ts`: an A2A grant beside an MCP one, and every tool decided.
-    `app-asks.test.ts`: the primary gets no app's ask run, the app follows its work, your yes names it, and whether
-    a task ever began. `app-asks-cli.test.ts`, core's `app-ask.test.ts` and the web's `lib/app-asks.test.ts` and
+    `app-asks.test.ts` and `app-words.test.ts`: the primary gets no app's ask run, in whoever's words, the app follows its
+    work, your yes names it while its access stands, and whether a task ever began. `task-makers.test.ts`: every maker of a
+    task has said whose words it is. `apps-task.e2e.test.ts`: its task's VM of its own. `mcp-questions.e2e.test.ts`: no
+    question to you in its call. `app-asks-cli.test.ts`, core's `app-ask.test.ts` and the web's `lib/app-asks.test.ts` and
     `lib/roster.test.ts`: what each surface says. `connectors.e2e.test.ts`: a yes here alone, naming the app.
     `merge-proven.e2e.test.ts`: no ship or merge of its own. `apps-backup.e2e.test.ts`: a restored backup.
     `team-runtime.test.ts` and `key-gateway.test.ts`: the fence, and no key. `wire-bombs.test.ts`: above. `apps-cli.test.ts`, and the web app's `views/apps.test.ts`.
@@ -2004,9 +2017,19 @@ internet, so it is off until you open it, and small.
     uses it twice, which ends them all.
   - **The Host header isn't checked**: the issuer and the resource are the public origin, and a client that checks the
     resource its metadata names against the address it used (as the SDK's does) won't take tokens through a relay.
-  - **An approved task is done in its agent's own VM**, beside what that agent keeps there (its files, its notes, its
-    signed-in tools): no key of yours is leased to it, and what is in the VM already is in its reach. Its goal is fenced, and
-    a model can still be steered by what a fence holds; its title isn't fenced, and is shown as the app's.
+  - **An approved task's VM of its own costs:** a VM made and removed for each (and one for each round of its gates, which
+    have no network), as big as its agent's, so a node without room for both waits; it runs on the native loop and your
+    roster's models, never its agent's coding tool, sign-in or seat; and only where its agent's VM is on the node the app is
+    connected to, a Linux node with Docker (asked of any other, it is refused as it is asked). Its agent's job and notes are
+    in its prompt, its agent's repository is what it works on (a clone of its own, its changes back as a patch), and its VM
+    has the network its agent's has. Its goal is fenced, and a model can still be steered by what a fence holds; its title
+    isn't fenced, and is shown as the app's.
+  - **An app's words said another way can't be told.** The primary starts nothing in an app's own words, whole or with more
+    around them; the same thing asked in other words, by a turn that read them, looks like its own work. What it commits is
+    still within its own money, and fenced by nothing. (A goal or title under 16 letters counts only as the whole of one.)
+  - **What follows from its work isn't in its day.** Its limit counts what it asks for itself, as it asks. What an agent
+    passes on is on your approval, what you give again on your word, and a fix of what it had shipped on your agent's own
+    money.
   - **An agent told of it in another conversation** (the list of its own tasks, a room's history) reads the app's title or
     what came of the task there, as it reads a stranger's words anywhere.
   - **Rate limits per source** share one source behind a proxy you haven't named (`INVINCIBLE_TRUSTED_PROXIES`), as

@@ -29,3 +29,22 @@ test("a legacy external token named for your agent itself cannot act as it", () 
     expect(arms.revoke("primary")).toBe(true);
   } finally { db.close(); }
 });
+
+// docs/RELEASE-NOTES.md says so (the re-review's N12).
+test("a legacy external token under a connected app's name cannot act as one, and none is minted; a name that only starts alike is fine", () => {
+  const db = new Database(":memory:");
+  try {
+    const arms = new ArmTokens(db);
+    const legacy = `arm_${randomId(32)}`;
+    const name = `app.ag_${"A".repeat(22)}`;
+    for (const label of [name, "app.mine"]) {
+      db.query("INSERT INTO arm_tokens(label,hash,scopes,created_at) VALUES(?,?,?,?) ON CONFLICT(hash) DO UPDATE SET label=excluded.label").run(label, sha256B64u(legacy), JSON.stringify(["mind:read", "chat"]), 1);
+      expect(arms.verify(legacy)).toBeNull();
+      // (An app's own name has capitals, which no label has.)
+      expect(() => arms.mint(label)).toThrow(label === name ? "arm labels are lowercase" : `"${label}" is reserved for the apps you connect; choose another name`);
+      expect(arms.revoke(label)).toBe(true);
+    }
+    const apps = arms.mint("apps-of-mine");
+    expect(arms.verify(apps.token)?.label).toBe("apps-of-mine");
+  } finally { db.close(); }
+});

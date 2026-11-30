@@ -4,6 +4,18 @@ What a release has to say beyond its commits: what you must do, and by when. The
 
 ## Next
 
+- **Connected apps: your node as a remote MCP server for claude.ai, ChatGPT, Grok, Cursor and VS Code.**
+  - **What changes:** off until you turn it on (`invincible apps on`, or Settings ▸ Permissions ▸ Connected apps, with a
+    public origin set). An app you allow reads what you choose, asks the agents you name for tasks and calls your
+    connectors; everything but a read waits for you, shown as "Connected app “…”", and nothing of its spends past the limit
+    you set. Its tasks run in VMs of their own, on a Linux node with Docker, for agents whose VMs are on that node.
+  - **What you may see:** an agent's token minted under a name that begins `app.` (`app.mine`) stops working: those names
+    are a connected app's now, and none is minted. Connect that agent again under another name (`invincible mcp install <tool> --label <name>`). An approval, a
+    resume or a Give again of an app's task from an app or CLI of yours from before this release is refused, saying to
+    update. In a fleet with a node older than this, a yes or a standing order it records for an app's call changes nothing
+    (docs/SECURITY.md). A resume of an agent or a room gives each piece of its work a turn budget of its own, where all of
+    it shared one.
+  - **Where it is said:** docs/CONNECTED-APPS.md; docs/SECURITY.md, "Connected apps".
 - **MCP servers shipped as packages, and the MCP Registry.**
   - **What changes:** Add a connector (and `invincible connector search`) shows the library's hosted servers first and
     searches the official MCP Registry, with who publishes each and how it runs. A hosted one connects as before. A

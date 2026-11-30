@@ -33,7 +33,8 @@ notices). You choose each part on the consent page:
   memory, the archive, skills or kept work). An app's only door is its tools, so this is a cut of the tools it is
   offered.
 - **Which agents** it may ask for work: none unless you name them.
-- **A spend limit**, in dollars a day: everything it causes that spends counts, each task's budget as it is asked.
+- **A spend limit**, in dollars a day: what it asks for that spends counts, each task's budget as it is asked. (What an
+    agent passes on waits for your approval, and what you give again is on your word: neither is in its day.)
   $0 unless you say, and then nothing that spends works; the page and the refusal say how to raise it (Settings →
   Connected apps, `invincible apps limit`). Only a device that holds `fleet:admin` sets one above $0. What spends:
   the tasks it asks for, and, where a paid model indexes your archive, what it writes there (refused at $0). Its archive
@@ -41,6 +42,10 @@ notices). You choose each part on the consent page:
   turns.
 - **An expiry**: 1, 7, 30 or 90 days (30 unless you say). Its tokens never outlive it. It ends with the device that
   allowed it, too: revoke that device, and its apps are refused at their next call.
+
+**Where its tasks run.** In a VM of the task's own, as another node's task does, so only for an agent whose VM is on this
+node, and on a Linux node with Docker (a Mac makes none): an ask that couldn't run is refused as it is asked. It works on
+the native loop and your roster's models, whatever coding tool its agent uses for you.
 
 Its tools are the primary's own (`tools.ts`, as stdio's), cut to its scopes, run in the node as the agent
 `app.<grant>` through the same routes, scope checks and input validation as every agent's. Two tools are its own:
@@ -100,8 +105,11 @@ said only inside the OAuth layer, where it is the specification's word.
 ## What a connected app can never do
 
 - approve or decline anything: a connector call that isn't a read, a task it asks for, a pairing, or its own wider
-  scopes. Those wait for you on a device of yours, shown as the app's, and the primary never answers one for it, nor gets
-  one run some other way;
+  scopes. Those wait for you on a device of yours, shown whole and as the app's, and the primary never answers one for it,
+  nor gets one run some other way: in an agent's proposal, its own, work taken up or given again, or a fix of it;
+- ask you anything in the middle of a call, through a service's own question: it is declined, and the app is told;
+- leave anything in an agent: its task runs in a VM of its own beside its agent's, gone as it ends, and in a conversation
+  its words began an agent runs no command, keeps no note and makes no agent;
 - pose as your agent, or overwrite what it or you made;
 - reach through a task you approved what you keep private: your keys, your private connectors, other work you keep;
 - hold or reach a key: the vault, a device, a provider, the roster, loops' settings, the gateway;
