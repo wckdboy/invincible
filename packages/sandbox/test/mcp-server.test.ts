@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect as tcp, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ConnectorPackage } from "@invincible/core";
+import { type ConnectorPackage, packageOrigin } from "@invincible/core";
 import { spawned } from "../../../bench/spawned.ts";
-import { egressProxy, INSTALL_CHECK_PY, INSTALL_SCRIPT, installArgs, mcpDataVolume, mcpPackageVolume, publicAddress, publicName, serverArgs, wayArgs } from "../src/index.ts";
+import { egressProxy, INSTALL_CHECK_PY, INSTALL_SCRIPT, installArgs, mcpDataVolume, ownArgs, publicAddress, publicName, serverArgs, wayArgs } from "../src/index.ts";
 
 /*
  * A package's MCP server's sandbox (mcp-server.ts): what its containers are given, its one way out (the node's egress
@@ -70,9 +70,9 @@ function ask(socket: string, line: string): Promise<{ status: string; echoed: st
 
 describe("a package's server's container", () => {
   test("no capability, nothing that gains one, a read-only root, not root, its caps; no network when it declares none", () => {
-    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg, secrets: ["API_TOKEN"], way: null });
+    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg, env: ["API_TOKEN"], way: null, volume: "vol", data: "datavol" });
     const joined = args.join(" ");
-    for (const flag of ["--cap-drop ALL", "--security-opt no-new-privileges:true", "--read-only", "--user 1000:1000", "--network none", "--cpus 1", "--memory 512m", "--memory-swap 512m", "--pids-limit 128", "--ulimit nofile=1024:1024", "--init", "--interactive"]) {
+    for (const flag of ["--cap-drop ALL", "--security-opt no-new-privileges:true", "--read-only", "--user 65531:65531", "--network none", "--cpus 1", "--memory 512m", "--memory-swap 512m", "--pids-limit 128", "--ulimit nofile=1024:1024", "--init", "--interactive"]) {
       expect([flag, joined.includes(flag)]).toEqual([flag, true]);
     }
     expect(args).not.toContain("--privileged");
@@ -81,23 +81,23 @@ describe("a package's server's container", () => {
 
   test("no host path is visible to it: its own data volume, its package read-only, and no bind mount at all", () => {
     for (const way of [null, "invincible-mcp-everything-way-t1"]) {
-      const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg: { ...pkg, reach: way ? ["https://api.example.test"] : [] }, secrets: [], way });
+      const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg: { ...pkg, reach: way ? ["https://api.example.test"] : [] }, env: [], way, volume: "vol", data: "datavol" });
       expect(binds(args)).toEqual([]);
       expect(args).not.toContain("-v");
       expect(args).not.toContain("--volume");
-      expect(mounts(args)).toEqual([`type=volume,src=${mcpPackageVolume("n1", "everything", pkg)},dst=/pkg,readonly,volume-nocopy`, `type=volume,src=${mcpDataVolume("n1", "everything")},dst=/data,volume-nocopy`]);
+      expect(mounts(args)).toEqual(["type=volume,src=vol,dst=/pkg,readonly,volume-nocopy", "type=volume,src=datavol,dst=/data,volume-nocopy"]);
     }
   });
 
   test("its secrets go by name alone: no value is ever an argument", () => {
-    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg, secrets: ["API_TOKEN"], way: null });
+    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg, env: ["API_TOKEN"], way: null, volume: "vol", data: "datavol" });
     const envs = args.flatMap((arg, i) => (args[i - 1] === "--env" ? [arg] : []));
     expect(envs).toContain("API_TOKEN");
     expect(envs.filter((e) => e.startsWith("API_TOKEN"))).toEqual(["API_TOKEN"]);
   });
 
   test("its way out, when it declares origins, is its way-out container's network: the proxy, and nothing else", () => {
-    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg: { ...pkg, reach: ["https://api.example.test"] }, secrets: [], way: "invincible-mcp-everything-way-t1" });
+    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg: { ...pkg, reach: ["https://api.example.test"] }, env: [], way: "invincible-mcp-everything-way-t1", volume: "vol", data: "datavol" });
     expect(args.join(" ")).toContain("--network container:invincible-mcp-everything-way-t1");
     expect(args).toContain("HTTPS_PROXY=http://127.0.0.1:3128");
     expect(args).toContain("NODE_USE_ENV_PROXY=1");
@@ -108,16 +108,16 @@ describe("a package's server's container", () => {
   });
 
   test("its caps are its own, as its package says", () => {
-    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg: { ...pkg, limits: { cpus: 0.5, memoryMb: 256 } }, secrets: [], way: null });
+    const args = serverArgs({ id: "everything", node: "n1", tag: "t1", pkg: { ...pkg, limits: { cpus: 0.5, memoryMb: 256 } }, env: [], way: null, volume: "vol", data: "datavol" });
     expect(args.join(" ")).toContain("--cpus 0.5 --memory 256m --memory-swap 256m");
   });
 
   test("an image runs by its digest, as its entrypoint says, with no package volume", () => {
     const oci: ConnectorPackage = { registry: "oci", name: "docker.io/mcp/fetch", version: "1.2.0", digest: `sha256:${"b".repeat(64)}`, args: [], env: {}, reach: [], reviewed: pkg.reviewed };
-    const args = serverArgs({ id: "fetch", node: "n1", tag: "t1", pkg: oci, secrets: [], way: null });
+    const args = serverArgs({ id: "fetch", node: "n1", tag: "t1", pkg: oci, env: [], way: null, volume: "vol", data: "datavol" });
     expect(args).toContain(`docker.io/mcp/fetch@sha256:${"b".repeat(64)}`);
     expect(args).not.toContain("--entrypoint");
-    expect(mounts(args)).toEqual([`type=volume,src=${mcpDataVolume("n1", "fetch")},dst=/data,volume-nocopy`]);
+    expect(mounts(args)).toEqual(["type=volume,src=datavol,dst=/data,volume-nocopy"]);
   });
 
   test("its install names its package after --, so nothing it is named reads as an option", () => {
@@ -125,18 +125,81 @@ describe("a package's server's container", () => {
     expect(INSTALL_SCRIPT).toContain('-- "$NAME==$VERSION"');
   });
 
+  test("M4: what is installed is exactly the lock that was checked: npm ci, and pip by hashes alone, after the check", () => {
+    const at = (text: string) => [text, INSTALL_SCRIPT.indexOf(text)] as const;
+    for (const [first, then] of [
+      [at('"$CHECK" npm-lock'), at("npm ci")],
+      [at('"$CHECK" pypi-lock'), at("--no-deps --require-hashes")],
+    ] as const) {
+      expect([first[0], first[1] > 0]).toEqual([first[0], true]);
+      expect([then[0], then[1] > first[1]]).toEqual([then[0], true]);
+    }
+    // Nothing else installs: every other step of npm's or pip's resolves, and writes no package.
+    expect(INSTALL_SCRIPT.match(/npm install(?! --package-lock-only)/g)).toBeNull();
+    expect(INSTALL_SCRIPT.match(/pip install \$PIP (?!--dry-run|--no-deps --require-hashes)/g)).toBeNull();
+  });
+
   test("its install has no secret, its registry its only way out, its package's volume its one writable mount", () => {
-    const args = installArgs({ id: "everything", node: "n1", tag: "t1", image: "invincible/sandbox:1", way: "invincible-mcp-everything-way-t1", volume: mcpPackageVolume("n1", "everything", pkg), pkg });
+    const args = installArgs({ id: "everything", node: "n1", tag: "t1", image: "invincible/sandbox:1", way: "invincible-mcp-everything-way-t1", volume: "vol", pkg });
     expect(args.join(" ")).toContain("--network container:invincible-mcp-everything-way-t1");
     expect(binds(args)).toEqual([]);
-    expect(mounts(args)).toEqual([`type=volume,src=${mcpPackageVolume("n1", "everything", pkg)},dst=/pkg,volume-nocopy`]);
+    expect(mounts(args)).toEqual(["type=volume,src=vol,dst=/out,volume-nocopy"]);
     const envs = args.flatMap((arg, i) => (args[i - 1] === "--env" ? [arg.split("=")[0]] : []));
     expect(envs).not.toContain("API_TOKEN");
     expect(args.join(" ")).toContain("--cap-drop ALL");
   });
 });
 
+describe("the security review's containers", () => {
+  const kinds = {
+    server: serverArgs({ id: "everything", node: "n1", tag: "t1", pkg, env: ["API_TOKEN"], way: null, volume: "vol", data: "datavol" }),
+    probe: serverArgs({ id: "everything", node: "n1", tag: "t1", pkg, env: ["API_TOKEN"], way: null, volume: "vol", data: null }),
+    way: wayArgs({ id: "everything", node: "n1", tag: "t1", image: "invincible/sandbox:1", user: "1:1", proxyDir: "/srv/x" }),
+    install: installArgs({ id: "everything", node: "n1", tag: "t1", image: "invincible/sandbox:1", way: "w", volume: "vol", pkg }),
+    own: ownArgs({ volume: "vol", image: "invincible/sandbox:1", user: "1:1" }),
+  };
+  test("M8: no container's output is ever logged by Docker, and a running server's stderr reaches no one", () => {
+    for (const [kind, args] of Object.entries(kinds)) expect([kind, args[args.indexOf("--log-driver") + 1]]).toEqual([kind, "none"]);
+    const attached = (args: string[]) => args.flatMap((a, i) => (args[i - 1] === "--attach" ? [a] : []));
+    expect(attached(kinds.server)).toEqual(["stdin", "stdout"]);
+    expect(attached(kinds.probe)).toEqual(["stdin", "stdout", "stderr"]);
+  });
+  test("L9: a package's server and its install are users of their own: not the node's usual 1000, not each other, no user a system hands out", () => {
+    const user = (args: string[]) => Number(args[args.indexOf("--user") + 1]!.split(":")[0]);
+    const uids = [user(kinds.server), user(kinds.install)];
+    expect(new Set(uids).size).toBe(2);
+    for (const uid of uids) expect(uid >= 65520 && uid < 65532).toBe(true);
+    // (Its processes are counted in its container, never by its user, which every other server's is too.)
+    expect(kinds.server.join(" ")).toContain("--pids-limit 128");
+    expect(kinds.server.join(" ")).not.toContain("nproc");
+    expect(kinds.server.join(" ")).toContain("--ulimit core=0:0");
+  });
+  test("H1: a review's server has no volume but its package's: its /data is memory of its own, gone with it", () => {
+    expect(mounts(kinds.probe)).toEqual(["type=volume,src=vol,dst=/pkg,readonly,volume-nocopy"]);
+    expect(kinds.probe.join(" ")).toMatch(/--tmpfs \/data:rw,nosuid,nodev,size=256m,uid=\d+,gid=\d+,mode=0700/);
+    expect(mounts(kinds.server)).toEqual(["type=volume,src=vol,dst=/pkg,readonly,volume-nocopy", "type=volume,src=datavol,dst=/data,volume-nocopy"]);
+  });
+  test("H1: its data volume is named by its origin, so another package under the same id is never given it", () => {
+    const a = packageOrigin("notes", { registry: "npm", name: "real-notes" });
+    const b = packageOrigin("notes", { registry: "npm", name: "reaI-notes" });
+    expect(mcpDataVolume("n1", a)).not.toBe(mcpDataVolume("n1", b));
+    expect(mcpDataVolume("n1", a)).not.toBe(mcpDataVolume("n2", a));
+    // (128 bits of the name's hash: a name that collides can't be found.)
+    expect(a).toMatch(/^https:\/\/notes\.npm-[0-9a-f]{32}\.package\.invalid$/);
+  });
+});
+
 describe("what an install may take", () => {
+  test("is unpacked into memory of a fixed size, and copied to its volume only once its check passed: what expands past it is refused", () => {
+    const args = installArgs({ id: "everything", node: "n1", tag: "t1", image: "invincible/sandbox:1", way: "w", volume: "vol", pkg }).join(" ");
+    expect(args).toMatch(/--tmpfs \/pkg:rw,exec,nosuid,nodev,size=1024m,nr_inodes=300000,uid=\d+,gid=\d+,mode=0755/);
+    expect(args).toMatch(/--tmpfs \/tmp:rw,nosuid,nodev,size=768m/);
+    const copied = INSTALL_SCRIPT.indexOf("cp -a /pkg/. /out/");
+    for (const check of ['"$CHECK" npm /pkg', '"$CHECK" pypi /pkg']) expect(INSTALL_SCRIPT.indexOf(check)).toBeLessThan(copied);
+    expect(INSTALL_SCRIPT.lastIndexOf('printf \'%s\\n\' "$found"')).toBeGreaterThan(copied);
+    expect(INSTALL_SCRIPT.slice(0, copied)).not.toContain("> /out");
+  });
+
   test("is counted on the wire, and cut off past its cap", async () => {
     const server = createServer((to) => {
       const body = Buffer.alloc(64 * 1024, 120);
@@ -253,8 +316,8 @@ describe("the egress proxy", () => {
 describe("the install's check", () => {
   const python = Bun.which("python3");
   // (An async spawn with its limit, as every test's: bench/spawned.ts.)
-  const check = async (args: string[]) => {
-    const run = await spawned([python!, "-I", "-c", INSTALL_CHECK_PY, ...args]);
+  const check = async (args: string[], lock = "") => {
+    const run = await spawned([python!, "-I", "-c", INSTALL_CHECK_PY, ...args], { env: { PATH: process.env.PATH ?? "", LOCK: lock } });
     return { code: run.exitCode, out: new TextDecoder().decode(run.stdout).trim(), err: new TextDecoder().decode(run.stderr).trim() };
   };
   const integrity = (c: string) => `sha512-${c.repeat(86)}==`;
@@ -282,6 +345,12 @@ describe("the install's check", () => {
     expect(found.command).toBe("mcp-server-everything");
     expect(found.lock.packages).toBe(2);
     expect(found.lock.digest).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // Made again from the lock kept: the same lockfile, of the same digest, and no other version than the one it names.
+    const again = scratch();
+    expect((await check(["npm-unpack", again, pkg.name, "2.4.0"], found.pins)).code).toBe(0);
+    expect((await check(["npm-lock", again, pkg.name, "2.4.0", integrity("A")])).code).toBe(0);
+    expect(JSON.parse(readFileSync(join(again, "package.json"), "utf8")).dependencies).toEqual({ [pkg.name]: "2.4.0" });
+    expect((await check(["npm-unpack", scratch(), pkg.name, "2.4.0"], "not a lock")).code).toBe(1);
     // The same tree is the same lock; a dependency of another digest is another.
     expect(JSON.parse((await check(["npm", npmTree(good), pkg.name, "2.4.0", integrity("A"), ""])).out).lock.digest).toBe(found.lock.digest);
     const moved = { ...good, "node_modules/zod": { ...good["node_modules/zod"], integrity: integrity("C") } };
@@ -301,6 +370,15 @@ describe("the install's check", () => {
     expect((await check(["npm", npmTree(sha1), pkg.name, "2.4.0", integrity("A"), ""])).code).toBe(1);
     const linked = { ...good, "node_modules/zod": { link: true, resolved: "../zod" } };
     expect((await check(["npm", npmTree(linked), pkg.name, "2.4.0", integrity("A"), ""])).code).toBe(1);
+  });
+
+  test.if(!!python)("what it reads is read in time that grows as it does: 2 MB of escapes in a string that never ends is refused at once", async () => {
+    const root = npmTree(good);
+    writeFileSync(join(root, "node_modules", "@modelcontextprotocol", "server-everything", "package.json"), `{"bin":"${'\\"'.repeat(1_000_000)}`);
+    const began = performance.now();
+    const run = await check(["npm", root, pkg.name, "2.4.0", integrity("A"), ""]);
+    expect([run.code, run.err]).toEqual([1, `${pkg.name} has no package.json`]);
+    expect(performance.now() - began).toBeLessThan(4_000);
   });
 
   test.if(!!python)("what it reads nested thousands deep is refused in its own words, never as a trace", async () => {
@@ -341,16 +419,27 @@ describe("the install's check", () => {
     };
     const top = { metadata: { name: "mcp-server-fetch", version: "2026.11.27" }, download_info: { url: `file:///tmp/dl/${file}`, archive_info: {} } };
     const dep = { metadata: { name: "httpx", version: "0.28.1" }, download_info: { url: "https://files.pythonhosted.org/packages/x/httpx-0.28.1-py3-none-any.whl", archive_info: { hashes: { sha256: "c".repeat(64) } } } };
-    const ok = await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, dep])]);
+    const req = () => join(scratch(), "requirements.txt");
+    const lock = (at: string, items: unknown[]) => check(["pypi-lock", at, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, file, report(items)]);
+    const at = req();
+    expect((await lock(at, [top, dep])).code).toBe(0);
+    expect(readFileSync(at, "utf8")).toBe(`httpx==0.28.1 --hash=sha256:${"c".repeat(64)}\nmcp-server-fetch==2026.11.27 --hash=sha256:${sha}\n`);
+    const ok = await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", at]);
     expect([ok.code, ok.err]).toEqual([0, ""]);
-    expect(JSON.parse(ok.out)).toEqual({ lock: { digest: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), packages: 2 }, command: "mcp-server-fetch" });
+    const found = JSON.parse(ok.out);
+    expect(found).toEqual({ lock: { digest: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), packages: 2 }, command: "mcp-server-fetch", pins: expect.any(String) });
+    // Made again from the lock kept: the same packages, or nothing.
+    const again = req();
+    expect((await check(["pypi-unpack", again, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`], found.pins)).code).toBe(0);
+    expect(readFileSync(again, "utf8")).toBe(readFileSync(at, "utf8"));
+    expect((await check(["pypi-unpack", again, "mcp-server-fetch", "2026.11.27", `sha256:${"0".repeat(64)}`], found.pins)).code).toBe(3);
+    const evil = Buffer.from(Bun.gzipSync(Buffer.from(`--index-url https://evil.example.test\nmcp-server-fetch==2026.11.27 --hash=sha256:${sha}\n`))).toString("base64");
+    expect((await check(["pypi-unpack", again, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`], evil)).code).toBe(1);
     const elsewhere = { ...dep, download_info: { url: "https://pypi.example.test/httpx.whl", archive_info: { hashes: { sha256: "c".repeat(64) } } } };
-    expect((await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, elsewhere])])).code).toBe(1);
     // An sdist by its address (a dependency may name one) would have built, which runs its code.
     const built = { ...dep, download_info: { url: "https://files.pythonhosted.org/packages/x/httpx-0.28.1.tar.gz", archive_info: dep.download_info.archive_info } };
-    expect((await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, built])])).code).toBe(1);
     const unhashed = { ...dep, download_info: { url: dep.download_info.url, archive_info: {} } };
-    expect((await check(["pypi", root, "mcp-server-fetch", "2026.11.27", `sha256:${sha}`, "", file, report([top, unhashed])])).code).toBe(1);
+    for (const item of [elsewhere, built, unhashed]) expect((await lock(req(), [top, item])).code).toBe(1);
   });
 });
 

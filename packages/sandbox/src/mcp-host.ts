@@ -1,4 +1,4 @@
-import { type ConnectorPackage, OUTSIDE_JSON_DEPTH, parseBoundedJson, redact } from "@invincible/core";
+import { type ConnectorPackage, OUTSIDE_JSON_DEPTH, packageOrigin, parseBoundedJson, plainLine, plainText, redact } from "@invincible/core";
 import type { Socket } from "node:net";
 import type { DockerRunner } from "./host.ts";
 import {
@@ -7,14 +7,18 @@ import {
   type EgressProxy,
   giveWay,
   INSTALL_HOSTS,
+  INSTALL_MAX_BYTES,
   installArgs,
   type Lookup,
+  MCP_INSTALL_USER,
   MCP_LABEL,
+  MCP_SERVER_USER,
   MCP_WAY_UID,
   mcpContainer,
   mcpDataVolume,
-  mcpPackageVolume,
+  mcpInstallVolume,
   newTag,
+  type OwnAddresses,
   ownArgs,
   proxyFolder,
   runImage,
@@ -26,14 +30,19 @@ import { DEFAULT_IMAGE } from "./spec.ts";
 /*
  * A package's MCP servers on this node's Docker (mcp-server.ts says what each container is given): installing a package
  * into its volume, starting its server with its stdio held open and its way out, stopping it, and clearing what a crash
- * left. What a server says on its stdio is the MCP client's to read, bounded (models' mcp-stdio.ts); this reads its
- * stderr into a small ring, and every other output with a cap.
+ * left. What a server says on its stdio is the MCP client's to read, bounded (models' mcp-stdio.ts). Its stderr is read for
+ * a review alone, up to a cap and then no further (its docker client waits, and the review ends); a running server's goes
+ * nowhere. Every other output is read with a cap.
  */
 
 /** The most of a docker command's answer read (an install's own output is a few lines). */
 const MAX_ANSWER = 256 * 1024;
-/** The last of a server's stderr kept, for why it stopped. */
+/** The most of a review's server's stderr read, and of it kept, for why it didn't start. */
+const STDERR_READ = 64 * 1024;
 const STDERR_KEPT = 4096;
+
+/** The kind of machine this node's images are of. */
+export const IMAGE_ARCH: "amd64" | "arm64" = process.arch === "arm64" ? "arm64" : "amd64";
 
 /** A spawned server's process, as the node holds it: its stdin, its stdout, its stderr and its exit. */
 export interface ServerProcess {
@@ -59,7 +68,7 @@ export interface McpServerProcess {
   /** One line to its stdin. */
   write(line: string): void;
   stdout: ReadableStream<Uint8Array>;
-  /** The last of what it wrote on stderr, redacted with its secrets. */
+  /** A review's: the last of what it wrote on stderr, plain; "" for a running server's, which is read by no one. */
   stderr(): string;
   /** Resolves with its exit code once it has ended, however it ended. */
   exited: Promise<number>;
@@ -72,6 +81,16 @@ export interface Installed {
   lock: { digest: string; packages: number };
   command: string;
   volume: string;
+  /** The lock itself, as this node keeps it for an install made again (null where it is too long to keep). */
+  pins: string | null;
+}
+
+/** One of this node's volumes: an install of a connector's package, or a package's data (by its origin). */
+export interface McpVolume {
+  name: string;
+  connector: string;
+  kind: "package" | "data";
+  origin: string | null;
 }
 
 /** An install that isn't what was reviewed (another version, another digest): refused, and its volume taken away. */
@@ -89,6 +108,7 @@ export interface McpServerHostOptions {
   /** The proxies' stand-ins in tests. */
   lookup?: Lookup;
   connect?: (address: string, port: number) => Socket;
+  own?: OwnAddresses;
   now?: () => number;
   pause?: (ms: number) => Promise<void>;
 }
@@ -135,18 +155,18 @@ export class McpServerHost {
   }
 
   /** The proxy and the way-out container for one install or one server: to `allowed`, and nowhere else. */
-  private async wayOut(id: string, tag: string, allowed: readonly { host: string; port: number }[]): Promise<{ way: string; proxy: EgressProxy; end(): Promise<EgressCounts> }> {
+  private async wayOut(id: string, tag: string, allowed: readonly { host: string; port: number }[], maxBytes?: number): Promise<{ way: string; proxy: EgressProxy; end(): Promise<EgressCounts> }> {
     const folder = proxyFolder(this.o.root, tag);
     let proxy: EgressProxy | null = null;
     const way = mcpContainer(id, "way", tag);
     const end = async (): Promise<EgressCounts> => {
-      await this.docker(["rm", "--force", way], 30_000).catch(() => null);
+      await this.docker(["rm", "--force", "--volumes", way], 30_000).catch(() => null);
       const counts = proxy?.close() ?? { tunnels: {}, refused: 0, first: [] };
       folder.remove();
       return counts;
     };
     try {
-      proxy = await egressProxy(folder.socket, allowed, { ...(this.o.lookup ? { lookup: this.o.lookup } : {}), ...(this.o.connect ? { connect: this.o.connect } : {}) });
+      proxy = await egressProxy(folder.socket, allowed, { ...(this.o.lookup ? { lookup: this.o.lookup } : {}), ...(this.o.connect ? { connect: this.o.connect } : {}), ...(this.o.own ? { own: this.o.own } : {}), ...(maxBytes ? { maxBytes } : {}) });
       const user = this.wayUser();
       if (user.uid !== undefined) giveWay(folder, user.uid);
       const started = await this.docker(wayArgs({ id, node: this.o.node, tag, image: this.image, user: user.user, proxyDir: folder.dir }), 60_000);
@@ -165,13 +185,11 @@ export class McpServerHost {
     }
   }
 
-  /** A volume of its own, made and given to the server's user (ownArgs). `fresh`: whatever was there before is gone first. */
-  private async volume(id: string, volume: string, fresh: boolean): Promise<void> {
-    if (fresh) await this.docker(["volume", "rm", volume], 30_000);
-    else if (await this.hasVolume(volume)) return;
-    const made = await this.docker(["volume", "create", "--label", `${MCP_LABEL}=${id}`, "--label", `${MCP_LABEL}.node=${this.o.node}`, volume], 30_000);
+  /** A new volume of this node's, labelled with what it is and given to its user (ownArgs). */
+  private async makeVolume(id: string, volume: string, kind: McpVolume["kind"], user: string, origin?: string): Promise<void> {
+    const made = await this.docker(["volume", "create", "--label", `${MCP_LABEL}=${id}`, "--label", `${MCP_LABEL}.node=${this.o.node}`, "--label", `${MCP_LABEL}.kind=${kind}`, ...(origin ? ["--label", `${MCP_LABEL}.origin=${origin}`] : []), volume], 30_000);
     if (made.code !== 0) throw new Error(`its volume couldn't be made: ${redact(made.stderr.trim()).slice(-300)}`);
-    const owned = await this.docker(ownArgs({ volume, image: this.image }), 60_000);
+    const owned = await this.docker(ownArgs({ volume, image: this.image, user }), 60_000);
     if (owned.code !== 0) {
       await this.docker(["volume", "rm", volume], 30_000);
       throw new Error(`its volume couldn't be given to its user: ${redact(owned.stderr.trim()).slice(-300)}`);
@@ -179,49 +197,60 @@ export class McpServerHost {
   }
 
   /**
-   * An npm or PyPI package installed into its own volume (packageVolume), by its pin, through a way out to its registry
-   * alone, with no secret; held to its digest by the install's check. `command`: the one its review named, if it did.
+   * An npm or PyPI package installed by its pin, into a volume of its own made now and never used before: through a way out
+   * to its registry alone, with no secret, held to its digest by the install's check, from `lock` where this node kept it.
+   * The volume is live once its caller records it, after this: an install cut short leaves one nothing refers to (tidied).
    */
-  async install(id: string, pkg: Omit<ConnectorPackage, "reviewed" | "lock"> & { lock?: unknown; reviewed?: unknown }, command?: string): Promise<Installed> {
+  async install(id: string, pkg: Omit<ConnectorPackage, "reviewed" | "lock"> & { lock?: unknown; reviewed?: unknown }, opts: { command?: string; lock?: string } = {}): Promise<Installed> {
     if (pkg.registry === "oci") throw new Error("an image is pulled, not installed");
-    const volume = this.packageVolume(id, pkg);
     const tag = newTag();
-    await this.volume(id, volume, true);
-    const out = await this.wayOut(id, tag, INSTALL_HOSTS[pkg.registry]);
+    const volume = mcpInstallVolume(this.o.node, id, tag);
+    await this.makeVolume(id, volume, "package", MCP_INSTALL_USER);
     let ran: { code: number; stdout: string; stderr: string };
     try {
-      ran = await this.docker(installArgs({ id, node: this.o.node, tag, image: this.image, way: out.way, volume, pkg: pkg as ConnectorPackage, ...(command ? { command } : {}) }), 10 * 60_000);
-    } finally {
-      // (Its time up kills docker's client, not its container: it goes by its own name, as it may be there still.)
-      await this.docker(["rm", "--force", mcpContainer(id, "install", tag)], 30_000).catch(() => null);
-      await out.end();
-    }
-    const said = redact(ran.stderr.trim()).slice(-600);
-    if (ran.code !== 0) {
-      await this.docker(["volume", "rm", volume], 30_000).catch(() => null);
+      const out = await this.wayOut(id, tag, INSTALL_HOSTS[pkg.registry], INSTALL_MAX_BYTES);
+      let counts: EgressCounts | null = null;
+      try {
+        ran = await this.docker(installArgs({ id, node: this.o.node, tag, image: this.image, way: out.way, volume, pkg: pkg as ConnectorPackage, ...opts }), 10 * 60_000);
+      } finally {
+        // (Its time up kills docker's client, not its container: it goes by its own name, as it may be there still.)
+        await this.docker(["rm", "--force", "--volumes", mcpContainer(id, "install", tag)], 30_000).catch(() => null);
+        counts = await out.end();
+      }
+      if (counts.past) throw new InstallRefused(`it fetched over ${INSTALL_MAX_BYTES / 1024 / 1024} MB`);
+      const said = redact(plainText(ran.stderr).trim()).slice(-600);
       if (ran.code === 3) throw new InstallRefused(said || "what was installed isn't what was reviewed");
-      throw new Error(said || `its install ended with ${ran.code}`);
-    }
-    const last = ran.stdout.trim().split("\n").at(-1) ?? "";
-    try {
-      const found = parseBoundedJson(last, OUTSIDE_JSON_DEPTH) as { lock?: { digest?: unknown; packages?: unknown }; command?: unknown };
-      if (typeof found.command !== "string" || typeof found.lock?.digest !== "string" || typeof found.lock.packages !== "number") throw new Error("unread");
-      return { lock: { digest: found.lock.digest, packages: found.lock.packages }, command: found.command, volume };
-    } catch {
-      throw new Error("its install's check said nothing it can be held to");
+      if (ran.code !== 0) throw new Error(said || `its install ended with ${ran.code}`);
+      const found = (() => {
+        try {
+          return parseBoundedJson(ran.stdout.trim().split("\n").at(-1) ?? "", OUTSIDE_JSON_DEPTH) as { lock?: { digest?: unknown; packages?: unknown }; command?: unknown; pins?: unknown };
+        } catch {
+          return {};
+        }
+      })();
+      if (typeof found.command !== "string" || typeof found.lock?.digest !== "string" || typeof found.lock.packages !== "number") throw new Error("its install's check said nothing it can be held to");
+      return { lock: { digest: found.lock.digest, packages: found.lock.packages }, command: found.command, volume, pins: typeof found.pins === "string" ? found.pins : null };
+    } catch (error) {
+      await this.removeVolume(volume);
+      throw error;
     }
   }
 
-  /** An image pulled by its digest (Docker checks what it pulls against it). */
+  /** Whether a package's image is on this node's Docker. */
+  async hasImage(pkg: Pick<ConnectorPackage, "registry" | "name" | "digest">): Promise<boolean> {
+    return (await this.docker(["image", "inspect", "--format", "{{.Id}}", runImage(pkg)], 10_000)).code === 0;
+  }
+
+  /** An image pulled by its digest (Docker checks what it pulls against it), of this node's own kind of machine. */
   async pull(pkg: Pick<ConnectorPackage, "registry" | "name" | "digest">): Promise<void> {
     const ref = runImage(pkg);
-    const pulled = await this.docker(["pull", "--quiet", ref], 10 * 60_000);
-    if (pulled.code !== 0) throw new Error(`${ref} couldn't be pulled: ${redact(pulled.stderr.trim()).slice(-300)}`);
+    const pulled = await this.docker(["pull", "--quiet", "--platform", `linux/${IMAGE_ARCH}`, ref], 10 * 60_000);
+    if (pulled.code !== 0) throw new Error(`${ref} couldn't be pulled: ${redact(plainLine(pulled.stderr)).slice(-300)}`);
   }
 
-  /** Where a package of a connector's is installed on this node, by its pin. */
-  packageVolume(id: string, pkg: Parameters<typeof mcpPackageVolume>[2]): string {
-    return mcpPackageVolume(this.o.node, id, pkg);
+  /** An image this node pulled for a package, gone (Docker keeps one a container uses, and this says so). */
+  async removeImage(ref: string): Promise<boolean> {
+    return (await this.docker(["image", "rm", ref], 60_000)).code === 0;
   }
 
   /** Whether a volume of this node's is here. */
@@ -229,40 +258,62 @@ export class McpServerHost {
     return (await this.docker(["volume", "inspect", "--format", "{{.Name}}", volume], 10_000)).code === 0;
   }
 
-  /**
-   * Its server started: its way out first (when it declares origins), then its container with its stdio held open, its
-   * secrets in its docker client's environment alone (`secrets`: name → value). It has the package's volume read-only,
-   * which must be installed already (or the image pulled).
-   */
-  async start(id: string, pkg: ConnectorPackage, secrets: Record<string, string>): Promise<McpServerProcess> {
-    const tag = newTag();
-    const allowed = pkg.reach.map((origin) => {
-      const url = new URL(origin);
-      return { host: url.hostname, port: Number(url.port || 443) };
+  /** This node's volumes of packages' servers, each with what it is. */
+  async volumes(): Promise<McpVolume[]> {
+    const label = (key: string) => `{{.Label "${MCP_LABEL}${key}"}}`;
+    const listed = await this.docker(["volume", "ls", "--filter", `label=${MCP_LABEL}.node=${this.o.node}`, "--format", `{{.Name}}\t${label("")}\t${label(".kind")}\t${label(".origin")}`], 30_000);
+    if (listed.code !== 0) return [];
+    return listed.stdout.split("\n").flatMap((line) => {
+      const [name, connector, kind, origin] = line.trim().split("\t");
+      return name && connector && (kind === "package" || kind === "data") ? [{ name, connector, kind, origin: origin || null }] : [];
     });
-    await this.volume(id, mcpDataVolume(this.o.node, id), false);
+  }
+
+  /** A volume gone; false where Docker wouldn't (a container uses it), and it is tried again. */
+  async removeVolume(volume: string): Promise<boolean> {
+    return (await this.docker(["volume", "rm", volume], 30_000)).code === 0;
+  }
+
+  /** The client's own environment: what docker needs to find its daemon, and the server's variables. */
+  private spawnWith(argv: string[], env: Record<string, string>): ServerProcess {
+    const passed = Object.fromEntries(["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"].flatMap((key) => (process.env[key] ? [[key, process.env[key]!]] : [])));
+    return (this.o.spawn ?? spawnServer)([this.bin, ...argv], { ...passed, ...env });
+  }
+
+  /**
+   * A server you approved, started: its way out first (when it declares origins), then its container with its stdio held
+   * open, its package read-only from `volume` (where its install was recorded; an image has none), its own data, and its
+   * secrets in its docker client's environment alone (`secrets`: name → value).
+   */
+  async start(id: string, pkg: ConnectorPackage, o: { volume: string | null; secrets: Record<string, string> }): Promise<McpServerProcess> {
+    const tag = newTag();
+    const origin = packageOrigin(id, pkg);
+    const data = mcpDataVolume(this.o.node, origin);
+    if (!(await this.hasVolume(data))) await this.makeVolume(id, data, "data", MCP_SERVER_USER, origin);
+    const allowed = pkg.reach.map((at) => ({ host: new URL(at).hostname, port: Number(new URL(at).port || 443) }));
     const out = allowed.length ? await this.wayOut(id, tag, allowed) : null;
-    const name = mcpContainer(id, "server", tag);
-    let proc: ServerProcess;
     try {
-      // The client's own environment: what docker needs to find its daemon, and the server's secrets.
-      const passed = Object.fromEntries(["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"].flatMap((key) => (process.env[key] ? [[key, process.env[key]!]] : [])));
-      const argv = [this.bin, ...serverArgs({ id, node: this.o.node, tag, pkg, workshop: this.image, secrets: Object.keys(secrets), way: out?.way ?? null })];
-      proc = (this.o.spawn ?? spawnServer)(argv, { ...passed, ...secrets });
+      const proc = this.spawnWith(serverArgs({ id, node: this.o.node, tag, pkg, workshop: this.image, env: Object.keys(o.secrets), way: out?.way ?? null, volume: o.volume, data }), o.secrets);
+      return this.held(mcpContainer(id, "server", tag), proc, out, null);
     } catch (error) {
       await out?.end();
       throw error;
     }
-    const known = Object.values(secrets);
+  }
+
+  /**
+   * A server being reviewed, started to list its tools: with no way out, no secret (`env` holds stand-ins for the variables
+   * it takes), no data but memory of its own, which goes with it, and its stderr read for why it doesn't start.
+   */
+  async probe(id: string, pkg: ConnectorPackage, o: { volume: string | null; env: Record<string, string> }): Promise<McpServerProcess> {
+    const tag = newTag();
+    const proc = this.spawnWith(serverArgs({ id, node: this.o.node, tag, pkg, workshop: this.image, env: Object.keys(o.env), way: null, volume: o.volume, data: null }), o.env);
+    return this.held(mcpContainer(id, "server", tag), proc, null, STDERR_READ);
+  }
+
+  /** A spawned server as it is held. `read`: how much of its stderr is read (a review's); null: its client's own words alone. */
+  private held(name: string, proc: ServerProcess, out: { end(): Promise<EgressCounts> } | null, read: number | null): McpServerProcess {
     let tail = "";
-    void (async () => {
-      const decoder = new TextDecoder();
-      try {
-        for await (const chunk of proc.stderr) tail = (tail + decoder.decode(chunk, { stream: true })).slice(-STDERR_KEPT);
-      } catch {
-        // (Its stderr ended with it.)
-      }
-    })();
     let ended: Promise<EgressCounts | null> | null = null;
     const stop = (): Promise<EgressCounts | null> =>
       (ended ??= (async () => {
@@ -271,13 +322,35 @@ export class McpServerHost {
         } catch {
           // (Already closed.)
         }
-        await this.docker(["rm", "--force", name], 30_000).catch(() => null);
+        await this.docker(["rm", "--force", "--volumes", name], 30_000).catch(() => null);
         proc.kill("SIGKILL");
         // Its client stopped as it started may have had its container made after that: once it has ended, by name again.
         await Promise.race([proc.exited, this.pause(5_000)]);
-        await this.docker(["rm", "--force", name], 30_000).catch(() => null);
+        await this.docker(["rm", "--force", "--volumes", name], 30_000).catch(() => null);
         return out ? await out.end() : null;
       })());
+    // Read up to its cap, then no further: what is past it stays in the pipe, so its client waits, and it is ended. (A
+    // running server's stderr isn't attached: this is docker's own words, a line or two.)
+    void (async () => {
+      const reader = proc.stderr.getReader();
+      const decoder = new TextDecoder();
+      let size = 0;
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) return;
+          size += value.length;
+          if (read !== null) tail = (tail + decoder.decode(value.subarray(-STDERR_KEPT), { stream: true })).slice(-STDERR_KEPT);
+          if (size > (read ?? STDERR_READ)) {
+            if (read !== null) tail = `it wrote over ${STDERR_READ / 1024} KB on stderr before it answered`;
+            await stop();
+            return;
+          }
+        }
+      } catch {
+        // (Its stderr ended with it.)
+      }
+    })();
     // However it ends, its way out ends with it.
     void proc.exited.then(() => stop());
     return {
@@ -288,29 +361,17 @@ export class McpServerHost {
         proc.stdin.flush?.();
       },
       stdout: proc.stdout,
-      stderr: () => redact(tail, known),
+      stderr: () => redact(plainText(tail)),
       exited: proc.exited,
       stop,
     };
-  }
-
-  /** A connector's package volumes that aren't `keep`'s (an old version's), removed where nothing uses them; `data` too, when it is removed. */
-  async removeVolumes(id: string, keep: readonly string[], data = false): Promise<string[]> {
-    const listed = await this.docker(["volume", "ls", "--quiet", "--filter", `label=${MCP_LABEL}=${id}`, "--filter", `label=${MCP_LABEL}.node=${this.o.node}`], 30_000);
-    const removed: string[] = [];
-    for (const volume of listed.stdout.split("\n").map((v) => v.trim()).filter(Boolean)) {
-      if (keep.includes(volume) || volume === mcpDataVolume(this.o.node, id)) continue;
-      if ((await this.docker(["volume", "rm", volume], 30_000)).code === 0) removed.push(volume);
-    }
-    if (data && (await this.docker(["volume", "rm", mcpDataVolume(this.o.node, id)], 30_000)).code === 0) removed.push(mcpDataVolume(this.o.node, id));
-    return removed;
   }
 
   /** Every container of a package's server this node left running (a crash's): removed. */
   async reap(): Promise<string[]> {
     const listed = await this.docker(["ps", "-a", "--quiet", "--filter", `label=${MCP_LABEL}.node=${this.o.node}`], 30_000);
     const ids = listed.stdout.split("\n").map((v) => v.trim()).filter(Boolean);
-    if (ids.length) await this.docker(["rm", "--force", ...ids], 60_000);
+    if (ids.length) await this.docker(["rm", "--force", "--volumes", ...ids], 60_000);
     return ids;
   }
 }

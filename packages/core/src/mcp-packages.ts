@@ -311,9 +311,9 @@ export interface PackageSandboxView {
   node: string | null;
   startedAt: number | null;
   stoppedAt: number | null;
-  /** Why it stopped last, or why it can't start (in its words, redacted). */
+  /** Why it stopped last, or why it can't start, in this node's words: never in its. */
   why: string | null;
-  /** Its tools whose definitions aren't what you reviewed: none is called until you review it again. */
+  /** Its tools (by their names here) whose definitions aren't what you reviewed: none is called until you review it again. */
   changed: string[];
   /** Where it reached through its proxy since it started, and how many asks were refused. */
   reached: Record<string, number>;
@@ -353,10 +353,30 @@ export interface PackageReviewView {
   package: Omit<ConnectorPackage, "reviewed">;
   publisher: { registry: string; maintainers: string[]; namespace: RegistryServerView["publisher"] | null };
   origin: string;
-  /** The tools it listed in its sandbox, with no secret it wasn't given and no way out, each with the class proposed. */
-  tools: { name: string; remote: string; description: string; class: "read" | "create" | "modify" | "outward" | "delete"; hints: { readOnly?: boolean; destructive?: boolean } | null; params: string[]; change: "added" | "changed" | null }[];
-  /** An update's: what is new since what you reviewed before. */
-  changes: { version: [string, string] | null; digest: boolean; lock: boolean; reach: { added: string[]; removed: string[] }; env: { added: string[]; removed: string[] }; removed: string[] } | null;
+  /**
+   * The tools it listed in its sandbox, with no secret and no way out. `class`: yours, where you gave it one before; else
+   * one that asks you, whatever it claims of itself (`claims`: the class its hints propose). `definition`: what its pin is
+   * of, whole (its name, description and input schema, as JSON), with what can't be seen in it shown as ⟨U+XXXX⟩.
+   */
+  tools: { name: string; remote: string; description: string; class: PackageToolClass; claims: PackageToolClass; hints: { readOnly?: boolean; destructive?: boolean } | null; params: string[]; change: "added" | "changed" | null; definition: string }[];
+  /** Tools it listed that aren't kept, whatever you approve, each with why. */
+  leftOut: { name: string; why: string }[];
+  /** An update's: everything that is another thing than what you reviewed before. Its tools are by their names here. */
+  changes: {
+    version: [string, string] | null;
+    digest: boolean;
+    lock: boolean;
+    command: [string | null, string | null] | null;
+    args: [string[], string[]] | null;
+    limits: boolean;
+    reach: { added: string[]; removed: string[] };
+    env: { added: string[]; removed: string[]; changed: string[] };
+    added: string[];
+    changed: string[];
+    removed: string[];
+  } | null;
+  /** An update's: what its registry's entry suggests that isn't yours (an update keeps your arguments and env). */
+  offers: string[];
   /** It started, and said what it is; or why it didn't (and what to do). */
   server: string | null;
   problem: string | null;
@@ -365,6 +385,7 @@ export interface PackageReviewView {
 }
 
 const ToolClassName = z.enum(["read", "create", "modify", "outward", "delete"]);
+export type PackageToolClass = z.infer<typeof ToolClassName>;
 
 /** A review asked for: a package you name, or a server of the MCP Registry's (a package of it, at its version or the latest). */
 export const PackageReviewInput = z
@@ -391,7 +412,7 @@ export const PackageApproveInput = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
   /** The review's digest, as it was shown. */
   review: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-  /** Your class for a tool (its local name), where you chose another than the one proposed. */
+  /** Your class for a tool (its name here), where you chose another than the one shown; "*" for every one you don't name. */
   classes: z.record(z.string().min(1).max(48), ToolClassName).optional(),
 });
 
@@ -399,4 +420,10 @@ export const PackageUpdateInput = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
   /** The version to review; absent: its newest (the registry's entry's, else its package registry's). */
   version: z.string().min(1).max(128).optional(),
+  /** What you change of yours with it: absent, each stays as it is. */
+  command: z.string().max(64).optional(),
+  args: z.array(z.string().max(400)).max(32).optional(),
+  env: z.record(EnvName, SecretRef).optional(),
+  reach: z.array(z.string().max(256)).max(16).optional(),
+  limits: PackageLimits.optional(),
 });

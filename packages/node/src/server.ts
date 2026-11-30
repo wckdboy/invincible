@@ -4099,7 +4099,7 @@ export function createApp(ctx: AppContext) {
           ? originOf(input.baseUrl)
           : catalog?.manifest.origin && !catalog.needsOrigin
             ? catalog.manifest.origin // built-in (constant)
-            : (installedConnector(ctx.store, connectorId)?.origin ?? ctx.packages?.originFor(connectorId) ?? null); // (a package's, waiting for your review: its own origin)
+            : (installedConnector(ctx.store, connectorId)?.origin ?? null);
         if (!pinned) throw new HttpError(400, `install the ${connectorId} connector first: its origin is where this key may go`);
         const info = ctx.vault.set(input.name, input.value, { provider: connectorId, label: input.label, origin: pinned });
         return { secret: secretView(info) };

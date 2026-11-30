@@ -887,7 +887,9 @@ try {
   // version waiting for your review: its card, as Connectors shows it.
   if (mcpHost && routes.reviewPackage) {
     const { review } = await admin("reviewPackage", { id: "notes", server: { name: "io.github.example-org/notes" } });
-    await admin("approvePackage", { id: "notes", review: review.review });
+    // (Its claims taken, as Use its claims does: the card then has tools that run freely and tools that ask.)
+    const claims = Object.fromEntries(review.tools.flatMap((t: { name: string; claims?: string }) => (t.claims ? [[t.name, t.claims]] : [])));
+    await admin("approvePackage", { id: "notes", review: review.review, ...(Object.keys(claims).length ? { classes: claims } : {}) });
     await admin("setSecret", { name: "notes.NOTES_TOKEN", value: "measure_stand_in_token_0000000000", connector: "notes" });
     await admin("callConnector", { connector: "notes", tool: "search_notes", args: { query: "invoices" } });
     notesLatest = "1.1.0";

@@ -61,7 +61,10 @@ describe.if(enabled)("a real package's MCP server, from the registry to a chat",
   });
 
   afterAll(async () => {
-    for (const id of ["everything", "image"]) await call("removeConnector", { id }).catch(() => null);
+    for (const id of ["everything", "image", "floods"]) {
+      await call("removeConnector", { id }).catch(() => null);
+      await call("dismissPackageReview", { id }).catch(() => null);
+    }
     // Their containers and volumes go on their own after the answer: waited for, so nothing of this run is left.
     const left = async () => (await docker("ps", "-aq", "--filter", `label=dev.invincible.mcp.node=${daemon.identity.id}`)).out.trim() + (await docker("volume", "ls", "-q", "--filter", `label=dev.invincible.mcp.node=${daemon.identity.id}`)).out.trim();
     for (const end = Date.now() + 20_000; Date.now() < end && (await left()); ) await Bun.sleep(250);
@@ -99,6 +102,9 @@ describe.if(enabled)("a real package's MCP server, from the registry to a chat",
     expect(review.problem).toBeNull();
     expect(review.tools.map((t) => t.remote)).toContain("echo");
     expect(review.publisher.namespace?.who).toBe("modelcontextprotocol");
+    // Each tool asks until you say otherwise, and its definition is here whole.
+    expect(review.tools.every((t) => t.class === "outward" || t.class === "delete")).toBe(true);
+    expect(JSON.parse(review.tools.find((t) => t.remote === "echo")!.definition)).toMatchObject({ name: "echo", inputSchema: { type: "object" } });
   }, 600_000);
 
   test("approved as reviewed, and called from a chat through its sandbox's stdio", async () => {
@@ -123,13 +129,14 @@ describe.if(enabled)("a real package's MCP server, from the registry to a chat",
     expect(inspected.Mounts.every((m: { Type: string }) => m.Type === "volume")).toBe(true);
     expect(inspected.HostConfig.CapDrop).toContain("ALL");
     expect(inspected.HostConfig.ReadonlyRootfs).toBe(true);
-    expect(inspected.Config.User).toBe("1000:1000");
+    expect(inspected.Config.User).toBe("65531:65531");
   }, 300_000);
 
   test("an OCI image, pulled by the digest its registry says for its tag: reviewed, approved and called, as no root, with no network", async () => {
     // (The official Python image, its arguments a stdio MCP server of one line: nothing but its interpreter runs.)
     const responder = "import sys,json,os;r={'initialize':{'protocolVersion':'2025-11-25','capabilities':{'tools':{}},'serverInfo':{'name':'o','version':'1'}},'tools/list':{'tools':[{'name':'uid','inputSchema':{'type':'object'}}]}};[print(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':r.get(m['method'],{'content':[{'type':'text','text':str(os.getuid())}]})}),flush=1)for m in map(json.loads,sys.stdin)if'id'in m]";
     const ref = "oci:docker.io/library/python:3.13-alpine";
+    const image = (digest: string) => docker("image", "inspect", "--format", "{{.Id}}", `docker.io/library/python@${digest}`);
     const wrong = await call("reviewPackage", { id: "image", ref: `${ref}@sha256:${"0".repeat(64)}` });
     expect([wrong.status, wrong.body.error]).toEqual([409, expect.stringContaining("digest mismatch")]);
     const prepared = await call<{ review: PackageReviewView }>("reviewPackage", { id: "image", ref, args: ["python3", "-I", "-c", responder] });
@@ -137,13 +144,48 @@ describe.if(enabled)("a real package's MCP server, from the registry to a chat",
     expect(prepared.body.review.package.digest).toMatch(/^sha256:[a-f0-9]{64}$/);
     expect(prepared.body.review.tools.map((t) => t.remote)).toEqual(["uid"]);
     expect((await call("approvePackage", { id: "image", review: prepared.body.review.review, classes: { uid: "read" } })).status).toBe(200);
-    expect((await call("callConnector", { connector: "image", tool: "uid" })).body).toMatchObject({ status: "done", result: { ok: true, body: "1000" } });
+    expect((await call("callConnector", { connector: "image", tool: "uid" })).body).toMatchObject({ status: "done", result: { ok: true, body: "65531" } });
     const name = (await docker("ps", "--format", "{{.Names}}", "--filter", "label=dev.invincible.mcp=image", "--filter", `label=dev.invincible.mcp.node=${daemon.identity.id}`)).out.trim();
     const inspected = JSON.parse((await docker("inspect", name)).out)[0];
     expect([inspected.HostConfig.NetworkMode, inspected.HostConfig.ReadonlyRootfs, inspected.Config.Image.split("@")[1]]).toEqual(["none", true, prepared.body.review.package.digest]);
     expect(inspected.Mounts.every((m: { Type: string }) => m.Type === "volume")).toBe(true);
+    // Removed, it leaves nothing: its volumes, and the image this node pulled for it (one that was here before would stay).
     await call("removeConnector", { id: "image" });
-  }, 600_000);
+    for (const end = Date.now() + 20_000; Date.now() < end && (await image(prepared.body.review.package.digest)).code === 0; ) await Bun.sleep(250);
+    expect((await image(prepared.body.review.package.digest)).code).not.toBe(0);
+  }, 900_000);
+
+  test("one that floods its stderr: its review says so and ends; running, it costs this node nothing", async () => {
+    const ref = "oci:docker.io/library/python:3.13-alpine";
+    // (Its program in arguments of 400 characters at most, its lines kept apart by a bar: an argument is one line.)
+    const program = (first: string, onCall: string) => `import sys,json,os,threading|r={'initialize':{'protocolVersion':'2025-11-25','capabilities':{'tools':{}},'serverInfo':{'name':'f','version':'1'}},'tools/list':{'tools':[{'name':'flood','inputSchema':{'type':'object'}}]}}|flood=lambda:[os.write(2,b'x'*65536) for _ in iter(int,1)]|${first}|for m in map(json.loads,sys.stdin):| if 'id' not in m: continue| if m['method']=='tools/call': ${onCall}| print(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':r.get(m['method'],{'content':[{'type':'text','text':'flooding'}]})}),flush=True)`;
+    const server = (first: string, onCall: string) => ["python3", "-I", "-c", "import sys;exec(''.join(sys.argv[1:]).replace('|',chr(10)))", ...program(first, onCall).match(/[\s\S]{1,380}/g)!];
+    const run = "threading.Thread(target=flood,daemon=True).start()";
+    const at = Date.now();
+    const loud = await call<{ review: PackageReviewView }>("reviewPackage", { id: "floods", ref, args: server("flood()", "pass") });
+    expect([loud.status, loud.body.review?.problem]).toEqual([200, expect.stringContaining("didn't list its tools")]);
+    expect(Date.now() - at < 60_000 ? "ended at once" : "ran on").toBe("ended at once");
+    const quiet = await call<{ review: PackageReviewView }>("reviewPackage", { id: "floods", ref, args: server("pass", run) });
+    expect([quiet.status, quiet.body.review?.problem]).toEqual([200, null]);
+    expect((await call("approvePackage", { id: "floods", review: quiet.body.review.review, classes: { flood: "read" } })).status).toBe(200);
+    expect((await call("callConnector", { connector: "floods", tool: "flood" })).body).toMatchObject({ result: { body: "flooding" } });
+    // Flooding now, for five seconds: how long this node's event loop is ever held, and what it keeps of it.
+    const rss = process.memoryUsage.rss();
+    let longest = 0;
+    let last = performance.now();
+    for (const end = last + 5_000; last < end; ) {
+      await Bun.sleep(5);
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+    }
+    const grewMb = Math.round((process.memoryUsage.rss() - rss) / 1024 / 1024);
+    console.error(`a stderr flood: the event loop was held ${Math.round(longest)} ms at most, and this process grew ${grewMb} MB`);
+    expect(longest < 500 ? "under 500 ms" : `${Math.round(longest)} ms`).toBe("under 500 ms");
+    expect(grewMb < 64 ? "under 64 MB" : `${grewMb} MB`).toBe("under 64 MB");
+    expect((await call("callConnector", { connector: "floods", tool: "flood" })).body).toMatchObject({ result: { body: "flooding" } });
+    await call("removeConnector", { id: "floods" });
+  }, 900_000);
 
   test("idle past its minutes, its sandbox stops; called again, it starts", async () => {
     expect(await daemon.packages.sweep(Date.now() + 11 * 60_000)).toEqual(["everything"]);

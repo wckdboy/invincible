@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ConnectorPackage, randomId } from "@invincible/core";
-import { InstallRefused, MCP_LABEL, McpServerHost, mcpPackageVolume, type McpServerProcess } from "../src/index.ts";
+import { type Installed, InstallRefused, MCP_LABEL, MCP_SERVER_USER, McpServerHost, type McpServerProcess } from "../src/index.ts";
 
 /*
  * A package's MCP server on real Docker (mcp-host.ts, mcp-server.ts): real installs from npm and PyPI through the node's
@@ -27,7 +27,7 @@ describe.if(enabled)("a package's MCP server on real Docker", () => {
   afterAll(async () => {
     for (const server of running) await server.stop();
     await host.reap();
-    for (const id of ["everything", "other", "fetch"]) await host.removeVolumes(id, [], true);
+    for (const volume of await host.volumes()) await host.removeVolume(volume.name);
     rmSync(root, { recursive: true, force: true });
   }, 60_000);
 
@@ -61,11 +61,12 @@ describe.if(enabled)("a package's MCP server on real Docker", () => {
     }
   }
 
+  let installed: Installed;
   test("an npm package installs through its registry alone, is held to its digest, and answers over its stdio", async () => {
-    const installed = await host.install("everything", everything);
+    installed = await host.install("everything", everything);
     expect(installed.command).toBe("mcp-server-everything");
     expect(installed.lock.packages).toBeGreaterThan(10);
-    const server = await host.start("everything", { ...everything, command: installed.command, lock: installed.lock }, { API_TOKEN: SECRET });
+    const server = await host.start("everything", { ...everything, command: installed.command, lock: installed.lock }, { volume: installed.volume, secrets: { API_TOKEN: SECRET } });
     running.push(server);
     const reader = server.stdout.getReader();
     const init = await rpc(server, reader, 1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "it", version: "0" } });
@@ -77,11 +78,13 @@ describe.if(enabled)("a package's MCP server on real Docker", () => {
 
     // From inside it: not root, no capability, a read-only root, no host path, no network, and its secret in its env.
     const inside = (cmd: string) => docker("exec", server.name, "sh", "-c", cmd);
-    expect((await inside("id -u")).out.trim()).toBe("1000");
+    expect((await inside("id -u; id -g")).out.trim().split("\n").join(":")).toBe(MCP_SERVER_USER);
     expect((await inside("grep CapEff /proc/self/status")).out).toContain("0000000000000000");
     expect((await inside("touch /etc/x")).code).not.toBe(0);
     expect((await inside("touch /pkg/x")).code).not.toBe(0);
-    expect((await inside("touch /data/x && echo ok")).out.trim()).toBe("ok");
+    expect((await inside("echo kept > /data/x && echo ok")).out.trim()).toBe("ok");
+    // Docker keeps nothing it writes.
+    expect((await docker("inspect", "--format", "{{.HostConfig.LogConfig.Type}}", server.name)).out.trim()).toBe("none");
     const mounts = (await inside("cat /proc/self/mountinfo")).out;
     expect(mounts).not.toMatch(/\/home\/|\/root\b|\/var\/lib\/invincible|docker\.sock|\/run\/|\/etc\/(passwd|shadow) /);
     expect((await inside("ls /proc/net/route >/dev/null; cat /sys/class/net/*/operstate 2>/dev/null | sort | tr '\\n' ' '")).out.trim()).toBe("unknown");
@@ -91,10 +94,39 @@ describe.if(enabled)("a package's MCP server on real Docker", () => {
     expect((await docker("inspect", "--format", "{{json .Args}}", server.name)).out).not.toContain(SECRET);
   }, 600_000);
 
+  test("a review of it, beside it: its package as installed, memory of its own for its data, no secret, no way out; and none of it is left", async () => {
+    const before = (await docker("volume", "ls", "--quiet", "--filter", `label=${MCP_LABEL}.node=${node}`)).out;
+    const probe = await host.probe("everything", { ...everything, command: installed.command, lock: installed.lock }, { volume: installed.volume, env: { API_TOKEN: "a-stand-in" } });
+    running.push(probe);
+    const reader = probe.stdout.getReader();
+    expect((await rpc(probe, reader, 1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "it", version: "0" } })).result.serverInfo.name).toBeTruthy();
+    const inside = (cmd: string) => docker("exec", probe.name, "sh", "-c", cmd);
+    expect((await inside("ls -A /data; touch /data/mine && stat -f -c %T /data")).out.trim()).toBe("tmpfs");
+    expect((await inside("printenv API_TOKEN")).out.trim()).toBe("a-stand-in");
+    expect((await docker("inspect", probe.name)).out).not.toContain(SECRET);
+    expect((await docker("inspect", "--format", "{{.HostConfig.NetworkMode}}", probe.name)).out.trim()).toBe("none");
+    expect((await inside("touch /pkg/x")).code).not.toBe(0);
+    reader.releaseLock();
+    await probe.stop();
+    expect((await docker("volume", "ls", "--quiet", "--filter", `label=${MCP_LABEL}.node=${node}`)).out).toBe(before);
+    // What the approved one kept is as it was.
+    expect((await docker("exec", running[0]!.name, "cat", "/data/x")).out.trim()).toBe("kept");
+    expect((await docker("exec", running[0]!.name, "ls", "/data/mine")).code).not.toBe(0);
+  }, 600_000);
+
+  test("installed again from its own lock, it is the same packages, in a volume of its own", async () => {
+    const again = await host.install("everything", everything, { command: installed.command, lock: installed.pins! });
+    expect([again.lock, again.command]).toEqual([installed.lock, installed.command]);
+    expect(again.volume).not.toBe(installed.volume);
+    expect(await host.removeVolume(again.volume)).toBe(true);
+    // (One in use isn't removed, and says so.)
+    expect(await host.removeVolume(installed.volume)).toBe(false);
+  }, 600_000);
+
   test("a secret is in its own server's sandbox alone: another package's has none of it", async () => {
     const other: ConnectorPackage = { ...everything, env: {} };
-    await host.install("other", other);
-    const server = await host.start("other", { ...other, command: "mcp-server-everything" }, {});
+    const { volume } = await host.install("other", other);
+    const server = await host.start("other", { ...other, command: "mcp-server-everything" }, { volume, secrets: {} });
     running.push(server);
     expect((await docker("exec", server.name, "printenv")).out).not.toContain(SECRET);
     expect((await docker("inspect", server.name)).out).not.toContain(SECRET);
@@ -108,12 +140,12 @@ describe.if(enabled)("a package's MCP server on real Docker", () => {
   test("a digest mismatch is refused, and nothing of it is kept", async () => {
     const wrong = { ...everything, digest: `sha512-${"A".repeat(86)}==` };
     await expect(host.install("everything", wrong)).rejects.toBeInstanceOf(InstallRefused);
-    expect((await docker("volume", "ls", "--quiet", "--filter", `label=${MCP_LABEL}.node=${node}`)).out).not.toContain(mcpPackageVolume(node, "everything", wrong));
+    expect((await host.volumes()).filter((v) => v.connector === "everything" && v.kind === "package").map((v) => v.name)).toEqual([installed.volume]);
   }, 600_000);
 
   test("egress: a declared origin through the proxy; an undeclared one refused; none directly", async () => {
     const reaching = { ...everything, env: {}, reach: ["https://registry.npmjs.org"] };
-    const server = await host.start("everything", { ...reaching, command: "mcp-server-everything" }, {});
+    const server = await host.start("everything", { ...reaching, command: "mcp-server-everything" }, { volume: installed.volume, secrets: {} });
     running.push(server);
     // Up once it answers (its container is made as its docker client starts it).
     const reader = server.stdout.getReader();
@@ -148,7 +180,10 @@ describe.if(enabled)("a package's MCP server on real Docker", () => {
     const installed = await host.install("fetch", fetch);
     expect(installed.command).toBe("mcp-server-fetch");
     expect(installed.lock.packages).toBeGreaterThan(5);
-    const server = await host.start("fetch", { ...fetch, command: installed.command, lock: installed.lock }, {});
+    // From its own lock, by its hashes: the same packages.
+    const again = await host.install("fetch", fetch, { command: installed.command, lock: installed.pins! });
+    expect(again.lock).toEqual(installed.lock);
+    const server = await host.start("fetch", { ...fetch, command: installed.command, lock: installed.lock }, { volume: again.volume, secrets: {} });
     running.push(server);
     const reader = server.stdout.getReader();
     const init = await rpc(server, reader, 1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "it", version: "0" } });

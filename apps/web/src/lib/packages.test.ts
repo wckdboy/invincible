@@ -22,7 +22,7 @@ test("who publishes it is said as the registry checked it, and what it may reach
 });
 
 test("what an update changes, each in a few words", () => {
-  expect(changeWords({ version: ["1.0.0", "1.1.0"], digest: true, lock: true, reach: { added: ["https://api.example.test"], removed: [] }, env: { added: ["TOKEN"], removed: [] }, removed: ["old_tool"] })).toEqual([
+  expect(changeWords({ version: ["1.0.0", "1.1.0"], digest: true, lock: true, command: null, args: null, limits: false, reach: { added: ["https://api.example.test"], removed: [] }, env: { added: ["TOKEN"], removed: [], changed: [] }, added: [], changed: [], removed: ["old_tool"] })).toEqual([
     "Version 1.0.0 → 1.1.0",
     "A new digest: other code",
     "Other dependencies",

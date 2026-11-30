@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConnectorPackage } from "@invincible/core";
-import { InstallRefused, McpServerHost, mcpPackageVolume, type ServerProcess } from "../src/index.ts";
+import { InstallRefused, McpServerHost, type ServerProcess } from "../src/index.ts";
 
 /*
  * A package's servers on a node's Docker (mcp-host.ts), with a stand-in for Docker: what is run in which order, where a
@@ -29,12 +29,12 @@ const pkg: ConnectorPackage = {
 const SECRET = "tok_fake_0000000000000000000000";
 
 /** A stand-in Docker: it answers each command as `answer` says, and keeps what it was asked. */
-function standIn(answer: (args: string[]) => { code: number; stdout?: string; stderr?: string } = () => ({ code: 0 })) {
+function standIn(answer: (args: string[]) => { code: number; stdout?: string; stderr?: string } = () => ({ code: 0 }), node = "n1") {
   const asked: string[][] = [];
   const spawned: { argv: string[]; env: Record<string, string> }[] = [];
   let exit: (code: number) => void = () => {};
   const host = new McpServerHost({
-    node: "n1",
+    node,
     root,
     bin: "/usr/bin/docker",
     runner: async (args) => {
@@ -61,34 +61,44 @@ function standIn(answer: (args: string[]) => { code: number; stdout?: string; st
 const verb = (args: string[]) => (args[0] === "run" ? `run ${args.includes("/bin/chown") ? "own" : args.includes("--detach") ? "way" : args.includes("--interactive") ? "server" : "install"}` : args.slice(0, 2).join(" "));
 
 describe("an install", () => {
-  test("a fresh volume, its way out to its registry, its install with no secret, its way out ended: its lock and command", async () => {
-    const { host, asked } = standIn((args) => (args[0] === "run" && args.includes("/bin/bash") ? { code: 0, stdout: `added 91 packages\n{"lock":{"digest":"${"y".repeat(43)}","packages":91},"command":"mcp-server-everything"}\n` } : { code: 0 }));
-    const installed = await host.install("everything", pkg);
-    expect(installed).toEqual({ lock: { digest: "y".repeat(43), packages: 91 }, command: "mcp-server-everything", volume: mcpPackageVolume("n1", "everything", pkg) });
-    expect(asked.map(verb)).toEqual(["volume rm", "volume create", "run own", "run way", "exec invincible-mcp-everything-way-" + asked[4]![1]!.split("-way-")[1], "run install", "rm --force", "rm --force"]);
-    // The new volume is given to the server's user by chown alone, with the one capability it needs.
-    expect(asked[2]!.join(" ")).toContain("--cap-drop ALL --cap-add CHOWN");
+  const said = (code: number, stdout = "", stderr = "") => (args: string[]) => (args[0] === "run" && args.includes("/bin/bash") ? { code, stdout, stderr } : { code: 0 });
+  const answer = `added 91 packages\n{"lock":{"digest":"${"y".repeat(43)}","packages":91},"command":"mcp-server-everything","pins":"H4sI"}\n`;
+  test("M4: a volume of its own each time, its way out to its registry, its install with no secret: its lock, its command, and the lock kept", async () => {
+    const { host, asked } = standIn(said(0, answer));
+    const [one, two] = [await host.install("everything", pkg), await host.install("everything", pkg, { lock: "H4sI" })];
+    expect(one).toMatchObject({ lock: { digest: "y".repeat(43), packages: 91 }, command: "mcp-server-everything", pins: "H4sI" });
+    // (An install never goes into a volume one was in before: what an earlier one, cut short, left is never run.)
+    expect(one.volume).not.toBe(two.volume);
+    expect(asked.map(verb).slice(0, 4)).toEqual(["volume create", "run own", "run way", expect.stringMatching(/^exec /)]);
+    expect(asked.map(verb)).not.toContain("volume rm");
+    const installs = asked.filter((a) => a[0] === "run" && a.includes("/bin/bash"));
+    expect(installs.map((a) => a.find((x) => x.startsWith("LOCK=")))).toEqual(["LOCK=", "LOCK=H4sI"]);
     for (const args of asked) expect(args.join(" ")).not.toContain(SECRET);
+    expect(asked[1]!.join(" ")).toContain("--cap-drop ALL --cap-add CHOWN");
+  });
+
+  test("a digest mismatch, or anything its check can't be held to, takes its volume with it", async () => {
+    for (const [code, out, refused] of [[3, "", true], [1, "", false], [0, "nothing it can read", false]] as const) {
+      const { host, asked } = standIn(said(code, out, "digest mismatch: npm gave …"));
+      const error = await host.install("everything", pkg).catch((e: Error) => e);
+      expect([code, error instanceof InstallRefused]).toEqual([code, refused]);
+      expect(asked.at(-1)!.slice(0, 2)).toEqual(["volume", "rm"]);
+    }
   });
 
   test("one that ran out of its time is removed by its name: killing its docker client leaves its container running", async () => {
-    const { host, asked } = standIn((args) => (args[0] === "run" && args.includes("/bin/bash") ? { code: 137 } : { code: 0 }));
+    const { host, asked } = standIn(said(137));
     await expect(host.install("everything", pkg)).rejects.toThrow();
     const name = asked.find((a) => a[0] === "run" && a.includes("/bin/bash"))!;
     expect(asked.some((a) => a[0] === "rm" && a.includes(name[name.indexOf("--name") + 1]!))).toBe(true);
   });
-
-  test("a digest mismatch is refused, and its volume goes with it", async () => {
-    const { host, asked } = standIn((args) => (args[0] === "run" && args.includes("/bin/bash") ? { code: 3, stderr: "digest mismatch: npm gave …" } : { code: 0 }));
-    await expect(host.install("everything", pkg)).rejects.toBeInstanceOf(InstallRefused);
-    expect(asked.at(-1)).toEqual(["volume", "rm", mcpPackageVolume("n1", "everything", pkg)]);
-  });
 });
 
 describe("a server", () => {
+  const opts = { volume: "vol", secrets: { API_TOKEN: SECRET } };
   test("its secret is in its docker client's environment alone, by name in its arguments", async () => {
     const { host, spawned, asked } = standIn();
-    const server = await host.start("everything", pkg, { API_TOKEN: SECRET });
+    const server = await host.start("everything", pkg, opts);
     expect(spawned).toHaveLength(1);
     expect(spawned[0]!.env.API_TOKEN).toBe(SECRET);
     expect(spawned[0]!.argv.join(" ")).not.toContain(SECRET);
@@ -99,15 +109,27 @@ describe("a server", () => {
     expect(asked.map(verb)).toEqual(["volume inspect", "rm --force", "rm --force"]);
   });
 
-  test("one that declares origins starts its way out first; ending, however it ends, takes its way out with it", async () => {
+  test("H1: a review's is given no volume but its package's, no way out, and stand-ins for its variables alone", async () => {
+    const { host, spawned, asked } = standIn();
+    await host.probe("everything", { ...pkg, reach: ["https://api.example.test"] }, { volume: "vol", env: { API_TOKEN: "stand-in" } });
+    expect(asked).toEqual([]);
+    expect(spawned[0]!.argv.filter((a) => a.startsWith("type="))).toEqual(["type=volume,src=vol,dst=/pkg,readonly,volume-nocopy"]);
+    expect(spawned[0]!.argv.join(" ")).toContain("--network none");
+    expect(Object.values(spawned[0]!.env)).toContain("stand-in");
+  });
+
+  test("one that declares origins starts its way out first; ending, however it ends, takes its way out with it, and no anonymous volume is left", async () => {
     const { host, spawned, asked, exit } = standIn();
-    const server = await host.start("everything", { ...pkg, reach: ["https://api.example.test"] }, { API_TOKEN: SECRET });
+    const server = await host.start("everything", { ...pkg, reach: ["https://api.example.test"] }, opts);
     expect(asked.map(verb).slice(1, 3)).toEqual(["run way", expect.stringMatching(/^exec /)]);
     expect(spawned[0]!.argv.join(" ")).toMatch(/--network container:invincible-mcp-everything-way-[0-9a-f]{10}/);
     for (const args of asked) expect(args.join(" ")).not.toContain(SECRET);
     exit(1);
     await server.stop(); // (the one end it has, under way since it exited)
-    expect(asked.filter((a) => a[0] === "rm").map((a) => a[2]!.replace(/-[0-9a-f]{10}$/, ""))).toEqual(["invincible-mcp-everything-server", "invincible-mcp-everything-server", "invincible-mcp-everything-way"]);
+    const removed = asked.filter((a) => a[0] === "rm");
+    expect(removed.map((a) => a.at(-1)!.replace(/-[0-9a-f]{10}$/, ""))).toEqual(["invincible-mcp-everything-server", "invincible-mcp-everything-server", "invincible-mcp-everything-way"]);
+    // (L2: an image's own VOLUMEs.)
+    for (const args of removed) expect(args).toContain("--volumes");
   });
 
   test("one stopped as it starts leaves nothing: its container is removed again once its docker client has ended", async () => {
@@ -120,23 +142,49 @@ describe("a server", () => {
       runner: async (args) => (args[0] === "rm" && order.push("rm"), { code: 0, stdout: args[0] === "info" ? "linux" : "", stderr: "" }),
       spawn: (): ServerProcess => ({ stdin: { write: () => 0, end: () => {} }, stdout: new ReadableStream({}), stderr: new ReadableStream({ start: (c) => c.close() }), exited: new Promise((resolve) => (exit = resolve)), kill: () => (order.push("kill"), setTimeout(() => (order.push("ended"), exit(137)), 5)) }),
     });
-    await (await host.start("everything", pkg, {})).stop();
+    await (await host.start("everything", pkg, opts)).stop();
     expect(order).toEqual(["rm", "kill", "ended", "rm"]);
   });
 
-  test("its volumes are its node's own: another node's on the same Docker, by the same connector's name, are never mounted or removed", async () => {
-    const said = async (node: string) => {
-      const asked: string[][] = [];
-      const argvs: string[][] = [];
-      const host = new McpServerHost({ node, root, bin: "/usr/bin/docker", pause: async () => {}, runner: async (args) => (asked.push(args), { code: 0, stdout: "", stderr: "" }), spawn: (argv): ServerProcess => (argvs.push(argv), { stdin: { write: () => 0, end: () => {} }, stdout: new ReadableStream({}), stderr: new ReadableStream({ start: (c) => c.close() }), exited: new Promise(() => {}), kill: () => {} }) });
-      await host.start("everything", pkg, {});
-      await host.removeVolumes("everything", [], true);
-      return { mounts: argvs[0]!.filter((a) => a.startsWith("type=volume")).map((m) => m.match(/src=([^,]+)/)![1]!), removed: asked.filter((a) => a[0] === "volume" && a[1] === "rm").map((a) => a[2]!) };
-    };
-    const [one, two] = [await said("n_one"), await said("n_two")];
-    expect(one.mounts.filter((v) => two.mounts.includes(v))).toEqual([]);
-    expect(one.removed.filter((v) => two.mounts.includes(v))).toEqual([]);
-    expect(one.removed.length).toBeGreaterThan(0);
+  test("M8: a review's that floods its stderr is ended at its cap, its pipe never read past it, and this node's own turns keep coming", async () => {
+    let pulled = 0;
+    let killed = false;
+    let end: (code: number) => void = () => {};
+    const host = new McpServerHost({
+      node: "n1",
+      root,
+      bin: "/usr/bin/docker",
+      pause: async () => {},
+      runner: async () => ({ code: 0, stdout: "", stderr: "" }),
+      spawn: (): ServerProcess => ({
+        stdin: { write: () => 0, end: () => {} },
+        stdout: new ReadableStream({}),
+        // (As fast as it is read: what is read of it is all that is ever made.)
+        stderr: new ReadableStream({ pull: (c) => (pulled++, c.enqueue(new Uint8Array(64 * 1024).fill(120))) }, { highWaterMark: 0 }),
+        exited: new Promise((resolve) => (end = resolve)),
+        kill: () => ((killed = true), end(137)),
+      }),
+    });
+    const server = await host.probe("everything", pkg, { volume: "vol", env: {} });
+    const began = performance.now();
+    await server.exited;
+    expect(killed).toBe(true);
+    expect(pulled).toBeLessThanOrEqual(3);
+    expect(server.stderr()).toContain("64 KB on stderr");
+    expect(performance.now() - began).toBeLessThan(1_000);
+  });
+
+  test("its volumes are its node's own, by what they are: another node's on the same Docker are never mounted, listed or removed", async () => {
+    const argvs: string[][] = [];
+    for (const node of ["n_one", "n_two"]) {
+      const { host, spawned, asked } = standIn((args) => (args[0] === "volume" && args[1] === "inspect" ? { code: 1 } : { code: 0, stdout: "" }), node);
+      await host.start("everything", pkg, opts);
+      await host.volumes();
+      argvs.push(spawned[0]!.argv.filter((a) => a.includes("dst=/data")));
+      expect(asked.find((a) => a[1] === "ls")!.join(" ")).toContain(`label=dev.invincible.mcp.node=${node}`);
+      expect(asked.find((a) => a[1] === "create")!.join(" ")).toContain("dev.invincible.mcp.kind=data");
+    }
+    expect(argvs[0]).not.toEqual(argvs[1]);
   });
 
   test("one that never starts on a node without Linux's Docker says why", async () => {

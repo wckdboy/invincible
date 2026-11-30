@@ -36,9 +36,16 @@ export const MCP_FORWARD_PORT = 3128;
 export const MCP_WAY_UID = 65532;
 /** The proxy's socket in its folder, mounted read-only at /proxy in the way-out container alone. */
 export const MCP_PROXY_SOCKET = "egress.sock";
-/** The server's user: not root, and not the node's. */
-export const MCP_SERVER_USER = "1000:1000";
+/**
+ * The server's user, and its install's: each its own, from the few no system hands out (systemd's list: 65520 to 65533),
+ * never root, the node's usual 1000, a VM's or a gate's. What Linux counts by user (its processes, its locked memory, its
+ * message queues, its watches) is never counted with the node's, and a server never owns what it runs from.
+ */
+export const MCP_SERVER_USER = "65531:65531";
+export const MCP_INSTALL_USER = "65530:65530";
 
+/** The most an install may bring in from its registry. */
+export const INSTALL_MAX_BYTES = 512 * 1024 * 1024;
 /** The registries' own hosts: an install reaches these alone. */
 export const INSTALL_HOSTS: Record<"npm" | "pypi", readonly { host: string; port: number }[]> = {
   npm: [{ host: "registry.npmjs.org", port: 443 }],
@@ -48,18 +55,24 @@ export const INSTALL_HOSTS: Record<"npm" | "pypi", readonly { host: string; port
   ],
 };
 
-/** A short tag of a package's pin (registry, name, version, digest, file): its install's volume is named by it. */
+/** A package's pin (registry, name, version, digest, file) as a short tag: what an install is recorded under. */
 export function pinTag(pkg: Pick<ConnectorPackage, "registry" | "name" | "version" | "digest" | "file">): string {
   const pin = { registry: pkg.registry, name: pkg.name, version: pkg.version, digest: pkg.digest, file: pkg.file ?? null };
-  return [...sha256Bytes(utf8(canonical(pin))).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return hexOf(sha256Bytes(utf8(canonical(pin))).slice(0, 16));
 }
+const hexOf = (bytes: Uint8Array): string => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 /** A node's own part of its volumes' names: two nodes on one Docker (a scratch one beside a live one) never share a connector's. */
-const nodeTag = (node: string): string => [...sha256Bytes(utf8(node)).slice(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
-export const mcpDataVolume = (node: string, id: string): string => `invincible-mcp-${nodeTag(node)}-${id}-data`;
-export const mcpPackageVolume = (node: string, id: string, pkg: Parameters<typeof pinTag>[0]): string => `invincible-mcp-${nodeTag(node)}-${id}-pkg-${pinTag(pkg)}`;
+const nodeTag = (node: string): string => hexOf(sha256Bytes(utf8(node)).slice(0, 6));
+/**
+ * A server's data, by its package's origin (core's packageOrigin: its connector's id and the package's name, whatever its
+ * version): an update keeps it, and another package under the same id has another.
+ */
+export const mcpDataVolume = (node: string, origin: string): string => `invincible-mcp-${nodeTag(node)}-data-${hexOf(sha256Bytes(utf8(origin)).slice(0, 16))}`;
+/** Where one install of a package goes: a volume of its own each time, live once it is checked and recorded, never reused. */
+export const mcpInstallVolume = (node: string, id: string, tag: string): string => `invincible-mcp-${nodeTag(node)}-${id}-pkg-${tag}`;
 export const mcpContainer = (id: string, role: "server" | "way" | "install", tag: string): string => `invincible-mcp-${id}-${role}-${tag}`;
-export const newTag = (): string => [...randomBytes(5)].map((b) => b.toString(16).padStart(2, "0")).join("");
+export const newTag = (): string => hexOf(randomBytes(5));
 
 /** The image an npm or PyPI package runs in (the workshop's: Node.js with npm, Python with venv and pip); an image's own by its digest. */
 export const runImage = (pkg: Pick<ConnectorPackage, "registry" | "name" | "digest">, workshop = DEFAULT_IMAGE): string => (pkg.registry === "oci" ? `${pkg.name}@${pkg.digest}` : workshop);
@@ -69,8 +82,11 @@ export const commandPath = (pkg: Pick<ConnectorPackage, "registry">, command: st
 
 const labelArgs = (id: string, node: string, role: string): string[] => ["--label", `${MCP_LABEL}=${id}`, "--label", `${MCP_LABEL}.node=${node}`, "--label", `${MCP_LABEL}.role=${role}`];
 
+/** Docker keeps nothing of what a container writes (M8): what is read of it is read as it comes, and bounded. */
+const UNLOGGED = ["--log-driver", "none"] as const;
 /** What every container of a package's server is held to. */
 const hardening = (user: string, tmpMb: number): string[] => [
+  ...UNLOGGED,
   "--init",
   "--user",
   user,
@@ -128,11 +144,13 @@ const proxyEnv = (): Record<string, string> => {
 
 /**
  * Its install, in the workshop image, before it ever runs: through its way-out container (`way`), whose proxy reaches its
- * registry alone; its package's volume its one writable mount; no secret. The script and its check are in its env.
+ * registry alone; its package's volume its one writable mount, written only with what was checked; no secret. The script
+ * and its check are in its env.
  */
-export function installArgs(o: { id: string; node: string; tag: string; image: string; way: string; volume: string; pkg: ConnectorPackage | Omit<ConnectorPackage, "reviewed" | "lock">; command?: string }): string[] {
+export function installArgs(o: { id: string; node: string; tag: string; image: string; way: string; volume: string; pkg: ConnectorPackage | Omit<ConnectorPackage, "reviewed" | "lock">; command?: string; lock?: string }): string[] {
   const env: Record<string, string> = {
     HOME: "/tmp/home",
+    LOCK: o.lock ?? "",
     ...proxyEnv(),
     REGISTRY: o.pkg.registry,
     NAME: o.pkg.name,
@@ -149,17 +167,21 @@ export function installArgs(o: { id: string; node: string; tag: string; image: s
     mcpContainer(o.id, "install", o.tag),
     "--network",
     `container:${o.way}`,
-    ...hardening(MCP_SERVER_USER, 1024),
+    ...hardening(MCP_INSTALL_USER, 768),
+    // What it unpacks goes into memory of a fixed size (its container's own, under its memory cap), and into its volume only
+    // as it is once it has been checked: an archive that expands past it is refused there, never on the host's disk.
+    "--tmpfs",
+    `/pkg:rw,exec,nosuid,nodev,size=1024m,nr_inodes=300000,uid=${MCP_INSTALL_USER.split(":")[0]},gid=${MCP_INSTALL_USER.split(":")[1]},mode=0755`,
     "--mount",
-    `type=volume,src=${o.volume},dst=/pkg,volume-nocopy`,
+    `type=volume,src=${o.volume},dst=/out,volume-nocopy`,
     "--workdir",
     "/pkg",
     "--cpus",
     "2",
     "--memory",
-    "2g",
+    "3g",
     "--memory-swap",
-    "2g",
+    "3g",
     "--pids-limit",
     "256",
     ...labelArgs(o.id, o.node, "install"),
@@ -175,27 +197,35 @@ export function installArgs(o: { id: string; node: string; tag: string; image: s
 }
 
 /**
- * The server, its stdio the MCP channel: `secrets` are its env's names alone, whose values the docker client is given in
+ * The server, its stdio the MCP channel: `env` are its variables' names alone, whose values the docker client is given in
  * its own environment (spawnServer). `way`: its way-out container, when it declares origins; else no network at all.
+ * `volume`: where its package is installed, read-only (an image has none). `data`: its data's volume; null for a review's,
+ * whose /data is memory of its own container's, so that code you haven't approved never reads what the approved server
+ * kept, nor leaves anything for it. A review's stderr is read (bounded: its problem's words); a running server's goes nowhere.
  */
-export function serverArgs(o: { id: string; node: string; tag: string; pkg: ConnectorPackage; workshop?: string; secrets: readonly string[]; way: string | null }): string[] {
+export function serverArgs(o: { id: string; node: string; tag: string; pkg: ConnectorPackage; workshop?: string; env: readonly string[]; way: string | null; volume: string | null; data: string | null }): string[] {
   const limits = { ...PACKAGE_DEFAULTS, ...o.pkg.limits };
   const memory = `${limits.memoryMb}m`;
   const image = runImage(o.pkg, o.workshop);
-  if (o.pkg.registry !== "oci" && !o.pkg.command) throw new Error("its review names its command");
+  if (o.pkg.registry !== "oci" && (!o.pkg.command || !o.volume)) throw new Error("its review names its command, and its install its volume");
   const start = o.pkg.registry === "oci" ? [] : ["--entrypoint", commandPath(o.pkg, o.pkg.command!)];
+  const [uid, gid] = MCP_SERVER_USER.split(":");
   return [
     "run",
     "--rm",
     "--interactive",
+    "--attach",
+    "stdin",
+    "--attach",
+    "stdout",
+    ...(o.data === null ? ["--attach", "stderr"] : []),
     "--name",
     mcpContainer(o.id, "server", o.tag),
     "--network",
     o.way ? `container:${o.way}` : "none",
     ...hardening(MCP_SERVER_USER, 256),
-    ...(o.pkg.registry === "oci" ? [] : ["--mount", `type=volume,src=${mcpPackageVolume(o.node, o.id, o.pkg)},dst=/pkg,readonly,volume-nocopy`]),
-    "--mount",
-    `type=volume,src=${mcpDataVolume(o.node, o.id)},dst=/data,volume-nocopy`,
+    ...(o.pkg.registry === "oci" ? [] : ["--mount", `type=volume,src=${o.volume},dst=/pkg,readonly,volume-nocopy`]),
+    ...(o.data === null ? ["--tmpfs", `/data:rw,nosuid,nodev,size=256m,uid=${uid},gid=${gid},mode=0700`] : ["--mount", `type=volume,src=${o.data},dst=/data,volume-nocopy`]),
     "--workdir",
     "/data",
     "--cpus",
@@ -208,10 +238,12 @@ export function serverArgs(o: { id: string; node: string; tag: string; pkg: Conn
     "128",
     "--ulimit",
     "nofile=1024:1024",
+    "--ulimit",
+    "core=0:0",
     ...labelArgs(o.id, o.node, "server"),
     ...Object.entries({ HOME: "/data", TMPDIR: "/tmp", ...(o.way ? proxyEnv() : {}) }).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
-    // Each secret by its name alone: its value is in the docker client's environment, never in its arguments.
-    ...o.secrets.flatMap((name) => ["--env", name]),
+    // Each variable by its name alone: its value is in the docker client's environment, never in its arguments.
+    ...o.env.flatMap((name) => ["--env", name]),
     ...start,
     image,
     ...o.pkg.args,
@@ -219,15 +251,17 @@ export function serverArgs(o: { id: string; node: string; tag: string; pkg: Conn
 }
 
 /**
- * A new volume given to the server's user (a fresh Docker volume is root's): `chown` alone, as root with the one
- * capability it needs, no network and nothing of any package's, in the workshop image. Every mount of a package's volume
+ * A new volume given to its user (the install's for a package's, the server's for its data: a fresh Docker volume is
+ * root's): `chown` alone, as root with the one capability it needs, no network and nothing of any package's, in the
+ * workshop image. Every mount of a package's volume
  * is `volume-nocopy`: Docker would otherwise give an empty volume the owner of the folder it is mounted on (root's, where
  * a `--workdir` made it), whatever this gave it (seen on Ultra, 30 November 2026).
  */
-export function ownArgs(o: { volume: string; image: string }): string[] {
+export function ownArgs(o: { volume: string; image: string; user: string }): string[] {
   return [
     "run",
     "--rm",
+    ...UNLOGGED,
     "--network",
     "none",
     "--user",
@@ -244,52 +278,77 @@ export function ownArgs(o: { volume: string; image: string }): string[] {
     "--entrypoint",
     "/bin/chown",
     o.image,
-    MCP_SERVER_USER,
+    o.user,
     "/v",
   ];
 }
 
 /**
- * The install, in its container: npm's or pip's into /pkg, running no package's scripts (npm's --ignore-scripts; for
- * PyPI wheels alone, which install by copying, never an sdist's build), then the node's check of what it installed
- * (INSTALL_CHECK_PY), whose last line is what it found. The wheel the digest is of is fetched and checked first, alone,
- * before pip installs it and its dependencies. Exit 3: what was installed isn't what you reviewed.
+ * The install, in its container, running no package's scripts (npm's --ignore-scripts; for PyPI wheels alone, which install
+ * by copying, never an sdist's build): its dependencies resolved to a lock and nothing installed; the lock held to its review
+ * (INSTALL_CHECK_PY: its digest, its registry, a digest for every package); then exactly that lock installed (`npm ci`, pip's
+ * --require-hashes), each package checked against its digest; then what is there checked, and its command. `LOCK`: the lock
+ * it was reviewed with, as this node kept it, so that an install made again is of the same packages. Exit 3: not what was
+ * reviewed.
  */
 export const INSTALL_SCRIPT = `set -o pipefail
 mkdir -p "$HOME" || exit 1
 cd /pkg || exit 1
-[ -z "$(ls -A /pkg)" ] || { echo "its package's volume wasn't empty" >&2; exit 1; }
+[ -z "$(ls -A /out)" ] || { echo "its package's volume wasn't empty" >&2; exit 1; }
+NPM="--ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error --cache /tmp/npm-cache --registry https://registry.npmjs.org/"
+PIP="--quiet --disable-pip-version-check --only-binary=:all: --no-cache-dir --index-url https://pypi.org/simple"
+said() { tail -n 20 /tmp/out >&2; exit 1; }
 case "$REGISTRY" in
 npm)
-  printf '{"name":"invincible-mcp-package","version":"0.0.0","private":true}\\n' > package.json || exit 1
-  npm install --ignore-scripts --no-audit --no-fund --no-update-notifier --save-exact --loglevel=error --cache /tmp/npm-cache --registry https://registry.npmjs.org/ -- "$NAME@$VERSION" > /tmp/out 2>&1 || { tail -n 20 /tmp/out >&2; exit 1; }
-  /usr/bin/python3 -I -c "$CHECK" npm /pkg "$NAME" "$VERSION" "$DIGEST" "$COMMAND"
+  if [ -n "$LOCK" ]; then
+    /usr/bin/python3 -I -c "$CHECK" npm-unpack /pkg "$NAME" "$VERSION" || exit $?
+  else
+    printf '{"name":"invincible-mcp-package","version":"0.0.0","private":true}\\n' > package.json || exit 1
+    npm install --package-lock-only --save-exact $NPM -- "$NAME@$VERSION" > /tmp/out 2>&1 || said
+  fi
+  /usr/bin/python3 -I -c "$CHECK" npm-lock /pkg "$NAME" "$VERSION" "$DIGEST" || exit $?
+  npm ci --omit=dev $NPM > /tmp/out 2>&1 || said
+  found=$(/usr/bin/python3 -I -c "$CHECK" npm /pkg "$NAME" "$VERSION" "$DIGEST" "$COMMAND") || exit $?
   ;;
 pypi)
-  /usr/bin/python3 -m venv /pkg/venv > /tmp/out 2>&1 || { tail -n 20 /tmp/out >&2; exit 1; }
-  /pkg/venv/bin/pip download --quiet --disable-pip-version-check --no-deps --only-binary=:all: --no-cache-dir --index-url https://pypi.org/simple --dest /tmp/dl -- "$NAME==$VERSION" > /tmp/out 2>&1 || { tail -n 20 /tmp/out >&2; exit 1; }
-  /usr/bin/python3 -I -c "$CHECK" wheel /tmp/dl "$NAME" "$VERSION" "$DIGEST" "$FILE" || exit $?
-  /pkg/venv/bin/pip install --quiet --disable-pip-version-check --only-binary=:all: --no-cache-dir --index-url https://pypi.org/simple --report /tmp/report.json "/tmp/dl/$FILE" > /tmp/out 2>&1 || { tail -n 20 /tmp/out >&2; exit 1; }
-  /usr/bin/python3 -I -c "$CHECK" pypi /pkg "$NAME" "$VERSION" "$DIGEST" "$COMMAND" "$FILE" /tmp/report.json
+  /usr/bin/python3 -m venv /pkg/venv > /tmp/out 2>&1 || said
+  if [ -n "$LOCK" ]; then
+    /usr/bin/python3 -I -c "$CHECK" pypi-unpack /tmp/requirements.txt "$NAME" "$VERSION" "$DIGEST" || exit $?
+  else
+    /pkg/venv/bin/pip download $PIP --no-deps --dest /tmp/dl -- "$NAME==$VERSION" > /tmp/out 2>&1 || said
+    /usr/bin/python3 -I -c "$CHECK" wheel /tmp/dl "$NAME" "$VERSION" "$DIGEST" "$FILE" || exit $?
+    /pkg/venv/bin/pip install $PIP --dry-run --ignore-installed --report /tmp/report.json "/tmp/dl/$FILE" > /tmp/out 2>&1 || said
+    /usr/bin/python3 -I -c "$CHECK" pypi-lock /tmp/requirements.txt "$NAME" "$VERSION" "$DIGEST" "$FILE" /tmp/report.json || exit $?
+  fi
+  /pkg/venv/bin/pip install $PIP --no-deps --require-hashes -r /tmp/requirements.txt > /tmp/out 2>&1 || said
+  found=$(/usr/bin/python3 -I -c "$CHECK" pypi /pkg "$NAME" "$VERSION" "$DIGEST" "$COMMAND" /tmp/requirements.txt) || exit $?
   ;;
 *)
   echo "no install for $REGISTRY" >&2; exit 1
   ;;
-esac`;
+esac
+cp -a /pkg/. /out/ || { echo "its package's volume couldn't be written" >&2; exit 1; }
+printf '%s\\n' "$found"`;
 
 /**
- * The node's check of an install (Python 3.9's or later, standard library alone). Exit 3: what was installed isn't
- * what was reviewed (another version, another digest); exit 1: it can't be held to anything (a package from anywhere
- * but its registry, one without a digest, no command to start). Its last line on stdout, at exit 0: the lock (every
- * package it installed, by name, version and digest, as one sha256, base64url) and its command.
+ * The node's check of an install (Python 3.9's or later, standard library alone). Exit 3: what was resolved isn't what was
+ * reviewed (another version, another digest); exit 1: it can't be held to anything (a package from anywhere but its
+ * registry, one without a digest, no command to start).
  *
- * - `npm <root> <name> <version> <digest> <command>`: npm's lockfile names the package at that version with that
- *   integrity; every other entry is the registry's, with a sha512 integrity; its command is one of its bins.
+ * - `npm-lock <root> <name> <version> <digest>`: npm's lockfile names the package at that version with that integrity, and
+ *   every other entry is the registry's, with a sha512 integrity: before anything is installed from it.
+ * - `npm … <command>`: the same of the lock `npm ci` installed, and its command is one of its bins.
  * - `wheel <dir> <name> <version> <digest> <file>`: pip fetched exactly that wheel, and its sha256 is the digest.
- * - `pypi <root> <name> <version> <digest> <command> <file> <report>`: pip's report installed that wheel and the rest from
- *   PyPI's files, each with its sha256; its command is one of its console scripts.
+ * - `pypi-lock <requirements> <name> <version> <digest> <file> <report>`: pip's report (a dry run's) resolved to that wheel
+ *   and the rest to PyPI's wheels, each with its sha256: written as the requirements pip then installs, each by its hash.
+ * - `pypi <root> <name> <version> <digest> <command> <requirements>`: its command is one of its console scripts.
+ * - `npm-unpack` and `pypi-unpack`: the lock this node kept (LOCK), written where the install reads it, and checked as one
+ *   resolved now.
+ *
+ * Its last line on stdout, at exit 0 of the last of them: the lock (every package it installed, by name, version and
+ * digest, as one sha256, base64url), its command, and the lock itself (`pins`: gzip, base64; null past 96 KB).
  */
-export const INSTALL_CHECK_PY = String.raw`import base64, configparser, glob, hashlib, json, os, re, sys
+export const INSTALL_CHECK_PY = String.raw`import base64, configparser, glob, gzip, hashlib, io, json, os, re, sys
 def fail(why, code=1):
     print(why, file=sys.stderr)
     sys.exit(code)
@@ -304,7 +363,8 @@ def load(path):
     if len(text) > 64 * 1024 * 1024:
         fail("what it installed holds JSON too long to read")
     depth = 0
-    for m in re.finditer(r'"(?:[^"\\]|\\.)*"|[\[{]|[\]}]', text, re.S):
+    # (A string that never ends is one match to the end, never a start at each of its quotes.)
+    for m in re.finditer(r'"(?:[^"\\]|\\.)*(?:"|\\?\Z)|[\[{]|[\]}]', text, re.S):
         c = m.group()[0]
         if c in "[{":
             depth += 1
@@ -322,9 +382,19 @@ def choose(commands, wanted, name):
     if len(commands) != 1:
         fail(name + " has " + str(len(commands)) + " commands; name the one to start (" + ", ".join(sorted(commands)[:20]) + ")")
     return next(iter(commands))
-kind = sys.argv[1]
-if kind == "npm":
-    root, name, version, digest, wanted = sys.argv[2:7]
+KEPT = 96 * 1024
+def pins(text):
+    kept = base64.b64encode(gzip.compress(text.encode(), mtime=0)).decode()
+    return kept if len(kept) <= KEPT else None
+def unpack():
+    try:
+        data = gzip.GzipFile(fileobj=io.BytesIO(base64.b64decode(os.environ["LOCK"], validate=True))).read(16 * 1024 * 1024 + 1)
+    except (OSError, ValueError, EOFError):
+        fail("the lock this node kept can't be read")
+    if len(data) > 16 * 1024 * 1024:
+        fail("the lock this node kept is too long to read")
+    return data.decode()
+def npm_lock(root, name, version, digest):
     try:
         lock = load(os.path.join(root, "package-lock.json"))
     except (OSError, ValueError):
@@ -341,7 +411,7 @@ if kind == "npm":
     for path, entry in packages.items():
         if path == "":
             continue
-        if not isinstance(entry, dict) or not path.startswith("node_modules/") or entry.get("link"):
+        if not isinstance(entry, dict) or not path.startswith("node_modules/") or ".." in path.split("/") or entry.get("link"):
             fail(path[:200] + " isn't a package of the registry's")
         resolved, integrity = entry.get("resolved"), entry.get("integrity")
         if not isinstance(resolved, str) or not resolved.startswith("https://registry.npmjs.org/"):
@@ -349,6 +419,33 @@ if kind == "npm":
         if not isinstance(integrity, str) or re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", integrity) is None:
             fail(path[:200] + " has no sha512 digest")
         entries.append([path, str(entry.get("version")), integrity])
+    return entries
+norm = lambda n: re.sub(r"[-_.]+", "-", str(n)).lower()
+LINE = re.compile(r"([a-z0-9][a-z0-9-]*)==([A-Za-z0-9.!+_-]+) --hash=sha256:([a-f0-9]{64})")
+def requirements(text, name, version, digest):
+    entries = []
+    for line in text.splitlines():
+        m = LINE.fullmatch(line)
+        if m is None:
+            fail("its lock holds something other than packages and their hashes")
+        entries.append(list(m.groups()))
+    if [norm(name), version, digest.split(":", 1)[1]] not in entries:
+        fail("pip didn't resolve " + name + " " + version + " to the wheel reviewed", 3)
+    if len(set(e[0] for e in entries)) != len(entries):
+        fail("its lock names a package twice")
+    return entries
+kind = sys.argv[1]
+if kind == "npm-unpack":
+    root, name, version = sys.argv[2:5]
+    with open(os.path.join(root, "package-lock.json"), "w") as f:
+        f.write(unpack())
+    with open(os.path.join(root, "package.json"), "w") as f:
+        json.dump({"name": "invincible-mcp-package", "version": "0.0.0", "private": True, "dependencies": {name: version}}, f)
+elif kind == "npm-lock":
+    npm_lock(*sys.argv[2:6])
+elif kind == "npm":
+    root, name, version, digest, wanted = sys.argv[2:7]
+    entries = npm_lock(root, name, version, digest)
     try:
         meta = load(os.path.join(root, "node_modules", name, "package.json"))
     except (OSError, ValueError):
@@ -361,7 +458,9 @@ if kind == "npm":
     command = choose([b for b in bins if isinstance(b, str) and COMMAND.fullmatch(b)], wanted, name)
     if not os.path.exists(os.path.join(root, "node_modules", ".bin", command)):
         fail(name + "'s command " + command + " wasn't installed")
-    print(json.dumps({"lock": {"digest": lock_of(entries), "packages": len(entries)}, "command": command}))
+    with open(os.path.join(root, "package-lock.json"), encoding="utf-8") as f:
+        kept = pins(f.read())
+    print(json.dumps({"lock": {"digest": lock_of(entries), "packages": len(entries)}, "command": command, "pins": kept}))
 elif kind == "wheel":
     folder, name, version, digest, file = sys.argv[2:7]
     fetched = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
@@ -371,35 +470,45 @@ elif kind == "wheel":
         got = "sha256:" + hashlib.sha256(f.read()).hexdigest()
     if got != digest:
         fail("digest mismatch: " + file + " is " + got + ", not the " + digest + " reviewed", 3)
-elif kind == "pypi":
-    root, name, version, digest, wanted, file, report_path = sys.argv[2:9]
+elif kind == "pypi-unpack":
+    path, name, version, digest = sys.argv[2:6]
+    text = unpack()
+    requirements(text, name, version, digest)
+    with open(path, "w") as f:
+        f.write(text)
+elif kind == "pypi-lock":
+    path, name, version, digest, file, report_path = sys.argv[2:8]
     try:
         report = load(report_path)
     except (OSError, ValueError):
         fail("pip wrote no report it can be held to")
     items = report.get("install") if isinstance(report, dict) else None
     if not isinstance(items, list) or not items:
-        fail("pip installed nothing")
-    norm = lambda n: re.sub(r"[-_.]+", "-", str(n)).lower()
-    entries, top = [], None
+        fail("pip resolved nothing")
+    lines = []
     for item in items:
         meta = item.get("metadata") or {}
         info = item.get("download_info") or {}
         url = str(info.get("url", ""))
-        hashes = (info.get("archive_info") or {}).get("hashes") or {}
-        sha = hashes.get("sha256")
+        sha = ((info.get("archive_info") or {}).get("hashes") or {}).get("sha256")
         if norm(meta.get("name")) == norm(name):
             if str(meta.get("version")) != version or url != "file:///tmp/dl/" + file:
-                fail("pip installed another " + name + " than " + version, 3)
-            top = item
+                fail("pip resolved another " + name + " than " + version, 3)
             sha = digest.split(":", 1)[1]
         elif not url.startswith("https://files.pythonhosted.org/") or not url.endswith(".whl"):
             fail(str(meta.get("name"))[:100] + " isn't a wheel of PyPI's")
         if not isinstance(sha, str) or re.fullmatch(r"[a-f0-9]{64}", sha) is None:
             fail(str(meta.get("name"))[:100] + " has no sha256 digest")
-        entries.append([norm(meta.get("name")), str(meta.get("version")), sha])
-    if top is None:
-        fail("pip didn't install " + name, 3)
+        lines.append(norm(meta.get("name")) + "==" + str(meta.get("version")) + " --hash=sha256:" + sha)
+    text = "\n".join(sorted(lines)) + "\n"
+    requirements(text, name, version, digest)
+    with open(path, "w") as f:
+        f.write(text)
+elif kind == "pypi":
+    root, name, version, digest, wanted, path = sys.argv[2:8]
+    with open(path) as f:
+        text = f.read()
+    entries = requirements(text, name, version, digest)
     scripts = set()
     for info in glob.glob(os.path.join(root, "venv", "lib", "python3*", "site-packages", "*.dist-info")):
         if norm(os.path.basename(info)[: -len(".dist-info")].rsplit("-", 1)[0]) != norm(name):
@@ -417,7 +526,7 @@ elif kind == "pypi":
     command = choose(scripts, wanted, name)
     if not os.path.exists(os.path.join(root, "venv", "bin", command)):
         fail(name + "'s command " + command + " wasn't installed")
-    print(json.dumps({"lock": {"digest": lock_of(entries), "packages": len(entries)}, "command": command}))
+    print(json.dumps({"lock": {"digest": lock_of(entries), "packages": len(entries)}, "command": command, "pins": pins(text)}))
 else:
     fail("no check for " + kind)
 `;

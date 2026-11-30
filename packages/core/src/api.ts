@@ -1317,8 +1317,8 @@ export const routes = {
    * its tools. Nothing is installed as a connector until you approve exactly this review.
    */
   reviewPackage: { method: "POST", path: "/api/connectors/package/review", scope: "brain:write", input: PackageReviewInput },
-  /** The reviews waiting for you on this node. */
-  packageReviews: { method: "GET", path: "/api/connectors/package/reviews", scope: "mind:read", input: null },
+  /** The reviews waiting for you on this node: what nobody has reviewed yet says in them is yours to read, never an agent's. */
+  packageReviews: { method: "GET", path: "/api/connectors/package/reviews", scope: "brain:write", input: null },
   /** Your yes to one review, as it was shown (its digest): the package's connector is written as you reviewed it. */
   approvePackage: { method: "POST", path: "/api/connectors/package/approve", scope: "brain:write", input: PackageApproveInput },
   /** A new version of a package's connector prepared for your review: the version installed runs until you approve it. */
