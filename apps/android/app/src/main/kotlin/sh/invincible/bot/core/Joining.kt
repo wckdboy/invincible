@@ -28,7 +28,7 @@ class Joining(val invite: Invite, val device: String, private val transport: Pai
         /** Refused as asked; asking again may do. */
         class Refused(why: String) : Stop(why)
         /** This key is enrolled already (approved earlier, then the app was closed): a signed request will tell. */
-        class AlreadyEnrolled : Stop("This phone is already in the fleet.")
+        class AlreadyEnrolled : Stop("This ${ThisDevice.kind} is already in the fleet.")
         /** Approved while the app was away, or not: the status proof will tell. */
         class AlreadyUsed : Stop("This invite was already used.")
         /** No answer. Nothing is lost: the invite still holds. */

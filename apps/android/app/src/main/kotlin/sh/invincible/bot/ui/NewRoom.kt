@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.Json
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.get
 import sh.invincible.bot.core.string
 
@@ -58,7 +59,7 @@ internal fun NewRoomSheet(app: AppModel, close: () -> Unit, made: (String) -> Un
     val scope = rememberCoroutineScope()
     fun create() {
         val client = app.client ?: run {
-            problem = "This phone isn't connected to its node."
+            problem = "This ${ThisDevice.kind} isn't connected to its node."
             return
         }
         making = true

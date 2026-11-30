@@ -46,6 +46,7 @@ import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.Loops
 import sh.invincible.bot.core.Roster
 import sh.invincible.bot.core.SignInAsk
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.bool
 import sh.invincible.bot.core.double
 import sh.invincible.bot.core.get
@@ -164,7 +165,7 @@ internal fun SignedInAsk(p: Json, w: SignInAsk.Ask, answer: (Boolean) -> Unit) {
             Text(w.codeLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Decision(no = "Decline", yes = "Approve", onNo = { answer(false) }, onYes = { answer(true) })
         } else {
-            Text("Only a device that may do all of this can approve it, and this phone can't: approve it on one that can.", style = MaterialTheme.typography.bodyMedium)
+            Text("Only a device that may do all of this can approve it, and this ${ThisDevice.kind} can't: approve it on one that can.", style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(onClick = { answer(false) }) { Text("Decline") }
         }
     }

@@ -96,8 +96,8 @@ class PrimaryNameTest {
 
     @Test fun theAppIsInvincibleWhateverItsAgentIsNamed() {
         assertTrue(sources.getValue("Settings.kt").contains("\"A newer Invincible is out\""))
-        // (The web's reachCard, of a phone.)
-        assertTrue(sources.getValue("ReachCard.kt").contains("\"It can't reach this phone when Invincible is closed.\""))
+        // (The web's reachCard, of what this device is, as the iPhone's and the iPad's.)
+        assertTrue(sources.getValue("ReachCard.kt").contains("\"It can't reach this \${ThisDevice.kind} when Invincible is closed.\""))
         assertTrue(sources.getValue("AgentsScreen.kt").contains("To use Invincible here again, join with a fresh invite."))
     }
 

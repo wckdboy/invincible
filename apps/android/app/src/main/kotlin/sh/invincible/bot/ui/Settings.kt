@@ -67,6 +67,7 @@ import sh.invincible.bot.core.Primary
 import sh.invincible.bot.core.Providers
 import sh.invincible.bot.core.Seats
 import sh.invincible.bot.core.SettingsWords
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.ThisPhone
 import sh.invincible.bot.core.Usage
 import sh.invincible.bot.core.get
@@ -481,7 +482,7 @@ private fun NotificationsSection(app: AppModel, open: (String) -> Unit) {
         // The switch, and how they stand under it, as the web's "Notifications on this device".
         add {
             SettingRow(
-                "Notifications on this phone",
+                "Notifications on this ${ThisDevice.kind}",
                 modifier = Modifier.toggleable(value = on, enabled = !busy, role = Role.Switch) { want ->
                     if (!want) act { Notices.turnOff(context, it) }
                     else if (Build.VERSION.SDK_INT >= 33 && !Notices.allowed(context)) ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -489,14 +490,14 @@ private fun NotificationsSection(app: AppModel, open: (String) -> Unit) {
                 },
                 sub = when {
                     !on -> "Off. ${Primary.name} can tell you here when something needs you: an approval, a question, a finding, work that ended."
-                    instant != null -> "On, and instant: they come through $instant (UnifiedPush), encrypted to this phone, so its push server can't read them."
-                    else -> "On. This phone collects them from your node about every 15 minutes (Android may wait longer while it sleeps)."
+                    instant != null -> "On, and instant: they come through $instant (UnifiedPush), encrypted to this ${ThisDevice.kind}, so its push server can't read them."
+                    else -> "On. This ${ThisDevice.kind} collects them from your node about every 15 minutes (Android may wait longer while it sleeps)."
                 },
                 trail = { Switch(checked = on, onCheckedChange = null, enabled = !busy) },
             )
         }
         if (on && instant == null && asked != null && trouble == null) {
-            add { NoteRow("Asking ${UnifiedPush.label(context, asked)} for this phone's address: they're collected until it gives one.") }
+            add { NoteRow("Asking ${UnifiedPush.label(context, asked)} for this ${ThisDevice.kind}'s address: they're collected until it gives one.") }
         }
         if (on && instant == null) {
             when (distributors.size) {
@@ -512,14 +513,14 @@ private fun NotificationsSection(app: AppModel, open: (String) -> Unit) {
                     val d = distributors.single()
                     SettingRow(
                         "Make them instant",
-                        sub = "Through ${UnifiedPush.label(context, d)}, encrypted to this phone.",
+                        sub = "Through ${UnifiedPush.label(context, d)}, encrypted to this ${ThisDevice.kind}.",
                         trail = { AnswerPill("Turn on", onClick = { act { Notices.makeInstant(context, it, d) } }, enabled = !busy) },
                     )
                 }
                 else -> add {
                     SettingRow(
                         "Make them instant",
-                        sub = "Through one of the distributors on this phone, encrypted to it:",
+                        sub = "Through one of the distributors on this ${ThisDevice.kind}, encrypted to it:",
                         under = {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
                                 for (d in distributors) AnswerPill(UnifiedPush.label(context, d), onClick = { act { Notices.makeInstant(context, it, d) } }, enabled = !busy)
@@ -552,7 +553,7 @@ private fun NotificationsSection(app: AppModel, open: (String) -> Unit) {
             add {
                 SettingRow(
                     null,
-                    sub = "A notification to this phone, now, to see that it arrives.",
+                    sub = "A notification to this ${ThisDevice.kind}, now, to see that it arrives.",
                     trail = {
                         AnswerPill("Send a test", enabled = !busy, onClick = {
                             act { client ->

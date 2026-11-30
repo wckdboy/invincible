@@ -72,7 +72,7 @@ class SignIn(
         /** The node, or this app, said no: what it said, in plain words. */
         class Refused(why: String) : Stop(why)
         /** This phone's key is in the fleet already: a sign-in can't enrol it again. */
-        class AlreadyEnrolled : Stop("This phone's key is already in your fleet.")
+        class AlreadyEnrolled : Stop("This ${ThisDevice.kind}'s key is already in your fleet.")
         /** The node's proof of which node it is didn't hold: nothing more is asked of it. */
         class Unproven : Stop("Your node's proof of which node it is didn't hold. Stopping here, to be safe.")
         /** The provider's answer came back without a ticket (the node's fixed list of reasons). */
@@ -259,9 +259,9 @@ class SignIn(
             val said = runCatching { Json.parse(String(data, Charsets.UTF_8))["error"].string }.getOrNull() ?: ""
             return when {
                 status == 409 && "already enrolled" in said -> Stop.AlreadyEnrolled()
-                status == 401 && "clock skew" in said -> Stop.Refused("This phone's clock is more than a minute from your node's. Set its time to set itself, then try again.")
+                status == 401 && "clock skew" in said -> Stop.Refused("This ${ThisDevice.kind}'s clock is more than a minute from your node's. Set its time to set itself, then try again.")
                 status == 401 && step == "finish" -> Stop.Refused("Your node couldn't finish this sign-in: it expired, or didn't match. Start again.")
-                status == 401 -> Stop.Refused("Your node didn't take this phone's signature. Try again.")
+                status == 401 -> Stop.Refused("Your node didn't take this ${ThisDevice.kind}'s signature. Try again.")
                 status == 403 && "not enabled" in said -> Stop.Refused(SsoCallbackError.NOT_CONFIGURED.words)
                 status == 429 -> Stop.Refused("Too many sign-ins from here just now. Wait a minute, then try again.")
                 status == 503 && "public origin" in said -> Stop.Refused("Your node has no public address for sign-in yet. Set one in Fleet → Easy Connect, or use an invite.")

@@ -24,6 +24,7 @@ import sh.invincible.bot.app.Notices
 import sh.invincible.bot.app.UnifiedPush
 import sh.invincible.bot.core.NodeError
 import sh.invincible.bot.core.Reach
+import sh.invincible.bot.core.ThisDevice
 
 /**
  * The card at the top of the primary's home while it can't reach this phone when Invincible is closed (the web app's and the
@@ -59,9 +60,9 @@ fun ReachCard(app: AppModel) {
         if (granted) start() else said = "Android won't show them until notifications are allowed for Invincible."
     }
     Panel {
-        Text("It can't reach this phone when Invincible is closed.", style = MaterialTheme.typography.titleSmallEmphasized)
+        Text("It can't reach this ${ThisDevice.kind} when Invincible is closed.", style = MaterialTheme.typography.titleSmallEmphasized)
         when {
-            shown.offElsewhere -> Text("They were turned off for this phone on another device of yours.", style = MaterialTheme.typography.bodyMedium)
+            shown.offElsewhere -> Text("They were turned off for this ${ThisDevice.kind} on another device of yours.", style = MaterialTheme.typography.bodyMedium)
             shown.lost != null -> Text(shown.lost, style = MaterialTheme.typography.bodyMedium)
         }
         if (shown.step == Reach.Step.SETTINGS) Text("Android isn't showing them: notifications are off for Invincible.", style = MaterialTheme.typography.bodyMedium, color = brand.needs)

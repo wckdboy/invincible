@@ -49,6 +49,7 @@ import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.app.JoinModel
 import sh.invincible.bot.app.JoinModel.Stage
 import sh.invincible.bot.core.Connect
+import sh.invincible.bot.core.ThisDevice
 
 /**
  * Joining your node, one calm screen with one way on at its foot, as the PWA's pairing and connect pages and the Apple
@@ -109,12 +110,12 @@ fun JoinScreen(app: AppModel) {
                 is Stage.SignedIn -> SignedIn(stage)
                 Stage.Approved -> Said("Approved and verified. Welcome to the fleet.")
                 Stage.RefusedKey -> {
-                    Problem("This phone's key is in the fleet already, but its node doesn't take it now. Forget the key here, then join again with a fresh invite or sign in.")
-                    OutlinedButton(onClick = model::forget, modifier = Modifier.heightIn(min = Space.touch)) { Text("Forget this phone's key") }
+                    Problem("This ${ThisDevice.kind}'s key is in the fleet already, but its node doesn't take it now. Forget the key here, then join again with a fresh invite or sign in.")
+                    OutlinedButton(onClick = model::forget, modifier = Modifier.heightIn(min = Space.touch)) { Text("Forget this ${ThisDevice.kind}'s key") }
                 }
                 Stage.Entering, Stage.Asking -> {
                     Text(
-                        "Paste the invite link your node gave you, or open it on this phone. Or type your node's address to sign in, where it offers that.",
+                        "Paste the invite link your node gave you, or open it on this ${ThisDevice.kind}. Or type your node's address to sign in, where it offers that.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -135,7 +136,7 @@ fun JoinScreen(app: AppModel) {
                         value = s.name,
                         onValueChange = model::rename,
                         enabled = stage == Stage.Entering,
-                        label = { Text("This phone's name, as your devices list it") },
+                        label = { Text("This ${ThisDevice.kind}'s name, as your devices list it") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -144,7 +145,7 @@ fun JoinScreen(app: AppModel) {
             }
             Spacer(Modifier.height(Space.s4))
             Text(
-                "This phone makes a key of its own, kept in its secure hardware and never sent anywhere. Every request it makes is signed with it.",
+                "This ${ThisDevice.kind} makes a key of its own, kept in its secure hardware and never sent anywhere. Every request it makes is signed with it.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.Start),
@@ -239,7 +240,7 @@ private fun SigningIn(stage: Stage.SigningIn, s: JoinModel.State, model: JoinMod
             stage.finishing -> "Finishing the sign-in with $place…"
             !stage.opened -> "Asking $place to start the sign-in…"
             stage.byCode -> "Sign in with ${stage.provider.title} in your browser. Your node's page then shows a completion code: copy it, and paste it here."
-            else -> "Sign in with ${stage.provider.title} in your browser, then connect this phone on your node's page. Invincible comes back here by itself."
+            else -> "Sign in with ${stage.provider.title} in your browser, then connect this ${ThisDevice.kind} on your node's page. Invincible comes back here by itself."
         },
     )
     if (stage.byCode) {
@@ -269,7 +270,7 @@ private fun SigningIn(stage: Stage.SigningIn, s: JoinModel.State, model: JoinMod
 /** Signed in: everyday use now, and the code another device of yours approves the rest by (the web's "One more step"). */
 @Composable
 private fun SignedIn(stage: Stage.SignedIn) {
-    Said("Signed in and verified. This phone can talk to your agent and read now. To manage your fleet, its keys and how your agent works too, another device of yours must approve it.")
+    Said("Signed in and verified. This ${ThisDevice.kind} can talk to your agent and read now. To manage your fleet, its keys and how your agent works too, another device of yours must approve it.")
     Text(
         stage.code,
         fontSize = 44.sp,

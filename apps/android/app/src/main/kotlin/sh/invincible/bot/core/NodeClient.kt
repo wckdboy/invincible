@@ -51,7 +51,7 @@ class NodeError(
         /** The node at this address isn't this phone's: it proved to be [other], or its proof failed (null). */
         fun notYours(other: String?): NodeError = NodeError(
             0,
-            other?.let { "It proved to be another node (${it.drop(2).take(8)}), not the one this phone paired with." } ?: "Its proof of which node it is didn't hold.",
+            other?.let { "It proved to be another node (${it.drop(2).take(8)}), not the one this ${ThisDevice.kind} paired with." } ?: "Its proof of which node it is didn't hold.",
             notYourNode = other ?: "",
         )
 
@@ -181,7 +181,7 @@ class NodeClient(
         when ((e as? NotSent)?.cause ?: e) {
             is SocketTimeoutException -> "No answer from $host in time."
             is java.net.ConnectException -> "Nothing answers at $host. Is the node running?"
-            is java.net.UnknownHostException -> "$host can't be found from this phone. Is it on your tailnet?"
+            is java.net.UnknownHostException -> "$host can't be found from this ${ThisDevice.kind}. Is it on your tailnet?"
             is javax.net.ssl.SSLException -> "$host's certificate wasn't accepted."
             else -> "Lost the connection to $host."
         },

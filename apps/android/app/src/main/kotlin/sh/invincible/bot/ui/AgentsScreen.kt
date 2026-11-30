@@ -56,6 +56,7 @@ import sh.invincible.bot.core.Roster
 import sh.invincible.bot.core.RosterRow
 import sh.invincible.bot.core.Primary
 import sh.invincible.bot.core.AgentMark
+import sh.invincible.bot.core.ThisDevice
 
 /**
  * The agents, the app's home: the primary first (its row opens its chat), then each agent with its state's ring and
@@ -161,19 +162,19 @@ internal fun Refused(app: AppModel, p: NodeError) {
     when {
         // The node at this address isn't this phone's (NodePin): nothing more is sent to it.
         p.notYourNode != null -> Column {
-            Problem("This isn't the node this phone paired with. ${p.message} Nothing more is sent to it. If you set your node up anew at this address, forget it here, then join with a fresh invite.")
+            Problem("This isn't the node this ${ThisDevice.kind} paired with. ${p.message} Nothing more is sent to it. If you set your node up anew at this address, forget it here, then join with a fresh invite.")
             TextButton(onClick = app::tryAgain, modifier = Modifier.padding(horizontal = Space.margin)) { Text("Try again") }
             ForgetThisDevice(app, Modifier.padding(horizontal = Space.margin))
         }
         // The node knows this phone (its whoami holds) but no longer takes how this build signs the rest (NodeSession.refusal).
         p.outdated -> Column {
-            Problem("Your node no longer takes requests from this version of Invincible, though it still knows this phone. Update Invincible, and it answers again.")
+            Problem("Your node no longer takes requests from this version of Invincible, though it still knows this ${ThisDevice.kind}. Update Invincible, and it answers again.")
             UpdateInvincible(Modifier.padding(horizontal = Space.margin))
         }
         p.status == 401 && skew != null && Math.abs(skew) > 60_000 ->
-            Problem("This phone's clock is ${Math.abs(skew) / 60_000} min ${if (skew > 0) "ahead of" else "behind"} your node's, and the node refuses requests that far out. Set the time to automatic in Settings.")
+            Problem("This ${ThisDevice.kind}'s clock is ${Math.abs(skew) / 60_000} min ${if (skew > 0) "ahead of" else "behind"} your node's, and the node refuses requests that far out. Set the time to automatic in Settings.")
         p.status == 401 -> Column {
-            Problem("Your node no longer knows this phone: it was removed there, or the node was set up again. Forget it here, then join with a fresh invite.")
+            Problem("Your node no longer knows this ${ThisDevice.kind}: it was removed there, or the node was set up again. Forget it here, then join with a fresh invite.")
             ForgetThisDevice(app, Modifier.padding(horizontal = Space.margin))
         }
         else -> Problem(p.message ?: "The node isn't answering.")
@@ -312,7 +313,7 @@ internal fun ForgetThisDevice(app: AppModel, modifier: Modifier = Modifier, outl
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { asking = false },
             title = { Text("Forget this device?") },
-            text = { Text("This phone's key goes too. To use Invincible here again, join with a fresh invite. Your node keeps everything; remove this phone from its devices there.") },
+            text = { Text("This ${ThisDevice.kind}'s key goes too. To use Invincible here again, join with a fresh invite. Your node keeps everything; remove this ${ThisDevice.kind} from its devices there.") },
             confirmButton = { TextButton(onClick = { asking = false; app.forget() }) { Text("Forget it", color = LocalBrand.current.failed) } },
             dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
         )

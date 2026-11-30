@@ -49,6 +49,7 @@ import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.Find
 import sh.invincible.bot.core.Primary
 import sh.invincible.bot.core.Roster
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.get
 import sh.invincible.bot.core.string
 
@@ -110,7 +111,7 @@ fun SearchScreen(app: AppModel, nav: Nav, back: () -> Unit) {
             "p:chats" -> Triple(ChatsIcon, "Your conversations with ${Primary.name}", "chats")
             "p:keys" -> Triple(KeyIcon, "Your providers' and services' keys", "keys")
             "p:connectors" -> Triple(PlugIcon, "Mail, calendars, GitHub and MCP servers", "connectors")
-            else -> Triple(GearIcon, "Notifications, this phone, your node", "settings")
+            else -> Triple(GearIcon, "Notifications, this ${ThisDevice.kind}, your node", "settings")
         }
         return Found(p.key, { Glyph(icon) }, p.title, about) { nav.replace(route) }
     }

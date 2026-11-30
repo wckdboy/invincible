@@ -22,6 +22,7 @@ import sh.invincible.bot.core.PairTransport
 import sh.invincible.bot.core.SignIn
 import sh.invincible.bot.core.Signer
 import sh.invincible.bot.core.SsoProvider
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.get
 import sh.invincible.bot.core.string
 
@@ -194,7 +195,7 @@ class JoinModel(
             started = begun to origin
             if (!open(begun.authorize)) {
                 started = null
-                return stop("No browser on this phone could open the sign-in. Install or turn on a browser, or use an invite.")
+                return stop("No browser on this ${ThisDevice.kind} could open the sign-in. Install or turn on a browser, or use an invite.")
             }
             _state.update { it.copy(stage = Stage.SigningIn(provider, byCode, opened = true)) }
         } catch (e: SignIn.Stop.AlreadyEnrolled) {
@@ -215,7 +216,7 @@ class JoinModel(
         answered = link
         val (begun, origin) = started ?: run {
             if (_state.value.stage == Stage.Entering) {
-                _state.update { it.copy(problem = "That sign-in was started before Invincible last closed, so this phone can't finish it. Start again.") }
+                _state.update { it.copy(problem = "That sign-in was started before Invincible last closed, so this ${ThisDevice.kind} can't finish it. Start again.") }
             }
             return
         }
@@ -326,10 +327,10 @@ class JoinModel(
         if (invite.k != "client") throw Invite.Refused("That invite is for a node, not a phone: on your node, run invincible invite --client.")
         val origin = Joining.origin(link, invite) ?: throw Invite.Refused(
             if (Joining.holdsUser(link.trim())) "That link's address has a name and an @ before its host, so it would go somewhere other than it shows. Ask for a fresh invite."
-            else "That invite gives no address this phone can reach.",
+            else "That invite gives no address this ${ThisDevice.kind} can reach.",
         )
         if (origin.startsWith("http://") && !Joining.loopback(origin, debug)) {
-            throw Invite.Refused("This phone joins over HTTPS: open the invite as the https:// link your node gave (its tailscale serve address) rather than the bare invite.")
+            throw Invite.Refused("This ${ThisDevice.kind} joins over HTTPS: open the invite as the https:// link your node gave (its tailscale serve address) rather than the bare invite.")
         }
         val key = withContext(Dispatchers.Default) { key() }
         val joining = Joining(invite, key.device, pair(origin))
@@ -359,7 +360,7 @@ class JoinModel(
         val challenge = NodeProof.challenge()
         val who = whoami(origin, key, challenge)
         val proven = withContext(Dispatchers.Default) { NodeProof.judge(null, who, challenge) }
-        if (proven == NodeProof.Proven.Failed) throw Joining.Stop.Ended("The node's proof of which node it is didn't hold: this phone isn't paired with it.")
+        if (proven == NodeProof.Proven.Failed) throw Joining.Stop.Ended("The node's proof of which node it is didn't hold: this ${ThisDevice.kind} isn't paired with it.")
         return PairedNode(origin, key.device, name, invite.f, who["nodeName"].string, who["fleetName"].string, (proven as? NodeProof.Proven.Pin)?.node)
     }
 
@@ -393,7 +394,7 @@ class JoinModel(
             val trimmed = text.trim()
             if (trimmed.isEmpty() || target(trimmed, debug) != null) return null
             if (Joining.holdsUser(trimmed)) return "That address has a name and an @ before its host, so it would go somewhere other than it shows."
-            if (trimmed.startsWith("http://", ignoreCase = true)) return "This phone reaches your node over HTTPS: use its https:// address."
+            if (trimmed.startsWith("http://", ignoreCase = true)) return "This ${ThisDevice.kind} reaches your node over HTTPS: use its https:// address."
             return null
         }
     }

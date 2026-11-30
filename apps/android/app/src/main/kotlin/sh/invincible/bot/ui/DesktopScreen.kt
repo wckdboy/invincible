@@ -64,6 +64,7 @@ import sh.invincible.bot.core.DesktopHold
 import sh.invincible.bot.core.DesktopWatch
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.get
 import sh.invincible.bot.core.int
 
@@ -266,7 +267,7 @@ fun DesktopScreen(app: AppModel, id: String, name: String, onMac: Boolean = fals
             }
             when (live.givenUp) {
                 DesktopWatch.GivenUp.TRIED -> "The live picture of $name's screen isn't coming through, so it is shown every two seconds instead."
-                DesktopWatch.GivenUp.BEHIND -> "This phone can't keep up with $name's screen live, so it is shown every two seconds instead."
+                DesktopWatch.GivenUp.BEHIND -> "This ${ThisDevice.kind} can't keep up with $name's screen live, so it is shown every two seconds instead."
                 else -> null
             }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (noDesktop) {

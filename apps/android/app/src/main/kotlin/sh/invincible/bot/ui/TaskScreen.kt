@@ -84,6 +84,7 @@ import sh.invincible.bot.core.Speaker
 import sh.invincible.bot.core.Steps
 import sh.invincible.bot.core.TaskWords
 import sh.invincible.bot.core.TeamTask
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.TrailEntry
 import sh.invincible.bot.core.Work
 import sh.invincible.bot.core.bool
@@ -288,7 +289,7 @@ fun TaskScreen(app: AppModel, id: String, nav: Nav, wide: Boolean, roomy: Boolea
             // (Sent whether or not the page is left meanwhile. One whose answer was lost, with these very words, goes where it
             // went first: a steer that landed, sent as a message once its task had ended, was said twice.)
             fun deliver(words: String, path: String, body: Json.Obj, done: (String?) -> Unit) {
-                val c = app.client ?: return done("This phone isn't paired.")
+                val c = app.client ?: return done("This ${ThisDevice.kind} isn't paired.")
                 app.launch {
                     try {
                         val again = one.lostWith(words)
@@ -375,7 +376,7 @@ internal fun ThreadPart(content: @Composable () -> Unit) = Column(Modifier.readi
 
 /** Approves, stops or resumes a task: null, or why it couldn't be. */
 private suspend fun control(app: AppModel, task: String, action: String): String? = try {
-    (app.client ?: return "This phone isn't paired.").post("/api/team/control", Json.obj("task" to task, "action" to action))
+    (app.client ?: return "This ${ThisDevice.kind} isn't paired.").post("/api/team/control", Json.obj("task" to task, "action" to action))
     app.refresh()
     null
 } catch (e: NodeError) {
@@ -454,7 +455,7 @@ private fun Dispatch(task: TeamTask, words: String) {
 private fun Brief(goal: String) {
     val brand = LocalBrand.current
     Text(
-        goal.ifBlank { "(Its brief isn't kept on this phone.)" },
+        goal.ifBlank { "(Its brief isn't kept on this ${ThisDevice.kind}.)" },
         style = Type.body,
         modifier = Modifier
             .fillMaxWidth()

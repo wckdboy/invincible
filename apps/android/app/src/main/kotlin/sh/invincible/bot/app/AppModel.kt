@@ -28,6 +28,7 @@ import sh.invincible.bot.core.LinkHandlers
 import sh.invincible.bot.core.Live
 import sh.invincible.bot.core.LiveLink
 import sh.invincible.bot.core.NetworkWatch
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.liveOpen
 import sh.invincible.bot.core.DeviceKey
 import sh.invincible.bot.core.Json
@@ -604,7 +605,7 @@ class AppModel(context: Context) {
         // collected meanwhile (the node keeps what was refused). In front, what was kept is taken and dropped: the app shows it.
         if (Notices.instant(appContext) != null) {
             val mine = view["devices"].list.firstOrNull { it["device"].string == _paired.value?.device }
-            Notices.trouble(appContext, mine?.get("lastError")?.string?.let { "$it. Collected meanwhile, as often as Android lets this phone ask." })
+            Notices.trouble(appContext, mine?.get("lastError")?.string?.let { "$it. Collected meanwhile, as often as Android lets this ${ThisDevice.kind} ask." })
         }
         if (Notices.on(appContext)) runCatching { Notices.collect(appContext, c, show = false) }
     }
@@ -777,7 +778,7 @@ class AppModel(context: Context) {
 
     /** Stops a task; why it couldn't be, null once it was. */
     suspend fun stopTask(id: String): String? = try {
-        (client ?: return "This phone isn't paired.").post("/api/team/control", Json.obj("task" to id, "action" to "stop"))
+        (client ?: return "This ${ThisDevice.kind} isn't paired.").post("/api/team/control", Json.obj("task" to id, "action" to "stop"))
         refresh()
         null
     } catch (e: NodeError) {
@@ -982,7 +983,11 @@ class AppModel(context: Context) {
     companion object {
         @Volatile private var instance: AppModel? = null
 
-        fun of(context: Context): AppModel = instance ?: synchronized(this) { instance ?: AppModel(context.applicationContext).also { instance = it } }
+        fun of(context: Context): AppModel {
+            // (What this device is called, each time it is asked for: a foldable opened is as wide as a tablet.)
+            ThisDevice.kind = ThisDevice.kindOf(context.resources.configuration.smallestScreenWidthDp)
+            return instance ?: synchronized(this) { instance ?: AppModel(context.applicationContext).also { instance = it } }
+        }
 
         /** A number of anything, as a badge says it. */
         fun badge(n: Int): String = if (n > 99) "99+" else n.toString()

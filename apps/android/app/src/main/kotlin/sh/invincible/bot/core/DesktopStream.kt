@@ -88,7 +88,7 @@ object DesktopStream {
     const val BEHIND_WITHIN_MS = 30_000L
 
     /** A stream that fell behind: more than [BEHIND] of its frames waited to be decoded. No refusal: it is watched again. */
-    class Behind : Exception("this phone fell behind the screen")
+    class Behind : Exception("this ${ThisDevice.kind} fell behind the screen")
 
     /** Behinds in a row: how many, and when the last was (ms since the epoch). */
     data class Behinds(val count: Int, val at: Long)

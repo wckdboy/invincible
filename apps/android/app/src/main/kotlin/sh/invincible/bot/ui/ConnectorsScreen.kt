@@ -51,6 +51,7 @@ import sh.invincible.bot.core.Connector
 import sh.invincible.bot.core.Connectors
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.NodeError
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.bool
 import sh.invincible.bot.core.get
 import sh.invincible.bot.core.list
@@ -282,7 +283,7 @@ private fun ConnectorPage(app: AppModel, id: String, back: () -> Unit) {
                     when {
                         mcp && c.key != "ready" -> {
                             SignInButton("Sign in to $who", working, started, context) { startSignIn() }
-                            Text("As yourself, through $who's own page: no key and no app of yours. The node keeps the sign-in, sealed, and lists its tools then; nothing of it comes back to this phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("As yourself, through $who's own page: no key and no app of yours. The node keeps the sign-in, sealed, and lists its tools then; nothing of it comes back to this ${ThisDevice.kind}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         c.key == "missing" || c.key == "wrong-origin" -> {
                             Text("The app you registered with $who", style = MaterialTheme.typography.titleSmall)
@@ -325,7 +326,7 @@ private fun ConnectorPage(app: AppModel, id: String, back: () -> Unit) {
                         }
                         else -> {
                             SignInButton("Sign in with $who", working, started, context) { startSignIn() }
-                            Text("As yourself, through $who's own page: the node keeps the sign-in, sealed, and nothing of it comes back to this phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("As yourself, through $who's own page: the node keeps the sign-in, sealed, and nothing of it comes back to this ${ThisDevice.kind}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }

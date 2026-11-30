@@ -65,6 +65,7 @@ import sh.invincible.bot.core.Speaker
 import sh.invincible.bot.core.Steps
 import sh.invincible.bot.core.TeamTask
 import sh.invincible.bot.core.TaskWords
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.bool
 import sh.invincible.bot.core.get
 import sh.invincible.bot.core.int
@@ -300,7 +301,7 @@ private fun Timeline(
             edited = { room?.let { Once.at("message $it").edited() } },
             onSend = { text, task, done ->
                 val r = room ?: return@Composer done("This conversation hasn't been read yet.")
-                val c = app.client ?: return@Composer done("This phone isn't paired.")
+                val c = app.client ?: return@Composer done("This ${ThisDevice.kind} isn't paired.")
                 val one = Once.at("message $r")
                 // (Sent whether or not the page is left meanwhile: called off on its way it may have gone all the same.)
                 app.launch {

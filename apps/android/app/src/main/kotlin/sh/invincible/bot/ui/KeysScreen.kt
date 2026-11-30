@@ -44,6 +44,7 @@ import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.Keys
 import sh.invincible.bot.core.NodeError
 import sh.invincible.bot.core.Providers
+import sh.invincible.bot.core.ThisDevice
 import sh.invincible.bot.core.bool
 import sh.invincible.bot.core.get
 import sh.invincible.bot.core.list
@@ -146,7 +147,7 @@ fun KeysScreen(app: AppModel, back: () -> Unit) {
             replacing = replacing,
             close = { adding = false; replacing = null },
             seal = { name, value, provider, label, address ->
-                val client = app.client ?: throw NodeError(0, "This phone isn't paired.")
+                val client = app.client ?: throw NodeError(0, "This ${ThisDevice.kind} isn't paired.")
                 client.post("/api/secrets", Json.obj("name" to name, "value" to value, "provider" to provider, "label" to label, "baseUrl" to address))
                 // A provider for it, set up where it is pinned (never for a replacement: it stays as it was).
                 var said: String? = null
