@@ -27,9 +27,10 @@ import {
   type InvincibleReceipt,
   nestsWithin,
 } from "@invincible/core/a2a";
-import { appName, asShown, b64u, canonical, CONNECTED_APP, type NodeIdentity, plainLine, plainText, signingPublicKey, type TeamTask } from "@invincible/core";
+import { appName, asShown, b64u, canonical, CONNECTED_APP, type NodeIdentity, plainLine, plainText, sameOrigin, signingPublicKey, type TeamTask } from "@invincible/core";
 import type { LedgerEntryInput } from "@invincible/sandbox";
 import { z } from "zod";
+import { encoded } from "../jwks.ts";
 import { nodeJwk, signCard, thumbprint } from "./jws.ts";
 import { A2ANetError, mayCall, open, readCapped, type Resolve, systemResolve } from "./net.ts";
 
@@ -429,7 +430,7 @@ export class A2AServer {
     // Every call is authorized before anything else of it is read: a token that isn't a live grant's for this resource is
     // a 401, which names where to learn how to get one; a grant without the scope, a 403; a page of another site's, too.
     const page = req.headers.get("origin");
-    if (page !== null && page !== origin) return said(403, a2aRestError("invalidRequest", "this page's origin isn't the node's own"));
+    if (page !== null && !sameOrigin(page, origin)) return said(403, a2aRestError("invalidRequest", "this page's origin isn't the node's own"));
     const challenge = `Bearer resource_metadata="${authority.resourceMetadataUrl(origin, A2A_RESOURCE.path)}", scope="${ASK_SCOPE}"`;
     const bearer = /^Bearer\s+(\S{1,4096})$/i.exec(req.headers.get("authorization") ?? "")?.[1];
     const verified = bearer ? authority.verify(bearer, A2A_RESOURCE.path) : null;
@@ -437,6 +438,7 @@ export class A2AServer {
     const grant = verified.grant;
     if (grant.expiresAt <= this.now()) return said(401, a2aRestError("invalidRequest", "its grant has ended"), { "www-authenticate": `${challenge}, error="invalid_token"` });
     if (!grant.scopes.includes(ASK_SCOPE)) return said(403, a2aRestError("invalidRequest", `this grant doesn't hold ${ASK_SCOPE}, which asking for work here needs`));
+    if (encoded(req.headers)) return said(415, a2aRestError("contentType", "send the body as it is, not compressed"));
     const limited = apps.count(grant);
     if (limited) return said(429, a2aRestError("invalidRequest", limited), { "retry-after": "60" });
     const version = (req.headers.get(A2A_VERSION_HEADER) ?? url.searchParams.get(A2A_VERSION_HEADER) ?? "").trim();

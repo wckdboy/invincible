@@ -262,6 +262,18 @@ describe("who may call it", () => {
     expect((await w.call("good", "ListTasks", {})).result.totalSize).toBe(1);
   });
 
+  test("a compressed body isn't read, and a page's origin is this node's however it is written", async () => {
+    const w = world();
+    const gz = Bun.gzipSync(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ListTasks", params: {} })));
+    for (const path of ["/a2a/rpc", "/a2a/message:send"]) {
+      const answer = await fetch(`${w.origin}${path}`, { method: "POST", headers: { ...w.headers("good"), "content-encoding": "gzip" }, body: gz });
+      expect([path, answer.status]).toEqual([path, 415]);
+    }
+    expect((await w.rpc("good", "ListTasks", {}, { origin: w.origin.replace("http", "HTTP") })).status).toBe(200);
+    expect((await w.rpc("good", "ListTasks", {}, { origin: "https://other.example.test" })).status).toBe(403);
+    expect((await w.rpc("good", "ListTasks", {}, { origin: "null" })).status).toBe(403);
+  });
+
   test("a call that doesn't say it speaks 1.0 is told the version isn't supported; one past its grant's limits, to wait", async () => {
     const w = world();
     const answer = (await (await fetch(`${w.origin}/a2a/rpc`, { method: "POST", headers: { authorization: "Bearer good", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ListTasks", params: {} }) })).json()) as any;
