@@ -509,6 +509,30 @@ describe("task orchestration", () => {
     expect(service.approveOwn(handed.id, "a node handed it")).toBeNull();
     expect(store.task(handed.id)?.status).toBe("proposed");
   });
+  // The connected apps' security review, 30 November 2026 (H1): the same hole, found on main for another node's tasks.
+  test("nor does your agent get one run another way: what another node handed over it never declines, takes up again, or gives again as its own", async () => {
+    const ran: string[] = [];
+    const { store, service } = setup({ executeTask: async (_agent, task) => { ran.push(task.title); return { verified: true, output: "Verified" }; } });
+    const hand = (title: string) => service.proposeTask({ room: "workshop", assignee: "ada", title, goal: `${title}: another node's words.`, budgetUsd: 1 }, "node:n_alpha");
+    // Declining it answers the other node, as approving it does; and a declined one could then be taken up or given again.
+    const declined = hand("Declined, then run");
+    expect(() => service.declineOwn(declined.id, "not now")).toThrow("Another node handed it over beyond your grant: declining it is yours alone.");
+    expect(store.task(declined.id)?.status).toBe("proposed");
+    // However it ended, taking it up again is yours (the one resume that reaches it), and so is giving its work again: as
+    // the primary's own it would run in its agent's own VM, on no one's grant.
+    const ended = hand("Ended");
+    store.finish(ended.id, "stopped", "The node that handed it over no longer follows it: its call ended when this node stopped.");
+    const granted = service.createTask({ room: "workshop", assignee: "ada", title: "Under a grant", goal: "Another node's words.", budgetUsd: 1 }, "node:n_alpha");
+    store.finish(granted.id, "failed", "Its gates failed.");
+    for (const task of [ended, granted]) {
+      expect(() => service.resumeOwn(task.id, "try again")).toThrow("Another node handed it over: taking it up again is yours.");
+      expect(() => service.againOwn(task.id, { why: "try again" })).toThrow("Another node handed it over: giving it again is yours.");
+    }
+    service.start(); await service.settled();
+    expect(ran).toEqual([]);
+    expect(store.tasks("workshop").filter((t) => t.givenBy === "primary")).toEqual([]);
+    expect(service.ownLeft()).toEqual({ usd: 10, of: "day" });
+  });
   // Your word, 27 November 2026: everything but money, legal, destructive and security is its to decide, with a trail.
   test("your agent's own word on its agents' work: a proposal approved within its money or declined, each said on the trail and why not when it can't, and never counted as yours", () => {
     const { store, service } = setup();

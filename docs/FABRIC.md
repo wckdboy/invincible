@@ -161,7 +161,8 @@ transport keys carries all of it:
      it was read. Nor is this: a command can start a coding tool itself on that tool's own sign-in in the VM, if it has
      one, which no lease reaches (a task's own VM starts with an empty HOME, so it has none).
    - **Beyond it, or with no grant,** the task waits on the runner as a proposal, for your approval there: it says
-     `{kind: "proposed", task, agent, why}`, and is taken once you approve it. Its own agent never approves it.
+     `{kind: "proposed", task, agent, why}`, and is taken once you approve it. Its own agent never
+     approves it, nor declines it, nor takes up or gives again what another node handed over, under your grant or not.
    - **Either way** the task is the giving node's (`givenBy: node:<id>`), never yours, and at most 8 tasks from one node
      are open there at once (waiting for you, queued or running, those still waiting their turn to be given, and
      those you take up again by their id). One node's hand-offs are looked at one at a time: each is counted, given and

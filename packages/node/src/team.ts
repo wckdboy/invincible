@@ -314,6 +314,8 @@ export class TeamService {
   declineOwn(task: string, why: string): TeamTask {
     this.accepting();
     const proposed = this.proposal(task);
+    // Another node's, beyond your grant: the answer to it is yours, a no as a yes is (approveOwnOrSay).
+    if (proposed.proposedBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over beyond your grant: declining it is yours alone.");
     const said = (proposed.proposedBy === TEAM_PRIMARY ? `${WITHDRAWN}: ${why}.` : `Declined by your agent: ${why}`).slice(0, 500);
     this.store.finish(task, "stopped", said);
     this.store.noteTask(task, said);
@@ -338,8 +340,8 @@ export class TeamService {
   /**
    * Work it takes up again (team_resume): what stopped, failed or a restart cut off, its budget committed again on its own
    * word, as a run spends it anew (ownMoney). Never what you stopped, paused or declined (your word stands), nor what a
-   * crash cut off mid-work (what it had done is yours to review), nor a step of an outcome (its outcome's to give again,
-   * within its budget), nor work whose agent or conversation you paused, nor a goal you stopped, paused or declined in the
+   * crash cut off mid-work (what it had done is yours to review), nor what another node handed over, nor a step of an
+   * outcome (its outcome's to give again, within its budget), nor work whose agent or conversation you paused, nor a goal you stopped, paused or declined in the
    * last day through an earlier task of it (whyYours).
    */
   resumeOwn(task: string, why: string): TeamTask {
@@ -347,6 +349,8 @@ export class TeamService {
     const work = this.store.task(task);
     if (!work) throw new TeamError(404, "No such team task.");
     if (work.status !== "stopped" && work.status !== "failed" && work.status !== "interrupted") throw new TeamError(409, `Only work that stopped, failed or was cut off is taken up again: this one is ${work.status}.`);
+    // Another node's work: your resume, by its id, is the one that reaches it (store.resume), held to its node and your grant.
+    if (work.givenBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over: taking it up again is yours.");
     const yoursSaid = work.error === null ? undefined : YOURS_STOPPED.get(work.error);
     if (yoursSaid) throw new TeamError(409, `${yoursSaid}: taking it up again is yours.`);
     if (work.error === CUT_OFF) throw new TeamError(409, "A crash cut it off mid-work: what it had done is yours to review before it runs again.");
@@ -374,12 +378,15 @@ export class TeamService {
    * Work it gives again (team_again): to the same agent in the same conversation, its title, goal and gates the old ones
    * unless it gives its own, from a step of it when `from` names one, held to the same models when the old one was in
    * sensitive mode (yours, kept, never its to name); on its own word and within its money (giveOwn), its budget at most
-   * TEAM_LIMITS.ownTaskUsd, the old one's when that is less. Not what is still under way, nor a step of an outcome.
+   * TEAM_LIMITS.ownTaskUsd, the old one's when that is less. Not what is still under way, nor what another node
+   * handed over, nor a step of an outcome.
    */
   againOwn(task: string, give: { why: string; from?: number; goal?: string; gates?: string[]; budgetUsd?: number }): TeamTask {
     this.accepting();
     const before = this.store.task(task);
     if (!before) throw new TeamError(404, "No such team task to give again.");
+    // Another node's work, as its own: its words would run in its agent's own VM, on no grant of yours.
+    if (before.givenBy?.startsWith("node:")) throw new TeamError(403, "Another node handed it over: giving it again is yours.");
     if (before.status === "queued" || before.status === "running" || before.status === "proposed") throw new TeamError(409, "It hasn't ended: steer it, or stop it first.");
     if (before.outcome) throw new TeamError(409, "It is a step of an outcome, which gives its work again within its own budget.");
     // What you stopped or declined, or work of an agent or a conversation you paused, is yours to give again, as it is
