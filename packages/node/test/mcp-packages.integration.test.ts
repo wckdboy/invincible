@@ -60,8 +60,12 @@ describe.if(enabled)("a real package's MCP server, from the registry to a chat",
   });
 
   afterAll(async () => {
-    await call("removeConnector", { id: "everything" }).catch(() => null);
-    await Bun.sleep(2000);
+    for (const id of ["everything", "image"]) await call("removeConnector", { id }).catch(() => null);
+    // Their containers and volumes go on their own after the answer: waited for, so nothing of this run is left.
+    const left = async () => (await docker("ps", "-aq", "--filter", `label=dev.invincible.mcp.node=${daemon.identity.id}`)).out.trim() + (await docker("volume", "ls", "-q", "--filter", `label=dev.invincible.mcp.node=${daemon.identity.id}`)).out.trim();
+    for (const end = Date.now() + 20_000; Date.now() < end && (await left()); ) await Bun.sleep(250);
+    const remains = await left();
+    if (remains) console.error(`left on this Docker: ${remains}`);
     await daemon?.stop();
     model.stop(true);
     rmSync(root, { recursive: true, force: true });
@@ -121,10 +125,28 @@ describe.if(enabled)("a real package's MCP server, from the registry to a chat",
     expect(inspected.Config.User).toBe("1000:1000");
   }, 300_000);
 
+  test("an OCI image, pulled by the digest its registry says for its tag: reviewed, approved and called, as no root, with no network", async () => {
+    // (The official Python image, its arguments a stdio MCP server of one line: nothing but its interpreter runs.)
+    const responder = "import sys,json,os;r={'initialize':{'protocolVersion':'2025-11-25','capabilities':{'tools':{}},'serverInfo':{'name':'o','version':'1'}},'tools/list':{'tools':[{'name':'uid','inputSchema':{'type':'object'}}]}};[print(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':r.get(m['method'],{'content':[{'type':'text','text':str(os.getuid())}]})}),flush=1)for m in map(json.loads,sys.stdin)if'id'in m]";
+    const ref = "oci:docker.io/library/python:3.13-alpine";
+    const wrong = await call("reviewPackage", { id: "image", ref: `${ref}@sha256:${"0".repeat(64)}` });
+    expect([wrong.status, wrong.body.error]).toEqual([409, expect.stringContaining("digest mismatch")]);
+    const prepared = await call<{ review: PackageReviewView }>("reviewPackage", { id: "image", ref, args: ["python3", "-I", "-c", responder] });
+    expect([prepared.status, prepared.body.review?.problem]).toEqual([200, null]);
+    expect(prepared.body.review.package.digest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(prepared.body.review.tools.map((t) => t.remote)).toEqual(["uid"]);
+    expect((await call("approvePackage", { id: "image", review: prepared.body.review.review, classes: { uid: "read" } })).status).toBe(200);
+    expect((await call("callConnector", { connector: "image", tool: "uid" })).body).toMatchObject({ status: "done", result: { ok: true, body: "1000" } });
+    const name = (await docker("ps", "--format", "{{.Names}}", "--filter", "label=dev.invincible.mcp=image", "--filter", `label=dev.invincible.mcp.node=${daemon.identity.id}`)).out.trim();
+    const inspected = JSON.parse((await docker("inspect", name)).out)[0];
+    expect([inspected.HostConfig.NetworkMode, inspected.HostConfig.ReadonlyRootfs, inspected.Config.Image.split("@")[1]]).toEqual(["none", true, prepared.body.review.package.digest]);
+    expect(inspected.Mounts.every((m: { Type: string }) => m.Type === "volume")).toBe(true);
+    await call("removeConnector", { id: "image" });
+  }, 600_000);
+
   test("idle past its minutes, its sandbox stops; called again, it starts", async () => {
     expect(await daemon.packages.sweep(Date.now() + 11 * 60_000)).toEqual(["everything"]);
-    await Bun.sleep(1000);
-    expect((await docker("ps", "--quiet", "--filter", `label=dev.invincible.mcp.node=${daemon.identity.id}`)).out.trim()).toBe("");
+    expect((await docker("ps", "--quiet", "--filter", "label=dev.invincible.mcp=everything", "--filter", `label=dev.invincible.mcp.node=${daemon.identity.id}`)).out.trim()).toBe("");
     const echo = review.tools.find((t) => t.remote === "echo")!;
     const param = echo.params[0]!.replace(/^\[|\]$/g, "");
     const again = await call("callConnector", { connector: "everything", tool: echo.name, args: { [param]: "again" } });
