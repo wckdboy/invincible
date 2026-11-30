@@ -74,7 +74,8 @@ describe("the node's memory of keyed changes", () => {
     const again = fixture(db).keys;
     let done = 0;
     const answer = await again.once("client:d1", key, "call", {}, async () => ++done).catch((e: ChangeKeyError) => e);
-    expect(answer).toMatchObject({ status: 409 });
+    // (Nobody knows: never taken for a refusal, which a steer's composer would send on as a new message.)
+    expect(answer).toMatchObject({ status: 409, unknown: true });
     expect((answer as Error).message).toContain("may have gone through");
     expect(done).toBe(0);
   });

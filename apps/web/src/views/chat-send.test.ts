@@ -121,3 +121,14 @@ test("a message whose answer was lost, retried, is sent as it was and is the sam
   expect(c.chats[2]).toMatchObject({ retry: true });
   expect(c.chats[2]!.key).not.toBe(c.chats[0]!.key);
 });
+
+test("a steer its node stopped in the middle of may have been taken: it isn't sent on as a message", async () => {
+  const c = chat("cv_FFFFFFFFFFFFFFFFFFFFFF");
+  await openConversation(c.api, "cv_FFFFFFFFFFFFFFFFFFFFFF");
+  await Bun.sleep(10);
+  await sendMessage(c.api, "shorter", { how: "steer" });
+  await c.ends();
+  c.replies(() => new ApiError(409, "This node stopped while it did this, so it may have gone through. Look before you do it again.", null, [], false, false, true));
+  expect(await sendMessage(c.api, "shorter")).toEqual({ problem: expect.stringContaining("may have gone through") });
+  expect(c.asked.filter((path) => path.startsWith("chat"))).toEqual([]);
+});

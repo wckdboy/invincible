@@ -102,7 +102,7 @@ export class ChangeKeys {
     if (row && row.what !== what) return Promise.reject(new ChangeKeyError(409, "That key was used for another change. A new change needs a new key."));
     const running = this.running.get(at);
     if (running) return running;
-    if (row?.state === "begun") return Promise.reject(new ChangeKeyError(409, "This node stopped while it did this, so it may have gone through. Look before you send it again."));
+    if (row?.state === "begun") return Promise.reject(new ChangeKeyError(409, "This node stopped while it did this, so it may have gone through. Look before you send it again.", true));
     if (row?.state === "failed") {
       const kept = JSON.parse(row.result!) as SaidFailure;
       return Promise.reject(new ChangeKeyError(kept.status, kept.error, kept.unknown === true));
