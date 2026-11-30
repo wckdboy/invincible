@@ -22,6 +22,12 @@ afterEach(() => {
 });
 
 const DAY = 24 * 3600_000;
+/** A database of a test's own, gone with it. */
+const at = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "invincible-a2a-serve-"));
+  ends.push(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, "a2a.db");
+};
 const grantOf = (id: string, over: Partial<A2AGrant> = {}): A2AGrant => ({ id, client: { id: "https://acme.example.test/client.json", name: "Acme planner" }, scopes: ["chat"], agents: ["ada"], principal: `app.${id}`, expiresAt: Date.now() + DAY, ...over });
 
 /** Waits for what a test is about, however slow the machine is (the test's own limit ends one that never comes). */
@@ -46,8 +52,10 @@ interface Options {
   bodyMs?: number;
   /** What an ask throws instead of answering, while it says so. */
   throws?: () => Error | null;
-  /** How long this node's public origin takes to be found. */
+  /** How long this node's public origin takes to be found, and what else happens as it is. */
   originMs?: number;
+  onOrigin?: () => void;
+  now?: () => number;
   without?: "authority" | "apps" | "team" | "origin";
   appsOn?: boolean;
 }
@@ -113,9 +121,10 @@ function world(opts: Options = {}) {
   const server = new A2AServer({ path: opts.path ?? ":memory:", identity: counting, origin: async () => {
     origins++;
     meets("origin");
+    opts.onOrigin?.();
     if (opts.originMs) await Bun.sleep(opts.originMs);
     return opts.without === "origin" ? null : origin;
-  }, ledger: (e) => void ledger.push(e), resolve: opts.resolve ?? (async () => ["203.0.113.10"]), ...(opts.fetch ? { fetch: opts.fetch } : {}), log: (l) => void logged.push(l), ...(opts.bodyMs ? { bodyMs: opts.bodyMs } : {}), ...(opts.fence === null ? {} : { fence: opts.fence ?? "fake-fence-key-of-this-test" }) });
+  }, ledger: (e) => void ledger.push(e), resolve: opts.resolve ?? (async () => ["203.0.113.10"]), ...(opts.fetch ? { fetch: opts.fetch } : {}), log: (l) => void logged.push(l), ...(opts.bodyMs ? { bodyMs: opts.bodyMs } : {}), ...(opts.now ? { now: opts.now } : {}), ...(opts.fence === null ? {} : { fence: opts.fence ?? "fake-fence-key-of-this-test" }) });
   server.attach({ team: () => (meets("team"), opts.without === "team" ? null : team), authority: () => (opts.without === "authority" ? null : authority), apps: () => (opts.without === "apps" ? null : rules) });
   const lasting: boolean[] = [];
   const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => server.handle(req, () => void lasting.push(true)).catch(() => (unhandled++, new Response("unhandled", { status: 500 }))) });
@@ -129,7 +138,7 @@ function world(opts: Options = {}) {
     rpc(token, "SendMessage", { message: { messageId: more.id ?? crypto.randomUUID(), role: "ROLE_USER", parts: [{ text: words }], ...(more.skill ? { metadata: { skill: more.skill } } : {}) }, ...(more.metadata ? { metadata: more.metadata } : {}), ...(more.configuration ? { configuration: more.configuration } : {}) });
   const send = async (token: string, words: string, more: Parameters<typeof say>[2] = {}) => ((await (await say(token, words, more)).json()) as any).result.task;
   const call = async (token: string, method: string, params: unknown) => (await (await rpc(token, method, params)).json()) as any;
-  return { fail: (at: string, error: Error) => void failing.set(at, error), unhandled: () => unhandled, server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
+  return { fail: (at: string, error: Error) => void failing.set(at, error), unhandled: () => unhandled, grants, rows: (table: string) => new Database(opts.path!, { readonly: true }).query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n, server, tasks, agents, asked, ledger, move, rpc, say, send, call, headers, revoked, signs: () => signs, origins: () => origins, logged, lasting, setApps: (on: boolean) => (apps = on), get origin() { return origin; }, last: () => [...tasks.keys()].at(-1)! };
 }
 const done: Partial<TeamTask> = { status: "done", verified: true, progress: "", output: "Fixed the import of ISO dates; four tests cover it.\n\nReview: PASS", record: { startedAt: 0, endedAt: 42_000, ended: "done", commands: 3, revisions: 0, spent: [], proof: { before: [1], after: [0], review: "pass", sameModel: false } } };
 
@@ -544,6 +553,21 @@ describe("streams", () => {
     expect(events.at(-1).statusUpdate.status.state).toBe("TASK_STATE_COMPLETED");
   }, 20_000);
 
+  test("say nothing more once the grant ended while where this node is was looked for (L4)", async () => {
+    let skew = 0;
+    let looks = 0;
+    const w = world({ now: () => Date.now() + skew, onOrigin: () => {
+      if (++looks < 2) return;
+      w.revoked.add("g1");
+      w.move(w.last(), done);
+    } });
+    await w.send("good", "Fix it");
+    const stream = await reading(await w.rpc("good", "SubscribeToTask", { id: (await w.call("good", "ListTasks", {})).result.tasks[0].id }));
+    skew = SERVE_LIMITS.originMs + 1000;
+    const { ended, text } = await stream.until();
+    expect([ended, looks, text.includes("TASK_STATE_COMPLETED"), text.includes("ISO dates")]).toEqual([true, 2, false, false]);
+  }, 20_000);
+
   test("end with the grant, and as the node stops serving: revoked, nothing more is said", async () => {
     for (const end of ["revoked", "off", "apps off"] as const) {
       const w = world();
@@ -706,6 +730,51 @@ describe("push notifications", () => {
       },
     });
     expect((await fetch(`${w.origin}/a2a/rpc`, { method: "POST", headers: w.headers("good"), body, duplex: "half" } as RequestInit)).status).toBe(401);
+  });
+
+  test("what a caller may ask is read again once anything was waited on: its push address, or its body, was looked up or came in while you narrowed it (L4)", async () => {
+    const push = { configuration: { taskPushNotificationConfig: { url: "https://push.example.test/hook" } } };
+    const narrowed: [string, (w: ReturnType<typeof world>) => void, number][] = [
+      ["its agents", (w) => void (w.grants.good = grantOf("g1", { agents: ["lin"] })), 403],
+      ["its scopes", (w) => void (w.grants.good = grantOf("g1", { scopes: ["mind:read"] })), 401],
+      ["taken back", (w) => w.server.expose({ agent: "ada", on: false }), 403],
+      ["given a key", (w) => void (w.agents.ada!.keys = true), 403],
+    ];
+    for (const [how, narrow, status] of narrowed) {
+      const w = world({ resolve: async () => (narrow(w), ["203.0.113.10"]) });
+      const answer = await w.say("good", "Fix it", { skill: "ada", ...push });
+      expect([how, answer.status, w.asked.length]).toEqual([how, status, 0]);
+      // (Naming none, it reaches another it may ask now, or none.)
+      const v = world({ resolve: async () => (narrow(v), ["203.0.113.10"]), grants: { good: grantOf("g1", { agents: ["ada", "lin"] }) } });
+      const any = await v.say("good", "Fix it", push);
+      expect([how, any.status, v.asked.map((a) => a.agent)]).toEqual([how, status === 401 ? 401 : 200, status === 401 ? [] : ["lin"]]);
+      // (Its body, coming in.)
+      const b = world();
+      const message = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "SendMessage", params: { message: { messageId: "m", role: "ROLE_USER", metadata: { skill: "ada" }, parts: [{ text: "Fix it" }] } } });
+      const body = new ReadableStream({
+        async start(c) {
+          c.enqueue(new TextEncoder().encode(message.slice(0, 40)));
+          await Bun.sleep(60);
+          narrow(b);
+          c.enqueue(new TextEncoder().encode(message.slice(40)));
+          c.close();
+        },
+      });
+      const late = await fetch(`${b.origin}/a2a/rpc`, { method: "POST", headers: b.headers("good"), body, duplex: "half" } as RequestInit);
+      expect([how, late.status, b.asked.length]).toEqual([how, status, 0]);
+    }
+  }, 20_000);
+
+  test("a push address isn't kept for a grant that ended, or where nothing is served any more, while it was looked up (L4)", async () => {
+    for (const end of ["revoked", "off", "apps off", "scope"] as const) {
+      const w = world({ path: at(), resolve: async () => (looked++ && (end === "revoked" ? w.revoked.add("g1") : end === "off" ? w.server.setOn(false) : end === "scope" ? (w.grants.good = grantOf("g1", { scopes: [] })) : w.setApps(false)), ["203.0.113.10"]) });
+      let looked = 1;
+      const task = await w.send("good", "Fix it");
+      const answer = await w.rpc("good", "CreateTaskPushNotificationConfig", { taskId: task.id, url: "https://push.example.test/hook", authentication: { scheme: "Bearer", credentials: "fake-push-credential" } });
+      expect([end, answer.status]).toEqual([end, 401]);
+      expect([end, w.ledger.filter((l) => l.detail?.startsWith("CreateTaskPushNotificationConfig"))]).toEqual([end, []]);
+      expect([end, w.rows("served_push")]).toEqual([end, 0]);
+    }
   });
 
   test("an app has so many push addresses at most, over all its tasks: past them nothing is asked for with one", async () => {

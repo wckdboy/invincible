@@ -468,7 +468,7 @@ export class A2AServer {
     } catch {
       throw new ProtocolError("invalidRequest", `a call's body is ${SERVE_LIMITS.body / 1024} KB at most, and comes within ${SERVE_LIMITS.bodyMs / 1000} seconds`);
     }
-    if (!this.stands(grant.id)) throw new Ended();
+    this.anew(grant);
     if (!nestsWithin(text, A2A_LIMITS.depth)) throw new ProtocolError("invalidRequest", `a call's body nests ${A2A_LIMITS.depth} levels deep at most`);
     try {
       return text ? JSON.parse(text) : {};
@@ -576,7 +576,8 @@ export class A2AServer {
    * SendMessage: a task asked of the agent it names, as connected apps ask (a proposal that waits for you, its budget
    * charged against its grant's day). The same message again is the task it was, so a caller that tries again asks once.
    */
-  private async send(request: z.infer<typeof A2ASendRequest>, grant: A2AGrant): Promise<ServedRow> {
+  private async send(request: z.infer<typeof A2ASendRequest>, held: A2AGrant): Promise<ServedRow> {
+    let grant = this.anew(held);
     const message = request.message;
     if (message.role !== "ROLE_USER") throw new ProtocolError("invalidParams", "a caller's message is the user's (ROLE_USER)");
     if (message.taskId) {
@@ -592,18 +593,26 @@ export class A2AServer {
     if (words.length > SERVE_LIMITS.goal) throw new ProtocolError("invalidParams", `a task's words are ${SERVE_LIMITS.goal} characters at most`);
     // The agent it names (its skill), else the first offered that its grant names: the protocol has no way to name one, so
     // a caller that names none still reaches one. Anything it may not reach is the same refusal, whatever exists.
-    const reachable = this.offered().map((o) => o.agent.id).filter((id) => grant.agents.includes(id));
     const named = [message.metadata?.skill, request.metadata?.skill].find((s): s is string => typeof s === "string");
-    const agent = named === undefined ? reachable[0] : reachable.find((id) => id === named);
-    if (agent === undefined) throw new Forbidden();
+    const reached = (): string => {
+      const reachable = this.offered().map((o) => o.agent.id).filter((id) => grant.agents.includes(id));
+      const agent = named === undefined ? reachable[0] : reachable.find((id) => id === named);
+      if (agent === undefined) throw new Forbidden();
+      return agent;
+    };
+    let agent = reached();
     const push = request.configuration?.taskPushNotificationConfig;
-    if (push) await this.pushable(push.url, grant);
+    if (push) {
+      await this.pushable(push.url, grant);
+      // (What it may ask, and what you offer, as they are now that its address was looked up.)
+      grant = this.anew(held);
+      agent = reached();
+    }
     const usd = request.metadata?.budgetUsd;
     const budgetUsd = typeof usd === "number" && usd > 0 ? Math.round(Math.min(usd, SERVE_LIMITS.perTaskUsd) * 100) / 100 || 0.01 : SERVE_LIMITS.defaultTaskUsd;
-    // (Nothing is waited on from here to the row: a message sent twice at once is asked for once, and one whose grant ended,
-    // or that is no longer served, as its push address was looked up asks for nothing.)
+    // (Nothing is waited on from here to the row: a message sent twice at once is asked for once.)
     const apps = this.ports.apps?.();
-    if (!apps?.on() || !this.on() || !this.stands(grant.id)) throw new Ended();
+    if (!apps) throw new Ended();
     const raced = again();
     if (raced) return raced;
     // (Its push address has a place, or nothing is asked: none can be taken between here and where it is kept.)
@@ -709,6 +718,14 @@ export class A2AServer {
     return !!authority && !!grant && authority.alive(grant) && grant.expiresAt > this.now() && grant.scopes.includes(ASK_SCOPE);
   }
 
+  /** A grant as it is now, read again after anything was waited on (what it may ask may have changed): one that ended, or
+   * whose calls are no longer served, says nothing more. */
+  private anew(held: A2AGrant): A2AGrant {
+    const grant = this.ports.authority?.()?.grant(held.id);
+    if (!grant || this.shut() !== null || !this.stands(held.id)) throw new Ended();
+    return grant;
+  }
+
   /** A stream's place, kept from before anything is asked for with it until it ends (what this returns gives it back). */
   private place(grant: A2AGrant): () => void {
     const inAll = [...this.streams.values()].reduce((sum, n) => sum + n, 0);
@@ -751,7 +768,7 @@ export class A2AServer {
           let last = canonical(task.status);
           for (let quiet = 0; !stopped && !A2A_TERMINAL.has(task.status.state) && Date.now() < until; ) {
             await Bun.sleep(1000);
-            if (stopped || !this.stands(grant.id) || (await this.serving()) === null) break;
+            if (stopped || (await this.serving()) === null || stopped || !this.stands(grant.id)) break;
             task = this.view(row);
             const now = canonical(task.status);
             if (now === last) {
@@ -796,10 +813,11 @@ export class A2AServer {
     }
   }
 
-  private async pushCreate(config: z.infer<typeof A2APushConfig>, grant: A2AGrant): Promise<z.infer<typeof A2APushConfig>> {
-    const row = this.mine(config.taskId ?? "", grant);
-    await this.pushable(config.url, grant);
-    return this.pushKeep(row, grant, config);
+  private async pushCreate(config: z.infer<typeof A2APushConfig>, held: A2AGrant): Promise<z.infer<typeof A2APushConfig>> {
+    this.mine(config.taskId ?? "", held);
+    await this.pushable(config.url, held);
+    const grant = this.anew(held);
+    return this.pushKeep(this.mine(config.taskId ?? "", grant), grant, config);
   }
 
   private pushRoom(grant: A2AGrant): void {
