@@ -81,6 +81,10 @@ internal class LayoutProbe(width: Int, private val fontScale: Float = 1f, conten
             return (words.pairs() + outermost.pairs()).filter { (a, b) -> !a.at.intersect(b.at).let { it.width <= 0 || it.height <= 0 } }.map { (a, b) -> "$a over $b" }.distinct()
         }
 
+    /** Words broken inside one of them, for want of width (a path or a command breaks at its slashes and dashes, as Android's). */
+    val broken: List<String>
+        get() = words.filter { w -> w.at.height > ceil(20 * fontScale) && w.words!!.split(' ', '\n', '\u00a0', '/', '-').maxOf { it.length } * 8 * fontScale > w.at.width }.map { "$it" }
+
     private fun List<Part>.pairs() = flatMapIndexed { i, a -> drop(i + 1).map { a to it } }
 
     init {

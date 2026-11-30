@@ -46,9 +46,10 @@ class TaskDetailsLayoutTest {
 
     @Test fun theSummaryAndWhatItDoesntSayFitBesideTheThreadAtEveryTextSize() {
         assertTrue("$ended", ended.size >= 8)
-        for (c in ended) for (fontScale in listOf(1f, 1.3f, 1.75f, 2f)) {
+        for (c in ended) for (fontScale in listOf(1f, 1.15f, 1.3f, 1.5f, 1.75f, 2f)) {
             val probe = beside(c, fontScale)
             assertEquals("${c.name}, text $fontScale", emptyList<String>(), probe.overlaps)
+            assertEquals("${c.name}, text $fontScale: broken", emptyList<String>(), probe.broken)
             for (w in probe.words) assertTrue("${c.name}, text $fontScale: $w is past the edge", w.at.left >= 0 && w.at.right <= 320)
         }
     }

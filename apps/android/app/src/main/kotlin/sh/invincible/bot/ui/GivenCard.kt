@@ -175,4 +175,4 @@ private fun GivenRow(row: Given.Row?, open: () -> Unit, stop: (() -> Unit)? = nu
 }
 
 /** From this text size up a row's parts are a line each. */
-private const val STACKED = 1.5f
+internal const val STACKED = 1.5f

@@ -54,6 +54,14 @@ class LayoutProbeTest {
         assertEquals(emptyList<String>(), LayoutProbe(200) { Column { Text("an answer"); Text("its card") } }.overlaps)
     }
 
+    @Test fun itSeesAWordBrokenForWantOfWidth() {
+        assertEquals(1, LayoutProbe(40) { Text("a desktop") }.broken.size)
+        assertEquals(emptyList<String>(), LayoutProbe(56) { Text("a desktop") }.broken)
+        assertEquals(emptyList<String>(), LayoutProbe(72) { Text("packages/core/src") }.broken)
+        // (Cut on its one line with an ellipsis, as it is meant to be.)
+        assertEquals(emptyList<String>(), LayoutProbe(40) { Text("a desktop", maxLines = 1) }.broken)
+    }
+
     @Test fun aWidthIsCappedOnlyByACapBeforeTheFill() {
         fun across(m: Modifier) = LayoutProbe(1000) { Box { Spacer(m) } }.parts.last().at.width
         assertEquals(760, across(Modifier.widthIn(max = 760.dp).fillMaxWidth()))

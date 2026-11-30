@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -546,6 +547,10 @@ private fun ProofCheckRow(check: ProofSummary.Check) {
         Steps.GateState.PASSED, Steps.GateState.RUNNING -> brand.ink
         Steps.GateState.WAITING -> brand.quiet
     }
+    // (At large text its result word is under it: beside it, in a tablet's details, the two broke each other's words.)
+    val stacked = LocalDensity.current.fontScale >= 1.3f
+    @Composable
+    fun word(modifier: Modifier = Modifier) = Text(check.word.uppercase(Locale.ROOT), modifier, style = Type.eyebrow, color = wordColor)
     Row(
         Modifier.fillMaxWidth().padding(vertical = Space.s3),
         verticalAlignment = Alignment.Top,
@@ -569,13 +574,9 @@ private fun ProofCheckRow(check: ProofSummary.Check) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (stacked) word()
         }
-        Text(
-            check.word.uppercase(Locale.ROOT),
-            style = Type.eyebrow,
-            color = wordColor,
-            modifier = Modifier.padding(top = 2.dp),
-        )
+        if (!stacked) word(Modifier.padding(top = 2.dp))
     }
 }
 

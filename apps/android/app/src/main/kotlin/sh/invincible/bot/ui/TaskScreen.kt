@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -803,12 +804,18 @@ internal fun Details(task: TeamTask, name: String, proof: Steps.Proof, changes: 
     }
     Column(Modifier.fillMaxWidth().padding(vertical = Space.s2)) {
         val sandbox = vm?.get("id")?.string
-        row(MonitorIcon, { Text(if (vm != null) "$name's VM" else "$name has no VM yet", style = Type.meta.copy(fontSize = Type.body.fontSize), color = if (vm != null) MaterialTheme.colorScheme.onSurface else quiet) }) {
-            if (vm != null) Row {
-                TextButton(onClick = { go("desktop:${task.assignee}") }) { Text("Peek") }
-                if (sandbox != null) TextButton(onClick = { go("terminal:$sandbox:${task.assignee}") }) { Text("Terminal") }
+        // (At the largest text its answers are under it, as the iPad's are: beside it, they broke its words.)
+        val stacked = LocalDensity.current.fontScale >= STACKED
+        val looks: (@Composable () -> Unit)? = vm?.let {
+            {
+                Row {
+                    TextButton(onClick = { go("desktop:${task.assignee}") }) { Text("Peek") }
+                    if (sandbox != null) TextButton(onClick = { go("terminal:$sandbox:${task.assignee}") }) { Text("Terminal") }
+                }
             }
         }
+        row(MonitorIcon, { Text(if (vm != null) "$name's VM" else "$name has no VM yet", style = Type.meta.copy(fontSize = Type.body.fontSize), color = if (vm != null) MaterialTheme.colorScheme.onSurface else quiet) }, looks.takeIf { !stacked })
+        if (stacked && looks != null) Box(Modifier.padding(start = 32.dp)) { looks() }
         row(CodeIcon, {
             Text(
                 task.fix?.branch ?: task.changes?.base?.let { "from ${it.take(10)}" } ?: if (agent?.repository != null) "its repository, as fetched" else "no repository",
