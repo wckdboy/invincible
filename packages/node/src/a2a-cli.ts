@@ -1,5 +1,5 @@
 import { plainLine, plainText, type RouteName } from "@invincible/core";
-import { type OutsideAgentView, outsideKeyProvider, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a";
+import { type OutsideAgentView, outsideCalled, outsideKeyProvider, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a";
 
 /*
  * `invincible agents add <url>` and `invincible a2a …`: outside agents, someone else's agents reached over A2A. Every
@@ -44,7 +44,7 @@ function signatureWords(agent: OutsideAgentView): string {
 }
 
 export function agentLine(a: OutsideAgentView): string {
-  return `${a.id} · ${plainLine(a.name)} · outside, at ${a.host} · ${signatureWords(a)} · ${a.allowed ? "sent tasks without asking" : "asks you before each task"}${a.inHand ? ` · ${a.inHand} in hand` : ""}`;
+  return `${a.id} · ${outsideCalled(plainLine(a.name))} at ${a.host} · ${signatureWords(a)} · ${a.allowed ? "sent tasks without asking" : "asks you before each task"}${a.inHand ? ` · ${a.inHand} in hand` : ""}`;
 }
 
 export function taskLine(t: OutsideTaskView): string {

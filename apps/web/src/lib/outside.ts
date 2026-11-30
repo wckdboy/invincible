@@ -1,4 +1,4 @@
-import { type OutsideAgentView, outsideNeedsYou, type OutsideSignature, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
+import { type OutsideAgentView, outsideCalled, outsideNeedsYou, type OutsideSignature, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
 import type { GivenRow } from "./given.ts";
 import { firstSentence } from "./result.ts";
 
@@ -8,6 +8,10 @@ import { firstSentence } from "./result.ts";
  * the card a chat draws of the tasks it gave (lib/given.ts); and what waits on you of them in Needs you, in words.
  * Everything an outside agent wrote reaches the page as text (the DOM's), never as markup.
  */
+
+export { outsideCalled };
+/** The same within a sentence. */
+const inWords = (name: string): string => outsideCalled(name).replace("Outside", "outside");
 
 /** Its card's signature, in a word and a sentence: green only where it was checked against a key at its own origin. */
 export function signatureWords(signature: OutsideSignature): { word: string; tone: "ok" | "warn"; detail: string } {
@@ -73,7 +77,7 @@ export const outsideAsks = (tasks: readonly OutsideTaskView[]): OutsideTaskView[
 /** An ask in Needs you, in words: what it asks of you, of which agent, where. */
 export function outsideAskWords(task: OutsideTaskView): { title: string; lede: string } {
   const who = `${task.agentName} at ${task.host}`;
-  if (task.state === "asks") return { title: `Send to ${task.agentName}?`, lede: `${task.givenBy === "primary" ? "Your agent" : "You"} gave ${who}, an outside agent, a task. Exactly these words go to it, and nothing else of yours:` };
-  if (task.state === "input-required") return { title: `${task.agentName} asks you`, lede: `${who} asks this of “${task.title}”. Its words, not Invincible's: your answer goes to it.` };
-  return { title: `Sign in for ${task.agentName}`, lede: `${who} needs you to sign in before it goes on with “${task.title}”. Its words, not Invincible's:` };
+  if (task.state === "asks") return { title: `Send to ${inWords(task.agentName)}?`, lede: `${task.givenBy === "primary" ? "Your agent" : "You"} gave ${who}, an outside agent, a task. Exactly these words go to it, and nothing else of yours:` };
+  if (task.state === "input-required") return { title: `${outsideCalled(task.agentName)} asks you`, lede: `${who} asks this of “${task.title}”. Its words, not Invincible's: your answer goes to it.` };
+  return { title: `Sign in for ${inWords(task.agentName)}`, lede: `${who} needs you to sign in before it goes on with “${task.title}”. Its words, not Invincible's:` };
 }

@@ -168,6 +168,13 @@ export interface OutsideTaskView {
   updatedAt: number;
 }
 
+/**
+ * What an outside agent is called where you answer it and in the roster: what it is, then its card's own name, quoted (a
+ * connected app is “Connected app …” there: the two never read alike, whatever either calls itself). A name never closes
+ * the quotes it is in.
+ */
+export const outsideCalled = (name: string): string => `Outside agent “${name.replace(/[“”„‟«»"]/g, "'")}”`;
+
 /** The words a task's state is said in, beside its agent's name ("Working", "Asks you to send it", "Needs your answer"). */
 export function outsideStateWords(state: OutsideTaskState): string {
   switch (state) {

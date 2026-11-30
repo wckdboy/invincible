@@ -28,7 +28,7 @@ import { findingRow } from "./loops.ts";
 import { reachNote } from "./notifications.ts";
 import { controlTeam } from "./team-forms.ts";
 import { secretRequestCard } from "./vault.ts";
-import { outsideAsks, outsideAskWords, outsideChanged } from "../lib/outside.ts";
+import { outsideAsks, outsideAskWords, outsideCalled, outsideChanged } from "../lib/outside.ts";
 import { openOutsideAgent, outsideAskBody } from "./outside.ts";
 import { NO_WORK, rowsVersion, workKnown, workSources } from "./work-rows.ts";
 
@@ -203,7 +203,7 @@ function decisions(ctx: Ctx, work: Attended): Need[] {
   // An outside agent's (A2A): a task waiting for your yes to go, its question, or a sign-in it needs; each with its host.
   for (const t of outsideAsks(l.outside.value?.tasks ?? [])) {
     const words = outsideAskWords(t);
-    out.push(sheetNeed(`outside:${t.id}`, "outside", leadIcon("globe"), `${t.agentName} · outside, ${t.host}`, t.state === "asks" ? `Send “${t.title}”?` : `“${(t.state === "input-required" ? t.question : t.signIn?.what) ?? t.title}”`, admin ? (t.state === "asks" ? "Review…" : "Answer…") : null, words.title, () => outsideAskBody(ctx, t) ?? h("p", {}, "It no longer waits on you.")));
+    out.push(sheetNeed(`outside:${t.id}`, "outside", leadIcon("globe"), `${outsideCalled(t.agentName)} · ${t.host}`, t.state === "asks" ? `Send “${t.title}”?` : `“${(t.state === "input-required" ? t.question : t.signIn?.what) ?? t.title}”`, admin ? (t.state === "asks" ? "Review…" : "Answer…") : null, words.title, () => outsideAskBody(ctx, t) ?? h("p", {}, "It no longer waits on you.")));
   }
   // An outside agent whose card changed what it does: it asks you again until your word on it.
   for (const a of outsideChanged(l.outside.value?.agents ?? [])) {
@@ -216,7 +216,7 @@ function decisions(ctx: Ctx, work: Attended): Need[] {
           toast("Not changed", { tone: "error", description: errorMessage(error) });
         }
       });
-    out.push({ key: `outside-card:${a.id}`, kind: "outside", lead: leadIcon("globe"), who: `${a.name} · outside, ${a.host}`, what: `Its card changed ${a.changes!.join(", ")}: it asks you before each task again`, answer: admin ? { label: "Allow again", run: word(true) } : null, rest: admin ? [{ label: "Keep asking", icon: "x", run: word(false) }] : [], open: () => openOutsideAgent(ctx, a.id) });
+    out.push({ key: `outside-card:${a.id}`, kind: "outside", lead: leadIcon("globe"), who: `${outsideCalled(a.name)} · ${a.host}`, what: `Its card changed ${a.changes!.join(", ")}: it asks you before each task again`, answer: admin ? { label: "Allow again", run: word(true) } : null, rest: admin ? [{ label: "Keep asking", icon: "x", run: word(false) }] : [], open: () => openOutsideAgent(ctx, a.id) });
   }
   return out;
 }

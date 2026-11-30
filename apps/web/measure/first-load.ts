@@ -1624,7 +1624,7 @@ try {
       ...(outsideChat
         ? [
             { name: "sheet-outside-add", hash: "#/team", open: [press("Add an outside agent")], wait: 'dialog[open] input[type="url"]' },
-            { name: "sheet-outside-agent", hash: "#/team", open: [press("Outside agent Trip Planner")], wait: "dialog[open] .outside-head" },
+            { name: "sheet-outside-agent", hash: "#/team", open: [press("Outside agent “Trip Planner”")], wait: "dialog[open] .outside-head" },
             { name: "sheet-outside-task", hash: `#/chat?c=${outsideChat}`, open: [`new Promise((done) => { const at = Date.now(); const look = () => { const row = document.querySelector(".given-outside"); if (row) { row.click(); done(true); } else if (Date.now() - at > 15000) done(false); else setTimeout(look, 100); }; look(); })`], wait: "dialog[open] .outside-head" },
             { name: "sheet-outside-question", hash: `#/chat?c=${outsideChat}`, open: [`new Promise((done) => { const at = Date.now(); const look = () => { const row = [...document.querySelectorAll(".given-outside")].find((one) => one.textContent.includes("Book the hotel")); if (row) { row.click(); done(true); } else if (Date.now() - at > 15000) done(false); else setTimeout(look, 100); }; look(); })`], wait: "dialog[open] .outside-ask textarea" },
           ]

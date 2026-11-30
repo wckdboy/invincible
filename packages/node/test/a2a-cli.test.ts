@@ -73,7 +73,7 @@ describe("invincible a2a", () => {
     await teamCommand(a, "add", ["https://agent.example.test"], { "without-asking": true, "private-network": true }, (s) => out.push(s));
     expect(a.calls[0]).toEqual({ name: "addOutsideAgent", input: { url: "https://agent.example.test", network: true } });
     expect(a.calls[1]).toEqual({ name: "setOutsideAgent", input: { id: "trip-planner", allow: true } });
-    expect(out[0]).toContain("outside, at agent.example.test · unsigned");
+    expect(out[0]).toContain("Outside agent “Trip Planner” at agent.example.test · unsigned");
     const b = api();
     await teamCommand(b, "add", ["scout"], { name: "Scout" }, () => {});
     expect(b.calls[0]!.name).toBe("saveAgent");

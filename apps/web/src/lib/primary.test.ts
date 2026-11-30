@@ -45,7 +45,7 @@ describe("what your agent is called", () => {
       // (A running sentence, "Your agent proposes …", the vectors' own.)
       'lib/roster.ts: const named = (snapshot: TeamSnapshot, id: string): string =',
       // (A running sentence, "Your agent gave Hermes, an outside agent, a task.")
-      'lib/outside.ts: if (task.state === "asks") return { title: `Send to ${task.a',
+      'lib/outside.ts: if (task.state === "asks") return { title: `Send to ${inWord',
       // (An agent you are making, which has no name yet.)
       'ui/avatar.ts: replace(preview, workerAvatar({ id, name: options.name() || ',
     ].sort());

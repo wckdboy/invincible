@@ -1,7 +1,7 @@
 import { A2A_LIMITS, type OutsideAgentView, outsideStateWords, type OutsideTaskView } from "@invincible/core/a2a-words";
 import { findSecrets } from "@invincible/core/secret-scan";
 import { type Ctx, errorMessage } from "../context.ts";
-import { outsideAskWords, outsideLine, signatureWords } from "../lib/outside.ts";
+import { outsideAskWords, outsideCalled, outsideLine, signatureWords } from "../lib/outside.ts";
 import { relativeTime } from "../lib/time.ts";
 import { badge, busy, button, callout, field, list, listRow, section, switchControl } from "../ui/controls.ts";
 import { confirmAction, openSheet } from "../ui/dialog.ts";
@@ -43,10 +43,10 @@ export function outsideSection(ctx: Ctx): HTMLElement | null {
       state.agents.map((agent) =>
         listRow({
           lead: outsideFace(36),
-          title: h("span", { class: "agent-row-title" }, h("span", { class: "ellipsis" }, agent.name), badge("Outside", "neutral", "globe")),
+          title: h("span", { class: "agent-row-title" }, h("span", { class: "ellipsis" }, outsideCalled(agent.name))),
           sub: h("span", { class: "outside-sub" }, outsideLine(agent)),
           key: `outside:${agent.id}`,
-          label: `Outside agent ${agent.name}`,
+          label: outsideCalled(agent.name),
           chevron: true,
           onClick: () => openOutsideAgent(ctx, agent.id),
         }),

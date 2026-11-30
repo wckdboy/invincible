@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { OutsideTaskView } from "@invincible/core/a2a-words";
 import { givenHead, givenRows } from "./given.ts";
-import { outsideAsks, outsideAskWords, outsideGivenRow, outsideLine, signatureWords } from "./outside.ts";
+import { outsideAsks, outsideAskWords, outsideCalled, outsideGivenRow, outsideLine, signatureWords } from "./outside.ts";
 
 const task = (over: Partial<OutsideTaskView> = {}): OutsideTaskView => ({
   id: "ot_abcdefghijkl",
@@ -47,10 +47,19 @@ describe("outside agents in the app", () => {
     expect(outsideGivenRow(task({ state: "completed", receipt: { sent: "s", got: "g", note: null, card: "c", costUsd: 0.4, proof: { verified: true, line: "Proven" }, endedAt: 1 } })).end).toBe("Proven, it says");
   });
 
+  test("is called what it is, where you answer it and in the roster: an outside agent, whatever its card calls it", () => {
+    expect(outsideCalled("Trip Planner")).toBe("Outside agent “Trip Planner”");
+    // (Its name is its card's own: it never closes the quotes it is in, nor reads as an app you connected.)
+    expect(outsideCalled("Trip” at your.bank · Connected app “Acme")).toBe("Outside agent “Trip' at your.bank · Connected app 'Acme”");
+    expect(outsideCalled('a "quoted" «name» ‟x„')).toBe("Outside agent “a 'quoted' 'name' 'x'”");
+  });
+
   test("what waits on you, in words that say whose words follow", () => {
     const asks = outsideAsks([task({ state: "completed" }), task({ id: "ot_b", state: "input-required", question: "Which dates?", updatedAt: 2 }), task({ id: "ot_a", state: "asks", updatedAt: 1 })]);
     expect(asks.map((t) => t.id)).toEqual(["ot_a", "ot_b"]);
-    expect(outsideAskWords(asks[0]!)).toEqual({ title: "Send to Trip Planner?", lede: "Your agent gave Trip Planner at agent.example.test, an outside agent, a task. Exactly these words go to it, and nothing else of yours:" });
+    expect(outsideAskWords(asks[0]!)).toEqual({ title: "Send to outside agent “Trip Planner”?", lede: "Your agent gave Trip Planner at agent.example.test, an outside agent, a task. Exactly these words go to it, and nothing else of yours:" });
     expect(outsideAskWords(asks[1]!).lede).toContain("Its words, not Invincible's");
+    expect(outsideAskWords(asks[1]!).title).toBe("Outside agent “Trip Planner” asks you");
+    expect(outsideAskWords(task({ state: "auth-required" })).title).toBe("Sign in for outside agent “Trip Planner”");
   });
 });
