@@ -299,11 +299,12 @@ export function sidebarNav(ctx: Ctx, shell: { toggle(): void }): Sidebar {
   const collapse = button("Hide the sidebar", { variant: "ghost", size: "sm", iconOnly: true, icon: "sidebar", title: "Hide the sidebar  ( [ )", onClick: () => shell.toggle() });
   const search = button("Search", { variant: "ghost", size: "sm", iconOnly: true, icon: "search", title: `Search and commands  (${isMac() ? "⌘" : "Ctrl"} K)`, onClick: () => ctx.palette() });
   search.classList.add("side-search");
-  // (A tablet's head: the gear, its Settings a sheet; its search is at the list's bottom. A desk's has search, no gear.)
+  // (A tablet's head: the gear at its top left, as an iPad's sidebar and a phone's list have it, its Settings a sheet; its
+  // search is at the list's bottom. A desk's has search, no gear.)
   const settings = headGear(() => openSettingsSheet(ctx));
   settings.classList.add("side-settings");
   const mark = h("a", { class: "side-mark", href: "#/chat", title: "Your agent" }, appMark(20), h("span", { class: "wordmark-text" }, "Invincible"));
-  const head = h("div", { class: "side-head" }, mark, h("span", { class: "side-keys", "aria-hidden": "true" }, ...kbd(isMac() ? "⌘" : "Ctrl", "K")), search, settings, collapse);
+  const head = h("div", { class: "side-head" }, settings, mark, h("span", { class: "side-keys", "aria-hidden": "true" }, ...kbd(isMac() ? "⌘" : "Ctrl", "K")), search, collapse);
   // A tablet's (768-1023 px) sidebar is the list, open beside the chat, and its Settings a sheet (I10's structure for
   // tablets); a desk's, the roster as it was. Drawn again as the window crosses either edge.
   const tablet = matchMedia(TABLET_WIDTH);

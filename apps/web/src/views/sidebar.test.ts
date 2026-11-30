@@ -53,3 +53,10 @@ describe("a row of a phone's list", () => {
     expect(css).toMatch(/\.roster-bottom > \.roster-mark \{[^}]*margin-left: auto;/);
   });
 });
+
+describe("a tablet's list (its sidebar)", () => {
+  test("has its gear at its top left too, before the name, as an iPad's sidebar has it", async () => {
+    const sidebar = await source("./sidebar.ts");
+    expect(sidebar).toMatch(/const head = h\("div", \{ class: "side-head" \}, settings, mark,/);
+  });
+});
