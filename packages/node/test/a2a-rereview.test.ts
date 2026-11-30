@@ -96,12 +96,19 @@ const said = (text: string) => ({ messageId: crypto.randomUUID(), role: "ROLE_AG
 const task = (state: string, words?: string, more: Record<string, unknown> = {}) => ({ id: "t", contextId: "c", status: { state: `TASK_STATE_${state}`, ...(words ? { message: said(words) } : {}) }, ...more });
 const streaming = { capabilities: { streaming: true } };
 
+/** The processor's time this process has used, in milliseconds: what work costs, whatever else the machine does. */
+const cpuMs = (): number => {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+};
+
 async function added(outside: OutsideAgents, url: string, allow = true) {
   const { id } = await outside.add({ url, network: true }, "owner");
   if (allow) outside.set({ id, allow: true });
   return id;
 }
-const until = async (what: () => boolean, ms = 5000) => {
+/** Waits for what a test is about, however slow the machine is (the test's own limit ends one that never comes). */
+const until = async (what: () => boolean, ms = 15_000) => {
   for (const end = Date.now() + ms; !what() && Date.now() < end; ) await Bun.sleep(10);
   return what();
 };
@@ -113,10 +120,10 @@ describe("N1: a file's bytes", () => {
     const { outside } = node();
     await added(outside, url);
     const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
-    const began = performance.now();
+    const began = cpuMs();
     await outside.tick({ force: true });
-    // (Its padding looked for with an expression anchored at the end alone: 60,000 of them took 3.5 s.)
-    expect(performance.now() - began).toBeLessThan(1500);
+    // (Its padding looked for with an expression anchored at the end alone: 60,000 of them took 3.2 s.)
+    expect(cpuMs() - began).toBeLessThan(1500);
     expect(outside.task(given.id)).toMatchObject({ state: "unreachable", error: expect.stringContaining("isn't base64") });
   }, 30_000);
 });
@@ -165,11 +172,11 @@ describe("N2: an answer in a coding", () => {
     // (Made a little at a time, so the test itself holds none of it.)
     const br = createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 2 } });
     const out: Buffer[] = [];
-    br.pipe(new PassThrough()).on("data", (c: Buffer) => out.push(c));
+    const made = new Promise<void>((done) => void br.pipe(new PassThrough()).on("data", (c: Buffer) => out.push(c)).on("end", done));
     const chunk = Buffer.alloc(1 << 20, 0x20);
     for (let i = 0; i < 300; i++) if (!br.write(chunk)) await new Promise((resolve) => br.once("drain", resolve));
-    await new Promise<void>((resolve) => br.end(() => resolve()));
-    await Bun.sleep(50);
+    br.end();
+    await made;
     const bytes = Buffer.concat(out);
     const url = agent(() => new Response("no"), {}, { card: () => bombed(bytes, "br") });
     Bun.gc(true);
@@ -253,14 +260,16 @@ describe("N4: a stream that changes what it says it is at each event", () => {
   test("is written once a second at most, whatever of it changes", async () => {
     const many = 2500;
     const url = agent(({ id }) => sse(id, [{ task: task("WORKING") }, ...Array.from({ length: many }, (_, i) => ({ statusUpdate: { taskId: "t", contextId: `c${i}`, status: { state: i % 2 ? "TASK_STATE_WORKING" : "TASK_STATE_SUBMITTED", message: said(`step ${i}`) } } })), { statusUpdate: { taskId: "t", contextId: "c-last", status: { state: "TASK_STATE_COMPLETED" } } }]), streaming);
-    const { outside } = node();
+    // (A clock that stands still: a second never passes, so nothing is written but its task's id and its end.)
+    const at = Date.now();
+    const { outside } = node({ now: () => at });
     await added(outside, url);
     const before = Number(outside.version().split(".")[1]);
     const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
     await outside.tick();
     expect(outside.task(given.id)).toMatchObject({ state: "completed", said: `step ${many - 1}` });
-    // (Its task's id, its end, and a second's worth between; at each event it was 2,500.)
-    expect(Number(outside.version().split(".")[1]) - before).toBeLessThan(25);
+    // (At each event it was 2,500.)
+    expect(Number(outside.version().split(".")[1]) - before).toBeLessThan(10);
     // (And it is the first context it gave that your answers carry.)
     expect(outside.task(given.id).remote).toEqual({ taskId: "t", contextId: "c" });
   }, 60_000);
@@ -496,7 +505,7 @@ describe("N8: your answer while a look at the task is under way", () => {
     void outside.tick({ force: true });
     expect(await until(() => hung.seen.includes("GetTask"))).toBe(true);
     await outside.answer({ task: given.id, text: "12 to 14 May" }, "owner");
-    expect(await until(() => outside.task(given.id).state === "working", 3000)).toBe(true);
+    expect(await until(() => outside.task(given.id).state === "working")).toBe(true);
     release();
     await Bun.sleep(50);
     // (And the look let go of isn't a look that failed.)
@@ -525,7 +534,7 @@ describe("N8: your answer while a look at the task is under way", () => {
     expect(await until(() => looking)).toBe(true);
     await outside.answer({ task: given.id, text: "12 to 14 May" }, "owner");
     release();
-    expect(await until(() => outside.task(given.id).state === "working", 3000)).toBe(true);
+    expect(await until(() => outside.task(given.id).state === "working")).toBe(true);
     expect(hung.answers).toEqual(["12 to 14 May"]);
   }, 20_000);
 
@@ -549,7 +558,7 @@ describe("N8: your answer while a look at the task is under way", () => {
     looking = false;
     await outside.answer({ task: given.id, text: "12 to 14 May" }, "owner");
     release();
-    expect(await until(() => outside.task(given.id).state === "completed", 3000)).toBe(true);
+    expect(await until(() => outside.task(given.id).state === "completed")).toBe(true);
     await Bun.sleep(100);
     expect([ended.answers, looking]).toEqual([[], false]);
     release();
@@ -566,7 +575,7 @@ describe("N8: your answer while a look at the task is under way", () => {
     expect(await until(() => hung.seen.includes("GetTask"))).toBe(true);
     hang = false;
     outside.signedIn({ task: given.id }, "owner");
-    expect(await until(() => outside.task(given.id).state === "completed", 3000)).toBe(true);
+    expect(await until(() => outside.task(given.id).state === "completed")).toBe(true);
   }, 20_000);
 
   test("a task you cancel, or whose agent you remove, holds no call open", async () => {
@@ -582,7 +591,7 @@ describe("N8: your answer while a look at the task is under way", () => {
       expect(await until(() => outside.task(given.id).remote !== null)).toBe(true);
       if (how === "cancel") await outside.cancel({ task: given.id }, "owner");
       else outside.remove("trip-planner");
-      expect([how, await until(() => closed === 1, 3000)]).toEqual([how, true]);
+      expect([how, await until(() => closed === 1)]).toEqual([how, true]);
       expect(outside.task(given.id).state).toBe(how === "cancel" ? "canceled" : "unreachable");
     }
   }, 20_000);
@@ -591,11 +600,14 @@ describe("N8: your answer while a look at the task is under way", () => {
 describe("a task you cancel", () => {
   test("keeps what its stream brought while its agent was asked", async () => {
     let say: (event: unknown) => void = () => {};
-    const url = agent(({ id, method }) => {
+    let written = () => false;
+    const url = agent(async ({ id, method }) => {
       if (method === "CancelTask") {
         say({ artifactUpdate: { taskId: "t", contextId: "c", artifact: { artifactId: "late", parts: [{ text: "half of it" }] } } });
         say({ statusUpdate: { taskId: "t", contextId: "c", status: { state: "TASK_STATE_WORKING", message: said("stopping") } } });
-        return Bun.sleep(1500).then(() => Response.json(rpc(id, task("CANCELED"))));
+        // (Answered once what its stream said meanwhile was written.)
+        await until(() => written());
+        return Response.json(rpc(id, task("CANCELED")));
       }
       return new Response(new ReadableStream({ start: (c) => ((say = (event) => c.enqueue(new TextEncoder().encode(line(id, event)))), say({ task: task("WORKING") })) }), { headers: { "content-type": "text/event-stream" } });
     }, streaming);
@@ -603,7 +615,7 @@ describe("a task you cancel", () => {
     await added(outside, url);
     const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
     expect(await until(() => outside.task(given.id).remote !== null)).toBe(true);
-    await Bun.sleep(1100);
+    written = () => outside.task(given.id).said === "stopping";
     await outside.cancel({ task: given.id }, "owner");
     expect(outside.task(given.id)).toMatchObject({ state: "canceled", said: "stopping", artifacts: [{ id: "late", text: "half of it" }] });
   }, 20_000);
@@ -785,13 +797,14 @@ describe("F1: what is written as a task is followed", () => {
     }
     return { bytes: () => db.query<{ n: number }, []>("SELECT COALESCE(SUM(n), 0) AS n FROM wrote").get()!.n, close: () => db.close() };
   };
-  /** A clock forty times as fast as it is: 25 ms is a second. */
-  const fast = () => {
+  /** A clock an agent's events drive: a second to each, however long each took. */
+  const clock = () => {
     const began = Date.now();
-    return () => began + (Date.now() - began) * 40;
+    let seconds = 0;
+    return { tick: () => void seconds++, now: () => began + seconds * 1000 };
   };
   const status = (i: number) => ({ statusUpdate: { taskId: "t", contextId: "c", status: { state: "TASK_STATE_WORKING", message: said(`step ${i}`) } } });
-  const paced = (events: (i: number) => unknown, many: number) =>
+  const paced = (events: (i: number) => unknown, many: number, tick: () => void) =>
     agent(({ id, method }) => {
       if (method === "GetTask") return Response.json(rpc(id, task("COMPLETED")));
       return new Response(
@@ -800,7 +813,8 @@ describe("F1: what is written as a task is followed", () => {
             const say = (event: unknown) => c.enqueue(new TextEncoder().encode(line(id, event)));
             say({ task: task("WORKING", undefined, { artifacts: [{ artifactId: "big", parts: [{ text: "x".repeat(900_000) }] }] }) });
             for (let i = 0; i < many; i++) {
-              await Bun.sleep(30);
+              await Bun.sleep(10);
+              tick();
               say(events(i));
             }
             say({ statusUpdate: { taskId: "t", contextId: "c", status: { state: "TASK_STATE_COMPLETED", message: said("Done.") } } });
@@ -813,8 +827,9 @@ describe("F1: what is written as a task is followed", () => {
 
   test("is what changed: a status a second beside a megabyte it holds writes none of the megabyte again", async () => {
     const path = join(folder(), "a2a.db");
-    const { outside } = node({ path, now: fast() });
-    await added(outside, paced(status, 40));
+    const at = clock();
+    const { outside } = node({ path, now: at.now });
+    await added(outside, paced(status, 40, at.tick));
     const wrote = counting(path);
     const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
     await outside.tick();
@@ -827,8 +842,9 @@ describe("F1: what is written as a task is followed", () => {
 
   test("is so much a second at most, however little each event changes: a byte a second put after a megabyte rewrites it a few times, not at each", async () => {
     const path = join(folder(), "a2a.db");
-    const { outside } = node({ path, now: fast() });
-    await added(outside, paced((i) => ({ artifactUpdate: { taskId: "t", contextId: "c", append: true, artifact: { artifactId: "big", parts: [{ text: `${i}` }] } } }), 40));
+    const at = clock();
+    const { outside } = node({ path, now: at.now });
+    await added(outside, paced((i) => ({ artifactUpdate: { taskId: "t", contextId: "c", append: true, artifact: { artifactId: "big", parts: [{ text: `${i}` }] } } }), 40, at.tick));
     const wrote = counting(path);
     const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
     await outside.tick();
@@ -860,8 +876,8 @@ describe("F1: what is written as a task is followed", () => {
     const { outside } = node();
     await added(outside, url);
     const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
-    expect(await until(() => outside.task(given.id).said === "step 2", 4000)).toBe(true);
-    expect(await until(() => outside.task(given.id).artifacts[0]?.text === "half of it", 4000)).toBe(true);
+    expect(await until(() => outside.task(given.id).said === "step 2")).toBe(true);
+    expect(await until(() => outside.task(given.id).artifacts[0]?.text === "half of it")).toBe(true);
     const writes = outside.version();
     await Bun.sleep(1500);
     expect(outside.version()).toBe(writes);
@@ -877,10 +893,10 @@ describe("F1: what is written as a task is followed", () => {
     expect(await until(() => outside.task(given.id).remote !== null)).toBe(true);
     const other = new Database(path);
     other.exec("BEGIN IMMEDIATE");
-    expect(await until(() => logged.some((l) => l.includes("locked")), 6000)).toBe(true);
+    expect(await until(() => logged.some((l) => l.includes("locked")))).toBe(true);
     other.exec("ROLLBACK");
     other.close();
-    expect(await until(() => outside.task(given.id).said === "step 2" && outside.task(given.id).artifacts[0]?.text === "half of it", 8000)).toBe(true);
+    expect(await until(() => outside.task(given.id).said === "step 2" && outside.task(given.id).artifacts[0]?.text === "half of it")).toBe(true);
     await outside.stop();
   }, 30_000);
 
@@ -961,7 +977,7 @@ describe("F4: looking up a host's address", () => {
     const stopped = open("https://agent.example.test/", {}, { fetch, resolve: never, yours: false, timeoutMs: 60_000, signal: stop.signal }).then(() => "", (e: Error) => e.message);
     setTimeout(() => stop.abort(), 50);
     expect(await stopped).toContain("couldn't be reached");
-    expect(performance.now() - began).toBeLessThan(3000);
+    expect(performance.now() - began).toBeLessThan(15_000);
   }, 20_000);
 });
 

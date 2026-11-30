@@ -152,6 +152,12 @@ describe("what an outside agent sends back", () => {
   });
 });
 
+/** The processor's time this process has used, in milliseconds: what work costs, whatever else the machine does. */
+const cpuMs = (): number => {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+};
+
 describe("what an outside agent may make the node work out", () => {
   test("a file's bytes are counted over its base64, which is checked first: anything else isn't a file (N1)", () => {
     for (const [raw, bytes] of [["aGk=", 2], ["aGk", 2], ["", 0], ["aGkh", 3], ["_-_-", 3], ["/+/+", 3], ["aA==", 1]] as const) {
@@ -163,11 +169,11 @@ describe("what an outside agent may make the node work out", () => {
       expect([raw, A2APart.safeParse({ raw }).success]).toEqual([raw, false]);
       expect([raw, artifactView({ artifactId: "a", parts: [{ raw }] }).files[0]!.bytes]).toEqual([raw, null]);
     }
-    const began = performance.now();
+    const began = cpuMs();
     artifactView({ artifactId: "a", parts: [{ raw: `${"=".repeat(60_000)}x` }] });
     expect(A2APart.safeParse({ raw: `${"=".repeat(1_000_000)}x` }).success).toBe(false);
     expect(A2APart.safeParse({ raw: `${"A".repeat(1_000_000)}=====` }).success).toBe(false);
-    expect(performance.now() - began).toBeLessThan(1500);
+    expect(cpuMs() - began).toBeLessThan(1500);
   }, 30_000);
 
   test("the address to sign in at is one of at most 2,048 characters, among the first of its message (N6)", () => {
@@ -176,9 +182,9 @@ describe("what an outside agent may make the node work out", () => {
     // (As it is written, where each letter is three or six.)
     expect(of(`https://sign.example.test/${"é".repeat(700)}`)).toBeNull();
     expect(of(`${"https://a:b@x.example.test ".repeat(40)}https://sign.example.test/`)).toBeNull();
-    const began = performance.now();
+    const began = cpuMs();
     expect(signInAddress({ parts: Array.from({ length: 64 }, () => ({ text: "https://[ ".repeat(1600) })) })).toBeNull();
-    expect(performance.now() - began).toBeLessThan(200);
+    expect(cpuMs() - began).toBeLessThan(200);
   });
 
   test("the protocol's errors are named as its table names them (§5.4)", () => {
