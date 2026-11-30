@@ -110,8 +110,9 @@ export const setUnknownHandler = (handler: () => Promise<boolean>): void => {
  * its work takes (its early heads: server.ts, HEAD_WITHIN_MS), so one that hasn't begun in twenty has nobody behind it, and
  * every page stood on its skeletons for ever. `still`: for an answer that has begun to go on; the node sends a space every
  * ten seconds until it is whole, so three missed. `uplink`: the slowest way up that counts as one, in bytes a ms (32 KB a
- * second), for what is sent first. `abandon`: how long a change nobody waits for any more goes on being carried (a link
- * that stalled and heals must not stop what it began at the node); a read nobody waits for is stopped. What answers as it
+ * second), for what is sent first. `abandon`: how long a change nobody waits for any more goes on being carried with
+ * nothing coming of it (a link that stalled and heals must not stop what it began at the node); a read nobody waits for
+ * is stopped. What answers as it
  * answers (events, a file's bytes, a stream) has none to begin: the live stream tells a dead link by its beats
  * (lib/live-link.ts).
  */
@@ -229,8 +230,7 @@ async function signedFetch(identity: BrowserIdentity, method: "GET" | "POST", pa
       network(false);
       if (change && error.away && sending) {
         abandoned = true;
-        const end = setTimeout(() => off!.abort(), limits!.abandon);
-        void sending.then((answer) => answer.arrayBuffer()).catch(() => {}).finally(() => (clearTimeout(end), give()));
+        void carry(async () => (await sending)?.body?.getReader() ?? null, limits!.abandon, () => off!.abort()).finally(give);
       } else off?.abort();
     } else if (sending) lost(error);
     if (!abandoned) give();
@@ -275,6 +275,26 @@ function refused(status: number, payload: { error?: unknown; issues?: unknown; u
 }
 const saidUnknown = new WeakSet<ApiError>();
 
+/**
+ * An answer nobody here waits for any more, read to its end, so that what it began at its node isn't called off: for as
+ * long as anything comes of it, its spaces too, and let go of (`stop`) only once nothing has for `ms`. (A link that
+ * stalled and heals goes on being carried through a clone of fifteen minutes.)
+ */
+async function carry(open: () => Promise<ReadableStreamDefaultReader<Uint8Array> | null>, ms: number, stop: () => void, reading?: ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>): Promise<void> {
+  let timer = setTimeout(stop, ms);
+  try {
+    const reader = await open();
+    for (let next = await (reading ?? reader?.read()); next && !next.done; next = await reader!.read()) {
+      clearTimeout(timer);
+      timer = setTimeout(stop, ms);
+    }
+  } catch {
+    /* (let go of, or the link ended it) */
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** A JSON answer, read to its end: one that stands still for `still` ms, its spaces too, has gone (LIMITS). A change's goes
  * on being carried, unwaited for, as what it began at the node must; a read's is stopped. */
 async function jsonOf(response: Response, limits: Limits, change: boolean): Promise<unknown> {
@@ -291,11 +311,9 @@ async function jsonOf(response: Response, limits: Limits, change: boolean): Prom
       const part = await Promise.race([reading, stood]).finally(() => clearTimeout(timer));
       if (!part) {
         going = true;
-        const end = setTimeout(() => void reader.cancel().catch(() => {}), change ? limits.abandon : 0);
-        const rest = async () => {
-          for (let next = await reading; !next.done; next = await reader.read());
-        };
-        void rest().catch(() => {}).finally(() => (clearTimeout(end), letGo(response)));
+        const stop = () => void reader.cancel().catch(() => {});
+        if (!change) stop();
+        void carry(async () => reader, limits.abandon, stop, reading).finally(() => letGo(response));
         throw new ApiError(0, `${nodeHost()} stopped answering`);
       }
       if (part.done) break;
@@ -580,7 +598,8 @@ export function apiFor(identity: BrowserIdentity, limits: Limits = LIMITS): Api 
       let begun = false;
       let response: Response | null = null;
       try {
-        response = await signedFetch(identity, "POST", "/api/chat", { ...body, key: sent.key }, signal, { limits, change: true });
+        // (Its turn is the node's, with its key, whoever watches: nothing to carry for it when nobody waits.)
+        response = await signedFetch(identity, "POST", "/api/chat", { ...body, key: sent.key }, signal, { limits });
         if (!response.body) throw new ApiError(0, `${nodeHost()} stopped answering`);
         for await (const data of sseData(response.body)) {
           let event: ChatStreamEvent;

@@ -285,6 +285,55 @@ describe("a link that answers nothing", () => {
     }
   }, 15_000);
 
+  test("a change a deadline tripped on is carried for as long as anything comes of it: only a link that stays dead ends it", async () => {
+    const stopped: string[] = [];
+    const done: string[] = [];
+    const slow = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      idleTimeout: 60,
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname;
+        request.signal.addEventListener("abort", () => !done.includes(path) && stopped.push(path));
+        // A link that stalls and heals: before its answer begins (`/late`), or once it has (`/still`). Then the node's
+        // beats, for far longer than one that stays dead is waited for, until its work ends. One never heals (`/dead`).
+        if (path === "/api/late") await Bun.sleep(1_400);
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            async start(controller) {
+              try {
+                controller.enqueue(encode(" "));
+                if (path === "/api/still") await Bun.sleep(2_200);
+                if (path === "/api/dead") await Bun.sleep(30_000);
+                for (let n = 0; n < 16; n++) {
+                  controller.enqueue(encode(" "));
+                  await Bun.sleep(250);
+                }
+                controller.enqueue(encode('{"done":true}'));
+                controller.close();
+                done.push(path);
+              } catch {
+                /* (its reader went away) */
+              }
+            },
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    try {
+      at(slow.port!);
+      // (Beats for 4 s; one that stays dead is let go of after 1.5.)
+      const limits = { ...short, abandon: 1_500 };
+      const failed = await Promise.all(["/api/late", "/api/still", "/api/dead"].map((path) => within(apiFor(identity, limits).post(path, {}))));
+      expect(failed.map((error) => mayHaveDone(error))).toEqual([true, true, true]);
+      for (let n = 0; n < 800 && (done.length < 2 || stopped.length < 1); n++) await Bun.sleep(10);
+      expect([done.sort(), stopped]).toEqual([["/api/late", "/api/still"], ["/api/dead"]]);
+    } finally {
+      slow.stop(true);
+    }
+  }, 30_000);
+
   test("what never left hasn't gone through: the sixth of a browser's connections, waited for here, isn't counted against the node", async () => {
     const got: string[] = [];
     let free: () => void = () => {};
