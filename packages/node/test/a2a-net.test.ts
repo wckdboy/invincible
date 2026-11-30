@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawned } from "../../../bench/spawned.ts";
-import { atAddress, events, open, ownLinks } from "../src/a2a/net.ts";
+import { atAddress, connects, events, open, ownLinks } from "../src/a2a/net.ts";
 
 /** A response whose body comes in these pieces, and how many were asked for. */
 function pieces(next: (i: number) => string | null) {
@@ -68,7 +68,7 @@ describe("a call", () => {
   test("to a host one of whose addresses may not be called is refused, whatever the others are and in whatever order: nothing goes", async () => {
     let went = 0;
     const fetched = (async () => (went++, new Response("ok"))) as unknown as typeof fetch;
-    const call = (addresses: string[], yours = false) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => addresses, yours, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
+    const call = (addresses: string[], yours = false) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => addresses, yours, connects: async () => true, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
     const cases: [string[], boolean][] = [[["203.0.113.9", "10.0.0.5"], false], [["10.0.0.5", "203.0.113.9"], false], [["203.0.113.9", "fd00::1"], false], [["203.0.113.9", "127.0.0.1"], false], [["203.0.113.9", "169.254.169.254"], true], [["10.0.0.5", "fe80::1"], true]];
     for (const [addresses, yours] of cases) expect([addresses, await call(addresses, yours)]).toEqual([addresses, expect.stringContaining("resolves to")]);
     expect(went).toBe(0);
@@ -80,7 +80,7 @@ describe("a call", () => {
     const fetched = (async () => (went++, new Response("ok"))) as unknown as typeof fetch;
     // (A LAN's hosts have global addresses in IPv6; a server's neighbours, in IPv4.)
     const links = () => ["2001:db8:1:2:aaaa::1/64", "203.0.113.5/29", "127.0.0.1/8"];
-    const call = (addresses: string[], yours = false) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => addresses, yours, links, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
+    const call = (addresses: string[], yours = false) => open("https://agent.example.test/", {}, { fetch: fetched, resolve: async () => addresses, yours, links, connects: async () => true, timeoutMs: 1000 }).then(() => "went", (e: Error) => e.message);
     for (const address of ["2001:db8:1:2::99", "2001:db8:1:2:aaaa::1", "203.0.113.5", "203.0.113.6", "::ffff:203.0.113.6"]) expect([address, await call([address])]).toEqual([address, expect.stringContaining("a network this computer is on")]);
     expect(await call(["198.51.100.7", "203.0.113.6"])).toContain("a network this computer is on");
     expect(went).toBe(0);
@@ -98,23 +98,54 @@ describe("a call", () => {
     expect(await call(["10.8.0.1/0", "fd00::1/0", "10.8.0.1/4"])).toBe("went");
   });
 
-  test("goes to the next of the addresses that were checked only where no connection was made: never again after it may have gone", async () => {
+  test("is made once, to the first of its addresses that takes a connection, IPv4 first and four at most: a failure is never tried again, whatever it is called", async () => {
     const went: string[] = [];
+    const asked: string[] = [];
     const failing = (code: string | null) =>
       (async (input: string) => {
         went.push(new URL(input).hostname);
-        if (code && went.length < 3) throw Object.assign(new TypeError("no"), { code });
+        if (code) throw Object.assign(new TypeError("no"), { code });
         return new Response("ok");
       }) as unknown as typeof fetch;
-    const call = (code: string | null, addresses: string[]) => ((went.length = 0), open("https://agent.example.test/", { method: "POST", body: "once" }, { fetch: failing(code), resolve: async () => addresses, yours: false, timeoutMs: 1000 }).then((r) => r.text(), (e: Error) => e.message));
+    const call = (code: string | null, addresses: string[], takes: string[] | "all" = "all") => {
+      went.length = asked.length = 0;
+      const connects = async (address: string, port: number) => (asked.push(`${address} ${port}`), takes === "all" || takes.includes(address));
+      return open("https://agent.example.test:8443/", { method: "POST", body: "once" }, { fetch: failing(code), connects, resolve: async () => addresses, yours: false, links: () => [], timeoutMs: 1000 }).then((r) => r.text(), (e: Error) => e.message);
+    };
     const many = ["2001:db8::1", "203.0.113.1", "203.0.113.2", "2001:db8::2"];
-    for (const code of ["ConnectionRefused", "FailedToOpenSocket"]) expect([await call(code, many), [...went]]).toEqual(["ok", ["203.0.113.1", "203.0.113.2", "[2001:db8::1]"]]);
-    for (const code of ["ECONNRESET", "ConnectionClosed", "ERR_TLS_CERT_ALTNAME_INVALID"]) expect([code, await call(code, many), [...went]]).toEqual([code, `agent.example.test couldn't be reached (${code})`, ["203.0.113.1"]]);
-    expect([await call("ConnectionRefused", ["203.0.113.1"]), [...went]]).toEqual(["agent.example.test couldn't be reached (ConnectionRefused)", ["203.0.113.1"]]);
-    const refused = (async (input: string) => (went.push(input), Promise.reject(Object.assign(new TypeError("no"), { code: "ConnectionRefused" })))) as unknown as typeof fetch;
-    went.length = 0;
-    await open("https://agent.example.test/", {}, { fetch: refused, resolve: async () => Array.from({ length: 50 }, (_, i) => `203.0.113.${i + 1}`), yours: false, timeoutMs: 1000 }).catch(() => {});
-    expect(went).toHaveLength(4);
+    expect([await call(null, many), [...went], [...asked]]).toEqual(["ok", ["203.0.113.1"], ["203.0.113.1 8443"]]);
+    expect([await call(null, many, ["2001:db8::2", "2001:db8::1"]), [...went], asked.length]).toEqual(["ok", ["[2001:db8::1]"], 3]);
+    expect([await call(null, many, ["203.0.113.2"]), [...went]]).toEqual(["ok", ["203.0.113.2"]]);
+    // (None takes one: it is made to the first all the same, as where a proxy is the only way out.)
+    expect([await call(null, many, []), [...went], asked.length]).toEqual(["ok", ["203.0.113.1"], 4]);
+    // (Whatever a failure is called, by whichever version: it may have come after the words went.)
+    for (const code of ["ConnectionRefused", "ECONNREFUSED", "FailedToOpenSocket", "EHOSTUNREACH", "ENETUNREACH", "ECONNRESET", "ConnectionClosed", "ERR_TLS_CERT_ALTNAME_INVALID"]) expect([code, await call(code, many), [...went]]).toEqual([code, `agent.example.test:8443 couldn't be reached (${code})`, ["203.0.113.1"]]);
+    // (One address: nothing is asked of it first.)
+    expect([await call(null, ["203.0.113.1"]), [...went], [...asked]]).toEqual(["ok", ["203.0.113.1"], []]);
+    await call(null, Array.from({ length: 50 }, (_, i) => `203.0.113.${i + 1}`), []);
+    expect(asked).toHaveLength(4);
+  });
+
+  test("whether an address takes a connection is found by making one and letting it go, with nothing sent on it, in its time", async () => {
+    let heard = 0;
+    let bytes = 0;
+    const server = createServer((socket) => {
+      heard++;
+      socket.on("error", () => {});
+      socket.on("data", (d) => (bytes += d.length));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const never = new AbortController().signal;
+    expect(await connects("127.0.0.1", port, never)).toBe(true);
+    // (Told to end before it began, it asks nothing; and where it goes is an address, never a name.)
+    const stopped = new AbortController();
+    stopped.abort();
+    expect([await connects("127.0.0.1", port, stopped.signal), await connects("localhost", port, never)]).toEqual([false, false]);
+    for (const end = Date.now() + 10_000; !heard && Date.now() < end; ) await Bun.sleep(5);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    expect([heard, bytes]).toEqual([1, 0]);
+    expect(await connects("127.0.0.1", port, never)).toBe(false);
   });
 
   test("never goes to the name: an address the call can't be made to as it is written refuses it (F2)", async () => {

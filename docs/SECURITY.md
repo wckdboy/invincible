@@ -485,7 +485,7 @@ back is a stranger's words, and everything sent to it leaves your machines. Test
 `packages/node/test/a2a-outside.test.ts` (against an in-process reference agent built from the spec's text,
 `packages/node/test/a2a-world.ts`), `a2a-review.test.ts`, `a2a-review-own.test.ts` and `a2a-rereview.test.ts` (an
 independent review's findings on 30 November 2026, what attacking their fixes found, and its re-review's),
-`a2a-net.test.ts`, `a2a-routes.e2e.test.ts` and `a2a-cli.test.ts`. A rule marked tested has a test; 152 of them were
+`a2a-net.test.ts`, `a2a-routes.e2e.test.ts` and `a2a-cli.test.ts`. A rule marked tested has a test; 159 of them were
 taken out one at a time on 30 November, and each one's test went red.
 
 - **Only you add, allow, answer and cancel.** Adding one, reading its card again and removing it need `brain:write`;
@@ -517,8 +517,10 @@ taken out one at a time on 30 November, and each one's test went red.
   refuses it, tested). The call is made to one of those very addresses, never to the name, so a name whose answer changes
   in between (DNS rebinding) changes nothing, and an address that can't be put there as it is written (one with a zone)
   refuses the call rather than leave it to the name (tested; F2); TLS still says the host's own name and holds the certificate to it, by the
-  system's authorities, on a connection no other name's call shares (tested with certificates of its own). Another of its
-  addresses is tried only where no connection was made at all, so nothing goes twice (tested). Its service must be at the
+  system's authorities, on a connection no other name's call shares (tested with certificates of its own, on Bun 1.4.2 and
+  1.4.4). Of several addresses, the first that takes a connection is the one, found by making one and letting it go before
+  anything is sent; the call is made once, and no failure of it is ever tried again, so nothing goes twice (tested; what a
+  failure is called says nothing of when it came, and Bun's names changed between 1.4.2 and 1.4.4). Its service must be at the
   card's own origin, or the card is refused (tested), so a card can't point your words at another host. No redirect is
   ever followed; no answer in a coding is asked for, opened or read (N2: 317 bytes of brotli were 400 MB before any cap
   could count them); every answer is capped (a card 64 KB, an answer 1 MB, a stream 16 MB); every call has a deadline,

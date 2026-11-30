@@ -1,4 +1,5 @@
 import { lookup } from "node:dns/promises";
+import { createConnection } from "node:net";
 import { networkInterfaces } from "node:os";
 import { addressKind, type AddressKind, inNetwork, localName, loopbackHost } from "@invincible/core/a2a";
 import { plainly } from "@invincible/models";
@@ -155,6 +156,8 @@ export interface CallOptions {
   yours: boolean;
   /** The networks this computer is on (its interfaces', unless a test says). */
   links?: Links;
+  /** Whether an address takes a connection (`connects`, unless a test says). */
+  connects?: (address: string, port: number, signal: AbortSignal) => Promise<boolean>;
   httpsOnly?: boolean;
   timeoutMs: number;
   cap: number;
@@ -167,10 +170,30 @@ function codeOf(error: unknown): string | null {
   return typeof code === "string" && /^[A-Z][A-Za-z0-9_]{1,48}$/.test(code) ? code : null;
 }
 
-/** The failures that come before a connection is made at all. */
-const UNREACHED = new Set(["ConnectionRefused", "FailedToOpenSocket"]);
 /** A host's addresses in the order they are tried, IPv4 first (one on a network without IPv6 never waits on it), four at most. */
 const inTurn = (addresses: readonly string[]): string[] => [...addresses.filter((a) => !a.includes(":")), ...addresses.filter((a) => a.includes(":"))].slice(0, 4);
+
+/** How long an address may take to take a connection, where its host has others. */
+const CONNECT_MS = 1500;
+
+/** Whether an address takes a connection: one is made and let go of, and nothing is sent on it. */
+export function connects(address: string, port: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted || addressKind(address) === "invalid") return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: address, port });
+    const over = (takes: boolean): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+      socket.destroy();
+      resolve(takes);
+    };
+    const stop = () => over(false);
+    const timer = setTimeout(stop, CONNECT_MS);
+    signal.addEventListener("abort", stop, { once: true });
+    socket.once("connect", () => over(true));
+    socket.on("error", stop);
+  });
+}
 
 /**
  * One call's response, its body not yet read: checked where it goes, no redirect followed, ended at its time (a
@@ -181,30 +204,33 @@ export async function open(url: string, init: RequestInit, opts: Omit<CallOption
   const timeout = AbortSignal.timeout(opts.timeoutMs);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   const late = () => new A2ANetError(`${target.host} didn't answer within ${Math.round(opts.timeoutMs / 1000)} s`);
-  let addresses: string[];
+  let response: Response;
   try {
-    addresses = inTurn(await mayCall(target, { ...opts, signal }));
+    const addresses = inTurn(await mayCall(target, { ...opts, signal }));
+    // (Each can be called as it is, or none is.)
+    const made = addresses.map((address) => atAddress(target, address, { ...init, signal }));
+    // Of several, the first that takes a connection: found before anything is sent, so a call is made once and a failure of
+    // it is never tried again, which may have come after the words went. (What a failure is called says nothing of that:
+    // Bun 1.4.2's ConnectionRefused is 1.4.4's ECONNREFUSED.) Where none does, the first, as where a proxy is the way out.
+    let nth = 0;
+    if (made.length > 1) {
+      const port = Number(target.port || (target.protocol === "https:" ? 443 : 80));
+      for (const [i, address] of addresses.entries()) {
+        if (!(await (opts.connects ?? connects)(address, port, signal))) continue;
+        nth = i;
+        break;
+      }
+      signal.throwIfAborted();
+    }
+    // (Taken plain, as every server's answer that isn't yours is: Bun, 1.4.2 and 1.4.4, opens a coded one as it comes,
+    // before anything here could count it, unless it is told not to.)
+    response = await plainly(opts.fetch, () => new A2ANetError(`${target.host} answered in a coding that wasn't asked for: not read`))(made[nth]!.url, made[nth]!.init);
   } catch (error) {
     if (timeout.aborted) throw late();
-    throw signal.aborted ? new A2ANetError(`${target.host} couldn't be reached`) : error;
+    if (error instanceof A2ANetError) throw error;
+    const code = codeOf(error);
+    throw new A2ANetError(`${target.host} couldn't be reached${code ? ` (${code})` : ""}`);
   }
-  const made = async (nth: number): Promise<Response> => {
-    try {
-      // (Taken plain, as every server's answer that isn't yours is: Bun opens a coded one as it comes, before anything
-      // here could count it, unless it is told not to.)
-      const at = atAddress(target, addresses[nth]!, { ...init, signal });
-      return await plainly(opts.fetch, () => new A2ANetError(`${target.host} answered in a coding that wasn't asked for: not read`))(at.url, at.init);
-    } catch (error) {
-      if (timeout.aborted) throw late();
-      if (error instanceof A2ANetError) throw error;
-      // (No connection was made, so nothing of the call went: it may go to the next of its addresses. Any other failure
-      // may have come after it went, and is never tried again.)
-      if (UNREACHED.has(codeOf(error) ?? "") && nth + 1 < addresses.length) return made(nth + 1);
-      const code = codeOf(error);
-      throw new A2ANetError(`${target.host} couldn't be reached${code ? ` (${code})` : ""}`);
-    }
-  };
-  const response = await made(0);
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel().catch(() => {});
     throw new A2ANetError(`${target.host} answered with a redirect (${response.status}), which is never followed`);
