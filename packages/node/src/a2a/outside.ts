@@ -156,7 +156,7 @@ interface TaskRow {
 }
 
 /** What waits for your yes in a connected app's words, as withdrawing it reads it. */
-export type AppsWaiting = Pick<OutsideTaskView, "id" | "title" | "goal"> & { app: AskingApp };
+export type AppsWaiting = Pick<OutsideTaskView, "id" | "goal"> & { app: AskingApp };
 
 const digest = (value: unknown): string => b64u(createHash("sha256").update(canonical(value)).digest());
 /** A digest taken once, as what it is of happens: null where it can't be (canonical() recurses), never thrown. */
@@ -580,7 +580,7 @@ export class OutsideAgents {
   /** What waits for your yes in a connected app's words. */
   appsWaiting(): AppsWaiting[] {
     return this.db
-      .query<{ id: string; title: string; goal: string; app: string }, []>("SELECT id, title, goal, app FROM tasks WHERE state = 'asks' AND app IS NOT NULL")
+      .query<{ id: string; goal: string; app: string }, []>("SELECT id, goal, app FROM tasks WHERE state = 'asks' AND app IS NOT NULL")
       .all()
       .map((row) => ({ ...row, app: JSON.parse(row.app) as AskingApp }));
   }

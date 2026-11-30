@@ -1949,9 +1949,11 @@ internet, so it is off until you open it, and small.
     goal or title, whatever became of that task, waits for your yes, though you let that agent be sent tasks without asking.
     The ask is the app's (its mark and its name first, on the web and at the CLI, which print all that would go), your yes
     names the app back, checked as any of its asks', and is for those words alone (there is no Always). Before your yes to
-    the app's task the words are refused, as above, and once the app's access has ended they are refused your agent, and what
-    waited is withdrawn; words of two apps are asked as the latest's, and gone with either's access. Your own giving isn't
-    held. Tested over a real grant in `apps.e2e.test.ts`. The same thing said in other words can't be told from your agent's;
+    the app's task the words are refused, as above, and once the app's access has ended what waited is withdrawn, and work
+    that holds the goal is refused your agent. A title alone is a few words of anyone's: after the end, work that is only
+    called as the app's was is your agent's own again, sent or asked as you say of that outside agent. Words of two apps are
+    asked as the latest's whose access stands, and refused where they hold the goal of one whose access has ended. Your own
+    giving isn't held. Tested over a real grant in `apps.e2e.test.ts`. The same thing said in other words can't be told from your agent's;
   - **the app follows its work** (`TeamTask.app`): what an agent proposes while it works for an app or in a conversation
     its words began (kept with the conversation, through a resume and a restart), what is started from or after its task,
     what gives it again, and a fix of what it had shipped (its checks, a review, a conflict). One door makes a task

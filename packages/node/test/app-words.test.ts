@@ -193,6 +193,27 @@ describe("N3: an app's words nobody said yes to aren't the primary's to start, w
     expect(bare.said(() => bare.team.giveOwn({ room: "workshop", assignee: "lin", title: "!", goal: "…!", budgetUsd: 1 }, { words: its }))).toBe("queued");
   });
 
+  test("of any of its tasks, whatever became of it, the latest first: by its goal apart from its title, and words with no letters are nobody's", () => {
+    const w = world();
+    const goal = "Tidy every note of the importer, an app said.";
+    const first = w.ask("Tidy", goal);
+    w.team.control({ task: first.id, action: "approve", app: APP.id });
+    w.store.finish(first.id, "done", null, { verified: true, output: "Done." });
+    const second = w.ask("Tidy", `Please: ${goal}`);
+    const bare = w.ask("!!!", "…?");
+    const of = (work: { goal: string; title?: string }, by: "goal" | "words") => w.team.appsWords(work, by).map((task) => task.id);
+    w.clock.now += 40 * 86_400_000;
+    for (const by of ["goal", "words"] as const) {
+      expect(of({ goal }, by)).toEqual([first.id]);
+      expect(of({ goal: "It says.", title: goal }, by)).toEqual([first.id]);
+      expect(of({ goal: `please ${goal} now` }, by)).toEqual([second.id, first.id]);
+      // (Nothing of its own: neither work without a title, nor words without letters.)
+      expect([of({ goal: "Three days in Lisbon" }, by), of({ goal: "!!!" }, by), of({ goal: "Three days", title: "…" }, by)]).toEqual([[], [], []]);
+    }
+    expect([of({ goal: "tidy" }, "goal"), of({ goal: "tidy" }, "words"), of({ goal: "x", title: "TIDY." }, "goal"), of({ goal: "x", title: "TIDY." }, "words"), of({ goal: "Tidy up" }, "words")]).toEqual([[], [second.id, first.id], [], [second.id, first.id], []]);
+    expect(bare.app).toMatchObject(APP);
+  });
+
   test("taken up again: work in its words made since isn't the primary's; its own from before it asked is, and what you gave in them is yours to have said", () => {
     const w = world();
     const early = w.team.createTask({ room: "workshop", assignee: "lin", title: "Mine", goal: "Sort every chapter of the handbook by name.", budgetUsd: 1 }, { words: its });

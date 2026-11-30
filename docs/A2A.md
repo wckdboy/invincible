@@ -31,8 +31,9 @@ conversation with it (`outside_give`, its own tool, never another agent's or a l
 - **It is outward, so it asks you**, in Needs you, with exactly the words that would go, unless you allowed that agent
   to be sent tasks without asking (its switch, or `--without-asking`; `fleet:admin`, and never part of adding it).
   Words a connected app asked for, given by your agent, always ask, allowed or not and though you approved the app's task:
-  as the app's ask, marked and named first, your yes saying its grant back (`app`), with no Always. Once the app's access has
-  ended, they are refused your agent, and what waits is withdrawn ([CONNECTED-APPS.md](CONNECTED-APPS.md)). Yours are yours.
+  as the app's ask, marked and named first, your yes saying its grant back (`app`), with no Always. Once the app's access
+  has ended, what waits is withdrawn, and the goal it asked for is refused your agent (a title alone is anyone's words:
+  [SECURITY.md](SECURITY.md), Connected apps). Yours are yours.
   Unanswered for a day, it is never sent. **Allowed means without asking, whoever drives**: your agent's turns that
   start on their own (it writes first, a look it set) carry `outside_give` too, so an allowed agent is sent what those
   turns write to it as well, within the same bounds below, each with its receipt and its ledger line.

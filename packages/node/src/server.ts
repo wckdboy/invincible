@@ -1744,9 +1744,9 @@ export function createApp(ctx: AppContext) {
     const g = authServer?.grant(grant);
     return !g || !authServer!.alive(g);
   }
-  /** Whether what waits to go to an outside agent in an app's words is in those of one whose access has ended: its own, or another's they hold. */
+  /** Whether what waits to go to an outside agent in an app's words is in those of one whose access has ended: its own, or another's goal they hold. */
   function wordsEnded(task: AppsWaiting): boolean {
-    return appEnded(task.app.id) || (ctx.team?.service?.appsWords(task) ?? []).some((asked) => appEnded(asked.app!.id));
+    return appEnded(task.app.id) || (ctx.team?.service?.appsWords({ goal: task.goal }, "goal") ?? []).some((asked) => appEnded(asked.app!.id));
   }
   // A restored backup's grants end as the node starts on it, unless you said to keep them.
   authServer?.fromBackup(ctx.appsFromBackup === "keep");
@@ -5950,14 +5950,14 @@ export function createApp(ctx: AppContext) {
       if (input.conversation && !ctx.chats.summary(input.conversation)) throw new HttpError(404, "no such chat");
       if (isOwner(p)) return outsideErrors(() => ({ task: outsideOf().give(input, "owner") }));
       // (Words a connected app asked for, or another node beyond your grant, that you haven't said yes to: yours to give there
-      // too. An app's whose work you said yes to ask you each time, as the app's, and are refused once its access has ended.)
+      // too. An app's whose work you said yes to ask you each time, as the app's, while its access stands; once it has ended,
+      // its goal is refused, and a title of its is anyone's words.)
       const words = { title: input.title ?? "", goal: input.goal };
       const theirs = ctx.team?.service?.whyTheirs(words, "give");
       if (theirs) throw new HttpError(409, theirs);
-      const asked = ctx.team?.service?.appsWords(words) ?? [];
-      const gone = asked.find((task) => appEnded(task.app!.id));
+      const gone = ctx.team?.service?.appsWords(words, "goal").find((task) => appEnded(task.app!.id));
       if (gone) throw new HttpError(409, `${appName(gone.app!.name)}, the app that asked for that work (“${gone.title}”, ${gone.id}), no longer has access: giving it is yours.`);
-      const app = asked[0]?.app;
+      const app = ctx.team?.service?.appsWords(words, "words").find((task) => !appEnded(task.app!.id))?.app;
       return outsideErrors(() => ({ task: outsideOf().give(input, "primary", app && { id: app.id, name: app.name }) }));
     },
     decideOutside: (input, p) => {

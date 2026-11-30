@@ -828,6 +828,14 @@ describe("an app's words for an outside agent", () => {
       expect([yours.state, yours.givenBy, yours.app]).toEqual(["sending", "owner", undefined]);
 
       for (const { id } of [first, mine.task!, yours]) await as("cancelOutside", { task: id });
+      // By its title alone (a few words of anyone's) they are the app's too, while its access stands.
+      await yes(one, await asks(one, "Fix the importer", "Make the importer keep the rows it drops, an app said."));
+      const titled = (await give({ title: "Fix the importer", goal: "It stops at noon." })).task!;
+      expect(titled).toMatchObject({ state: "asks", app: named });
+      expect((await as("decideOutside", { task: titled.id, approve: false })).status).toBe(200);
+      const importer = (await give({ goal: "Fix the importer" })).task!;
+      expect(importer).toMatchObject({ state: "asks", app: named });
+
       // Words of two apps: they are the latest's to be asked as, and gone where either's access has ended.
       await yes(two, await asks(two, "Ferries", "Take every ferry in Porto, another app said."));
       const both = (await give({ goal: "Ride every tram in Lisbon, an app said. Then take every ferry in Porto, another app said." })).task!;
@@ -841,6 +849,24 @@ describe("an app's words for an outside agent", () => {
       expect((await decide(both.id, { app: two.grant.id })).status).toBe(409);
       expect(await give({ goal: "Ride every tram in Lisbon, an app said." })).toEqual({ said: expect.stringContaining("no longer has access: giving it is yours"), task: null });
       expect(await give({ goal: both.goal })).toEqual({ said: expect.stringContaining(`(“Trams”, ${trams}), no longer has access: giving it is yours`), task: null });
+      // What its title alone said is your agent's own again: sent without asking, or asked as its own, as you say of that agent;
+      // what waited as the app's is withdrawn. Its goal, though under a title of anyone's, is refused still.
+      expect((await tasks()).find((t) => t.id === importer.id)).toMatchObject({ state: "declined", error: "Withdrawn: the app that asked for it no longer has access." });
+      for (const [allow, input, state] of [[true, { goal: "Fix the importer" }, /^(?!asks$)/], [false, { title: "Fix the importer", goal: "It stops at noon." }, /^asks$/]] as const) {
+        expect((await as("setOutsideAgent", { id: agent.id, allow })).status).toBe(200);
+        const own = (await give(input)).task!;
+        expect([input, own]).toEqual([input, expect.objectContaining({ state: expect.stringMatching(state) })]);
+        expect(own).not.toHaveProperty("app");
+        await as("cancelOutside", { task: own.id });
+      }
+      expect((await as("setOutsideAgent", { id: agent.id, allow: true })).status).toBe(200);
+      expect((await give({ title: "Importer", goal: "Make the importer keep the rows it drops, an app said." })).said).toContain("no longer has access: giving it is yours");
+      // Another app's words, under a title of its, are that app's alone to be asked as.
+      expect((await give({ title: "Fix the importer", goal: "Take every ferry in Porto, another app said. Thrice." })).task).toMatchObject({ state: "asks", app: { id: two.grant.id } });
+      await yes(two, await asks(two, "Fix the importer", "Make the importer faster, another app said."));
+      const its = (await give({ goal: "Fix the importer" })).task!;
+      expect(its).toMatchObject({ state: "asks", app: { id: two.grant.id } });
+      expect(await decide(its.id, { app: two.grant.id })).toMatchObject({ status: 200, body: { task: { state: "sending" } } });
       // Another's stays, until its own ends: by time, between two looks, your yes is refused too.
       expect((await tasks()).find((t) => t.id === ferries.id)).toMatchObject({ state: "asks" });
       const db = new Database(home.localPath);

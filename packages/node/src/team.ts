@@ -74,11 +74,14 @@ type Words = { goal: string; title?: string };
  * goal or the title asked. (A title is a few words of everyone's: inside other words it says nothing.) The same thing asked
  * in other words can't be told from the primary's own, nor can letters that only look alike (SECURITY.md says so).
  */
-function inWords(work: Words, asked: Words): boolean {
-  const [goal, title, theirs, named] = [work.goal, work.title ?? "", asked.goal, asked.title ?? ""].map(letters) as [string, string, string, string];
-  const whole = (words: string) => words !== "" && (words === goal || words === title);
-  return whole(theirs) || whole(named) || (theirs.length >= OWN_WORDS && goal.includes(theirs));
-}
+const inWords = (work: Spelled, asked: Spelled): boolean => holdsGoal(work, asked) || isCalled(work, asked.title);
+/** Whether work holds the whole goal asked: as its goal or its title, or inside its goal. */
+const holdsGoal = (work: Spelled, asked: Spelled): boolean => isCalled(work, asked.goal) || (asked.goal.length >= OWN_WORDS && work.goal.includes(asked.goal));
+/** Whether work's goal or its title is these letters. */
+const isCalled = (work: Spelled, words: string): boolean => words !== "" && (words === work.goal || words === work.title);
+/** A goal and a title, by their letters. */
+type Spelled = Required<Words>;
+const spelled = (words: Words): Spelled => ({ goal: letters(words.goal), title: letters(words.title ?? "") });
 /** Whether work's goal is the whole goal asked for elsewhere. */
 const inGoal = (work: Words, asked: Words): boolean => letters(work.goal) !== "" && letters(work.goal) === letters(asked.goal);
 /** A verb of yours on a connected app's work, as a refusal says it. */
@@ -276,18 +279,20 @@ export class TeamService {
     const among = (tasks: TeamTask[], same: (work: Words, asked: TeamTask) => boolean) =>
       tasks.find((asked) => asked.id !== work.id && same(work, asked) && !its(work, asked) && !(before && its(before, asked) && same(before, asked)));
     const verb = { give: "giving it", approve: "approving it", resume: "taking it up" }[doing];
-    const asked = among(this.store.appsUnapproved(day), (mine, theirs) => (theirs.status === "proposed" ? inWords : inGoal)(mine, theirs));
+    const asked = among(this.store.appsUnapproved(day), (mine, theirs) => (theirs.status === "proposed" ? inWords(spelled(mine), spelled(theirs)) : inGoal(mine, theirs)));
     if (asked) return `An app you connected asked for that work (“${asked.title}”, ${asked.id}) and you haven't approved it: ${verb} is yours.`;
     const handed = among(this.store.handedUnrun(day), inGoal);
     return handed ? `Another node handed that work over (“${handed.title}”, ${handed.id}) beyond your grant, and it hasn't run: ${verb} is yours.` : null;
   }
   /**
-   * The connected apps' tasks whose words work is made of (inWords), the latest first, whatever became of them: your yes to
-   * the work, or your no, or its end, leaves its words the app's. What the primary would give an outside agent in them is the
-   * app's to ask, never its own (server.ts giveOutside).
+   * The connected apps' tasks whose words work is made of, the latest first, whatever became of them: your yes to the work, or
+   * your no, or its end, leaves its words the app's. What the primary would give an outside agent in them is the app's to ask,
+   * never its own (server.ts giveOutside): in any of them (inWords) while the app's access stands; once it has ended, refused
+   * by its goal (holdsGoal), as a title is a few words of anyone's.
    */
-  appsWords(work: Words): TeamTask[] {
-    return this.store.appsTasks().filter((asked) => inWords(work, asked));
+  appsWords(work: Words, by: "goal" | "words"): TeamTask[] {
+    const mine = spelled(work);
+    return this.store.appsTasks().filter((asked) => (by === "goal" ? holdsGoal : inWords)(mine, spelled(asked)));
   }
   /**
    * A task the primary gives on its own word (team_give, team_again, from your conversation): within mayGiveOwn, judged

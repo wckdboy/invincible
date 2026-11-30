@@ -183,7 +183,7 @@ describe("a task given to an outside agent", () => {
     const next = outside.give({ agent: "trip-planner", goal: "Three days in Porto" }, "primary", app);
     outside.set({ id: "trip-planner", allow: false });
     expect(outside.give({ agent: "trip-planner", goal: "Three days in Faro" }, "primary").state).toBe("asks");
-    expect(outside.appsWaiting()).toEqual([{ id: next.id, title: next.title, goal: next.goal, app }]);
+    expect(outside.appsWaiting()).toEqual([{ id: next.id, goal: next.goal, app }]);
     outside.withdraw(next.id, "Withdrawn: so.");
     expect(outside.task(next.id)).toMatchObject({ state: "declined", error: "Withdrawn: so." });
     expect(ledger.at(-1)).toMatchObject({ verdict: "deny", reason: "Withdrawn: so." });
