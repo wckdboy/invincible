@@ -10,7 +10,7 @@ This is the design. The boundary in full, and what was tested, is in [SECURITY.m
 
 - **Any MCP client can ask; only you allow it.** A client starts OAuth 2.1's authorization code flow at the node's
   public origin. Nothing is granted until you allow it, on the node's own page, from a device of yours.
-- **Off until you turn it on.** `invincible apps on`, or Settings → Connected apps (`fleet:admin`). Off, every route
+- **Off until you turn it on.** `invincible apps on`, or Settings → Permissions → Connected apps (`fleet:admin`). Off, every route
   below answers 404. On, it needs the node's public origin (https; plain http only on loopback, for testing), the one
   Easy Connect uses: every address the node names (issuer, endpoints, the MCP endpoint) is that origin, never a
   request's Host.
@@ -64,14 +64,14 @@ which spends model money outside any budget.
 **Wider scopes wait for your approval.** `mind:write` (the shared mind every agent reads), `connect` (your services)
 and `sandbox` (code on your machines) are never granted by the consent itself. They wait as the grant's ask, approved
 or declined from a device that holds `fleet:admin` and each scope it approves, as Easy Connect's wider scopes wait:
-in Settings → Connected apps, Needs you, or `invincible apps approve`. Where the consenting device holds them, the
+in Settings → Permissions → Connected apps, Needs you, or `invincible apps approve`. Where the consenting device holds them, the
 consent page offers that approval right after, as a step of its own: the same approve route, its own signature, each
 scope named in plain words, none checked until you check it. The app works with its everyday scopes meanwhile, and gets
 the others at its next call once you approve.
 
 ## How you revoke
 
-Settings → Connected apps (any device of yours), `invincible apps revoke <id>`, or the app's own revocation (RFC
+Settings → Permissions → Connected apps (any device of yours), `invincible apps revoke <id>`, or the app's own revocation (RFC
 7009). Revoked, or expired, its tokens are gone and its next call is refused (401). Each app shows its grant, its last
 use, its calls and what it committed today.
 

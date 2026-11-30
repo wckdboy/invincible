@@ -12,6 +12,7 @@ Invincible is an autonomous agent with access to every machine you own, so its s
 - a compromised sandbox
 - a malicious or compromised MCP server shipped as a package (its own sandbox: below)
 - a malicious peer on your tailnet
+- an AI app you connected, prompt-injected or hostile (it holds only its grant: Connected apps, below)
 - network partitions, clock skew, and duplicated or reordered delivery
 
 **Out of scope:**
@@ -1769,6 +1770,141 @@ Your rules on the commands its work runs ([ARCHITECTURE](ARCHITECTURE.md) §6). 
 - **A tell says only what ran, once.** The node raises its notice only for a rule in force that really matches the command (`ruleTold`, the `sandbox` scope), under the asking agent's own run, with the command redacted and cut before it's kept: one event for each rule and task however often the task runs such a command, and one you dismissed stays dismissed (`packages/node/test/rules.e2e.test.ts`, `team-vm.e2e.test.ts`). Its notification is a kind of its own, with the rule's name and fixed words, never the command, which a model wrote (`packages/core/test/notify.test.ts`).
 - **Residual risk:** a check runs with whatever the work left in the sandbox: a check that runs the repository's own scripts (`bun test`, `make`) runs code it may have changed, as a gate does, so it is evidence for it and the reviewer, not proof. A tripwire reads what a command says, not what it does. A vendor's coding tool runs its own commands inside its VM, unseen (only its gates are checked); a command can dodge a word glob (a script written earlier, `python3 -c '…'`, a name put together at run time); and a glob can trip on a word that only names something (`echo "don't rm"`). It's your fixed line on the work's commands, not a sandbox: what bounds a careless or compromised engineer is still the sandbox and the policy. An agent with the `sandbox` scope can raise a tell's notice for each name it gives a run, as it can write a trip line for each: noise in Needs you, its notifications still once each and within the day's limit; taking the scope back ends it.
 
+
+## Connected apps: your node as a remote MCP server (tested)
+
+An AI app you allow (claude.ai, ChatGPT, Grok, Cursor, VS Code) reaches your node as a remote MCP server, on a grant of
+yours ([CONNECTED-APPS.md](CONNECTED-APPS.md) is the design; `packages/node/src/auth-server.ts`, `apps.ts`,
+`mcp-remote.ts`, `app-tools.ts`, core's `oauth.ts`, `apps.ts` and `apps-words.ts`). This is a new door from the
+internet, so it is off until you open it, and small.
+
+- **Off until you turn it on** (`invincible apps on`, or the switch in Settings → Permissions → Connected apps;
+  `fleet:admin`). Off, or with no public origin, every route below answers 404. On, they answer only on the listeners
+  the node's HTTPS front reaches (the proxied one, and loopback), never on the tailnet's, a sandbox's or the fabric's.
+  Every address the node names (the issuer, its endpoints, the MCP endpoint, the resource its tokens are bound to) is
+  its public origin, Easy Connect's, never a request's Host.
+- **The routes, each with what lets it in:**
+
+  | Route | Who | What lets it in |
+  |---|---|---|
+  | `GET /.well-known/oauth-protected-resource/mcp`, `GET /.well-known/oauth-protected-resource` | anyone | nothing: metadata (RFC 9728) |
+  | `GET /.well-known/oauth-authorization-server` | anyone | nothing: metadata (RFC 8414) |
+  | `GET /oauth/authorize` | anyone, 30 a minute a source | nothing is granted: it sends your browser to the consent page |
+  | `POST /oauth/token` | anyone, 60 a minute a source | a code with its PKCE verifier, or a refresh token |
+  | `POST /oauth/register` | anyone, 10 a minute a source | nothing: a public client's registration (RFC 7591) |
+  | `POST /oauth/revoke` | anyone, 60 a minute a source | the token itself (RFC 7009) |
+  | `POST /mcp` (GET and DELETE: 405) | an app | an access token of a live grant, for this endpoint; its grant's scopes |
+  | `GET /api/apps`, `POST /api/apps/request`, `/consent`, `/revoke` | your devices (a paired device or the admin) | `mind:read` |
+  | `POST /api/apps/approve`, `/limit`, `/switch` | your devices | `fleet:admin` |
+  | `POST /api/team/ask`, `/api/team/asked` | a connected app alone | `chat` |
+
+  Every `/api/apps` route refuses an agent, an app and a node whatever its scopes (403), and each signed one is a route
+  of core's table with its one scope.
+- **Who may connect, and how it is known.** Any client may ask; only you allow it. Every client is public: its proof is
+  PKCE, `S256` alone (no challenge, or `plain`, or a challenge with no method, which means plain, is refused back at
+  the app). A client is known by its Client ID Metadata Document first: its client_id an https URL with a path and no
+  query, fetched with no redirects, in 5 s, 16 KB at most, never from a host that resolves to a loopback, private,
+  link-local, shared (100.64/10, Tailscale's), multicast or IPv4-mapped address; taken only if its `client_id` is that
+  URL exactly and its `redirect_uris` hold the one asked, and kept at most an hour (its `Cache-Control`). Registration
+  is the fallback, rate limited, and a registered client's id (`dcr_…`) is never an https URL. A redirect must be
+  https, plain http at this computer's own address, or an app's own scheme (RFC 8252), never `javascript:`, `data:`,
+  `file:` or the like, with no fragment or credentials; it is matched exactly. Until the client and its redirect are
+  known good, a failure is a page of the node's, never a redirect; after, every answer carries the client's `state`
+  and `iss` (RFC 9207). Each parameter is taken once: a repeated one is refused.
+- **Nothing is granted but by you, on the node's own page.** The authorization waits (ten minutes, in memory, 8 a
+  source and 64 in all) while your browser is sent to the node's web app at its public origin. There you are signed in
+  already, or you sign in as Easy Connect has it. The page says what the app calls itself (quoted: its claim), the
+  host of its metadata document (or that it has none, registered here), and where it returns, in full, loudly when that
+  is this computer or an app's own scheme. You choose its scopes, what it reads, which agents it may ask, what it may
+  commit a day and for how long. Your device signs the consent, and the node takes it only from a page at its public
+  origin (the `Origin` every browser sends with a post), only from your devices, and only for scopes that device holds
+  (`appConsent`); a spend limit above $0 only from one that holds `fleet:admin`. "Deny" sends the app `access_denied`.
+- **A grant**, node-local in `local.db` beside the arm tokens (nothing of it replicates but its ledger lines and
+  notices):
+  - **scopes** from five: `mind:read` and `chat` at once; `mind:write`, `connect` and `sandbox` never by a consent, but
+    waiting for your approval from a device that holds `fleet:admin` and the scope (Settings, Needs you's notice,
+    `invincible apps approve`; the consent page offers it as a step of its own to a device that holds them, none
+    checked). Never `vault:read`, `vault:write`, `fleet:admin`, `brain:write` or `gateway:mint`, whatever is asked: a
+    scope no app may hold is named on the page as one it can't have, and never granted;
+  - **what it reads**: your memory and the ledger, or the ledger alone (`ledger`, `notices`, `needs_you`);
+  - **which agents** it may ask for work (none unless you name them);
+  - **its spend limit** in dollars a day ($0 unless a device that holds `fleet:admin` says more);
+  - **its end**: 1, 7, 30 or 90 days. Its tokens never outlive it.
+- **Tokens.** Codes: single use, five minutes, bound to the client, its redirect, its challenge and the resource; one
+  used twice ends every token its grant was given. Access tokens: fifteen minutes, bound to the resource they were
+  given for (RFC 8707: the resource is required at the authorization, must be this node's MCP endpoint, and a token
+  request naming another is refused), refused at any other. Refresh tokens rotate at each use; one used twice ends every
+  token of its grant, and you are told. Each is kept as its SHA-256. The app's own revocation of its refresh token
+  ends its grant. An app's token opens `/mcp` alone: it is no arm token, admin token or signature, and `/api/*` and
+  every other listener refuse it.
+- **The MCP endpoint.** Streamable HTTP, stateless: a 2026-07-28 request is answered as it is (its version in its
+  `_meta` and its `MCP-Protocol-Version` header, which must agree; its `Mcp-Method` and, for a tool's call, its
+  `Mcp-Name` checked against its body; an unknown version answered with the versions spoken here, -32022; an unknown
+  method, 404), with `server/discover`; an `initialize` (2025-06-18, 2025-11-25) is served the older way by the SDK's
+  transport, with no session. A browser's `Origin` that isn't the node's public origin is refused with 403 (DNS
+  rebinding, other sites' pages); a request with none (an app's servers) goes on to its token. A missing, unknown,
+  expired or revoked token, or one for another resource, gets 401 with where the resource's metadata is. Bodies are
+  1 MB at most, one message each (no batches).
+- **An app at work is one more agent, with less.** Its principal is `arm:app.<grant>`, a name no arm can be minted
+  under and no stored arm token authenticates as. Its tools are the primary's own (`tools.ts`, as stdio's), cut to its
+  scopes and what it reads, run in the node through the same routes, scope checks and input validation as every
+  agent's, plus three of its own (asking an agent, what it asked, what needs you). `decide` is held back (it spends
+  model money outside any budget), and so is everything the primary keeps to itself (giving tasks on its word, its
+  computer, a Mac's screen). So:
+  - what is outward or destructive waits for you: an app is never among the primary's callers whose approvals are its
+    own, and it decides nothing (tested: an outward connector call it makes is filed, not sent);
+  - a task it asks for is a proposal of an agent its grant names, with a budget that fits what is left of its day
+    (everything it asked for in the last 24 hours, those you declined aside), at most 20 a day and 5 waiting; only you
+    approve it: the primary's own yes refuses it whatever it would spend. Its trail says the app asked, in the app's
+    words, not yours;
+  - its sandboxes have no network and no models whatever it asks, and are never kept, so nothing it runs reaches out
+    or spends;
+  - your mail, Drive, Home Assistant and books (the private connectors) are refused to it, a call or a tool's
+    description alike, and the page and Connected apps say so;
+  - `needs_you` shows it what waits for you (a private connector's withheld), each with the address where you decide;
+    it can answer none.
+- **Counted and said.** 120 calls a minute and 5,000 a day a grant (the day's count kept across a restart); past
+  either, refused (429). Every call is a ledger line, replicated: `resource` `app`, `target` the tool, `run`
+  `app.<grant>`, `reason` the app's name, `verdict` allow (or deny where the node refused it), and `detail`
+  `app=<grant> client=<metadata host or registered id> tool=<name> agent=<asked or -> usd=<committed> ok|failed|refused[: why]`,
+  never its arguments or what came back. A new connection, a scope waiting, a limit reached and a sign-in used twice
+  are each a notice to every device of yours; a revocation clears them.
+- **Your control.** Settings → Permissions → Connected apps (any device of yours sees each app's grant, last use,
+  calls today and what it committed; a device that holds `fleet:admin` turns apps on and off, approves, and sets a
+  limit; any of yours revokes), and `invincible apps list|on|off|approve|decline|limit|revoke`.
+- **The tests.** `packages/node/test/auth-server.test.ts` (each rule of the authorization server: PKCE, plain refused,
+  the metadata document's id and redirects, private hosts, resources, codes, expiry, revocation, rotation and reuse,
+  registration; nine of ten mutations that take a rule out turn its test red, the tenth a redirect check that `!ok`
+  already covers), `packages/node/test/apps.e2e.test.ts` (the MCP SDK's own client through the whole flow by its
+  metadata document and by registration, a 2025-06-18 client and a 2026-07-28 one over raw requests, Origin, method,
+  token, the scopes cut, a wider scope waiting, an outward call asking, a private connector refused, the spend limit, a
+  revocation, a refresh token used twice, the notices, an app's sandbox isolated, a consent from another origin
+  refused; fourteen mutations, each red), `packages/node/test/app-asks.test.ts` (the primary can't approve an app's
+  ask; what an app committed), `apps-cli.test.ts`, and the web app's `views/apps.test.ts`.
+- **Residual risk.**
+  - **What it reads goes to the app's company.** `mind:read` is your memory and the ledger, and the ledger can hold
+    words of private things already noted there (a mail's first lines). The page says so; "the ledger alone" narrows it.
+  - **Its words are data to its model, and yours to it.** A memory or a ledger line written by a stranger can steer the
+    app's model into calling its tools: what that can do is what its grant allows, and every outward or spending step
+    still waits for you.
+  - **An app's name is its claim.** Anyone can call a client "Claude". The page shows what it can't fake: its metadata
+    document's host, and where it returns, matched exactly. A registered client has no host of its own, and the page
+    says so. Allow only what you just started yourself.
+  - **A bearer token is good to whoever holds it** for fifteen minutes; a stolen refresh token is good until either side
+    uses it twice, which ends them all.
+  - **The metadata document's host is resolved, then fetched by name**, so a name whose answers change between the two
+    could make the node send one GET to a private address (no redirects, 16 KB, 5 s, its answer read only as client
+    metadata and never shown).
+  - **The Host header isn't checked**: the issuer and the resource are the public origin, and a client that checks the
+    resource its metadata names against the address it used (as the SDK's does) won't take tokens through a relay.
+  - **An approved task's goal is the app's words**, which reach the agent as the task's goal once you approve it, as a
+    backlog proposal's do; the runtime doesn't fence them as another's.
+  - **Rate limits per source** share one source behind a proxy you haven't named (`INVINCIBLE_TRUSTED_PROXIES`), as
+    Easy Connect's do. Waiting authorizations are in memory: a restart forgets them.
+  - **Not yet:** the iPhone, iPad, Mac and Android apps don't show Connected apps (the web app and the CLI do); MCP Apps
+    views aren't served; no real claude.ai, ChatGPT, Grok, Cursor or VS Code has connected, and no MCP Inspector was
+    run against a node over https. 2026-07-28 was built from its specification and tested with raw requests: no client
+    of that version was at hand.
 
 ## Q-AMP grants: an agent on another of your machines (tested)
 

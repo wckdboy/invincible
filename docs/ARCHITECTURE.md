@@ -63,6 +63,9 @@ No word of the old theme appears anywhere: code, routes, events, copy or docs. C
   - a client: P-256 in the device's secure hardware (Secure Enclave, StrongBox), never exported;
   - a run: Ed25519, made by its node for that run alone and destroyed after;
   - an agent outside the fleet (Claude Code on a laptop, say): its own key, admitted by a grant.
+  - an AI app you connected (claude.ai, ChatGPT, Cursor): no key of its own here, but an OAuth 2.1 grant you gave it on
+    the node's own page, its tokens bound to the node's MCP endpoint at its public origin; it acts as an agent with less
+    than an agent has, and what is yours to decide still waits for you ([CONNECTED-APPS.md](CONNECTED-APPS.md)).
 - **Your fleet's root is you.** The first node is founded with your root key. Every node is enrolled and every
   client paired by a delegation from it. Revoking a key cuts it off everywhere, since the revocation is an event in the
   ledger.
