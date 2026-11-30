@@ -14,7 +14,7 @@ import { cloudflareNatives } from "./cloudflare.ts";
 import { gmailNatives, outlookNatives } from "./mail.ts";
 import { PairingHost, SyncEngine } from "@invincible/link";
 import { adoptChains, LedgerStore, Vault } from "@invincible/ledger";
-import { type DockerRunner, imagesAtStart, type LayoutEntry, type LayoutMove, type LayoutMoves, type LedgerEntryInput, type MacFirewallState, microVMsAvailable, NETWORKS, SANDBOX_GATEWAY_PORT, type SpawnFrames, type SpawnSession, type SpawnStream, type SpawnTerminal, startContainerService, vmResolvConf, WorkspaceHelper } from "@invincible/sandbox";
+import { type DockerRunner, imagesAtStart, McpServerHost, type SpawnServer, type LayoutEntry, type LayoutMove, type LayoutMoves, type LedgerEntryInput, type MacFirewallState, microVMsAvailable, NETWORKS, SANDBOX_GATEWAY_PORT, type SpawnFrames, type SpawnSession, type SpawnStream, type SpawnTerminal, startContainerService, vmResolvConf, WorkspaceHelper } from "@invincible/sandbox";
 import type { ArgValue, HostLoad, TeamTrailEntry } from "@invincible/core";
 import { calibrate, spawnBench } from "./compute/calibrate.ts";
 import { GovernedSandboxHost } from "./compute/governed-host.ts";
@@ -32,6 +32,7 @@ import { LocalDiskBackend } from "./archive/blobs.ts";
 import { ArchiveService } from "./archive/service.ts";
 import { backupDirFor, BackupRunner } from "./backups.ts";
 import { ArchiveStore } from "./archive/store.ts";
+import { McpPackages } from "./mcp-packages.ts";
 import { ChatStore } from "./chats.ts";
 import { OutsideAgents } from "./a2a/outside.ts";
 import { TeamStore } from "./team-store.ts";
@@ -88,6 +89,8 @@ export interface Daemon {
   handoffs: Handoffs;
   loops: LoopRunner;
   connectors: ConnectorService;
+  /** MCP servers shipped as packages: the registry, their reviews, their sandboxes (mcp-packages.ts). */
+  packages: McpPackages;
   artifacts: ArtifactStore;
   /** The archive: everything kept for good, and searched by words and meaning. */
   archive: ArchiveService;
@@ -190,6 +193,15 @@ export interface DaemonOptions {
    * Docker gives it, so what a node keeps is really kept there (the review of own-gates-3's OG3-3).
    */
   sandboxCollect?: "binary";
+  /**
+   * MCP servers run from packages (mcp-packages.ts): its Docker's host for them, a stand-in in tests; null: none here.
+   * Default: one on a Linux node (a Mac's sandboxes can't take a package's way out yet), on its own Docker.
+   */
+  mcpHost?: McpServerHost | null;
+  /** How a package's server's docker client is started (tests: a stand-in); with `docker`, beside a stand-in engine. */
+  spawnMcp?: SpawnServer;
+  /** Where the MCP Registry is (tests: a stand-in). */
+  mcpRegistry?: string;
   /**
    * How this node measures itself. Default: the real benchmark, a few seconds at low priority (and never in
    * tests that pass their own capabilities, unless they give one here). false: it doesn't.
@@ -840,7 +852,20 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
 
   // MCP servers' questions mid-call (questions.ts): each waits in your Inbox for you, and its call with it.
   const questions = new Questions({ log });
-  const connectors = new ConnectorService({ store, vault, identity, local, ledger, log, fetch: opts.fetch, ask: (connector, params, signal) => questions.ask(connector, params, signal), ...(opts.oauthEndpoints ? { oauthEndpoints: opts.oauthEndpoints } : {}), natives: { "github.ship": shipNative(artifacts), "github.ship.update": shipNative(artifacts, true), "github.merge": mergeNative(), ...gmailNatives, ...outlookNatives, ...cloudflareNatives }, repositories: () => team.store.agents().flatMap((k) => (k.repository ? [k.repository] : [])), shipment: shipmentFiles(artifacts),
+  // MCP servers shipped as packages (mcp-packages.ts), each in a sandbox of its own on this node's Docker (Linux's), and
+  // the MCP Registry searched for them. A Mac's sandboxes can't take a package's way out yet: there, none runs.
+  const mcpHost =
+    opts.mcpHost !== undefined
+      ? opts.mcpHost
+      : process.platform === "linux" || opts.docker
+        ? new McpServerHost({ node: identity.id, root: join(home.dir, "mcp"), ...(opts.docker ? { runner: opts.docker } : {}), ...(opts.dockerBinary ? { bin: opts.dockerBinary } : {}), ...(opts.spawnMcp ? { spawn: opts.spawnMcp } : {}) })
+        : null;
+  const packages = new McpPackages({ host: mcpHost, vault, store, identity, node: config.name, local, ledger, log, ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.mcpRegistry ? { registry: opts.mcpRegistry } : {}) });
+  // What a crash left of a package's server here goes; each idle one stops after its idle minutes.
+  void mcpHost?.reap().then((left) => left.length && log(`mcp: removed ${left.length} container(s) a package's server left`)).catch(() => {});
+  const packageSweep = setInterval(() => void packages.sweep().catch((error: Error) => log(`mcp sweep: ${error.message}`)), 30_000);
+  packageSweep.unref?.();
+  const connectors = new ConnectorService({ store, vault, identity, local, ledger, log, fetch: opts.fetch, packages, ask: (connector, params, signal) => questions.ask(connector, params, signal), ...(opts.oauthEndpoints ? { oauthEndpoints: opts.oauthEndpoints } : {}), natives: { "github.ship": shipNative(artifacts), "github.ship.update": shipNative(artifacts, true), "github.merge": mergeNative(), ...gmailNatives, ...outlookNatives, ...cloudflareNatives }, repositories: () => team.store.agents().flatMap((k) => (k.repository ? [k.repository] : [])), shipment: shipmentFiles(artifacts),
     // Whose proven work kept work is: a verified task's, or a verified fix task's and where its fix goes (connectors.ts:
     // only such a fix is its own, and a merge lands only such pushes).
     proven: (artifact) => {
@@ -1111,6 +1136,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     slack,
     questions,
     connectorRequests,
+    packages,
     heartbeatCheck: () => lookAround(taskDeps),
     chats,
     outside,
@@ -1320,6 +1346,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     handoffs,
     loops,
     connectors,
+    packages,
     artifacts,
     archive,
     compute,
@@ -1352,6 +1379,8 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       const outsideStopped = outside.stop();
       if (refresh) clearInterval(refresh);
       if (reaper) clearInterval(reaper);
+      clearInterval(packageSweep);
+      const packagesStopped = packages.close().catch(() => {});
       if (gatewayRetry) clearInterval(gatewayRetry);
       stopPush();
       sync.stop();
@@ -1362,6 +1391,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       governor.close();
       await upkeeping;
       await outsideStopped;
+      await packagesStopped;
       // It tells nobody anything more; a send under way is cut off.
       await notify.stop();
       // The archive starts nothing new, and its round under way (an embedding call) is cut off.

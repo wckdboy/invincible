@@ -230,6 +230,7 @@ import { ShipManifest } from "@invincible/agents";
 import { randomBytes } from "node:crypto";
 import type { LoopDraft, LoopDrafts } from "./loop-drafts.ts";
 import type { ConnectorRequest, ConnectorRequests } from "./connector-requests.ts";
+import { type McpPackages, PackageError } from "./mcp-packages.ts";
 import { SignInError, SignIns } from "./sign-ins.ts";
 import { type OriginInfo, type SsoEndpoints, SsoError, type SsoLocalStore, SsoService } from "./sso.ts";
 import { type Candidate, Dispatched, fleetCandidates, place, sandboxHost, type SandboxNeeds, sandboxRefusals } from "./placement.ts";
@@ -322,6 +323,8 @@ export interface AppContext {
   questions?: Questions;
   /** Connectors agents asked you for, waiting for you to add one or dismiss the request (node-local). */
   connectorRequests: ConnectorRequests;
+  /** MCP servers shipped as packages (mcp-packages.ts): the registry searched, their reviews, their sandboxes. Absent: none here. */
+  packages?: McpPackages;
   /** The heartbeat's checks, run here and now (no writes). */
   heartbeatCheck: () => Promise<FindingView[]>;
   /** The doctor: one look at this node's whole installation (doctor.ts). It changes nothing. */
@@ -1758,15 +1761,18 @@ export function createApp(ctx: AppContext) {
         ),
         ...(isMcpTool(tool) ? { remote: tool.remote, hints: tool.hints ?? null } : {}),
       }));
+      // A package's server: its env's secrets are its keys (each entered for it), and it has no address of its own.
+      const pkg = mine?.manifest?.package && ctx.packages ? ctx.packages.view(mine.manifest) : undefined;
+      const envState = pkg ? (pkg.env.some((e) => e.state === "wrong-origin") ? "wrong-origin" : pkg.env.some((e) => e.state === "missing" && !e.optional) ? "missing" : pkg.env.length ? "ready" : "none-needed") : null;
       return {
         id,
         label: manifest?.label ?? id,
         description: manifest?.description ?? null,
         kind: manifest?.mcp ? ("mcp" as const) : ("http" as const),
-        url: manifest?.mcp ? `${manifest.origin}${manifest.mcp.path}` : null,
+        url: manifest?.mcp && !manifest.package ? `${manifest.origin}${manifest.mcp.path}` : null,
         origin: manifest?.origin ?? null,
         installed: !!mine,
-        key: mine?.manifest ? keyState(ctx.vault, mine.manifest) : manifest?.auth ? "missing" : "none-needed",
+        key: envState ?? (mine?.manifest ? keyState(ctx.vault, mine.manifest) : manifest?.auth ? "missing" : "none-needed"),
         secret: manifest?.auth?.secret ?? null,
         keyHelp: catalog?.keyHelp ?? null,
         needsOrigin: !!catalog?.needsOrigin,
@@ -1776,6 +1782,7 @@ export function createApp(ctx: AppContext) {
         oauth: manifest?.auth?.oauth ? { provider: manifest.auth.oauth.provider, account: (mine?.manifest && signIns.keep(mine.manifest)?.account) ?? null } : null,
         private: Boolean(manifest?.private),
         ...(mine?.manifest && catalogFor(id, mine.manifest) ? { newTools: newToolsOf(id, mine.manifest) } : {}),
+        ...(pkg ? { package: pkg } : {}),
       };
     });
   }
@@ -1854,6 +1861,17 @@ export function createApp(ctx: AppContext) {
       .sort((a, b) => rank[a.severity] - rank[b.severity] || b.at - a.at);
   }
 
+  /** The package service's work, its refusals said as HTTP's (a node with none says so). */
+  const packageErrors = async <T>(work: (packages: McpPackages) => Promise<T> | T): Promise<T> => {
+    if (!ctx.packages) throw new HttpError(424, "this node has no MCP packages' service");
+    try {
+      return await work(ctx.packages);
+    } catch (error) {
+      if (error instanceof PackageError) throw new HttpError(error.status, error.message);
+      if (error instanceof ConnectorCallError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  };
   const connectorErrors = async <T>(work: () => Promise<T> | T): Promise<T> => {
     try {
       return await work();
@@ -4081,7 +4099,7 @@ export function createApp(ctx: AppContext) {
           ? originOf(input.baseUrl)
           : catalog?.manifest.origin && !catalog.needsOrigin
             ? catalog.manifest.origin // built-in (constant)
-            : (installedConnector(ctx.store, connectorId)?.origin ?? null);
+            : (installedConnector(ctx.store, connectorId)?.origin ?? ctx.packages?.originFor(connectorId) ?? null); // (a package's, waiting for your review: its own origin)
         if (!pinned) throw new HttpError(400, `install the ${connectorId} connector first: its origin is where this key may go`);
         const info = ctx.vault.set(input.name, input.value, { provider: connectorId, label: input.label, origin: pinned });
         return { secret: secretView(info) };
@@ -5340,6 +5358,8 @@ export function createApp(ctx: AppContext) {
           throw new HttpError(400, `not a valid connector: ${parsed.error.issues.map((i) => `${i.path.join(".") || "manifest"}: ${i.message}`).join("; ")}`);
         }
         if (parsed.data.id !== input.id) throw new HttpError(400, `the manifest's id is "${parsed.data.id}", not "${input.id}"`);
+        // A package's server is written only by your yes to its review: never as a manifest, which would skip it.
+        if (parsed.data.package) throw new HttpError(400, `a package's MCP server is added through its review (invincible connector add ${input.id} --package …), never as a manifest`);
         manifest = parsed.data;
       } else {
         const catalog = Object.hasOwn(CATALOG, input.id) ? CATALOG[input.id] : undefined;
@@ -5391,8 +5411,11 @@ export function createApp(ctx: AppContext) {
       return { connector: connectorViews().find((c) => c.id === input.id), added: input.tools };
     },
     removeConnector: (input) => {
-      if (!installedConnector(ctx.store, input.id) && !ctx.store.lww(`connector:${input.id}`)?.value) throw new HttpError(404, `${input.id} isn't installed`);
+      const removing = installedConnector(ctx.store, input.id);
+      if (!removing && !ctx.store.lww(`connector:${input.id}`)?.value) throw new HttpError(404, `${input.id} isn't installed`);
       ctx.store.emit(ctx.identity, "connector.removed", { id: input.id });
+      // A package's: its sandbox stopped and its volumes gone from this node.
+      if (removing?.package) void ctx.packages?.removed(input.id).catch((error: Error) => ctx.log(`couldn't clear ${input.id}'s sandbox: ${error.message}`));
       return { ok: true };
     },
     callConnector: ({ ask, ...input }, p) =>
@@ -5403,6 +5426,29 @@ export function createApp(ctx: AppContext) {
         ),
       ),
     connectorTool: (input, p) => connectorErrors(() => ctx.connectors.describe(input, connectorCaller(p))),
+    // MCP servers shipped as packages (mcp-packages.ts): the registry searched, a review prepared, your yes to it as it
+    // was shown, an update reviewed, and its sandbox stopped.
+    connectorRegistry: (input) => packageErrors((packages) => packages.search(input.query, input.cursor)),
+    reviewPackage: (input) => packageErrors(async (packages) => ({ review: await packages.prepare(input) })),
+    packageReviews: () => ({ reviews: ctx.packages?.reviews() ?? [] }),
+    approvePackage: (input, p) =>
+      packageErrors((packages) => {
+        packages.approve(input, p.device ?? p.kind);
+        ctx.connectorRequests.resolve(input.id);
+        return { connector: connectorViews().find((c) => c.id === input.id) };
+      }),
+    updatePackage: (input) => packageErrors(async (packages) => ({ review: await packages.update(input) })),
+    dismissPackageReview: (input) =>
+      packageErrors((packages) => {
+        packages.dismiss(input.id);
+        return { ok: true };
+      }),
+    stopPackage: (input) =>
+      packageErrors(async (packages) => {
+        if (!installedConnector(ctx.store, input.id)?.package) throw new HttpError(404, `${input.id} isn't a package's connector`);
+        const stopped = await packages.stop(input.id, "you stopped it");
+        return { stopped, connector: connectorViews().find((c) => c.id === input.id) };
+      }),
     // A private connector's call's words (a send's recipients, subject and words, why it was asked, what came back) reach
     // only your devices (fleet:admin, as the screen's routes): an agent reads that it waits, never what it says.
     actions: (_input, p): { actions: ActionView[] } => {

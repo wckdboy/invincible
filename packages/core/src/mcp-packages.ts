@@ -217,3 +217,148 @@ export function reviewDigest(review: { id: string; package: Omit<ConnectorPackag
   const tools = Object.fromEntries(Object.entries(review.tools).map(([name, tool]) => [name, { remote: tool.remote, class: tool.class, schema: tool.schema }]));
   return b64u(sha256Bytes(utf8(canonical({ id: review.id, package: pin as unknown as Json, tools }))));
 }
+
+// ---- what the node shows, and what it is asked ------------------------------------------------------------------------
+
+/** A server of the MCP Registry's, as the node shows it (models' mcp-registry.ts): its words are the registry's, as data. */
+export interface RegistryServerView {
+  /** Its registry name: <namespace>/<server>. */
+  name: string;
+  title: string;
+  description: string;
+  version: string;
+  /** Who publishes it, as the registry checked before it took the name: a GitHub account's sign-in, or a domain's. */
+  publisher: { namespace: string; verified: "github" | "domain"; who: string };
+  repository: string | null;
+  website: string | null;
+  status: "active" | "deprecated";
+  updatedAt: number | null;
+  /** Hosted: reached where it is, signed in to as the remote MCP connectors are. */
+  remotes: { url: string; transport: "streamable-http" | "sse"; headers: { name: string; secret: boolean; required: boolean }[] }[];
+  /** Packages run over stdio in a sandbox of its own: `pinned` when its version is an exact one; `needs`, arguments it can't be given. */
+  packages: {
+    registry: PackageRegistry;
+    name: string;
+    version: string;
+    pinned: boolean;
+    ref: string;
+    args: string[];
+    env: { name: string; secret: boolean; required: boolean; description: string }[];
+    needs: string[];
+  }[];
+  /** Ways it ships that aren't run here (cargo, nuget, a package over HTTP…). */
+  others: string[];
+  /** The library's own (mcp-library.ts) when it is one of the hosted servers shown first. */
+  featured: string | null;
+}
+
+/** A search of the registry, as the node has it: from its cache, and whether a fresh one is on its way. */
+export interface RegistrySearchView {
+  query: string;
+  servers: RegistryServerView[];
+  next: string | null;
+  /** When the registry said this (ms); null when it hasn't yet. */
+  fetchedAt: number | null;
+  /** Older than the cache keeps an answer fresh: a new one is being asked. */
+  stale: boolean;
+  /** Asked and not answered yet: ask again in a moment. */
+  pending: boolean;
+  problem: string | null;
+}
+
+/** A package's server's sandbox on the node that runs it. */
+export interface PackageSandboxView {
+  state: "stopped" | "starting" | "running" | "failed";
+  /** The node that runs it, when one does (its name). */
+  node: string | null;
+  startedAt: number | null;
+  stoppedAt: number | null;
+  /** Why it stopped last, or why it can't start (in its words, redacted). */
+  why: string | null;
+  /** Its tools whose definitions aren't what you reviewed: none is called until you review it again. */
+  changed: string[];
+  /** Where it reached through its proxy since it started, and how many asks were refused. */
+  reached: Record<string, number>;
+  refused: number;
+}
+
+/** A package's connector, as its page shows it. */
+export interface PackageConnectorView {
+  registry: PackageRegistry;
+  name: string;
+  version: string;
+  digest: string;
+  lock: { digest: string; packages: number } | null;
+  command: string | null;
+  args: string[];
+  /** Each variable it is given, and whether its secret is in the vault for it. */
+  env: { name: string; secret: string; optional: boolean; state: "set" | "missing" | "wrong-origin" }[];
+  reach: string[];
+  limits: { cpus: number; memoryMb: number; idleMinutes: number };
+  source: { server: string; version: string } | null;
+  reviewed: { at: number; by: string };
+  /** The origin its secrets are pinned to (nothing is ever sent there). */
+  origin: string;
+  sandbox: PackageSandboxView;
+  /** A review of it waits for you (an update). */
+  review: { review: string; version: string; at: number } | null;
+}
+
+/** What a review shows before you confirm: the package, who publishes it, its pin, what it may reach, its tools and their classes. */
+export interface PackageReviewView {
+  id: string;
+  /** Its digest (reviewDigest): what you approve names it. */
+  review: string;
+  kind: "new" | "update";
+  label: string;
+  description: string | null;
+  package: Omit<ConnectorPackage, "reviewed">;
+  publisher: { registry: string; maintainers: string[]; namespace: RegistryServerView["publisher"] | null };
+  origin: string;
+  /** The tools it listed in its sandbox, with no secret it wasn't given and no way out, each with the class proposed. */
+  tools: { name: string; remote: string; description: string; class: "read" | "create" | "modify" | "outward" | "delete"; hints: { readOnly?: boolean; destructive?: boolean } | null; params: string[]; change: "added" | "changed" | null }[];
+  /** An update's: what is new since what you reviewed before. */
+  changes: { version: [string, string] | null; digest: boolean; lock: boolean; reach: { added: string[]; removed: string[] }; env: { added: string[]; removed: string[] }; removed: string[] } | null;
+  /** It started, and said what it is; or why it didn't (and what to do). */
+  server: string | null;
+  problem: string | null;
+  preparedAt: number;
+  node: string;
+}
+
+const ToolClassName = z.enum(["read", "create", "modify", "outward", "delete"]);
+
+/** A review asked for: a package you name, or a server of the MCP Registry's (a package of it, at its version or the latest). */
+export const PackageReviewInput = z
+  .strictObject({
+    id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, "lowercase letters, digits and - (max 40)"),
+    /** npm:<name>@<version>, pypi:<name>==<version>, oci:<registry>/<name>:<tag>[@sha256:…]. */
+    ref: z.string().min(5).max(400).optional(),
+    /** A server of the MCP Registry's, and which of its packages (by registry) when it has several. */
+    server: z.strictObject({ name: z.string().min(3).max(200), version: z.string().min(1).max(255).optional(), registry: PackageRegistry.optional() }).optional(),
+    /** The digest you expect: refused when its registry says another. */
+    digest: z.string().max(100).optional(),
+    command: z.string().max(64).optional(),
+    args: z.array(z.string().max(400)).max(32).optional(),
+    env: z.record(EnvName, SecretRef).optional(),
+    reach: z.array(z.string().max(256)).max(16).optional(),
+    limits: PackageLimits.optional(),
+    label: z.string().min(1).max(64).optional(),
+    description: z.string().max(500).optional(),
+  })
+  .refine((input) => Boolean(input.ref) !== Boolean(input.server), "name a package (ref) or a server of the registry's, one of them");
+export type PackageReviewInput = z.infer<typeof PackageReviewInput>;
+
+export const PackageApproveInput = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
+  /** The review's digest, as it was shown. */
+  review: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  /** Your class for a tool (its local name), where you chose another than the one proposed. */
+  classes: z.record(z.string().min(1).max(48), ToolClassName).optional(),
+});
+
+export const PackageUpdateInput = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
+  /** The version to review; absent: its newest (the registry's entry's, else its package registry's). */
+  version: z.string().min(1).max(128).optional(),
+});

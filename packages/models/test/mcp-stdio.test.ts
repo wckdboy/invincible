@@ -71,7 +71,7 @@ describe("an MCP server over its stdio", () => {
   });
 
   test("its own secret never comes back from it: not in a tool's list, not in an answer", async () => {
-    const channel = new StdioMcpServer(spawn("", { FIXTURE_KEY: KEY }), [KEY]);
+    const channel = new StdioMcpServer(spawn("keyed", { FIXTURE_KEY: KEY }), [KEY]);
     await channel.open();
     const ctx = { vault, transport: () => channel.transport() };
     const { tools } = await discoverMcpTools(ctx, manifest);

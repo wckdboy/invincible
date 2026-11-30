@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   type ActionView,
   approvalSendBy,
@@ -191,6 +192,11 @@ export interface ConnectorServiceOptions {
    * Absent: its calls take none, and a server asks nothing.
    */
   ask?: (connector: { id: string; label: string }, params: { message?: unknown; requestedSchema?: unknown }, signal?: AbortSignal) => Promise<{ action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean | string[]> }>;
+  /**
+   * MCP servers run from packages in sandboxes of their own (mcp-packages.ts): a job's transport to one, its server started
+   * on demand and held to the pin of the tool it names. Absent: a package's connector can't be called here.
+   */
+  packages?: { transport(manifest: ConnectorManifest, remote?: string): Promise<() => Transport> };
 }
 
 /** How long an action waits for you. No answer means no. */
@@ -701,8 +707,11 @@ export class ConnectorService {
     }
     let live: Awaited<ReturnType<typeof describeMcpTool>>;
     try {
-      live = await describeMcpTool({ vault: this.o.vault, ...(this.o.fetch ? { fetch: this.o.fetch } : {}), oauth: { save: this.keepRotated } }, manifest, tool.remote);
+      // (A package's server: over its sandbox's stdio, started if it isn't running.)
+      const transport = manifest.package ? await this.packageTransport(manifest) : undefined;
+      live = await describeMcpTool({ vault: this.o.vault, ...(this.o.fetch ? { fetch: this.o.fetch } : {}), oauth: { save: this.keepRotated }, ...(transport ? { transport } : {}) }, manifest, tool.remote);
     } catch (error) {
+      if (error instanceof ConnectorCallError) throw error;
       if (error instanceof ConnectorError) throw new ConnectorCallError(424, error.message);
       throw new ConnectorCallError(502, `${manifest.label} unreachable: ${redact(String((error as Error).message ?? error))}`);
     }
@@ -794,6 +803,18 @@ export class ConnectorService {
     this.o.vault.set(name, value, { ...(info?.origin ? { origin: info.origin } : {}), ...(info?.provider ? { provider: info.provider } : {}), ...(info?.label ? { label: info.label } : {}) });
   };
 
+  /** A job's transport to a package's server (mcp-packages.ts), or why there is none. */
+  private async packageTransport(manifest: ConnectorManifest, remote?: string): Promise<() => Transport> {
+    if (!this.o.packages) throw new ConnectorCallError(424, `${manifest.label} runs from a package in a sandbox of its own, and this node runs none`);
+    try {
+      return await this.o.packages.transport(manifest, remote);
+    } catch (error) {
+      const status = (error as { status?: unknown }).status;
+      if (typeof status === "number") throw new ConnectorCallError(status, (error as Error).message);
+      throw error;
+    }
+  }
+
   /**
    * A request sent, and the service's answer. One that changes something and whose answer was lost throws as that (`lost`):
    * an HTTP request's or an MCP call's own, or that of a native's step that changes something, whatever the native makes of
@@ -837,7 +858,9 @@ export class ConnectorService {
       }
       // An MCP server may ask you a question mid-call: it waits in your Inbox (questions.ts), answered by you alone.
       const ask = this.o.ask;
-      if (request.kind === "mcp") return answered(await callMcpTool({ ...ctx, ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request), request.target);
+      // A package's server is reached over its sandbox's stdio (started on demand, held to the pin of the tool called).
+      const transport = request.kind === "mcp" && manifest.package ? await this.packageTransport(manifest, request.remote) : undefined;
+      if (request.kind === "mcp") return answered(await callMcpTool({ ...ctx, ...(transport ? { transport } : {}), ...(ask ? { elicit: (params, signal) => ask({ id: manifest.id, label: manifest.label }, params, signal) } : {}) }, manifest, request), request.target);
       return answered(await sendConnectorRequest(ctx, manifest, request), request.target);
     } catch (error) {
       if (error instanceof ConnectorCallError) throw error;
@@ -1150,6 +1173,7 @@ export class ConnectorService {
     }
     const previous = installedConnector(this.o.store, id);
     if (previous && !previous.mcp) throw new ConnectorCallError(409, `${id} is a request-template connector, not an MCP server`);
+    if (previous?.package) throw new ConnectorCallError(409, `${id} runs from a package: its tools change only by a review of it (invincible connector update ${id})`);
     const same = previous && previous.origin === url.origin && previous.mcp!.path === (url.pathname || "/");
     const auth =
       input.auth === "none"

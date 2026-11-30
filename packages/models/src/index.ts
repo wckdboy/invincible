@@ -14,6 +14,7 @@ export { Pacer } from "./bursts.ts";
 export * from "./responses.ts";
 export * from "./mcp-connectors.ts";
 export * from "./mcp-stdio.ts";
+export * from "./mcp-registry.ts";
 export * from "./oauth.ts";
 export * from "./evals.ts";
 export * from "./eval-suite.ts";

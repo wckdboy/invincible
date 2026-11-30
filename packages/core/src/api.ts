@@ -6,6 +6,7 @@ export { AttachmentId, AttachmentName, AttachmentRef, AttachmentType };
 import { CHANGE_KEY } from "./change-key.ts";
 import { OnceKey } from "./change-key-input.ts";
 import { AgentLabel, ConnectorArgs, ToolName } from "./connectors.ts";
+import { PackageApproveInput, type PackageConnectorView, PackageReviewInput, PackageUpdateInput } from "./mcp-packages.ts";
 import { GithubUsername, PublicOrigin, SsoProvider, SsoSetInput } from "./connect.ts";
 import { ActionId, ArtifactId, ConnectorId, LoopName, LoopStatus, NoticeKey, NoticeSeverity, SCREEN_SESSION_MAX_MINUTES, ScreenSessionId, THINKING_EFFORTS } from "./events.ts";
 import { Conclusion, InvestigationId, InvestigationStatus, PredictionOutcome, Preregistration } from "./investigations.ts";
@@ -1299,6 +1300,31 @@ export const routes = {
     scope: "connect",
     input: z.strictObject({ connector: ConnectorId, tool: ToolName }),
   },
+  /**
+   * The official MCP Registry searched (by name, three characters or more), from the node's cache: never waiting on the
+   * registry longer than a moment; a fresh answer on its way is said (pending), and asked for again.
+   */
+  connectorRegistry: {
+    method: "POST",
+    path: "/api/connectors/registry",
+    scope: "mind:read",
+    input: z.strictObject({ query: z.string().trim().max(100), cursor: z.string().max(300).optional() }),
+  },
+  /**
+   * A package's MCP server prepared for your review (core's mcp-packages.ts): its pin from its registry, installed in a
+   * sandbox with no secret and no way out but its registry, held to its digest, and started there with no way out to list
+   * its tools. Nothing is installed as a connector until you approve exactly this review.
+   */
+  reviewPackage: { method: "POST", path: "/api/connectors/package/review", scope: "brain:write", input: PackageReviewInput },
+  /** The reviews waiting for you on this node. */
+  packageReviews: { method: "GET", path: "/api/connectors/package/reviews", scope: "mind:read", input: null },
+  /** Your yes to one review, as it was shown (its digest): the package's connector is written as you reviewed it. */
+  approvePackage: { method: "POST", path: "/api/connectors/package/approve", scope: "brain:write", input: PackageApproveInput },
+  /** A new version of a package's connector prepared for your review: the version installed runs until you approve it. */
+  updatePackage: { method: "POST", path: "/api/connectors/package/update", scope: "brain:write", input: PackageUpdateInput },
+  dismissPackageReview: { method: "POST", path: "/api/connectors/package/dismiss", scope: "brain:write", input: z.strictObject({ id: ConnectorId }) },
+  /** A package's server's sandbox stopped now (it starts again when it is next called). */
+  stopPackage: { method: "POST", path: "/api/connectors/package/stop", scope: "brain:write", input: z.strictObject({ id: ConnectorId }) },
   actions: { method: "GET", path: "/api/actions", scope: "mind:read", input: null },
   /**
    * While you were away (PLAN #37): what happened since `since` (ms), in a few lines from what the node holds, no model
@@ -2139,6 +2165,8 @@ export interface ConnectorView {
   private: boolean;
   /** Tools the catalog has added since it was installed, which only you add (addConnectorTools); absent: not of the catalog. */
   newTools?: string[];
+  /** An MCP server run from a package in a sandbox of its own (kind mcp): its pin, its env, its reach, its sandbox. */
+  package?: PackageConnectorView;
 }
 
 /**
