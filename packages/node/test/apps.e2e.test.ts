@@ -344,6 +344,27 @@ describe("its asks for work, and its money", () => {
   });
 });
 
+describe("what a stranger's JSON can cost", () => {
+  test("nested 20,000 deep: a 400 on /mcp (the body, a tool's arguments, either era) and on registration; the node goes on", async () => {
+    const provider = new Provider(CIMD);
+    const { client } = await connected(provider, { scopes: ["mind:read"] });
+    const token = provider.saved!.access_token;
+    const deep = `${"[".repeat(20_000)}${"]".repeat(20_000)}`;
+    const raw = (body: string, headers: Record<string, string> = {}) => fetch(endpoint, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body });
+    expect((await raw(deep)).status).toBe(400);
+    const legacy = await raw(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ledger","arguments":{"x":${deep}}}}`, { "mcp-protocol-version": "2025-11-25" });
+    expect(legacy.status).toBe(400);
+    expect(((await legacy.json()) as { error: { message: string } }).error.message).toContain("deeper than 64");
+    const meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{"x":${deep}}}`;
+    expect((await raw(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{${meta}}}`, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" })).status).toBe(400);
+    const registered = await fetch(`${origin}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: `{"client_name":"Deep","redirect_uris":["https://app.example.test/cb"],"x":${deep.slice(0, 8_000)}${deep.slice(-8_000)}}` });
+    expect(registered.status).toBe(400);
+    // And it goes on answering.
+    expect((await client.listTools()).tools.length).toBeGreaterThan(0);
+    await client.close();
+  });
+});
+
 describe("its sandboxes", () => {
   test("an app's sandbox has no network and no models, whatever it asks, and is never kept", async () => {
     const provider = new Provider(CIMD);

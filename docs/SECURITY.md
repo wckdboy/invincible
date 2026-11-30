@@ -1846,6 +1846,17 @@ internet, so it is off until you open it, and small.
   rebinding, other sites' pages); a request with none (an app's servers) goes on to its token. A missing, unknown,
   expired or revoked token, or one for another resource, gets 401 with where the resource's metadata is. Bodies are
   1 MB at most, one message each (no batches).
+- **What a stranger's JSON can cost** (the A2A client's security review, 30 November 2026: 40 KB nested 20,000 deep is
+  800 M characters through an indented `JSON.stringify`, and a RangeError from `canonical()`). Every JSON a client
+  controls here is bounded in size and in depth before anything reads it (core's `json-bounded.ts`: the nesting counted
+  over the text in one pass, with no recursion, before `JSON.parse`): a request to `/mcp` (its envelope, `_meta` and a
+  tool's arguments) at 1 MB and 64 levels; a registration's body and a metadata document at 16 KB and 16 levels. Deeper
+  is a 400 (`-32700` on `/mcp`, `invalid_client_metadata` at registration, the node's page for a metadata document),
+  so nothing deeper reaches zod, a tool, `canonical()`, the ledger or a log; and a RangeError while either answers is a
+  400, never a 500. The token and revocation endpoints read forms, which don't nest. Tested with 20,000 deep on `/mcp`
+  (the body, a tool's arguments in each era, `_meta`), on registration (past its size, and within it but too deep), and
+  in a metadata document, the node answering after (`apps.e2e.test.ts`, `auth-server.test.ts`, `mcp-remote.test.ts`,
+  core's `json-bounded.test.ts`; four mutations, each red).
 - **An app at work is one more agent, with less.** Its principal is `arm:app.<grant>`, a name no arm can be minted
   under and no stored arm token authenticates as. Its tools are the primary's own (`tools.ts`, as stdio's), cut to its
   scopes and what it reads, run in the node through the same routes, scope checks and input validation as every

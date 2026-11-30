@@ -50,7 +50,7 @@ function world(): World {
       fetched.push(url);
       const doc = documents.get(url);
       if (!doc) return new Response("no", { status: 404 });
-      return new Response(JSON.stringify(doc.body), { status: doc.status ?? 200, headers: { "content-type": "application/json", ...(doc.headers ?? {}) } });
+      return new Response((doc as { text?: string }).text ?? JSON.stringify(doc.body), { status: doc.status ?? 200, headers: { "content-type": "application/json", ...(doc.headers ?? {}) } });
     }) as typeof fetch,
   });
   // An A2A endpoint registers itself as the A2A thread does: its path, its scopes, none of them waiting.
@@ -194,6 +194,19 @@ describe("authorization", () => {
     // (The shared range, 100.64/10, Tailscale's: built from its parts, as no address of it is written in this repository.)
     for (const address of ["127.0.0.1", "169.254.169.254", [100, 100, 100, 100].join("."), "192.168.1.1", "172.20.0.1", "::1", "fd7a:115c:a1e0::1", "fe80::1", "::ffff:10.0.0.1"]) expect(privateAddress(address)).toBe(true);
     for (const address of ["203.0.113.7", "8.8.8.8", "2001:db8::1"]) expect(privateAddress(address)).toBe(false);
+  });
+
+  test("a metadata document nested 20,000 deep is refused on the node's page", async () => {
+    const w = world();
+    const deep = `${"[".repeat(20_000)}${"]".repeat(20_000)}`;
+    w.documents.set(CIMD, { body: JSON.parse(`{"client_id":"${CIMD}","client_name":"Deep","redirect_uris":["${REDIRECT}"],"extra":[]}`) });
+    // (Served as text: a document that is 40 KB of brackets, past its 16 KB too, and one within 16 KB but too deep.)
+    for (const extra of [deep, `${"[".repeat(2_000)}${"]".repeat(2_000)}`]) {
+      w.documents.set(CIMD, { body: undefined, text: `{"client_id":"${CIMD}","client_name":"Deep","redirect_uris":["${REDIRECT}"],"extra":${extra}}` } as never);
+      const response = (await get(w, authorizeUrl()))!;
+      expect(response.status).toBe(400);
+      expect(response.headers.get("location")).toBeNull();
+    }
   });
 
   test("a waiting authorization says the client, where it returns and what it asked; unknown scopes are named, never granted", async () => {
@@ -373,6 +386,17 @@ describe("registration (RFC 7591), the fallback", () => {
     }
     // An app's own scheme (RFC 8252) is one.
     expect((await register(w, { client_name: "IDE", redirect_uris: ["cursor://anysphere.cursor-mcp/oauth/callback"] }))!.status).toBe(201);
+  });
+
+  test("a registration nested 20,000 deep is a 400, never a parse of it", async () => {
+    const w = world();
+    const deep = `${"[".repeat(20_000)}${"]".repeat(20_000)}`;
+    // (40 KB of it, past a registration's 16 KB; and 8 KB of it, within its size, refused for its depth alone.)
+    for (const extra of [deep, `${"[".repeat(4_000)}${"]".repeat(4_000)}`]) {
+      const answer = (await w.auth.handle(new Request(`${ORIGIN}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: `{"client_name":"Deep","redirect_uris":["https://app.example.test/cb"],"extra":${extra}}` }), "/oauth/register", "198.51.100.1"))!;
+      expect(answer.status).toBe(400);
+      expect(((await answer.json()) as { error: string }).error).toBe("invalid_client_metadata");
+    }
   });
 
   test("registrations from one place are limited", async () => {

@@ -11,6 +11,7 @@ import {
   CodeVerifier,
   metadataUrlProblem,
   OAUTH_LIMITS,
+  parseBoundedJson,
   placeOf,
   randomId,
   RegisteredClientId,
@@ -169,6 +170,9 @@ export function privateAddress(address: string): boolean {
   const v6 = address.toLowerCase();
   return v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith("ff") || v6.startsWith("64:ff9b:") || v6.startsWith("::ffff:");
 }
+
+/** How deep a client's metadata may nest (a registration's body, a metadata document): its fields are flat. */
+const METADATA_DEPTH = 16;
 
 const defaultLookup = async (host: string): Promise<string[]> => (await dnsLookup(host, { all: true, verbatim: true })).map((a) => a.address);
 
@@ -343,6 +347,16 @@ export class AuthServer {
    * registration and revocation endpoints. Null where the path isn't one of them; 404 for each while it doesn't serve.
    */
   async handle(req: Request, path: string, source: string): Promise<Response | null> {
+    try {
+      return await this.route(req, path, source);
+    } catch (error) {
+      // What a request makes a reader recurse past its stack is the request's fault: a 400, never a 500.
+      if (error instanceof RangeError) return json({ error: "invalid_request", error_description: "what it holds is too deep or too large to read" }, 400);
+      throw error;
+    }
+  }
+
+  private async route(req: Request, path: string, source: string): Promise<Response | null> {
     const ours = path === "/.well-known/oauth-authorization-server" || path.startsWith("/.well-known/oauth-protected-resource") || path.startsWith("/oauth/");
     if (!ours || path === "/oauth/callback") return null;
     const origin = await this.issuer();
@@ -399,9 +413,9 @@ export class AuthServer {
     if (!response.ok) throw new Error(`its metadata document's address answered ${response.status}`);
     let meta: ClientMetadata;
     try {
-      meta = ClientMetadata.parse(JSON.parse(await readBoundedText(response, OAUTH_LIMITS.metadataMaxBytes)));
+      meta = ClientMetadata.parse(parseBoundedJson(await readBoundedText(response, OAUTH_LIMITS.metadataMaxBytes), METADATA_DEPTH));
     } catch {
-      throw new Error("its metadata document isn't one (JSON with redirect_uris, within 16 KB)");
+      throw new Error("its metadata document isn't one (JSON with redirect_uris, within 16 KB and 16 levels deep)");
     }
     if (meta.client_id !== url) throw new Error("its metadata document's client_id isn't the address it was fetched from");
     const bad = meta.redirect_uris.find((uri) => redirectProblem(uri) !== null);
@@ -422,9 +436,9 @@ export class AuthServer {
     if (!this.limits.allow(`register:${source}`, OAUTH_LIMITS.perMinute.register, this.now())) return json({ error: "slow_down", error_description: "too many registrations from here: try again in a minute" }, 429);
     let meta: ClientMetadata;
     try {
-      meta = ClientMetadata.parse(JSON.parse(await readBoundedText(req as unknown as Response, OAUTH_LIMITS.metadataMaxBytes)));
+      meta = ClientMetadata.parse(parseBoundedJson(await readBoundedText(req as unknown as Response, OAUTH_LIMITS.metadataMaxBytes), METADATA_DEPTH));
     } catch {
-      return json({ error: "invalid_client_metadata", error_description: "a registration is JSON with redirect_uris, within 16 KB" }, 400);
+      return json({ error: "invalid_client_metadata", error_description: "a registration is JSON with redirect_uris, within 16 KB and 16 levels deep" }, 400);
     }
     const bad = meta.redirect_uris.find((uri) => redirectProblem(uri) !== null);
     if (bad) return json({ error: "invalid_redirect_uri", error_description: `that redirect can't be one: ${redirectProblem(bad)}` }, 400);

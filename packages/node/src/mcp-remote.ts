@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { APP_EVERYDAY_SCOPES, sameOrigin } from "@invincible/core";
+import { APP_EVERYDAY_SCOPES, parseBoundedJson, sameOrigin } from "@invincible/core";
 import { z } from "zod";
 import { APP_RESOURCE, type Apps } from "./apps.ts";
 import type { AuthServer, Grant } from "./auth-server.ts";
@@ -26,6 +26,11 @@ const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO = "io.modelcontextprotocol/serverInfo";
 const MAX_BODY = 1024 * 1024;
+/**
+ * How deep a request may nest (its envelope, `_meta` and a tool's arguments): counted over its text before it is parsed,
+ * so nothing deeper reaches zod, a tool, canonical(), the ledger or a log (json-bounded.ts).
+ */
+export const MAX_DEPTH = 64;
 
 const HEADERS: Record<string, string> = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
 
@@ -152,8 +157,20 @@ async function modern(req: Request, body: RpcRequest, deps: RemoteMcpDeps, grant
   }
 }
 
-/** POST /mcp, and what any other method gets there. */
+/**
+ * POST /mcp, and what any other method gets there. Whatever a request makes a reader recurse past its stack (a
+ * RangeError) is the request's fault: a 400, never a 500, and the node goes on.
+ */
 export async function serveMcp(req: Request, deps: RemoteMcpDeps): Promise<Response> {
+  try {
+    return await answerMcp(req, deps);
+  } catch (error) {
+    if (error instanceof RangeError) return rpcError(400, -32600, "the request was refused: what it holds is too deep or too large to read");
+    throw error;
+  }
+}
+
+async function answerMcp(req: Request, deps: RemoteMcpDeps): Promise<Response> {
   const origin = deps.apps.on() ? await deps.origin() : null;
   if (!origin) return new Response(JSON.stringify({ error: "apps can't connect to this node" }), { status: 404, headers: { "content-type": "application/json", ...HEADERS } });
   // DNS rebinding and pages of other sites: a browser's Origin, where there is one, must be the node's own.
@@ -173,9 +190,10 @@ export async function serveMcp(req: Request, deps: RemoteMcpDeps): Promise<Respo
 
   let body: unknown;
   try {
-    body = JSON.parse(await readBoundedText(req as unknown as Response, MAX_BODY));
+    body = parseBoundedJson(await readBoundedText(req as unknown as Response, MAX_BODY), MAX_DEPTH);
   } catch (error) {
-    return /limit/.test(String((error as Error).message)) ? rpcError(413, -32600, "the request is larger than 1 MB") : rpcError(400, -32700, "Parse error");
+    const why = String((error as Error).message);
+    return /limit/.test(why) ? rpcError(413, -32600, "the request is larger than 1 MB") : /deeper/.test(why) ? rpcError(400, -32700, `Parse error: ${why}`) : rpcError(400, -32700, "Parse error");
   }
   if (Array.isArray(body)) return rpcError(400, -32600, "one JSON-RPC message a request: batches aren't taken");
   if (!body || typeof body !== "object" || (body as RpcRequest).jsonrpc !== "2.0" || typeof (body as RpcRequest).method !== "string") return rpcError(400, -32600, "Invalid Request");
