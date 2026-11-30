@@ -239,8 +239,9 @@ class JoinModelTest {
         assertTrue(s.problem, s.problem!!.contains("keep.example.test") && !s.problem.contains("keep-example.test"))
         assertTrue(m.kept.isEmpty() && m.paired.isEmpty())
         assertTrue(m.nodes.sent.none { it.second == "/connect/sso/finish" })
-        // That sign-in is over: an answer after it finishes nothing.
-        m.model.answer(callback())
+        // That sign-in is over: an answer after it finishes nothing. (Each answer is another: a sign-in's tx is random, and
+        // the browser gives one answer once.)
+        m.model.answer(callback(said = "&ticket=" + "R".repeat(43)))
         assertTrue(m.nodes.sent.none { it.second == "/connect/sso/finish" })
 
         // From the address asked: signed in for everyday use; fleet:admin, vault:write and brain:write wait for another
@@ -258,6 +259,28 @@ class JoinModelTest {
         // Left as a new one's, for a phone that forgets its node later.
         assertEquals(JoinModel.Stage.Entering, m.model.state.value.stage)
         assertEquals("", m.model.state.value.link)
+    }
+
+    // Where the browser's answer started the app (Invincible closed meanwhile), Android hands the activity that intent again
+    // each time it is made again (a turn of the phone): with a new sign-in under way, the old answer, come again, must
+    // change nothing, never end the new sign-in as one "for another sign-in".
+    @Test fun anOldAnswerHandedAgainLeavesANewSignInAlone() = runBlocking {
+        val m = Made()
+        m.ready()
+        m.starts()
+        m.finishes()
+        val old = "invincible://sso-callback?tx=BAIDBAUGBwgJCgsMDQ4PEBESExQVFhcY&ticket=$ticket&origin=${enc(asked)}"
+        m.model.answer(old)
+        assertTrue(m.model.state.value.problem!!.contains("Start again"))
+        m.model.signIn(SsoProvider.GITHUB)
+        val under = m.model.state.value
+        assertEquals(JoinModel.Stage.SigningIn(SsoProvider.GITHUB, opened = true), under.stage)
+        m.model.answer(old)
+        assertEquals(under, m.model.state.value)
+        assertTrue(m.nodes.sent.none { it.second == "/connect/sso/finish" })
+        // Its own answer still finishes it.
+        m.model.answer(callback())
+        assertEquals(JoinModel.Stage.SignedIn("482 913"), m.model.state.value.stage)
     }
 
     @Test fun aSignInWithNothingWaitingOpensTheAppAtOnce() = runBlocking {

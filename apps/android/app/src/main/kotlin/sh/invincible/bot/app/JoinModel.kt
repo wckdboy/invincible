@@ -102,6 +102,11 @@ class JoinModel(
     private var started: Pair<SignIn.Started, String>? = null
     /** Signed in, with the rest waiting: this pairing, kept already, taken into the app once you go on. */
     private var signedIn: PairedNode? = null
+    /**
+     * The last answer the browser gave. Where it started the app (Invincible closed meanwhile), Android hands it again each
+     * time the activity is made again (a turn of the phone): it must never end a sign-in started since.
+     */
+    private var answered: String? = null
 
     /** What the field holds now. */
     fun target(state: State = _state.value): Target? = target(state.link, debug)
@@ -201,10 +206,13 @@ class JoinModel(
 
     /**
      * The browser came back with the node's answer (`invincible://sso-callback?…`): taken only for the sign-in under way,
-     * and only where it came from the address asked (SignIn.finish). An answer with no sign-in under way (one started
-     * before the app last closed) finishes nothing.
+     * and only where it came from the address asked (SignIn.finish), and once. An answer with no sign-in under way (one
+     * started before the app last closed) finishes nothing.
      */
     suspend fun answer(link: String) {
+        // (The same answer come again, with the activity made again, changes nothing.)
+        if (link == answered) return
+        answered = link
         val (begun, origin) = started ?: run {
             if (_state.value.stage == Stage.Entering) {
                 _state.update { it.copy(problem = "That sign-in was started before Invincible last closed, so this phone can't finish it. Start again.") }
