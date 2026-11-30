@@ -927,7 +927,7 @@ your agents (prompt injection through tool output). What holds:
 
 The node as an A2A server is a door from the internet into your agents' work ([A2A.md](A2A.md)). Tested in
 `packages/node/test/a2a-serve.test.ts` (against stand-ins of the authorization server and of connected apps, to their
-contracts, and of your agents) and `a2a-serve.e2e.test.ts` (a real node). A rule marked tested has a test; 94 of them
+contracts, and of your agents), `a2a-serve.e2e.test.ts` and `a2a-stream-timer.e2e.test.ts` (a real node). A rule marked tested has a test; 94 of them
 were taken out one at a time on 30 November 2026, and each one's test went red.
 
 - **Shut until you open it.** Off until you turn it on, no agent until you offer one, and nothing served without the
@@ -964,8 +964,8 @@ were taken out one at a time on 30 November 2026, and each one's test went red.
   (tested).
 - **Streams** end with their grant and as the node stops serving (tested); four at once for an app (tested), 32 in all
   and ten minutes (neither tested); one there is no room for asks for nothing, its place kept before anything is asked, as a push address's is (tested; S4).
-  They outlast their listener's idle timer (the listener's part isn't tested; Bun 1.4.4 ends a request at it however much it
-  streamed). A call's body comes within ten seconds (tested; S11).
+  They outlast their listener's idle timer, in either binding and however begun (tested through a real node, at a listener
+  with a four-second one, on Bun 1.4.2 and 1.4.4: each is cut where nothing lets it). A call's body comes within ten seconds (tested; S11).
 - **Prompt injection by a caller.** Its words reach your agent fenced under a mark of this node's own (their digest, keyed
   with a key kept with its database: nobody else can work one out, however many words they try; tested, S8), as a stranger's, never the owner's, granting nothing (tested); its task runs, once you approve it, in your agent's VM with
   that agent's gates and reviewer, as any task does.
