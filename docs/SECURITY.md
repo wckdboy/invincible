@@ -1883,6 +1883,10 @@ internet, so it is off until you open it, and small.
     and 5 waiting; only you
     approve it: the primary's own yes refuses it whatever it would spend. Its trail says the app asked, in the app's
     words, not yours;
+  - with no limit above zero (the default), nothing it does spends: its archive searches go by words alone, so a query
+    reaches no embedder; what it would write (`remember`, `note_idea`, `sandbox_save`, `skill_write`) is refused while a
+    model that isn't on a machine of yours indexes the archive; the tasks it asks for are charged as they are asked. The
+    refusal says how to raise the limit (tested end to end, with three mutations, each red);
   - its sandboxes have no network and no models whatever it asks, and are never kept, so nothing it runs reaches out
     or spends;
   - your mail, Drive, Home Assistant and books (the private connectors) are refused to it, a call or a tool's
@@ -1933,10 +1937,14 @@ internet, so it is off until you open it, and small.
     backlog proposal's do; the runtime doesn't fence them as another's.
   - **Rate limits per source** share one source behind a proxy you haven't named (`INVINCIBLE_TRUSTED_PROXIES`), as
     Easy Connect's do. Waiting authorizations are in memory: a restart forgets them.
+  - **What it writes, above $0, is indexed by your archive's embedder**, and that indexing isn't counted against its day
+    (a fraction of a cent an entry, with a paid embedder). A call that outlasts the node's 255 s idle timer is cut, as its
+    answer says nothing until it ends.
   - **Not yet:** the iPhone, iPad, Mac and Android apps don't show Connected apps (the web app and the CLI do); MCP Apps
-    views aren't served; no real claude.ai, ChatGPT, Grok, Cursor or VS Code has connected, and no MCP Inspector was
-    run against a node over https. 2026-07-28 was built from its specification and tested with raw requests: no client
-    of that version was at hand.
+    views aren't served; no real claude.ai, ChatGPT, Grok, Cursor or VS Code has connected, and the MCP Inspector wasn't
+    run. The MCP SDKs' own clients were, against a real node over https: 1.32.2 (2025-11-25, by registration) and 2.4.0
+    (2026-07-28, by a metadata document and by registration, refusing a forged `iss`); 2.4.0 isn't a dependency here, so
+    that run is a check made once (30 November 2026), and the suite holds 2026-07-28 with raw requests.
 
 ## Q-AMP grants: an agent on another of your machines (tested)
 

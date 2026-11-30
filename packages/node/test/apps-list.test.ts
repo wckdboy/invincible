@@ -18,7 +18,7 @@ function world() {
   let apps: Apps | null = null;
   const auth = new AuthServer({ db, origin: () => ORIGIN, on: () => true, resources: [APP_RESOURCE], consentPath: (id) => `/#/apps/allow/${id}`, onEvent: (e) => apps?.event(e) });
   auth.register({ path: "/a2a", scopes: ["chat"], waiting: [] });
-  apps = new Apps({ db, auth, origin: () => ORIGIN, agents: () => [{ id: "ada", name: "Ada" }], ownTools: [], ledger: () => {}, notice: () => {}, clearNotice: () => {} });
+  apps = new Apps({ db, auth, origin: () => ORIGIN, agents: () => [{ id: "ada", name: "Ada" }], ownTools: [], indexed: () => false, ledger: () => {}, notice: () => {}, clearNotice: () => {} });
   apps.setOn({ kind: "admin", device: "n_admin", scopes: ["fleet:admin", "mind:read", "chat", "mind:write", "connect", "sandbox"] }, true);
   return { auth, apps };
 }

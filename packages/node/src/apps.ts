@@ -68,6 +68,8 @@ export class AppError extends Error {
 
 /** Tools an app is never offered: `decide` spends model money outside any budget (the lead's word, 30 November 2026). */
 const HELD_BACK = new Set(["decide"]);
+/** What it writes there is indexed by the archive, later, by the embedder: where that is a paid model, writing spends. */
+const INDEXED = new Set(["remember", "note_idea", "sandbox_save", "skill_write"]);
 /** With the ledger alone (`reads: "ledger"`), the only reads of the mind it is offered: the ledger, and what needs you. */
 const LEDGER_READS = new Set(["ledger", "notices", "needs_you"]);
 
@@ -79,6 +81,8 @@ export interface AppsOptions {
   agents: () => { id: string; name: string }[];
   /** The tools an app may be given, beyond the primary's own: its own (team_ask, team_asked, needs_you). */
   ownTools: readonly PrimaryTool[];
+  /** Whether what is written into the archive is indexed by a model that isn't on a machine of yours (it spends). */
+  indexed: () => boolean;
   ledger: (line: { class: "read" | "create" | "modify" | "outward" | "delete"; target: string; verdict: "allow" | "deny"; run?: string; reason?: string; detail?: string }) => void;
   notice: (key: string, severity: "info" | "warn" | "alert", title: string, body: string) => void;
   clearNotice: (key: string) => void;
@@ -343,6 +347,15 @@ export class Apps {
       reason: grant.client.name,
       detail: `app=${grant.id} client=${clientPlace(grant)} tool=${name} agent=${extra.agent ?? "-"} usd=${(extra.usd ?? 0).toFixed(2)} ${outcome}${extra.status === undefined ? "" : ` ${extra.status}`}`,
     });
+  }
+
+  /**
+   * Why a tool may not run on a grant that may commit nothing ($0 a day): what it writes would be indexed by a paid
+   * embedder, so it would spend. Null where it may. (What else an app can do costs nothing: its archive searches go by
+   * words alone, its sandboxes reach no model, and the tasks it asks for are charged as they are asked.)
+   */
+  spendRefusal(grant: Grant, tool: string): string | null {
+    return grant.dailyUsd <= 0 && INDEXED.has(tool) && this.opts.indexed() ? APP_SPEND_NONE.replace("<id>", grant.id) : null;
   }
 
   /**

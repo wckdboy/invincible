@@ -402,10 +402,11 @@ export class ArchiveService {
     }
   }
 
-  async search(input: ArchiveFilters & { q?: string; limit?: number; offset?: number }, opts: { hideKinds?: string[] } = {}): Promise<ArchiveSearchView> {
+  async search(input: ArchiveFilters & { q?: string; limit?: number; offset?: number }, opts: { hideKinds?: string[]; wordsOnly?: boolean } = {}): Promise<ArchiveSearchView> {
     const started = performance.now();
     const { q = "", limit, offset, ...filters } = input;
-    const query = await this.queryVector(q, 4000);
+    // (By words alone, where its asker may not spend: the query goes to no embedder.)
+    const query = opts.wordsOnly ? null : await this.queryVector(q, 4000);
     const result = this.store.search(q, filters, { limit: limit ?? 10, offset: offset ?? 0, model: query?.model ?? null, query: query?.vector ?? null, hideKinds: opts.hideKinds ?? [] });
     return { ...result, embedder: this.model(), tookMs: Math.round(performance.now() - started) };
   }

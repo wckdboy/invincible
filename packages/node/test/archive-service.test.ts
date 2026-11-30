@@ -257,6 +257,20 @@ describe("sources: each by its cursor, idempotent, catching up after downtime", 
   });
 });
 
+test("a search by words alone asks the embedder nothing, so it sends and spends nothing; one by meaning does", async () => {
+  const w = world();
+  hireEmbedder(w);
+  w.mind.remember(w.identity, "The gripper bench runs on the workshop node.", { tags: ["bench"], prov: { trust: "owner" } });
+  const { service, embedded } = w.open();
+  await service.tick({ force: true });
+  embedded.length = 0;
+  const words = await service.search({ q: "gripper bench" }, { wordsOnly: true });
+  expect(words.hits).toHaveLength(1);
+  expect(embedded).toEqual([]);
+  await service.search({ q: "gripper bench" });
+  expect(embedded).toEqual([["gripper bench"]]);
+});
+
 describe("what's never archived", () => {
   test("a chat still going; a chat that goes on becomes a second, linked entry", async () => {
     const w = world();

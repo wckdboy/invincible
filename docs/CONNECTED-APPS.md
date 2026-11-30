@@ -36,7 +36,9 @@ notices). You choose each part on the consent page:
 - **A spend limit**, in dollars a day: everything it causes that spends counts, each task's budget as it is asked.
   $0 unless you say, and then nothing that spends works; the page and the refusal say how to raise it (Settings →
   Connected apps, `invincible apps limit`). Only a device that holds `fleet:admin` sets one above $0. What spends:
-  the tasks it asks for. Its sandboxes have no network and no models, `decide` is held back, and it runs no chat turns.
+  the tasks it asks for, and, where a paid model indexes your archive, what it writes there (refused at $0). Its archive
+  searches go by words alone, its sandboxes have no network and no models, `decide` is held back, and it runs no chat
+  turns.
 - **An expiry**: 1, 7, 30 or 90 days (30 unless you say). Its tokens never outlive it. It ends with the device that
   allowed it, too: revoke that device, and its apps are refused at their next call.
 

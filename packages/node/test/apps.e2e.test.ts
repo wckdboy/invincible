@@ -415,6 +415,32 @@ describe("its asks for work, and its money", () => {
   });
 });
 
+describe("at $0, nothing it does spends", () => {
+  test("its archive searches go by words alone; what it would write is refused while a paid model indexes it, and taken once none does", async () => {
+    const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "mind:write"] });
+    expect((await as("approveApp", { id: grant.id, approve: true })).status).toBe(200);
+    const search = daemon.archive.search.bind(daemon.archive);
+    const asked: ({ wordsOnly?: boolean } | undefined)[] = [];
+    daemon.archive.search = (input, opts) => (asked.push(opts), search(input, opts));
+    await client.callTool({ name: "archive_search", arguments: { query: "anything" } });
+    await as("archiveSearch", { q: "anything" });
+    daemon.archive.search = search;
+    expect(asked.map((o) => o?.wordsOnly ?? false)).toEqual([true, false]);
+
+    const write = () => client.callTool({ name: "remember", arguments: { text: "The app says hello." } });
+    expect((await as("setProvider", { id: "paid", kind: "openai", baseUrl: "https://models.example.test/v1" })).status).toBe(200);
+    expect((await as("setRoster", { role: "embedder", models: ["paid/embed"] })).status).toBe(200);
+    const refused = await write();
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain("spend limit is $0 a day");
+    expect((await as("setProvider", { id: "mine", kind: "openai", baseUrl: "http://127.0.0.1:9/v1" })).status).toBe(200);
+    expect((await as("setRoster", { role: "embedder", models: ["mine/embed"] })).status).toBe(200);
+    expect((await write()).isError).toBeFalsy();
+    expect((await as("setRoster", { role: "embedder", models: [] })).status).toBe(200);
+    await client.close();
+  });
+});
+
 describe("what a stranger's JSON can cost", () => {
   test("nested 20,000 deep: a 400 on /mcp (the body, a tool's arguments, either era) and on registration; the node goes on", async () => {
     const provider = new Provider(CIMD);

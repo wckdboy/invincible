@@ -1684,6 +1684,11 @@ export function createApp(ctx: AppContext) {
       origin: publicOrigin,
       agents: () => (ctx.team ? ctx.team.store.agents().map((a) => ({ id: a.id, name: a.name })) : []),
       ownTools: appTools(""),
+      // (An embedder that can't be told to be yours counts as paid.)
+      indexed: () => {
+        const ref = ctx.archive.model();
+        return ref !== null && !resolveProvider(ctx.store, ctx.vault, parseRef(ref).provider)?.local;
+      },
       ledger: (line) => {
         try {
           ctx.store.emit(ctx.identity, "ledger.recorded", fitLedger({ ...line, resource: "app" }));
@@ -1735,9 +1740,11 @@ export function createApp(ctx: AppContext) {
       throw error;
     }
   }
+  /** A connected app's own principal (apps.ts). */
+  const isApp = (p: Principal): boolean => p.kind === "arm" && grantOfArm(p.label) !== null;
   /** Your mail, Drive, Home Assistant and books (the private connectors) are never a connected app's to use. */
   const notAnAppsPrivate = (p: Principal, connector: string): void => {
-    if (p.kind === "arm" && grantOfArm(p.label) !== null && ctx.connectors.isPrivate(connector)) throw new HttpError(403, APP_NOT_PRIVATE);
+    if (isApp(p) && ctx.connectors.isPrivate(connector)) throw new HttpError(403, APP_NOT_PRIVATE);
   };
   /** A task an app asked for, as it reads it back: never its trail or its output, which are yours. */
   const askedView = (task: AskedTask): AppAskedView => ({ id: task.id, agent: task.assignee, title: task.title, status: task.status, budgetUsd: task.budgetUsd ?? 0, askedAt: task.createdAt });
@@ -4913,8 +4920,7 @@ export function createApp(ctx: AppContext) {
       if (unknown.length) throw new HttpError(400, `no model provider ${unknown.join(", ")} on this fleet (invincible providers lists them)`);
       // An arm's sandboxes all belong to its own run and are always ephemeral. A connected app's have no network and no
       // models too (docs/CONNECTED-APPS.md): nothing it runs reaches out, and nothing it runs spends.
-      const app = p.kind === "arm" && grantOfArm(p.label) !== null;
-      const scoped = p.kind === "arm" ? { ...request, run: armRun(p.label!), persistent: false, ...(app ? { network: "isolated" as const, providers: [], search: false } : {}) } : request;
+      const scoped = p.kind === "arm" ? { ...request, run: armRun(p.label!), persistent: false, ...(isApp(p) ? { network: "isolated" as const, providers: [], search: false } : {}) } : request;
       // Creating may pull an image: long-running.
       // It takes a slot on its host first, and waits for one when the host is full (a caller that goes away leaves the queue; one that
       // sent a key may ask again for the same one, so that waits on, for as long as any waits: half an hour).
@@ -5912,7 +5918,7 @@ export function createApp(ctx: AppContext) {
 
     // ---- The archive (node-local) --------------------------------------------------
     archiveStatus: () => ctx.archive.status(),
-    archiveSearch: (input, p) => archiveErrors(() => ctx.archive.search(input, { hideKinds: archiveHidden(p) })),
+    archiveSearch: (input, p) => archiveErrors(() => ctx.archive.search(input, { hideKinds: archiveHidden(p), wordsOnly: isApp(p) })),
     archiveEntry: (input, p) => {
       const entry = ctx.archive.entry(input.id, { hideKinds: archiveHidden(p) });
       if (!entry) throw new HttpError(404, "no such entry in this node's archive");

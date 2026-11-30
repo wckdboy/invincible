@@ -31,7 +31,7 @@ function endpoint() {
   const grant = { id: "ag_AAAAAAAAAAAAAAAAAAAAAA", resource: "/mcp", scopes: ["mind:read"] } as unknown as Grant;
   const deps = {
     auth: { verify: () => ({ ok: true, grant }), resourceMetadataUrl: () => "https://node.example.test/x" } as unknown as AuthServer,
-    apps: { on: () => true, count: () => null, record: () => {} } as unknown as Apps,
+    apps: { on: () => true, count: () => null, spendRefusal: () => null, record: () => {} } as unknown as Apps,
     origin: () => "https://node.example.test",
     version: "0.1.0",
     toolsOf: () => [{ name: "ledger", title: "Ledger", description: "d", input: {}, routes: [], run: async () => "said" }],

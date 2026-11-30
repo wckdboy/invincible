@@ -77,6 +77,11 @@ async function callTool(deps: RemoteMcpDeps, grant: Grant, tool: PrimaryTool, ar
     deps.apps.record(grant, tool, tool.name, "refused", { status: 400 });
     return { content: [{ type: "text", text: `Invalid input: ${why}` }], isError: true };
   }
+  const spends = deps.apps.spendRefusal(grant, tool.name);
+  if (spends) {
+    deps.apps.record(grant, tool, tool.name, "refused", { status: 403 });
+    return { content: [{ type: "text", text: `Invincible: ${spends}` }], isError: true };
+  }
   try {
     const result = await tool.run(deps.api(grant, signal), parsed.data);
     deps.apps.record(grant, tool, tool.name, "ok", extra);
