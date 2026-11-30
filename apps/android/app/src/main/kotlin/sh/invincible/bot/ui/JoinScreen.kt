@@ -119,7 +119,7 @@ fun JoinScreen(app: AppModel) {
                         value = s.link,
                         onValueChange = model::edit,
                         enabled = stage == Stage.Entering,
-                        label = { Text("Invite link, or your node's address") },
+                        label = { Text("Invite link or address") },
                         placeholder = { Text("https://…") },
                         minLines = 2,
                         // (An invite is long: pasted, it scrolls in its field rather than pushing the rest away.)

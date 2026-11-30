@@ -730,7 +730,7 @@ if (doing("keyboard")) {
     // (Last: its data cleared and joined again, so the build is left as it was found.)
     const invite = (await (await fetch(`${front}/__dev/invite`)).text()).trim();
     await adb("shell", "pm", "clear", pkg);
-    const join = await form("join", said("Ask to join"), "Invite link", async () => {}, invite);
+    const join = await form("join", said("Ask to join"), "Invite link or address", async () => {}, invite);
     let joined = false;
     if (join.action) {
       await adb("shell", "input", "tap", String(Math.round((join.action.left + join.action.right) / 2)), String(Math.round((join.action.top + join.action.bottom) / 2)));
