@@ -1331,6 +1331,40 @@ export const routes = {
   dismissPackageReview: { method: "POST", path: "/api/connectors/package/dismiss", scope: "brain:write", input: z.strictObject({ id: ConnectorId }) },
   /** A package's server's sandbox stopped now (it starts again when it is next called). */
   stopPackage: { method: "POST", path: "/api/connectors/package/stop", scope: "brain:write", input: z.strictObject({ id: ConnectorId }) },
+  /**
+   * An MCP server's resources and resource templates (connector, or every MCP server the caller may use): listed from the
+   * server now, or as it said they stay fresh, each listing a read in the ledger. Their words are the server's.
+   */
+  connectorResources: { method: "POST", path: "/api/connectors/resources", scope: "connect", input: z.strictObject({ connector: ConnectorId.optional() }) },
+  /**
+   * One resource read from its server now, for your chat: a text or a picture, as an attachment carries one (sized, and
+   * cleaned of keys), named by where it came from. A read in the ledger; the server's own address for it, whole.
+   */
+  readConnectorResource: {
+    method: "POST",
+    path: "/api/connectors/resources/read",
+    scope: "connect",
+    input: z.strictObject({ connector: ConnectorId, uri: z.string().regex(/^[^\s\u0000-\u001f\u007f]{1,2048}$/u, "a resource's address: no spaces or control characters, at most 2048") }),
+  },
+  /** An MCP server's prompts (connector, or every MCP server the caller may use), each with what it asks you to fill in. */
+  connectorPrompts: { method: "POST", path: "/api/connectors/prompts", scope: "connect", input: z.strictObject({ connector: ConnectorId.optional() }) },
+  /**
+   * One prompt taken from its server with your arguments: its words for your message box (the server's, untrusted: yours
+   * to read, change and send, or not) and the files it embeds. A read in the ledger. Nothing in it may look like a key.
+   */
+  getConnectorPrompt: {
+    method: "POST",
+    path: "/api/connectors/prompts/get",
+    scope: "connect",
+    input: z.strictObject({
+      connector: ConnectorId,
+      name: z.string().min(1).max(128),
+      args: z
+        .record(z.string().min(1).max(64), z.string().max(4000))
+        .refine((args) => Object.keys(args).length <= 16, "at most 16 arguments")
+        .optional(),
+    }),
+  },
   actions: { method: "GET", path: "/api/actions", scope: "mind:read", input: null },
   /**
    * While you were away (PLAN #37): what happened since `since` (ms), in a few lines from what the node holds, no model
@@ -2151,6 +2185,54 @@ export interface ConnectorToolDefinition {
   input: unknown;
   /** An MCP tool that differs on its server now from what was installed (invincible connector refresh shows how). */
   changed: boolean;
+}
+
+/** An MCP server's resource (connectorResources): its address whole, its words (the server's) clipped. */
+export interface McpResourceView {
+  uri: string;
+  name: string;
+  title: string | null;
+  description: string | null;
+  mimeType: string | null;
+  size: number | null;
+}
+/** A template for an MCP server's resources (RFC 6570, e.g. issue://{id}): what you fill in to name one. */
+export interface McpResourceTemplateView {
+  uriTemplate: string;
+  name: string;
+  title: string | null;
+  description: string | null;
+  mimeType: string | null;
+}
+/** An MCP server's prompt (connectorPrompts): its name, its words, and what it asks you to fill in. */
+export interface McpPromptView {
+  name: string;
+  title: string | null;
+  description: string | null;
+  arguments: { name: string; description: string | null; required: boolean }[];
+}
+/** Per MCP server the caller may use: what it offers, or why it couldn't be asked (problem). */
+export interface ConnectorResourcesView {
+  servers: { connector: string; label: string; resources: McpResourceView[]; templates: McpResourceTemplateView[]; problem: string | null }[];
+}
+export interface ConnectorPromptsView {
+  servers: { connector: string; label: string; prompts: McpPromptView[]; problem: string | null }[];
+}
+/** What comes into your chat from an MCP server: a text (UTF-8, at most 256 KB) or a picture (base64), as an attachment carries it. */
+export type McpFileView = { name: string; type: "text/plain"; text: string; truncated: boolean } | { name: string; type: "image/png" | "image/jpeg" | "image/webp" | "image/gif"; data: string };
+/** readConnectorResource's answer. */
+export interface ConnectorResourceRead {
+  connector: string;
+  uri: string;
+  file: McpFileView;
+}
+/** getConnectorPrompt's answer: its words for your message box, and the files it embeds. */
+export interface ConnectorPromptTaken {
+  connector: string;
+  name: string;
+  description: string | null;
+  text: string;
+  files: McpFileView[];
 }
 
 export interface ConnectorToolView {
