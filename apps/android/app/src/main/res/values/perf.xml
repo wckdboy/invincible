@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Whether the app writes its marks for the performance runner (app/PerfProbe.kt) in a build that isn't debuggable:
+         only the benchmark build does (src/benchmark), so a release says nothing. -->
+    <bool name="perf_marks">false</bool>
+</resources>

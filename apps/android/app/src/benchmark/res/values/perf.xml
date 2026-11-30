@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The benchmark build writes the app's marks (app/PerfProbe.kt): scripts/perf.ts' stream part counts a streaming
+         answer's frames between two of them. -->
+    <bool name="perf_marks">true</bool>
+</resources>

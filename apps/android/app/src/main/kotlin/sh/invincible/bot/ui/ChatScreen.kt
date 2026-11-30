@@ -125,19 +125,20 @@ fun ChatScreen(app: AppModel, back: () -> Unit, root: Boolean = false, openTask:
             .collect { if (it != null && bubbles.isNotEmpty() && following.value) list.toEnd() }
     }
     LaunchedEffect(bubbles.lastOrNull()?.text?.length) { if (bubbles.isNotEmpty() && following.value) list.toEnd() }
-    // (For the performance runner, perf.ts' answer part: the frame its answer's first words are drawn in, and the frame its
-    // last are, once its turn has ended.)
+    // (For the performance runner, perf.ts' answer and stream parts: the frame its answer's first words are drawn in, and the
+    // frame its last are, once its turn has ended, each with the time of the frame after it, Choreographer's, which
+    // framestats' Vsync is: the stream part counts the frames between.)
     val answering = live && bubbles.lastOrNull()?.let { !it.mine && it.text.isNotEmpty() } == true
     LaunchedEffect(answering) {
         if (answering) {
-            androidx.compose.runtime.withFrameNanos { }
-            sh.invincible.bot.app.PerfProbe.mark("answer first")
+            val frame = androidx.compose.runtime.withFrameNanos { it }
+            sh.invincible.bot.app.PerfProbe.mark("answer first $frame")
         }
     }
     LaunchedEffect(live) {
         if (!live && bubbles.lastOrNull()?.let { !it.mine && it.text.isNotEmpty() } == true) {
-            androidx.compose.runtime.withFrameNanos { }
-            sh.invincible.bot.app.PerfProbe.mark("answer done")
+            val frame = androidx.compose.runtime.withFrameNanos { it }
+            sh.invincible.bot.app.PerfProbe.mark("answer done $frame")
         }
     }
     // (A block is drawn only once its fence closes, after the last words came: the end moves once more as it finishes.)

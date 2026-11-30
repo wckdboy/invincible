@@ -19,9 +19,10 @@
  *     screen, as a room carries it;
  *   - an answer of your agent's: three asked in its chat as a person asks (typed, Send), each timed from Send to its first
  *     words drawn, and from the stand-in model's last word (the dev node's /__dev/model, the Mac's clock, the emulator's set
- *     against it) to its last drawn, by the app's own marks (PerfProbe); and the janky frames while one streams;
+ *     against it) to its last drawn, by the app's own marks (PerfProbe); and the janky frames from its first words drawn
+ *     to its last;
  *   - a change shown: a device asking to join (/__dev/poke) until the app's count of what needs you says it, by its own
- *     mark in the log (PerfProbe: debuggable builds only), three times;
+ *     mark in the log (PerfProbe: debuggable builds and the benchmark build only), three times;
  *   - a dead link: the front a black hole (/__dev/blackhole) until the app says it can't reach its node, then back, three
  *     times, each after the link has been up half a minute (one cut sooner backs off, by the shared rule);
  *   - the list scrolled: dumpsys gfxinfo's janky frames over eight swipes down and up on the app's first screen, the list
@@ -59,6 +60,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { frames, window } from "./framestats.ts";
 
 const arg = (name: string, fallback?: string) => {
   const at = process.argv.indexOf(`--${name}`);
@@ -411,26 +413,34 @@ if (doing("answer")) {
   checks.push(["answerTailMs", worst(tail), undefined, BUILD_OF.answer]);
 }
 
-// The frames while an answer streams (the benchmark build): gfxinfo reset at Send, read once its last words are drawn
-// (its Stop gone from the box). Held only where a GPU draws, as scrolling is.
+// The frames while an answer streams (the benchmark build), from the frame its first words are drawn in to the frame its
+// last are, by the app's own marks ("answer first" and "answer done", each with its frame's time: the benchmark build says
+// them too) against gfxinfo's framestats, read as the last words are drawn. Since 30 November 2026 (the lead's word): until
+// then it counted every frame from Send to a second after the answer's end, the focused box's caret blinking before and
+// after included, a seventh of them on the Mac's emulator. Said beside it: the app's own part of each frame, p90 (its UI
+// thread, its issue and its swap), and how many came after an idle gap. Each word comes alone, about every 67 ms, and a frame
+// alone is given one vsync to complete in, where a frame in a run is given two; on the Mac's emulator the host's GPU takes
+// about 15.5 ms of each frame whatever draws it (Settings' frames too), so a frame alone misses at about 17 ms, the app's
+// own part about 6 ms of it (30 November 2026: 49 to 64 % janky, and 3.4 % once with atrace running beside it). Held only
+// where a GPU draws, as scrolling is. Unverified: the 10 % target on a phone, none attached yet.
 if (doing("stream")) {
   const { pkg, activity } = await runOn("stream");
   await openLongChat(pkg, activity);
+  const log = await marks();
   await adb("shell", "dumpsys", "gfxinfo", pkg, "reset");
   await typeAndSend("Where are we with the release?");
-  // (Its Stop shows while it answers; gone, the answer is done.)
-  await sleep(1500);
-  for (let tries = 0; tries < 60; tries++) {
-    const tree = await adb("exec-out", "uiautomator", "dump", "/dev/tty");
-    if (!/content-desc="Stop[^"]*"/.test(tree)) break;
-    await sleep(1000);
+  const frameOf = (mark: { line: string } | null) => Number(/answer (?:first|done) (\d+)/.exec(mark?.line ?? "")?.[1] ?? NaN);
+  const first = frameOf(await log.next(/answer first/, 60_000));
+  const last = Number.isFinite(first) ? frameOf(await log.next(/answer done/, 60_000)) : NaN;
+  log.stop();
+  if (!Number.isFinite(first) || !Number.isFinite(last)) {
+    throw new Error("stream: no answer first and answer done marks with their frame times from the benchmark build (one built before 30 November 2026 says none)");
   }
-  await sleep(1000);
-  const info = await adb("shell", "dumpsys", "gfxinfo", pkg);
-  const janky = Number(/Janky frames: \d+ \(([\d.]+)%\)/.exec(info)?.[1] ?? NaN);
-  results.streamJankyPercent = { janky, frames: Number(/Total frames rendered: (\d+)/.exec(info)?.[1] ?? NaN), p50: /50th percentile: (\d+)ms/.exec(info)?.[1], p90: /90th percentile: (\d+)ms/.exec(info)?.[1] };
+  const stream = window(frames(await adb("shell", "dumpsys", "gfxinfo", pkg, "framestats")), first, last);
+  if (stream.cut) console.log(`stream: framestats had let go of the answer's first frames; its ${stream.frames} frames are of its end alone`);
+  results.streamJankyPercent = stream;
   save();
-  checks.push(["streamJankyPercent", janky, budgets.streamJankyTargetPercent as number, BUILD_OF.stream]);
+  checks.push(["streamJankyPercent", stream.janky, budgets.streamJankyTargetPercent as number, BUILD_OF.stream]);
 }
 
 // A change shown, and a dead link said and back.

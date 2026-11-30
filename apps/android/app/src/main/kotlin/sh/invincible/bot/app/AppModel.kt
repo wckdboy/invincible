@@ -345,7 +345,8 @@ class AppModel(context: Context) {
     private val keeper = Dispatchers.IO.limitedParallelism(1)
 
     init {
-        PerfProbe.on = (appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        PerfProbe.on = (appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 ||
+            appContext.resources.getBoolean(sh.invincible.bot.R.bool.perf_marks)
         connect()
         restore()
     }
