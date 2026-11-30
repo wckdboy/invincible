@@ -3604,6 +3604,7 @@ export function createApp(ctx: AppContext) {
       // then by the hand-offs (fabric/handoff.ts; the third re-review's R3-6). With no fabric here, nobody would follow it.
       mayResumeHanded: (task) => (ctx.handoffs ? ctx.handoffs.resumable(task) : "This node's fabric is off: a task another node handed over isn't taken up again here."),
       resumedHanded: (task) => ctx.handoffs?.resumed(task),
+      appStands: (grant) => { const g = authServer?.grant(grant); return !!g && authServer!.alive(g); },
       onTaskEnded: (task) => {
       if (task.outcome) outcomes.nudge();
       // A fix to a pull request that ended verified is offered to you as a push onto its branch, as its agent's (ci-back.ts).
@@ -3923,11 +3924,12 @@ export function createApp(ctx: AppContext) {
     },
     createTeamTask: (input, p) => {
       ownerOnly(p);
-      const { again, ...task } = input;
+      const { again, app, ...task } = input;
       const team = teamOf();
       const before = again ? team.task(again) : null;
       if (again && !before) throw new HttpError(404, "No such team task to give again.");
-      const created = team.createTask(task, { words: { of: "you", after: before?.id ?? null } });
+      if (app !== undefined && !before) throw new HttpError(400, "That names a connected app and no work of its to give again.");
+      const created = before ? team.giveAgain(task, before, app) : team.createTask(task, { words: { of: "you", after: null } });
       // Given again after it failed or fell short: stepping in, counted on the new one (#28). Giving it with a
       // goal or gates that differ from the task it replaces is a rewrite of it, its own kind, never both.
       const sameGoal = task.goal === before?.goal;

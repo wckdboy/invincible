@@ -31,7 +31,7 @@ const DECIDED: Record<string, string[]> = {
     // A connected app's ask.
     `proposeTask ← { of: "app", app: { id: grant.id, name: grant.client.name } }`,
     // Yours: anew, or what you give again, which is what it was (N1).
-    `createTask ← { of: "you", after: before?.id ?? null }`,
+    `createTask ← { of: "you", after: null }`,
     `giveTask ← { of: "you", after: null }`,
     `giveTask ← { of: "primary", after: null }`,
   ],
@@ -41,6 +41,7 @@ const DECIDED: Record<string, string[]> = {
     `createTask ← by.words`,
     // Work the primary gives again is what it was.
     `giveOwn ← { of: "primary", after: before.id }`,
+    `createTask ← { of: "you", after: before.id }`,
     `createTask ← by.words`,
     // An agent's, passed on in a conversation: the conversation's, whoever's words began it.
     `createTask ← { of: "agent", agent: job.agent, chainId: job.chainId }`,

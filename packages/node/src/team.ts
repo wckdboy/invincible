@@ -9,6 +9,7 @@ import { CUT_OFF, TeamStore, TeamError, teamInput, teamOutput, teamText, WITHDRA
 
 export { TeamError } from "./team-store.ts";
 import type { TeamRunContext } from "@invincible/agents";
+import { appName } from "../../core/src/app-ask.ts";
 import type { TaskAccount } from "../../core/src/seats.ts";
 
 
@@ -44,6 +45,8 @@ export interface TeamServiceOptions {
   mayResumeHanded?(task: TeamTask): string | null;
   /** A task another node handed over, taken up again by its id: the hand-offs follow it from now (handoff.ts resumed). */
   resumedHanded?(task: TeamTask): void;
+  /** Whether a connected app's access still stands (its grant): nothing of its is started once it has ended. Absent: it does. */
+  appStands?(grant: string): boolean;
 }
 
 /** What the primary may still commit on its own word (TeamService.ownLeft), with what that is said against: what approved
@@ -337,6 +340,21 @@ export class TeamService {
   private whyAppsYours(task: TeamTask, doing: string): string | null {
     return task.app && !task.app.approved ? `An app you connected asked for it and you haven't approved it: ${doing} is yours.` : null;
   }
+  /**
+   * A yes of yours to a connected app's work: approving it, or taking up or giving again what you never approved. It names
+   * the app, as what you were shown did (an older app of yours says no name, and so may have shown it as your own agent's),
+   * and only while the app's access stands: what it asked for is withdrawn with it. Anything else you do to it (`null`)
+   * needs no name, and takes no wrong one.
+   */
+  private yesToApp(task: TeamTask, named: string | undefined, doing: keyof typeof YES_TO | null): void {
+    const { app } = task;
+    if (!app || !doing || (doing !== "approve" && app.approved !== undefined)) {
+      if (named !== undefined && named !== app?.id) throw new TeamError(400, "That isn't an app's task, or it is another app's.");
+      return;
+    }
+    if (named !== app.id) throw new TeamError(400, `${appName(app.name)}, an app you connected, asked for this. Update this app or the CLI to ${doing === "again" ? YES_TO.again : YES_TO.approve}: yours doesn't say so yet.`);
+    if (!(this.options.appStands?.(app.id) ?? true)) throw new TeamError(409, `${appName(app.name)}, the app that asked for this, no longer has access, so you can't ${YES_TO[doing]}: give the work in your own words.`);
+  }
   private proposal(task: string): TeamTask {
     const proposed = this.store.task(task);
     if (!proposed) throw new TeamError(404, "No such team task.");
@@ -499,6 +517,15 @@ export class TeamService {
     this.changed(); this.kick();
     return message;
   }
+  /**
+   * Work you give again (Give again, invincible agents again), as it was or in words you changed. A connected app's is its
+   * work still: given only where you were shown whose it is, unless you approved it before (yesToApp), and within its budget
+   * when you name none.
+   */
+  giveAgain(input: TeamTaskInput, before: TeamTask, named?: string): TeamTask {
+    this.yesToApp(before, named, "again");
+    return this.createTask({ ...input, ...(before.app && input.budgetUsd === undefined && before.budgetUsd !== undefined ? { budgetUsd: before.budgetUsd } : {}) }, { words: { of: "you", after: before.id } });
+  }
   createTask(input: TeamTaskInput, by: Pick<TaskBy, "words" | "fix" | "said">): TeamTask { this.accepting(); const task = this.store.createTask(input, { words: by.words, ...(by.fix ? { fix: by.fix } : {}), ...(by.said ? { said: true } : {}) }); this.changed(); this.kick(); return task; }
   /**
    * Your words, or your agent's, to a running task (core's TeamSteerInput): by its id, or as the task an agent is running
@@ -583,12 +610,8 @@ export class TeamService {
     if (input.room) this.store.requireRoom(input.room);
     if (input.agent) { this.store.requireAgent(input.agent); this.steady(input.agent); }
     if (input.task && !this.store.task(input.task)) throw new TeamError(404, "No such team task.");
-    // A connected app's task: your yes names the app, as what you were shown did (an older app of yours says no name, and
-    // so may have shown it as your own agent's). A resume of one you never approved is that yes.
     const yours = input.task ? this.store.task(input.task) : null;
-    const yesTo = input.action === "approve" || (input.action === "resume" && !yours?.app?.approved) ? yours?.app : undefined;
-    if (yesTo && input.app !== yesTo.id) throw new TeamError(400, `“${yesTo.name}”, an app you connected, asked for this. Update this app or the CLI to approve it: yours doesn't say so yet.`);
-    if (yours && input.app !== undefined && input.app !== yours.app?.id) throw new TeamError(400, "That isn't an app's task, or it is another app's.");
+    if (yours) this.yesToApp(yours, input.app, input.action === "approve" || input.action === "resume" ? input.action : null);
     if (input.action === "approve") {
       this.store.approve(input.task!);
       this.store.markAppApproved(input.task!);

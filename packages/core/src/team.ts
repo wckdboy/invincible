@@ -209,6 +209,8 @@ export const TeamTaskInput = z.strictObject({
   budgetUsd: z.number().positive().max(100).optional(),
   /** The task this one gives again (Give again): your stepping in, counted on this one (#28). */
   again: TeamTaskId.optional(),
+  /** The connected app whose work that was, by its grant (TeamTask.app): said back by whoever gives it again, as TeamControlInput.app. */
+  app: z.string().min(1).max(64).optional(),
   /** The outcome it is a step of (PLAN #43): its spend counts against that outcome's budget. */
   outcome: TeamOutcomeId.optional(),
   /** Sensitive mode for this task alone: the models every call of its work is held to, none elsewhere (heldModels); absent: its agent's. Yours to name: no agent or the primary does. */
@@ -725,10 +727,6 @@ export const TeamPrimaryAgainInput = z.strictObject({
 export type TeamPrimaryAgainInput = z.infer<typeof TeamPrimaryAgainInput>;
 
 /**
- * A pull request a task fixes (PLAN #29, the node's ci-back.ts): its checks failed on `head`, so the agent whose work it
- * was starts on its branch, and its verified fix is offered to you as a push onto that branch (github.ship.update).
- */
-/**
  * The connected app a task is for (docs/CONNECTED-APPS.md): the grant and the name you consented to, and when you
  * approved it (absent: you haven't). It follows the work: a task proposed, started from or after an app's is the app's.
  */
@@ -740,6 +738,10 @@ export interface TeamTaskApp {
   began?: number;
 }
 
+/**
+ * A pull request a task fixes (PLAN #29, the node's ci-back.ts): its checks failed on `head`, so the agent whose work it
+ * was starts on its branch, and its verified fix is offered to you as a push onto that branch (github.ship.update).
+ */
 export interface TeamTaskFix {
   /** The GitHub connector it was shipped through. */
   connector: string;

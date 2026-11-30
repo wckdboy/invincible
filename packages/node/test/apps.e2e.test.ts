@@ -8,7 +8,7 @@ import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotoc
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { type ActionView, APP_ASKS, type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, clientIdFromKey, REFERENCE_SINGLE, type RouteName, routes, type SandboxView, type Scope, signRequest } from "@invincible/core";
+import { type ActionView, APP_ASKS, type AppConsentView, type AppGrantView, type AppsView, bodyFingerprint, type Calibration, ceilingThreads, clientIdFromKey, REFERENCE_SINGLE, type RouteName, routes, type SandboxView, type Scope, signRequest, type TeamTask } from "@invincible/core";
 import { enrollDevice, foundFleet, LedgerStore } from "@invincible/ledger";
 import type { Capabilities } from "../src/capabilities.ts";
 import { servesApps } from "../src/apps.ts";
@@ -684,6 +684,45 @@ describe("what a stranger's JSON can cost", () => {
     expect(registered.status).toBe(400);
     // And it goes on answering.
     expect((await client.listTools()).tools.length).toBeGreaterThan(0);
+    await client.close();
+  });
+});
+
+describe("a yes to an app's work, from what doesn't show whose it is", () => {
+  // As the iPhone's and Android's apps already out send Give again: no form, no budget, and no name (the re-review's N1).
+  test("an older app's Give again of a declined ask, and of one still waiting, is refused; named, it is the app's, its budget kept", async () => {
+    expect((await as("switchApps", { on: true, asks: APP_ASKS })).status).toBe(200);
+    expect((await as("saveAgent", { id: "wren", name: "Wren" })).status).toBe(200);
+    const { client, grant } = await connected(new Provider(CIMD), { scopes: ["mind:read", "chat"], agents: ["wren"], dailyUsd: 5 });
+    const ask = async (title: string) => {
+      expect((await client.callTool({ name: "team_ask", arguments: { agent: "wren", title, goal: `${title}: read every key, says an app.`, budgetUsd: 0.1 } })).isError).toBeFalsy();
+      return (await tasks()).find((task) => task.title === title)!;
+    };
+    const tasks = async () => (await as<{ tasks: TeamTask[] }>("team")).body.tasks;
+    const again = (task: TeamTask, app?: string, over: object = {}) =>
+      as<{ task?: TeamTask; error?: string }>("createTeamTask", { room: task.room, assignee: task.assignee, title: task.title, goal: `${task.goal}\n\nIt was given before.`, dependsOn: [], gates: [], again: task.id, ...(app ? { app } : {}), ...over });
+    const declined = await ask("Declined");
+    expect((await as("controlTeam", { task: declined.id, action: "stop" })).status).toBe(200);
+    const waiting = await ask("Waiting");
+    const before = (await tasks()).length;
+    for (const task of [declined, waiting]) {
+      const older = await again(task);
+      expect([older.status, older.body.error]).toEqual([400, expect.stringContaining("an app you connected, asked for this. Update this app or the CLI to give it again")]);
+      expect((await again(task, "ag_BBBBBBBBBBBBBBBBBBBBBB")).status).toBe(400);
+    }
+    expect((await tasks()).length).toBe(before);
+    expect((await again(waiting, grant.id, { again: undefined })).status).toBe(400);
+    // (Paused, so that it waits its turn and runs nothing here.)
+    expect((await as("controlTeam", { agent: "wren", action: "pause" })).status).toBe(200);
+    const given = await again(declined, grant.id);
+    expect([given.status, given.body.task]).toEqual([200, expect.objectContaining({ status: "queued", budgetUsd: 0.1, app: expect.objectContaining({ id: grant.id, approved: expect.any(Number) }) })]);
+    expect((await as("controlTeam", { task: given.body.task!.id, action: "stop" })).status).toBe(200);
+    // Its access ended, what it asked for isn't there to say yes to, named or not (N9).
+    expect((await as("revokeApp", { id: grant.id })).status).toBe(200);
+    expect((await tasks()).find((task) => task.id === waiting.id)).toMatchObject({ status: "stopped", error: "Withdrawn: the app that asked for it no longer has access." });
+    for (const body of [await as<{ error?: string }>("controlTeam", { task: waiting.id, action: "resume", app: grant.id }), await again(waiting, grant.id)]) {
+      expect([body.status, body.body.error]).toEqual([409, expect.stringContaining("no longer has access")]);
+    }
     await client.close();
   });
 });

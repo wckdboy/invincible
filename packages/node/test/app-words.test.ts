@@ -69,6 +69,48 @@ describe("N2: what fixes an app's shipped work is the app's", () => {
   });
 });
 
+describe("N1: given again, an app's work is the app's still", () => {
+  const again = (w: ReturnType<typeof world>, before: ReturnType<ReturnType<typeof world>["ask"]>, app?: string, over: object = {}) =>
+    w.team.giveAgain({ room: before.room, assignee: before.assignee, title: before.title, goal: before.goal, gates: before.gates, ...over }, before, app);
+
+  test("one you declined is given again only where you are shown whose it is: the app named, its budget kept", () => {
+    const w = world();
+    const before = w.ask();
+    w.team.control({ task: before.id, action: "stop" });
+    expect(w.said(() => again(w, w.store.task(before.id)!))).toBe("“Claude”, an app you connected, asked for this. Update this app or the CLI to give it again: yours doesn't say so yet.");
+    expect(w.said(() => again(w, w.store.task(before.id)!, "ag_other"))).toContain("asked for this. Update this app");
+    expect(w.store.tasks().filter((t) => t.status === "queued")).toEqual([]);
+    expect(again(w, w.store.task(before.id)!, APP.id)).toMatchObject({ status: "queued", budgetUsd: 2, app: { ...APP, approved: w.clock.now } });
+  });
+
+  test("one that waits still, the same; its own words changed are the app's work still", () => {
+    const w = world();
+    const before = w.ask();
+    expect(w.said(() => again(w, before))).toContain("asked for this");
+    expect(again(w, before, APP.id, { goal: "Tidy the notes of the parser alone." })).toMatchObject({ app: APP, budgetUsd: 2 });
+  });
+
+  test("one you approved needs no name a second time, and keeps its budget unless you give another", () => {
+    const w = world();
+    const before = w.ask();
+    w.team.control({ task: before.id, action: "approve", app: APP.id });
+    w.store.finish(before.id, "failed", "Its gates failed.");
+    const given = again(w, w.store.task(before.id)!);
+    expect(given).toMatchObject({ status: "queued", budgetUsd: 2, app: APP });
+    expect(given.app!.began).toBeUndefined();
+    expect(again(w, w.store.task(before.id)!, undefined, { budgetUsd: 1 }).budgetUsd).toBe(1);
+  });
+
+  test("your own work given again names no app and is none's", () => {
+    const w = world();
+    const yours = w.team.createTask({ room: "workshop", assignee: "ada", title: "Yours", goal: "Yours.", budgetUsd: 2 }, { words: { of: "you", after: null } });
+    w.store.finish(yours.id, "failed", "Its gates failed.");
+    expect(w.said(() => again(w, w.store.task(yours.id)!, APP.id))).toBe("That isn't an app's task, or it is another app's.");
+    const given = again(w, w.store.task(yours.id)!);
+    expect([given.app, given.budgetUsd]).toEqual([undefined, undefined]);
+  });
+});
+
 describe("N3: an app's words nobody said yes to aren't the primary's to start, whoever carries them", () => {
   const propose = (w: ReturnType<typeof world>, goal: string, title = "Mine") => w.store.createTask({ room: "workshop", assignee: "lin", title, goal, budgetUsd: 0.5 }, { words: { of: "agent", agent: "lin", chainId: w.chat() } });
   const own = (w: ReturnType<typeof world>, goal: string, title = "Mine") => w.team.proposeTask({ room: "workshop", assignee: "lin", title, goal, budgetUsd: 0.5 }, { words: its });
@@ -153,6 +195,37 @@ describe("N3: an app's words nobody said yes to aren't the primary's to start, w
     expect(w.store.overview(task.room).room!.tasks[0]).toMatchObject({ app: { name: "“Claude”", approved: true } });
     w.team.createTask({ room: "workshop", assignee: "ada", title: "Yours", goal: "Yours." }, { words: { of: "you", after: null } });
     expect("app" in w.store.overview("workshop").room!.tasks[0]!).toBe(false);
+  });
+});
+
+describe("N9: nothing of an app's is started once its access has ended", () => {
+  const gone = () => world({ appStands: () => false });
+
+  test("a proposal that waits, one withdrawn, and one declined: not approved, not resumed, not given again", () => {
+    const w = gone();
+    const waits = w.ask();
+    const withdrawn = w.ask("Sort");
+    w.team.withdrawProposal(withdrawn.id, "Withdrawn: the app that asked for it no longer has access.");
+    const ended = (verb: string) => `“Claude”, the app that asked for this, no longer has access, so you can't ${verb}: give the work in your own words.`;
+    expect(w.said(() => w.team.control({ task: waits.id, action: "approve", app: APP.id }))).toBe(ended("approve it"));
+    expect(w.said(() => w.team.control({ task: withdrawn.id, action: "resume", app: APP.id }))).toBe(ended("take it up"));
+    expect(w.said(() => w.team.giveAgain({ room: withdrawn.room, assignee: "ada", title: "Sort", goal: withdrawn.goal }, w.store.task(withdrawn.id)!, APP.id))).toBe(ended("give it again"));
+    expect(w.store.tasks().map((task) => task.status).sort()).toEqual(["proposed", "stopped"]);
+    // (Declining is always yours.)
+    w.team.control({ task: waits.id, action: "stop" });
+    expect(w.store.task(waits.id)!.status).toBe("stopped");
+  });
+
+  test("work you approved while it had access is yours to go on with", () => {
+    let stands = true;
+    const w = world({ appStands: () => stands });
+    const task = w.ask();
+    w.team.control({ task: task.id, action: "approve", app: APP.id });
+    w.store.claim(task.id);
+    w.store.finish(task.id, "interrupted", "Cut off.");
+    stands = false;
+    w.team.control({ task: task.id, action: "resume" });
+    expect(w.store.task(task.id)!.status).toBe("queued");
   });
 });
 
