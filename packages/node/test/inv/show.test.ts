@@ -204,6 +204,14 @@ describe("inv show, in a terminal", () => {
     expect(lastFrame(again.stdout())).toContain("Pull request #77 opened");
   });
 
+  test("its node not knowing whether it went: said as that, never as not opened", async () => {
+    const lost = node({ ship: () => new CliError("it may have been shipped: outcome unknown: no answer came in time") });
+    const io = terminal(["a", "y", "q"]);
+    expect(await showCommand(lost.conn, [ID], flags(), io)).toBe(EXIT.ok);
+    expect(lastFrame(io.stdout())).toContain("It may have been shipped: outcome unknown: no answer came in time");
+    expect(lastFrame(io.stdout())).not.toContain("Not opened");
+  });
+
   test("its node refusing to open it: said beneath the view, and nothing else happens", async () => {
     const refused = node({ ship: () => new CliError("not shipped: no GitHub connector for example-owner") });
     const io = terminal(["a", "y", "q"]);

@@ -132,7 +132,8 @@ export const showCommand: Command = async (conn, args, flags, io) => {
         view = "receipt";
         return;
       }
-      shown.note = { tone: "failed", text: `Not opened: ${message}` };
+      // (Its node not knowing whether it went says that, as it is: never that it wasn't opened.)
+      shown.note = { tone: "failed", text: message.startsWith("it may have been shipped") ? `I${message.slice(1)}` : `Not opened: ${message}` };
     }
   };
   return await screenOf(io, { shown, ascii: flags.ascii === true, width, ship, readChanges, at: (to) => (view = to), view: () => view });

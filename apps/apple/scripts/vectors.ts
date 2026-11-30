@@ -1408,7 +1408,7 @@ const shipMarks: (core.TeamTask["shipped"] | null)[] = [
 const shipChanges: core.TeamTaskChanges = { artifact: "art_AAAAAAAAAAAAAAAAAAAAAA", files: 2, base: "0000000000000000000000000000000000000000" };
 const ship = {
   outcomes: shipAnswers.map((answer) => ({ answer, ...shipOutcome(answer) })),
-  refused: ["not shipped: the connector's key was refused"].map((message) => ({ message, said: shipRefused(message) })),
+  refused: ["not shipped: the connector's key was refused", "it may have been shipped: outcome unknown: no answer came in time", "it may have been shipped already. The same call was sent at 2027-01-15 08:00 UTC"].map((message) => ({ message, said: shipRefused(message) })),
   marks: shipMarks.map((shipped) => ({
     shipped,
     line: shippedLine({ ...(shipped ? { shipped } : {}) }),

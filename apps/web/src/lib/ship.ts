@@ -25,9 +25,9 @@ export function shipOutcome(answer: ShipAnswer): ShipOutcome {
   return { shipped: null, said: receipt ? `Sent. Its receipt: ${receipt}` : "Sent. Its receipt names no pull request." };
 }
 
-/** Refused, in the node's own words: nothing was sent. */
+/** Refused, in the node's own words: nothing was sent; or where they say that it may have been, as they say it. */
 export function shipRefused(message: string): string {
-  return `Not opened: ${message}`;
+  return message.startsWith("it may have been shipped") ? `I${message.slice(1)}` : `Not opened: ${message}`;
 }
 
 /** The tasks whose Ship it is under way on this device, or was answered there this session. */

@@ -29,8 +29,9 @@ object Ship {
         return Outcome(null, if (receipt.isNotEmpty()) "Sent. Its receipt: $receipt" else "Sent. Its receipt names no pull request.")
     }
 
-    /** Refused, in the node's own words: nothing was sent. */
-    fun refused(message: String): String = "Not opened: $message"
+    /** Refused, in the node's own words: nothing was sent; or where they say that it may have been, as they say it. */
+    fun refused(message: String): String =
+        if (message.startsWith("it may have been shipped")) "I" + message.drop(1) else "Not opened: $message"
 
     /** A task's line for where its work went, and its address (null where it wasn't kept: KeptTable). */
     data class Line(val text: String, val url: String?)

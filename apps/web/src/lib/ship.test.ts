@@ -29,6 +29,11 @@ describe("what came of Ship it, as the node says it", () => {
     expect(shipOutcome({ asked: "act-1" })).toEqual({ shipped: null, said: "It waits for your word in Needs you." });
   });
 
+  test("one whose outcome is unknown, or that may have gone before it: never said not to have been opened", () => {
+    expect(shipRefused("it may have been shipped: outcome unknown: no answer came in time. Look on GitHub before you ship it again")).toBe("It may have been shipped: outcome unknown: no answer came in time. Look on GitHub before you ship it again");
+    expect(shipRefused("it may have been shipped already. The same call was sent at 2026-12-01 09:00 UTC")).toBe("It may have been shipped already. The same call was sent at 2026-12-01 09:00 UTC");
+  });
+
   test("refused, the node's own words: nothing was sent", () => {
     expect(shipRefused("not shipped: the connector's key was refused")).toBe("Not opened: not shipped: the connector's key was refused");
   });

@@ -33422,6 +33422,14 @@
       {
         "message": "not shipped: the connector's key was refused",
         "said": "Not opened: not shipped: the connector's key was refused"
+      },
+      {
+        "message": "it may have been shipped: outcome unknown: no answer came in time",
+        "said": "It may have been shipped: outcome unknown: no answer came in time"
+      },
+      {
+        "message": "it may have been shipped already. The same call was sent at 2027-01-15 08:00 UTC",
+        "said": "It may have been shipped already. The same call was sent at 2027-01-15 08:00 UTC"
       }
     ],
     "marks": [

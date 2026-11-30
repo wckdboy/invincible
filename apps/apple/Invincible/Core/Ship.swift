@@ -36,8 +36,10 @@ enum Ship {
         return Outcome(shipped: nil, said: receipt.isEmpty ? "Sent. Its receipt names no pull request." : "Sent. Its receipt: \(receipt)")
     }
 
-    /// Refused, in the node's own words: nothing was sent.
-    static func refused(_ message: String) -> String { "Not opened: \(message)" }
+    /// Refused, in the node's own words: nothing was sent; or where they say that it may have been, as they say it.
+    static func refused(_ message: String) -> String {
+        message.hasPrefix("it may have been shipped") ? "I" + message.dropFirst() : "Not opened: \(message)"
+    }
 }
 
 /// Whether a task's Ship it is offered on this device: never while one is under way, nor again once it was answered, as a
