@@ -35,6 +35,7 @@ import { ArchiveStore } from "./archive/store.ts";
 import { McpPackages } from "./mcp-packages.ts";
 import { ChatStore } from "./chats.ts";
 import { OutsideAgents } from "./a2a/outside.ts";
+import { A2AServer } from "./a2a/serve.ts";
 import { TeamStore } from "./team-store.ts";
 import type { TeamService } from "./team.ts";
 import { type HubLimits, TurnHub } from "./turns.ts";
@@ -103,6 +104,8 @@ export interface Daemon {
   looks: LookRunner;
   /** Your chats, on this node. */
   chats: ChatStore;
+  /** Your agents over A2A: connected apps and their authorization server attach themselves here. */
+  a2aServer: A2AServer;
   /** The doctor: one look at this node's whole installation (doctor.ts). */
   doctor(opts?: DoctorOptions): Promise<DoctorRun>;
   /** Its own switch for the fabric (`invincible fabric on|off`): set and applied now (`on`), or only read (none). */
@@ -801,6 +804,11 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
   // replicated). What is due is moved every two seconds; a stream under way is held, never waited on here.
   const outside = new OutsideAgents({ path: join(home.dir, "a2a.db"), vault, ledger, log, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
   const outsideLoop = setInterval(() => void outside.tick({ wait: false }).catch((error: unknown) => log(`a2a: ${(error as Error).message}`)), 2000);
+  // Your agents over A2A (the A2A server): off until you turn it on, at the public origin alone, serving nothing
+  // until the node has an authorization server to authorize each caller (connected apps). Its push notifications go out
+  // every two seconds, for the tasks that moved.
+  const a2aServer = new A2AServer({ path: join(home.dir, "a2a.db"), identity, origin: async () => (await getPublicOrigin()).origin, ledger, log, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+  const a2aPush = setInterval(() => void a2aServer.push().catch((error: unknown) => log(`a2a push: ${(error as Error).message}`)), 2000);
   // What you attach to your messages: kept while a kept chat or a room's message carries it (or a chat used it this
   // week), then removed.
   const uploads = new Uploads(join(home.dir, "uploads"));
@@ -1148,6 +1156,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     heartbeatCheck: () => lookAround(taskDeps),
     chats,
     outside,
+    a2aServer,
     uploads,
     turns,
     looks,
@@ -1364,6 +1373,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
     turns,
     looks,
     chats,
+    a2aServer,
     doctor: (options) => runDoctor(doctorDeps, options),
     fabricSetting,
     rotateTransport,
@@ -1387,6 +1397,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       clearInterval(outbox);
       clearInterval(uploadSweep);
       clearInterval(outsideLoop);
+      clearInterval(a2aPush);
       const outsideStopped = outside.stop();
       if (refresh) clearInterval(refresh);
       if (reaper) clearInterval(reaper);
@@ -1404,6 +1415,7 @@ export async function startDaemon(home: Home, opts: DaemonOptions = {}): Promise
       await outsideStopped;
       // (Docker may not let go of a package's server: it is waited for as long as requests are.)
       await Promise.race([packagesStopped, Bun.sleep(opts.shutdownGraceMs ?? SHUTDOWN_GRACE_MS)]);
+      a2aServer.close();
       // It tells nobody anything more; a send under way is cut off.
       await notify.stop();
       // The archive starts nothing new, and its round under way (an embedding call) is cut off.

@@ -160,6 +160,7 @@ import {
   mcpLibraryEntry,
   pricesOf,
   moneyPrices,
+  costOf,
   type AwayView,
   LIVE_BEAT_MS,
   LIVE_LEDGER_MS,
@@ -265,6 +266,7 @@ import { APP_RESOURCE, AppError, Apps, appTaskUnrun, servesApps } from "./apps.t
 import { appTools } from "./app-tools.ts";
 import { serveMcp } from "./mcp-remote.ts";
 import { sourceOf } from "./sso.ts";
+import { A2AServer, ServeError } from "./a2a/serve.ts";
 
 /**
  * loopback  127.0.0.1:<port>         local processes only: CLI (admin token), model gateway
@@ -392,6 +394,8 @@ export interface AppContext {
   shutdown?: AbortSignal;
   /** Outside agents over A2A, and the tasks given them (a2a/outside.ts; a2a.db, node-local). Absent: none on this node. */
   outside?: OutsideAgents | null;
+  /** Your agents over A2A: the node's A2A server (a2a/serve.ts). Absent: it serves nothing. */
+  a2aServer?: A2AServer | null;
   /** How often the chats' pull requests are read again (chat-pulls.ts; false: never, for tests). Only with `shutdown`. */
   pullWatchMs?: number | false;
 }
@@ -2582,6 +2586,7 @@ export function createApp(ctx: AppContext) {
     ctx.connectorRequests.onChange(() => liveChanges.poke()),
     ctx.questions?.onChange(() => liveChanges.poke()) ?? (() => {}),
     ctx.outside?.onChange(() => liveChanges.poke()) ?? (() => {}),
+    ctx.a2aServer?.onChange(() => liveChanges.poke()) ?? (() => {}),
     ctx.sync.onChange(() => liveChanges.poke()),
     // A ship that went marks its task as it goes (markShipOf).
     ctx.store.onEmit((event) => markShipOf(event)),
@@ -6044,6 +6049,28 @@ export function createApp(ctx: AppContext) {
       yoursAlone(p, "only you cancel a task given to an outside agent");
       return outsideErrors(async () => ({ task: await outsideOf().cancel(input, p.device) }));
     },
+    a2aServing: async (_input, p) => {
+      yoursAlone(p, "what this node serves over A2A is yours");
+      if (!ctx.a2aServer) throw new HttpError(424, "this node has no A2A server");
+      return ctx.a2aServer.status();
+    },
+    setA2aServing: async (input, p) => {
+      yoursAlone(p, "only you turn serving over A2A on or off");
+      if (!ctx.a2aServer) throw new HttpError(424, "this node has no A2A server");
+      ctx.a2aServer.setOn(input.on);
+      return ctx.a2aServer.status();
+    },
+    exposeToA2a: async (input, p) => {
+      yoursAlone(p, "only you choose which agents connected apps may ask");
+      if (!ctx.a2aServer) throw new HttpError(424, "this node has no A2A server");
+      try {
+        ctx.a2aServer.expose(input);
+      } catch (error) {
+        if (error instanceof ServeError) throw new HttpError(error.status, error.message);
+        throw error;
+      }
+      return ctx.a2aServer.status();
+    },
     handTask: (input, p) => {
       ownerOnly(p);
       // (Its words leave this node, for another's agents and its models: no keys in them.)
@@ -6303,6 +6330,29 @@ export function createApp(ctx: AppContext) {
 
   // A run another node runs for this one calls back one of the tools its task was given (fabric/handoff.ts, once its
   // chain checked): run here as that run alone, with the scopes those tools' routes need and nothing more.
+  // Your agents, as connected apps over A2A are told of them (a2a/serve.ts). What a caller may do, and how it asks for
+  // work, is connected apps' own to say (its authorization server and apps attach themselves): until they do, nothing is served.
+  ctx.a2aServer?.attach({
+    team: () => {
+      const service = ctx.team?.service;
+      const store = ctx.team?.store;
+      if (!service || !store) return null;
+      return {
+        agent: (id) => {
+          const one = store.agent(id);
+          return one ? { id: one.id, name: one.name, role: one.role, keys: Boolean(one.keys?.length), sensitive: one.sensitive === true } : null;
+        },
+        task: (id) => service.task(id),
+        stop: (id, why) => service.stopTask(id, why),
+        costUsd: (task) => {
+          if (!task.record?.spent.length) return null;
+          const cost = costOf(task.record.spent as UsageLine[], moneyOf(ctx.store));
+          return cost.unpriced.length || !cost.complete ? null : Math.round(cost.usd * 100) / 100;
+        },
+      };
+    },
+  });
+
   ctx.handoffs?.attachTools(async (tool, input, run, signal) => {
     const scopes = grantScopes(run.tools);
     const p: Principal = { device: `arm:fabric.${run.handoff}`, kind: "arm", label: `fabric.${run.handoff}`, scopes };
@@ -6528,6 +6578,13 @@ export function createApp(ctx: AppContext) {
     // An app's way in (apps.ts): OAuth's metadata and endpoints, and the MCP endpoint, at the public origin alone.
     const appAnswer = await appRequest(req, path, listener, peer);
     if (appAnswer) return appAnswer;
+    // A2A: the node's card and its agents for connected apps, each call authorized by the node's authorization server
+    // (a2a/serve.ts): on the proxied listener alone, which is what the public origin reaches, as every connected app's
+    // door; never on loopback, which takes the admin token, nor over the tailnet or Q-AMP.
+    if (A2AServer.owns(path)) {
+      if (!ctx.a2aServer || listener !== "proxied") throw new HttpError(404, "not found");
+      return ctx.a2aServer.handle(req);
+    }
     if (path.startsWith("/connect/")) {
       const ssoResponse = await sso.handleRequest(req, path, peer);
       if (ssoResponse) return ssoResponse;

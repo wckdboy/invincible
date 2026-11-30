@@ -1,6 +1,6 @@
 import type { AskingApp } from "./app-ask.ts";
 import { z } from "zod";
-import { OutsideAddInput, OutsideAnswerInput, OutsideDecideInput, OutsideGiveInput, OutsideIdInput, OutsideSetInput, OutsideTaskIdInput } from "./a2a.ts";
+import { A2AExposeInput, A2AServeInput, OutsideAddInput, OutsideAnswerInput, OutsideDecideInput, OutsideGiveInput, OutsideIdInput, OutsideSetInput, OutsideTaskIdInput } from "./a2a.ts";
 import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { AttachmentId, AttachmentName, AttachmentRef, AttachmentType } from "./attachment-ref.ts";
 export { AttachmentId, AttachmentName, AttachmentRef, AttachmentType };
@@ -1738,6 +1738,12 @@ export const routes = {
   cancelOutside: { method: "POST", path: "/api/a2a/cancel", scope: "fleet:admin", input: OutsideTaskIdInput },
   /** Forget one that ended: gone from the node's list (its ledger lines stay). Yours alone. */
   forgetOutside: { method: "POST", path: "/api/a2a/forget", scope: "fleet:admin", input: OutsideTaskIdInput },
+  /** Your agents over A2A (the node's A2A server): whether it serves them, why not, its card's address, and the agents you exposed. Yours. */
+  a2aServing: { method: "GET", path: "/api/a2a/serving", scope: "mind:read", input: null },
+  /** Serve them, or stop: off until you say. Yours alone. */
+  setA2aServing: { method: "POST", path: "/api/a2a/serving", scope: "fleet:admin", input: A2AServeInput },
+  /** Offer one of your agents to connected apps (or take it back): none until you say; one with your keys, or in sensitive mode, never. Yours alone. */
+  exposeToA2a: { method: "POST", path: "/api/a2a/expose", scope: "fleet:admin", input: A2AExposeInput },
 
   // ---- The archive (node-local: what this node keeps, for good) -----------------
   /** Entries, chunks embedded, the backlog, the embedder, the last integrity check, disk used. */
