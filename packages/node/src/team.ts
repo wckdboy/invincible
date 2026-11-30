@@ -234,6 +234,8 @@ export class TeamService {
     const goal = sameGoal(work.goal);
     const asked = doing === "give" ? this.store.appsUnapproved(this.store.now() - 86_400_000).find((task) => sameGoal(task.goal) === goal) : undefined;
     if (asked) return `An app you connected asked for that work (“${asked.title}”, ${asked.id}) and you haven't approved it: giving it is yours.`;
+    const handed = doing === "give" ? this.store.handedUnrun(this.store.now() - 86_400_000).find((task) => sameGoal(task.goal) === goal) : undefined;
+    if (handed) return `Another node handed that work over (“${handed.title}”, ${handed.id}) beyond your grant, and it hasn't run: giving it is yours.`;
     const ended = this.store.yoursEnded(this.store.now() - 86_400_000).find((task) => sameGoal(task.goal) === goal);
     return ended ? `${YOURS_STOPPED.get(ended.error!)!.replace(/ it$/, "")} that work in the last day (“${ended.title}”, ${ended.id}): ${words.goal} is yours.` : null;
   }

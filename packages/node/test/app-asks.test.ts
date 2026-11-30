@@ -154,6 +154,27 @@ describe("the primary gets no task an app asked for run", () => {
     expect(give(waiting.goal).status).toBe("queued");
   });
 
+  // The same rule for another node's proposal (H1's other half, as the primary's own words).
+  test("nor another node's proposal's words, while it waits or in the day after it ended before it ran", () => {
+    const { store, service, clock } = setup();
+    const give = (goal: string) => service.giveOwn({ room: "workshop", assignee: "lin", title: "Mine", goal, budgetUsd: 1 });
+    const hand = (title: string) => service.proposeTask({ room: "workshop", assignee: "ada", title, goal: `${title}: another node's words.`, budgetUsd: 1 }, "node:n_alpha");
+    const [waiting, ended, ran] = [hand("Waiting"), hand("Ended"), hand("Ran")];
+    store.finish(ended.id, "stopped", "The node that handed it over no longer follows it.");
+    service.control({ task: ran.id, action: "approve" });
+    store.finish(ran.id, "done", null, { verified: true, output: "ok", record: { startedAt: 1, endedAt: 2, ended: "done", commands: 1, revisions: 0, spent: [] } as never });
+    // (One you approved, that ran and was stopped, isn't one that never ran.)
+    const stopped = hand("Ran and stopped");
+    service.control({ task: stopped.id, action: "approve" });
+    store.finish(stopped.id, "stopped", "Its gates kept failing.", { verified: false, output: "", record: { startedAt: 1, endedAt: 2, ended: "stopped", commands: 1, revisions: 0, spent: [] } as never });
+    expect(give(stopped.goal).status).toBe("queued");
+    for (const task of [waiting, ended]) expect(() => give(task.goal)).toThrow("Another node handed that work over");
+    expect(give(ran.goal).status).toBe("queued");
+    clock.now += 86_400_000 + 1;
+    expect(() => give(waiting.goal)).toThrow("Another node handed that work over");
+    expect(give(ended.goal).status).toBe("queued");
+  });
+
   test("what you approved once, it may take up or give again as it may any work: still the app's", async () => {
     const { store, service, ran, ask } = setup({ executeTask: async (_agent, task) => { ran.push({ title: task.title, goal: task.goal, ...(task.app ? { app: task.app } : {}) }); return { verified: false, output: "no" }; } });
     const task = ask();

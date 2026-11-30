@@ -358,6 +358,13 @@ export class TeamStore {
       .all(since)
       .map((row) => this.taskOf(row));
   }
+  /** The tasks another node handed over beyond your grant that haven't run: those that wait, and those that ended so since `since`. */
+  handedUnrun(since: number): TeamTask[] {
+    return this.db
+      .query<JobRow, [number]>("SELECT * FROM team_jobs WHERE kind='task' AND json_extract(data, '$.proposedBy') LIKE 'node:%' AND (status='proposed' OR (status='stopped' AND json_extract(data, '$.record') IS NULL AND updated_at > ?)) ORDER BY seq DESC LIMIT 200")
+      .all(since)
+      .map((row) => this.taskOf(row));
+  }
   /** You approved a connected app's task (your approval, or your resume of it): said on it from then on. */
   markAppApproved(key: string): void { this.markApp(key, "approved"); }
   /** When a connected app's task was first approved, or first began: kept from the first time. */
