@@ -90,11 +90,13 @@ describe("a key with what is never drawn between its characters", () => {
 
   test("words apart on lines of their own aren't one: no line's end is taken out, whichever kind it is", () => {
     const [, key] = KEYS[0]!;
-    for (const end of ["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029"]) expect([end, findSecrets(`${key.slice(0, 20)}\u200b${end}${key.slice(20, 30)}`)]).toEqual([end, []]);
+    for (const end of ["\n", "\r\n", "\u0085", "\u2028", "\u2029"]) expect([end, findSecrets(`${key.slice(0, 20)}\u200b${end}${key.slice(20, 30)}`)]).toEqual([end, []]);
+    // (But a carriage return alone, which a browser draws as nothing: what is after it is read as after nothing too, and goes with the key.)
+    expect(redact(`${key.slice(0, 20)}\r${key.slice(20, 30)} words`)).toBe("[redacted Anthropic API key] words");
     // (A value on the line after its name is its value, whichever kind of line's end is between: NEL, which no pattern takes for one.)
     for (const end of ["\n", "\r\n", "\r", "\u0085", "\u2028"]) expect([end, redact(`password${end}:${end}hunter2hunter2${end}words`)]).toEqual([end, `[redacted password assignment]${end}words`]);
     // A key on a line that another kind of line end ends is found, and the next line is left.
-    for (const end of ["\r\n", "\r", "\u0085", "\u2028"]) expect([end, redact(`${apart(key, "\u200b")}${end}words`)]).toEqual([end, `[redacted Anthropic API key]${end}words`]);
+    for (const end of ["\r\n", "\u0085", "\u2028"]) expect([end, redact(`${apart(key, "\u200b")}${end}words`)]).toEqual([end, `[redacted Anthropic API key]${end}words`]);
   });
 
   test("what is public is public without it; ordinary words with it are nothing", () => {

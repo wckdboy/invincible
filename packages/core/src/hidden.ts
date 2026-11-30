@@ -36,8 +36,14 @@ const TAKEN_OUT = new RegExp(`(?:[${BETWEEN}]|\\r(?=\\n))+`, "gu");
 /** The same, but the controls (Cc): what sets one field of a tool's output apart from the next. */
 const UNDRAWN = new RegExp(`[${classOf(HIDDEN_RANGES.filter(([first]) => first > 0x9f))}\\ufe0f]+`, "gu");
 
+/** What a screen may draw nothing of between two characters: what hides, and a carriage return (a browser draws none), which alone ends no line. */
+const RUNS = new RegExp(`[${BETWEEN}\\r]+`, "gu");
+const ANY_RUN = new RegExp(`[${BETWEEN}]|\\r(?!\\n)`, "u");
+
 /** Whether a text holds anything that hides (the carriage returns of its lines' ends apart). One look through it. */
 export const holdsHidden = (text: string): boolean => ANY_HIDDEN.test(text);
+/** Whether two characters of a text may be drawn as one after the other where something is between them (RUNS). */
+export const holdsRuns = (text: string): boolean => ANY_RUN.test(text);
 
 /** A text as it is read another way than it is written, and where in the text each of its characters is. */
 export interface Reading {
@@ -55,8 +61,15 @@ export const withoutHidden = (text: string): Reading => without(text, TAKEN_OUT)
 /** The same with its controls left where they are: what is parted by one stays parted. */
 export const withControls = (text: string): Reading => without(text, UNDRAWN);
 
-/** A text without what `hidden` matches, each kind of line's end a newline. */
-function without(text: string, hides: RegExp): Reading {
+/** What stands in a text where something hid (withMarks): one of what hides itself, so nothing else of it is one. */
+export const MARK = "\u200b";
+/** The same with a mark in place of each run of what may be drawn as nothing: where a word may begin or end, and may go on. */
+export const withMarks = (text: string): Reading => without(text, RUNS, MARK);
+/** The same with nothing in its place. */
+export const withoutRuns = (text: string): string => without(text, RUNS).text;
+
+/** A text without what `hides` matches (a `mark`, of one character, in place of each), each kind of line's end a newline. */
+function without(text: string, hides: RegExp, mark = ""): Reading {
   const from = new Uint32Array(text.length);
   const kept: string[] = [];
   let length = 0;
@@ -67,6 +80,10 @@ function without(text: string, hides: RegExp): Reading {
   };
   for (const hidden of text.matchAll(hides)) {
     keep(hidden.index);
+    if (mark) {
+      kept.push(mark);
+      from[length++] = at;
+    }
     at += hidden[0].length;
   }
   keep(text.length);

@@ -1,4 +1,4 @@
-import { foundAsShown, marked, redact, TeamAcpCommand, VM_WORK } from "@invincible/core";
+import { marked, redact, signedTokens, TeamAcpCommand, VM_WORK } from "@invincible/core";
 import type { AgentDriver, AgentEvent } from "./harnesses.ts";
 import { engramArgv, engramEnv } from "./engram.ts";
 
@@ -369,9 +369,7 @@ export function readBridge(line: string): AgentEvent[] {
  * signed three-part tokens a sign-in is made of (an ID token among them), which have no prefix for the usual redaction
  * to know them by.
  */
-const SIGNED_TOKEN = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g;
-const signedIn = (text: string) => [...text.matchAll(SIGNED_TOKEN)].map((found) => ({ kind: "token", index: found.index, length: found[0].length }));
-const scrubSigned = (text: string) => marked(text, foundAsShown(text, signedIn)).text;
+const scrubSigned = (text: string) => marked(text, signedTokens(text, 10)).text;
 
 /*
  * And a sign-in printed in a form neither can read as it is (the re-check of 28 November 2026, R6): percent-encoded (a

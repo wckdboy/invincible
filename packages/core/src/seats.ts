@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { withoutHidden } from "./hidden.ts";
-import { findSecrets } from "./secret-scan.ts";
+import { withoutRuns } from "./hidden.ts";
+import { findSecrets, signedTokens } from "./secret-scan.ts";
 import { HOMED_KINDS, SEAT_HARNESS, type SeatAgent, seatServes, servedBy } from "./seat-agents.ts";
 import { AgentId } from "./team.ts";
 
@@ -167,12 +167,10 @@ const SeatProvider = z
   .refine((name) => name !== "search" && !name.startsWith("git:"), "search and git:… are your agent's own gateway scopes, not model providers");
 
 /** Anything a seat must never be given: an Anthropic key or token (a setup-token too: D3), a signed three-part token, or any key the scanner knows. */
-const SIGNED = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
 export function tokenShaped(text: string): string | null {
-  // (As it is written and as it is shown, with nothing in it that is never drawn, as findSecrets reads it.)
-  const readings = [text, withoutHidden(text).text];
-  if (readings.some((read) => /sk-ant-/i.test(read))) return "an Anthropic key or token";
-  if (readings.some((read) => SIGNED.test(read))) return "a signed token";
+  // (Read as findSecrets reads it: as it is written, and with nothing in it that may be drawn as nothing.)
+  if ([text, withoutRuns(text)].some((read) => /sk-ant-/i.test(read))) return "an Anthropic key or token";
+  if (signedTokens(text, 8).length) return "a signed token";
   return findSecrets(text)[0]?.kind ?? null;
 }
 const NO_TOKEN = "That looks like a token or a key. A seat never takes one: its account is signed in on the vendor's own page.";
@@ -221,7 +219,7 @@ export function seatCode(pasted: string): string | null {
 export function codeTokenShaped(code: string): string | null {
   if (!VENDOR_CODES.some((shape) => shape.test(code))) return tokenShaped(code);
   if (/sk-ant-/i.test(code)) return "an Anthropic key or token";
-  if (SIGNED.test(code)) return "a signed token";
+  if (signedTokens(code, 8).length) return "a signed token";
   // What follows a shape's own fixed start (Google's "4/0A") is read as if pasted alone too: a key glued to it is a key
   // still, though the scanner's patterns, which begin at a word's edge, don't see it there (the re-check of 28 November
   // 2026, R10). (Claude's halves begin at "#", an edge already.)

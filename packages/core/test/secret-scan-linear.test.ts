@@ -12,7 +12,8 @@ import { LONGEST, WORST } from "./secret-scan-worst.ts";
  * stood before (secret-scan-oracle.ts), on tens of thousands of texts made to tell the two apart: the same findings, each
  * at its place, and the same text left by redact(). Past its two bounds (SCAN_LIMIT, LOOKS) it may find more, never less;
  * and of a text that holds what is never drawn, it finds what that scan finds in it as it is written and as it is shown
- * (its tokens of no kind that is known by name, as it is shown but for its controls, which part them).
+ * (its tokens of no kind that is known by name, as it is shown but for its controls, which part them), and the keys known by
+ * name in what is shown of it between any two places where something hid.
  */
 
 /** The same texts each time (a failure says which), and others where a seed is given. */
@@ -117,6 +118,33 @@ function bothWays(text: string, opts: ScanOptions = {}): SecretFinding[] {
   const more = foundShown(text, opts).filter((f) => !inside(f, written));
   return [...written.filter((f) => !inside(f, more)), ...more].sort((a, b) => a.index - b.index || b.length - a.length);
 }
+/** Whether two characters of a text may be drawn as one after the other where something is between them: what is never drawn, or a carriage return alone. */
+const runs = (text: string): boolean => hides(text.replace(/\u0085/g, "")) || /\r(?!\n)/.test(text);
+/** The keys known by name that the scan of before finds in what is shown of a text between any two places where something hid, where each is written. */
+function foundAtEdges(text: string): SecretFinding[] {
+  let shown = "";
+  const from: number[] = [];
+  const edges = new Set([0]);
+  let at = 0;
+  for (const char of text) {
+    if (undrawn(char) || (char === "\r" && text[at + 1] !== "\n")) edges.add(shown.length);
+    else {
+      shown += /[\r\u0085\u2028\u2029]/.test(char) ? "\n" : char;
+      for (let unit = 0; unit < char.length; unit++) from.push(at + unit);
+    }
+    at += char.length;
+  }
+  const found = new Map<string, SecretFinding>();
+  for (const start of edges) {
+    for (const end of new Set([...edges, shown.length])) {
+      if (end <= start) continue;
+      for (const f of before.findSecrets(shown.slice(start, end))) {
+        if (f.kind !== TOKEN && f.kind !== "password assignment") found.set(`${f.kind} ${f.index + start} ${f.length}`, { ...f, index: f.index + start });
+      }
+    }
+  }
+  return placed([...found.values()], from).sort((a, b) => a.index - b.index);
+}
 /** What is left of a text once each known value, and all that, is taken out. */
 function leftBothWays(text: string, known: (string | null | undefined)[] = [], opts: ScanOptions = {}): string {
   if (!hides(text)) return before.redact(text, known, opts);
@@ -156,6 +184,7 @@ describe("the scan finds what it found before", () => {
     let found = 0;
     let hidden = 0;
     let more = 0;
+    let atEdges = 0;
     for (let i = 0; i < 60_000; i++) {
       const it = text(c);
       const known = c.below(5) ? [] : [it.slice(3, 12)];
@@ -169,12 +198,23 @@ describe("the scan finds what it found before", () => {
         if (within(written, old.found).length) expect({ it, missed: within(written, old.found) }).toEqual({ it, missed: [] });
       }
       const got = said(now, it, known, isPublic);
+      if (runs(it)) {
+        const edged = foundAtEdges(it);
+        if (within(edged, got.found).length) expect({ it, missed: within(edged, got.found) }).toEqual({ it, missed: [] });
+        if (within(old.found, got.found).length) expect({ it, missed: within(old.found, got.found) }).toEqual({ it, missed: [] });
+        // (Where they find more than the two readings do, all that is found is theirs or those'.)
+        const more = edged.some((f) => within([f], old.found.filter((o) => o.kind === f.kind)).length);
+        if (more) atEdges++;
+        if (more && within(got.found, [...old.found, ...edged]).length) expect({ it, more: within(got.found, [...old.found, ...edged]) }).toEqual({ it, more: [] });
+        if (more) continue;
+      }
       if (JSON.stringify(got) !== JSON.stringify(old)) expect(got).toEqual(old);
     }
     // (Most hold something: two scans that find nothing would agree too. Many hold what is never drawn, and some of those more for it.)
     expect(found).toBeGreaterThan(30_000);
     expect(hidden).toBeGreaterThan(10_000);
     expect(more).toBeGreaterThan(500);
+    expect(atEdges).toBeGreaterThan(10);
   }, 120_000);
 
   test("on 20,000 of them with what is never drawn put between any of their characters: all that was found in them as they were, whole", () => {
@@ -185,7 +225,8 @@ describe("the scan finds what it found before", () => {
       const often = c.pick([0.02, 0.2, 1]);
       const spelled = [...it].map((char) => (c.next() < often ? char + c.pick(UNDRAWN) : char)).join("");
       const shown = shownAs(spelled);
-      const missed = within(foundShown(spelled), findSecrets(spelled));
+      const got = findSecrets(spelled);
+      const missed = within(foundShown(spelled), got);
       if (missed.length) expect({ spelled, missed }).toEqual({ spelled, missed: [] });
       if (hides(it) || it.includes("\r") || /[\u2028\u2029]/.test(it)) continue;
       expect(shown.text).toBe(it);
@@ -199,6 +240,22 @@ describe("the scan finds what it found before", () => {
       }
     }
     expect(found).toBeGreaterThan(5_000);
+  }, 120_000);
+
+  test("on 20,000 of keys and words that only what hides is between, and in: all that is found between any two places where something hid, and nothing but that and what both readings find", () => {
+    const c = chance(SEED + 3);
+    const HIDDEN = [...UNDRAWN, "\r", "\r\u200b"];
+    let atEdges = 0;
+    for (let i = 0; i < 20_000; i++) {
+      const often = c.pick([0.01, 0.05]);
+      const pieces = Array.from({ length: 1 + c.below(4) }, () => (c.below(3) ? [...shape(c)].map((char) => (c.next() < often ? char + c.pick(HIDDEN) : char)).join("") : c.pick(WORDS)));
+      const spelled = pieces.map((piece) => piece + c.pick([...HIDDEN, "", " ", "."])).join("").slice(0, 400);
+      const [edged, both, got] = [foundAtEdges(spelled), bothWays(spelled), findSecrets(spelled)];
+      if (within(edged, both).length) atEdges++;
+      const [lost, more] = [within([...edged, ...both], got), within(got, [...both, ...edged])];
+      if (lost.length || more.length) expect({ spelled, lost, more }).toEqual({ spelled, lost: [], more: [] });
+    }
+    expect(atEdges).toBeGreaterThan(1_000);
   }, 120_000);
 
   test("on every text of up to five of the pieces an assignment is made of", () => {

@@ -375,7 +375,7 @@ describe("schedules", () => {
 test("a key found in a message is moved to the vault without what hid in it, all of it, and is its provider's there", () => {
   const key = ["sk", "ant", "api03", "FAKE".repeat(8)].join("-");
   const presets = [{ id: "anthropic", keyPrefix: "sk-ant-" }] as unknown as Parameters<typeof detectProvider>[1];
-  for (const hidden of ["\u200b", "\u{e0100}", "\u{e0041}", "\ufe0f", "\u00ad"]) {
+  for (const hidden of ["\u200b", "\u{e0100}", "\u{e0041}", "\ufe0f", "\u00ad", "\r"]) {
     for (const spelled of [[...key].join(hidden), `${key.slice(0, 34)}${hidden}${key.slice(34)}`]) {
       const message = `use ${spelled} for it`;
       const found = findSecrets(message)[0]!;
@@ -385,5 +385,5 @@ test("a key found in a message is moved to the vault without what hid in it, all
       expect(detectProvider(movedKey(cut), presets)).toBe(detectProvider(key, presets));
     }
   }
-  expect(movedKey(key)).toBe(key);
+  expect([movedKey(key), movedKey("one\r\ntwo\n")]).toEqual([key, "one\ntwo\n"]);
 });

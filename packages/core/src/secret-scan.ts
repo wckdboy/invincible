@@ -1,4 +1,4 @@
-import { holdsHidden, type Reading, withControls, withoutHidden } from "./hidden.ts";
+import { holdsHidden, holdsRuns, MARK, type Reading, withControls, withMarks, withoutHidden } from "./hidden.ts";
 
 /*
  * Secrets never travel through chat or memory. Chat goes to model providers and
@@ -35,6 +35,63 @@ const PATTERNS: [kind: string, pattern: RegExp][] = [
   ["Invincible admin token", /\badm_[A-Za-z0-9_-]{43}\b/g],
   ["Invincible invite", /\bgi1\.[A-Za-z0-9_-]{40,}/g],
 ];
+
+/**
+ * A key's pattern as it is read where things hid (withMarks): after each of its characters there may be a mark, which is no part of a
+ * word (so `\\b` holds beside one). Made of the pattern itself, which is of characters, classes, `(?:…|…)` and their counts
+ * alone, so that it takes time in step with the text's length as that does: no count is of more than one character.
+ */
+function throughMarks(pattern: RegExp): RegExp {
+  const part = /(\\b|\(\?:|\||\)\??)|(\[[^\]]+\]|\\.|[^\\()[\]{}|?*+.^$])(\?|\*|\{(\d+)(,?)\})?/y;
+  let source = "";
+  for (let at = 0; at < pattern.source.length; at = part.lastIndex) {
+    part.lastIndex = at;
+    const found = part.exec(pattern.source);
+    if (!found) throw new Error(`a key's pattern that can't be read through marks: ${pattern.source}`);
+    const [, whole, one, count, least, more] = found;
+    const each = `${one}${MARK}?`;
+    // (A run goes on over marks as over its own characters: no two marks stand together.)
+    const run = `[${MARK}${one?.slice(1)}*`;
+    if (whole !== undefined) source += whole;
+    else if (count === undefined) source += each;
+    else if (count === "?") source += `(?:${each})?`;
+    else if (count === "*") source += run;
+    else source += each.repeat(Number(least)) + (more ? run : "");
+  }
+  return new RegExp(source, "g");
+}
+const THROUGH_MARKS = PATTERNS.map(([kind, pattern]): [kind: string, pattern: RegExp] => [kind, throughMarks(pattern)]);
+
+/** The keys known by name in a text, in order of where they are. */
+function keys(text: string): SecretFinding[] {
+  const found: SecretFinding[] = [];
+  for (const [kind, pattern] of PATTERNS) {
+    for (const match of text.matchAll(pattern)) found.push({ kind, index: match.index!, length: match[0].length });
+  }
+  return found.sort((a, b) => a.index - b.index);
+}
+
+/** How far back from where a key ends the next may begin, as read through marks: further than the longest of so many characters, and than any's beginning. */
+const OVERLAP = 128;
+
+/**
+ * The same in a text with marks, each up to the last of its characters. One may begin inside the one before: what that went
+ * on over a mark into, or took the first characters of, as it begins at a mark, is a key of its own (`tp-…`, a mark, `tp-…`).
+ */
+function keysThroughMarks(text: string): SecretFinding[] {
+  const found: SecretFinding[] = [];
+  for (const [kind, pattern] of THROUGH_MARKS) {
+    let reached = 0;
+    pattern.lastIndex = 0;
+    for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+      const end = pattern.lastIndex;
+      if (end > reached) found.push({ kind, index: match.index, length: match[0].length - (match[0].endsWith(MARK) ? 1 : 0) });
+      reached = Math.max(reached, end);
+      pattern.lastIndex = Math.max(match.index + 1, end - OVERLAP);
+    }
+  }
+  return found.sort((a, b) => a.index - b.index);
+}
 
 /*
  * What is scanned here may be anyone's words (a server's answer of half a megabyte), read on the node's own thread: every
@@ -347,10 +404,7 @@ const placed = (found: readonly SecretFinding[], from: Uint32Array | null): read
 
 /** What one reading of a text finds (its words, and its tokens, each as they are read), in order of where it is in the text. */
 function read(words: { text: string; from: Uint32Array | null }, tokensOf: { text: string; from: Uint32Array | null }, opts: ScanOptions, looks: { left: number }): SecretFinding[] {
-  const named: SecretFinding[] = [];
-  for (const [kind, pattern] of PATTERNS) {
-    for (const match of words.text.matchAll(pattern)) named.push({ kind, index: match.index!, length: match[0].length });
-  }
+  const named = keys(words.text);
   const { out, unread } = assignments(words.text, looks);
   for (const finding of out) named.push(finding);
   const findings = [...placed(named, words.from)].sort((a, b) => a.index - b.index);
@@ -384,18 +438,55 @@ function both(written: readonly SecretFinding[], shown: readonly SecretFinding[]
   return [...outside(written, others), ...others].sort((a, b) => a.index - b.index || b.length - a.length);
 }
 
-/** What a rule of one's own finds in a text (in order of where it is), read as findSecrets reads it. */
-export function foundAsShown(text: string, find: (text: string) => SecretFinding[]): SecretFinding[] {
-  if (!holdsHidden(text)) return find(text);
-  const shown = withoutHidden(text);
-  return both(find(text), placed(find(shown.text), shown.from));
+/**
+ * The signed tokens (a JWT, an ID token) in a text, read as findSecrets reads it: `eyJ…`, and two more parts after a dot
+ * each, every part of at least so many characters past what it begins with. They have no prefix of a vendor's for the scan
+ * to know them by, and are found where a sign-in may be (acp.ts, seats.ts).
+ */
+export function signedTokens(text: string, least: number): SecretFinding[] {
+  if (!holdsRuns(text)) return signed(text, least, false);
+  // (Where a word may begin, go on and end at what hid, each that is found as it is written or as it is shown is.)
+  const marked = withMarks(text);
+  return [...placed(signed(marked.text, least, true), marked.from)];
+}
+
+/**
+ * Those of one reading: each three parts that follow one another, the first of which begins as one does. A part is a whole
+ * run of a token's characters (with what marks are in it), and the first may begin inside one, at a word's beginning: inside
+ * a part of the one before, too. Each run is read once, whatever the text: a pattern would read it again from each `eyJ` in it.
+ */
+function signed(text: string, least: number, marks: boolean): SecretFinding[] {
+  const found: SecretFinding[] = [];
+  const head = new RegExp(marks ? `\\be${MARK}?y${MARK}?J` : "\\beyJ", "g");
+  const holds = (from: number, to: number): boolean => {
+    let n = 0;
+    for (let at = from; at < to && n < least; at++) if (!marks || text[at] !== MARK) n++;
+    return n >= least;
+  };
+  /** Where a token began whose first part the last run ends, and one whose second part it is. */
+  let one: number | null = null;
+  let two: number | null = null;
+  let last = -1;
+  let next = head.exec(text);
+  for (const run of text.matchAll(marks ? new RegExp(`[\\w${MARK}-]+`, "g") : /[\w-]+/g)) {
+    const [from, to] = [run.index, run.index + run[0].length];
+    const follows = last >= 0 && from === last + 1 && text[last] === ".";
+    last = to;
+    const part: boolean = follows && (one !== null || two !== null) && holds(from, to);
+    if (part && two !== null) found.push({ kind: "token", index: two, length: to - (marks && text[to - 1] === MARK ? 1 : 0) - two });
+    two = part ? one : null;
+    while (next && next.index < from) next = head.exec(text);
+    one = next && holds(next.index + next[0].length, to) ? next.index : null;
+  }
+  return found;
 }
 
 /**
  * What in a text looks like a secret, in order of where it is. A text that holds what is never drawn (core's plain.ts) is
  * read twice, as it is written and as it is shown: a key with a zero-width space, a tag or a variation selector between its
  * characters is the key it is shown as, found with what hides in it. What is found as it is written is found still: this
- * finds more, never less. (Of one found both ways, the longer.) The controls alone part tokens of no kind that is known by
+ * finds more, never less. (Of one found both ways, the longer.) And its keys known by name a third time, where what hid may
+ * be where one begins or ends: beside a word, or another key, that nothing drawn parts it from. The controls alone part tokens of no kind that is known by
  * name still: tools put them between fields that each look like nothing (git's %x00, what ends in a NUL, a form feed).
  */
 export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFinding[] {
@@ -412,6 +503,10 @@ export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFindin
     if (end < shown.text.length) rest = shown.from[end]!;
     const tokensOf: Reading = withControls(text);
     findings = both(findings, read({ text: shown.text.slice(0, end), from: shown.from }, tokensOf, opts, looks));
+  }
+  if (holdsRuns(text)) {
+    const marked = withMarks(text);
+    findings = both(findings, placed(keysThroughMarks(marked.text), marked.from));
   }
   if (rest < whole.length) findings.push({ kind: "text too long to scan", index: rest, length: whole.length - rest });
   return rest < cut ? findings.sort((a, b) => a.index - b.index) : findings;

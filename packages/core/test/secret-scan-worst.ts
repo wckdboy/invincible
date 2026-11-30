@@ -1,4 +1,4 @@
-import { findSecrets, redact, SCAN_LIMIT } from "../src/secret-scan.ts";
+import { findSecrets, redact, SCAN_LIMIT, signedTokens } from "../src/secret-scan.ts";
 
 /*
  * Run by secret-scan-linear.test.ts, in a process of its own that can be ended (a pattern that backtracks can't be): the
@@ -52,6 +52,14 @@ export const WORST: Record<string, string> = {
   // Runs of one character, and of two, that a rule might try again from each.
   ...Object.fromEntries([" ", "\t", "\n", "\r", "=", "/", "_", "-", ".", "'", '"', "`", "(", ")", "[", "$", "a", "0", "A", "é", "​"].map((ch) => [`a run of ${JSON.stringify(ch)}`, run(ch, "x", "x")])),
   ...Object.fromEntries(["token", "token ", "token=", "token:", "token = ", "token\n", "tokeN-", "token_", "api_", "access-", "-----BEGIN ", "-----BEGIN A ", "sk-", "eyJ", "${", "{{ ", "()", "(()", "a?.", "${A}", "token=${A}\n", "token=$A ", "a1B2", "0f", "Aa0+", "password='"].map((unit) => [`${JSON.stringify(unit)}, again and again`, run(unit)])),
+  // Where a key may begin at anything that hid: the beginnings of each, parted by it alone, and a return alone; and a signed token's.
+  ...Object.fromEntries(
+    ["sk-", "sk-ant-", "tp-", "ghp_", "github_pat_", "AKIA", "AIza", "ya29.", "1//0", "xoxb-", "hf_", "gw_", "gi1.", "-----BEGIN ", "0", "0f", "0f".repeat(16), `${"0f".repeat(16)}.`, "A", "AKIAFAKEFAKEFAKEFAK", `tp-${"FAKE".repeat(6)}`, `xoxb-${"FAKE".repeat(3)}`, "eyJ", "eyJ.", "eyJ-", "eyJabcdefgh.", "eyJabcdefgh.abcdefgh."].flatMap((unit) =>
+      ["\u200b", "\r"].flatMap((hidden) => [[`${JSON.stringify(unit)} and ${JSON.stringify(hidden)}`, run(unit + hidden)], [`${JSON.stringify(unit)}, ${JSON.stringify(hidden)} between every two`, run([...unit].join(hidden) + hidden)]]),
+    ),
+  ),
+  ...Object.fromEntries(["eyJ-", "eyJ.", "eyJabcdefgh.", "eyJabcdefgh.abcdefgh.", "-eyJabcdefgh", "a."].map((unit) => [`${JSON.stringify(unit)}, as signed tokens`, run(unit)])),
+  "signed tokens, and what hides at the end alone": `${run("eyJabcdefgh.a.")}\u200b`,
 };
 
 /** The same for as long as a text may be, and past it: the rules that cost the most, and where the cut is looked for. */
@@ -64,6 +72,9 @@ export const LONGEST: Record<string, string> = {
   "4 Mi: assignments, something never drawn between every two characters": whole([..."token=hunter2hunter2 "].join("\u200b")),
   "4 Mi: references and brackets, and something never drawn": `${whole("token=a.getB({ ").slice(0, -2)}\u200b`,
   "4 Mi: something never drawn between every two characters, and references after": `${whole("a\u200b").slice(0, SCAN_LIMIT / 2)}${whole("token=process.env.A ? 'x' + ").slice(0, SCAN_LIMIT / 2)}`,
+  "4 Mi: something never drawn between every two characters of a key's hex": whole([..."0f".repeat(16)].join("\u200b")),
+  "4 Mi: returns between every two characters": whole("a\r"),
+  "4 Mi: signed tokens' beginnings, each parted": whole("eyJ\u200b"),
   "past it: names without their values, as they are shown": whole("to\u200bken:\u200b\n", 9),
   "past it: names without their values": whole("token:\n", 9),
   "past it: lines that a backslash carries on": whole("a \\\n", 9),
@@ -75,6 +86,7 @@ if (import.meta.main) {
     const started = process.cpuUsage();
     findSecrets(text);
     redact(text, ["FAKE-known-value"]);
+    signedTokens(text, 8);
     const spent = process.cpuUsage(started);
     console.log(JSON.stringify({ name, ms: Math.round((spent.user + spent.system) / 1000) }));
   }
