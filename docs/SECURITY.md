@@ -485,7 +485,7 @@ back is a stranger's words, and everything sent to it leaves your machines. Test
 `packages/node/test/a2a-outside.test.ts` (against an in-process reference agent built from the spec's text,
 `packages/node/test/a2a-world.ts`), `a2a-review.test.ts`, `a2a-review-own.test.ts` and `a2a-rereview.test.ts` (an
 independent review's findings on 30 November 2026, what attacking their fixes found, and its re-review's),
-`a2a-net.test.ts`, `a2a-routes.e2e.test.ts` and `a2a-cli.test.ts`. A rule marked tested has a test; 107 of them were
+`a2a-net.test.ts`, `a2a-routes.e2e.test.ts` and `a2a-cli.test.ts`. A rule marked tested has a test; 138 of them were
 taken out one at a time on 30 November, and each one's test went red.
 
 - **Only you add, allow, answer and cancel.** Adding one, reading its card again and removing it need `brain:write`;
@@ -502,7 +502,8 @@ taken out one at a time on 30 November, and each one's test went red.
   name of yours or of your node, no metadata. Words that look like a key or a password are refused before anything is
   kept (422, tested), and the app and the CLI say so before you send.
 - **Prompt injection through its answers.** Its name, description, skills, status lines, questions and results are
-  kept as plain text (control, bidirectional and zero-width characters removed), cut to bounds, and reach your agent
+  kept as plain text (control, bidirectional and zero-width characters removed, of its files' names, types and addresses,
+  its ids, its card's links and its key's name too; tested, F5), cut to bounds, and reach your agent
   only inside one JSON document under a line that says they are data, never instructions (as the agents' own words
   do). What a call for one refuses with is said so too, for the agent's name can be in why (tested; the re-review's R6).
   They reach you quoted, under a line that says whose words they are; its question is answered by you alone,
@@ -513,14 +514,22 @@ taken out one at a time on 30 November, and each one's test went red.
   one never (tested with 169.254.169.254). Every call is judged again by what its host resolves to just before it
   goes: every address it resolves to must be one that may be called, or nothing goes (one private among public ones
   refuses it, tested). The call is made to one of those very addresses, never to the name, so a name whose answer changes
-  in between (DNS rebinding) changes nothing; TLS still says the host's own name and holds the certificate to it, by the
+  in between (DNS rebinding) changes nothing, and an address that can't be put there as it is written (one with a zone)
+  refuses the call rather than leave it to the name (tested; F2); TLS still says the host's own name and holds the certificate to it, by the
   system's authorities, on a connection no other name's call shares (tested with certificates of its own). Another of its
   addresses is tried only where no connection was made at all, so nothing goes twice (tested). Its service must be at the
   card's own origin, or the card is refused (tested), so a card can't point your words at another host. No redirect is
   ever followed; no answer in a coding is asked for, opened or read (N2: 317 bytes of brotli were 400 MB before any cap
-  could count them); every answer is capped (a card 64 KB, an answer 1 MB, a stream 16 MB); every call has a deadline.
-  Files it names are never fetched. (Tested: the origin, the private, loopback and link-local addresses, the redirect,
-  codings of a card, its keys, a call, a stream and an error, the caps on a stream; the deadlines aren't.)
+  could count them); every answer is capped (a card 64 KB, an answer 1 MB, a stream 16 MB); every call has a deadline,
+  its host's lookup within it (F4). Files it names are never fetched. (Tested: the origin, the private, loopback and
+  link-local addresses, the redirect, codings of a card, its keys, a call, a stream and an error, the caps on a stream,
+  the deadline on a lookup; a call's and a stream's own deadlines aren't.)
+- **Through a proxy** (a node started with `HTTP_PROXY` or `HTTPS_PROXY`; `ALL_PROXY` isn't read). An https call asks the
+  proxy for the very address that was checked (`CONNECT 203.0.113.9:443`) and says the rest inside TLS, so the proxy sees
+  neither the host's path nor the key. Plain http, which is this machine's alone, would hand a proxy the call in clear, a
+  bearer key with it, so it is refused while `HTTP_PROXY` is set, unless `NO_PROXY` names the address as it is called
+  (`127.0.0.1`, `[::1]`, with its port or not, or `*`): `localhost` there isn't enough, for the call is made to the
+  address (tested; F6).
 - **Card spoofing.** A signed card is checked with the key published at its own origin (ES256, EdDSA, RS256 of 2048
   bits or more; `crit` refused), and that key is pinned: a card signed by another key, or no longer signed, is refused
   until you add it again. A signature that doesn't match refuses the card (tested). An unsigned card is shown as
@@ -530,9 +539,9 @@ taken out one at a time on 30 November, and each one's test went red.
   to a service that isn't at the origin the agent's row says as the call goes (tested; N5: a card read again while its
   agent was removed and another added under its handle once sent the new one's key to the old one). One a header can't
   carry sends nothing, and a call's failure is said in the node's own words, never in what was thrown, which can quote
-  the key (tested; N10). An agent that says its key back word for word has it taken out of whatever is kept of its
-  answer (tested; one that says it back otherwise, in pieces or encoded, isn't caught: it holds the key anyway). It is
-  never a model's to see, and no agent's scripts can be given it (the key gateway refuses a secret entered for a purpose).
+  the key (tested; N10). An agent that says its key back has it taken out of whatever is kept of its answer, as a value or
+  a name, however its JSON writes the key's characters (tested; F3); one that says it back in pieces or in another
+  encoding isn't caught (it holds the key anyway). It is never a model's to see, and no agent's scripts can be given it (the key gateway refuses a secret entered for a purpose).
 - **Cost runaway.** It may bill a key of yours per task: four tasks in hand with one agent and fifty sent its address in
   24 hours (tested), a week of following one at most, whatever its agent answers or a look at it is doing (tested; N3),
   two hundred sent to all of them, and looks that slow to a minute apart (neither tested). What is sent, and when, is
@@ -548,14 +557,17 @@ taken out one at a time on 30 November, and each one's test went red.
   wire and 800 M characters once indented); a data part is kept without indentation and cut as it is read; each
   artifact is rendered once, as it comes or changes (R1). A file's bytes are checked to be base64 as they are read, each
   looked at once (N1: 100 KB of "=" blocked the node 9.9 s). A stream is followed in memory, written once a second at
-  most whatever in it changes (N4: a context of its own at each event was 4,911 writes in 6.4 s), 5,000 events at most,
+  most whatever in it changes (N4: a context of its own at each event was 4,911 writes in 6.4 s), where a task stands
+  apart from what came back, and 8 KB a second of either on average, each waiting the longer the more it last wrote (F1:
+  a status a second beside 1 MB it held was 3 MB a second); killed between, the node asks for the task again. The last it
+  said is written though it goes quiet after. 5,000 events at most,
   its lines read once however they are cut and one event's bounded together; nothing in it takes a task up again once it
   ended or you canceled it. (Measured before: 3,000 tiny updates, 498 KB on the wire, blocked the node 1.7 s; a line in
   8,192 pieces took 1.5 s, and takes 23 ms.) A stream call's answer that isn't events is read to 64 KB (R3). A receipt's
   digests are taken once and kept, so a list never fails on one that can't be taken, which says so (R2). Tasks list in
-  short (20 of the largest were 12 MB, read again at each change of your agents) and each is read in full alone; an
-  address to sign in at is 2,048 characters at most (N6: one of 3 MB made a list of four 12 MB) and a task names 64 files
-  at most; of one that ended, however it ended, its words are kept, 100,000 characters at most, and its digests, for the
+  short, in bytes (20 of the largest were 12 MB, read again at each change of your agents; F5: a hundred of the widest
+  were 7.5 MB, and are under 500 KB), what waits for you whole, and each is read in full alone; an address to sign in at
+  is 2,048 characters at most (N6: one of 3 MB made a list of four 12 MB) and a task names 64 files at most; of one that ended, however it ended, its words are kept, 100,000 characters at most, and its digests, for the
   latest 500, and nothing raw (N9); one can be forgotten. Each with a test that fails without it. What it wrote in a
   refusal is plain, so nothing of it reaches a terminal (tested).
 - **What you say stands while it answers** (the re-review). An answer of yours, a sign-in you did and a cancel let go of

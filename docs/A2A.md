@@ -43,7 +43,7 @@ conversation with it (`outside_give`, its own tool, never another agent's or a l
 - **What comes back** is the task's result: each artifact's words (text, and data as JSON, without indentation), its
   files named (64 for all of a task's, never fetched), cut at 20,000 characters (100,000 for all of a task's), rendered
   once as it comes or changes. No answer in a coding (gzip, brotli) is asked for or read. An answer that nests deeper than 32 levels is refused before it is read, and its task is let go of. The list
-  says each task in short, and each is read in full alone; the latest 500 that ended are kept. A chat's card of what it gave shows the task among your agents' (done is its own
+  says each task in short (its files only in full), and each is read in full alone; the latest 500 that ended are kept. A chat's card of what it gave shows the task among your agents' (done is its own
   word, or its proof as it says, from an Invincible node).
 - **Its receipt**: SHA-256 digests of what went (taken as it goes, before the call) and what came back (as it ended),
   each taken once and kept, its card's digest when it was sent, and its cost and
