@@ -427,6 +427,17 @@ Connectors (manifests, not code: keys stay in the vault; outward and delete ask 
                                                          oauth: you sign in to it as you (its own sign-in, no app of yours)
                                   a remote MCP server: its tools are listed once; you choose their classes
   connector refresh <id> [--class tool=class …]   list an MCP server's tools again (your classes stay)
+  connector search <words>                        the official MCP Registry: hosted servers and packages, who publishes each
+  connector add <id> --package npm:<name>@<version> | pypi:<name>==<version> | oci:<registry>/<image>:<tag>
+          [--digest d] [--command c] [--arg a …] [--env NAME=<vault secret> …] [--reach https://<origin> …]
+          [--cpus n] [--memory-mb n] [--idle-minutes n]
+  connector add <id> --registry <server name>[@<version>] [--from npm|pypi|oci]
+                                  an MCP server shipped as a package, run in a sandbox of its own: installed and listed
+                                  there for your review first (nothing is a connector until you approve that review)
+  connector review [<id>] [--approve <review> [--class tool=class …] | --dismiss]
+                                  a package's review: its pin, publisher, reach, env and tools; your yes names the review
+  connector update <id> [--version v]             a package's new version, as a review of its own (the one installed runs on)
+  connector stop <id>                             a package's sandbox stopped now (it starts again at its next call)
   connector call <id>.<tool> [--arg key=value …] [--why "…"]
   connector requests | connector dismiss <id>      what an agent asked you to connect (it never installs one)
   connector allow|disallow <id> <agent>           let an agent use a connector that's your agent's alone (mail), or stop it
@@ -739,6 +750,19 @@ async function main(): Promise<void> {
       auth: { type: "string" },
       only: { type: "string" },
       class: { type: "string", multiple: true },
+      // A package's MCP server (connector add --package|--registry, review, update).
+      package: { type: "string" },
+      registry: { type: "string" },
+      digest: { type: "string" },
+      command: { type: "string" },
+      env: { type: "string", multiple: true },
+      reach: { type: "string", multiple: true },
+      "memory-mb": { type: "string" },
+      "idle-minutes": { type: "string" },
+      approve: { type: "string" },
+      dismiss: { type: "boolean" },
+      cursor: { type: "string" },
+      version: { type: "string" },
       free: { type: "string", multiple: true },
       days: { type: "string" },
       from: { type: "string" },

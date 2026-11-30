@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import type { ConnectorRequestView, ConnectorView, RouteName } from "@invincible/core";
+import type { ConnectorRequestView, ConnectorView, PackageReviewView, RouteName } from "@invincible/core";
 import { connectorCommand } from "../src/loop-cli.ts";
 
 /* `invincible connector requests` and `connector dismiss` at a terminal, against what the node would answer. */
@@ -135,4 +135,76 @@ test("a connector's new tools at a terminal: listed as yours to add, and added o
   expect(added).toContain("Added to GitHub: merge. Its other tools are as they were, and your standing orders over them stand.");
   expect((await printed(() => connectorCommand(api, "tools", ["github"], {}))).join("\n")).not.toContain("New in the catalog");
   await expect(connectorCommand(api, "tools", [], { add: "merge" })).rejects.toThrow(/invincible connector tools <id> --add <tool>/);
+});
+
+/* A package's MCP server at a terminal: found in the registry, its review read whole, your yes naming that review. */
+
+const review: PackageReviewView = {
+  id: "notes",
+  review: "R".repeat(43),
+  kind: "new",
+  label: "Notes",
+  description: "Notes, kept and found.",
+  package: { registry: "npm", name: "@example/notes-mcp", version: "1.0.0", digest: `sha512-${"A".repeat(86)}==`, lock: { digest: "L".repeat(43), packages: 12 }, command: "notes-mcp", args: ["stdio"], env: { NOTES_KEY: { secret: "notes.NOTES_KEY" } }, reach: ["https://api.example.test"] },
+  publisher: { registry: "npm", maintainers: ["example-maintainer"], namespace: { namespace: "io.github.example-org", verified: "github", who: "example-org" } },
+  origin: "https://notes.npm-000000000000.package.invalid",
+  tools: [
+    { name: "search", remote: "search", description: "Find notes.", class: "read", hints: { readOnly: true }, params: ["query"], change: null },
+    { name: "delete_note", remote: "delete_note", description: "Delete a note.", class: "delete", hints: { destructive: true }, params: ["id"], change: null },
+  ],
+  changes: null,
+  server: "notes 1.0.0",
+  problem: null,
+  preparedAt: 1,
+  node: "box",
+};
+
+function packagesNode() {
+  const asked: { name: RouteName; input: unknown }[] = [];
+  const api = {
+    async call<T>(name: RouteName, input?: unknown): Promise<T> {
+      asked.push({ name, input });
+      if (name === "connectorRegistry") return { query: "notes", servers: [{ name: "io.github.example-org/notes", title: "Notes", description: "Notes, kept and found.", version: "1.0.0", publisher: review.publisher.namespace, repository: null, website: null, status: "active", updatedAt: 1, remotes: [], packages: [{ registry: "npm", name: "@example/notes-mcp", version: "1.0.0", pinned: true, ref: "npm:@example/notes-mcp@1.0.0", args: [], env: [], needs: [] }], others: [], featured: null }], next: null, fetchedAt: 1, stale: false, pending: false, problem: null } as T;
+      if (name === "reviewPackage" || name === "updatePackage") return { review } as T;
+      if (name === "packageReviews") return { reviews: [review] } as T;
+      if (name === "approvePackage") return { connector: { id: "notes", label: "Notes", tools: [{ asks: false }, { asks: true }], package: { registry: "npm", name: "@example/notes-mcp", version: "1.0.0", env: [{ name: "NOTES_KEY", secret: "notes.NOTES_KEY", optional: false, state: "missing" }] } } } as T;
+      return { ok: true } as T;
+    },
+  };
+  return { api, asked };
+}
+
+test("the registry searched: each server's publisher as the registry checked it, and how it is added", async () => {
+  const { api, asked } = packagesNode();
+  const text = (await printed(() => connectorCommand(api, "search", ["notes"], {}))).join("\n");
+  expect(text).toContain("io.github.example-org/notes");
+  expect(text).toContain("by GitHub example-org (checked by the registry) · npm");
+  expect(text).toContain("invincible connector add notes --registry io.github.example-org/notes");
+  expect(asked[0]).toEqual({ name: "connectorRegistry", input: { query: "notes" } });
+});
+
+test("a package added is a review first: its pin, publisher, reach, env and tools, and the line that approves exactly it", async () => {
+  const { api, asked } = packagesNode();
+  const text = (await printed(() => connectorCommand(api, "add", ["notes"], { package: "npm:@example/notes-mcp@1.0.0", env: ["NOTES_KEY=notes.NOTES_KEY"], reach: ["https://api.example.test"], "idle-minutes": "5" }))).join("\n");
+  expect(asked[0]).toEqual({ name: "reviewPackage", input: { id: "notes", ref: "npm:@example/notes-mcp@1.0.0", env: { NOTES_KEY: { secret: "notes.NOTES_KEY" } }, reach: ["https://api.example.test"], limits: { idleMinutes: 5 } } });
+  for (const line of ["package    npm:@example/notes-mcp@1.0.0", "registry name io.github.example-org (checked by GitHub: example-org)", `digest     sha512-${"A".repeat(86)}==`, "lock       " + "L".repeat(43) + " · 12 packages", "env        NOTES_KEY ← vault notes.NOTES_KEY", "reach      https://api.example.test, through the node's proxy alone", "delete_note", "asks you", `invincible connector review notes --approve ${"R".repeat(43)}`]) {
+    expect([line, text.includes(line)]).toEqual([line, true]);
+  }
+  // From the registry, by its name and version.
+  await printed(() => connectorCommand(api, "add", ["notes"], { registry: "io.github.example-org/notes@1.0.0", from: "npm" }));
+  expect(asked.at(-1)).toEqual({ name: "reviewPackage", input: { id: "notes", server: { name: "io.github.example-org/notes", version: "1.0.0", registry: "npm" } } });
+  // A value typed for its env is refused: env values come from the vault.
+  await expect(connectorCommand(api, "add", ["notes"], { package: "npm:@example/notes-mcp@1.0.0", env: ["NOTES_KEY"] })).rejects.toThrow(/values come from the vault/);
+});
+
+test("your yes names the review you read; what it still needs is said after", async () => {
+  const { api, asked } = packagesNode();
+  await expect(connectorCommand(api, "review", ["notes"], { approve: true })).rejects.toThrow(/takes the review's digest/);
+  const text = (await printed(() => connectorCommand(api, "review", ["notes"], { approve: "R".repeat(43), class: ["delete_note=delete"] }))).join("\n");
+  expect(asked.at(-1)).toEqual({ name: "approvePackage", input: { id: "notes", review: "R".repeat(43), classes: { delete_note: "delete" } } });
+  expect(text).toContain("Installed Notes: npm:@example/notes-mcp 1.0.0, 2 tools (1 ask you, 1 run freely).");
+  expect(text).toContain("invincible secret set notes.NOTES_KEY --connector notes");
+  expect((await printed(() => connectorCommand(api, "review", ["notes"], {}))).join("\n")).toContain("Review of notes (new): Notes");
+  await printed(() => connectorCommand(api, "update", ["notes"], { version: "1.1.0" }));
+  expect(asked.at(-1)).toEqual({ name: "updatePackage", input: { id: "notes", version: "1.1.0" } });
 });
