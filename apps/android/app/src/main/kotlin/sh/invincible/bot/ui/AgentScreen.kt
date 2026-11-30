@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import sh.invincible.bot.app.AppModel
 import sh.invincible.bot.core.ChatList
+import sh.invincible.bot.core.Handed
 import sh.invincible.bot.core.Json
 import sh.invincible.bot.core.AgentState
 import sh.invincible.bot.core.NodeError
@@ -347,6 +348,14 @@ private fun Said(e: Entry, face: @Composable () -> Unit, named: Boolean) {
     }
 }
 
+/** A machine's place beside its words: no face, as no agent of yours speaks. */
+@Composable
+private fun MachineFace(size: androidx.compose.ui.unit.Dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(LocalBrand.current.raised), contentAlignment = Alignment.Center) {
+        Icon(MonitorIcon, null, Modifier.size(size / 2), tint = LocalBrand.current.quiet)
+    }
+}
+
 /** Who said it, beside what they said: your agent's I-beam, or an agent's glass (one since removed, its own still). */
 @Composable
 private fun SpeakerFace(id: String?, agents: List<sh.invincible.bot.core.Agent>) {
@@ -427,8 +436,11 @@ private fun TaskCard(app: AppModel, t: Json, openTask: (String) -> Unit) {
     val by = t["proposedBy"].string?.takeIf { it != assignee && it != "owner" && it != "you" }
     val name = agents.firstOrNull { it.id == assignee }?.name ?: assignee ?: "it"
     val goal = t["goal"].string?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() && it != title }
+    // (Another node's, handed over beyond your grant: nobody's face, and its node's name, never a face made of its id.)
+    val fleet by app.fleet.collectAsState()
+    val handed = Handed.from(t["proposedBy"].string)
     TheirBubble(
-        face = { SpeakerFace(by ?: assignee, agents) },
+        face = { if (handed != null) MachineFace(28.dp) else SpeakerFace(by ?: assignee, agents) },
         below = {
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
                 AnswerPill("Approve", { control("approve") })
@@ -438,7 +450,10 @@ private fun TaskCard(app: AppModel, t: Json, openTask: (String) -> Unit) {
         },
     ) {
         Column(Modifier.clickable { t["id"].string?.let(openTask) }.semantics(mergeDescendants = true) { role = Role.Button }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(if (by != null) "Shall $name start “$title”?" else "Shall I start “$title”?", style = Type.body)
+            if (handed != null) {
+                Text(Handed.proposal(name, fleet?.names?.get(handed)), style = Type.meta, color = brand.quiet)
+                Text(title, style = Type.body)
+            } else Text(if (by != null) "Shall $name start “$title”?" else "Shall I start “$title”?", style = Type.body)
             goal?.let { Text(it, style = Type.meta, color = brand.quiet, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
         }
     }
