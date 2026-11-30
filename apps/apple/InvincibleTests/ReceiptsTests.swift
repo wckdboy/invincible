@@ -62,6 +62,22 @@ struct ReceiptsTests {
         }
     }
 
+    /// On an iPad the thread's line says its proof, or its details beside it do (its cost too), and the receipt says neither
+    /// again; where the work went, whose it was and its link stay. An iPhone's is the web's, whole.
+    @Test func inAThreadTheReceiptRepeatsNoProof() throws {
+        var told = 0
+        for ship in Self.vectors.ships {
+            guard let receipt = Receipts.ship(ship.task, agent: ship.agent, prices: ship.prices) else { continue }
+            #expect(Receipts.inThread(receipt, wide: false, beside: false) == receipt)
+            let closed = Receipts.inThread(receipt, wide: true, beside: false), open = Receipts.inThread(receipt, wide: true, beside: true)
+            #expect(closed.rows == receipt.rows.filter { $0.label != "Proof" }, "\(ship.task.id)")
+            #expect(open.rows == receipt.rows.filter { $0.label != "Proof" && $0.label != "Cost" }, "\(ship.task.id)")
+            for shown in [closed, open] { #expect(shown.title == receipt.title && shown.line == receipt.line && shown.link == receipt.link && shown.passed == receipt.passed) }
+            if receipt.rows.contains(where: { $0.label == "Proof" }), receipt.rows.contains(where: { $0.label == "Cost" }) { told += 1 }
+        }
+        #expect(told > 0)
+    }
+
     /// Each mark as the node writes it (none, a pull request's, one from before, a branch sent), on the first ship's
     /// task: the same words in its receipt, on the given card's row and in its proof summary.
     @Test func whereShippedWorkWentIsSaidTheSameEverywhere() throws {

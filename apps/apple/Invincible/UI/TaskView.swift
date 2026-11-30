@@ -110,10 +110,10 @@ struct TaskView: View {
     var body: some View {
         Group {
             if let task = session.task(id), let thread {
-                // Its summary beside the thread (an iPad's details): the thread's proof line shows no buttons then, so the
-                // screen has one accent.
+                // Its summary beside the thread (an iPad's details): the thread's proof line isn't shown then, so its proof
+                // is said once and the screen has one accent.
                 let beside = wide && roomy && detailsShown
-                TaskThreadView(session: session, task: task, thread: thread, answers: answers, composing: $composing, summaryBeside: beside) {
+                TaskThreadView(session: session, task: task, thread: thread, answers: answers, composing: $composing, wide: wide, summaryBeside: beside) {
                     if wide && roomy { withAnimation(.snappy) { detailsShown = true } } else { proofSheet = true }
                 }
                     .modifier(DetailsPlace(wide: wide, shown: $detailsShown, sheet: $detailsSheet, roomy: $roomy) {
@@ -390,7 +390,9 @@ private struct TaskThreadView: View {
     @Bindable var thread: TaskThread
     @Bindable var answers: TaskAnswers
     var composing: FocusState<Bool>.Binding
-    /// Its proof's summary is beside the thread (an iPad's details).
+    /// On a wide screen, its details can be beside it.
+    var wide = false
+    /// Its proof's summary is beside the thread (an iPad's details): the thread doesn't say its proof again.
     var summaryBeside = false
     /// Opens its proof's summary: a sheet on an iPhone, its details beside it on an iPad.
     var openProof: () -> Void = {}
@@ -465,11 +467,14 @@ private struct TaskThreadView: View {
                 result(said)
             }
             if thread.read, task.status == "done" || task.status == "failed" {
-                Divider()
-                ProofSection(session: session, task: task, thread: thread, agent: agent, name: name, canAct: canAct, answers: answers, beside: summaryBeside, open: openProof)
-                // Shipped: its receipt (Receipts), what was done, whose work, its proof, its cost and where it went.
-                if let receipt = Receipts.ship(task, agent: name, prices: session.prices) {
-                    ReceiptCard(receipt: receipt).padding(.bottom, Space.s4)
+                let receipt = Receipts.ship(task, agent: name, prices: session.prices).map { Receipts.inThread($0, wide: wide, beside: summaryBeside) }
+                if !summaryBeside || receipt != nil { Divider() }
+                if !summaryBeside {
+                    ProofSection(session: session, task: task, thread: thread, agent: agent, name: name, canAct: canAct, answers: answers, open: openProof)
+                }
+                // Shipped: its receipt (Receipts), what was done, whose work and where it went (Receipts.inThread).
+                if let receipt {
+                    ReceiptCard(receipt: receipt).padding(.top, summaryBeside ? Space.s4 : 0).padding(.bottom, Space.s4)
                 }
             }
             // What you or your agent said that its run never took: it ended first.
@@ -1000,8 +1005,8 @@ private struct ThreadMessage: View {
 /// verdict, expandable"): one line, its verdict as its proof allows with its mark, what its gates came to and what it
 /// changed, and a warning's mark where one is said inside; pressed, its summary (ProofSummaryView: a sheet on an iPhone,
 /// the details beside it on an iPad; the owner's mockups as inspiration, 29 November 2026: "the proof speaks first").
-/// What to do with it stays under it, its one answer in full and the rest beside it, except while the summary is beside
-/// the thread, whose next step is the screen's one accent then. Red only where it failed.
+/// What to do with it stays under it, its one answer in full and the rest beside it. It isn't there while the summary is
+/// beside the thread, which says it all and whose next step is the screen's one accent then. Red only where it failed.
 private struct ProofSection: View {
     let session: Session
     let task: TeamTask
@@ -1010,8 +1015,6 @@ private struct ProofSection: View {
     let name: String
     let canAct: Bool
     @Bindable var answers: TaskAnswers
-    /// Its summary is beside the thread: the line offers no answers of its own.
-    let beside: Bool
     /// Opens its summary.
     let open: () -> Void
 
@@ -1052,9 +1055,9 @@ private struct ProofSection: View {
             .accessibilityAddTraits(.isHeader)
             .accessibilityHint("Opens its proof: its gates, the reviewer, its changes and what it cost")
             .accessibilityIdentifier("task.verdict")
-            // What to do with it, under it: its answer in full, the rest beside it (none while its summary is beside it;
-            // once shipped, its receipt under it says where its work went).
-            let offered = canAct && !beside ? TaskCard.offered(task) : (prominent: nil, rest: [])
+            // What to do with it, under it: its answer in full, the rest beside it (once shipped, its receipt under it says
+            // where its work went).
+            let offered = canAct ? TaskCard.offered(task) : (prominent: nil, rest: [])
             if offered.prominent != nil || !offered.rest.isEmpty {
                 Divider()
                 HStack(spacing: Space.s2) {

@@ -78,6 +78,16 @@ enum Receipts {
         return Receipt(title: went.text, passed: true, line: task.title, rows: rows, link: Link(url: went.url, text: shipped.pull == false ? "Open its branch" : "Open pull request"))
     }
 
+    /// A ship's receipt as its task's thread draws it. Where its details can be beside the thread (`wide`), it says where the
+    /// work went and whose it was, not its proof, which the thread's line says right above it, or, its details open
+    /// (`beside`), the summary beside it, which has its cost too: each thing once on the screen (30 November 2026). An
+    /// iPhone's is whole.
+    static func inThread(_ receipt: Receipt, wide: Bool, beside: Bool) -> Receipt {
+        guard wide else { return receipt }
+        let said: Set<String> = beside ? ["Proof", "Cost"] : ["Proof"]
+        return Receipt(title: receipt.title, passed: receipt.passed, line: receipt.line, rows: receipt.rows.filter { !said.contains($0.label) }, link: receipt.link)
+    }
+
     /// Who asked for an action, as a person says it: an agent by its name, a loop, a run, an arm or a node of yours by
     /// theirs, else your agent.
     private static func askedBy(_ by: String, agent: (String) -> String?) -> String {
