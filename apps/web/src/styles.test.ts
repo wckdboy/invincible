@@ -352,3 +352,10 @@ describe("a conversation's density on a desk", () => {
     expect(touch.some((r) => r.selectors.includes(".turn:not(.last) .turn-actions") && /position:\s*absolute/.test(r.body))).toBe(false);
   });
 });
+
+// The desk with fresh eyes, 30 November 2026: with the sidebar's rows more than its height, Needs you, the one row that is
+// a flex item of what scrolls, was squeezed to 20 px beside rows of 30.
+test("a desk's sidebar scrolls what doesn't fit: nothing in it is squeezed to make room", () => {
+  const body = all.filter((r) => r.selectors.includes(".desk-body > *"));
+  expect(body.some((r) => r.media.length === 0 && /(?:^|;)\s*flex\s*:\s*none/.test(r.body))).toBe(true);
+});

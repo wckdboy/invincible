@@ -427,6 +427,8 @@
          thread (its face and dot, its title, how long ago), your agent and its chats first, your agents last ---------- */
       .sidebar.desk { padding: var(--sp-2) var(--sp-2) var(--sp-2); }
       .desk-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: flex; flex-direction: column; gap: 1px; padding: var(--sp-2) 0 var(--sp-3); }
+      /* (Longer than the sidebar, it scrolls: Needs you, its one row that is an item of this, was squeezed to 20 px.) */
+      .desk-body > * { flex: none; }
       .desk-group, .desk-section { display: flex; flex-direction: column; gap: 1px; }
       .desk-section:empty { display: none; }
       .desk-row {
