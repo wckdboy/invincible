@@ -24,16 +24,17 @@ const caps: Capabilities = { os: "linux", arch: "x64", hostname: "mcp-it", cores
 const SERVER = "io.github.modelcontextprotocol/server-everything";
 
 describe.if(enabled)("a real package's MCP server, from the registry to a chat", () => {
-  const root = mkdtempSync(join(tmpdir(), "inv-mcp-it-"));
+  // (A skipped describe's body runs all the same: nothing is made, and nothing listens, but where it is on.)
+  const root = enabled ? mkdtempSync(join(tmpdir(), "inv-mcp-it-")) : "";
   const home = new Home(join(root, "node"));
-  const port = freePort();
+  const port = enabled ? freePort() : 0;
   let daemon: Daemon;
   const bodies: any[] = [];
   let script: (() => Response)[] = [];
   const sse = (...chunks: object[]) => () => new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
   const say = (text: string) => sse({ choices: [{ delta: { content: text } }] });
   const callTool = (name: string, args: object) => sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: `call_${name}`, function: { name, arguments: JSON.stringify(args) } }] } }] });
-  const model = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (req) => (bodies.push(await req.json()), (script.shift() ?? say("OK."))()) });
+  const model = !enabled ? null! : Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (req) => (bodies.push(await req.json()), (script.shift() ?? say("OK."))()) });
   const docker = async (...args: string[]) => {
     const run = Bun.spawn(["docker", ...args], { stdout: "pipe", stderr: "pipe" });
     const [out, code] = await Promise.all([new Response(run.stdout).text(), run.exited]);
@@ -69,7 +70,7 @@ describe.if(enabled)("a real package's MCP server, from the registry to a chat",
     await daemon?.stop();
     model.stop(true);
     rmSync(root, { recursive: true, force: true });
-  });
+  }, 60_000);
 
   test("the registry has it, as a package that runs here, published by the account the registry checked", async () => {
     let found = (await call<RegistrySearchView>("connectorRegistry", { query: "server-everything" })).body;

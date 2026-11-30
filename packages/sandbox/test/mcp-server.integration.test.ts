@@ -14,7 +14,8 @@ const enabled = process.env.INVINCIBLE_DOCKER_TESTS === "1";
 
 describe.if(enabled)("a package's MCP server on real Docker", () => {
   const node = `n-mcp-it-${randomId(6).toLowerCase().replace(/[^a-z0-9]/g, "x")}`;
-  const root = mkdtempSync(join(tmpdir(), "mcpi-"));
+  // (A skipped describe's body runs all the same: nothing is made but where it is on.)
+  const root = enabled ? mkdtempSync(join(tmpdir(), "mcpi-")) : "";
   const host = new McpServerHost({ node, root });
   const running: McpServerProcess[] = [];
   // (Spawned, never spawnSync: the node's proxy runs on this process's event loop, which a spawnSync would hold still.)
@@ -28,7 +29,7 @@ describe.if(enabled)("a package's MCP server on real Docker", () => {
     await host.reap();
     for (const id of ["everything", "other", "fetch"]) await host.removeVolumes(id, [], true);
     rmSync(root, { recursive: true, force: true });
-  });
+  }, 60_000);
 
   const everything: ConnectorPackage = {
     registry: "npm",
