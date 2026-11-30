@@ -1226,6 +1226,50 @@ describe("a start, and what is held to what you approved", () => {
   });
 });
 
+// The lead's word of 30 November 2026: in this version, none of them is a connected app's (docs/CONNECTED-APPS.md).
+describe("a connected app", () => {
+  const APP = { kind: "agent", by: "arm:app.ag_AAAAAAAAAAAAAAAAAAAAAA" } as const;
+  const refused = { status: 403, message: "Apps can't use the MCP servers you run from packages." };
+
+  test("calls none of them, whatever its tool's class, reads no tool of one, and starts no sandbox; your agents do", async () => {
+    await approved("ours", { classes: { "*": "read" } });
+    // (Its review started one, to list its tools; nothing starts one for an app.)
+    let before = spawned.length;
+    expect(await daemon.connectors.call({ connector: "ours", tool: "echo", args: { text: "a" } }, APP).catch((error: unknown) => error)).toMatchObject(refused);
+    expect(await daemon.connectors.describe({ connector: "ours", tool: "echo" }, APP).catch((error: unknown) => error)).toMatchObject(refused);
+    expect(spawned.length).toBe(before);
+    // (Nor does it ask: nothing of it waits for you.)
+    await remove("ours");
+    await approved("ours", { classes: { "*": "outward" } });
+    before = spawned.length;
+    expect(await daemon.connectors.call({ connector: "ours", tool: "echo", args: { text: "a" } }, APP).catch((error: unknown) => error)).toMatchObject(refused);
+    expect(daemon.connectors.actions(10_000).filter((action) => action.connector === "ours")).toEqual([]);
+    expect(spawned.length).toBe(before);
+    expect((await arm("callConnector", { connector: "ours", tool: "echo", args: { text: "a" } })).body).toMatchObject({ status: "asked" });
+    await remove("ours");
+  });
+
+  test("whose call waits for a connector that becomes a package's is never sent, though you approve it", async () => {
+    const tools = { echo: { description: "Echo.", method: "POST", path: "/echo", params: { text: { type: "string" } }, class: "outward" } };
+    expect((await admin("setConnector", { id: "swapped", manifest: { id: "swapped", label: "Swapped", origin: "https://swapped.example.test", tools } })).status).toBe(200);
+    const asked = await daemon.connectors.call({ connector: "swapped", tool: "echo", args: { text: "a" } }, APP);
+    expect(asked).toMatchObject({ status: "asked" });
+    await admin("removeConnector", { id: "swapped" });
+    await approved("swapped", { classes: { "*": "outward" } });
+    const before = spawned.length;
+    const id = (asked as { action: string }).action;
+    try {
+      daemon.connectors.decide(id, true, null, undefined, undefined, APP.by.slice("arm:app.".length));
+    } catch {
+      /* (Refused there, or never sent after: either way.) */
+    }
+    await daemon.connectors.drain();
+    expect(daemon.connectors.actions(10_000).find((action) => action.id === id)!.state).not.toBe("done");
+    expect(spawned.length).toBe(before);
+    await remove("swapped");
+  });
+});
+
 describe("the node stopping", () => {
   /** One like the node's own, over the same stand-in Docker, that a test may stop. */
   const another = () => {

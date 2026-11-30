@@ -44,6 +44,8 @@ export const APP_LIMITS = {
 
 /** The private connectors (packages/models' PRIVATE_CONNECTORS), as the page says them: refused to apps. */
 export const APP_NOT_PRIVATE = "Apps can't use your mail, Drive, Home Assistant or books.";
+/** Nor, in this version, an MCP server shipped as a package (mcp-packages.ts), which runs here with what it keeps: refused to apps. */
+export const APP_NOT_PACKAGES = "Apps can't use the MCP servers you run from packages.";
 
 /** What an app reads where a service asked a question in the middle of its call (an MCP server's elicitation): it was declined. */
 export const APP_NOT_ASKED = "[The service asked your user a question in the middle of this call. A connected app's calls don't ask one, so it was declined: your user can do this with their own agent.]";

@@ -7,6 +7,7 @@ import {
   type ArgValue,
   type BuiltRequest,
   APP_NOT_ASKED,
+  APP_NOT_PACKAGES,
   appOfCaller,
   buildCall,
   buildMcpCall,
@@ -535,6 +536,11 @@ export class ConnectorService {
     return manifest;
   }
 
+  /** An MCP server shipped as a package is no connected app's, whatever its tools' classes: neither called nor read. */
+  private notAnApps(manifest: ConnectorManifest, by: string | undefined): void {
+    if (manifest.package && by !== undefined && appOfCaller(by) !== null) throw new ConnectorCallError(403, APP_NOT_PACKAGES);
+  }
+
   /** Whether a connector's answers are your private data (PRIVATE_CONNECTORS, or its manifest says so), installed or not. */
   isPrivate(id: string): boolean {
     // (Installed now or ever, as the log says: one removed keeps its waiting calls' words yours. The re-review's B4.)
@@ -588,6 +594,7 @@ export class ConnectorService {
     if (caller.kind === "agent" && !mayCall(manifest.access, caller.by)) {
       throw new ConnectorCallError(403, `${manifest.label} is your agent's alone: ask the owner to let you use it (connector_request), and use it once they do`);
     }
+    this.notAnApps(manifest, caller.kind === "agent" ? caller.by : undefined);
     const args = ConnectorArgs.parse(input.args ?? {});
     // Arguments leave this machine (and approvals replicate in plaintext): no keys in them, however deep. The service's
     // own ids aren't keys (a Drive file's, an Outlook message's), where the catalog says what they look like.
@@ -713,6 +720,7 @@ export class ConnectorService {
     if (caller.kind === "agent" && !mayCall(manifest.access, caller.by)) {
       throw new ConnectorCallError(403, `${manifest.label} is your agent's alone: ask the owner to let you use it (connector_request), and use it once they do`);
     }
+    this.notAnApps(manifest, caller.kind === "agent" ? caller.by : undefined);
     const tool = Object.hasOwn(manifest.tools, input.tool) ? manifest.tools[input.tool]! : null;
     if (!tool) throw new ConnectorCallError(404, `${manifest.id} has no tool "${input.tool}" (it has: ${Object.keys(manifest.tools).join(", ") || "none yet"})`);
     const held = isMcpTool(tool) ? tool.class : heldClass(manifest, tool);

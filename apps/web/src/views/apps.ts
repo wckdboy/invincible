@@ -1,6 +1,6 @@
 import type { AppConsentView, AppGrantView, AppRequestView, AppsView } from "@invincible/core";
 import { appName } from "@invincible/core/app-ask";
-import { APP_DAYS, APP_LIMITS, APP_NOT_PRIVATE, APP_SCOPE_WORDS, type AppScopeName } from "@invincible/core/apps-words";
+import { APP_DAYS, APP_LIMITS, APP_NOT_PACKAGES, APP_NOT_PRIVATE, APP_SCOPE_WORDS, type AppScopeName } from "@invincible/core/apps-words";
 import { mayOpen } from "@invincible/core/oauth-redirects";
 import type { Api } from "../api.ts";
 import { type Ctx, errorMessage } from "../context.ts";
@@ -236,7 +236,7 @@ export async function renderAppConsent(root: HTMLElement, deps: { api: Api; whoa
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Which agents it may ask for work"), agentsBox),
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "Its money"), spendChoice, spendNote),
     h("section", { class: "stack" }, h("h2", { class: "eyebrow" }, "For how long"), daysChoice, h("p", { class: "small muted" }, endsWords(asked.device))),
-    note(APP_NOT_PRIVATE, " Every call it makes to a connected service that does more than read, and every task it asks for, waits for you."),
+    note(`${APP_NOT_PRIVATE} ${APP_NOT_PACKAGES}`, " Every call it makes to a connected service that does more than read, and every task it asks for, waits for you."),
     problem,
     formActions(deny, allow),
   );
@@ -424,7 +424,7 @@ export function appsSection(ctx: Ctx, scope: Scope): HTMLElement | null {
       ]),
       live.length ? null : note("No app is connected."),
       ended ? note(`${ended} more ended (revoked or expired).`) : null,
-      note(APP_NOT_PRIVATE),
+      note(`${APP_NOT_PRIVATE} ${APP_NOT_PACKAGES}`),
     );
   };
   void load();

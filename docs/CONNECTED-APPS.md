@@ -118,6 +118,8 @@ said only inside the OAuth layer, where it is the specification's word.
   archived chats;
 - use your mail, Drive, Home Assistant or books (the private connectors): refused to apps in this version, and the
   consent page and Connected apps say so;
+- use an MCP server you run from a package (`mcp-packages.ts`), whatever its tools' classes: refused to apps in this version, and the
+  consent page and Connected apps say so;
 - reach the network or a model from a sandbox of its own: its sandboxes are isolated;
 - spend past its limit, outlive its expiry, or widen its own grant;
 - become a device or a node.

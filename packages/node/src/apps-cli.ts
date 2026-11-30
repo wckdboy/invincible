@@ -1,4 +1,4 @@
-import { APP_ASKS, appName, APP_LIMITS, APP_NOT_PRIVATE, APP_SCOPES, type AppGrantView, type AppsView, AppScope, plainLine } from "@invincible/core";
+import { APP_ASKS, appName, APP_LIMITS, APP_NOT_PACKAGES, APP_NOT_PRIVATE, APP_SCOPES, type AppGrantView, type AppsView, AppScope, plainLine } from "@invincible/core";
 import type { Api } from "./loop-cli.ts";
 
 /*
@@ -80,5 +80,5 @@ export async function appsCommand(api: Api, sub: string | undefined, rest: strin
   if (!live.length) console.log(dim("No app is connected."));
   for (const g of live) for (const line of grantLines(g, at)) console.log(line);
   if (ended) console.log(dim(`${ended} more ended (revoked or expired).`));
-  console.log(dim(APP_NOT_PRIVATE));
+  console.log(dim(`${APP_NOT_PRIVATE} ${APP_NOT_PACKAGES}`));
 }
