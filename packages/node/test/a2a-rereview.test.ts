@@ -223,6 +223,8 @@ describe("N3: a node killed while a stream is open", () => {
     await first.tick();
     await first.answer({ task: given.id, text: "12 to 14 May" }, "owner");
     expect(await until(() => ["submitted", "working"].includes(first.task(given.id).state))).toBe(true);
+    // (In the context it first gave, whatever it says since: the one your next answer carries.)
+    expect(first.task(given.id).remote).toEqual({ taskId: "t", contextId: "c" });
     at += 30_000;
     const again = node({ path, now: () => at }).outside;
     await again.tick();
@@ -245,6 +247,23 @@ describe("N3: a node killed while a stream is open", () => {
     expect(outside.give({ agent: "trip-planner", goal: "one more" }, "owner").state).toBe("sending");
     await outside.stop();
   }, 20_000);
+});
+
+describe("N4: a stream that changes what it says it is at each event", () => {
+  test("is written once a second at most, whatever of it changes", async () => {
+    const many = 2500;
+    const url = agent(({ id }) => sse(id, [{ task: task("WORKING") }, ...Array.from({ length: many }, (_, i) => ({ statusUpdate: { taskId: "t", contextId: `c${i}`, status: { state: i % 2 ? "TASK_STATE_WORKING" : "TASK_STATE_SUBMITTED", message: said(`step ${i}`) } } })), { statusUpdate: { taskId: "t", contextId: "c-last", status: { state: "TASK_STATE_COMPLETED" } } }]), streaming);
+    const { outside } = node();
+    await added(outside, url);
+    const before = Number(outside.version().split(".")[1]);
+    const given = outside.give({ agent: "trip-planner", goal: "go" }, "owner");
+    await outside.tick();
+    expect(outside.task(given.id)).toMatchObject({ state: "completed", said: `step ${many - 1}` });
+    // (Its task's id, its end, and a second's worth between; at each event it was 2,500.)
+    expect(Number(outside.version().split(".")[1]) - before).toBeLessThan(25);
+    // (And it is the first context it gave that your answers carry.)
+    expect(outside.task(given.id).remote).toEqual({ taskId: "t", contextId: "c" });
+  }, 60_000);
 });
 
 describe("N5: a card read again", () => {

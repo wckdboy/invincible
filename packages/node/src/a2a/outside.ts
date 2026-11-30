@@ -809,14 +809,16 @@ export class OutsideAgents {
     return true;
   }
 
-  /** The task is known by its id there: kept at once, so a node that stops follows it again. */
+  /** The task is known by its id there: kept at once, and when it is next looked at, so a node that is killed follows it
+   * again. Once for a task, or for an answer of yours (its context is the first it gave): nothing else is written as it comes. */
   private known(held: Held, task: string, context: string | null): void {
     held.heard = true;
-    if (held.remoteTask === task && held.remoteContext === context && held.state !== "sending") return;
+    if (held.remoteTask !== null && held.state !== "sending") return;
     held.remoteTask = task;
-    held.remoteContext = context;
+    held.remoteContext ??= context;
     if (held.state === "sending") held.state = "submitted";
-    this.updateLive(held.id, { remote_task: task, remote_context: context, state: held.state, next_look: this.now() + LOOK_MIN_MS });
+    held.writtenAt = this.now();
+    this.updateLive(held.id, { remote_task: task, remote_context: held.remoteContext, state: held.state, next_look: this.now() + LOOK_MIN_MS });
   }
 
   /** All its artifacts, as a task carries them: rendered only where they changed. */
