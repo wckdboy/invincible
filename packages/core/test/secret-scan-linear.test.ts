@@ -1,0 +1,255 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { findSecrets, redact, SCAN_LIMIT, type SecretFinding } from "../src/secret-scan.ts";
+import * as before from "./secret-scan-oracle.ts";
+import { LONGEST, WORST } from "./secret-scan-worst.ts";
+
+/*
+ * The secret scan takes time in step with a text's length, whatever the text (it once took seconds on 51 characters and
+ * would have taken a quarter of an hour on half a megabyte), and finds what it always found. Its measure is the scan as it
+ * stood before (secret-scan-oracle.ts), on tens of thousands of texts made to tell the two apart: the same findings, each
+ * at its place, and the same text left by redact(). Past its two bounds (SCAN_LIMIT, LOOKS) it may find more, never less.
+ */
+
+/** The same texts each time (a failure says which), and others where a seed is given. */
+const SEED = Number(process.env.SCAN_SEED ?? 20261130);
+function chance(seed: number) {
+  let state = seed >>> 0;
+  const next = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0), state / 2 ** 32);
+  return { next, pick: <T>(from: readonly T[]): T => from[Math.floor(next() * from.length)]!, below: (n: number) => Math.floor(next() * n) };
+}
+type Chance = ReturnType<typeof chance>;
+
+const HEX = "0123456789abcdef";
+const LOWER = "abcdefghijklmnopqrstuvwxyz";
+const ALNUM = `${LOWER}${LOWER.toUpperCase()}0123456789`;
+const made = (c: Chance, alphabet: string, n: number): string => Array.from({ length: n }, () => alphabet[c.below(alphabet.length)]).join("");
+
+/** Each known key's shape: what it begins with, what its body is made of, and how long that is at least (or exactly). */
+const SHAPES: readonly (readonly [string, string, number, string?])[] = [
+  ["sk-ant-", `${ALNUM}_-`, 20], ["sk-orca-", `${ALNUM}_-`, 16], ["sk-or-", `${ALNUM}_-`, 20], ["sk-", `${ALNUM}_-`, 20], ["sk-proj-", `${ALNUM}_-`, 20], ["sk-svcacct-", `${ALNUM}_-`, 20],
+  ["", HEX, 32, "."], ["tp-", ALNUM, 24], ["ttp-", ALNUM, 24], ["ghp_", ALNUM, 30], ["gho_", ALNUM, 30], ["github_pat_", `${ALNUM}_`, 40], ["AKIA", `${LOWER.toUpperCase()}0123456789`, 16], ["ASIA", `${LOWER.toUpperCase()}0123456789`, 16],
+  ["AIza", `${ALNUM}_-`, 35], ["ya29.", `${ALNUM}._-`, 20], ["1//0", `${ALNUM}_-`, 20], ["xoxb-", `${ALNUM}-`, 10], ["hf_", ALNUM, 30], ["gw_", `${ALNUM}_-`, 43], ["adm_", `${ALNUM}_-`, 43], ["gi1.", `${ALNUM}_-`, 40],
+];
+const GLUE = ["", "", " ", " ", "\n", "\\\n", "\\", "\t", "\r\n", " ", " ", "​", "﻿", "‮", "é", "ſ", "K", "İ", "𝒳", "\ud800", ",", ";", ".", ":", "=", "-", "_", "/", "\\", "|", "&", "?", "#", "@", "%", "(", ")", "[", "]", "{", "}", "<", ">", '"', "'", "`", "$", "*", "!", "…"];
+const WORDS = ["token", "Token", "TOKEN", "tokens", "password", "Password", "passwd", "secret", "SECRET", "api", "key", "api_key", "api-key", "apikey", "APIKEY", "access", "access_key", "access-key", "accesskey", "my", "DB", "x", "AWS", "a1", "9", "ſecret", "toKen", "mytoken", "tokenizer", "keys", "refresh_token", "client-secret"];
+const VALUES = [
+  "hunter2hunter2", "short", "12345678", "${DB_PASSWORD}", "${env:TOKEN}", "$GITHUB_TOKEN", "$uperman1234", "%DB_PASSWORD%", "{{ api_key }}", "<your-key-here>", "<token>", "****", "xxxxxxxx", "•••••", "....", "…", "undefined", "null", "your-key-here", "your_api_key", "yourtoken", "your--key", "yourkey!", "YOUR-SECRET-HERE",
+  "process.env.API_KEY", "process.env.X || 'aFallbackOf16ch'", "os.environ[\"TOKEN\"]", "os.getenv('PW', 'aDefaultOf12')", "request.headers.get('authorization')", "getToken()", "getToken(", "hash('aPassword1')", "config.Tr0ub4dor3x", "config.token", "john.smith1", "a.b(c(d))", "a.b(c(d(e)))", "f(),)", "f()x", "a?.b?.c", "this.secret;", "creds.password,", "fooBar.bazQux", "[redacted]", "[redacted API key]", "[REDACTED x]y", "[redacted", "[redacted x", "aaaa____bbbb", "$$$$$$$$", "_________", "a.b.c.d.e.f.g", "Summer2024.Secret", "`tick`ed", "process.env.X || \"abc\\\nhunter2hunter2\"", "$DB_PASS ?? 'a\\\n\\\nb\\'c\\\n'", "get(\"a\\\r\nb\")", "'quoted value here'", "\"quoted value here\"", "\"open", "'open", "\"line\rreturn.x\"", "a.b c", "!!!!!!!!!", "value.,;:!?",
+];
+const SEPARATORS = ["=", ":", " = ", ": ", "\":\"", "\": \"", "'=", "\" = ", " :\n ", "=\n\n", "=>", "==", ":=", " ", "", "\t=\t", "\"\n:", "= ", " = "];
+
+function shape(c: Chance): string {
+  const [prefix, alphabet, least, then] = c.pick(SHAPES);
+  const key = prefix + made(c, alphabet, Math.max(0, least + c.pick([-2, -1, 0, 0, 0, 1, 2, 7, 60, 200])));
+  const whole = then ? `${key}${then}${made(c, ALNUM, 16 + c.pick([-1, 0, 0, 1]))}` : key;
+  switch (c.below(7)) {
+    case 0: {
+      // Split over two tokens, or joined by what can't be seen.
+      const at = c.below(whole.length + 1);
+      return whole.slice(0, at) + c.pick(GLUE) + whole.slice(at);
+    }
+    case 1: {
+      // One character another.
+      const at = c.below(whole.length + 1);
+      return whole.slice(0, at) + c.pick([..."aZ9_-.=/+ é"]) + whole.slice(at + 1);
+    }
+    case 2:
+      return c.pick([whole.toUpperCase(), whole.toLowerCase(), `${c.pick(["x", "_", "-", ".", "é"])}${whole}`, `${whole}${c.pick(["x", "_", "-", ".", "="])}`]);
+    default:
+      return whole;
+  }
+}
+/** A run of one alphabet, at the lengths the rules draw lines at, with and without what pads base64. */
+const runOf = (c: Chance): string => made(c, c.pick([HEX, HEX.toUpperCase(), ALNUM, `${ALNUM}+/`, `${ALNUM}-_`, LOWER]), c.pick([7, 8, 15, 16, 31, 32, 33, 40, 43, 44, 63, 64, 65, 88, 128, 199, 200, 201, 260])) + c.pick(["", "", "", "=", "==", ".", "-"]);
+const name = (c: Chance): string => Array.from({ length: 1 + c.below(4) }, () => c.pick(WORDS)).join(c.pick(["_", "-", "", "--", ".", "_-"]));
+const value = (c: Chance): string => (c.below(3) ? c.pick(VALUES) : c.pick([shape, runOf])(c));
+const pair = (c: Chance): string => `${c.pick(["", "export ", "--", "\"", "'", "`", "- ", "x", "_", "-"])}${name(c)}${c.pick(SEPARATORS)}${value(c)}${c.pick(["", "", "\"", "'", "`", ";", ",", ")", " || \"aLiteral8\"", " || \"abc\\\nhunter2hunter2\"", " ?? 'ab\\\ncd\\\nhunter2'", " + \"\\\\\nabcdefgh\"", " ?? 'abcdefgh'", " + x)"])}`;
+const url = (c: Chance): string => `${c.pick(["https://", "postgres://", "git+ssh://", "//", ""])}${c.pick(["", "user:", "x-access-token:"])}${c.below(2) ? `${value(c)}@` : ""}host.example.test/${c.pick(["", "a/b", runOf(c)])}?${name(c)}=${value(c)}&${c.pick(WORDS)}=${value(c)}${c.pick(["", "#frag", "&x=1"])}`;
+const line = (c: Chance): string => c.pick([() => `Authorization: Bearer ${shape(c)}`, () => `{"${name(c)}":"${value(c)}","n":${c.below(99)}}`, () => `${name(c)}: ${value(c)}`, () => `curl -H '${name(c)}: ${value(c)}' ${url(c)}`, () => `-----BEGIN ${c.pick(["", "RSA ", "OPENSSH ", "X Y Z ", "a "])}PRIVATE KEY${c.pick(["-----", "----", " -----"])}`, () => `<script integrity="sha${c.pick([256, 384, 512])}-${runOf(c)}">`, () => `${c.pick(["n_", "c_", "x_"])}${runOf(c)}`])();
+const text = (c: Chance): string => Array.from({ length: 1 + c.below(9) }, () => c.pick([shape, runOf, pair, pair, pair, url, line, name, value])(c) + c.pick(GLUE)).join("");
+
+/** What one scan says of a text, and what it leaves of it. */
+const said = (scan: Pick<typeof before, "findSecrets" | "redact">, it: string, known: string[], isPublic?: (token: string) => boolean) => ({ it, found: scan.findSecrets(it, isPublic ? { isPublic } : {}), left: scan.redact(it, known, isPublic ? { isPublic } : {}) });
+const now = { findSecrets, redact };
+
+/** Whether each of `less` lies within what `more` covers. */
+function within(less: SecretFinding[], more: SecretFinding[]): SecretFinding[] {
+  const spans: { from: number; to: number }[] = [];
+  for (const f of [...more].sort((a, b) => a.index - b.index)) {
+    const last = spans.at(-1);
+    if (last && f.index <= last.to) last.to = Math.max(last.to, f.index + f.length);
+    else spans.push({ from: f.index, to: f.index + f.length });
+  }
+  return less.filter((f) => !spans.some((s) => s.from <= f.index && f.index + f.length <= s.to));
+}
+
+describe("the scan finds what it found before", () => {
+  test("on 60,000 made texts: keys whole, split and nearly, runs at each length, names and values, URLs, JSON, headers, Unicode", () => {
+    const c = chance(SEED);
+    let found = 0;
+    for (let i = 0; i < 60_000; i++) {
+      const it = text(c);
+      const known = c.below(5) ? [] : [it.slice(3, 12)];
+      const isPublic = c.below(6) ? undefined : (token: string) => token.length % 2 === 0;
+      const old = said(before, it, known, isPublic);
+      if (old.found.length) found++;
+      expect(said(now, it, known, isPublic)).toEqual(old);
+    }
+    // (Most hold something: two scans that find nothing would agree too.)
+    expect(found).toBeGreaterThan(30_000);
+  }, 120_000);
+
+  test("on every text of up to five of the pieces an assignment is made of", () => {
+    const pieces = ["token", "api_", "key", "x-", "=", ": ", "\n", '"', "'", "[redacted", "]", "hunter2hunter2", "a.b(", "${A_LONG_ONE}"];
+    let texts = 0;
+    const each = (it: string, left: number): void => {
+      texts++;
+      const old = before.findSecrets(it);
+      const got = findSecrets(it);
+      if (JSON.stringify(got) !== JSON.stringify(old)) expect({ it, got }).toEqual({ it, got: old });
+      if (left) for (const piece of pieces) each(it + piece, left - 1);
+    };
+    // (Four of any; five that begin with a name: the fifth piece matters only after one.)
+    each("", 4);
+    for (const start of ["token", "x-token", "api_key"]) each(start, 4);
+    expect(texts).toBeGreaterThan(150_000);
+  }, 120_000);
+
+  test("on a text of real lines, whole", () => {
+    const real = Array.from({ length: 400 }, (_, i) => `const password${i} = process.env.PASSWORD_${i} ?? config.get("password");\nexport API_KEY_${i}=hunter2hunter${i}\n| ${i} | token | a-b-c-d | 0f6a77a3c9e1b2d4f5a6b7c8d9e0f1a2b3c4d5e6 |`).join("\n");
+    expect(said(now, real, [])).toEqual(said(before, real, []));
+  });
+});
+
+describe("past its bounds it finds more, never less", () => {
+  test("a text over the limit is scanned by whole lines up to it; the rest is one finding, and is never shown", () => {
+    const c = chance(SEED + 1);
+    const key = `sk-ant-${"FAKE".repeat(8)}`;
+    const ends = [key, `token=${key}`, `"token": "${key}"`, "password = 'two words here, quoted'", "secret:\n\n  hunter2hunter2", "api_key\n=\nhunter2hunter2", "token\n", "x-access-token: \n\n\n\nhunter2hunter2\n", made(c, ALNUM, 64), "token=[redacted x]hunter2hunter2", "token=process.env.X || 'aFallbackOf16ch'", "token:\ntoken:\ntoken:\nhunter2hunter2", '"api_key"\n:\n hunter2hunter2', "'x-access-key'\n\n=\n\n'hunter2hunter2 and more'", "passwd'\n  : hunter2hunter2"];
+    for (const end of ends) {
+      for (const back of [0, 1, Math.floor(end.length / 2), end.length, end.length + 1]) {
+        const it = `${"ordinary words here\n".repeat(Math.ceil(SCAN_LIMIT / 20)).slice(0, SCAN_LIMIT - back - 1)}\n${end}\nand after it ${key}\n`;
+        const old = before.findSecrets(it);
+        const got = findSecrets(it);
+        expect({ end, back, missed: within(old, got) }).toEqual({ end, back, missed: [] });
+        const rest = got.at(-1)!;
+        expect({ kind: rest.kind, to: rest.index + rest.length }).toEqual({ kind: "text too long to scan", to: it.length });
+        expect(rest.index).toBeGreaterThan(SCAN_LIMIT - 200);
+        expect(rest.index).toBeLessThanOrEqual(SCAN_LIMIT);
+        expect(rest.index === 0 || it[rest.index - 1] === "\n").toBe(true);
+        // What comes before the cut is said as a scan of the whole text says it.
+        expect(got.slice(0, -1)).toEqual(old.filter((f) => f.index < rest.index));
+        expect(redact(it)).not.toContain(key);
+        expect(redact(it).endsWith("[redacted text too long to scan]")).toBe(true);
+      }
+    }
+  }, 120_000);
+
+  test("one line longer than the limit isn't shown at all; at the limit, it is scanned as ever", () => {
+    expect(redact("a ".repeat(SCAN_LIMIT / 2))).toBe("a ".repeat(SCAN_LIMIT / 2));
+    expect(findSecrets(`${"a ".repeat(SCAN_LIMIT / 2)}b`)).toEqual([{ kind: "text too long to scan", index: 0, length: SCAN_LIMIT + 1 }]);
+    expect(redact(`${"a ".repeat(SCAN_LIMIT / 2)}b`)).toBe("[redacted text too long to scan]");
+    // (Names without their values all the way up leave nothing to show before the cut.)
+    expect(findSecrets("token:\n".repeat(SCAN_LIMIT / 7 + 1))[0]).toMatchObject({ kind: "text too long to scan", index: 0 });
+  });
+
+  test("references too many to read past are found as credentials are: what was found before is, and more", () => {
+    for (const unit of ["token=process.env.A ? ", "token=a.getB({ ", "token=process.env.A ? 'x' + ", "token=process.env.A || 'aFallbackOf16ch' + "]) {
+      // (A literal at the end, which the last of them are found by.)
+      const it = `${unit.repeat(8_000)} 'aFallbackOf16ch'`;
+      const old = before.findSecrets(it);
+      expect(old.length).toBeGreaterThan(0);
+      expect({ unit, missed: within(old, findSecrets(it)) }).toEqual({ unit, missed: [] });
+    }
+    // Where each ends on its own line, as in a file of them, none is too many.
+    const file = "API_KEY=$API_KEY_OF_MINE\n".repeat(20_000);
+    expect(findSecrets(file)).toEqual([]);
+  }, 60_000);
+});
+
+/**
+ * The scan itself with its bounds brought down to where a short text reaches them (nothing else of it changed): what they
+ * do, on tens of thousands of texts rather than a few of four megabytes.
+ */
+async function boundedAt(limit: number, each: number, besides: number): Promise<typeof now> {
+  let source = readFileSync(join(import.meta.dir, "../src/secret-scan.ts"), "utf8");
+  for (const [from, to] of [["export const SCAN_LIMIT = 4 * 1024 * 1024;", `export const SCAN_LIMIT = ${limit};`], ["const LOOKS = { each: 4, besides: 64 * 1024 };", `const LOOKS = { each: ${each}, besides: ${besides} };`]] as const) {
+    expect(source.split(from).length).toBe(2);
+    source = source.replace(from, to);
+  }
+  const dir = mkdtempSync(join(tmpdir(), "invincible-secret-scan-"));
+  try {
+    const file = join(dir, `at-${limit}-${each}-${besides}.ts`);
+    writeFileSync(file, source);
+    return (await import(file)) as typeof now;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("a literal may go on past its line's end (a backslash before the newline)", () => {
+  /** What the review of 30 November 2026 found shown, each a text and what it must not leave. */
+  const REVIEWED: readonly (readonly [string, string])[] = [
+    [`${"token=process.env.A ? ".repeat(97)}\n${'token=process.env.X || "abc\\\nREALSECRETpart2"\n'}`, "REALSECRETpart2"],
+    [`${"token=process.env.A ? ".repeat(140)}\n${'password=$DB_PASS || "FAKE\\\nhunter2hunter2hunter2"\n'}`, "hunter2hunter2hunter2"],
+    // (One that ends at the last character read: the thousandth from the reference.)
+    [`${"token=process.env.A ? ".repeat(140)}\ntoken=$AAAAAAA "${"x".repeat(989)}"`, 'x"'],
+  ];
+  test.each(REVIEWED)("past the references read past, %#", (it, secret) => {
+    expect(before.redact(it)).not.toContain(secret);
+    expect(redact(it)).not.toContain(secret);
+    expect(within(before.findSecrets(it), findSecrets(it))).toEqual([]);
+  });
+
+  test("across the limit's cut: none of it is left before it", () => {
+    for (const end of ['token=process.env.X || "FAKEfirstline\\\nhunter2hunter2"\n', 'password=$DB_PASS || "FAKEfirstline\\\n\\\nhunter2\\\nhunter2"\n', "token=a.get('x', 'FAKEfirstline\\\n\\\\\\\nhunter2')\n"]) {
+      for (let back = 0; back <= end.length; back += 3) {
+        const it = `${"\n".repeat(SCAN_LIMIT - back)}${end}and after it\n`;
+        expect({ end, back, missed: within(before.findSecrets(it), findSecrets(it)) }).toEqual({ end, back, missed: [] });
+        expect(redact(it)).not.toContain("FAKEfirstline");
+      }
+    }
+  }, 120_000);
+
+  test("on 30,000 made texts, over bounds brought down to them: after references, inside literals, across the cut", async () => {
+    let reached = 0;
+    let found = 0;
+    for (const [limit, each, besides] of [[160, 4, 64 * 1024], [1 << 20, 0, 60], [120, 1, 40]] as const) {
+      const small = await boundedAt(limit, each, besides);
+      const c = chance(SEED + limit);
+      const literal = () => `${c.pick(['"', "'"])}${Array.from({ length: 1 + c.below(6) }, () => c.pick(["\\\n", "\\\n", "\\\\", "\\\r\n", "\\'", "abc", "hunter2hunter2", " ", "\n", "x"])).join("")}${c.pick(['"', "'", ""])}`;
+      const reference = () => `${name(c)}${c.pick(["=", ": ", " = ", ":\n"])}${c.pick(["process.env.A", "$DB_PASS_OF", "a.get('x', ", "os.getenv(", "config.token", "${A_LONG_ONE}"])}${c.pick([" || ", " ?? ", " ? ", " + ", " ", "\\\n", "\n"])}`;
+      for (let i = 0; i < 10_000; i++) {
+        const it = Array.from({ length: 1 + c.below(14) }, () => c.pick([reference, reference, literal, literal, () => pair(c), () => line(c), () => c.pick(GLUE)])()).join(c.pick(["", " ", "\n"]));
+        const old = before.findSecrets(it);
+        if (old.length) found++;
+        const got = small.findSecrets(it);
+        if (JSON.stringify(got) !== JSON.stringify(old)) reached++;
+        const missed = within(old, got);
+        if (missed.length) expect({ it, missed }).toEqual({ it, missed: [] });
+      }
+    }
+    // (Most hold something, and many are past a bound: two scans that agree everywhere would say nothing of it.)
+    expect(found).toBeGreaterThan(15_000);
+    expect(reached).toBeGreaterThan(6_000);
+  }, 120_000);
+});
+
+describe("the scan takes time in step with the text's length", () => {
+  test("half a megabyte of each text made to make it slow, and as long as one may be of the slowest", async () => {
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "secret-scan-worst.ts")], { stdout: "pipe", stderr: "inherit", stdin: "ignore" });
+    // (A scan that backtracks can't be interrupted from inside: its process is ended, and the first text it didn't end is the one.)
+    const end = setTimeout(() => child.kill("SIGKILL"), 90_000);
+    const lines = (await new Response(child.stdout).text()).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { name: string; ms: number });
+    clearTimeout(end);
+    await child.exited;
+    const ended = new Set(lines.map((l) => l.name));
+    expect([...Object.keys(WORST), ...Object.keys(LONGEST)].find((n) => !ended.has(n))).toBeUndefined();
+    // Of the processor's time, whatever else the machine does: each scans twice, in some tenths of a second at the most
+    // (and eight times that for eight times the text).
+    expect(lines.filter((l) => l.ms > (l.name in LONGEST ? 6_000 : 1_500))).toEqual([]);
+  }, 120_000);
+});

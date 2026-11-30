@@ -34,15 +34,102 @@ const PATTERNS: [kind: string, pattern: RegExp][] = [
   ["Invincible invite", /\bgi1\.[A-Za-z0-9_-]{40,}/g],
 ];
 
-/**
- * A credential's name (`password`, `DB_PASSWORD`, `api-key`, `access_token`…), `:` or `=`, and
- * its value: quoted, what redact() leaves (`[redacted …]`, with whatever is stuck to it), or up
- * to the next space.
+/*
+ * What is scanned here may be anyone's words (a server's answer of half a megabyte), read on the node's own thread: every
+ * rule takes time in step with the text's length, whatever the text. A rule that tried again from each character, or
+ * trimmed a run's end by a pattern, took minutes on an answer made for it, and one that nested a repeat in a repeat took
+ * seconds on 51 characters; so what comes before a name is read back from it, once, and ends are trimmed by a loop. The
+ * rules themselves are what they were (secret-scan-linear.test.ts holds them to the scan as it stood before), with two
+ * bounds, each of which finds more, never less: SCAN_LIMIT, and LOOKS.
  */
-const ASSIGNMENT =
-  /\b(?:[A-Za-z0-9]+[_-])*(?:password|passwd|secret|api[_-]?key|access[_-]?key|token)\b["']?\s*[:=]\s*("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|\[redacted[^\]\n]*\]\S*|\S+)/gi;
 
-const NAME = String.raw`[A-Za-z_$][\w$]*`;
+/**
+ * The most characters scanned: whole lines, up to here. What comes after (all of it, where the first line alone is longer)
+ * is one finding, as if all of it were a secret: refused where a finding refuses, and never shown by redact(). What is
+ * found in the lines that are scanned is what a scan of the whole text finds there: only an assignment goes past the line
+ * it began on, to a value still to come, or through a literal that a backslash takes over the line's end, so the cut comes
+ * after neither a name without its value nor a line that ends in a backslash.
+ */
+export const SCAN_LIMIT = 4 * 1024 * 1024;
+
+/**
+ * How far references are read past (literalAfter), in all, for each character of the text, and besides: past it a
+ * reference isn't taken at its word any more: it is found, with the EXPRESSION that could hold a literal beside it.
+ */
+const LOOKS = { each: 4, besides: 64 * 1024 };
+
+/** The last word of a credential's name, and its `:` or `=`: where a value comes next. */
+const NAMED = /(?:password|passwd|secret|api[_-]?key|access[_-]?key|token)\b["']?\s*[:=]\s*/gi;
+
+const isAlnum = (ch: string | undefined): boolean => ch !== undefined && /^[A-Za-z0-9]$/.test(ch);
+
+/** Where the first of `chars` is from a place on, asked from places that only go forward: each character is read once. */
+function ahead(text: string, ch: string): (from: number) => number {
+  let at = -1;
+  return (from) => {
+    if (at < from) {
+      const found = text.indexOf(ch, from);
+      at = found < 0 ? Number.POSITIVE_INFINITY : found;
+    }
+    return at;
+  };
+}
+
+/**
+ * Where a credential's name starts, read back from its last word (`DB_` before `PASSWORD`, `x-api-` before `token`): the
+ * furthest start at a word's beginning. Null: it begins inside a word, so it isn't a name (`mytoken`).
+ */
+function nameStart(text: string, word: number): number | null {
+  let start: number | null = null;
+  for (let at = word; ; ) {
+    const before = text[at - 1];
+    if (!isAlnum(before) && before !== "_") start = at;
+    if ((before !== "_" && before !== "-") || !isAlnum(text[at - 2])) return start;
+    at -= 2;
+    while (isAlnum(text[at - 1])) at--;
+  }
+}
+
+/**
+ * Each assignment in a text: a credential's name (`password`, `DB_PASSWORD`, `api-key`, `access_token`…), `:` or `=`, and
+ * its value: quoted, what redact() leaves (`[redacted …]`, with whatever is stuck to it), or up to the next space.
+ */
+function* assigned(text: string): Generator<{ index: number; end: number; raw: string }> {
+  const line = ahead(text, "\n");
+  const closing = new Map(['"', "'", "`", "]"].map((ch) => [ch, ahead(text, ch)]));
+  /** Where what opened at `from` is closed by `ch` on its own line, or null. */
+  const closed = (ch: string, from: number): number | null => {
+    const at = closing.get(ch)!(from);
+    return at < line(from) ? at + 1 : null;
+  };
+  const spaced = /\S*/y;
+  const word = (from: number): number => ((spaced.lastIndex = from), spaced.exec(text), spaced.lastIndex);
+  const named = new RegExp(NAMED);
+  for (let match = named.exec(text); match; match = named.exec(text)) {
+    const index = nameStart(text, match.index);
+    const from = match.index + match[0].length;
+    const first = text[from];
+    if (index === null || first === undefined) continue;
+    let end: number | null = null;
+    if (first === '"' || first === "'" || first === "`") end = closed(first, from + 1);
+    else if (/^\[redacted$/i.test(text.slice(from, from + 9))) {
+      const bracket = closed("]", from + 9);
+      end = bracket === null ? null : word(bracket);
+    }
+    end ??= word(from);
+    yield { index, end, raw: text.slice(from, end) };
+    named.lastIndex = end;
+  }
+}
+
+/** A text without the run of `chars` it ends in. */
+function trimEnd(text: string, chars: string): string {
+  let end = text.length;
+  while (end > 0 && chars.includes(text[end - 1]!)) end--;
+  return text.slice(0, end);
+}
+
+const DOTTED = /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*/;
 /** Words a value is named after when it's a variable, not the thing itself. */
 const CREDENTIAL_WORD = /(?:password|passwd|secret|key|token|credential|auth)s?$/i;
 /** Where a value comes from when it's read in code: the environment, configuration, the caller. */
@@ -55,10 +142,24 @@ const GETTER = /^(?:get|read|fetch|load|lookup|require|resolve)|(?:env|environ|s
  * the end of a word (`oauth2Token`, `S3_KEY`). `Tr0ub4dor3x` is a password with a dot before it.
  */
 function conventional(name: string): boolean {
-  const bare = name.replace(/^[$_]+|[$_]+$/g, "");
+  const bare = trimEnd(name, "$_").replace(/^[$_]+/, "");
   return bare
     .split(/[_$]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/)
     .every((word) => /^(?:[A-Z]+|[A-Z]?[a-z]+)[0-9]*$/.test(word));
+}
+
+/** Whether what follows a name calls it: `(…)`, with calls one deep inside, closed (and no more than `,;)` after it) or open. */
+function called(rest: string): "closed" | "open" | null {
+  if (rest[0] !== "(") return null;
+  let at = 1;
+  for (; at < rest.length && rest[at] !== ")"; at++) {
+    if (rest[at] !== "(") continue;
+    do at++;
+    while (at < rest.length && rest[at] !== "(" && rest[at] !== ")");
+    if (rest[at] !== ")") return null;
+  }
+  if (at === rest.length) return "open";
+  return trimEnd(rest.slice(at + 1), ",;)") === "" ? "closed" : null;
 }
 
 /**
@@ -78,18 +179,18 @@ function judge(value: string): "credential" | "harmless" | "reference" {
   if (/^(?:\*{4,}|x{4,}|X{4,}|•{4,}|\.{3,}|…)$/.test(value)) return "harmless"; // masked
   if (/^\[redacted(?: [^\]]*)?\]$/i.test(value)) return "harmless"; // exactly what redact() leaves
   if (/^(?:undefined|null|none|nil|true|false)$/i.test(value)) return "harmless";
-  if (/^your[-_]?(?:[a-z]+[-_]?)*(?:key|token|secret|password)(?:[-_]?here)?$/i.test(value)) return "harmless"; // your-key-here
-  const path = new RegExp(`^(${NAME}(?:\\??\\.${NAME})*)(.*)$`).exec(value);
-  if (path) {
-    const [, dotted, rest] = path as unknown as [string, string, string];
+  if (/^your[a-z_-]*(?:key|token|secret|password)(?:[-_]?here)?$/i.test(value) && !/[-_]{2}/.test(value)) return "harmless"; // your-key-here
+  const dotted = DOTTED.exec(value)?.[0];
+  if (dotted && !/[\n\r\u2028\u2029]/.test(value)) {
+    const rest = value.slice(dotted.length);
     const parts = dotted.split(/\??\./);
     if (!parts.every(conventional)) return "credential";
     const root = parts[0]!;
     const leaf = parts.at(-1)!;
     // A call that fetches it: request.headers.get(…), os.getenv("TOKEN"), getToken(). Closed, with
     // nothing after it, or (a method, cut at a space) open.
-    const call = /^\((?:[^()]|\([^()]*\))*(\))?[,;)]*$/.exec(rest);
-    if (call && (call[1] ? parts.length > 1 || /^[a-z_$]/.test(dotted) : parts.length > 1)) return "reference";
+    const call = called(rest);
+    if (call && (call === "closed" ? parts.length > 1 || /^[a-z_$]/.test(dotted) : parts.length > 1)) return "reference";
     // Read from somewhere: process.env.API_KEY, config.token, creds.password, os.environ["TOKEN"]
     // (a variable is lower-case and has no digits: Summer2024.Secret is a password).
     const read = parts.length > 1 && (CODE_ROOT.test(root) || (CREDENTIAL_WORD.test(leaf) && /^[a-z_$][A-Za-z_$]*$/.test(root)));
@@ -109,17 +210,19 @@ function judge(value: string): "credential" | "harmless" | "reference" {
  * EXPRESSION characters ahead.
  */
 const EXPRESSION = 1000;
-function literalAfter(text: string, from: number): number {
+function literalAfter(text: string, from: number, looked: (chars: number) => void): number {
   const open: { bracket: string; lookup: boolean }[] = [];
   let previous = ""; // the last character that isn't a space
   const stop = Math.min(text.length, from + EXPRESSION);
-  for (let i = from; i < stop; i++) {
+  let i = from;
+  const ended = (end: number, readTo = i): number => (looked(Math.min(readTo, stop) - from + 1), end);
+  for (; i < stop; i++) {
     const ch = text[i]!;
-    if (ch === "\n" || ch === "`") return -1;
+    if (ch === "\n" || ch === "`") return ended(-1);
     if (ch === '"' || ch === "'") {
       let end = i + 1;
       while (end < stop && text[end] !== ch && text[end] !== "\n") end += text[end] === "\\" ? 2 : 1;
-      if (end >= stop || text[end] !== ch) return -1;
+      if (end >= stop || text[end] !== ch) return ended(-1, end);
       const literal = text.slice(i + 1, end);
       let after = end + 1;
       while (after < stop && /\s/.test(text[after]!)) after++;
@@ -129,7 +232,7 @@ function literalAfter(text: string, from: number): number {
         !!top?.lookup &&
         ((top.bracket === "(" && previous === "(" && (next === ")" || next === ",")) || (top.bracket === "[" && previous === "[" && next === "]")) &&
         /^[\w.:/@-]+$/.test(literal);
-      if (literal.length >= 8 && !looksUp) return end + 1;
+      if (literal.length >= 8 && !looksUp) return ended(end + 1, end);
       previous = ch;
       i = end;
       continue;
@@ -141,31 +244,59 @@ function literalAfter(text: string, from: number): number {
       const leaf = before.split(/\??\./).at(-1) ?? "";
       open.push({ bracket: ch, lookup: ch === "(" ? GETTER.test(leaf) : ch === "[" && (before !== "" || previous === "]" || previous === ")") });
     } else if (ch === ")" || ch === "]" || ch === "}") {
-      if (!open.length) return -1;
+      if (!open.length) return ended(-1);
       open.pop();
-    } else if ((ch === "," || ch === ";") && !open.length) return -1;
+    } else if ((ch === "," || ch === ";") && !open.length) return ended(-1);
     if (!/\s/.test(ch)) previous = ch;
   }
-  return -1;
+  return ended(-1);
 }
 
-function assignments(text: string): SecretFinding[] {
+/** How much of a text is scanned (SCAN_LIMIT): all of it, or whole lines, the last of them ended by its newline alone. */
+function scannedTo(text: string): number {
+  if (text.length <= SCAN_LIMIT) return text.length;
+  const before = (at: number): number => {
+    while (at > 0 && /\s/.test(text[at - 1]!)) at--;
+    return at;
+  };
+  for (let cut = text.lastIndexOf("\n", SCAN_LIMIT - 1) + 1; ; ) {
+    if (text[cut - 2] === "\\") {
+      cut = text.lastIndexOf("\n", cut - 2) + 1;
+      continue;
+    }
+    let at = before(cut);
+    if (text[at - 1] === ":" || text[at - 1] === "=") at = before(at - 1);
+    if (text[at - 1] === '"' || text[at - 1] === "'") at--;
+    if (!/(?:password|passwd|secret|api[_-]?key|access[_-]?key|token)$/i.test(text.slice(Math.max(0, at - 16), at))) return cut;
+    cut = text.lastIndexOf("\n", at - 1) + 1;
+  }
+}
+
+/** The assignments in a text that hold a credential, and (`unread`) the references past LOOKS, found without being read past. */
+function assignments(text: string): { out: SecretFinding[]; unread: SecretFinding[] } {
   const out: SecretFinding[] = [];
-  for (const match of text.matchAll(ASSIGNMENT)) {
-    const raw = match[1]!;
+  const unread: SecretFinding[] = [];
+  let looks = LOOKS.each * text.length + LOOKS.besides;
+  for (const { index, end: ends, raw } of assigned(text)) {
     const quoted = /^(["'`]).*\1$/s.test(raw);
     // Unquoted, it ends where the sentence or the Markdown does: `export API_KEY=<key>`; …
-    const value = quoted ? raw.slice(1, -1) : raw.replace(/[`'".,;:!?]+$/, "");
+    const value = quoted ? raw.slice(1, -1) : trimEnd(raw, "`'\".,;:!?");
     const verdict = judge(value);
     if (verdict === "credential") {
-      out.push({ kind: "password assignment", index: match.index!, length: match[0].length });
+      out.push({ kind: "password assignment", index, length: ends - index });
     } else if (verdict === "reference" && !quoted) {
+      const from = ends - raw.length;
+      if (looks <= 0) {
+        // (As far as a literal beside it could go: over its line's end too, as one does after a backslash.)
+        unread.push({ kind: "password assignment", index, length: Math.max(ends, Math.min(text.length, from + EXPRESSION)) - index });
+        continue;
+      }
       // The unquoted value was cut at a space: what follows it in the same expression counts too.
-      const end = literalAfter(text, match.index! + match[0].length - raw.length);
-      if (end > 0) out.push({ kind: "password assignment", index: match.index!, length: end - match.index! });
+      const end = literalAfter(text, from, (chars) => (looks -= chars));
+      if (end > 0) out.push({ kind: "password assignment", index, length: end - index });
     }
   }
-  return out;
+  return { out, unread };
 }
 
 /** Subresource integrity (npm's lockfiles, <script integrity>): a hash, exactly its length. */
@@ -206,18 +337,30 @@ function highEntropyTokens(text: string, opts: ScanOptions): SecretFinding[] {
   return out;
 }
 
-export function findSecrets(text: string, opts: ScanOptions = {}): SecretFinding[] {
+export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFinding[] {
+  const cut = scannedTo(whole);
+  const text = whole.slice(0, cut);
   const findings: SecretFinding[] = [];
   for (const [kind, pattern] of PATTERNS) {
     for (const match of text.matchAll(pattern)) findings.push({ kind, index: match.index!, length: match[0].length });
   }
-  findings.push(...assignments(text));
-  for (const finding of highEntropyTokens(text, opts)) {
-    if (!findings.some((f) => finding.index < f.index + f.length && f.index < finding.index + finding.length)) {
-      findings.push(finding);
-    }
+  const { out, unread } = assignments(text);
+  for (const finding of out) findings.push(finding);
+  findings.sort((a, b) => a.index - b.index);
+  // A token inside what was found already is no finding of its own: both in order of where they are, read side by side.
+  const tokens: SecretFinding[] = [];
+  let next = 0;
+  let covered = 0;
+  for (const token of highEntropyTokens(text, opts)) {
+    for (; next < findings.length && findings[next]!.index < token.index + token.length; next++) covered = Math.max(covered, findings[next]!.index + findings[next]!.length);
+    if (covered <= token.index) tokens.push(token);
   }
-  return findings.sort((a, b) => a.index - b.index);
+  for (const token of tokens) findings.push(token);
+  // (Beside the tokens, never in their place: one that lies partly in what wasn't read is found whole, as ever.)
+  for (const finding of unread) findings.push(finding);
+  findings.sort((a, b) => a.index - b.index);
+  if (cut < whole.length) findings.push({ kind: "text too long to scan", index: cut, length: whole.length - cut });
+  return findings;
 }
 
 /** Replace known secret values and anything secret-shaped with a marker (what `opts` says is public aside). */
@@ -231,8 +374,13 @@ export function redact(text: string, knownValues: (string | null | undefined)[] 
     if (last && f.index < last.end) last.end = Math.max(last.end, f.index + f.length);
     else spans.push({ index: f.index, end: f.index + f.length, kind: f.kind });
   }
-  for (const s of [...spans].reverse()) out = `${out.slice(0, s.index)}[redacted ${s.kind}]${out.slice(s.end)}`;
-  return out;
+  let at = 0;
+  const parts: string[] = [];
+  for (const s of spans) {
+    parts.push(out.slice(at, s.index), `[redacted ${s.kind}]`);
+    at = s.end;
+  }
+  return parts.join("") + out.slice(at);
 }
 
 export const SECRET_REDIRECT =
