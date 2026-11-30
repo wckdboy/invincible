@@ -2,7 +2,6 @@ import type { ConversationSummary, ProjectView, TeamChangedFile, TeamTask } from
 import type { ChatState } from "@invincible/core/turns";
 import type { AgentState } from "./agent-state.ts";
 import { mainPull } from "./chats.ts";
-import type { Verdict } from "./steps.ts";
 import { projectKey, type Work, type WorkTask } from "./work.ts";
 
 /*
@@ -129,27 +128,33 @@ export function age(at: number, now: number): string {
 
 /**
  * What a desk's thread header names beside its title (views/task.ts, from 1024 px), as T3 Code's does:
- *  - its verdict as its proof allows it (lib/steps.ts verdictOf), toned as its row and its card are (lib/work.ts);
  *  - the branch its fix is on, or else the commit its work began from (kept, or read from its VM: `base`);
  *  - its pull request: where it was shipped, or the one its fix is on (a fix is always GitHub's: TeamTaskFix).
+ * Never its verdict: its proof says that, once (proofLineShown; the lead's word, 30 November 2026).
  */
 export interface ThreadChips {
-  verdict: { word: string; tone: "ok" | "failed" | "neutral"; proven: boolean } | null;
   branch: { text: string; title: string } | null;
   pr: { number: number; url: string } | null;
 }
 
-export function threadChips(task: Pick<TeamTask, "shipped" | "fix" | "changes">, verdict: { word: string; verdict: Verdict } | null, base: string | null = null): ThreadChips {
-  const failed = verdict?.verdict === "failed" || verdict?.verdict === "rejected" || verdict?.verdict === "gave-up";
+export function threadChips(task: Pick<TeamTask, "shipped" | "fix" | "changes">, base: string | null = null): ThreadChips {
   const from = task.changes?.base ?? base;
   const fix = task.fix;
   // (A pull request's chip only where one was opened: a ship sent without one has its branch's address.)
   const shipped = task.shipped?.pr && task.shipped.pull !== false ? { number: task.shipped.pr, url: task.shipped.url } : null;
   return {
-    verdict: verdict ? { word: verdict.word, tone: verdict.verdict === "proven" ? "ok" : failed ? "failed" : "neutral", proven: verdict.verdict === "proven" } : null,
     branch: fix ? { text: fix.branch, title: `On ${fix.branch}` } : from ? { text: `from ${from.slice(0, 8)}`, title: `Its work began from ${from}` } : null,
     pr: shipped ?? (fix?.pr ? { number: fix.pr, url: `https://github.com/${encodeURIComponent(fix.owner)}/${encodeURIComponent(fix.repo)}/pull/${fix.pr}` } : null),
   };
+}
+
+/**
+ * Whether a task's thread draws its proof line (its verdict, and the way to its proof): not while its proof's summary is
+ * beside the thread (a desk's panel on Proof; between 768 and 1023 px its details card), whose title says it. A task says
+ * its verdict once on a screen (the lead's word, 30 November 2026): there, or on this line; never in its header too.
+ */
+export function proofLineShown(o: { wide: boolean; desk: boolean; details: boolean; tab: PanelTab }): boolean {
+  return !(o.wide && o.details && (!o.desk || o.tab === "proof"));
 }
 
 /** What a desk's Run details panel holds, Proof first so the verdict and gates speak before the diff. */

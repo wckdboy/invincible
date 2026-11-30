@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationSummary, ProjectView } from "@invincible/core";
-import { age, changesLine, chatState, hunksOf, PANEL_TABS, panelTab, threadChips, threadsOf } from "./threads.ts";
+import { age, changesLine, chatState, hunksOf, PANEL_TABS, panelTab, proofLineShown, threadChips, threadsOf } from "./threads.ts";
 import type { Work, WorkProject, WorkTask } from "./work.ts";
 
 /*
@@ -138,20 +138,14 @@ describe("threadChips", () => {
   const base = "0123456789abcdef0123456789abcdef01234567";
   const fix = { connector: "gh", owner: "wckdboy", repo: "invincible", branch: "fix/sync-order", pr: 42, head: "f".repeat(40) };
 
-  test("its verdict, toned as its row is: proven in green with its check, a failure in red, the rest quiet", () => {
-    const tone = (verdict: Parameters<typeof threadChips>[1]) => threadChips({}, verdict).verdict;
-    expect(tone({ word: "Proven", verdict: "proven" })).toEqual({ word: "Proven", tone: "ok", proven: true });
-    expect(tone({ word: "Reviewed, not proven", verdict: "reviewed" })).toEqual({ word: "Reviewed, not proven", tone: "neutral", proven: false });
-    for (const verdict of ["failed", "rejected", "gave-up"] as const) expect(tone({ word: "x", verdict })?.tone).toBe("failed");
-    for (const verdict of ["stopped", "unverified"] as const) expect(tone({ word: "x", verdict })?.tone).toBe("neutral");
-    // In hand: no verdict yet.
-    expect(tone(null)).toBeNull();
+  test("a desk's header names its branch and its pull request, as T3 Code's does, never its verdict: its proof says that, once", () => {
+    expect(threadChips({ fix }, null)).toEqual({ branch: { text: "fix/sync-order", title: "On fix/sync-order" }, pr: { number: 42, url: "https://github.com/wckdboy/invincible/pull/42" } });
   });
 
   test("the branch its fix is on, or else the commit its work began from, kept or read from its VM", () => {
     expect(threadChips({ fix }, null).branch).toEqual({ text: "fix/sync-order", title: "On fix/sync-order" });
     expect(threadChips({ changes: { artifact: "art_AAAAAAAAAAAAAAAAAAAAAA", files: 2, base } }, null).branch).toEqual({ text: "from 01234567", title: `Its work began from ${base}` });
-    expect(threadChips({}, null, base).branch?.text).toBe("from 01234567");
+    expect(threadChips({}, base).branch?.text).toBe("from 01234567");
     expect(threadChips({}, null).branch).toBeNull();
   });
 
@@ -195,5 +189,17 @@ describe("panelTab", () => {
     expect(panelTab("proof")).toBe("proof");
     expect(panelTab("changes")).toBe("changes");
     expect(panelTab("details")).toBe("details");
+  });
+});
+
+describe("where a desk's task says its verdict", () => {
+  test("once: on the thread's proof line, but not while its proof's summary is beside the thread, whose title says it", () => {
+    // A desk with its panel on Proof, or between 768 and 1023 px with its details beside the thread: the summary says it.
+    expect(proofLineShown({ wide: true, desk: true, details: true, tab: "proof" })).toBe(false);
+    expect(proofLineShown({ wide: true, desk: false, details: true, tab: "changes" })).toBe(false);
+    // Its panel on Changes or Details, or closed, or a phone (its proof a sheet): the thread's line says it.
+    expect(proofLineShown({ wide: true, desk: true, details: true, tab: "changes" })).toBe(true);
+    expect(proofLineShown({ wide: true, desk: true, details: false, tab: "proof" })).toBe(true);
+    expect(proofLineShown({ wide: false, desk: false, details: true, tab: "proof" })).toBe(true);
   });
 });

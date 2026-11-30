@@ -19,7 +19,7 @@ import { judgedLine, neverReached, STEER_WORDS, steerAction, steerHint, steersWa
 import { handedFrom, sensitiveLine, shippedLine, steppedLine, taskActions, taskEnd } from "../lib/task-card.ts";
 import { shipOffered } from "../lib/ship.ts";
 import { teamSpeaker } from "../lib/team.ts";
-import { changesLine, hunksOf, PANEL_TABS, type PanelTab, panelTab as parsePanelTab, type ThreadChips, threadChips } from "../lib/threads.ts";
+import { changesLine, hunksOf, PANEL_TABS, type PanelTab, panelTab as parsePanelTab, proofLineShown, type ThreadChips, threadChips } from "../lib/threads.ts";
 import { runTimeline } from "../lib/run-timeline.ts";
 import { giveAgain } from "../lib/timeline.ts";
 import { duration, relativeTime } from "../lib/time.ts";
@@ -138,7 +138,6 @@ function headChips(chips: ThreadChips): HTMLElement {
   return h(
     "span",
     { class: "thread-chips" },
-    chips.verdict ? badge(chips.verdict.word, chips.verdict.tone, chips.verdict.proven ? "check" : undefined) : null,
     chips.branch ? h("span", { class: "thread-chip mono", title: chips.branch.title }, icon("branch", { size: 12 }), h("span", { class: "ellipsis" }, chips.branch.text)) : null,
     chips.pr ? h("a", { class: "thread-chip", href: chips.pr.url, target: "_blank", rel: "noopener noreferrer", title: "Its pull request" }, icon("external", { size: 12 }), `#${chips.pr.number}`) : null,
   );
@@ -504,7 +503,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
   function drawHead(n: Now, force = false): void {
     const working = n.task.status === "running";
     const state = taskState(n.task);
-    const chips = threadChips(n.task, verdictOf(n.task, factsOfRecord(n.task.record) ?? (trailRead ? factsOfProof(proofOf(n.task, trail.entries)) : null)), changes?.base ?? null);
+    const chips = threadChips(n.task, changes?.base ?? null);
     const version = JSON.stringify([n.task.title, n.project, n.name, n.agent?.avatar, working, state, shownDetails, wide.matches, chips, desk.matches, terminalShown, terminalOf(n)?.id]);
     if (version === headVersion && !force) return;
     headVersion = version;
@@ -559,15 +558,18 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
   };
 
   /** Whether its proof's summary is on screen beside the thread (a desk's panel on Proof, or the details beside it), and
-   * so holds its one next step: the thread's proof card then shows only its line, so a screen has one accent. */
-  const summaryShown = (): boolean => wide.matches && shownDetails && (!desk.matches || panelTab === "proof");
+   * so says its verdict and holds its one next step: the thread then draws no proof line (lib/threads.ts proofLineShown),
+   * so a screen says its verdict once and has one accent. */
+  const summaryShown = (): boolean => !proofLineShown({ wide: wide.matches, desk: desk.matches, details: shownDetails, tab: panelTab });
 
   /** What proves it, apart from what the agent says: its verdict on one line (the owner's word, 27 November 2026: "Proof
    * is one line with its verdict, expandable"), which opens its summary (summaryView): on a desk in its panel, beside
-   * the thread from 768 px, in a sheet on a phone. Its answers under it, unless the summary beside it holds them. */
+   * the thread from 768 px, in a sheet on a phone; its answers under it. None while that summary is beside the thread,
+   * which says it. */
   function proofCard(n: Now, proof: Proof): HTMLElement | null {
     const task = n.task;
     if (task.status !== "done" && task.status !== "failed") return null;
+    if (summaryShown()) return null;
     const verified = task.status === "done" && task.verified;
     const s = proofSummary(task, proof, { files: changedFiles() });
     const files = s.files?.files ?? 0;
@@ -593,7 +595,7 @@ export const taskView: View = (root, ctx, { scope, opts }) => {
         warned ? h("span", { class: "proof-warned", title: [...s.caveats, proof.sameModel ? "The review was by the same model that did the work: no other reviewer model could answer." : null].filter(Boolean).join(" "), "aria-label": "A warning, in its proof" }, icon("alert", { size: 13 })) : null,
         icon("chevron-right", { size: 14, class: "chev" }),
       ),
-      actions.length && !summaryShown()
+      actions.length
         ? h(
             "div",
             { class: "proof-acts" },
