@@ -1924,7 +1924,8 @@ internet, so it is off until you open it, and small.
     (`whyTheirs`: an agent's proposal, the primary's own, an outcome's step, work taken up): while they wait, work whose goal
     holds the whole goal asked, or whose goal or title is the goal or title asked, is yours to give, approve or take up; for
     a day after they ended without your yes (declined, or withdrawn as the app's access ended), work whose goal is the whole
-    goal asked; and another node's beyond your grant, by its whole goal too. Words are their letters and numbers alone, with
+    goal asked. Another node's beyond your grant, waiting or ended in that day, is held by its whole goal on all three,
+    giving, approving and taking up: refused rather than missed. Words are their letters and numbers alone, with
     nothing that isn't seen among them. Work made before they were asked for is the primary's still, as is what you gave in them
     yourself, and what gives either again or fixes it in words it had already. Your own giving is never held, and your Give again of an ask is your yes to
     it. What the primary reads of a room marks an app's work;
