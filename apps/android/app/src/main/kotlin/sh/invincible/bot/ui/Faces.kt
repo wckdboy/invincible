@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,7 +61,9 @@ import sh.invincible.bot.core.NodeError
 fun GlassDialog(app: AppModel, id: String, name: String, profile: Json?, done: () -> Unit) {
     val now = remember(id, profile) { Glass.of(id, profile) }
     // (What the node would give it now: after the glass the others wear, as the node reckons it.)
-    val others = app.table.value.snapshot?.agents.orEmpty().filter { it.id != id }.map { Glass.of(it.id, it.avatar) }
+    // (Followed while it is open: an agent added or given another glass meanwhile changes what is left to give.)
+    val table by app.table.collectAsState()
+    val others = remember(table.snapshot, id) { table.snapshot?.agents.orEmpty().filter { it.id != id }.map { Glass.of(it.id, it.avatar) } }
     var chosenColor by remember(id) { mutableStateOf<Int?>(null) }
     var chosenShape by remember(id) { mutableStateOf<Int?>(null) }
     var touched by remember(id) { mutableStateOf(false) }
