@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ElicitRequestSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import {
   type BuiltMcpCall,
@@ -46,6 +47,11 @@ export interface McpContext {
    * back. Absent: the client says it takes none, and a server asks nothing.
    */
   elicit?: (params: { message?: unknown; requestedSchema?: unknown }, signal?: AbortSignal) => Promise<{ action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean | string[]> }>;
+  /**
+   * A transport of its own for this job instead of streamable HTTP at the manifest's origin: a package's server, over its
+   * sandbox's stdio (mcp-stdio.ts). Everything else here holds as it does for HTTP.
+   */
+  transport?: () => Transport;
 }
 
 /** How long a call that may ask you a question is held at most: the question's wait, and the call's own time beside it. */
@@ -140,7 +146,7 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
   // Everything asked of the server in this job ends with it: its caller's Stop, connecting's time over, the job done.
   const end = new AbortController();
   const job = ctx.signal ? AbortSignal.any([ctx.signal, end.signal]) : end.signal;
-  const transport = new StreamableHTTPClientTransport(new URL(`${manifest.origin}${manifest.mcp.path}`), {
+  const transport = ctx.transport?.() ?? new StreamableHTTPClientTransport(new URL(`${manifest.origin}${manifest.mcp.path}`), {
     fetch: guardedFetch(manifest, ctx.fetch ?? fetch, once, job),
     requestInit: { headers: { "user-agent": "invincible/0.1 (+https://invincible.sh)", ...(manifest.headers ?? {}), ...headers } },
     reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
@@ -166,10 +172,12 @@ async function withMcp<T>(ctx: McpContext, manifest: ConnectorManifest, work: (c
     throw error;
   } finally {
     clearTimeout(late);
-    // (Its goodbye is a courtesy: what it answered isn't held back for one that is never taken.)
-    const gone = setTimeout(() => end.abort(new Error("its goodbye wasn't taken in time")), GOODBYE_MS);
-    await endedBy(job, transport.terminateSession()).catch(() => {});
-    clearTimeout(gone);
+    if (transport instanceof StreamableHTTPClientTransport) {
+      // (Its goodbye is a courtesy: what it answered isn't held back for one that is never taken.)
+      const gone = setTimeout(() => end.abort(new Error("its goodbye wasn't taken in time")), GOODBYE_MS);
+      await endedBy(job, transport.terminateSession()).catch(() => {});
+      clearTimeout(gone);
+    }
     await client.close().catch(() => {});
     end.abort(new Error("the job is over"));
   }
