@@ -80,4 +80,22 @@ class JoiningTest {
         assertNull(Joining.handed("invincible://pair#pair=gi1.nothing"))
         assertNull(Joining.handed("https://keep.example/#pair=" + v["token"].string))
     }
+
+    // Easy Connect's review (29 November 2026): an invite link whose address holds a user (`keep.example.test@evil…`) reads
+    // as one node and goes to another, so it is refused, as core's parseConnectLink and the Apple app refuse it.
+    @Test fun anInviteLinkWhoseAddressHoldsAUserIsRefused() {
+        val token = v["token"].string!!
+        for (link in listOf(
+            "https://keep.example.test@evil.example.test/#pair=$token",
+            "https://user:pass@keep.example.test/#pair=$token",
+            "https://keep.example.test%40x@evil.example.test/#pair=$token",
+            "http://127.0.0.1:7778@evil.example.test/#pair=$token",
+        )) {
+            assertNull(link, Joining.origin(link, invite))
+            assertTrue(link, Joining.holdsUser(link))
+        }
+        // An @ after the address (in the fragment, the query or the path) is no user's.
+        assertEquals("https://keep.example.test", Joining.origin("https://keep.example.test/?x=a@b#pair=$token", invite))
+        assertTrue(!Joining.holdsUser("https://keep.example.test/#pair=$token&x=a@b"))
+    }
 }

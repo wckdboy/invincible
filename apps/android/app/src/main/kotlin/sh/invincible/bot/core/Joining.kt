@@ -96,19 +96,28 @@ class Joining(val invite: Invite, val device: String, private val transport: Pai
     companion object {
         /**
          * Where the pairing requests go: the address the link was made for (where the PWA would have been opened), or,
-         * for a bare invite, the inviting node's own endpoint. Null when that isn't an http(s) address.
+         * for a bare invite, the inviting node's own endpoint. Null when that isn't an http(s) address, and for one that
+         * holds a user (`keep.example.test@evil.example.test`), which reads as one node and goes to another (as core's
+         * parseConnectLink and the Apple app refuse it).
          */
         fun origin(text: String, invite: Invite): String? {
             val trimmed = text.trim()
             val link = if (trimmed.startsWith("gi1.")) invite.e else trimmed
+            if (holdsUser(link)) return null
             return try {
                 val u = URI(link)
                 val scheme = u.scheme?.lowercase()
-                if (scheme !in setOf("http", "https") || u.host.isNullOrEmpty()) return null
+                if (scheme !in setOf("http", "https") || u.host.isNullOrEmpty() || u.rawUserInfo != null) return null
                 URI(scheme, null, u.host, u.port, null, null, null).toString()
             } catch (_: Exception) {
                 null
             }
+        }
+
+        /** Whether a link's address holds a user: an `@` between its `//` and its path, query or fragment. */
+        fun holdsUser(link: String): Boolean {
+            val start = link.indexOf("://").takeIf { it >= 0 }?.plus(3) ?: return false
+            return link.substring(start).takeWhile { it !in "/?#" }.contains('@')
         }
 
         /**
