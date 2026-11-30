@@ -176,7 +176,9 @@ import Observation
             return
         }
         guard let origin = Joining.origin(for: text, invite: invite) else {
-            problem = "That link doesn't say where your node is."
+            problem = Joining.holdsUser(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                ? "That link's address has a name and an @ before its host, so it would go somewhere other than it shows. Ask for a fresh invite."
+                : "That link doesn't say where your node is."
             return
         }
         stage = .asking

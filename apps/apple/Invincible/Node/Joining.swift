@@ -103,13 +103,21 @@ struct Joining: Sendable {
 
     /// Where the pairing requests go: the address the link was made for (where the PWA would have been opened), or, for a
     /// bare invite, the inviting node's own endpoint, as this device speaks to it from then on (`canonical`). Nil when that
-    /// isn't an http(s) address.
+    /// isn't an http(s) address, or holds a user (`https://keep.example.test@evil.example.test/…` reads as one node and goes
+    /// to another: Easy Connect's review, L3). Plain http to any host stays, as a tailnet invite is.
     static func origin(for text: String, invite: Invite) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let link = trimmed.hasPrefix("gi1.") ? invite.e : trimmed
-        guard var parts = URLComponents(string: link), let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme), parts.host?.isEmpty == false else { return nil }
-        (parts.path, parts.query, parts.fragment, parts.user, parts.password) = ("", nil, nil, nil, nil)
+        guard var parts = URLComponents(string: link), let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme), parts.host?.isEmpty == false,
+              parts.percentEncodedUser == nil, parts.percentEncodedPassword == nil, !holdsUser(link) else { return nil }
+        (parts.path, parts.query, parts.fragment) = ("", nil, nil)
         return parts.url.map(canonical)
+    }
+
+    /// Whether a link's address holds a user: an `@` between its `//` and its path, query or fragment.
+    static func holdsUser(_ link: String) -> Bool {
+        guard let start = link.range(of: "://")?.upperBound else { return false }
+        return link[start...].prefix { !"/?#".contains($0) }.contains("@")
     }
 
     /// The address this device speaks to a node at: a node on this machine at 127.0.0.1, which every node holds, never at

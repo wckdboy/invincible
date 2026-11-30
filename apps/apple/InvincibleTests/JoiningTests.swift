@@ -133,6 +133,26 @@ struct JoiningTests {
         #expect(Joining.handed(try link("invincible://pair#pair=gi1.bm90LWFuLWludml0ZQ")) == nil)
         #expect(Joining.handed(try link("https://keep.example.test/#pair=\(pairing.token)")) == nil)
     }
+
+    // L3 of Easy Connect's review (29 November 2026): a link whose address holds a user (`keep.example.test@` before the
+    // host) reads as one node and goes to another, evil.example.test here. Pairing is refused for it, pasted or handed to
+    // the Mac by an `invincible:` link; plain http to a tailnet address keeps working.
+    @MainActor @Test func aLinkWhoseAddressHoldsAUserIsRefusedAndPlainHttpToATailnetStillPairs() throws {
+        for text in [
+            "https://keep.example.test@evil.example.test/#pair=\(pairing.token)",
+            "https://keep.example.test:443@evil.example.test/#pair=\(pairing.token)",
+            "https://@evil.example.test/#pair=\(pairing.token)",
+            "http://user:secret@192.0.2.10:7777/#pair=\(pairing.token)",
+        ] {
+            #expect(Joining.origin(for: text, invite: pairing.invite) == nil, "\(text.prefix(48))")
+            #expect(PairingModel.target(text) == .invite(origin: nil), "\(text.prefix(48))")
+        }
+        let opened = try #require(URL(string: "invincible:https://keep.example.test@evil.example.test/#pair=\(pairing.token)"))
+        let handed = try #require(Joining.handed(opened))
+        #expect(Joining.origin(for: handed, invite: try Invite.decode(handed)) == nil)
+        #expect(Joining.origin(for: "http://192.0.2.10:7777/#pair=\(pairing.token)", invite: pairing.invite)?.absoluteString == "http://192.0.2.10:7777")
+        #expect(Joining.origin(for: "http://keep.tailnet.example.test:7777/#pair=\(pairing.token)", invite: pairing.invite)?.absoluteString == "http://keep.tailnet.example.test:7777")
+    }
 }
 
 final class Recorded<Value: Sendable>: @unchecked Sendable {
