@@ -363,13 +363,13 @@ export function findSecrets(whole: string, opts: ScanOptions = {}): SecretFindin
   return findings;
 }
 
-/** Replace known secret values and anything secret-shaped with a marker (what `opts` says is public aside). */
-export function redact(text: string, knownValues: (string | null | undefined)[] = [], opts: ScanOptions = {}): string {
-  let out = text;
-  for (const value of knownValues) if (value && value.length >= 6) out = out.split(value).join("[redacted]");
-  // One key can match several patterns (an Anthropic key is also an sk-… key): one marker per span.
+/**
+ * A text with what was found in it (findSecrets) replaced by a marker, and what each marker says. One key can match several
+ * patterns (an Anthropic key is also an sk-… key): one marker per span. Put together once, however many there are.
+ */
+export function marked(text: string, findings: readonly SecretFinding[]): { text: string; kinds: string[] } {
   const spans: { index: number; end: number; kind: string }[] = [];
-  for (const f of findSecrets(out, opts)) {
+  for (const f of findings) {
     const last = spans.at(-1);
     if (last && f.index < last.end) last.end = Math.max(last.end, f.index + f.length);
     else spans.push({ index: f.index, end: f.index + f.length, kind: f.kind });
@@ -377,10 +377,17 @@ export function redact(text: string, knownValues: (string | null | undefined)[] 
   let at = 0;
   const parts: string[] = [];
   for (const s of spans) {
-    parts.push(out.slice(at, s.index), `[redacted ${s.kind}]`);
+    parts.push(text.slice(at, s.index), `[redacted ${s.kind}]`);
     at = s.end;
   }
-  return parts.join("") + out.slice(at);
+  return { text: parts.join("") + text.slice(at), kinds: spans.map((s) => s.kind) };
+}
+
+/** Replace known secret values and anything secret-shaped with a marker (what `opts` says is public aside). */
+export function redact(text: string, knownValues: (string | null | undefined)[] = [], opts: ScanOptions = {}): string {
+  let out = text;
+  for (const value of knownValues) if (value && value.length >= 6) out = out.split(value).join("[redacted]");
+  return marked(out, findSecrets(out, opts)).text;
 }
 
 export const SECRET_REDIRECT =

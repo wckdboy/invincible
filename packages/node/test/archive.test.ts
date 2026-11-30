@@ -267,7 +267,18 @@ describe("the guard", () => {
   test("scrub says what it took out and where", () => {
     expect(scrub(`a ${FAKE_KEY} b`, "description")).toEqual({ text: "a [redacted Anthropic API key] b", redactions: [{ where: "description", kind: "Anthropic API key" }] });
     expect(scrub("nothing here", "x")).toEqual({ text: "nothing here", redactions: [] });
+    // One redaction for what overlaps (an Anthropic key is an sk-… key too, and here a credential's value), each where it is.
+    expect(scrub(`token=${FAKE_KEY}\n${FAKE_KEY}, ${FAKE_KEY}`, "f")).toEqual({ text: "[redacted password assignment]\n[redacted Anthropic API key], [redacted Anthropic API key]", redactions: [{ where: "f", kind: "password assignment" }, { where: "f", kind: "Anthropic API key" }, { where: "f", kind: "Anthropic API key" }] });
   });
+
+  test("a text full of secrets is put together in time in step with its length (it's read on the node's own thread)", () => {
+    const text = "token=FAKEFAKE ".repeat(70_000);
+    const from = process.cpuUsage();
+    const { redactions } = scrub(text, "a file");
+    const spent = process.cpuUsage(from);
+    expect(redactions.length).toBe(70_000);
+    expect((spent.user + spent.system) / 1000).toBeLessThan(1_500);
+  }, 60_000);
 
   test("key material and session files by name, private keys by content", () => {
     for (const path of ["id_rsa", ".ssh/config", "secrets.json", "x/.env.local", "cookies.sqlite", "admin.token", "keys.json", "a.p12", ".invincible/keys.json"]) expect(refuseFile(path, enc("x"))).not.toBeNull();

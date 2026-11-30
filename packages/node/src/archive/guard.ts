@@ -1,4 +1,4 @@
-import { findSecrets } from "@invincible/core/secret-scan";
+import { findSecrets, marked } from "@invincible/core/secret-scan";
 
 /*
  * What never enters the archive. Everything the archive keeps may one day be embedded
@@ -16,17 +16,8 @@ export interface Redaction {
 
 /** Text with anything secret-shaped replaced by a marker, and what was taken out. */
 export function scrub(text: string, where: string): { text: string; redactions: Redaction[] } {
-  // One key can match several patterns (an Anthropic key is also an sk-… key): one redaction per span.
-  const spans: { index: number; end: number; kind: string }[] = [];
-  for (const f of findSecrets(text)) {
-    const last = spans.at(-1);
-    if (last && f.index < last.end) last.end = Math.max(last.end, f.index + f.length);
-    else spans.push({ index: f.index, end: f.index + f.length, kind: f.kind });
-  }
-  if (!spans.length) return { text, redactions: [] };
-  let out = text;
-  for (const s of [...spans].reverse()) out = `${out.slice(0, s.index)}[redacted ${s.kind}]${out.slice(s.end)}`;
-  return { text: out, redactions: spans.map((s) => ({ where, kind: s.kind })) };
+  const { text: out, kinds } = marked(text, findSecrets(text));
+  return { text: out, redactions: kinds.map((kind) => ({ where, kind })) };
 }
 
 /** Names that hold keys, credentials or sessions: never stored, whatever they contain. */
