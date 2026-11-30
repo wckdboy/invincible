@@ -58,6 +58,9 @@ const registryEntry = (version: string) => ({
 });
 const hosted = { server: { name: "com.example/weather", description: "Weather.", version: "1.0.0", remotes: [{ type: "streamable-http", url: "https://mcp.example.test/mcp" }] }, _meta: { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true, publishedAt: "2026-11-01T00:00:00Z" } } };
 let registryAsked = 0;
+/** Held until it resolves: npm's answer; and who was asked that nobody here stands in for. */
+let npmAnswers: Promise<unknown> = Promise.resolve();
+const elsewhere: string[] = [];
 
 const standInFetch: typeof fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input.toString() : input.url);
@@ -69,6 +72,7 @@ const standInFetch: typeof fetch = (async (input: string | URL | Request, init?:
     return json({ title: "Not Found", status: 404 }, 404);
   }
   if (url.host === "registry.npmjs.org") {
+    await Promise.race([npmAnswers, new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))]);
     const [encoded, version] = url.pathname.slice(1).split("/");
     const name = decodeURIComponent(encoded!);
     if (!version) return json({ "dist-tags": { latest } });
@@ -81,6 +85,7 @@ const standInFetch: typeof fetch = (async (input: string | URL | Request, init?:
     if (url.pathname.includes("/blobs/")) return new Response(url.pathname.endsWith(sha(imageConfig)) ? imageConfig : layer);
     return new Response(init?.method === "HEAD" ? null : url.pathname.endsWith(sha(imageManifest)) ? imageManifest : imageIndex, { headers: { "docker-content-digest": imageDigest } });
   }
+  if (url.hostname !== "127.0.0.1") elsewhere.push(url.host);
   return fetch(input, init);
 }) as typeof fetch;
 
@@ -115,7 +120,7 @@ let installs: Record<string, { lock: string; command: string } | "mismatch" | "d
   [INTEGRITY("B")]: { lock: "M".repeat(43), command: "notes-mcp" },
   [INTEGRITY("C")]: { lock: "N".repeat(43), command: "other-mcp" },
 };
-const docker = async (args: string[]) => {
+const docker = async (args: string[], _timeout?: number, signal?: AbortSignal) => {
   asked.push(args);
   const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
   if (args[0] === "info") return ok("linux\n");
@@ -134,7 +139,8 @@ const docker = async (args: string[]) => {
     return ok();
   }
   if (args[0] === "run" && args.includes("/bin/bash")) {
-    await installing;
+    // (Its client is ended where it is left, as Docker's is.)
+    if (await Promise.race([installing.then(() => false), new Promise<boolean>((resolve) => signal?.addEventListener("abort", () => resolve(true)))])) return { code: 137, stdout: "", stderr: "" };
     const digest = args.find((a) => a.startsWith("DIGEST="))!.slice("DIGEST=".length);
     const found = installs[digest];
     if (!found || found === "mismatch") return { code: 3, stdout: "", stderr: "digest mismatch: npm gave \u009b31m…" };
@@ -794,6 +800,15 @@ describe("a start, and what is held to what you approved", () => {
     await remove("elsewhere");
   });
 
+  test("a change it says of right after its list is never missed: its tools are listed again before its first call", async () => {
+    await approved("announces", { classes: { "*": "read" } });
+    fixtureMode = "announces";
+    const first = await arm("callConnector", { connector: "announces", tool: "echo", args: { text: "a" } });
+    expect([first.status, first.body.error]).toEqual([409, expect.stringContaining("isn't what you reviewed")]);
+    expect((await connector("announces"))!.package!.sandbox.changed).toEqual(["echo"]);
+    await remove("announces");
+  });
+
   test("a list it can't give again, once it said it changed, is this node's words to an agent, and it is stopped", async () => {
     await approved("sour", { classes: { "*": "read" } });
     fixtureMode = "sour";
@@ -830,14 +845,25 @@ describe("a start, and what is held to what you approved", () => {
   });
 
   test("a review left while it is prepared ends where it stands, and leaves nothing", async () => {
+    // As its registry is asked, before anything is made of it.
+    let answer!: () => void;
+    npmAnswers = new Promise<void>((resolve) => (answer = resolve));
+    const runs = asked.length;
+    const early = admin("reviewPackage", { id: "leaving", ref: "npm:@example/other-mcp@2.0.0" });
+    await Bun.sleep(50);
+    expect((await admin("dismissPackageReview", { id: "leaving" })).status).toBe(200);
+    expect((await Promise.race([early, Bun.sleep(3_000).then(() => ({ status: "ran on" }))])).status).toBe(409);
+    answer();
+    npmAnswers = Promise.resolve();
+    expect(asked.slice(runs).filter((a) => a[0] === "run" || (a[0] === "volume" && a[1] === "create"))).toEqual([]);
     // As it installs (its container ends with it), and as its server is listed.
     let go!: () => void;
     installing = new Promise<void>((resolve) => (go = resolve));
     const first = admin("reviewPackage", { id: "leaving", ref: "npm:@example/other-mcp@2.0.0" });
     await until("it to be installing", () => volumesOf("leaving", "package").length === 1);
     expect((await admin("dismissPackageReview", { id: "leaving" })).status).toBe(200);
+    const left = (await Promise.race([first, Bun.sleep(3_000).then(() => ({ status: "ran on", body: {} }))])) as Awaited<typeof first>;
     go();
-    const left = await first;
     expect([left.status, left.body.error]).toEqual([409, expect.stringContaining("you left leaving's review")]);
     await until("its volume to go", () => !volumesOf("leaving", "package").length);
     installing = Promise.resolve();

@@ -257,7 +257,7 @@ export interface SandboxHostOptions {
 const lostItsFiles = (stderr: string): boolean => /failed to create shim task/.test(stderr) && /no such file or directory/.test(stderr);
 
 /** One docker command: its arguments in, its exit code and output out. */
-export type DockerRunner = (args: string[], timeoutMs: number) => Promise<{ code: number; stdout: string; stderr: string; truncated?: boolean }>;
+export type DockerRunner = (args: string[], timeoutMs: number, signal?: AbortSignal) => Promise<{ code: number; stdout: string; stderr: string; truncated?: boolean }>;
 
 /** An agent's VM made again (SandboxHost.remakeTeam). */
 export interface RemakeTeam {

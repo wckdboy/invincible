@@ -88,18 +88,16 @@ describe("an install", () => {
   });
 
   test("one that is left while it runs ends then, and leaves nothing", async () => {
-    let end: (r: { code: number }) => void = () => {};
     const asked: string[][] = [];
     const host = new McpServerHost({
       node: "n1",
       root,
       bin: "/usr/bin/docker",
       pause: async () => {},
-      runner: async (args) => {
+      runner: async (args, _timeout, signal) => {
         asked.push(args);
-        // (Its container, removed, ends its client.)
-        if (args[0] === "rm" && args.some((a) => a.includes("-install-"))) end({ code: 137 });
-        if (args[0] === "run" && args.includes("/bin/bash")) return { stdout: "", stderr: "", ...(await new Promise<{ code: number }>((resolve) => (end = resolve))) };
+        // (Its client is ended by its leaving; its container goes by its name after.)
+        if (args[0] === "run" && args.includes("/bin/bash")) return await new Promise((resolve) => signal?.addEventListener("abort", () => resolve({ code: 137, stdout: "", stderr: "" })));
         return { code: 0, stdout: "", stderr: "" };
       },
     });
@@ -109,6 +107,43 @@ describe("an install", () => {
     leaving.abort(new Error("you left it"));
     await expect(installing).rejects.toThrow("you left it");
     expect(asked.filter((a) => a[0] === "volume").map((a) => a[1])).toEqual(["create", "rm"]);
+    expect(asked.some((a) => a[0] === "rm" && a.some((x) => x.includes("-install-")))).toBe(true);
+    // Left at any step of it, it ends at that one: as its volume is made, as its way out opens, as its container is made.
+    for (const step of ["volume create", "run own", "run way", "exec", "run install"]) {
+      const said: string[] = [];
+      const early = new AbortController();
+      const held: (() => void)[] = [];
+      const slow = new McpServerHost({
+        node: "n1",
+        root,
+        bin: "/usr/bin/docker",
+        pause: async () => {},
+        runner: async (args, _timeout, signal) => {
+          said.push(verb(args));
+          if (!verb(args).startsWith(step)) return { code: 0, stdout: "", stderr: "" };
+          early.abort(new Error("you left it"));
+          if (step !== "run install") return { code: 0, stdout: "", stderr: "" };
+          // (Its client is ended by its leaving, whatever its container does.)
+          return await new Promise((resolve) => {
+            held.push(() => resolve({ code: 137, stdout: "", stderr: "" }));
+            if (signal?.aborted) return resolve({ code: 137, stdout: "", stderr: "" });
+            signal?.addEventListener("abort", () => resolve({ code: 137, stdout: "", stderr: "" }));
+          });
+        },
+      });
+      const over = await Promise.race([slow.install("everything", pkg, { signal: early.signal }).then(() => "installed", (e: Error) => e.message), Bun.sleep(3_000).then(() => "ran on")]);
+      for (const end of held) end();
+      expect([step, over]).toEqual([step, "you left it"]);
+      const order = ["volume create", "run own", "run way", "exec", "run install"];
+      expect([step, order.slice(order.indexOf(step) + 1).filter((later) => said.some((v) => v.startsWith(later)))]).toEqual([step, []]);
+      expect([step, said.at(-1)]).toEqual([step, "volume rm"]);
+    }
+    // A pull, too.
+    const pulling = new AbortController();
+    const puller = new McpServerHost({ node: "n1", root, bin: "/usr/bin/docker", runner: (_args, _t, signal) => new Promise((resolve) => signal?.addEventListener("abort", () => resolve({ code: 137, stdout: "", stderr: "" }))) });
+    const pulled = puller.pull("docker.io/x/y@sha256:z", pulling.signal);
+    pulling.abort(new Error("you left it"));
+    await expect(pulled).rejects.toThrow("you left it");
     // Left before it began, it doesn't.
     const before = asked.length;
     await expect(host.install("everything", pkg, { signal: leaving.signal })).rejects.toThrow("you left it");
@@ -135,7 +170,7 @@ describe("a server", () => {
     // Nothing is given a way out when it declares no origin (its data volume is there already, and given to its user again).
     expect(asked.map(verb)).toEqual(["volume inspect", "run own"]);
     await server.stop();
-    expect(asked.map(verb)).toEqual(["volume inspect", "run own", "rm --force", "rm --force"]);
+    expect(asked.map(verb)).toEqual(["volume inspect", "run own", "rm --force", "rm --force", "ps -a"]);
   });
 
   test("N6: what it keeps is its own after a crash between making its volume and giving it to it", async () => {
@@ -156,6 +191,69 @@ describe("a server", () => {
     refuses = false;
     await broken.host.start("everything", pkg, opts);
     expect(broken.spawned.length).toBe(1);
+  });
+
+  test("Docker's trouble is no answer: what a server keeps is never made anew, and never removed, because Docker didn't say it is there", async () => {
+    const trouble = { code: 1, stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" };
+    const none = { code: 1, stderr: "Error response from daemon: get invincible-mcp-x: no such volume" };
+    // Not answering when it is asked whether it is there: nothing is made, run or removed.
+    const { host, asked, spawned } = standIn((args) => (args[0] === "volume" && args[1] === "inspect" ? trouble : { code: 0 }));
+    await expect(host.start("everything", pkg, opts)).rejects.toThrow(/Docker/);
+    expect([asked.map(verb), spawned]).toEqual([["volume inspect"], []]);
+    // There, and can't be given to its user (or made, and can't be): it stays, and is tried again.
+    for (const inspect of [{ code: 0 }, none]) {
+      const failing = standIn((args) => (args[1] === "inspect" ? inspect : args.includes("/bin/chown") ? trouble : { code: 0 }));
+      await expect(failing.host.start("everything", pkg, opts)).rejects.toThrow(/given to its user/);
+      expect(failing.asked.filter((a) => a[0] === "volume" && a[1] === "rm")).toEqual([]);
+      expect(failing.spawned).toEqual([]);
+    }
+    // Asked of an install's volume or an image, the same: not there is said as that alone.
+    const one = standIn((args) => (args[0] === "volume" ? trouble : { code: 1, stderr: "context deadline exceeded" }));
+    await expect(one.host.hasVolume("x")).rejects.toThrow(/Docker/);
+    await expect(one.host.hasImage("x@sha256:y")).rejects.toThrow(/Docker/);
+    const two = standIn((args) => (args[0] === "volume" ? none : { code: 1, stderr: "Error response from daemon: No such image: x" }));
+    expect([await two.host.hasVolume("x"), await two.host.hasImage("x@sha256:y")]).toEqual([false, false]);
+    // (A fresh install's volume, which nothing is in yet, still goes where it can't be given.)
+    const installing = standIn((args) => (args.includes("/bin/chown") ? trouble : { code: 0 }));
+    await expect(installing.host.install("everything", pkg)).rejects.toThrow(/given to its user/);
+    expect(installing.asked.filter((a) => a[0] === "volume").map((a) => a[1])).toEqual(["create", "rm"]);
+  });
+
+  test("one Docker won't remove isn't forgotten: no second starts on what it keeps while it is there, and it is tried again", async () => {
+    let there = true;
+    const { host, asked, spawned } = standIn((args) => {
+      if (args[0] === "ps") return { code: 0, stdout: there ? `${args.find((a) => a.startsWith("name="))?.slice(6, -1) ?? ""}\n` : "" };
+      if (args[0] === "rm") return there ? { code: 1, stderr: "could not kill container: tried to kill container, but did not receive an exit event" } : { code: 0 };
+      return { code: 0 };
+    });
+    const server = await host.start("everything", pkg, opts);
+    await server.stop();
+    await expect(host.start("everything", pkg, opts)).rejects.toThrow(/last sandbox is still there/);
+    expect(spawned.length).toBe(1);
+    // Another connector's isn't held up by it.
+    await host.start("other", pkg, opts);
+    const removals = asked.filter((a) => a[0] === "rm" && a.at(-1) === server.name).length;
+    expect(await host.retry()).toEqual([server.name]);
+    expect(asked.filter((a) => a[0] === "rm" && a.at(-1) === server.name).length).toBeGreaterThan(removals);
+    there = false;
+    expect(await host.retry()).toEqual([]);
+    await host.start("everything", pkg, opts);
+    expect(spawned.length).toBe(3);
+  });
+
+  test("one left from before this node started that Docker won't remove holds its connector up too", async () => {
+    let there = true;
+    const left = "invincible-mcp-everything-server-0123456789";
+    const { host, spawned } = standIn((args) => {
+      if (args[0] === "ps") return { code: 0, stdout: there ? `${left}\teverything\n` : "" };
+      if (args[0] === "rm") return there ? { code: 1, stderr: "could not kill container" } : { code: 0 };
+      return { code: 0 };
+    });
+    await host.reap();
+    await expect(host.start("everything", pkg, opts)).rejects.toThrow(/last sandbox is still there/);
+    there = false;
+    await host.start("everything", pkg, opts);
+    expect(spawned.length).toBe(1);
   });
 
   test("an image runs as it was measured: pulled by its one manifest's digest, for this kind of machine", async () => {
@@ -187,7 +285,7 @@ describe("a server", () => {
     exit(1);
     await server.stop(); // (the one end it has, under way since it exited)
     const removed = asked.filter((a) => a[0] === "rm");
-    expect(removed.map((a) => a.at(-1)!.replace(/-[0-9a-f]{10}$/, ""))).toEqual(["invincible-mcp-everything-server", "invincible-mcp-everything-server", "invincible-mcp-everything-way"]);
+    expect(removed.map((a) => a.at(-1)!.replace(/-[0-9a-f]{10}$/, ""))).toEqual(["invincible-mcp-everything-server", "invincible-mcp-everything-server", "invincible-mcp-everything-way", "invincible-mcp-everything-way"]);
     // (L2: an image's own VOLUMEs.)
     for (const args of removed) expect(args).toContain("--volumes");
   });
@@ -238,7 +336,7 @@ describe("a server", () => {
   test("its volumes are its node's own, by what they are: another node's on the same Docker are never mounted, listed or removed", async () => {
     const argvs: string[][] = [];
     for (const node of ["n_one", "n_two"]) {
-      const { host, spawned, asked } = standIn((args) => (args[0] === "volume" && args[1] === "inspect" ? { code: 1 } : { code: 0, stdout: "" }), node);
+      const { host, spawned, asked } = standIn((args) => (args[0] === "volume" && args[1] === "inspect" ? { code: 1, stderr: "no such volume" } : { code: 0, stdout: "" }), node);
       await host.start("everything", pkg, opts);
       await host.volumes();
       argvs.push(spawned[0]!.argv.filter((a) => a.includes("dst=/data")));
@@ -251,7 +349,7 @@ describe("a server", () => {
   test("one that never starts on a node without Linux's Docker says why", async () => {
     const mac = new McpServerHost({ node: "n1", root, bin: "/usr/bin/docker", runner: async (args) => (args[0] === "info" ? { code: 0, stdout: "darwin\n", stderr: "" } : { code: 0, stdout: "", stderr: "" }) });
     expect(await mac.unavailable(pkg)).toContain("Linux");
-    const { host } = standIn((args) => (args[0] === "image" ? { code: 1 } : { code: 0 }));
+    const { host } = standIn((args) => (args[0] === "image" ? { code: 1, stderr: "No such image" } : { code: 0 }));
     expect(await host.unavailable(pkg)).toContain("invincible sandbox build");
   });
 });

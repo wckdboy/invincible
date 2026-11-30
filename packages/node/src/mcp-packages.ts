@@ -310,7 +310,7 @@ export class McpPackages {
     const offers: string[] = [];
     try {
       if (input.server) {
-        const view = await registryServer(this.fetch, input.server.name, input.server.version ?? "latest", this.o.registry ? { base: this.o.registry } : {});
+        const view = await registryServer(this.fetch, input.server.name, input.server.version ?? "latest", { signal, ...(this.o.registry ? { base: this.o.registry } : {}) });
         const ships = view.packages.filter((p) => !input.server!.registry || p.registry === input.server!.registry);
         const chosen = ships[0];
         if (!chosen) throw new PackageError(422, `${view.name} ships no package that runs here${view.others.length ? ` (it ships: ${view.others.join(", ")})` : ""}${view.remotes.length ? `; it is hosted: add it by its address (${view.remotes[0]!.url})` : ""}`);
@@ -341,10 +341,11 @@ export class McpPackages {
     // Its pin, as its own registry says; a digest you expect that it doesn't say is refused.
     let pinned: Awaited<ReturnType<typeof pinPackage>>;
     try {
-      pinned = await pinPackage(this.fetch, spec.registry, spec.name, spec.version);
+      pinned = await pinPackage(this.fetch, spec.registry, spec.name, spec.version, signal);
     } catch (error) {
       throw new PackageError(502, said(error));
     }
+    signal.throwIfAborted();
     const expected = input.digest ?? spec.digest;
     if (expected && expected !== pinned.digest) {
       this.o.ledger({ class: "read", resource: "connector.mcp", target: input.id, verdict: "deny", reason: "a package's digest wasn't the one expected", detail: `${spec.registry}:${spec.name} ${spec.version}: its registry says ${pinned.digest.slice(0, 24)}…, not ${expected.slice(0, 24)}…` });
@@ -410,6 +411,7 @@ export class McpPackages {
     let problem: string | null = null;
     let found: Listing = { server: null, tools: [], defined: new Map() };
     let process: McpServerProcess | null = null;
+    signal.throwIfAborted();
     try {
       process = await host.probe(input.id, { ...pkg, reach: [] }, { volume, image, env: standIns });
       // (A stand-in it says back reads as its secret's would where it runs: its definitions are the same either way.)
@@ -602,7 +604,7 @@ export class McpPackages {
     const image = { ref: `${pkg.name}@${measured.manifest}`, labels: measured.labels };
     const here = await host.hasImage(image.ref);
     signal?.throwIfAborted();
-    if (!here) await host.pull(image.ref);
+    if (!here) await host.pull(image.ref, signal);
     this.o.local.query("INSERT OR REPLACE INTO mcp_package_images (name, ref, labels, pulled, at) VALUES (?, ?, ?, ?, ?)").run(imageName(pkg), image.ref, JSON.stringify(image.labels), here ? 0 : 1, this.now());
     return image;
   }
@@ -638,6 +640,7 @@ export class McpPackages {
     const host = this.o.host;
     if (!host) return;
     this.tidiedAt = this.now();
+    await host.retry();
     for (const [id, review] of this.pending) if (review.expires <= this.now()) this.pending.delete(id);
     const volumes = await host.volumes();
     // From here to the removals nothing is awaited: what stands is judged as it is now.
@@ -763,8 +766,12 @@ export class McpPackages {
 
   /** Its tools held to their pins, as its server lists them now: each whose definition isn't the one reviewed is held. */
   private async hold(run: Running): Promise<void> {
-    run.recheck = false;
-    const { defined } = await this.list(run.channel, run.manifest);
+    let defined: Listing["defined"] = new Map();
+    // (Again where it says they changed as they are listed; one that says so each time is listed again at its next job too.)
+    for (let i = 0; i === 0 || (run.recheck && i < 3); i++) {
+      run.recheck = false;
+      ({ defined } = await this.list(run.channel, run.manifest));
+    }
     run.changed = new Map(Object.entries(run.manifest.tools).flatMap(([name, tool]) => (isMcpTool(tool) && !asReviewed(tool, defined) ? [[tool.remote, name] as const] : [])));
     this.held(run);
   }
@@ -847,6 +854,8 @@ export class McpPackages {
     }
     const channel = new StdioMcpServer(process, Object.values(secrets), this.now);
     const run: Running = { key: own.key, manifest, process, channel, startedAt: this.now(), lastUsed: this.now(), changed: new Map(), recheck: false };
+    // (Told from its first word: a change it says of as it is listed is one to list again.)
+    channel.onToolsChanged = () => (run.recheck = true);
     try {
       still();
       await channel.open(60_000);
@@ -861,7 +870,6 @@ export class McpPackages {
       still();
       throw error instanceof ConnectorError ? error : this.unstarted(manifest, "its server didn't start in its sandbox", error);
     }
-    channel.onToolsChanged = () => (run.recheck = true);
     channel.onEnd = (why) => {
       if (this.running.get(manifest.id) === run) this.running.delete(manifest.id);
       void process.stop().then((counts) => this.ended(manifest.id, why instanceof StdioBroken ? why.message : "its channel broke", counts, false));
