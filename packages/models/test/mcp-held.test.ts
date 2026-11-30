@@ -91,7 +91,9 @@ describe("a server that never answers one thing", () => {
         stop.abort(new Error("stopped"));
       }, 400);
       const { how, ms } = await ended(callMcpTool({ vault, signal: stop.signal }, manifest, call));
-      expect(how).toMatchObject({ ok: false, body: "Stopped by you before Held answered." });
+      // (One its tool was asked may have been done.)
+      const said = how as { ok?: boolean; body?: string; unknown?: string };
+      expect([said.ok, said.body, said.unknown]).toEqual(asksItsTool ? [false, "", "you stopped it before an answer came"] : [false, "Stopped by you before Held answered.", undefined]);
       // (At once but for a goodbye, and a task's being called off, each given a moment and no more.)
       expect(ms).toBeLessThan(400 + (asksItsTool ? 4_800 : 1_500));
       // (Nothing of it is left on its way, and one that was never begun with has no goodbye to hear.)

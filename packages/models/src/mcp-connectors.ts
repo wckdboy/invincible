@@ -284,6 +284,8 @@ interface Job {
   secrets: string[];
   elicit?: McpContext["elicit"];
   reached(): number;
+  /** Work of its own, which an answer refused while it goes on ends alone, and not the job. */
+  apart<V>(work: () => Promise<V>): Promise<V>;
 }
 
 async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: (client: Client, timeout: number, job: Job) => Promise<T>, how: { tasks?: boolean; once?: boolean }, mode: "auto" | "legacy", begin: Beginning): Promise<{ value: T; key: string | null; protocol: string | null }> {
@@ -296,6 +298,16 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
   const fenced = <V>(going: Promise<V>): Promise<V> => {
     going.catch(() => {});
     return Promise.race([going, refusal]);
+  };
+  const apart = async <V>(alone: () => Promise<V>): Promise<V> => {
+    const job = refuse;
+    const ended = new Promise<never>((_, reject) => (refuse = reject));
+    ended.catch(() => {});
+    try {
+      return await Promise.race([alone(), ended]);
+    } finally {
+      refuse = job;
+    }
   };
   const { headers, key } = manifest.auth?.scheme === "oauth" ? await endedBy(begin.by, signedIn(ctx, manifest)) : authFor(ctx.vault, manifest);
   const secrets = keyForms(key);
@@ -347,7 +359,7 @@ async function withMcpIn<T>(ctx: McpContext, manifest: ConnectorManifest, work: 
   const timeout = ctx.timeoutMs ?? 120_000;
   try {
     await endedBy(begin.by, fenced(client.connect(transport, { timeout: Math.min(timeout, CONNECT_MS), signal: begin.by })));
-    return { value: await fenced(work(client, timeout, { signal: end, secrets, ...(elicit ? { elicit } : {}), reached: () => reached })), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
+    return { value: await fenced(work(client, timeout, { signal: end, secrets, ...(elicit ? { elicit } : {}), reached: () => reached, apart })), key, protocol: client.getNegotiatedProtocolVersion() ?? null };
   } catch (error) {
     // One of our fences said no (a redirect, another origin, an answer too big), perhaps inside the SDK's own error.
     for (const cause of causes(error)) {
@@ -461,14 +473,13 @@ export async function describeMcpTool(ctx: McpContext, manifest: ConnectorManife
   return value;
 }
 
-/** What the SDK says of a call it never sent. */
-const UNSENT = new Set<SdkErrorCode>([SdkErrorCode.NotConnected, SdkErrorCode.NotInitialized, SdkErrorCode.CapabilityNotSupported, SdkErrorCode.MethodNotSupportedByProtocolVersion]);
 /** What the SDK says of a call the server took up but gave no usable answer to (its time ran out, a malformed result). */
 const ANSWERED = new Set<SdkErrorCode>([SdkErrorCode.RequestTimeout, SdkErrorCode.InvalidResult, SdkErrorCode.UnsupportedResultType]);
 
 type Content = { type: string; text?: string; mimeType?: string; data?: string; uri?: string; resource?: { uri?: string; text?: string } };
 
 const TIMED_OUT = "no answer came in time";
+const FAILED_INSIDE = "it answered that it failed inside";
 
 /**
  * How a call whose request left was lost (its answer may have been, not what it asked), or null where its server said what
@@ -482,9 +493,8 @@ function lostCall(error: unknown): string | null {
     if (cause instanceof ConnectorError || cause instanceof StdioUnsent || neverLeft(cause)) return null;
   }
   // (The SDK's own words for no answer in time, and for a connection that went; a protocol's error is the server's.)
-  if (error instanceof ProtocolError) return error.code === ProtocolErrorCode.InternalError ? "it answered that it failed inside" : null;
+  if (error instanceof ProtocolError) return error.code === ProtocolErrorCode.InternalError ? FAILED_INSIDE : null;
   if (error instanceof SdkError) {
-    if (UNSENT.has(error.code)) return null;
     if (error.code === SdkErrorCode.RequestTimeout) return TIMED_OUT;
     return error.code === SdkErrorCode.ConnectionClosed ? "the connection was lost before an answer came" : "its answer was no result";
   }
@@ -501,7 +511,7 @@ const TaskSchema = z.looseObject({
   ttlMs: z.number().nullable().optional(),
   inputRequests: z.record(z.string(), z.unknown()).optional(),
   result: z.unknown().optional(),
-  error: z.looseObject({ message: z.string().optional() }).optional(),
+  error: z.looseObject({ code: z.number().optional(), message: z.string().optional() }).optional(),
 });
 type Task = z.infer<typeof TaskSchema>;
 /** What a task ends with, as a tool's call would have answered: checked, since nothing but this has read it. */
@@ -602,10 +612,13 @@ async function declaredShape(client: Client, manifest: ConnectorManifest, remote
   return schema;
 }
 
+const UNREAD_SHAPE: Shape = { shape: "unchecked", problem: "its tool's declared shape couldn't be read from the server" };
+
 /** Whether a structured answer has its declared shape, and if not, how not (in words, clipped). */
 async function shapeOf(schema: unknown, value: unknown, secrets: string[]): Promise<Shape> {
   if (!schema || typeof schema !== "object") return { shape: "unchecked", problem: "its tool declares no shape for it" };
-  const { shape, problem } = await checkShape(schema, value);
+  // (No process of its own to be had, no check.)
+  const { shape, problem } = await checkShape(schema, value).catch((): Shape => ({ shape: "unchecked", problem: "it couldn't be checked here" }));
   return { shape, ...(shape === "valid" ? {} : { problem: clip(problem || "it doesn't have that shape", 300, secrets) }) };
 }
 const answerOf = (text: string): CallResult => ({ isError: true, content: [{ type: "text", text }] });
@@ -613,13 +626,14 @@ const answerOf = (text: string): CallResult => ({ isError: true, content: [{ typ
 /**
  * A call its server answered with a task (the tasks extension): asked about at the pace it sets until it ends, what it
  * asks you on the way asked of you, and its result taken as the call's. Stopped by you, its server is asked to stop it;
- * past the longest a call is waited for, it is left to go on at the server, and the answer says so.
+ * past the longest a call is waited for, it is left to go on at the server, and the answer says so. `unknown`: why nobody
+ * knows what came of what it asked, where its server doesn't say (`ours`: nor are the answer's words its own).
  */
 async function followTask(
   client: Client,
   first: Task,
   o: { label: string; secrets: string[]; stop: AbortSignal; own: number; longest: number; until: number; said(p: McpProgress): void; pause(): void; resume(): void; elicit?: McpContext["elicit"]; caller?: AbortSignal },
-): Promise<CallResult> {
+): Promise<{ result: CallResult; unknown?: string; ours?: true }> {
   let task = first;
   let pace = taskPace(first.pollIntervalMs, 2_000 / 1.5);
   const answered = new Set<string>();
@@ -628,10 +642,13 @@ async function followTask(
       o.said({ done: null, total: null, message: said(task.statusMessage, o.secrets) ?? STANDING[task.status] });
       if (task.status === "completed") {
         const result = TaskResult.safeParse(task.result);
-        return result.success ? (result.data as CallResult) : answerOf(`${o.label}'s task ended with no result a tool gives`);
+        return result.success ? { result: result.data as CallResult } : { result: answerOf(`${o.label}'s task ended with no result a tool gives`), unknown: "its task ended with no result a tool gives", ours: true };
       }
-      if (task.status === "failed") return answerOf(`${o.label}'s task failed: ${said(task.error?.message, o.secrets) ?? said(task.statusMessage, o.secrets) ?? "it didn't say why"}`);
-      if (task.status === "cancelled") return answerOf(`${o.label} cancelled its task${said(task.statusMessage, o.secrets) ? `: ${said(task.statusMessage, o.secrets)}` : ""}`);
+      if (task.status === "failed") {
+        const why = said(task.error?.message, o.secrets) ?? said(task.statusMessage, o.secrets) ?? "it didn't say why";
+        return { result: answerOf(`${o.label}'s task failed: ${why}`), ...(task.error?.code === ProtocolErrorCode.InternalError ? { unknown: FAILED_INSIDE } : {}) };
+      }
+      if (task.status === "cancelled") return { result: answerOf(`${o.label} cancelled its task${said(task.statusMessage, o.secrets) ? `: ${said(task.statusMessage, o.secrets)}` : ""}`) };
       if (task.status === "input_required" && task.inputRequests) {
         // Each question once, however often it's listed while it waits: a form's or a page's to you, nothing else.
         const responses: Record<string, unknown> = {};
@@ -643,7 +660,10 @@ async function followTask(
         }
         if (Object.keys(responses).length) await client.request({ method: "tasks/update", params: { taskId: task.taskId, inputResponses: responses } }, Acknowledged, { timeout: o.own, signal: o.stop });
       }
-      if (Date.now() + pace > o.until) return answerOf(`${o.label} is still working on it (its task ${clip(task.taskId, 80, o.secrets)}): Invincible stopped waiting after ${waited(o.longest)}, and the task goes on at the server.`);
+      if (Date.now() + pace > o.until) {
+        const named = `its task ${clip(task.taskId, 80, o.secrets)}`;
+        return { result: answerOf(`${o.label} is still working on it (${named}): Invincible stopped waiting after ${waited(o.longest)}, and the task goes on at the server.`), unknown: `it was still working on it (${named}) when Invincible stopped waiting, after ${waited(o.longest)}`, ours: true };
+      }
       // (The wait between asks is ours, not the server's silence: its clock stops meanwhile.)
       o.pause();
       await waitFor(pace, o.stop);
@@ -668,6 +688,7 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
   let ok: boolean;
   let text: string;
   let asked = false;
+  let taken = false;
   let unknown: string | null = null;
   let over: McpTransport | undefined;
   let structured: ConnectorResult["structured"];
@@ -729,18 +750,24 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
           );
         });
         const task = answer._meta?.[TASK_META];
-        const result =
+        taken = task !== undefined;
+        const { result, ...came }: Awaited<ReturnType<typeof followTask>> =
           task === undefined
-            ? answer
+            ? { result: answer }
             : await followTask(client, TaskSchema.parse(task), { label: manifest.label, secrets, stop, own, longest, until, said: going, pause, resume, ...(job.elicit ? { elicit: job.elicit } : {}), ...(ctx.signal ? { caller: ctx.signal } : {}) });
         // A structured answer, held to its tool's declared shape (read from the server now, or as kept).
-        if (result.structuredContent === undefined || result.isError) return { result, shape: null };
-        const schema = await declaredShape(client, manifest, call.remote, Math.min(own, SHAPE_READ_MS), stop).catch(() => undefined);
-        return { result, shape: schema === undefined ? { shape: "unchecked" as const, problem: "its tool's declared shape couldn't be read from the server" } : await shapeOf(schema, result.structuredContent, secrets) };
+        // (The answer is here: however that goes, it is the call's.)
+        if (result.structuredContent === undefined || result.isError) return { result, came, shape: null };
+        const shape = await job.apart(async () => {
+          const schema = await declaredShape(client, manifest, call.remote, Math.min(own, SHAPE_READ_MS), stop).catch(() => undefined);
+          return schema === undefined ? UNREAD_SHAPE : await shapeOf(schema, result.structuredContent, secrets);
+        }).catch(() => UNREAD_SHAPE);
+        return { result, came, shape };
       },
       { tasks: !given, once: call.class !== "read" },
     );
-    const { result, shape } = done.value;
+    const { result, came, shape } = done.value;
+    if (came.unknown && call.class !== "read") unknown = came.unknown;
     // (A read is no use in another shape. What changes something was done, whatever its answer looks like: saying it failed
     // would have it done again.)
     ok = !result.isError && (call.class !== "read" || shape?.shape !== "invalid");
@@ -756,14 +783,15 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
       if (c.type === "resource_link") return `[link ${c.uri ?? ""}]`;
       return `[${c.type}${c.mimeType ? ` ${c.mimeType}` : ""}${c.data ? `, ${Math.round((c.data.length * 3) / 4)} bytes` : ""}]`;
     });
-    text = parts.join("\n").trim();
+    text = unknown && came.ours ? "" : parts.join("\n").trim();
     if (!text && result.structuredContent !== undefined) text = JSON.stringify(result.structuredContent);
     if (!text && result.toolResult !== undefined) text = JSON.stringify(result.toolResult);
     if (shape?.shape === "invalid") text = `[${manifest.label}'s structured answer doesn't have the shape its tool declares (${shape.problem}): don't rely on it]\n${text}`;
   } catch (error) {
-    // (You stopped it: what it asked may have been done all the same, where it changes something.)
+    // (You stopped it: what it asked may have been done all the same, where it changes something. Taken up as a task, only
+    // what its server says came of the task is what came of it: that it won't be asked about it any more isn't.)
     const stopped = ctx.signal?.aborted === true;
-    if (asked && call.class !== "read") unknown = over?.lost ?? (stopped ? "you stopped it before an answer came" : lostCall(error));
+    if (asked && call.class !== "read") unknown = over?.lost ?? (stopped ? "you stopped it before an answer came" : lostCall(error) ?? (taken ? "it took it up as a task, and couldn't be asked what came of that" : null));
     // The server answered, but refused the call (unknown tool, bad arguments), or took too long, or answered what isn't
     // an answer: that is its answer. Not reaching it at all is a failure to call it.
     const answered = error instanceof ProtocolError || (error instanceof SdkError && ANSWERED.has(error.code));
@@ -772,10 +800,11 @@ export async function callMcpTool(ctx: McpContext, manifest: ConnectorManifest, 
     if (stopped) {
       // You stopped it: that is how it ended (its server was told, and asked to stop its task where it had one).
       ok = false;
-      text = `Stopped by you before ${manifest.label} answered.`;
+      text = unknown ? "" : `Stopped by you before ${manifest.label} answered.`;
     } else if (answered) {
       ok = false;
-      text = unknown === TIMED_OUT || (unknown && over?.lost) ? "" : String((error as Error).message);
+      // (Unknown, what is told of it beside that is its server's own words, or nothing.)
+      text = unknown && (over?.lost || !(error instanceof ProtocolError)) ? "" : String((error as Error).message);
     } else throw error;
   } finally {
     clearTimeout(clock);

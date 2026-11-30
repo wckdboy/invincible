@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type BuiltMcpCall, ConnectorError, type ConnectorManifest } from "@invincible/core";
 import type { Vault } from "@invincible/ledger";
-import { callMcpTool, discoverMcpTools, getMcpPrompt, listMcpPrompts, listMcpResources, readMcpResource } from "../src/mcp-connectors.ts";
+import { callMcpTool, discoverMcpTools, forgetShapes, getMcpPrompt, listMcpPrompts, listMcpResources, readMcpResource } from "../src/mcp-connectors.ts";
 
 /*
  * An MCP server's answer nested as deep as it likes (the A2A review's measure: 20,000 brackets, 40 KB on the wire, which
@@ -101,7 +101,6 @@ const paths: [string, () => Promise<unknown>][] = [
   ["server/discover", () => discoverMcpTools(ctx, manifest())],
   ["tools/list", () => discoverMcpTools(ctx, manifest())],
   ["tools/call", () => callMcpTool(ctx, manifest(), call)],
-  ["outputSchema", () => callMcpTool(ctx, manifest(), call)],
   ["resources/list", () => listMcpResources(ctx, manifest())],
   ["resources/templates/list", () => listMcpResources(ctx, manifest())],
   ["resources/read", () => readMcpResource(ctx, manifest(), "issue://7")],
@@ -130,6 +129,18 @@ for (const sse of [false, true]) {
     }
   });
 }
+
+test("outputSchema: refused as it comes too, and the answer its tool gave before it is here all the same, its shape unchecked", async () => {
+  deepIn = "outputSchema";
+  for (const sse of [false, true]) {
+    asSse = sse;
+    seenCall = false;
+    forgetShapes("deep");
+    const started = performance.now();
+    expect(await callMcpTool(ctx, manifest(), call)).toMatchObject({ ok: true, body: "ok", structured: { shape: "unchecked", problem: "its tool's declared shape couldn't be read from the server", value: { n: 1 } } });
+    expect(performance.now() - started).toBeLessThan(3_000);
+  }
+}, 10_000);
 
 for (const [name, end] of [["CR", "\r"], ["CRLF", "\r\n"]] as const) {
   test(`as an SSE stream whose lines end in ${name}, a lone quote in a comment first: refused the same`, async () => {
