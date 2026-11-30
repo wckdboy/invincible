@@ -7,7 +7,7 @@ import Synchronization
 enum ChangeKey {
     /// What this app sends keys by, of what a node says it takes in whoami (`changeKeys`): 1, with a message, a task, a steer,
     /// a loop's run, a connector's call and a kept artifact; 2, also with a memory, an idea, an outcome, and with what is asked
-    /// of a sandbox. A node refuses an input with a key it doesn't know of.
+    /// of a sandbox, and what is typed into a terminal may be numbered. A node refuses an input with a key it doesn't know of.
     static let read = 2
 
     /// The routes a node takes a key with from 2 on; any other that takes one, from 1 (the vectors' `from`).
@@ -15,6 +15,9 @@ enum ChangeKey {
 
     /// How much a node must say it takes for what goes to `path` to have a key.
     static func from(_ path: String) -> Int { since2.contains(path) ? 2 : 1 }
+
+    /// How much it must say for what is typed into a terminal to be numbered.
+    static let numbered = 2
 
     /// 128 random bits, base64url.
     static func make() -> String { Data((0..<16).map { _ in UInt8.random(in: .min ... .max) }).base64URLEncodedString() }

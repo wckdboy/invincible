@@ -250,9 +250,9 @@ struct TerminalScreen: NSViewRepresentable {
         let id = opened.id
         self.id = id
         let queue = TerminalInputQueue(send: { input in
-            struct Body: Encodable { let terminal: String; let data: String?; let size: TerminalSize? }
-            _ = try await client.post("/api/terminals/input", Body(terminal: id, data: input.data, size: input.size), as: JSONValue.self)
-        }, failed: { [weak self] error in if self?.ended == false { self?.status = error.localizedDescription } })
+            let typed = TerminalTyped(id, input)
+            if input.sent == nil { _ = try await client.post("/api/terminals/input", typed, as: JSONValue.self) } else { try await client.numbered("/api/terminals/input", typed) }
+        }, failed: { [weak self] error in if self?.ended == false { self?.status = error.localizedDescription } }, again: client.pin.numbers ? .init(lost: { ($0 as? NodeError)?.answerLost == true }) : nil)
         self.queue = queue
         bridge.onKeys = { [weak self] data in self?.type(data) }
         bridge.onSize = { [weak self] size in if self?.ended == false { queue.resize(size) } }

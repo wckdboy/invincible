@@ -80,6 +80,8 @@ final class NodePin: Sendable {
     }
     /// Whether what goes to `path` may have a key: a node that doesn't know of one there refuses it.
     func takesKey(_ path: String) -> Bool { changeKeys >= ChangeKey.from(path) }
+    /// Whether what is typed into a terminal may be numbered.
+    var numbers: Bool { changeKeys >= ChangeKey.numbered }
 
     /// The connections this pairing's requests go over (NodeClient's), never a proof's (each has its own): made by a proof
     /// that held, for the node as it is now (pin, proved, older), each time anew, the ones before let go, and by nothing
@@ -190,8 +192,10 @@ struct NodeClient: Sendable {
     /// The same for a change sent with a key, so to a node that begins every answer within a second: three of its spaces
     /// missed, as the web waits.
     private let keyedWait: TimeInterval
+    /// And for one its sender numbers and sends again itself (the web's NUMBERED_MS).
+    private let numberedWait: TimeInterval
 
-    init(origin: URL, signer: any RequestSigner, pin: NodePin = NodePin(), clock: @escaping @Sendable () -> Date = { .now }, nonce: @escaping @Sendable () -> String = { RequestAuth.newNonce() }, wait: @escaping @Sendable (String) -> TimeInterval = { NodeClient.wait(for: $0) }, keyedWait: TimeInterval = 30) {
+    init(origin: URL, signer: any RequestSigner, pin: NodePin = NodePin(), clock: @escaping @Sendable () -> Date = { .now }, nonce: @escaping @Sendable () -> String = { RequestAuth.newNonce() }, wait: @escaping @Sendable (String) -> TimeInterval = { NodeClient.wait(for: $0) }, keyedWait: TimeInterval = 30, numberedWait: TimeInterval = 5) {
         self.origin = origin
         self.signer = signer
         self.pin = pin
@@ -199,6 +203,7 @@ struct NodeClient: Sendable {
         self.nonce = nonce
         self.wait = wait
         self.keyedWait = keyedWait
+        self.numberedWait = numberedWait
     }
 
     /// A session as every request of this device's goes over: nothing cached, no cookie kept, never a redirect followed.
@@ -344,6 +349,13 @@ struct NodeClient: Sendable {
             lost = error.unknown && !error.unknownByNode
             throw error.ofChange(keyed: keyed)
         }
+    }
+
+    /// A change its sender numbers and sends again itself, so that it happens once (what is typed into a terminal): a failure
+    /// is as it came, and soon (`numberedWait`), since sending it again is safe. NodeError.answerLost says whether to.
+    func numbered(_ path: String, _ body: some Encodable) async throws {
+        try await pin.ready()
+        _ = try await answer("POST", path, body: JSONEncoder().encode(body), timeout: min(numberedWait, wait(path)))
     }
 
     /// A body as the object it is in JSON, so that the same change sent again is known for the same.
@@ -828,6 +840,10 @@ struct NodeError: LocalizedError, Sendable, Equatable {
     /// And it is the node itself that says so: what it passed on to another node was lost there, and a repeat of it would be
     /// answered so too.
     var unknownByNode = false
+
+    /// Nobody knows what came of it, or it never left: what its sender numbers is sent again. The node's own word isn't that,
+    /// nor is a node that isn't this device's.
+    var answerLost: Bool { notYourNode == nil && (unreachable || (unknown && !unknownByNode)) }
 
     /// A change that failed, as its place is told it: one nobody knows the outcome of, that it may have gone through.
     func ofChange(keyed: Bool) -> NodeError {

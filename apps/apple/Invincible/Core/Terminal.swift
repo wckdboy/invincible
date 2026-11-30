@@ -35,16 +35,35 @@ enum TerminalEvent: Equatable, Sendable {
 /// A terminal's size in characters.
 struct TerminalSize: Codable, Sendable, Equatable { let cols: Int; let rows: Int }
 
-/// One request's worth of what was typed, and the size it has now (core's TerminalInput).
+/// One request's worth of what was typed, and the size it has now (core's TerminalInput); and which of its sender's it is.
 struct TerminalInput: Encodable, Sendable, Equatable {
+    /// Whose it is (made for one terminal's typing in one place, as a change's key is) and which of theirs, from 1: the node
+    /// types each once, in its order.
+    struct Sent: Encodable, Sendable, Equatable, Hashable { let by: String; let nth: Int }
     var data: String?
     var size: TerminalSize?
+    var sent: Sent? = nil
+}
+
+/// What is typed into `terminal`, as the node takes it.
+struct TerminalTyped: Encodable, Sendable {
+    let terminal: String
+    let data: String?
+    let size: TerminalSize?
+    let sent: TerminalInput.Sent?
+
+    init(_ terminal: String, _ input: TerminalInput) {
+        (self.terminal, data, size, sent) = (terminal, input.data, input.size, input.sent)
+    }
 }
 
 /**
  * What is typed into a terminal, sent in order (core's `inputQueue`): one request at a time, and what is typed (or a new
  * size) while one is on its way goes next, together, the latest size only. A request that fails is told, and nothing
  * more is sent after it. A paste larger than one request goes in pieces, in order.
+ *
+ * One whose answer was lost may have been typed. Where the node types each number once (`again`), each is numbered, and one
+ * that is lost goes again as it was: half a second on, then twice as long each time, for a minute.
  */
 @MainActor final class TerminalInputQueue {
     /// The most one request carries (the route's limit), in UTF-16 units as the node counts them.
@@ -55,10 +74,42 @@ struct TerminalInput: Encodable, Sendable, Equatable {
     private var size: TerminalSize?
     private var sending = false
     private var broken = false
+    private let again: Again?
+    private let by: String
+    private var nth = 0
 
-    init(send: @escaping (TerminalInput) async throws -> Void, failed: @escaping (any Error) -> Void) {
+    /// Which failures are sent again, and the clock they are sent by (ms).
+    struct Again {
+        let lost: (any Error) -> Bool
+        var now: () -> Double = { Date.now.timeIntervalSince1970 * 1000 }
+        var wait: (Double) async -> Void = { try? await Task.sleep(for: .milliseconds($0)) }
+    }
+
+    private static let againMs = 60_000.0
+    private static let firstWaitMs = 500.0
+    private static let longestWaitMs = 8_000.0
+
+    init(send: @escaping (TerminalInput) async throws -> Void, failed: @escaping (any Error) -> Void, again: Again? = nil) {
         self.send = send
         self.failed = failed
+        self.again = again
+        by = again == nil ? "" : ChangeKey.make()
+    }
+
+    /// Sent until what came of it is known.
+    private func sendOne(_ input: TerminalInput) async throws {
+        guard let again else { return try await send(input) }
+        let until = again.now() + Self.againMs
+        var ms = Self.firstWaitMs
+        while true {
+            do {
+                return try await send(input)
+            } catch {
+                guard !(error is CancellationError), again.lost(error), again.now() < until else { throw error }
+            }
+            await again.wait(ms)
+            ms = min(ms * 2, Self.longestWaitMs)
+        }
     }
 
     func type(_ data: String) { typed += data; flush() }
@@ -77,12 +128,13 @@ struct TerminalInput: Encodable, Sendable, Equatable {
             units += count
         }
         typed.removeFirst(piece.count)
-        let input = TerminalInput(data: piece.isEmpty ? nil : piece, size: size)
+        if again != nil { nth += 1 }
+        let input = TerminalInput(data: piece.isEmpty ? nil : piece, size: size, sent: again == nil ? nil : .init(by: by, nth: nth))
         size = nil
         sending = true
         Task {
             do {
-                try await send(input)
+                try await sendOne(input)
                 sending = false
                 flush()
             } catch {
