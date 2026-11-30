@@ -352,3 +352,12 @@ describe("PWA bundle & CSP invariants", () => {
     expect(pairJs).toContain("Continue with ");
   });
 });
+
+describe("the sign-in page", () => {
+  test("says each of its promises once: under the trust strip, no footer says the key's again", async () => {
+    const source = await Bun.file(new URL("./connect.ts", import.meta.url)).text();
+    // (The strip, screens.ts' trustStrip, says "Key never leaves this device"; the joining page, pair.ts, says it there alone.)
+    expect(source).toContain("trustStrip(),");
+    expect(source).not.toMatch(/h\("footer", \{ class: "solo-foot" \}, h\("span", \{\}, "Your device key stays on this device[^"]*"\)\)/);
+  });
+});

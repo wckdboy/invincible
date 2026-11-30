@@ -722,8 +722,8 @@ export function renderConnectScreen(
           )
         : null,
     mainCard,
+    // (The strip says the key's promise: nothing under it says it again, as on the joining page.)
     trustStrip(),
-    h("footer", { class: "solo-foot" }, h("span", {}, "Your device key stays on this device and can never be read out.")),
   );
   screen.querySelector(".solo-card")?.classList.add("connect-card");
   replace(root, screen);
