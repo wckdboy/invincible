@@ -491,11 +491,25 @@ export function renderShell(root: HTMLElement, base: ShellBase): { dispose(): vo
     VIEWS[route](main, ctx, { scope: viewScope, opts });
     // The top bar names the page only once the page's own heading has scrolled away.
     titleObserver?.disconnect();
-    const heading = main.querySelector<HTMLElement>(".page-head h1");
-    topTitle.classList.toggle("tucked", Boolean(heading));
-    if (heading) {
+    const headed = (heading: HTMLElement): void => {
+      topTitle.classList.add("tucked");
       titleObserver = new IntersectionObserver(([entry]) => topTitle.classList.toggle("tucked", Boolean(entry?.isIntersecting)), { rootMargin: "-60px 0px 0px 0px" });
       titleObserver.observe(heading);
+    };
+    const headingNow = () => main.querySelector<HTMLElement>(".page-head h1");
+    const heading = headingNow();
+    topTitle.classList.remove("tucked");
+    if (heading) headed(heading);
+    else if (shell.dataset.pane === "page") {
+      // (A page drawn once it has been read has its heading then: the agents' page said its name twice, in the bar too.)
+      const drawn = new MutationObserver(() => {
+        const heading = headingNow();
+        if (!heading) return;
+        drawn.disconnect();
+        headed(heading);
+      });
+      drawn.observe(main, { childList: true, subtree: true });
+      viewScope.add(() => drawn.disconnect());
     }
     if (changed) {
       // (What its line says is asked for again where it shows.)
