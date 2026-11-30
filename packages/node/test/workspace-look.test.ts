@@ -18,8 +18,11 @@ const run = async (script: string, ...args: string[]) => {
   expect(ran.exitCode).toBe(0);
   return ran.stdout.toString();
 };
+// The test's own git reads no configuration but its repository's: a machine's own (a global Git LFS) would run its filters
+// and write its hooks in these repositories. And a commit starts no maintenance of them.
+const GIT_OWN = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
 const git = async (dir: string, ...args: string[]) => {
-  const ran = await spawned(["git", "-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { stdout: "pipe", stderr: "pipe" });
+  const ran = await spawned(["git", "-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...GIT_OWN } });
   expect(ran.exitCode).toBe(0);
   return ran.stdout.toString().trim();
 };
@@ -396,7 +399,7 @@ describe("what a task changed, held to /work", () => {
     }
   });
 
-  test("a textconv never runs, nor a filter (its own, or Git LFS's): neither can show what is outside, and what changed is shown", async () => {
+  test("a textconv never runs: it can't show what is outside, and what changed is shown", async () => {
     const { work, outside, repo } = await setup();
     writeFileSync(join(repo, ".gitattributes"), "*.txt diff=reveal\n");
     // (git hands it the file as its last word: it says what is outside, then the file, so the two sides differ.)
@@ -404,6 +407,9 @@ describe("what a task changed, held to /work", () => {
     const shown = await changes(repo, work);
     expect(shown.diff).not.toContain(SECRET);
     expect(shown.diff).toContain("+after");
+  });
+
+  test("a filter of its own never runs: it can't show what is outside, and what changed is shown", async () => {
     // A clean filter, which git diff would run on the worktree's files: held off, so the file is compared as it is.
     const filtered = await setup();
     writeFileSync(join(filtered.repo, ".gitattributes"), "*.txt filter=reveal\n");
@@ -411,6 +417,9 @@ describe("what a task changed, held to /work", () => {
     const kept = await changes(filtered.repo, filtered.work);
     expect(kept.diff).not.toContain(SECRET);
     expect(kept.diff).toContain("+after");
+  });
+
+  test("Git LFS's filter never runs: its files are compared as they are", async () => {
     // Git LFS installed in it (as `git lfs install --local` writes it), git-lfs a stand-in that says when it runs: a
     // model's pointer committed, and the task's change of it is shown as a change, its bytes as they are.
     const lfs = await setup();
